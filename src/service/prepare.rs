@@ -21,6 +21,7 @@ use super::finalize::git;
 use super::refusal::Refusal;
 use super::shell;
 use crate::config::SetupSettings;
+use crate::process;
 
 /// Names the files to copy, in the syntax of `.gitignore`.
 const INCLUDE_FILE: &str = ".worktreeinclude";
@@ -193,14 +194,15 @@ fn ignored_files(checkout: &Path, paths: &[PathBuf]) -> anyhow::Result<Vec<PathB
         input.push(0);
     }
     let run = || -> io::Result<std::process::Output> {
-        let mut child = Command::new("git")
-            .arg("-C")
-            .arg(checkout)
-            .args(["check-ignore", "-z", "--stdin"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        let mut child = process::spawn(
+            Command::new("git")
+                .arg("-C")
+                .arg(checkout)
+                .args(["check-ignore", "-z", "--stdin"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        )?;
         let stdin = child.stdin.take();
         // Git answers while it reads, so both have to happen at once.
         std::thread::scope(|scope| {

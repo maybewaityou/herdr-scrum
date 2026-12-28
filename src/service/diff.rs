@@ -159,6 +159,7 @@ mod tests {
     use std::process::Command;
 
     use crate::domain::{ItemKind, NewItem};
+    use crate::process;
     use crate::store::NewFinalize;
 
     /// S-1 of a board on a repository whose `main` has one commit.
@@ -215,13 +216,14 @@ mod tests {
         }
 
         fn git(&self, args: &[&str]) {
-            let status = Command::new("git")
-                .arg("-C")
-                .arg(self.repo())
-                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-                .args(args)
-                .status()
-                .expect("run git");
+            let status = process::status(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(self.repo())
+                    .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                    .args(args),
+            )
+            .expect("run git");
             assert!(status.success(), "git {args:?} failed");
         }
 
@@ -293,11 +295,9 @@ mod tests {
         /// Names of the files in the default diff.
         fn changed_files(&self) -> Result<String, String> {
             let (cwd, command) = self.command("git diff --name-only {base}...{branch}")?;
-            let output = Command::new("sh")
-                .args(["-c", &command])
-                .current_dir(cwd)
-                .output()
-                .expect("run");
+            let output =
+                process::output(Command::new("sh").args(["-c", &command]).current_dir(cwd))
+                    .expect("run");
             assert!(output.status.success(), "{command}: {output:?}");
             Ok(String::from_utf8(output.stdout).expect("utf-8"))
         }
@@ -335,10 +335,7 @@ mod tests {
 
         let template = "printf '%s|' {base} {branch} {worktree} {key} {board} {other}";
         let (cwd, command) = desk.command(template).expect("command");
-        let output = Command::new("sh")
-            .args(["-c", &command])
-            .current_dir(cwd)
-            .output()
+        let output = process::output(Command::new("sh").args(["-c", &command]).current_dir(cwd))
             .expect("run");
         let output = String::from_utf8(output.stdout).expect("utf-8");
         let words: Vec<&str> = output.split('|').collect();

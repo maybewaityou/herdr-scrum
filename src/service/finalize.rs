@@ -11,6 +11,7 @@ use crate::domain::{
     Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, Status, short_commit,
 };
 use crate::herdr::{Herdr, WorktreeEntry};
+use crate::process;
 use crate::service::auto_review::{self, tab::Alive};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
@@ -857,13 +858,14 @@ fn checkout_on(repo: &Path, branch: &str) -> anyhow::Result<Option<PathBuf>> {
 }
 
 fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["rev-parse", "--verify", "--quiet"])
-        .arg(format!("{reference}^{{commit}}"))
-        .output()
-        .ok()?;
+    let output = process::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(format!("{reference}^{{commit}}")),
+    )
+    .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -1274,12 +1276,14 @@ fn item_label(item: &Item) -> String {
 }
 
 pub fn branch_is_merged(repo: &Path, head: &str, base: &str) -> anyhow::Result<bool> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["merge-base", "--is-ancestor", head, base])
-        .output()
-        .with_context(|| format!("run git merge-base in {}", repo.display()))?;
+    let output = process::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["merge-base", "--is-ancestor"])
+            .args([head, base]),
+    )
+    .with_context(|| format!("run git merge-base in {}", repo.display()))?;
     if output.status.success() {
         return Ok(true);
     }
@@ -1324,14 +1328,15 @@ fn git_worktree_paths(repo: &Path) -> anyhow::Result<Vec<PathBuf>> {
 }
 
 fn git_worktree_remove(repo: &Path, path: &str) -> anyhow::Result<()> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        // Git only refuses to delete the untracked files that it would show.
-        .args(["-c", "status.showUntrackedFiles=normal"])
-        .args(["worktree", "remove", path])
-        .output()
-        .with_context(|| format!("run git worktree remove in {}", repo.display()))?;
+    let output = process::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            // Git only refuses to delete the untracked files that it would show.
+            .args(["-c", "status.showUntrackedFiles=normal"])
+            .args(["worktree", "remove", path]),
+    )
+    .with_context(|| format!("run git worktree remove in {}", repo.display()))?;
     if output.status.success() {
         return Ok(());
     }
@@ -1343,11 +1348,7 @@ fn git_worktree_remove(repo: &Path, path: &str) -> anyhow::Result<()> {
 }
 
 pub(super) fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
+    let output = process::output(Command::new("git").arg("-C").arg(repo).args(args))
         .with_context(|| format!("run git {} in {}", args.join(" "), repo.display()))?;
     if !output.status.success() {
         return Err(anyhow!(

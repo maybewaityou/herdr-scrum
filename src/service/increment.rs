@@ -17,6 +17,7 @@ use crate::domain::{
     Board, DodStatus, EventKind, FinalizeState, FollowUp, GoalOutcome, GoalProgress, Item,
     ItemKind, Message, NewItem, Sprint, SprintState, Status, Wording, hanging,
 };
+use crate::process;
 use crate::store::Store;
 
 /// Prefix of `external_ref` on backlog items created from review feedback.
@@ -452,13 +453,14 @@ pub fn tag_name(config: &SprintReviewConfig, sprint: &Sprint) -> String {
 }
 
 fn existing_tag(repo: &Path, tag: &str) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["rev-parse", "--verify", "--quiet"])
-        .arg(format!("refs/tags/{tag}"))
-        .output()
-        .ok()?;
+    let output = process::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(format!("refs/tags/{tag}")),
+    )
+    .ok()?;
     output.status.success().then(|| tag.to_string())
 }
 
@@ -498,12 +500,8 @@ pub fn tag_increment(
 }
 
 fn git(repo: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .context("run git")?;
+    let output =
+        process::output(Command::new("git").arg("-C").arg(repo).args(args)).context("run git")?;
     if !output.status.success() {
         return Err(anyhow!(
             "git {} failed: {}",

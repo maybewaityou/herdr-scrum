@@ -521,6 +521,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   list. In forms it changed the type, the priority or the way a sprint starts, and went to
   another field; now it does nothing there. It also leaves the result of the last action and
   the question whether to discard what you entered on the screen.
+- On macOS, the board no longer freezes now and then while an agent starts. It showed nothing
+  new and took no key until the agent had started, for up to 90 seconds, because a command
+  that the board ran at the same moment did not seem to end before.
 - The board is no longer drawn again for every move of the pointer.
 - On Linux, a key right after a long scroll or many moves of the pointer works at once. The
   board could leave it unread until the next key.

@@ -290,6 +290,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+    use crate::process;
 
     /// The private modes that `output` leaves switched on.
     fn modes_left_on(output: &str) -> Vec<&str> {
@@ -333,12 +334,13 @@ mod tests {
 
     #[test]
     fn a_crash_leaves_the_screen_before_it_says_why() {
-        let output = Command::new(std::env::current_exe().expect("this test binary"))
-            .args(["--exact", "--nocapture"])
-            .arg("commands::board::tests::crash_with_the_screen_on")
-            .env("HERDR_SCRUM_TEST_CRASH", "1")
-            .output()
-            .expect("run it");
+        let output = process::output(
+            Command::new(std::env::current_exe().expect("this test binary"))
+                .args(["--exact", "--nocapture"])
+                .arg("commands::board::tests::crash_with_the_screen_on")
+                .env("HERDR_SCRUM_TEST_CRASH", "1"),
+        )
+        .expect("run it");
         let screen = String::from_utf8_lossy(&output.stdout);
         let message = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{screen}");

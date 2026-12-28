@@ -3,6 +3,7 @@ use std::process::Command;
 
 use crate::config::{Config, NotificationsConfig};
 use crate::domain::{Automation, Board};
+use crate::process;
 use crate::store::{Store, StoreError};
 
 /// What becomes of a notification that this process fails to send.
@@ -103,9 +104,7 @@ pub fn notify(config: &NotificationsConfig, title: &str, body: &str) -> Result<(
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn run_notifier(program: &str, args: &[&str]) -> Result<(), String> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
+    let output = process::output(Command::new(program).args(args))
         .map_err(|error| format!("run {program}: {error}"))?;
     if output.status.success() {
         Ok(())
