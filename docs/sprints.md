@@ -194,11 +194,12 @@ a `dor_bypassed` event.
 `item refine KEY` asks the sprint planner's headless backend (read-only) to
 complete the acceptance criteria, estimate the points and, when the item is
 too large, propose a split. It shows the proposal and asks before writing
-(`--apply` writes without asking; `--json` prints it for review). Accepted
-acceptance criteria and points replace the item's, a suggested description
-only fills a missing one, and split items are created in the backlog as
-children of the refined item. `--from FILE` applies a hand-written refinement
-JSON without calling the planner.
+(`--apply` writes without asking; `--json` prints it for review). The question is on
+stderr, so you can still answer it with `| tee proposal.txt`; without a
+terminal nothing is asked or written. Accepted acceptance criteria and points
+replace the item's, a suggested description only fills a missing one, and split
+items are created in the backlog as children of the refined item. `--from FILE`
+applies a hand-written refinement JSON without calling the planner.
 
 `item estimate KEY [--runs 3]` asks several independent planner sessions for
 a Fibonacci estimate and shows each answer, the range and the median, and

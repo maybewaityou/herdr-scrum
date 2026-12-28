@@ -273,7 +273,9 @@ fn watch(
         if output::stdout().is_lost() || output::stderr().is_lost() {
             return Ok(());
         }
-        std::thread::sleep(interval);
+        if !output::stdout().wait_while_read(interval) {
+            return Ok(());
+        }
     }
 }
 

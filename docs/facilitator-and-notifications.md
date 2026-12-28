@@ -137,5 +137,5 @@ that have it on. It reads the configuration each time, so changes apply at once.
 `sync --watch` does the same while it runs, on an interval of your choice (default 10s;
 `--interval 5s`, `1m`, `1h`), and shows what happens: it reports every change that
 agents caused since its previous poll, including those the hook or the TUI got to
-first. When it notices that nobody reads its output any more, as with
-`sync --watch | head`, it ends after that poll.
+first. It ends when nobody reads its output any more, as with `sync --watch | head`,
+even if nothing happens on the board.

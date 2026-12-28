@@ -261,7 +261,8 @@ same, except in Done, which the board sorts by completion time.
 queue](working-with-agents.md#items-that-start-by-themselves). `--status ready` shows all of
 them. The column `START` says `queued` for an item in the start queue and `starting` while
 its agent is being started; with `--json`, every item has the same `queued_start` as in
-`item show --json`, which is `null` outside the queue.
+`item show --json`, which is `null` outside the queue. So has every item of
+`sprint current --json`.
 
 ### Dependencies
 

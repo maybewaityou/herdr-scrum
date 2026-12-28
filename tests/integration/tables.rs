@@ -83,3 +83,26 @@ fn columns_stay_aligned_next_to_chinese_names() {
     let actions = print(&project, &["retro", "actions"]);
     assert_aligned(&actions, 20, 20, 1);
 }
+
+/// `improvement` is the longest of the kinds.
+#[test]
+fn the_items_of_a_plan_stay_aligned_next_to_an_improvement() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    let project = temp.path().join("demo");
+    fs::create_dir(&project).expect("project");
+    let items = [("improvement", 3), ("bug", 13)].map(|(kind, points)| {
+        serde_json::json!({ "kind": kind, "points": points, "title": format!("TITLE of {kind}") })
+    });
+    let plan = serde_json::json!({ "items": items }).to_string();
+    fs::write(project.join("plan.json"), plan).expect("plan");
+
+    let run = ["plan", "--from", "plan.json"];
+    for (args, titles) in [(&["--dry-run"][..], 3), (&[], 2)] {
+        let output = scrum(&state, &config, &project, &[&run, args].concat());
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let printed = String::from_utf8(output.stdout).expect("utf-8");
+        let at: Vec<_> = printed.lines().filter_map(|it| it.find("TITLE")).collect();
+        assert_eq!(at, vec![at[0]; titles], "{printed}");
+    }
+}

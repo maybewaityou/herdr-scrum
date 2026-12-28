@@ -8,7 +8,7 @@ use crate::cli::{
     SprintEditArgs, SprintReviewArgs, SprintScheduleArgs, SprintStartArgs,
 };
 use crate::commands::context::{Ctx, look_up_board, resolve_board};
-use crate::commands::item::warn_left_open;
+use crate::commands::item::{Listed, start_queue_of, warn_left_open};
 use crate::domain::{ScrumEvent, Status};
 use crate::herdr::Herdr;
 use crate::service::sprint_events::{DocumentOutcome, event_sprint, write_document};
@@ -359,9 +359,10 @@ fn current(args: SprintCurrentArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     )?;
 
     if args.json {
+        let queue = start_queue_of(&store, &board)?;
         let payload = serde_json::json!({
             "sprint": sprint,
-            "items": items,
+            "items": Listed::all(&items, &queue),
             "last_sprint": last_sprint,
             "next_sprint": next_sprint,
         });

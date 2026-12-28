@@ -433,6 +433,28 @@ fn the_list_says_which_items_are_in_the_queue() {
 }
 
 #[test]
+fn the_sprint_says_which_items_are_in_the_queue() {
+    let queue = Queue::new(1, ONE);
+    queue.board.ok(&["sprint", "start"]);
+    for at in 2..=4 {
+        queue.board.ok(&["item", "new", &format!("item {at}")]);
+        queue.moved(at, "ready");
+    }
+    queue.queue(&[2, 3]);
+
+    let sprint = queue.json(&["sprint", "current", "--json"]);
+    let listed = queue.json(&["item", "list", "--sprint", "current", "--json"]);
+    assert_eq!(sprint["items"], listed);
+    let items = sprint["items"].as_array().expect("items").iter();
+    let mut queued: Vec<_> = items
+        .map(|item| (item["key"].as_str(), item.get("queued_start")))
+        .map(|(key, queued)| (key.expect("key"), queued.expect("queued_start").is_object()))
+        .collect();
+    queued.sort_unstable();
+    assert_eq!(queued, [("S-2", false), ("S-3", true), ("S-4", false)]);
+}
+
+#[test]
 fn a_dry_run_queues_and_starts_nothing() {
     let queue = Queue::new(2, "");
     queue.depends(2, 1);
