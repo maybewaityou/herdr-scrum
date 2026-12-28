@@ -10,6 +10,7 @@ use crate::commands::context::{Ctx, resolve_board};
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, EventKind, Status};
 use crate::herdr::{Agent, Herdr};
+use crate::output;
 use crate::service::auto_review::{self, Notice};
 use crate::service::facilitator::facilitate;
 use crate::service::flow::{TimeboxOutcome, enforce_timebox, timebox_reminder_due};
@@ -265,6 +266,11 @@ fn watch(
         }
         polls += 1;
         if args.polls.is_some_and(|max| polls >= max) {
+            return Ok(());
+        }
+        // This command has no other end. It is there to show what happens, and without a
+        // reader it would go on unseen, and keep `sync --watch | head` waiting.
+        if output::stdout().is_lost() || output::stderr().is_lost() {
             return Ok(());
         }
         std::thread::sleep(interval);

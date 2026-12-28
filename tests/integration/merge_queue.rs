@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
 use crate::common::{git, list_agents};
+use crate::unread_output::nobody;
 
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
 const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
@@ -402,6 +403,30 @@ fn the_end_of_a_merge_leaves_the_workspace_of_the_board_open() {
     let log = fs::read_to_string(&queue.board.log).expect("log");
     assert!(!log.contains("workspace close"), "{log}");
     assert_eq!(queue.turns(), ["S-2"]);
+}
+
+/// Agents like to end their commands with `2>&1 | head`.
+#[test]
+fn a_merge_ends_the_same_when_nobody_reads_the_result() {
+    for json in [&[][..], &["--json"]] {
+        let queue = Queue::accepted(2, "");
+        let listed = PathBuf::from(format!("{}.state", queue.board.log.display()));
+        let listed = listed.join("earlier_worktrees");
+        let worktrees = fs::read_to_string(&listed).expect("the worktrees");
+        let (closed, open) = ("\"open_workspace_id\":null", "\"open_workspace_id\":\"w5\"");
+        fs::write(&listed, worktrees.replacen(closed, open, 1)).expect("write");
+        git(&queue.checkout(1), &["merge", "--quiet", "main"]);
+
+        let mut finish = queue.result(1, "finish");
+        finish.args(json).stdout(nobody()).stderr(nobody());
+        let status = finish.status().expect("finish");
+
+        assert!(status.success(), "{status}");
+        assert_eq!(queue.status(1), "done");
+        assert_eq!(queue.turns(), ["S-2"]);
+        let log = fs::read_to_string(&queue.board.log).expect("log");
+        assert!(log.contains("workspace close w5\n"), "{log}");
+    }
 }
 
 /// The sandbox of a Finalizer may keep it from Herdr.

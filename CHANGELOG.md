@@ -486,6 +486,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A command whose output is cut off, as with `herdr-scrum doctor | head -1`, no longer crashes
+  with `failed printing to stdout: Broken pipe` and exit status 101. It prints nothing more,
+  but finishes its work, and its exit status only tells whether that was done. Before, an
+  `item finalize finish` that nobody read merged the item, but left its workspace open and did
+  not start the next merge. `sync --watch` ends after the poll in which it notices. If the
+  output cannot be written for another reason, such as a full disk, the command also finishes
+  its work first, and then reports an error and fails.
 - Items that are started at the same time no longer fail now and then with `failed to read
   .git/worktrees/.../commondir`. Git can stumble over a worktree that another start has only
   half created, so one worktree of a repository is created at a time, also by different
