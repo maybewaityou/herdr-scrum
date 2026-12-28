@@ -4,18 +4,20 @@
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
-use super::forms::{Dropdown, DropdownTarget, PromptForm, StartField, StartForm, StartMode};
+use super::forms::{
+    Dropdown, DropdownTarget, PlannedStart, PromptForm, StartField, StartForm, StartMode,
+};
 use super::view::PromptPreview;
-use super::{App, Keymap, SpawnKind, StartResult, WorkerUpdate};
+use super::{App, KeyAction, Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{Item, QueuedStart, Status};
 use crate::herdr::Herdr;
 use crate::service::{
     LeftOpen, MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome,
     QueuedAgent, ReviewOptions, StartOptions, StartOutcome, StartUpdate, is_cancelled_start,
-    move_one, preview_starts, prompt_item, queue_starts, refresh_item_badges, request_review,
-    start_claimed, start_item,
+    move_one, preview_new_starts, prompt_item, queue_new_starts, refresh_item_badges,
+    request_review, start_claimed, start_item,
 };
-use crate::store::{Store, StoreError};
+use crate::store::{NewStarts, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
 
 /// What a group of simultaneous starts came to.
@@ -82,15 +84,25 @@ pub(super) fn shortened(error: &str) -> String {
     }
 }
 
-/// [`queue_starts`] puts each item it refuses on its own line; the status bar
+/// [`queue_new_starts`] puts each item it refuses on its own line; the status bar
 /// has only one.
 fn one_line(error: &str) -> String {
     error.replace('\n', " · ")
 }
 
-fn keyed(plan: Vec<(Item, QueuedStart)>) -> Vec<(String, QueuedStart)> {
-    let plan = plan.into_iter();
-    plan.map(|(item, queued)| (item.key, queued)).collect()
+/// What the form says about its items.
+fn planned(starts: NewStarts) -> Vec<PlannedStart> {
+    let new = starts.queued.into_iter();
+    let new = new.map(|(item, queued)| (item.key, queued, false));
+    let kept = starts.kept.into_iter();
+    let kept = kept.map(|(key, queued)| (key, queued, true));
+    new.chain(kept)
+        .map(|(key, queued, is_kept)| PlannedStart {
+            key,
+            queued,
+            is_kept,
+        })
+        .collect()
 }
 
 /// What the worker that accepted an item has to say.
@@ -304,22 +316,45 @@ impl App {
             keys.push(item.key);
         }
         let agent = QueuedAgent::from_config(&self.config, None);
-        let plan = match self.start_plan(&keys, &agent) {
-            Ok(plan) => plan,
+        let starts = match self.start_plan(&keys, &agent) {
+            Ok(starts) => starts,
             Err(error) => {
                 let why = one_line(&self.explain(&error));
                 self.view.error(StatusText::verbatim(why));
                 return;
             }
         };
+        if starts.queued.is_empty() {
+            self.nothing_to_start(&starts.kept);
+            return;
+        }
         self.view.start_form = Some(StartForm {
             item_keys: keys,
             agent_kind: agent.kind,
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Start,
-            plan: keyed(plan),
+            plan: planned(starts),
         });
+    }
+
+    /// Say how to take items out of the Start Queue that are all in it already: whoever
+    /// wants to start them may have had that in mind.
+    fn nothing_to_start(&mut self, kept: &[(String, QueuedStart)]) {
+        let why = match kept {
+            [(key, queued)] if self.view.marked.is_empty() => {
+                let (key, standing) = (key.clone(), queued.standing());
+                let error = StoreError::WaitsToBeStarted { key, standing };
+                StatusText::verbatim(self.explain(&error.into()))
+            }
+            // With marks, the key is about all of them.
+            _ => status_text!(
+                "all marked items are queued already; press Esc to clear the marks, \
+                 then {} on an item to take it out",
+                self.view.keymap.label(KeyAction::Start)
+            ),
+        };
+        self.view.error(why);
     }
 
     /// The marked items as they stand on the board from top to bottom: that is the order
@@ -332,27 +367,53 @@ impl App {
         keys
     }
 
-    /// Which of these items would start now, and what the others would wait for.
-    fn start_plan(
-        &mut self,
-        keys: &[String],
-        agent: &QueuedAgent,
-    ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
-        preview_starts(&mut self.store, &self.board, &self.config, keys, agent)
+    /// Which of these items would start now, what the others would wait for, and which are
+    /// in the Start Queue already.
+    fn start_plan(&mut self, keys: &[String], agent: &QueuedAgent) -> anyhow::Result<NewStarts> {
+        preview_new_starts(&mut self.store, &self.board, &self.config, keys, agent)
+    }
+
+    /// Leave out the items of the form that were in the Start Queue already and have been
+    /// started since, or have left Ready in another way. They are not to be started, so
+    /// they must not keep the others from it.
+    fn forget_started(&mut self) {
+        let Some(form) = &mut self.view.start_form else {
+            return;
+        };
+        let (store, board_id) = (&self.store, self.board.id);
+        let can_start = |key: &str| match store.get_item(board_id, key) {
+            Ok(item) => {
+                item.is_some_and(|item| item.status == Status::Ready && item.archived_at.is_none())
+            }
+            // Whatever is wrong, confirming says so.
+            Err(_) => true,
+        };
+        let was_queued = |key: &str| {
+            let mut plan = form.plan.iter();
+            plan.any(|planned| planned.is_kept && planned.key == key)
+        };
+        let left = form.item_keys.iter();
+        let left = left.filter(|key| !was_queued(key) || can_start(key));
+        let left: Vec<String> = left.cloned().collect();
+        // Without any item left, confirming says what has become of them.
+        if !left.is_empty() {
+            form.item_keys = left;
+        }
     }
 
     /// What the form says about its items may have changed while it is open. If one may not
     /// be started any more, confirming says so.
     pub(super) fn refresh_start_form(&mut self) {
+        self.forget_started();
         let form = self.view.start_form.as_ref();
         let Some(form) = form.filter(|form| form.mode == StartMode::Start) else {
             return;
         };
         let keys = form.item_keys.clone();
         let agent = QueuedAgent::from_config(&self.config, Some(form.agent_kind.clone()));
-        if let (Ok(plan), Some(form)) = (self.start_plan(&keys, &agent), &mut self.view.start_form)
-        {
-            form.plan = keyed(plan);
+        let starts = self.start_plan(&keys, &agent);
+        if let (Ok(starts), Some(form)) = (starts, &mut self.view.start_form) {
+            form.plan = planned(starts);
         }
     }
 
@@ -412,6 +473,7 @@ impl App {
 
     /// Do what the open form asks for.
     pub(super) fn run_start(&mut self) {
+        self.forget_started();
         let Some(form) = self.view.start_form.clone() else {
             return;
         };
@@ -421,7 +483,8 @@ impl App {
         }
     }
 
-    /// Start the agents of the items that can start now, and have the others wait.
+    /// Start the agents of the items that can start now, and have the others wait. What is
+    /// in the Start Queue already stays there as it is.
     fn run_queued_start(&mut self, form: &StartForm) {
         let kind = form.agent_kind.trim().to_string();
         if kind.is_empty() {
@@ -429,7 +492,17 @@ impl App {
                 .error(status_text!("start: agent kind is required"));
             return;
         }
-        if form.item_keys.iter().any(|key| self.guard_busy(key)) {
+        // A worker of this board may be starting one that is in the queue.
+        let queue = match self.store.start_queue(self.board.id) {
+            Ok(queue) => queue,
+            Err(error) => {
+                self.start_failed(&error.into());
+                return;
+            }
+        };
+        let is_queued = |key: &String| queue.iter().any(|(queued, _)| queued == key);
+        let mut new = form.item_keys.iter().filter(|key| !is_queued(key));
+        if new.any(|key| self.guard_busy(key)) {
             return;
         }
         let agent = QueuedAgent { kind, args: None };
@@ -446,20 +519,26 @@ impl App {
 
         // Something may have changed the items while the form was open.
         let (store, board, config) = (&mut self.store, &self.board, &self.config);
-        let queued = match queue_starts(store, board, config, &form.item_keys, &agent) {
-            Ok(queued) => queued,
-            Err(error) => {
-                self.start_failed(&error);
-                return;
-            }
-        };
+        let NewStarts { queued, kept } =
+            match queue_new_starts(store, board, config, &form.item_keys, &agent) {
+                Ok(starts) => starts,
+                Err(error) => {
+                    self.start_failed(&error);
+                    return;
+                }
+            };
         self.view.start_form = None;
         // The cards say what the others wait for once they are read again.
         self.reload_requested = true;
+        if queued.is_empty() {
+            self.nothing_to_start(&kept);
+            return;
+        }
+        // The form was about all of them.
+        self.view.marked.clear();
         let mut starting = Vec::new();
         let mut waiting = Vec::new();
         for (item, queued) in &queued {
-            self.view.marked.remove(&item.key);
             if queued.is_starting() {
                 starting.push(item.key.as_str());
             } else {
@@ -478,6 +557,11 @@ impl App {
             let waiting = waiting.join(", ");
             parts.push(status_text!("queued to start by itself: {}", waiting));
         }
+        if !kept.is_empty() {
+            let kept: Vec<&str> = kept.iter().map(|(key, _)| key.as_str()).collect();
+            let kept = kept.join(", ");
+            parts.push(status_text!("in the start queue already: {}", kept));
+        }
         self.view.info(StatusText::joined(&parts, " · "));
         if starting.is_empty() {
             return;
@@ -494,21 +578,21 @@ impl App {
         self.view.error(status_text!("start: {}", why));
     }
 
-    /// The briefs of the items that would start now, and what the others would wait for.
+    /// The briefs of the items that would start now, and what the others wait for.
     fn preview_start_prompts(
         &mut self,
         form: &StartForm,
         agent: &QueuedAgent,
     ) -> anyhow::Result<(Vec<String>, Option<String>)> {
-        let plan = self.start_plan(&form.item_keys, agent)?;
+        let NewStarts { queued, kept } = self.start_plan(&form.item_keys, agent)?;
         let kind = Some(agent.kind.clone());
         let options = StartOptions {
             dry_run: true,
             ..StartOptions::from_config(&self.config, &self.board, kind)?
         };
-        let mut prompts = Vec::with_capacity(plan.len());
+        let mut prompts = Vec::with_capacity(queued.len() + kept.len());
         let mut warning = None;
-        for (item, queued) in &plan {
+        for (item, queued) in &queued {
             if !queued.is_starting() {
                 let outlook = ui::translate(&queued.outlook());
                 prompts.push(format!("{}: {outlook}", item.key));
@@ -519,6 +603,9 @@ impl App {
             let outcome = start_item(&mut self.store, &self.board, item, &options, report)?;
             prompts.push(outcome.prompt);
             warning = warning.or(outcome.warning);
+        }
+        for (key, queued) in &kept {
+            prompts.push(format!("{key}: {}", ui::translate(&queued.already())));
         }
         Ok((prompts, warning))
     }
@@ -811,7 +898,7 @@ mod tests {
 
     use super::{shortened, status_text};
     use crate::config::Config;
-    use crate::domain::{EventKind, Status};
+    use crate::domain::{EventKind, QueuedStart, Status};
     use crate::service::{
         PreparationStep, PromptOutcome, QueuedAgent, Refusal, StartUpdate, prompt_item,
         queue_starts,
@@ -937,7 +1024,7 @@ mod tests {
         let plan = |app: &App| {
             let form = app.view.start_form.as_ref().expect("start form");
             let plan = form.plan.iter();
-            plan.map(|(key, queued)| format!("{key} {}", queued.outlook()))
+            plan.map(|planned| format!("{} {}", planned.key, planned.outlook()))
                 .collect::<Vec<_>>()
         };
 
@@ -1018,6 +1105,249 @@ mod tests {
         assert!(queue.is_empty());
         let item = app.store.get_item(app.board.id, "S-2").unwrap().unwrap();
         assert_eq!(item.status, Status::Ready);
+    }
+
+    /// A board on which S-1 and S-2 have to wait for S-3, both marked. No agent starts, so
+    /// nothing needs Herdr.
+    fn app_with_marked_items_that_wait() -> App {
+        let mut app = app_with_ready_items();
+        for key in ["S-1", "S-2"] {
+            app.store
+                .add_dependency(app.board.id, key, "S-3")
+                .expect("dependency");
+        }
+        load_all_items(&mut app);
+        mark(&mut app, &["S-1", "S-2"]);
+        app
+    }
+
+    /// Put an item into the queue, as another process does.
+    fn queue_elsewhere(app: &mut App, key: &str) {
+        let agent = QueuedAgent::from_config(&app.config, None);
+        let (store, board, config) = (&mut app.store, &app.board, &app.config);
+        queue_starts(store, board, config, &[key.to_string()], &agent).expect("queue");
+    }
+
+    /// The same for one whose agent some process is starting.
+    fn start_elsewhere(app: &mut App, key: &str) {
+        app.store
+            .remove_dependency(app.board.id, key, "S-3")
+            .expect("dependency");
+        queue_elsewhere(app, key);
+        assert!(queue(app)[0].1.is_starting());
+    }
+
+    fn queue(app: &App) -> Vec<(String, QueuedStart)> {
+        app.store.start_queue(app.board.id).expect("queue")
+    }
+
+    /// The queue in short: the keys, and the agents.
+    fn agents(app: &App) -> Vec<String> {
+        let queue = queue(app).into_iter();
+        queue
+            .map(|(key, queued)| format!("{key} {}", queued.agent))
+            .collect()
+    }
+
+    /// Start with codex, to tell it from what was in the queue before.
+    fn confirm(app: &mut App) {
+        let form = app.view.start_form.as_mut().expect("start form");
+        form.agent_kind = "codex".to_string();
+        form.field = StartField::Start;
+        press(app, KeyCode::Enter);
+    }
+
+    #[test]
+    fn what_is_queued_already_does_not_keep_the_other_marked_items_out() {
+        let mut app = app_with_marked_items_that_wait();
+        queue_elsewhere(&mut app, "S-1");
+        let before = queue(&app);
+
+        press(&mut app, KeyCode::Char('s'));
+        let form = app.view.start_form.as_mut().expect("start form");
+        assert_eq!(form.item_keys, ["S-1", "S-2"]);
+        form.dry_run = true;
+        let shown = screen(&app);
+        for shows in [
+            "Start S-2",
+            "S-2  waits for S-3",
+            "S-1  already queued · waits for S-3",
+        ] {
+            assert!(shown.contains(shows), "{shows}: {shown}");
+        }
+        app.run_start();
+        let preview = app.view.prompt_preview.take().expect("preview");
+        assert_eq!(
+            preview.text,
+            "S-2: waits for S-3\n\n---\n\nS-1: already queued · waits for S-3"
+        );
+        assert_eq!(queue(&app), before, "a dry run queues nothing");
+
+        press(&mut app, KeyCode::Char('s'));
+        confirm(&mut app);
+        assert!(app.view.start_form.is_none(), "{}", app.view.status);
+        assert_eq!(
+            app.view.status,
+            "queued to start by itself: S-2 · in the start queue already: S-1"
+        );
+        assert!(!app.view.status_is_error && app.starting.is_empty());
+        assert!(app.view.marked.is_empty(), "`s` is about one item again");
+        assert_eq!(agents(&app), ["S-1 claude", "S-2 codex"]);
+        assert_eq!(queue(&app)[..1], before, "its place and its agent");
+    }
+
+    #[test]
+    fn the_hint_about_marked_items_in_the_queue_leads_out_of_it() {
+        let mut app = app_with_marked_items_that_wait();
+        for key in ["S-1", "S-2"] {
+            queue_elsewhere(&mut app, key);
+        }
+        app.select_item("S-2");
+
+        press(&mut app, KeyCode::Char('s'));
+        assert!(app.view.start_form.is_none() && app.view.round_dialog.is_none());
+        let hint = "press Esc to clear the marks, then s on an item to take it out";
+        assert!(app.view.status.ends_with(hint), "{}", app.view.status);
+        assert!(app.view.status_is_error);
+
+        for key in [KeyCode::Esc, KeyCode::Char('s')] {
+            press(&mut app, key);
+        }
+        assert!(screen(&app).contains("Leave the queue"));
+        for key in ['c', 'y'] {
+            press(&mut app, KeyCode::Char(key));
+        }
+        assert_eq!(
+            app.view.status,
+            "S-2: taken out of the queue; it stays Ready"
+        );
+        assert_eq!(agents(&app), ["S-1 claude"]);
+    }
+
+    /// Each time once with a form that has noticed, and once with one that has not.
+    #[test]
+    fn the_queue_changes_while_the_start_form_is_open() {
+        type Change = fn(&mut App);
+        struct Case {
+            what: &'static str,
+            before: Change,
+            meanwhile: Change,
+            /// What is in the queue once the form is confirmed.
+            queue: &'static [&'static str],
+        }
+        let cases = [
+            Case {
+                what: "S-1 enters the queue",
+                before: |_| (),
+                meanwhile: |app| queue_elsewhere(app, "S-1"),
+                queue: &["S-1 claude", "S-2 codex"],
+            },
+            Case {
+                what: "S-1 is being started, by this board",
+                before: |_| (),
+                meanwhile: |app| {
+                    start_elsewhere(app, "S-1");
+                    app.starting.insert("S-1".to_string(), SpawnKind::Start);
+                },
+                queue: &["S-1 claude", "S-2 codex"],
+            },
+            Case {
+                what: "S-1 is taken out of the queue",
+                before: |app| queue_elsewhere(app, "S-1"),
+                meanwhile: |app| {
+                    let id = queue(app)[0].1.id;
+                    assert!(app.store.unqueue_start(id, None).expect("unqueue"));
+                },
+                queue: &["S-1 codex", "S-2 codex"],
+            },
+            Case {
+                what: "the agent of S-1 is at work",
+                before: |app| start_elsewhere(app, "S-1"),
+                meanwhile: |app| {
+                    app.store
+                        .move_item(app.board.id, "S-1", Status::InProgress)
+                        .expect("move");
+                },
+                queue: &["S-2 codex"],
+            },
+        ];
+        for Case {
+            what,
+            before,
+            meanwhile,
+            queue,
+        } in cases
+        {
+            for notices in [true, false] {
+                let mut app = app_with_marked_items_that_wait();
+                before(&mut app);
+                press(&mut app, KeyCode::Char('s'));
+                meanwhile(&mut app);
+                if notices {
+                    // It is read again more than once while the form is open.
+                    app.refresh_start_form();
+                    app.refresh_start_form();
+                }
+                let was_starting = app.starting.len();
+
+                confirm(&mut app);
+
+                let status = &app.view.status;
+                assert!(app.view.start_form.is_none(), "{what}: {status}");
+                assert!(!app.view.status_is_error, "{what}: {status}");
+                assert_eq!(agents(&app), queue, "{what}, {notices}");
+                assert_eq!(app.starting.len(), was_starting, "{what}: once");
+                assert!(app.view.marked.is_empty(), "{what}");
+            }
+        }
+    }
+
+    /// All of them have entered the queue while the form was open.
+    #[test]
+    fn a_start_form_with_nothing_left_to_start_says_how_to_leave_the_queue() {
+        let mut app = app_with_marked_items_that_wait();
+        press(&mut app, KeyCode::Char('s'));
+        for key in ["S-1", "S-2"] {
+            queue_elsewhere(&mut app, key);
+        }
+        confirm(&mut app);
+        assert!(app.view.start_form.is_none());
+        assert!(
+            app.view.status.contains("press Esc to clear the marks"),
+            "{}",
+            app.view.status
+        );
+        assert_eq!(agents(&app), ["S-1 claude", "S-2 claude"]);
+
+        // Without marks, `s` is enough.
+        let mut app = app_with_marked_items_that_wait();
+        app.view.marked.clear();
+        app.select_item("S-1");
+        press(&mut app, KeyCode::Char('s'));
+        queue_elsewhere(&mut app, "S-1");
+        confirm(&mut app);
+        assert_eq!(
+            app.view.status,
+            "S-1 is in the start queue already; press s to take it out of the queue"
+        );
+        press(&mut app, KeyCode::Char('s'));
+        assert!(app.view.round_dialog.is_some());
+
+        // Nothing is left of the form if its only item is at work by now.
+        let mut app = app_with_marked_items_that_wait();
+        mark(&mut app, &["S-1"]);
+        press(&mut app, KeyCode::Char('s'));
+        start_elsewhere(&mut app, "S-1");
+        app.refresh_start_form();
+        app.store
+            .move_item(app.board.id, "S-1", Status::InProgress)
+            .expect("move");
+        app.refresh_start_form();
+        confirm(&mut app);
+        assert_eq!(
+            app.view.status,
+            "start: S-1 is In Progress; move it to Ready before starting"
+        );
     }
 
     #[test]

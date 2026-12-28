@@ -173,6 +173,31 @@ pub struct NewQueuedStart<'a> {
     pub limit: Option<u32>,
 }
 
+/// What becomes of items of which some may be in the Start Queue already.
+#[derive(Debug, Clone)]
+pub struct NewStarts {
+    /// Those that were not, as [`Store::queue_starts`] returns them.
+    pub queued: Vec<(Item, QueuedStart)>,
+    /// Those that were, with their keys and in the order of the queue. They stay as they
+    /// are, and whoever started them goes on with that.
+    pub kept: Vec<(String, QueuedStart)>,
+}
+
+/// See [`Store::queue_new_starts`].
+fn queue_new_in_tx(
+    tx: &Transaction<'_>,
+    board_id: i64,
+    keys: &[String],
+    request: NewQueuedStart<'_>,
+) -> Result<NewStarts, StoreError> {
+    let mut kept = start_queue(tx, board_id)?;
+    kept.retain(|(key, _)| keys.contains(key));
+    let is_new = |key: &&String| !kept.iter().any(|(queued, _)| queued == *key);
+    let new: Vec<String> = keys.iter().filter(is_new).cloned().collect();
+    let queued = queue_in_tx(tx, board_id, &new, request)?;
+    Ok(NewStarts { queued, kept })
+}
+
 /// See [`Store::queue_starts`].
 fn queue_in_tx(
     tx: &Transaction<'_>,
@@ -270,6 +295,33 @@ impl Store {
         let queued = queue_in_tx(&tx, board_id, keys, request)?;
         tx.rollback()?;
         Ok(queued)
+    }
+
+    /// Like [`Self::queue_starts`], but the items that are in the queue already do not stand
+    /// in the way of the others.
+    pub fn queue_new_starts(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        request: NewQueuedStart<'_>,
+    ) -> Result<NewStarts, StoreError> {
+        let tx = self.write_tx()?;
+        let starts = queue_new_in_tx(&tx, board_id, keys, request)?;
+        tx.commit()?;
+        Ok(starts)
+    }
+
+    /// What [`Self::queue_new_starts`] would return at the moment. Nothing is changed.
+    pub fn preview_new_starts(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        request: NewQueuedStart<'_>,
+    ) -> Result<NewStarts, StoreError> {
+        let tx = self.write_tx()?;
+        let starts = queue_new_in_tx(&tx, board_id, keys, request)?;
+        tx.rollback()?;
+        Ok(starts)
     }
 
     /// The items of a board that wait to be started, or whose agent is being started, in
@@ -614,6 +666,64 @@ mod tests {
             error.to_string(),
             "S-1 is already in the start queue (starting its agent)"
         );
+    }
+
+    /// S-1 is being started, S-3 waits, and S-2 and S-4 are new.
+    #[test]
+    fn what_is_queued_already_stays_as_it_is_while_the_others_are_queued() {
+        let mut store = store();
+        let board = board(&mut store);
+        let keys: [String; 4] = ready_items(&mut store, &board);
+        store.queue_starts(board.id, &keys[..1], limit(1)).unwrap();
+        store.queue_starts(board.id, &keys[2..3], limit(1)).unwrap();
+        let before = store.start_queue(board.id).unwrap();
+        let codex = NewQueuedStart {
+            agent: "codex",
+            ..limit(3)
+        };
+        let short = |starts: &NewStarts| {
+            let queued = starts.queued.iter();
+            let queued = queued.map(|(item, queued)| format!("{} {}", item.key, queued.outlook()));
+            let kept = starts.kept.iter();
+            let kept = kept.map(|(key, queued)| format!("{key} {}", queued.already()));
+            [queued.collect::<Vec<_>>(), kept.collect()]
+        };
+        let expected = [
+            // One of the two free places is for S-3, although nobody has noticed yet.
+            vec![
+                "S-2 starts now",
+                "S-4 waits until In Progress has room, 1 ahead",
+            ],
+            vec![
+                "S-1 starting already",
+                "S-3 already queued · next once In Progress has room",
+            ],
+        ];
+
+        let shuffled = ["S-3", "S-2", "S-1", "S-4"].map(str::to_string);
+        let preview = store
+            .preview_new_starts(board.id, &shuffled, codex)
+            .unwrap();
+        assert_eq!(store.start_queue(board.id).unwrap(), before, "a preview");
+        let starts = store.queue_new_starts(board.id, &shuffled, codex).unwrap();
+        assert_eq!(short(&preview), short(&starts));
+        assert_eq!(short(&starts), expected);
+        let after = store.start_queue(board.id).unwrap();
+        assert_eq!(after[..2], before, "their places and their agents");
+        let keys: Vec<&str> = after.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["S-1", "S-3", "S-2", "S-4"]);
+
+        // Nobody has to start anything a second time.
+        let again = store.queue_new_starts(board.id, &shuffled, codex).unwrap();
+        assert!(again.queued.is_empty() && again.kept.len() == 4);
+        assert_eq!(store.start_queue(board.id).unwrap(), after);
+
+        // Another item that cannot be started still stops everything.
+        store.unqueue_start(after[2].1.id, None).unwrap();
+        store.move_item(board.id, "S-4", Status::Backlog).unwrap();
+        let error = store.queue_new_starts(board.id, &shuffled, codex);
+        assert!(matches!(error, Err(StoreError::ItemNotReady(_))));
+        assert_eq!(store.start_queue(board.id).unwrap().len(), 2);
     }
 
     #[test]

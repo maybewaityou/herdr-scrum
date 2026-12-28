@@ -103,6 +103,23 @@ impl QueuedStart {
         }
     }
 
+    /// The same for a human who wants the item started, although it is in the queue already.
+    pub fn already(&self) -> Message {
+        if self.is_starting() {
+            return Message::new("starting already", []);
+        }
+        if self.has_open_dependencies() {
+            return Message::new("already queued · waits for {}", [self.waits_for.join(", ")]);
+        }
+        match self.ahead {
+            0 => Message::new("already queued · next once In Progress has room", []),
+            ahead => {
+                let ahead = ahead.to_string();
+                Message::new("already queued · waits for room, {} ahead", [ahead])
+            }
+        }
+    }
+
     /// What will become of an item that is about to be queued.
     pub fn outlook(&self) -> Message {
         if self.is_starting() {
@@ -142,16 +159,22 @@ mod tests {
         };
         let mut says = |change: fn(&mut QueuedStart)| {
             change(&mut queued);
-            [queued.standing(), queued.outlook()].map(|message| message.to_string())
+            [queued.standing(), queued.already(), queued.outlook()]
+                .map(|message| message.to_string())
         };
         assert_eq!(
             says(|_| ()),
-            ["queued to start · waits for S-1, S-2", "waits for S-1, S-2"]
+            [
+                "queued to start · waits for S-1, S-2",
+                "already queued · waits for S-1, S-2",
+                "waits for S-1, S-2"
+            ]
         );
         assert_eq!(
             says(|queued| queued.waits_for.clear()),
             [
                 "queued to start · waits for room, 2 ahead",
+                "already queued · waits for room, 2 ahead",
                 "waits until In Progress has room, 2 ahead"
             ]
         );
@@ -159,12 +182,13 @@ mod tests {
             says(|queued| queued.ahead = 0),
             [
                 "queued to start · next once In Progress has room",
+                "already queued · next once In Progress has room",
                 "waits until In Progress has room"
             ]
         );
         assert_eq!(
             says(|queued| queued.starting_since = Some(String::new())),
-            ["starting its agent", "starts now"]
+            ["starting its agent", "starting already", "starts now"]
         );
         // Whoever has looked at it before is told what became of it.
         assert_eq!(

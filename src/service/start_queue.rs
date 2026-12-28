@@ -25,7 +25,7 @@ use super::start::{
 use crate::config::{self, Config};
 use crate::domain::{Board, Item, QueuedStart, Status};
 use crate::herdr::Herdr;
-use crate::store::{NewQueuedStart, Store, StoreError};
+use crate::store::{NewQueuedStart, NewStarts, Store, StoreError};
 
 /// Name of the lock that shows that some process starts the agent of an entry.
 fn lock_name(id: i64) -> String {
@@ -84,6 +84,31 @@ pub fn preview_starts(
     Ok(store.preview_starts(board.id, keys, request(config, agent))?)
 }
 
+/// Like [`queue_starts`], but items that are in the queue already stay there as they are,
+/// and do not keep the others out. Only what was `queued` goes to [`start_claimed`].
+pub fn queue_new_starts(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+    agent: &QueuedAgent,
+) -> anyhow::Result<NewStarts> {
+    guard_new(store, board, keys)?;
+    Ok(store.queue_new_starts(board.id, keys, request(config, agent))?)
+}
+
+/// What [`queue_new_starts`] would do at the moment, without doing it.
+pub fn preview_new_starts(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+    agent: &QueuedAgent,
+) -> anyhow::Result<NewStarts> {
+    guard_new(store, board, keys)?;
+    Ok(store.preview_new_starts(board.id, keys, request(config, agent))?)
+}
+
 fn request<'a>(config: &Config, agent: &'a QueuedAgent) -> NewQueuedStart<'a> {
     NewQueuedStart {
         agent: &agent.kind,
@@ -102,6 +127,16 @@ fn guard_queueable(store: &Store, board: &Board, keys: &[String]) -> anyhow::Res
         // Waiting for the dependencies is what the queue is for.
         guard_start(store, board, item, true)?;
         Ok(store.guard_start_not_queued(item)?)
+    })?;
+    Ok(())
+}
+
+fn guard_new(store: &Store, board: &Board, keys: &[String]) -> anyhow::Result<()> {
+    load_items(store, board, keys, |item| {
+        if store.queued_start(item)?.is_some() {
+            return Ok(());
+        }
+        guard_start(store, board, item, true)
     })?;
     Ok(())
 }

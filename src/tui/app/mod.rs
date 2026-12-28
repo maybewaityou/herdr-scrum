@@ -65,7 +65,7 @@ pub use self::forms::{
 };
 // Only the UI tests name these directly.
 #[cfg(test)]
-pub use self::forms::{DropdownTarget, SprintChoice};
+pub use self::forms::{DropdownTarget, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 #[cfg(test)]
 pub use self::view::BoardList;

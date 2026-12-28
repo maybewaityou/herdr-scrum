@@ -328,6 +328,13 @@ fn a_queued_item_says_so_and_needs_nobody() {
         left.contains("S-2 is out of the start queue; it stays Ready"),
         "{left}"
     );
+    // One is enough for that. Only the board leaves it out and queues the others.
+    let again = queue
+        .board
+        .fails(&["item", "start", "S-2", "S-3", "--queue"]);
+    assert!(again.contains("`item unqueue S-3`"), "{again}");
+    assert!(!again.contains("`item unqueue S-2`"), "{again}");
+    assert_eq!(queue.show(2)["queued_start"], Value::Null);
     let left = queue.json(&["item", "unqueue", "S-3", "--json"]);
     assert_eq!(left, json!([{ "key": "S-3", "was_starting": false }]));
     let nothing = queue.board.fails(&["item", "unqueue", "S-3"]);

@@ -59,6 +59,33 @@ fn marked_items_start_or_wait_as_the_dialog_says() {
 }
 
 #[test]
+fn an_item_in_the_queue_does_not_keep_the_other_marked_ones_out() {
+    let mut board = board();
+    board.scrum(&["item", "start", "S-2", "--queue", "--json"]);
+    // Without the mark of S-1, everything is in the queue. The hint says what to press.
+    board.send("k s");
+    board.wait_to_see("all marked items are queued already; press Esc to clear");
+    board.send("\x1b");
+    board.wait_to_see("selection cleared");
+    board.send("js");
+    board.wait_to_see("c Leave the queue");
+    board.send("cy");
+    board.wait_to_see("S-2: taken out of the queue; it stays Ready");
+    assert_eq!(queued(&board, "S-2"), Value::Null);
+
+    board.scrum(&["item", "start", "S-2", "--queue", "--json"]);
+    let before = queued(&board, "S-2");
+    assert_eq!(before["waits_for"][0], "S-1");
+    board.send(" k s");
+    board.wait_to_see("S-1  starts now");
+    board.wait_to_see("S-2  already queued · waits for S-1");
+    board.send("\t\t\r");
+    board.wait_until("started", |_| started(&board) == 1);
+    board.wait_to_see("Review (1)");
+    assert_eq!(queued(&board, "S-2"), before, "nothing changes for it");
+}
+
+#[test]
 fn an_item_is_taken_out_of_the_queue_while_its_agent_starts() {
     let mut board = board();
     let slow = Switch::on(&board, "agents_slow");

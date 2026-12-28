@@ -132,13 +132,26 @@ fn an_item_in_the_start_queue() {
     app.store
         .queue_starts(app.board.id, &keys, request)
         .expect("queue");
-    mark(&mut app, &["S-1", "S-2"]);
+    mark(&mut app, &["S-1"]);
 
     assert_eq!(
         refused(&mut app, |app| press(app, KeyCode::Char('s'))),
         [
-            "S-1 is in the start queue already; press s to take it out of the queue",
-            "S-1 已经在启动队列里；按 s 可以取消排队",
+            "all marked items are queued already; press Esc to clear the marks, \
+             then s on an item to take it out",
+            "标记的工作项都已经在启动队列里；先按 Esc 清除标记，再在工作项上按 s 取消排队",
+        ]
+    );
+    // Only another item that cannot be started stands in the way.
+    app.store
+        .move_item(app.board.id, "S-2", Status::Backlog)
+        .expect("move");
+    mark(&mut app, &["S-1", "S-2"]);
+    assert_eq!(
+        refused(&mut app, |app| press(app, KeyCode::Char('s'))),
+        [
+            "S-2 is Backlog; move it to Ready before starting",
+            "S-2 处于“待办”状态；请先把它移到“就绪”，再启动",
         ]
     );
 }

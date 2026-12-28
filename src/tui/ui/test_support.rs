@@ -16,7 +16,7 @@ use crate::domain::{
 use crate::service::BoardOverview;
 use crate::service::retro::build_retro;
 use crate::store::Store;
-use crate::tui::app::{BoardView, ListedBoard, RetroView};
+use crate::tui::app::{BoardView, ListedBoard, PlannedStart, RetroView};
 use crate::tui::ui::StatusText;
 
 pub(super) fn sample_view() -> BoardView {
@@ -199,6 +199,23 @@ pub(super) fn starting(item_id: i64) -> QueuedStart {
     QueuedStart {
         starting_since: Some("2026-12-10T00:05:00Z".to_string()),
         ..queued_start(item_id, &[], 0)
+    }
+}
+
+/// An item in the form that starts agents, which has not been in the queue before.
+pub(super) fn planned(key: &str, queued: QueuedStart) -> PlannedStart {
+    PlannedStart {
+        key: key.to_string(),
+        queued,
+        is_kept: false,
+    }
+}
+
+/// One that has.
+pub(super) fn kept(key: &str, queued: QueuedStart) -> PlannedStart {
+    PlannedStart {
+        is_kept: true,
+        ..planned(key, queued)
     }
 }
 

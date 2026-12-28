@@ -578,6 +578,14 @@ mod tests {
                 merged[1],
             ),
             (
+                StoreError::WaitsToBeStarted {
+                    key: key(),
+                    standing: Message::new("starting its agent", []),
+                },
+                "S-1 is in the start queue already; press s to take it out of the queue",
+                "S-1 已经在启动队列里；按 s 可以取消排队",
+            ),
+            (
                 StoreError::ReviewSelfAgent(key()),
                 "S-1 cannot be reviewed by the agent that implements it",
                 "S-1 不能由实现它的 Agent 审核",
