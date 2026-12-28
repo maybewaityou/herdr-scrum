@@ -17,6 +17,11 @@ use crate::common::*;
 
 const LEFT: &str = "\x1b[?1049l";
 
+/// ratatui writes this once for each frame, at its end.
+pub const FRAME: &str = "\x1b[?25l";
+/// The same for a frame with a visible cursor. The place of the cursor comes after it.
+const FRAME_WITH_CURSOR: &str = "\x1b[?25h";
+
 /// A board with one item, open in a terminal.
 pub struct Screen {
     root: tempfile::TempDir,
@@ -135,7 +140,7 @@ impl Screen {
         String::from_utf8_lossy(&self.output.lock().expect("output")).into_owned()
     }
 
-    /// What the user sees now, line by line.
+    /// The last complete frame, line by line.
     pub fn shown(&self) -> String {
         shown(&self.output())
     }
@@ -144,8 +149,17 @@ impl Screen {
     #[track_caller]
     pub fn wait_until(&self, what: &str, is_shown: impl Fn(&str) -> bool) {
         let start = Instant::now();
-        while !is_shown(&self.shown()) {
-            let shown = self.shown();
+        let (mut drawn, mut shown) = (None, String::new());
+        loop {
+            // It is drawn from the very beginning, which takes far too long to do it again
+            // for nothing.
+            let written = Some(self.output.lock().expect("output").len());
+            if drawn != written {
+                (drawn, shown) = (written, self.shown());
+            }
+            if is_shown(&shown) {
+                break;
+            }
             assert!(start.elapsed() < PATIENCE, "not {what}:\n{shown}");
             sleep(Duration::from_millis(5));
         }
@@ -213,12 +227,27 @@ impl Drop for Screen {
     }
 }
 
-/// What a terminal shows after `output`. It knows the sequences that place text and
-/// clear the screen, and skips the others, such as colours.
+/// `output` up to the end of its last frame. What follows is the beginning of a frame that
+/// is still on its way: on the screen, its upper rows would be new and the others old.
+pub fn complete_frames(output: &str) -> &str {
+    let hidden = output.rfind(FRAME).map(|start| start + FRAME.len());
+    let mut visible = output.rmatch_indices(FRAME_WITH_CURSOR);
+    let visible = visible.find_map(|(start, shown)| {
+        let start = start + shown.len();
+        let place = output[start..].strip_prefix("\x1b[")?;
+        let numbers = place.find(|it: char| !it.is_ascii_digit() && it != ';')?;
+        let is_place = place[numbers..].starts_with('H');
+        is_place.then_some(start + "\x1b[".len() + numbers + "H".len())
+    });
+    &output[..hidden.max(visible).unwrap_or(0)]
+}
+
+/// What a terminal shows after the last complete frame in `output`. It knows the sequences
+/// that place text and clear the screen, and skips the others, such as colours.
 fn shown(output: &str) -> String {
     let mut rows = vec![vec![' '; 120]; 40];
     let (mut row, mut column) = (0, 0);
-    let mut output = output.chars();
+    let mut output = complete_frames(output).chars();
     while let Some(character) = output.next() {
         if character != '\x1b' {
             if let Some(cell) = rows.get_mut(row).and_then(|row| row.get_mut(column)) {
@@ -252,4 +281,38 @@ fn shown(output: &str) -> String {
     }
     let rows: Vec<String> = rows.into_iter().map(String::from_iter).collect();
     rows.join("\n")
+}
+
+/// The next frame may have arrived up to any point, also in the middle of its end.
+#[test]
+fn only_complete_frames_are_shown() {
+    let ends = [FRAME, "\x1b[?25h\x1b[2;4H"];
+    let frame = |text: &str, end: &str| format!("\x1b[1;1H{text}\x1b[2;1H{text}{end}");
+    let rows = |output: &str| {
+        let shown = shown(output);
+        let mut rows = shown.lines().map(|row| row.trim_end().to_string());
+        [rows.next().expect("a row"), rows.next().expect("a row")]
+    };
+    for (end, next_end) in ends.iter().flat_map(|end| ends.map(|next| (end, next))) {
+        let (old, new) = (frame("old", end), frame("new", next_end));
+        for arrived in 0..new.len() {
+            let output = format!("{old}{}", &new[..arrived]);
+            assert_eq!(rows(&output), ["old", "old"], "{output:?}");
+        }
+        assert_eq!(rows(&format!("{old}{new}")), ["new", "new"]);
+        assert_eq!(rows(&new[..new.len() - 1]), ["", ""], "no frame yet");
+    }
+}
+
+/// The sprint planner has a cursor.
+#[test]
+fn a_board_with_a_cursor_is_shown_as_well() {
+    let mut board = Screen::open("");
+    board.wait_to_see("▸ S-1");
+    assert!(!board.output().contains(FRAME_WITH_CURSOR));
+    board.send("G");
+    board.wait_to_see("describe requirements");
+    board.send("\x1b[200~Walrus\x1b[201~");
+    board.wait_to_see("> Walrus_");
+    assert!(board.output().contains(FRAME_WITH_CURSOR));
 }

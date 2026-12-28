@@ -4,10 +4,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::screen::Screen;
-
-/// ratatui writes this once for each frame.
-const FRAME: &str = "\x1b[?25l";
+use crate::screen::{FRAME, Screen};
 
 #[test]
 fn the_time_on_a_card_goes_on_by_itself_and_nothing_else_is_drawn() {
