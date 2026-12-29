@@ -225,7 +225,7 @@ fn do_what_was_asked_for(
     }
     if let Some(item_key) = app.take_edit_request() {
         suspend_terminal(terminal, input)?;
-        let result = edit_item_interactive(&mut app.store, &app.board, &item_key);
+        let result = edit_item_interactive(&mut app.store, &app.board, &app.config, &item_key);
         resume_terminal(terminal, mouse)?;
         match result {
             Ok(item) => app.view.info(status_text!("{} updated", item.key)),

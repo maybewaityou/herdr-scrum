@@ -50,7 +50,7 @@ pub enum HubError {
     )]
     FileMismatch,
 
-    /// The Hub deletes a copy of a board as soon as it has a newer one.
+    /// The Hub only keeps a Replaced Copy for a while. One from before that deletes it at once.
     #[error("the hub does not have this file any more; it may have a newer one")]
     FileGone,
 

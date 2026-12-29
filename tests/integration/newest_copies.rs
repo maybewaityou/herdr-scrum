@@ -57,8 +57,9 @@ fn a_command_shows_what_has_just_changed_on_the_main_machine() {
     ];
     for (change, command, shows) in changes {
         forget_the_last_question(&machines);
-        // Two copies are never closer together, and by then nobody is waiting for one.
+        // By then the main machine knows that nobody is waiting for a copy.
         sleep(Duration::from_millis(2_500));
+        mac.wait_until_a_copy_may_follow();
         mac.ok(change);
         let [shown, says] = texts(mini.run(command));
         assert!(shown.contains(shows), "{command:?}: {shown}{says}");

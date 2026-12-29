@@ -448,7 +448,8 @@ pub(super) fn check_in_with(
             announce_shared(store, config);
             // Somebody may just have said which commits are missing there.
             let bases = send_base_branches(store, &mut exchange);
-            let handed_over = hand_over_copies(store, &mut exchange);
+            let keeps_replaced = !me.keeps_replaced_for.is_zero();
+            let handed_over = hand_over_copies(store, &mut exchange, keeps_replaced);
             let fetched = fetch_copies(store, &mut exchange);
             unshared?;
             let next = [overdue?, messages?, bases?, handed_over?, fetched?];

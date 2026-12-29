@@ -16,6 +16,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::PreparationStep;
+use super::assign::excluded_here;
 use super::auto_review::tab::{self, Alive};
 use super::auto_review::{Notice, Progress};
 use super::dispatch::queued;
@@ -76,7 +77,7 @@ pub fn queue_starts(
     keys: &[String],
     agent: &QueuedAgent,
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
-    queued::guard_queueable(store, board, keys, None)?;
+    queued::guard_queueable(store, board, config, keys, None)?;
     let request = request(store, config, agent)?;
     Ok(store.queue_starts(board.id, keys, request)?)
 }
@@ -90,7 +91,7 @@ pub fn queue_starts_on(
     on: &str,
     agent: &QueuedAgent,
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
-    queued::guard_queueable(store, board, keys, Some(on))?;
+    queued::guard_queueable(store, board, config, keys, Some(on))?;
     let request = request(store, config, agent)?;
     Ok(store.queue_starts_on(board.id, keys, on, request)?)
 }
@@ -105,7 +106,7 @@ pub fn preview_starts(
     on: Option<&str>,
     agent: &QueuedAgent,
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
-    queued::guard_queueable(store, board, keys, on)?;
+    queued::guard_queueable(store, board, config, keys, on)?;
     let request = request(store, config, agent)?;
     let mut items = match on {
         Some(on) => store.preview_starts_on(board.id, keys, on, request)?,
@@ -127,7 +128,7 @@ pub fn queue_new_starts(
     keys: &[String],
     agent: &QueuedAgent,
 ) -> anyhow::Result<NewStarts> {
-    guard_new(store, board, keys)?;
+    guard_new(store, board, config, keys)?;
     let request = request(store, config, agent)?;
     let mut starts = store.queue_new_starts(board.id, keys, request)?;
     queued::preview(store, board, config, &mut starts.queued)?;
@@ -142,7 +143,7 @@ pub fn preview_new_starts(
     keys: &[String],
     agent: &QueuedAgent,
 ) -> anyhow::Result<NewStarts> {
-    guard_new(store, board, keys)?;
+    guard_new(store, board, config, keys)?;
     let request = request(store, config, agent)?;
     let mut starts = store.preview_new_starts(board.id, keys, request)?;
     queued::preview(store, board, config, &mut starts.queued)?;
@@ -162,7 +163,7 @@ fn request<'a>(
     })
 }
 
-fn guard_new(store: &Store, board: &Board, keys: &[String]) -> anyhow::Result<()> {
+fn guard_new(store: &Store, board: &Board, config: &Config, keys: &[String]) -> anyhow::Result<()> {
     let mut new = Vec::with_capacity(keys.len());
     for key in keys {
         let item = store.get_item(board.id, key)?;
@@ -171,7 +172,7 @@ fn guard_new(store: &Store, board: &Board, keys: &[String]) -> anyhow::Result<()
             new.push(key.clone());
         }
     }
-    queued::guard_queueable(store, board, &new, None)
+    queued::guard_queueable(store, board, config, &new, None)
 }
 
 /// Start the agents of those `items` on this computer whose turn it is, which this process has
@@ -234,6 +235,9 @@ fn try_advance(
     for (_, queued) in store.start_queue(board.id)? {
         end_interrupted(store, board, &queued)?;
     }
+    if let Some(machine) = excluded_here(store, config)? {
+        return give_up_here(store, board, &machine);
+    }
     let limit = limit_here(store, config)?;
     // Places for items that another Herdr session is about to start.
     let mut reserved = 0;
@@ -261,6 +265,18 @@ fn try_advance(
         progress
             .notices
             .extend(launch(store, herdr, board, &item, &queued)?);
+    }
+    Ok(())
+}
+
+/// Leave the items to the human that wait for room on this computer, which its settings exclude
+/// as `machine`. One whose agent is being started goes on.
+fn give_up_here(store: &mut Store, board: &Board, machine: &str) -> anyhow::Result<()> {
+    let why = Refusal::excluded(machine).to_string();
+    for (_, queued) in store.start_queue(board.id)? {
+        if queued.destination.is_none() && !queued.is_starting() {
+            store.fail_queued_start(queued.id, &why)?;
+        }
     }
     Ok(())
 }

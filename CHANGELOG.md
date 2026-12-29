@@ -481,6 +481,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   if you had bound another action to `,`, that one keeps it. For this and for everything else
   that opens an editor, the first of `nvim`, `vim` and `vi` that is installed opens if neither
   `$VISUAL` nor `$EDITOR` is set. It was always `vi`.
+- `[machines.NAME]` in the `config.toml` of the main machine says which machines get new items. With
+  `assign = false`, no item can be assigned to that machine or started on it, and what waits for it
+  in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, is only
+  shown so far. `hub status`, `doctor` and the list of `M` show both.
 
 ### Changed
 
@@ -1105,6 +1109,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A command that reads a joined board keeps what the hub has already told it when its three
   seconds are over in the middle of the next question. It only said then that the hub did not
   answer in time.
+- Changes to a large shared board reach the other machines within seconds. Now and then they
+  took up to a minute, because the main machine waited for machines with a slow connection. These
+  now finish the copy that they are getting and go on with the newest, also if one takes several
+  attempts. This needs a hub that keeps replaced copies; with an older one, all is as before.
 
 ## [0.3.0] - 2026-12-26
 
