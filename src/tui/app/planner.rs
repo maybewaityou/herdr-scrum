@@ -206,7 +206,7 @@ impl App {
             config.sprint.forecast_sprints(),
         );
         let machines = assignable_machines(&self.store, &self.board, &config);
-        let machines: Vec<String> = machines.unwrap_or_default().into_iter().collect();
+        let machines = machines.unwrap_or_default();
         let result_session = session.clone();
         let tx = self.planner_tx.clone();
         std::thread::spawn(move || {
@@ -663,6 +663,18 @@ mod tests {
             app.view.planner.messages.last().expect("a message").text,
             "could not create the sprint: vps gets no new items: \
              `[machines.vps] assign = false` in config.toml"
+        );
+
+        let settings = "[machines.vps]\nmax_difficulty = \"easy\"\n";
+        app.config = toml::from_str(settings).unwrap();
+        app.view.planner_preview = plan("vps");
+        app.accept_planner_plan();
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
+        assert_eq!(
+            app.view.planner.messages.last().expect("a message").text,
+            "could not create the sprint: \"Do it\" is medium by default, and vps only takes items \
+             up to easy: `[machines.vps] max_difficulty = \"easy\"` in config.toml; change the \
+             difficulty of the item or this setting, or choose another machine"
         );
 
         app.view.planner_preview = plan("air");

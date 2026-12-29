@@ -25,7 +25,7 @@ pub(super) fn is_away_key(code: KeyCode, modifiers: KeyModifiers) -> bool {
 impl App {
     /// Ask whether the Machine called `name` is to be sent away. If it is away, it is back.
     pub(super) fn send_away_or_call_back(&mut self, name: &str) {
-        match SendAway::of(&self.store, name) {
+        match SendAway::of(&self.store, &self.config, name) {
             Ok(plan) if plan.away.is_some() => self.call_back(name),
             Ok(plan) => {
                 let scroll = Cell::default();
@@ -64,7 +64,7 @@ impl App {
     /// The items may have gone on since.
     pub(super) fn refresh_away(&mut self) -> Option<StatusText> {
         let dialog = self.view.away.as_mut()?;
-        match SendAway::of(&self.store, &dialog.plan.machine) {
+        match SendAway::of(&self.store, &self.config, &dialog.plan.machine) {
             Ok(plan) => {
                 dialog.plan = plan;
                 None
@@ -83,7 +83,7 @@ impl App {
         let name = dialog.plan.machine.clone();
         match code {
             KeyCode::Char('y' | 'Y') => self.send_away(&name, false),
-            KeyCode::Char('k' | 'K') if !dialog.plan.unfinished.is_empty() => {
+            KeyCode::Char('k' | 'K') if dialog.plan.hands_over() => {
                 self.send_away(&name, true);
             }
             // What the question was asked from is still open.
@@ -107,12 +107,20 @@ impl App {
                 return;
             }
         };
-        let mut status = if keep {
+        let items = sent.handed_over.join(", ");
+        let mut status = if items.is_empty() && !sent.staying.is_empty() {
             status_text!("{} gets no new items; it finishes what it has", name)
-        } else if sent.handed_over.is_empty() {
+        } else if items.is_empty() {
             status_text!("{} is away and gets no items", name)
+        } else if !sent.staying.is_empty() {
+            let staying = sent.staying.join(", ");
+            status_text!(
+                "{} is away; on their way to another machine: {}; finished there: {}",
+                name,
+                items,
+                staying
+            )
         } else {
-            let items = sent.handed_over.join(", ");
             status_text!(
                 "{} is away; on their way to another machine: {}",
                 name,
@@ -136,7 +144,7 @@ mod tests {
     use super::*;
 
     use crate::domain::Status;
-    use crate::store::{Store, dispatched_to_mini};
+    use crate::store::{Store, dispatched_to_mini, rate_hard};
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::Modal;
     use crate::tui::ui;
@@ -270,6 +278,31 @@ mod tests {
         ctrl_o(&mut app);
         assert_eq!(app.view.active_modal(), None);
         assert_eq!(away(&app.store), None);
+    }
+
+    #[test]
+    fn the_question_says_what_stays_because_nobody_else_takes_it() {
+        let mut app = board();
+        rate_hard(&app.store, "S-1");
+        let config = "[machines.mac]\nmax_difficulty = \"medium\"\n";
+        app.config = toml::from_str(config).expect("config");
+        press(&mut app, KeyCode::Char('M'));
+        press(&mut app, KeyCode::Char('i'));
+        press(&mut app, KeyCode::Char('n'));
+        ctrl_o(&mut app);
+        let shown = in_chinese(&app);
+        for part in [
+            "这些留在mini上做完，因为没有别的机器接受这么难的：",
+            "-S-1·进行中",
+        ] {
+            assert!(shown.contains(part), "no {part}: {shown}");
+        }
+        press(&mut app, KeyCode::Char('y'));
+        let status = app.view.status.to_string();
+        let expected = "mini gets no new items; it finishes what it has";
+        assert!(status.starts_with(expected), "{status}");
+        assert_eq!(away(&app.store), Some(false));
+        assert_eq!(first(&app), (Status::InProgress, Some("mini".to_string())));
     }
 
     #[test]

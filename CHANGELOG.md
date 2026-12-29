@@ -514,7 +514,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `hub away NAME`, or `Ctrl-O` in the list of `M`, takes a machine out for a while: it gets no new
   items, and what is not finished there goes on at another machine from the last saved progress,
   with uncommitted changes and before everything else in the start queue. The command first lists
-  the items. `--keep` lets the machine finish them, and `hub back NAME` ends it. With
+  the items. What no other machine takes, for example because it is too hard for them, stays.
+  `--keep` lets the machine finish everything, and `hub back NAME` ends it. With
   `[machines.NAME] hand_over_after_mins`, that also happens by itself to items that the queue gave
   to a machine, once it has been offline for that long. Without it, items wait as before. The
   database moves to schema v54.
@@ -770,6 +771,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   board shows the warning after `s` and `u` too, in Chinese on a Chinese board. `--queue`
   behaves as before, and an item dispatched to this computer does not warn at `item unblock`
   here, as its main machine keeps the count.
+- A machine can be limited to easier items: `max_difficulty = "medium"` in `[machines.NAME]` of the
+  main machine's `config.toml` lets it get medium and easy ones only. An item without a difficulty
+  counts as medium. The start queue only chooses machines that take the item. To assign a harder one
+  to it, in the CLI, on the board or in a plan, or to start one there is refused, with the reason
+  and what can be changed. An item in the start queue that its machine, or every machine of the
+  board, does not take any more leaves it and is up to you; what is at work goes on. `hub status`,
+  `doctor` and the list of `M` show the limit. `item transfer --copy` does not assign the copy to a
+  machine that does not take it, also because of `assign = false`, and says so.
 - If the config file has a name that is no setting, the board, the warning of a command and
   `doctor` say in which section it is. A setting that has ended up in a section although it
   belongs to the whole file, as after a section that was inserted at the start, is to be moved

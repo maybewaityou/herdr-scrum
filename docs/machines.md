@@ -137,6 +137,9 @@ hub:
 [machines.next-m6]
 priority = 1      # 1 is the first and 5 the last; 3 if it is not set
 
+[machines.next-m4]
+max_difficulty = "medium"   # medium and easy items only; all if it is not set
+
 [machines.cyber-arch]
 assign = false    # nothing new is started on this machine
 ```
@@ -160,11 +163,27 @@ assign = false    # nothing new is started on this machine
 chooses](#let-the-queue-choose-the-machine) one. As soon as one machine has a `priority`, also
 `priority = 3`, it does so for every item that you queue without a machine.
 
-`hub status`, `doctor` and the list of `M` show what differs from the defaults, such as `priority 1`
-or `no new items` (on the board `P1`). `hub status` and `doctor` also say after how long a machine
-[hands its items over](#when-a-machine-is-offline-for-too-long). `doctor` warns about a name that
-the hub does not know. How many items may be In Progress on a machine is a setting of its own,
-[`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
+**`max_difficulty`** is the hardest [difficulty](commands.md#difficulty) that a machine takes:
+`easy`, `medium` or `hard`. It gets items of this difficulty and easier ones. An item without a
+difficulty counts as medium.
+
+- [The queue](#let-the-queue-choose-the-machine) only chooses among the machines that take the
+  item, however early another one comes by its `priority`.
+- If you name the machine yourself, in the CLI, on the board or in a plan, a harder item is
+  refused, and so is its start there: `S-7 is hard, and next-m4 only takes items up to medium`.
+  Change the difficulty of the item or the setting, or choose another machine.
+- With the name of this computer, harder items do not start here. That includes those that are
+  assigned to no machine, unless the queue chooses another one for them.
+- An item that waits in the start queue leaves it, and it is your turn, once its machine does not
+  take it any more, or no machine of the board does. That is so after you have changed its
+  difficulty or a setting. An item that no machine takes cannot be queued in the first place.
+- What is at work on a machine goes on there, also with a Rework, however hard it turns out to be.
+
+`hub status`, `doctor` and the list of `M` show what differs from the defaults, such as
+`priority 1`, `up to medium` or `no new items` (on the board `P1`). `hub status` and `doctor` also
+say after how long a machine [hands its items over](#when-a-machine-is-offline-for-too-long).
+`doctor` warns about a name that the hub does not know. How many items may be In Progress on a
+machine is a setting of its own, [`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
 
 ### While a machine is offline
 
@@ -507,7 +526,8 @@ has the merged work it depends on, wherever that was done.
 - **If it cannot start there**, for one of the reasons [below](#when-it-does-not-start), it leaves
   the queue, and the next one gets its place. The same goes for an item that no machine can get
   any more, because you have revoked or [excluded](#which-machines-get-new-items) its machine or
-  ended the sharing, or because the machine has left the board.
+  ended the sharing, because the machine has left the board, or because the item is [too hard for
+  it](#which-machines-get-new-items).
 
 The queue never gives an item to another machine than the one that you have assigned it to.
 Nothing has to be open for it: the background timer sends what is due once a minute, and the [live
@@ -539,15 +559,16 @@ least one machine or `assign = false` for this computer. That counts for `s` on 
 `--anywhere` asks for it without such a setting, and cancels the assignment of items that have
 one. Otherwise, and always without `--queue`, items without a machine start on this computer.
 
-- **Which one.** Once everything the item depends on is Done, it goes to a machine that has
-  joined the board, is online, has room, is not [away](#take-a-machine-with-you), and is not
-  excluded with `assign = false`. The one with
-  the first `priority` gets it; among several, the one with the fewest items at work, then this
-  computer, then the first by name. This computer always counts as online, but is passed over
-  while no Herdr session on it can be reached.
+- **Which one.** Once everything the item depends on is Done, it goes to a machine that has joined
+  the board, is online, has room, is not [away](#take-a-machine-with-you), is not excluded with
+  `assign = false`, and takes items of this [difficulty](#which-machines-get-new-items). The one
+  with the first `priority` gets it; among several, the one with the fewest items at work, then this
+  computer, then the first by name. This computer always counts as online, but is passed over while
+  no Herdr session on it can be reached.
 - **If there is none**, the item waits, and goes to the first machine that comes online or gets
   room. The first in the queue chooses first. An item that is assigned to a machine waits only for
-  that one, and does not hold up the others.
+  that one, and does not hold up the others. If the item is too hard for every machine of the
+  board, it leaves the queue and is your turn.
 - **Without `[wip_limits]`** every machine always has room, so all items go to those with the first
   `priority` for as long as one of them is online.
 - **What you see.** The card says `▣ any → next-m6` for the machine that it would be now, or `▣ any
@@ -864,6 +885,10 @@ asks. Without a terminal it needs `--yes`.
   machine is away, another machine does that and gets the reason.
 - **What you assigned to it and is still in the start queue** waits until it is back. The command
   lists these items. Assign them to another machine if you do not want to wait.
+- **What no other machine takes** stays and is finished there, and so does its Rework. That is an
+  item which is [harder](#which-machines-get-new-items) than all others allow, or for which there is
+  no other machine. The command says which items these are, and why. As soon as another machine
+  takes such an item, for example because you have raised its `max_difficulty`, it goes on there.
 - **Nothing new gets there.** The queue passes it over, and you cannot assign an item to it.
 
 `hub away macbook-pro --keep` only does the last of these: what the machine is at work on is
@@ -897,10 +922,12 @@ hand_over_after_mins = 20
 - This only moves items for which the queue chose that machine. An item that you assigned to it
   yourself stays, and the notification names it. `hub away` hands those over as well.
 - A closed laptop that wakes up for a moment is not back. The minutes go on, and the queue does not
-  choose it, until it has been online for five minutes without a break.
+  choose it, until it has been online for five minutes without a break. In the meantime `hub status`
+  and the list of `M` say `back since`, and that the queue does not choose it yet.
 - After the hub or this computer was down, all machines seem to have been offline for long. So
   nothing is handed over until this computer has seen for two minutes that the machine is gone.
-- If no other machine can take the items, they stay where they are.
+- An item that no other machine takes stays where it is, for example because it is too hard for
+  them. The notification names it as well.
 - A machine that you sent away with `--keep` keeps its items.
 
 ## Remove a machine

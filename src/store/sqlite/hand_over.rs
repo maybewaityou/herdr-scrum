@@ -48,12 +48,12 @@ pub enum NotThere {
 #[derive(Debug, Clone, Copy)]
 pub struct HandOver<'a> {
     pub machine_id: &'a str,
-    /// Only those of this board. `None` for those of all.
-    pub board_id: Option<i64>,
     pub why: NotThere,
     /// Leave those there that the human has given to it. Only the Start Queue may think again
     /// about what it has chosen itself.
     pub only_chosen: bool,
+    /// The ids of the items that stay there, because no other Machine could go on with them.
+    pub staying: &'a [i64],
     /// The kind of the agent for an item of which nobody knows any more what it had.
     pub agent: &'a str,
 }
@@ -188,21 +188,31 @@ fn item_by_id(conn: &Connection, id: i64) -> Result<Item, StoreError> {
     Ok(conn.query_row(&select, [id], map_item)?)
 }
 
+/// What a [`HandOver`] takes from the Machine.
+fn to_hand_over(
+    conn: &Connection,
+    hand_over: HandOver<'_>,
+) -> Result<Vec<(Item, Dispatch)>, StoreError> {
+    let HandOver {
+        machine_id,
+        only_chosen,
+        staying,
+        ..
+    } = hand_over;
+    let mut items = unfinished(conn, machine_id, None, only_chosen)?;
+    items.retain(|(item, _)| !staying.contains(&item.id));
+    Ok(items)
+}
+
 /// See [`Store::hand_over`]. Only if it `waits_for_news`, an item can stay for now.
 fn hand_over_in_tx(
     tx: &Transaction<'_>,
     hand_over: HandOver<'_>,
     waits_for_news: bool,
 ) -> Result<Vec<HandedOver>, StoreError> {
-    let HandOver {
-        machine_id,
-        board_id,
-        only_chosen,
-        ..
-    } = hand_over;
     let mut handed_over = Vec::new();
-    for (item, open) in unfinished(tx, machine_id, board_id, only_chosen)? {
-        let news = params![open.id, PROGRESS, machine_id];
+    for (item, open) in to_hand_over(tx, hand_over)? {
+        let news = params![open.id, PROGRESS, hand_over.machine_id];
         if waits_for_news && tx.prepare_cached(HAS_NEWS)?.exists(news)? {
             continue;
         }
@@ -392,9 +402,9 @@ impl Handling<'_> {
         let item = item_by_id(tx, dispatch.item_id)?;
         let hand_over = HandOver {
             machine_id: &dispatch.machine_id,
-            board_id: None,
             why: NotThere::Away,
             only_chosen: false,
+            staying: &[],
             agent,
         };
         hand_over_one(tx, &item, dispatch, hand_over, false)
@@ -403,13 +413,15 @@ impl Handling<'_> {
 
 impl Store {
     /// Record that the human has sent a Machine away, and hand over what is not finished there,
-    /// unless they want to `keep` that there. If it was away already, it stays so since then.
+    /// unless they want to `keep` that there, or the item is one of those that are `staying`
+    /// anyway. If it was away already, it stays so since then.
     ///
     /// Whoever calls this has to call `live_connection::wake` afterwards.
     pub fn send_away(
         &mut self,
         machine_id: &str,
         keep: bool,
+        staying: &[i64],
         agent: &str,
     ) -> Result<Vec<HandedOver>, StoreError> {
         self.in_one_transaction(|handling| {
@@ -419,9 +431,9 @@ impl Store {
             }
             let hand_over = HandOver {
                 machine_id,
-                board_id: None,
                 why: NotThere::Away,
                 only_chosen: false,
+                staying,
                 agent,
             };
             hand_over_in_tx(&handling.0, hand_over, false)
@@ -443,16 +455,7 @@ impl Store {
     /// Whoever calls this has to call `live_connection::wake` afterwards.
     pub fn hand_over(&mut self, hand_over: HandOver<'_>) -> Result<Vec<HandedOver>, StoreError> {
         // Every step asks, and there is almost never anything.
-        let HandOver {
-            machine_id,
-            board_id,
-            only_chosen,
-            ..
-        } = hand_over;
-        if self
-            .unfinished_at(machine_id, board_id, only_chosen)?
-            .is_empty()
-        {
+        if to_hand_over(&self.conn, hand_over)?.is_empty() {
             return Ok(Vec::new());
         }
         let tx = self.write_tx()?;
@@ -461,7 +464,8 @@ impl Store {
         Ok(handed_over)
     }
 
-    /// The items that [`Self::hand_over`] would take from the Machine.
+    /// The items that are not finished at the Machine, with their Dispatches: only those of one
+    /// board, or that the Start Queue has chosen it for, if that is asked for.
     pub fn unfinished_at(
         &self,
         machine_id: &str,
@@ -603,16 +607,16 @@ mod tests {
     }
 
     fn away(store: &mut Store) -> Vec<String> {
-        let handed_over = store.send_away(MINI, false, "codex").expect("away");
+        let handed_over = store.send_away(MINI, false, &[], "codex").expect("away");
         handed_over.into_iter().map(|it| it.item.key).collect()
     }
 
     fn offline(only_chosen: bool) -> HandOver<'static> {
         HandOver {
             machine_id: MINI,
-            board_id: None,
             why: NotThere::Offline(SignedDuration::from_mins(25)),
             only_chosen,
+            staying: &[],
             agent: "codex",
         }
     }
@@ -834,7 +838,7 @@ mod tests {
     #[test]
     fn with_keep_and_in_review_an_item_stays_where_it_is() {
         let (mut store, board, dispatch) = mac();
-        let kept = store.send_away(MINI, true, "codex").expect("away");
+        let kept = store.send_away(MINI, true, &[], "codex").expect("away");
         assert!(kept.is_empty());
         let there = |store: &Store, dispatch: &TestDispatch| {
             let item = item(store, &board, &dispatch.key);
@@ -905,12 +909,12 @@ mod tests {
             Some("mini")
         );
 
-        // Only on the board that is meant.
-        let other_board = HandOver {
-            board_id: Some(board.id + 1),
+        // Nobody else could go on with it.
+        let staying = HandOver {
+            staying: &[item(&store, &board, &given.key).id],
             ..offline(false)
         };
-        assert!(store.hand_over(other_board).expect("hand over").is_empty());
+        assert!(store.hand_over(staying).expect("hand over").is_empty());
         assert_eq!(
             keys(store.hand_over(offline(false)).expect("hand over")),
             [given.key]

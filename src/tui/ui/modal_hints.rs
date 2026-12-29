@@ -4,6 +4,7 @@
 use super::help::{Hint, overlay_key};
 use crate::domain::ScrumEvent;
 use crate::service::Round;
+use crate::service::away::SendAway;
 use crate::tui::app::{
     BoardView, KeyAction, LinkField, MachinePicker, Modal, NewItemField, NoteAction, ReworkField,
     SprintEditField, SprintField, SprintMode, StartField, TakeBackDialog,
@@ -90,8 +91,7 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         },
         Modal::Away => {
             let plan = view.away.as_ref().map(|dialog| &dialog.plan);
-            let has_items = plan.is_some_and(|plan| !plan.unfinished.is_empty());
-            let keys = if has_items {
+            let keys = if plan.is_some_and(SendAway::hands_over) {
                 vec![("y", "Hand over"), ("k", "Keep them there"), SCROLL]
             } else {
                 vec![("y", "Send away"), SCROLL]

@@ -168,6 +168,13 @@ impl HubLink {
         absence.is_certain(self.listed_at?).then_some(absence.since)
     }
 
+    /// Since when another Machine is online again that has not been there, as long as that may be
+    /// only for a moment.
+    pub fn back_since(&self, name: &str, now: Timestamp) -> Option<Timestamp> {
+        let back_since = self.machine(name)?.absence?.back_since?;
+        (self.presence(name, now) == Presence::Online).then_some(back_since)
+    }
+
     /// Whether another Machine has not been there for `long` by `now`, and is not at the moment.
     pub fn has_been_absent_for(&self, name: &str, long: SignedDuration, now: Timestamp) -> bool {
         matches!(self.presence(name, now), Presence::Offline(_))

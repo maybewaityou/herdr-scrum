@@ -11,4 +11,6 @@ pub use sqlite::{
     StartAt, Starting, Store, StoreError, TakeOver, Told, Unmerged, WentOn, WorkGoesOn,
 };
 #[cfg(test)]
-pub use sqlite::{connect_to_sample_hub, dispatched_to_mini, link_in_session, received_from_mac};
+pub use sqlite::{
+    connect_to_sample_hub, dispatched_to_mini, link_in_session, rate_hard, received_from_mac,
+};

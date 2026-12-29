@@ -24,6 +24,7 @@ use crate::service::live_connection::{self, End, LiveState, LiveStatus};
 use crate::service::progress_back;
 use crate::service::received_rework;
 use crate::service::saved_progress;
+use crate::service::settling_since;
 use crate::service::watch::{BackgroundTimer, TimerStatus};
 use crate::store::Store;
 
@@ -369,6 +370,15 @@ fn print_machines(link: &HubLink, config: &Config) {
         if let Some(away) = machine.away {
             println!("    {:<name$}  {}", "", away_text(&machine.name, away));
         }
+        let settings = config.machine(&machine.name);
+        if let Some(since) = settling_since(link, &settings, &machine.name, now) {
+            let since = as_of(since);
+            println!(
+                "    {:<name$}  back since {since}: the queue chooses it again after 5 minutes \
+                 online",
+                ""
+            );
+        }
         if let Some(late) = late_text(link, &machine.name, now) {
             println!("    {:<name$}  {late}", "");
         }
@@ -380,10 +390,12 @@ pub(super) fn settings_text(settings: &MachineConfig) -> Option<String> {
     let priority = settings.own_priority();
     let priority = priority.map(|priority| format!("priority {priority}"));
     let excluded = (!settings.assign).then(|| "no new items".to_string());
+    let limit = settings.max_difficulty;
+    let limit = limit.map(|limit| format!("up to {limit}"));
     let hand_over = settings.hand_over_after();
     let hand_over = hand_over.map(|after| format!("hands over after {}", format_lasted(after)));
-    let texts = priority.into_iter().chain(excluded).chain(hand_over);
-    let texts: Vec<String> = texts.collect();
+    let texts = priority.into_iter().chain(limit).chain(excluded);
+    let texts: Vec<String> = texts.chain(hand_over).collect();
     (!texts.is_empty()).then(|| texts.join(", "))
 }
 
@@ -445,8 +457,11 @@ fn status_json(status: Option<&HubStatus>, config: &Config) -> serde_json::Value
                 "last_seen_at": machine.last_seen_at.map(|at| at.to_string()),
                 "priority": settings.rank(),
                 "assign": settings.assign,
+                "max_difficulty": settings.max_difficulty,
                 "hand_over_after_mins": settings.hand_over_after_mins,
                 "away": machine.away.map(away_json),
+                "back_since": settling_since(link, &settings, &machine.name, now)
+                    .map(|at| at.to_string()),
                 "without_live_connection_since": link
                     .late_since(&machine.name, now)
                     .map(|at| at.to_string()),
@@ -541,22 +556,23 @@ fn away(args: &HubAwayArgs) -> anyhow::Result<()> {
     let Some(name) = another(&store, args.name.as_deref())? else {
         return leaving::away(&mut store, args);
     };
-    let plan = SendAway::of(&store, name)?;
+    let config = Config::load();
+    let plan = SendAway::of(&store, &config, name)?;
     // Not to stdout, which is for the result.
-    if let Some(text) = plan.becomes(args.keep) {
+    for (text, items) in plan.groups(args.keep, as_of) {
         eprintln!("{text}");
-        for item in plan.items(as_of) {
+        for item in items {
             eprintln!("  {item}");
         }
     }
     for text in plan.rest(args.keep) {
         eprintln!("{text}");
     }
-    if !args.keep && !args.yes && !plan.unfinished.is_empty() {
+    if !args.keep && !args.yes && plan.hands_over() {
         confirm_away(name)?;
     }
 
-    let sent = send_away(&mut store, &Config::load(), name, args.keep)?;
+    let sent = send_away(&mut store, &config, name, args.keep)?;
     if args.json {
         let since = store.hub()?.and_then(|link| link.away(name));
         let names = |items: &[ItemThere]| items.iter().map(ItemThere::name).collect::<Vec<_>>();
@@ -564,6 +580,7 @@ fn away(args: &HubAwayArgs) -> anyhow::Result<()> {
             "machine": name,
             "away": since.map(away_json),
             "handed_over": sent.handed_over,
+            "staying": sent.staying,
             "in_review": names(&plan.reported),
             "waiting_for_it": names(&plan.waiting),
         });
@@ -573,6 +590,10 @@ fn away(args: &HubAwayArgs) -> anyhow::Result<()> {
         if !sent.handed_over.is_empty() {
             let items = sent.handed_over.join(", ");
             println!("on their way to another machine: {items}");
+        }
+        if !args.keep && !sent.staying.is_empty() {
+            let items = sent.staying.join(", ");
+            println!("no other machine could go on with these, so they stay there: {items}");
         }
         for (item, saved) in &sent.saved {
             println!("{item}: {saved}");

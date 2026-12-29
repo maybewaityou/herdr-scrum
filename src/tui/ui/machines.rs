@@ -17,6 +17,7 @@ use super::{
 };
 use crate::domain::facilitator::{OfflineWork, offline_work};
 use crate::domain::{HubLink, Item, Presence, QueuedStart};
+use crate::service;
 use crate::tui::app::{
     AwayDialog, BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog,
 };
@@ -143,14 +144,16 @@ fn listed_label(view: &BoardView, name: &str) -> Option<String> {
 }
 
 /// What the human wants of the Machine other than of all: its priority, written as that of an
-/// item is on the board, and that it gets no new items.
+/// item is on the board, how hard its items may be, and that it gets no new ones.
 fn settings_label(picker: &MachinePicker, name: &str) -> Option<String> {
     let settings = picker.settings.get(name)?;
     let priority = settings
         .own_priority()
         .map(|priority| format!("P{priority}"));
     let excluded = (!settings.assign).then(|| tr("no new items").to_string());
-    let labels: Vec<String> = priority.into_iter().chain(excluded).collect();
+    let limit = settings.max_difficulty;
+    let limit = limit.map(|limit| fill("up to {}", &[tr(limit.as_str())]));
+    let labels: Vec<String> = priority.into_iter().chain(limit).chain(excluded).collect();
     (!labels.is_empty()).then(|| labels.join(" · "))
 }
 
@@ -164,6 +167,12 @@ fn away_label(view: &BoardView, name: &str) -> Option<String> {
         "away since {}"
     };
     Some(fill(text, &[since]))
+}
+
+/// Since when the Machine is online again without the queue choosing it yet.
+fn settling_since(view: &BoardView, picker: &MachinePicker, name: &str) -> Option<Timestamp> {
+    let settings = picker.settings.get(name)?;
+    service::settling_since(view.hub.as_ref()?, settings, name, view.now)
 }
 
 /// What there is to say below the names, and in which colour.
@@ -198,7 +207,16 @@ pub(super) fn draw_machines(
 
     let width = usize::from(WIDTH.min(area.width).saturating_sub(2));
     let (rule, color) = note(view, picker);
-    let rule = wrapped([Line::styled(rule, Style::default().fg(color))], width);
+    let mut rules = vec![Line::styled(rule, Style::default().fg(color))];
+    let names = picker.known.iter().map(String::as_str);
+    let settling = names.filter(|name| settling_since(view, picker, name).is_some());
+    let settling: Vec<&str> = settling.collect();
+    if !settling.is_empty() {
+        let text = "the queue chooses {} again after 5 minutes online";
+        let text = fill(text, &[settling.join(", ")]);
+        rules.push(Line::styled(text, Style::default().fg(yellow())));
+    }
+    let rule = wrapped(rules, width);
     // All names count, so that the popup keeps its size while one is typed. One row is for
     // a new name, or for none.
     let height = u16::try_from(picker.known.len() + 1 + rule.len() + 3).unwrap_or(u16::MAX);
@@ -253,6 +271,10 @@ pub(super) fn draw_machines(
                 }
                 if let Some(away) = away_label(view, name) {
                     line.push_span(Span::styled(format!("  {away}"), style.fg(yellow())));
+                }
+                if let Some(since) = settling_since(view, picker, name) {
+                    let back = fill("back since {}", &[clock(since, view.now)]);
+                    line.push_span(Span::styled(format!("  {back}"), style.fg(yellow())));
                 }
                 if picker.current.contains(*name) {
                     let now = format!("  {}", tr("(now)"));
@@ -326,9 +348,8 @@ pub(super) fn draw_away(frame: &mut Frame, dialog: &AwayDialog, area: Rect) -> b
     let question = fill("Send {} away?", &[&plan.machine]);
     let bold = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
     let mut lines = vec![Line::styled(question, bold)];
-    if let Some(text) = plan.becomes(false) {
+    for (text, items) in plan.groups(false, |at| clock(at, Timestamp::now())) {
         lines.extend([Line::from(""), Line::from(translate(&text))]);
-        let items = plan.items(|at| clock(at, Timestamp::now()));
         let items = items.iter().map(translate);
         lines.extend(items.map(|item| Line::from(format!("- {item}"))));
     }
@@ -358,6 +379,7 @@ mod tests {
 
     use jiff::{SignedDuration, Timestamp};
 
+    use crate::domain::Absence;
     use crate::service::take_back::TakeBack;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
@@ -452,8 +474,9 @@ mod tests {
     #[test]
     fn the_list_says_what_the_human_wants_of_a_machine() {
         let settings = "[machines.air]\npriority = 1\n[machines.mini]\npriority = 3\n\
+                        max_difficulty = \"medium\"\n\
                         [machines.studio]\nassign = false\n\
-                        [machines.vps]\npriority = 5\nassign = false\n";
+                        [machines.vps]\npriority = 5\nmax_difficulty = \"easy\"\nassign = false\n";
         let config: crate::config::Config = toml::from_str(settings).expect("config");
         let mut view = picking("air", Some(HubLink::sample(now())));
         let picker = view.machine_picker.as_mut().expect("the list");
@@ -462,15 +485,50 @@ mod tests {
             list(&view)[..4],
             [
                 "▸ ▣ air  online  P1  (now)",
-                "▣ mini  this computer",
+                "▣ mini  this computer  up to medium",
                 "▣ studio  offline 12m  no new items",
-                "▣ vps  not connected yet  P5 · no new items",
+                "▣ vps  not connected yet  P5 · up to easy · no new items",
             ]
         );
         let cells = in_chinese(|| screen_cells(120, 30, |frame| draw(frame, &view)));
         let screen: String = cells.iter().flatten().map(String::as_str).collect();
         let screen = screen.replace(' ', "");
+        assert!(screen.contains("▣mini这台电脑难度上限：中等"), "{screen}");
         assert!(screen.contains("▣studio离线12分钟不分配"), "{screen}");
+    }
+
+    /// It is online, so the human would wonder why it gets nothing.
+    #[test]
+    fn the_list_says_that_a_machine_has_only_just_come_back() {
+        let mut link = HubLink::sample(now());
+        let ago = |minutes| now() - SignedDuration::from_mins(minutes);
+        link.machines[0].absence = Some(Absence {
+            since: ago(40),
+            noticed_at: ago(39),
+            back_since: Some(ago(2)),
+        });
+        let mut view = picking("air", Some(link));
+        let line = |view: &BoardView| {
+            let list = list(view);
+            (list[0].clone(), list.last().expect("a line").clone())
+        };
+        assert_eq!(line(&view).0, "▸ ▣ air  online  (now)", "it is chosen");
+        let picker = view.machine_picker.as_mut().expect("the list");
+        let config = "[machines.air]\nhand_over_after_mins = 20\n";
+        let config: crate::config::Config = toml::from_str(config).expect("config");
+        picker.settings = config.machines;
+        let since = clock(ago(2), now());
+        let (air, below) = line(&view);
+        assert_eq!(air, format!("▸ ▣ air  online  back since {since}  (now)"));
+        assert_eq!(below, "the queue chooses air again after 5 minutes online");
+        let cells = in_chinese(|| screen_cells(120, 30, |frame| draw(frame, &view)));
+        let screen: String = cells.iter().flatten().map(String::as_str).collect();
+        let screen = screen.replace(' ', "");
+        assert!(screen.contains("起恢复联网"), "{screen}");
+        assert!(
+            screen.contains("air连续在线满5分钟以后，队列才会再选它"),
+            "{screen}"
+        );
     }
 
     /// `air` is online, and has had no live connection for so many seconds.

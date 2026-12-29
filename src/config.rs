@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
 
-use crate::domain::{Board, Item, Message};
+use crate::domain::{Board, Difficulty, Item, Message};
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
 
@@ -316,6 +316,9 @@ pub struct Config {
     /// ```toml
     /// [machines.studio]
     /// priority = 1
+    ///
+    /// [machines.air]
+    /// max_difficulty = "medium"
     ///
     /// [machines.vps]
     /// assign = false
@@ -832,6 +835,9 @@ pub struct MachineConfig {
     /// it. `None` to wait for it, however long that takes. Read it through
     /// [`Self::hand_over_after`].
     pub hand_over_after_mins: Option<u32>,
+    /// How hard the hardest items are that it gets. `None` if it gets all.
+    #[serde(deserialize_with = "difficulty_limit")]
+    pub max_difficulty: Option<Difficulty>,
 }
 
 impl Default for MachineConfig {
@@ -840,6 +846,7 @@ impl Default for MachineConfig {
             priority: None,
             assign: true,
             hand_over_after_mins: None,
+            max_difficulty: None,
         }
     }
 }
@@ -865,6 +872,19 @@ impl MachineConfig {
         let minutes = self.hand_over_after_mins?;
         Some(SignedDuration::from_mins(minutes.into()))
     }
+}
+
+fn difficulty_limit<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Difficulty>, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    let limit = name.parse().map_err(|_| {
+        let names = Difficulty::names();
+        D::Error::custom(format!(
+            "max_difficulty must be one of {names}, not {name:?}"
+        ))
+    })?;
+    Ok(Some(limit))
 }
 
 /// [`by_machine`] for `[machines]`. The error names the Machine, which the line that a wrong
@@ -2775,6 +2795,49 @@ mod tests {
         assert!(Config::default().machines.is_empty());
     }
 
+    #[test]
+    fn a_machine_can_be_limited_to_easier_items() {
+        let toml = "[machines.studio]\nmax_difficulty = \"medium\"\n[machines.vps]\npriority = 1\n\
+                    max_difficulty = \"Easy\"\n[machines.mini]\nassign = false\n";
+        let config: Config = toml::from_str(toml).expect("config");
+        for (name, limit) in [
+            ("studio", Some(Difficulty::Medium)),
+            ("vps", Some(Difficulty::Easy)),
+            ("mini", None),
+            ("air", None),
+        ] {
+            assert_eq!(config.machine(name).max_difficulty, limit, "{name}");
+        }
+        let only_limited = "[machines.studio]\nmax_difficulty = \"medium\"\n";
+        let config: Config = toml::from_str(only_limited).expect("config");
+        assert!(config.machine("studio").assign && !config.ranks_machines());
+    }
+
+    #[test]
+    fn a_wrong_difficulty_of_a_machine_says_where_it_is() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        for (given, expected) in [
+            (
+                "\"tricky\"",
+                "max_difficulty must be one of easy, medium, hard, not \"tricky\"",
+            ),
+            (
+                "\"\"",
+                "max_difficulty must be one of easy, medium, hard, not \"\"",
+            ),
+            ("3", "invalid type: integer `3`, expected a string"),
+        ] {
+            let toml = "[machines.air]\nmax_difficulty = \"easy\"\n[machines.vps]\nassign = true\n";
+            std::fs::write(&path, format!("{toml}max_difficulty = {given}\n")).expect("write");
+            let error = Config::load_from(&path).expect_err("a wrong setting");
+            let ConfigError::Parse { line, source, .. } = &error else {
+                panic!("{error}");
+            };
+            assert_eq!((*line, source.message()), (Some(5), expected), "{error}");
+        }
+    }
+
     /// Whoever writes `priority = 3` wants the queue to choose, although that is what every
     /// Machine has.
     #[test]
@@ -2811,7 +2874,9 @@ mod tests {
             ),
             (
                 "[machines.vps]\nasign = false\n".to_string(),
-                "unknown field `asign`, expected one of `priority`, `assign`, `hand_over_after_mins`".to_string(),
+                "unknown field `asign`, expected one of `priority`, `assign`, \
+                 `hand_over_after_mins`, `max_difficulty`"
+                    .to_string(),
             ),
         ] {
             let toml = format!("[machines.air]\npriority = 5\n{toml}");

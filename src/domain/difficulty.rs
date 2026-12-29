@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use super::Message;
 use super::item::{DomainError, Item};
 
 /// How hard it is to get an item right, from the lowest to the highest. The points of an item
@@ -36,6 +37,18 @@ impl Difficulty {
     /// All there are, for whoever has written something else.
     pub fn names() -> String {
         Self::ALL.map(Self::as_str).join(", ")
+    }
+
+    /// Whether a Machine with this Difficulty Limit takes an item that is this hard. One without
+    /// a limit takes all.
+    pub fn is_within(self, limit: Option<Self>) -> bool {
+        limit.is_none_or(|limit| self <= limit)
+    }
+
+    /// How hard an item is with this difficulty, or without any, for a sentence about that.
+    pub fn rating(difficulty: Option<Self>) -> Message {
+        let rating = difficulty.map_or("medium by default", Self::as_str);
+        Message::new(rating, [])
     }
 }
 
@@ -75,6 +88,21 @@ mod tests {
             assert_eq!(difficulty.as_str().parse(), Ok(difficulty));
             let json = serde_json::to_value(difficulty).expect("json");
             assert_eq!(json, difficulty.as_str());
+        }
+    }
+
+    #[test]
+    fn a_machine_takes_what_is_not_harder_than_its_limit() {
+        use Difficulty::{Easy, Hard, Medium};
+        for (limit, taken) in [
+            (None, &[Easy, Medium, Hard][..]),
+            (Some(Hard), &[Easy, Medium, Hard]),
+            (Some(Medium), &[Easy, Medium]),
+            (Some(Easy), &[Easy]),
+        ] {
+            let all = Difficulty::ALL.into_iter();
+            let within: Vec<_> = all.filter(|it| it.is_within(limit)).collect();
+            assert_eq!(within, taken, "{limit:?}");
         }
     }
 

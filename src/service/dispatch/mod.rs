@@ -178,7 +178,7 @@ fn plan_with(
             Place::Here => {
                 guard_start_anywhere(store, board, item, force)?;
                 if let Some(link) = &link {
-                    guard_start_on(config, &item.key, &link.name)?;
+                    guard_start_on(config, item, &link.name)?;
                 }
             }
             Place::Chosen => guard_start_anywhere(store, board, item, force)?,
@@ -251,7 +251,7 @@ fn guard_elsewhere(
         });
     }
     guard_registered(link, machine)?;
-    guard_start_on(config, &item.key, machine)?;
+    guard_start_on(config, item, machine)?;
     Ok(guard_not_away(link, &item.key, machine)?)
 }
 

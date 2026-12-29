@@ -76,8 +76,8 @@ fn a_computer_that_is_taken_along_says_so_itself_and_when_it_can_be_disconnected
     // First it says what becomes of the items.
     let why = refused(mini.run(&["hub", "away"]));
     for part in [
-        "These go on at another machine, which mac chooses. Their agents here are stopped, and \
-         all that they have done is sent there first:\n  S-1\n",
+        "These go on at another machine, which mac chooses if any can take them. Their agents \
+         here are stopped, and all that they have done is sent there first:\n  S-1\n",
         "In Review, and stay there: S-2.\n",
         "mini gets no new items until it is back.\n",
         "mini stays as it is: confirm it in a terminal, or pass --yes",

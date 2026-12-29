@@ -187,14 +187,12 @@ fn what_a_machine_has_begun_goes_on_elsewhere_when_it_is_taken_out() {
         machines.keys_at_air().len() == 2
     });
     let starts = machines.at_air();
-    let [first, _] = &starts[..] else {
-        panic!("{starts:?}");
-    };
-    let sent = payload(first);
-    assert_eq!(
-        (&sent["key"], &sent["agent"]),
-        (&json!("S-1"), &json!("claude"))
-    );
+    // The one whose last work came first is the first.
+    let first = starts
+        .iter()
+        .find(|it| crate::dispatching::key(it) == "S-1");
+    let sent = payload(first.expect("S-1"));
+    assert_eq!(sent["agent"], "claude");
     assert_eq!(sent["continue"]["commit"], second);
     let changes = sent["continue"]["changes"].as_str().expect("changes");
     let draft = git(&mac.path("demo"), &["show", &format!("{changes}:draft")]);
@@ -275,6 +273,8 @@ fn what_a_machine_has_begun_goes_on_elsewhere_when_it_is_taken_out() {
         &["item", "start", "S-6", "--anywhere", "--queue", "--json"],
     );
     assert_eq!(started["machine"], "mini", "{started}");
+    assert!(!mac.ok(&["hub", "status"]).contains("back since "));
+    assert_eq!(machine(mac, "mini")["back_since"], Value::Null);
 }
 
 /// Without another machine it is this computer that goes on.
@@ -433,6 +433,63 @@ fn a_rework_goes_to_another_machine_while_the_first_one_is_away() {
     assert_eq!(machines.told().len(), 1);
 }
 
+/// It would only leave the one place where somebody is at work on it.
+#[test]
+fn what_is_too_hard_for_the_others_stays_with_the_machine_that_leaves() {
+    let config = format!(
+        "{NOT_HERE}hand_over_after_mins = 20\n[machines.air]\nmax_difficulty = \"medium\"\n"
+    );
+    let machines = three(3, &config);
+    let Machines { mac, .. } = &machines;
+    for at in [1, 3] {
+        mac.ok(&["item", "edit", &key(at), "--difficulty", "hard"]);
+    }
+    machines.is_reported(3);
+    for at in [1, 2] {
+        machines.was_chosen(at);
+    }
+
+    // By itself, only the other one goes on elsewhere.
+    machines.mini_is_offline_for(31);
+    machines.mac_goes_on();
+    assert_eq!(machines.keys_at_air(), ["S-2"]);
+    assert_eq!(status(mac, 1), "in_progress");
+    machines.mac_goes_on();
+    let told = machines.told();
+    let [told] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(
+        told.ends_with("; S-1 stays there, because no other machine takes items this hard"),
+        "{told}"
+    );
+
+    // Nor does it when the human sends the machine away. Nobody has to say yes to that.
+    let said = mac.run(&["hub", "away", "mini"]);
+    assert!(said.status.success(), "{said:?}");
+    let shown = String::from_utf8(said.stderr).expect("UTF-8");
+    for expected in [
+        "These stay on mini and are finished there, because no other machine takes items this \
+         hard:\n  S-1 ",
+        "In Review, and stay there: S-3. If one is returned in the meantime, it goes back to mini, \
+         because no other machine could do the rework.",
+    ] {
+        assert!(shown.contains(expected), "no {expected:?}: {shown}");
+    }
+    let done = json_of(mac, &["hub", "away", "mini", "--json"]);
+    assert_eq!(
+        (&done["handed_over"], &done["staying"]),
+        (&json!([]), &json!(["S-1"]))
+    );
+    machines.mac_goes_on();
+    assert_eq!(status(mac, 1), "in_progress");
+    assert_eq!(show(mac, 1)["dispatch"]["machine"], "mini");
+    mac.ok(&["item", "rework", "S-3", "the tests are missing"]);
+    machines.mac_goes_on();
+    assert_eq!(show(mac, 3)["dispatch"]["machine"], "mini");
+    assert_eq!(machines.keys_at_air(), ["S-2"]);
+}
+
 #[test]
 fn work_of_the_queue_goes_on_elsewhere_once_a_machine_is_offline_for_too_long() {
     let machines = three(2, &format!("{NOT_HERE}hand_over_after_mins = 20\n"));
@@ -485,6 +542,15 @@ fn work_of_the_queue_goes_on_elsewhere_once_a_machine_is_offline_for_too_long() 
         &["item", "start", "S-3", "--anywhere", "--queue", "--json"],
     );
     assert_eq!(started["machine"], "air", "{started}");
+    let text = mac.ok(&["hub", "status"]);
+    for expected in [
+        "hands over after 20m",
+        "back since ",
+        ": the queue chooses it again after 5 minutes online",
+    ] {
+        assert!(text.contains(expected), "no {expected:?}: {text}");
+    }
+    assert!(machine(mac, "mini")["back_since"].is_string());
     // After five minutes it does.
     let back = "UPDATE machine SET back_since = ?1 WHERE name = 'mini' AND back_since IS NOT NULL";
     let since = Timestamp::now() - SignedDuration::from_mins(6);

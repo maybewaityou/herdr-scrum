@@ -2,12 +2,16 @@
 //!
 //! By default nothing happens to it: an item stays where it is, however long its Machine is
 //! Offline. That changes only because of what the human says, in one of two ways. They send the
-//! Machine away ([`send_away`], or [`super::leaving`] over there), or its settings say after how many minutes the others go on
-//! (`[machines.NAME] hand_over_after_mins`). Then this computer, the Main Machine, takes the items
-//! back and puts them into the Start Queue, which chooses other Machines for them.
+//! Machine away ([`send_away`], or [`super::leaving`] over there), or its settings say after how
+//! many minutes the others go on (`[machines.NAME] hand_over_after_mins`). Then this computer, the
+//! Main Machine, takes the items back and puts them into the Start Queue, which chooses other
+//! Machines for them.
 //!
 //! What was in the settings before the human was gone must not overrule what they have said about
 //! one item: the second way leaves those there that they have given to the Machine themselves.
+//!
+//! Neither takes an item away that no other Machine could go on with, for example because it is
+//! too hard for them. It would leave the one place where it is being worked on for nothing.
 //!
 //! [`look_after`] is part of the step that every Machine does at least once a minute. Everything
 //! that it does can be interrupted: what is not done is done by the next one.
@@ -22,6 +26,7 @@ use super::auto_review::Progress;
 use super::badges::refresh_workspace_summary;
 use super::dispatch::somebody_listens;
 use super::notify::{as_of, notification_title, notify};
+use super::refusal::Refusal;
 use super::start::default_agent_kind;
 use super::{live_connection, machine_choice, queue, saved_progress};
 use crate::config::Config;
@@ -40,6 +45,8 @@ const TELL_AFTER: SignedDuration = SignedDuration::from_mins(4);
 pub struct ItemThere {
     pub board: Option<String>,
     pub item: Item,
+    /// Why it stays there: no other Machine could go on with it. `None` if one can.
+    pub why_stays: Option<Refusal>,
 }
 
 impl ItemThere {
@@ -63,7 +70,8 @@ pub struct SendAway {
     pub presence: Presence,
     /// If it is away already.
     pub away: Option<Away>,
-    /// The items that are not finished there, with how far the work on each is saved here.
+    /// The items that are not finished there, with how far the work on each is saved here. Those
+    /// that no other Machine could go on with stay in any case.
     pub unfinished: Vec<(ItemThere, Dispatch, ProgressElsewhere)>,
     /// Those in Review, whose commits are here, or on their way there.
     pub reported: Vec<ItemThere>,
@@ -72,7 +80,7 @@ pub struct SendAway {
 }
 
 impl SendAway {
-    pub fn of(store: &Store, name: &str) -> anyhow::Result<Self> {
+    pub fn of(store: &Store, config: &Config, name: &str) -> anyhow::Result<Self> {
         let link = known(store, name)?;
         let machine = other(&link, name)?;
         let boards = shared(store)?;
@@ -81,6 +89,7 @@ impl SendAway {
             let board = boards.iter().find(|board| board.id == item.board_id);
             Ok(ItemThere {
                 board: board.and_then(slug),
+                why_stays: why_stays(store, config, &link, &item, name)?,
                 item,
             })
         };
@@ -117,53 +126,87 @@ impl SendAway {
         })
     }
 
-    /// The items that go on elsewhere, unless they are to be kept there: each with its status and
-    /// how far it is saved here. `local` puts a time into words.
-    pub fn items(&self, local: impl Fn(Timestamp) -> String) -> Vec<Message> {
-        let items = self.unfinished.iter().map(|(there, dispatch, progress)| {
-            let mut values = vec![there.name().into()];
-            values.push(if dispatch.is_starting() {
-                Message::new("no agent has started yet", []).into()
-            } else {
-                Message::new(there.item.status.label(), []).into()
-            });
-            match saved_progress::standing(progress, Some(dispatch), &local) {
-                Some(saved) => {
-                    values.push(saved.into());
-                    Message::parts("{} · {} · {}", values)
-                }
-                None => Message::parts("{} · {}", values),
-            }
-        });
-        items.collect()
+    /// Whether anything goes on elsewhere, unless it is to be kept there.
+    pub fn hands_over(&self) -> bool {
+        let mut items = self.unfinished.iter();
+        items.any(|(there, ..)| there.why_stays.is_none())
     }
 
-    /// What becomes of [`Self::items`], if there are any. With `keep`, they stay there.
-    pub fn becomes(&self, keep: bool) -> Option<Message> {
-        if self.unfinished.is_empty() {
-            return None;
+    /// What becomes of the items that are not finished there: each group of them below what that
+    /// is. With `keep`, all stay. `local` puts a time into words.
+    pub fn groups(
+        &self,
+        keep: bool,
+        local: impl Fn(Timestamp) -> String,
+    ) -> Vec<(Message, Vec<Message>)> {
+        let mut groups: Vec<(Message, Vec<Message>)> = Vec::new();
+        for (there, dispatch, progress) in &self.unfinished {
+            let becomes = self.becomes(keep, there.why_stays.as_ref());
+            let item = Self::standing(there, dispatch, progress, &local);
+            match groups.iter_mut().find(|(text, _)| *text == becomes) {
+                Some((_, items)) => items.push(item),
+                None => groups.push((becomes, vec![item])),
+            }
         }
+        // What the human is asked about comes first.
+        groups.sort_by_key(|(text, _)| *text != self.becomes(keep, None));
+        groups
+    }
+
+    /// An item with its status and how far it is saved here.
+    fn standing(
+        there: &ItemThere,
+        dispatch: &Dispatch,
+        progress: &ProgressElsewhere,
+        local: impl Fn(Timestamp) -> String,
+    ) -> Message {
+        let mut values = vec![there.name().into()];
+        values.push(if dispatch.is_starting() {
+            Message::new("no agent has started yet", []).into()
+        } else {
+            Message::new(there.item.status.label(), []).into()
+        });
+        match saved_progress::standing(progress, Some(dispatch), &local) {
+            Some(saved) => {
+                values.push(saved.into());
+                Message::parts("{} · {} · {}", values)
+            }
+            None => Message::parts("{} · {}", values),
+        }
+    }
+
+    fn becomes(&self, keep: bool, why_stays: Option<&Refusal>) -> Message {
         let machine = || [self.machine.clone()];
-        Some(match (keep, self.presence) {
-            (true, _) => Message::new("These stay on {} and are finished there:", machine()),
-            (false, Presence::Online) => Message::new(
+        match (why_stays, self.presence) {
+            _ if keep => Message::new("These stay on {} and are finished there:", machine()),
+            (Some(Refusal::TooHardForAll { .. }), _) => Message::new(
+                "These stay on {} and are finished there, because no other machine takes items \
+                 this hard:",
+                machine(),
+            ),
+            (Some(_), _) => Message::new(
+                "These stay on {} and are finished there, because no other machine gets new \
+                 items of the board:",
+                machine(),
+            ),
+            (None, Presence::Online) => Message::new(
                 "These go on at another machine, which the start queue chooses. {} is asked for \
                  what is not saved here yet, which takes two minutes at most:",
                 machine(),
             ),
-            (false, _) => Message::new(
+            (None, _) => Message::new(
                 "These go on at another machine, which the start queue chooses, with what is \
                  saved here. Whatever else was done stays on {}:",
                 machine(),
             ),
-        })
+        }
     }
 
     /// What does not change, and what the human might not expect.
     pub fn rest(&self, keep: bool) -> Vec<Message> {
         let machine = &self.machine;
-        let names = |items: &[ItemThere]| {
-            let names: Vec<String> = items.iter().map(ItemThere::name).collect();
+        let names = |items: &[&ItemThere]| {
+            let names: Vec<String> = items.iter().map(|it| it.name()).collect();
             names.join(", ")
         };
         let mut rest = Vec::new();
@@ -171,18 +214,27 @@ impl SendAway {
             let text = "No item is being worked on at {}.";
             rest.push(Message::new(text, [machine.clone()]));
         }
-        if !self.reported.is_empty() {
-            let text = if keep {
-                "In Review, and stay there: {}."
-            } else {
-                "In Review, and stay there: {}. If one is returned in the meantime, another \
-                 machine does the rework."
-            };
-            rest.push(Message::new(text, [names(&self.reported)]));
+        let reported = self.reported.iter();
+        let (returning, moving): (Vec<_>, Vec<_>) =
+            reported.partition(|it| keep || it.why_stays.is_some());
+        if !moving.is_empty() {
+            let text = "In Review, and stay there: {}. If one is returned in the meantime, \
+                        another machine does the rework.";
+            rest.push(Message::new(text, [names(&moving)]));
+        }
+        if !returning.is_empty() && keep {
+            let text = "In Review, and stay there: {}.";
+            rest.push(Message::new(text, [names(&returning)]));
+        } else if !returning.is_empty() {
+            let text = "In Review, and stay there: {}. If one is returned in the meantime, it \
+                        goes back to {}, because no other machine could do the rework.";
+            let values = [names(&returning), machine.clone()];
+            rest.push(Message::new(text, values));
         }
         if !self.waiting.is_empty() {
+            let waiting: Vec<&ItemThere> = self.waiting.iter().collect();
             let text = "Assigned to {} in the start queue, and wait until it is back: {}.";
-            rest.push(Message::new(text, [machine.clone(), names(&self.waiting)]));
+            rest.push(Message::new(text, [machine.clone(), names(&waiting)]));
         }
         let text = "{} gets no new items until it is back.";
         rest.push(Message::new(text, [machine.clone()]));
@@ -195,6 +247,8 @@ impl SendAway {
 pub struct SentAway {
     /// The names of the items that were taken from it.
     pub handed_over: Vec<String>,
+    /// The names of those that are not finished there and stay.
+    pub staying: Vec<String>,
     /// What has become of the work that was saved here, by the names of the items.
     pub saved: Vec<(String, Message)>,
     /// Others may have waited for room in In Progress.
@@ -241,8 +295,41 @@ fn shared(store: &Store) -> Result<Vec<Board>, StoreError> {
     boards.filter_map(Result::transpose).collect()
 }
 
+/// Why the `item` stays at `machine` although that is not there: no other one could go on with
+/// it. `None` if one can.
+fn why_stays(
+    store: &Store,
+    config: &Config,
+    link: &HubLink,
+    item: &Item,
+    machine: &str,
+) -> Result<Option<Refusal>, StoreError> {
+    match store.board_by_id(item.board_id)? {
+        Some(board) => machine_choice::why_no_other(store, &board, config, link, item, machine),
+        None => Ok(None),
+    }
+}
+
+/// The ids of the items that are not finished at the `machine`, and that no other one could go on
+/// with.
+fn staying_at(
+    store: &Store,
+    config: &Config,
+    link: &HubLink,
+    machine: &Machine,
+) -> Result<Vec<i64>, StoreError> {
+    let mut staying = Vec::new();
+    for (item, _) in store.unfinished_at(&machine.id, None, false)? {
+        if why_stays(store, config, link, &item, &machine.name)?.is_some() {
+            staying.push(item.id);
+        }
+    }
+    Ok(staying)
+}
+
 /// Send the Machine called `name` away: it gets no new items, and what is not finished there goes
-/// on elsewhere, unless that is to be kept there. That works whether or not it is online.
+/// on elsewhere, unless that is to be kept there or no other Machine could go on with it. That
+/// works whether or not it is online.
 pub fn send_away(
     store: &mut Store,
     config: &Config,
@@ -252,13 +339,15 @@ pub fn send_away(
     let link = known(store, name)?;
     let machine = other(&link, name)?;
     let agent = default_agent_kind(config, None);
-    let handed_over = store.send_away(&machine.id, keep, &agent)?;
+    let staying = staying_at(store, config, &link, machine)?;
+    let handed_over = store.send_away(&machine.id, keep, &staying, &agent)?;
     live_connection::wake(store);
 
     let boards = shared(store)?;
     let items: Vec<Item> = handed_over.into_iter().map(|handed| handed.item).collect();
     let mut sent = SentAway {
         handed_over: Vec::new(),
+        staying: Vec::new(),
         saved: Vec::new(),
         progress: Progress::default(),
         is_seen_to: somebody_listens(store),
@@ -267,6 +356,9 @@ pub fn send_away(
         let name = |key: &str| name_of((boards.len() > 1).then_some(&board.slug), key);
         let items = items.iter().filter(|item| item.board_id == board.id);
         let items: Vec<Item> = items.cloned().collect();
+        let left = store.unfinished_at(&machine.id, Some(board.id), false)?;
+        sent.staying
+            .extend(left.iter().map(|(item, _)| name(&item.key)));
         if items.is_empty() {
             continue;
         }
@@ -302,9 +394,17 @@ pub(super) fn look_after(
     if let Some(link) = store.hub()? {
         let agent = default_agent_kind(config, None);
         for machine in &link.machines {
-            for hand_over in due(store, config, &link, machine, &agent, now)? {
-                taken.extend(store.hand_over(hand_over)?);
-            }
+            let Some(why) = why_due(config, &link, machine, now) else {
+                continue;
+            };
+            let hand_over = HandOver {
+                machine_id: &machine.id,
+                why,
+                only_chosen: why != NotThere::Away,
+                staying: &staying_at(store, config, &link, machine)?,
+                agent: &agent,
+            };
+            taken.extend(store.hand_over(hand_over)?);
         }
     }
     let items: Vec<Item> = taken.into_iter().map(|handed| handed.item).collect();
@@ -320,49 +420,19 @@ pub(super) fn look_after(
     Ok((!items.is_empty(), next))
 }
 
-/// What is to be handed over from the `machine` by `now`. It may be nothing.
-fn due<'a>(
-    store: &Store,
-    config: &Config,
-    link: &HubLink,
-    machine: &'a Machine,
-    agent: &'a str,
-    now: Timestamp,
-) -> Result<Vec<HandOver<'a>>, StoreError> {
-    let all = HandOver {
-        machine_id: &machine.id,
-        board_id: None,
-        why: NotThere::Away,
-        only_chosen: false,
-        agent,
-    };
-    let name = machine.name.as_str();
-    match machine.away {
-        Some(away) if away.keep => return Ok(Vec::new()),
-        // Something may have got there at the same moment as the human has sent it away.
-        Some(_) => return Ok(vec![all]),
-        None => {}
+/// Why others are to go on with what is not finished at the `machine`, if they are to by `now`.
+fn why_due(config: &Config, link: &HubLink, machine: &Machine, now: Timestamp) -> Option<NotThere> {
+    // If the human has sent it away, something may have got there at the same moment.
+    if let Some(away) = machine.away {
+        return (!away.keep).then_some(NotThere::Away);
     }
-    let Some(after) = config.machine(name).hand_over_after() else {
-        return Ok(Vec::new());
-    };
+    let name = machine.name.as_str();
+    let after = config.machine(name).hand_over_after()?;
     if link.is_this(name) || !link.has_been_absent_for(name, after, now) {
-        return Ok(Vec::new());
+        return None;
     }
     let since = link.absent_since(name).unwrap_or(now);
-    let mut due = Vec::new();
-    for board in shared(store)? {
-        // It would only wait, and the Machine may be the first one that can go on.
-        if machine_choice::has_other(store, &board, config, link, name)? {
-            due.push(HandOver {
-                board_id: Some(board.id),
-                why: NotThere::Offline(now.duration_since(since)),
-                only_chosen: true,
-                ..all
-            });
-        }
-    }
-    Ok(due)
+    Some(NotThere::Offline(now.duration_since(since)))
 }
 
 /// Tell the human what became of the items that were handed over, once for each Machine that had
@@ -388,7 +458,7 @@ fn tell(store: &mut Store, config: &Config, now: Timestamp) -> anyhow::Result<()
             &machine,
             &items,
             board.is_none(),
-            &staying(store, &machine)?,
+            &staying(store, config, &machine)?,
         );
         if let Err(error) = notify(&config.notifications, &title, &body) {
             store.release_hand_overs(&items)?;
@@ -398,19 +468,40 @@ fn tell(store: &mut Store, config: &Config, now: Timestamp) -> anyhow::Result<()
     Ok(())
 }
 
-/// The keys of the items that stay at a Machine although it is Offline, because the human has
-/// given them to it.
-fn staying(store: &Store, machine: &str) -> Result<Vec<String>, StoreError> {
-    let link = store.hub()?;
-    let there = link.as_ref().and_then(|link| link.machine(machine));
-    let Some(there) = there.filter(|there| there.away.is_none() && !there.online) else {
-        return Ok(Vec::new());
+/// The keys of the items that stay at a Machine although it is Offline, by the reason.
+type Staying = BTreeMap<&'static str, Vec<String>>;
+
+/// The human has given it to that Machine.
+const GIVEN: &str = "you have chosen that machine";
+
+fn staying(store: &Store, config: &Config, machine: &str) -> Result<Staying, StoreError> {
+    let mut staying = Staying::new();
+    let Some(link) = store.hub()? else {
+        return Ok(staying);
     };
-    let unfinished = store.unfinished_at(&there.id, None, false)?.into_iter();
-    Ok(unfinished.map(|(item, _)| item.key).collect())
+    let there = link.machine(machine);
+    let Some(there) = there.filter(|there| there.away.is_none() && !there.online) else {
+        return Ok(staying);
+    };
+    let chosen = store.unfinished_at(&there.id, None, true)?;
+    for (item, dispatch) in store.unfinished_at(&there.id, None, false)? {
+        let is_given = !chosen.iter().any(|(_, it)| it.id == dispatch.id);
+        let why = if is_given {
+            GIVEN
+        } else {
+            match why_stays(store, config, &link, &item, machine)? {
+                Some(Refusal::TooHardForAll { .. }) => "no other machine takes items this hard",
+                Some(_) => "no other machine gets new items of the board",
+                // It is the next one to go on elsewhere.
+                None => continue,
+            }
+        };
+        staying.entry(why).or_default().push(item.key);
+    }
+    Ok(staying)
 }
 
-fn text(machine: &str, items: &[WentOn], with_board: bool, staying: &[String]) -> String {
+fn text(machine: &str, items: &[WentOn], with_board: bool, staying: &Staying) -> String {
     let items = items.iter().map(|it| {
         let name = name_of(with_board.then_some(&it.board), &it.key);
         let place = match &it.to {
@@ -436,15 +527,14 @@ fn text(machine: &str, items: &[WentOn], with_board: bool, staying: &[String]) -
     });
     let items: Vec<String> = items.collect();
     let mut text = format!("handed over from {machine}: {}", items.join(", "));
-    if !staying.is_empty() {
-        let keys = staying.join(", ");
-        text += &format!("; {keys} stays there, because you have chosen that machine");
+    for (why, keys) in staying {
+        text += &format!("; {} stays there, because {why}", keys.join(", "));
     }
     text
 }
 
 /// What becomes of the work at a Machine that is Offline for so long that the human hears of it.
-/// `None` if there is none, if no other one could go on with it, or if the human has already said
+/// `None` if there is none that another one could go on with, or if the human has already said
 /// what is to become of it.
 pub(super) fn what_goes_on(
     store: &Store,
@@ -456,17 +546,27 @@ pub(super) fn what_goes_on(
     let Some(machine) = link.machine(name).filter(|there| there.away.is_none()) else {
         return Ok(None);
     };
+    let staying = staying_at(store, config, link, machine)?;
     let keys = |only_chosen| -> Result<Vec<String>, StoreError> {
         let there = store.unfinished_at(&machine.id, Some(board.id), only_chosen)?;
-        Ok(there.into_iter().map(|(item, _)| item.key).collect())
+        let moving = there.into_iter().map(|(item, _)| item);
+        let moving = moving.filter(|item| !staying.contains(&item.id));
+        Ok(moving.map(|item| item.key).collect())
     };
     let all = keys(false)?;
-    if all.is_empty() || !machine_choice::has_other(store, board, config, link, name)? {
+    if all.is_empty() {
         return Ok(None);
     }
     let away = format!("`herdr-scrum hub away {name}`");
     let Some(after) = config.machine(name).hand_over_after() else {
-        return Ok(Some(format!("{away} has other machines go on with it")));
+        // If not all can go on elsewhere, it says which.
+        let there = store.unfinished_at(&machine.id, Some(board.id), false)?;
+        let with = if all.len() == there.len() {
+            "it".to_string()
+        } else {
+            all.join(", ")
+        };
+        return Ok(Some(format!("{away} has other machines go on with {with}")));
     };
     let chosen = keys(true)?;
     let given: Vec<String> = { all.iter() }
@@ -490,11 +590,22 @@ pub(super) fn what_goes_on(
     Ok(Some(texts.join("; ")))
 }
 
-/// Whether the Rework of an item in Review goes to another Machine than `machine`, which has it:
-/// the human has sent that away, and does not want it to finish what it has.
-pub(super) fn is_done_elsewhere(store: &Store, machine: &str) -> Result<bool, StoreError> {
-    let away = store.hub()?.and_then(|link| link.away(machine));
-    Ok(away.is_some_and(|away| !away.keep))
+/// Whether the Rework of an `item` in Review goes to another Machine than `machine`, which has it:
+/// the human has sent that away, and does not want it to finish what it has. And there is another
+/// one that could do the Rework.
+pub(super) fn is_done_elsewhere(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    machine: &str,
+) -> Result<bool, StoreError> {
+    let Some(link) = store.hub()? else {
+        return Ok(false);
+    };
+    let is_gone = link.away(machine).is_some_and(|away| !away.keep);
+    Ok(is_gone
+        && machine_choice::why_no_other(store, board, config, &link, item, machine)?.is_none())
 }
 
 #[cfg(test)]
@@ -504,7 +615,11 @@ pub mod tests {
     impl SendAway {
         /// `item` is worked on at `machine`, which has one more in Review.
         pub fn sample(machine: &str, item: Item, dispatch: Dispatch) -> Self {
-            let there = |item: Item| ItemThere { board: None, item };
+            let there = |item: Item| ItemThere {
+                board: None,
+                item,
+                why_stays: None,
+            };
             Self {
                 machine: machine.to_string(),
                 presence: Presence::Online,
@@ -518,7 +633,7 @@ pub mod tests {
 
     use std::fs;
 
-    use crate::store::dispatched_to_mini;
+    use crate::store::{dispatched_to_mini, rate_hard};
     use crate::test_script::write_script;
 
     /// The Main Machine `mac`, whose notifications end up in a file, with S-1 at `mini`.
@@ -538,10 +653,29 @@ pub mod tests {
         (temp, store, board, config)
     }
 
-    /// This computer gets no items, so all have to wait.
-    fn not_here(config: &mut Config) {
-        let excluded: Config = toml::from_str("[machines.mac]\nassign = false\n").expect("config");
-        config.machines = excluded.machines;
+    fn set(config: &mut Config, machines: &str) {
+        let set: Config = toml::from_str(machines).expect("config");
+        config.machines = set.machines;
+    }
+
+    /// This computer gets no items, and `air`, the only other one that does, is Offline. So all
+    /// have to wait.
+    fn not_here(store: &mut Store, config: &mut Config) {
+        set(config, "[machines.mac]\nassign = false\n");
+        let mut machines = store.hub().expect("read").expect("a connection").machines;
+        machines.push(Machine {
+            id: "m_air".to_string(),
+            name: "air".to_string(),
+            last_seen_at: Some(Timestamp::now() - SignedDuration::from_hours(1)),
+            ..Machine::default()
+        });
+        let connected = store.connect_hub("m_mac", "mac", true, &machines);
+        connected.expect("connect");
+    }
+
+    fn item(store: &Store, board: &Board) -> Item {
+        let item = store.get_item(board.id, "S-1").expect("read");
+        item.expect("S-1")
     }
 
     fn told(temp: &tempfile::TempDir) -> Vec<String> {
@@ -552,7 +686,7 @@ pub mod tests {
     #[test]
     fn the_human_hears_once_what_became_of_the_items_or_what_they_wait_for() {
         let (temp, mut store, _, mut config) = mac();
-        not_here(&mut config);
+        not_here(&mut store, &mut config);
         let sent = send_away(&mut store, &config, "mini", false).expect("away");
         assert_eq!(sent.handed_over, ["S-1"]);
         let now = Timestamp::now();
@@ -569,10 +703,63 @@ pub mod tests {
         assert_eq!(told(&temp), [expected]);
     }
 
+    /// Nobody could go on with it anywhere else.
+    #[test]
+    fn what_is_too_hard_for_all_others_stays_there() {
+        let (temp, mut store, board, mut config) = mac();
+        rate_hard(&store, "S-1");
+        set(&mut config, "[machines.mac]\nmax_difficulty = \"medium\"\n");
+        let next = |store: &Store, config: &Config| {
+            let link = store.hub().expect("read").expect("a connection");
+            what_goes_on(store, &board, config, &link, "mini").expect("no error")
+        };
+        assert_eq!(next(&store, &config), None);
+        let plan = |config: &Config, store: &Store| {
+            let plan = SendAway::of(store, config, "mini").expect("a plan");
+            let groups = plan.groups(false, as_of);
+            let texts = groups
+                .iter()
+                .map(|(text, items)| (text.to_string(), items.len()));
+            (plan.hands_over(), texts.collect::<Vec<_>>())
+        };
+        let why = "These stay on mini and are finished there, because no other machine takes items \
+                   this hard:";
+        assert_eq!(plan(&config, &store), (false, vec![(why.to_string(), 1)]));
+        // It is the same if nobody else gets anything, however easy it is.
+        let mut nobody = config.clone();
+        set(&mut nobody, "[machines.mac]\nassign = false\n");
+        let why = "These stay on mini and are finished there, because no other machine gets new \
+                   items of the board:";
+        assert_eq!(plan(&nobody, &store), (false, vec![(why.to_string(), 1)]));
+
+        let sent = send_away(&mut store, &config, "mini", false).expect("away");
+        assert_eq!(
+            (sent.handed_over.len(), &sent.staying[..]),
+            (0, &["S-1".to_string()][..])
+        );
+        let is_there = |store: &Store| item(store, &board).machine.as_deref() == Some("mini");
+        let later = Timestamp::now() + SignedDuration::from_mins(5);
+        look_after(&mut store, &config, later).expect("the step");
+        assert!(is_there(&store));
+        // Its Rework is done there as well.
+        let elsewhere = |store: &Store, config: &Config| {
+            let item = item(store, &board);
+            is_done_elsewhere(store, &board, config, &item, "mini").expect("no error")
+        };
+        assert!(!elsewhere(&store, &config));
+
+        // Until the human says that others take such items.
+        set(&mut config, "[machines.mac]\nmax_difficulty = \"hard\"\n");
+        assert!(elsewhere(&store, &config));
+        look_after(&mut store, &config, later).expect("the step");
+        assert!(!is_there(&store));
+        assert_eq!(told(&temp).len(), 1);
+    }
+
     #[test]
     fn one_notification_that_cannot_be_sent_is_sent_later() {
         let (temp, mut store, _, mut config) = mac();
-        not_here(&mut config);
+        not_here(&mut store, &mut config);
         send_away(&mut store, &config, "mini", false).expect("away");
         let mut broken = config.clone();
         broken.notifications.command = Some("/nonexistent/notify".to_string());
@@ -612,7 +799,12 @@ pub mod tests {
         ];
         let clock = as_of(at);
         assert_eq!(
-            text("mini", &items, false, &["S-9".to_string()]),
+            text(
+                "mini",
+                &items,
+                false,
+                &[(GIVEN, vec!["S-9".to_string()])].into()
+            ),
             format!(
                 "handed over from mini: S-1 to air (work as of {clock}), S-2 to mac (committed work \
                  as of {clock}; what was not committed was too large to send and is only on mini), \
@@ -620,7 +812,7 @@ pub mod tests {
                  of {clock}); S-9 stays there, because you have chosen that machine"
             )
         );
-        assert!(text("mini", &items[..1], true, &[]).contains("demo S-1 to air"));
+        assert!(text("mini", &items[..1], true, &Staying::new()).contains("demo S-1 to air"));
     }
 
     #[test]
@@ -642,7 +834,7 @@ pub mod tests {
         // The human knows that it is not there.
         let link = store.hub().expect("read").expect("a connection");
         let id = link.machine("mini").expect("mini").id.clone();
-        store.send_away(&id, true, "claude").expect("away");
+        store.send_away(&id, true, &[], "claude").expect("away");
         assert_eq!(next(&store, &config), None);
     }
 

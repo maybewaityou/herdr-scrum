@@ -36,7 +36,7 @@
 | `[sprint_planner]` `backend`、`command`、`args`、`timeout_secs` | 规划器运行什么命令 | [规划后端](sprints.zh-CN.md#规划后端) |
 | `[sprint_review]` `tag`、`tag_prefix` | 关闭冲刺时打 Git tag | [Sprint Review](sprints.zh-CN.md#sprint-review) |
 | `[wip_limits]` `in_progress`、`review`、`machines` | 移动、启动或解除阻塞时在途工作超过多少会警告,以及排队的工作项何时[启动](working-with-agents.zh-CN.md#排队启动) | [容量与 WIP 上限](sprints.zh-CN.md#容量与-wip-上限) |
-| `[machines.<name>]` `priority`、`assign` | 哪些机器接新的工作项,哪台优先 | [哪些机器接新的工作项](machines.zh-CN.md#哪些机器接新的工作项) |
+| `[machines.<name>]` `priority`、`assign`、`max_difficulty` | 哪些机器接新的工作项,哪台优先,最难接受哪一档 | [哪些机器接新的工作项](machines.zh-CN.md#哪些机器接新的工作项) |
 | `[machines.<name>]` `hand_over_after_mins` | 一台机器离线多少分钟以后,由其他机器接着做它的工作项;不写就从不转交 | [机器离线太久时](machines.zh-CN.md#机器离线太久时) |
 | `[facilitator]` `enabled`、`standup_at`、`approval_after_mins`、`impediment_after_hours` | 提醒与障碍升级 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
 | `[notifications]` `enabled`、`command` | 桌面通知 | [通知](facilitator-and-notifications.zh-CN.md#通知) |

@@ -9,9 +9,10 @@ use std::path::Path;
 use jiff::Timestamp;
 
 use super::auto_review::tab::is_overdue;
+use super::refusal::Refusal;
 use super::sessions::OtherSessions;
-use crate::config::{Config, socket_path};
-use crate::domain::{Board, HubLink, MachineRule, MachineRules, Presence, QueuedStart};
+use crate::config::{Config, MachineConfig, socket_path};
+use crate::domain::{Board, HubLink, Item, MachineRule, MachineRules, Presence, QueuedStart};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
@@ -31,52 +32,65 @@ pub(super) fn is_usual(store: &Store, board: &Board, config: &Config) -> Result<
     Ok(link.is_some_and(|link| config.ranks_machines() || !config.machine(&link.name).assign))
 }
 
-/// Whether there is a Machine that the queue may choose one day: it gets new items, and is this
-/// computer or has joined the board.
-pub(super) fn has_candidates(
+/// Why the queue can never choose a Machine for the `item`, however long that waits. `None` if
+/// there is one that it may choose one day: it takes such items, and is this computer or has
+/// joined the board.
+pub(super) fn why_none(
     store: &Store,
     board: &Board,
     config: &Config,
     link: &HubLink,
-) -> Result<bool, StoreError> {
-    for machine in &link.machines {
-        if is_candidate(store, board, config, link, &machine.name)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    item: &Item,
+) -> Result<Option<Refusal>, StoreError> {
+    why_none_of(store, board, config, link, item, |_| true)
 }
 
-/// The same for the work of `machine`, which is not there: whether there is another one, and that
-/// is not away as well.
-pub(super) fn has_other(
+/// Why no Machine can go on with the `item` instead of `machine`, which is not there. `None` if
+/// there is another one that takes it and is not away as well. Without one, the work stays where
+/// it is: anywhere else it would only wait, and that Machine may be the first that can go on.
+pub(super) fn why_no_other(
     store: &Store,
     board: &Board,
     config: &Config,
     link: &HubLink,
+    item: &Item,
     machine: &str,
-) -> Result<bool, StoreError> {
-    let others = link.machines.iter().map(|machine| machine.name.as_str());
-    for name in others.filter(|name| *name != machine && link.away(name).is_none()) {
-        if is_candidate(store, board, config, link, name)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+) -> Result<Option<Refusal>, StoreError> {
+    let is_there = |name: &str| name != machine && link.away(name).is_none();
+    why_none_of(store, board, config, link, item, is_there)
 }
 
-fn is_candidate(
+/// The same for the Machines that `counts` accepts.
+fn why_none_of(
     store: &Store,
     board: &Board,
     config: &Config,
     link: &HubLink,
-    name: &str,
-) -> Result<bool, StoreError> {
-    if !config.machine(name).assign {
-        return Ok(false);
+    item: &Item,
+    counts: impl Fn(&str) -> bool,
+) -> Result<Option<Refusal>, StoreError> {
+    let key = item.key.clone();
+    let mut why = Refusal::NoMachineToChoose { key: key.clone() };
+    let names = link.machines.iter().map(|machine| machine.name.as_str());
+    for name in names.filter(|name| counts(name)) {
+        let may_come = || {
+            let presence = link.presence(name, Timestamp::now());
+            Ok::<_, StoreError>(
+                presence != Presence::NeverConnected && store.has_joined(board.id, name)?,
+            )
+        };
+        let settings = config.machine(name);
+        if !settings.assign || !link.is_this(name) && !may_come()? {
+            continue;
+        }
+        let difficulty = item.difficulty;
+        if item.assumed_difficulty().is_within(settings.max_difficulty) {
+            return Ok(None);
+        }
+        let key = key.clone();
+        why = Refusal::TooHardForAll { key, difficulty };
     }
-    let was_there = link.presence(name, Timestamp::now()) != Presence::NeverConnected;
-    Ok(link.is_this(name) || was_there && store.has_joined(board.id, name)?)
+    Ok(Some(why))
 }
 
 /// The Machines that were not there and are online again, perhaps only for a moment. That only
@@ -89,6 +103,19 @@ fn unsettled(link: &HubLink, config: &Config) -> HashSet<String> {
         .filter(|name| link.absent_since(name).is_some())
         .cloned()
         .collect()
+}
+
+/// Since when a Machine with these `settings` is online again without the queue choosing it, see
+/// [`unsettled`]. `None` if it does, or if there is another reason why it does not.
+pub fn settling_since(
+    link: &HubLink,
+    settings: &MachineConfig,
+    name: &str,
+    now: Timestamp,
+) -> Option<Timestamp> {
+    let is_chosen_otherwise =
+        settings.assign && settings.hand_over_after().is_some() && link.away(name).is_none();
+    link.back_since(name, now).filter(|_| is_chosen_otherwise)
 }
 
 /// What the queue has to know at the moment to choose. There is nothing to know as long as this
@@ -108,6 +135,7 @@ pub(super) fn machine_rules(
             name: name.to_string(),
             rank: settings.rank(),
             limit: config.wip_limits.in_progress_on(Some(name)),
+            max_difficulty: settings.max_difficulty,
         })
     });
     let mut rules = MachineRules {
