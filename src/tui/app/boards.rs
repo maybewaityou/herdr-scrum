@@ -12,25 +12,26 @@ use crossterm::event::KeyCode;
 
 use super::view::{BoardList, BoardView, ListedBoard};
 use super::{App, KeyAction};
-use crate::domain::Board;
-use crate::service::board_overview;
 use crate::store::{Store, StoreError};
 use crate::tui::ui::{StatusText, status_text};
 
 impl App {
     /// The numbers of all boards, those with something that waits for the human first.
     pub(super) fn refresh_boards(&mut self) -> Result<(), StoreError> {
-        let mut boards = self.store.list_boards()?;
+        let mut boards = self.local().list_boards()?;
         boards.retain(|board| board.archived_at.is_none());
+        let overviews = boards.into_iter().map(|board| self.overview(board));
+        let overviews = overviews.collect::<Result<Vec<_>, _>>()?;
         let mut names: HashMap<String, usize> = HashMap::new();
-        for board in &boards {
-            *names.entry(board.name.clone()).or_default() += 1;
+        for overview in &overviews {
+            *names.entry(overview.board.name.clone()).or_default() += 1;
         }
-        let mut listed = Vec::with_capacity(boards.len());
-        for board in boards {
+        let mut listed = Vec::with_capacity(overviews.len());
+        for overview in overviews {
+            let board = &overview.board;
             let left = self.left.get(&board.id);
             // A new board may have the id of the one that was open here and is deleted.
-            let is_open = board.is_same(&self.board);
+            let is_open = board.is_same(self.own_board());
             let pending = if is_open {
                 Some(&self.view.pending)
             } else {
@@ -47,7 +48,7 @@ impl App {
                 is_open,
                 pending: pending.cloned().unwrap_or_default(),
                 has_report: left.is_some_and(|app| !app.waiting_reports.is_empty()),
-                overview: board_overview(&self.store, &self.config, board)?,
+                overview,
             });
         }
         listed.sort_by_key(|board| board.turns() == 0);
@@ -111,34 +112,26 @@ impl App {
 
     /// Show another board in place of this one. If that fails, this one stays.
     fn go_to_board(&mut self, to: &ListedBoard) -> anyhow::Result<()> {
-        let board = self.store.board_by_id(to.id())?;
+        let board = self.local().board_by_id(to.id())?;
         let board = board.filter(|board| board.is_same(&to.overview.board));
         let board = board.context("the board no longer exists")?;
         let mut next = match self.left.remove(&board.id) {
             Some(app) => app,
             None => {
-                let path = self.store.path().context("the database has no file")?;
+                let path = self.local().path().context("the database has no file")?;
                 let store = Store::open(path).context("open scrum database")?;
                 Self::for_board(store, board.clone(), self.config.clone())
             }
         };
-        next.view.board_name = board.name.clone();
-        next.board = board;
+        next.set_own_board(board);
         next.is_left = false;
         next.has_arrived = true;
-        // These belong to the window and not to a board.
-        next.config = self.config.clone();
-        next.config_path = self.config_path.clone();
-        next.running_build = self.running_build.clone();
-        next.view.take_window_from(&self.view);
-        next.scroll = self.scroll.take();
-
-        next.left = std::mem::take(&mut self.left);
-        let mut left = std::mem::replace(self, next);
+        let mut left = self.replace_board(next);
         // Nobody comes back to a deleted board, and this one may have its id.
         if !left.view.is_deleted {
             left.is_left = true;
-            self.left.insert(left.board.id, left);
+            left.stop_watching();
+            self.left.insert(left.own_board().id, left);
         }
 
         // First, because what the reload may have to say matters more.
@@ -146,6 +139,19 @@ impl App {
         self.reload_requested = false;
         self.reload();
         Ok(())
+    }
+
+    /// Put `next` in this window, and return what was in it before.
+    pub(super) fn replace_board(&mut self, mut next: Self) -> Self {
+        // These belong to the window and not to a board.
+        next.config = self.config.clone();
+        next.config_path = self.config_path.clone();
+        next.running_build = self.running_build.clone();
+        next.view.take_window_from(&self.view);
+        next.scroll = self.scroll.take();
+        next.listed_copies = std::mem::take(&mut self.listed_copies);
+        next.left = std::mem::take(&mut self.left);
+        std::mem::replace(self, next)
     }
 
     /// Let go of the boards of this window that somebody has deleted since the last
@@ -157,14 +163,19 @@ impl App {
 
     pub(super) fn let_go_of_deleted_boards(&mut self) -> bool {
         // If the database cannot say, the next reload shows what is wrong.
-        let is_there = |board: &Board| self.store.has_board(board).unwrap_or(true);
-        self.left.retain(|_, app| is_there(&app.board));
-        if self.view.is_deleted || is_there(&self.board) {
+        let mut left = std::mem::take(&mut self.left);
+        let is_there = |app: &Self| self.local().has_board(app.own_board()).unwrap_or(true);
+        left.retain(|_, app| is_there(app));
+        let is_open_there = is_there(self);
+        self.left = left;
+        if self.view.is_deleted || is_open_there {
             return false;
         }
 
+        self.stop_watching();
         let mut view = BoardView {
             is_deleted: true,
+            was_joined: self.is_joined(),
             board_name: std::mem::take(&mut self.view.board_name),
             ..BoardView::default()
         };
@@ -236,7 +247,7 @@ mod tests {
 
     use super::*;
     use crate::config::Config;
-    use crate::domain::Status;
+    use crate::domain::{Board, Status};
     use crate::tui::app::test_support::*;
     use crate::tui::app::{
         BoardColumn, Modal, PlannerResult, PlannerTurn, SpawnKind, StartResult, Target,

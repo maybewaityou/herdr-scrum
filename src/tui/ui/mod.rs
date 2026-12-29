@@ -27,6 +27,7 @@ mod forms;
 mod guide;
 mod help;
 mod i18n;
+mod joined;
 mod machines;
 mod modal_hints;
 mod planner;
@@ -55,6 +56,7 @@ pub use self::board::{BoardPart, part_at, sprint_view_label};
 #[cfg(test)]
 pub use self::i18n::in_chinese;
 pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};
+pub use self::joined::joined_label;
 pub use self::refusal::explain;
 pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};

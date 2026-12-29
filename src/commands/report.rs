@@ -5,7 +5,7 @@ use crate::cli::{
     ReportAgingArgs, ReportArgs, ReportBurndownArgs, ReportCommand, ReportCycleArgs, ReportFormat,
     ReportImpedimentsArgs, ReportSnapshotArgs, ReportVelocityArgs,
 };
-use crate::commands::context::{Ctx, look_up_board};
+use crate::commands::context::{Ctx, look_up_board, look_up_own_board};
 use crate::domain::{CfdPoint, GoalOutcome, Item, Sprint, SprintSnapshot, SprintState, Status};
 use crate::service::flow;
 use crate::store::{ItemFilter, ItemTiming, SprintFilter, Store};
@@ -24,7 +24,7 @@ pub fn run(args: ReportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn snapshot(args: ReportSnapshotArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (mut store, board) = look_up_board(ctx)?;
+    let (mut store, board) = look_up_own_board(ctx)?;
 
     match store.snapshot_sprint(board.id)? {
         Some(snapshot) if args.json => {

@@ -173,6 +173,9 @@ impl App {
     }
 
     pub(super) fn key_retro(&mut self, code: KeyCode) {
+        if matches!(code, KeyCode::Char(' ' | 'd' | 'e' | 'w')) && self.guard_on_main_machine() {
+            return;
+        }
         let Some(view) = &mut self.view.retro else {
             return;
         };

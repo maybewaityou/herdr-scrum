@@ -19,6 +19,14 @@ impl App {
     }
 
     fn run_key_action(&mut self, action: KeyAction) {
+        let is_refused = match action {
+            // The one looks for the worktree, the other for the pane.
+            KeyAction::Diff | KeyAction::Focus => self.guard_work_is_here(),
+            action => !action.only_shows() && self.guard_on_main_machine(),
+        };
+        if is_refused {
+            return;
+        }
         // With marks this is about the marked items, whatever is selected.
         let is_for_marked =
             matches!(action, KeyAction::Plan | KeyAction::Assign) && !self.view.marked.is_empty();
@@ -315,6 +323,9 @@ impl App {
     }
 
     fn key_standup(&mut self, code: KeyCode) {
+        if matches!(code, KeyCode::Char('w')) && self.guard_on_main_machine() {
+            return;
+        }
         let Some(standup) = &self.view.standup else {
             return;
         };
@@ -489,6 +500,9 @@ impl App {
     }
 
     fn key_sprint_review(&mut self, code: KeyCode) {
+        if matches!(code, KeyCode::Char('a' | 'w')) && self.guard_on_main_machine() {
+            return;
+        }
         let Some(view) = &mut self.view.sprint_review else {
             return;
         };

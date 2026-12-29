@@ -15,22 +15,24 @@ use super::test_support::*;
 use crate::domain::{
     AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
     DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
-    FollowUpState, GoalOutcome, GoalProgress, HubLink, Item, ItemEvent, ItemFinalize, ItemKind,
-    ItemReview, Message, QueuedStart, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint,
+    FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop, Item, ItemEvent, ItemFinalize,
+    ItemKind, ItemReview, Message, QueuedStart, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint,
     SprintProgress, SprintSnapshot, SprintState, StartState, Status, StopCause,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
+use crate::service::joined_boards::CopyTrouble;
+use crate::service::live_connection::LiveState;
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
 use crate::service::{KeptText, PreparationStep, Round, StandupItem, parse_plan};
 use crate::store::Store;
 use crate::tui::app::{
-    BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, LinkField, ListedBoard, Modal,
-    NewItemField, NewItemForm, NoteAction, PendingOperation, RetroView, ReworkField, SpawnKind,
-    SprintChoice, SprintEditField, SprintField, SprintMode, SprintView, StartField, StartMode,
-    SwimlaneGroup,
+    BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView, LinkField,
+    ListedBoard, Modal, NewItemField, NewItemForm, NoteAction, PendingOperation, RetroView,
+    ReworkField, SpawnKind, SprintChoice, SprintEditField, SprintField, SprintMode, SprintView,
+    StartField, StartMode, SwimlaneGroup,
 };
 
 /// Wide enough for the whole header.
@@ -328,6 +330,88 @@ fn dod() -> DodStatus {
     )
 }
 
+type Change = Box<dyn Fn(&mut BoardView)>;
+
+/// What can happen to the copy of the board of another Machine.
+fn joined_boards() -> Vec<(String, Change)> {
+    fn joined(view: &mut BoardView) -> &mut JoinedView {
+        view.joined.as_mut().expect("joined")
+    }
+    fn hub(view: &mut BoardView) -> &mut HubLink {
+        joined(view).hub.as_mut().expect("connected")
+    }
+    let mut changes: Vec<(&str, Change)> = vec![
+        ("fine", Box::new(|_| {})),
+        (
+            "without a copy",
+            Box::new(|view| {
+                joined(view).made_at = None;
+                view.items.clear();
+                view.no_items = true;
+            }),
+        ),
+        (
+            "without items",
+            Box::new(|view| {
+                view.items.clear();
+                view.no_items = true;
+            }),
+        ),
+        (
+            "which is offline",
+            Box::new(|view| hub(view).machines[0].online = false),
+        ),
+        (
+            "with only the timer",
+            Box::new(|view| joined(view).live.state = LiveState::Off),
+        ),
+        (
+            "without both",
+            Box::new(|view| {
+                joined(view).live.state = LiveState::Off;
+                joined(view).timer_runs = false;
+            }),
+        ),
+        (
+            "revoked",
+            Box::new(|view| hub(view).stopped = Some(HubStop::Revoked)),
+        ),
+        (
+            "with another protocol",
+            Box::new(|view| hub(view).stopped = Some(HubStop::Protocol(1))),
+        ),
+    ];
+    for since in [None, Some(SignedDuration::from_mins(3))] {
+        changes.push((
+            "without the hub",
+            Box::new(move |view| {
+                let since = since.map(|since| view.now - since);
+                joined(view).live.state = LiveState::Disconnected;
+                joined(view).live.since = since;
+            }),
+        ));
+    }
+    let troubles = [
+        CopyTrouble::Newer {
+            program: "9.1.0".to_string(),
+            schema: 99,
+        },
+        CopyTrouble::NotJoined,
+        CopyTrouble::WrongSignature,
+        CopyTrouble::Damaged,
+        CopyTrouble::Older,
+        CopyTrouble::Other("磁盘已满".to_string()),
+    ];
+    let troubles = troubles.into_iter().map(|trouble| {
+        let name = format!("{trouble:?}");
+        let change = move |view: &mut BoardView| joined(view).trouble = Some(trouble.clone());
+        (name, Box::new(change) as Change)
+    });
+    let changes = changes.into_iter();
+    let changes = changes.map(|(name, change)| (name.to_string(), change));
+    changes.chain(troubles).collect()
+}
+
 fn boards(screens: &mut Screens) {
     screens.board("as it opens", |_| {});
     screens.board("nothing on it", |view| view.items.clear());
@@ -404,6 +488,12 @@ fn boards(screens: &mut Screens) {
         let mut view = board();
         view.boards = other_boards(work);
         screens.sized(format!("the same, narrow: {work}"), view, (80, 24));
+    }
+    for (name, change) in joined_boards() {
+        screens.board(format!("the board of another machine, {name}"), |view| {
+            show_joined(view, "工作站");
+            change(view);
+        });
     }
     screens.board("all items", |view| view.sprint_view = SprintView::All);
     for (id, state) in (2..).zip([
@@ -698,6 +788,19 @@ fn overlays(screens: &mut Screens) {
             view.boards[0].overview.sprint = None;
         });
     }
+    screens.overlay(Modal::Boards, "of other machines", |view| {
+        view.boards = other_boards("none");
+        for (board, made_at) in view.boards.iter_mut().zip([None, Some(Timestamp::now())]) {
+            board.overview.joined = Some(joined_overview("工作站", made_at, None));
+        }
+    });
+    screens.overlay(
+        Modal::Deleted,
+        "which was that of another machine",
+        |view| {
+            view.was_joined = true;
+        },
+    );
     screens.overlay(Modal::Deleted, "without another board", |view| {
         view.boards.clear();
     });

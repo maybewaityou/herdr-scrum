@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Padding, Paragraph};
 
 use super::help::key_label;
-use super::i18n::tr;
+use super::i18n::{fill, tr};
 use super::theme::{accent, muted_border};
 use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup};
@@ -51,13 +51,24 @@ fn guide(view: &BoardView, reason: NoCards) -> (&'static str, Vec<Line<'static>>
                     KeyAction::NewItem,
                 ));
             }
-            lines.push(key_line(
-                view,
-                "Press {} to plan a sprint with the planner",
-                KeyAction::Planner,
-            ));
+            if view.joined.is_none() {
+                lines.push(key_line(
+                    view,
+                    "Press {} to plan a sprint with the planner",
+                    KeyAction::Planner,
+                ));
+            }
             lines.push(key_line(view, "Press {} to see all keys", KeyAction::Help));
             (tr(" No items yet "), lines)
+        }
+        NoCards::NoCopy => {
+            let machine = view.joined.iter().map(|joined| &joined.main_machine);
+            let machine: Vec<&String> = machine.collect();
+            lines.push(Line::from(fill(
+                "The board appears here once {} has sent its first copy",
+                &machine,
+            )));
+            (tr(" No copy yet "), lines)
         }
         NoCards::Filtered => {
             lines.push(Line::from(tr("No item in this view matches the filter")));

@@ -9,16 +9,29 @@
 //! their own words for that, which nobody translates.
 
 use crate::config::session_name;
-use crate::domain::{Item, Message, Status};
+use crate::domain::{Item, JoinedBoard, Message, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
 use super::sessions::has_ended;
 
+impl From<JoinedBoard> for Refusal {
+    fn from(joined: JoinedBoard) -> Self {
+        Self::OnMainMachine {
+            board: joined.slug,
+            machine: joined.main_machine,
+        }
+    }
+}
+
 /// What a guard refused. [`force`](super::MoveOptions::force) would have skipped it,
 /// except where nobody could do it anyway.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
+    /// This computer only has a copy of it.
+    #[error("board {board} can only be changed on its main machine {machine}")]
+    OnMainMachine { board: String, machine: String },
+
     #[error("{key} is blocked by {}", .blockers.join(", "))]
     OpenDependencies { key: String, blockers: Vec<String> },
 

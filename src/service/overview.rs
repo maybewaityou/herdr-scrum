@@ -2,9 +2,12 @@
 
 use std::collections::HashSet;
 
+use jiff::Timestamp;
+
+use super::joined_boards::{self, CopyOnHand};
 use super::your_turns;
 use crate::config::Config;
-use crate::domain::{Board, SharedBoard, Sprint, SprintProgress, Status};
+use crate::domain::{Board, JoinedBoard, SharedBoard, Sprint, SprintProgress, Status};
 use crate::store::{Store, StoreError};
 
 #[derive(Debug, Clone)]
@@ -18,6 +21,18 @@ pub struct BoardOverview {
     pub your_turns: HashSet<String>,
     /// Set if other Machines can see the board.
     pub shared: Option<SharedBoard>,
+    /// Set if it is the board of another Machine that is shown here.
+    pub joined: Option<JoinedOverview>,
+}
+
+/// How it goes with the copy of a joined board.
+#[derive(Debug, Clone)]
+pub struct JoinedOverview {
+    pub joined: JoinedBoard,
+    /// When the copy was made that the numbers are from. `None` if there is none here.
+    pub made_at: Option<Timestamp>,
+    /// Why there is no newer one, or none.
+    pub trouble: Option<String>,
 }
 
 /// This only reads, so it leaves out what opening the board would change, such as the
@@ -38,6 +53,35 @@ pub fn board_overview(
         blocked: store.count_items_in_status(board.id, Status::Blocked)?,
         your_turns: your_turns(store, &board, config)?,
         shared: store.shared_board(board.id)?,
+        joined: None,
         board,
     })
+}
+
+/// The same for the board that is joined in place of `own`, from its copy.
+pub fn joined_overview(
+    store: &Store,
+    config: &Config,
+    own: Board,
+    joined: JoinedBoard,
+    copy: Result<Option<CopyOnHand<'_>>, String>,
+) -> Result<BoardOverview, StoreError> {
+    let trouble = joined_boards::trouble(store, &joined).map(|trouble| trouble.to_string());
+    let trouble = copy.as_ref().err().cloned().or(trouble);
+    let copy = copy.ok().flatten();
+    let mut overview = match copy {
+        Some(copy) => board_overview(copy.store, config, copy.board.clone())?,
+        None => board_overview(store, config, own.clone())?,
+    };
+    // By its own id and slug, it is found on this computer.
+    overview.board = Board {
+        name: overview.board.name,
+        ..own
+    };
+    overview.joined = Some(JoinedOverview {
+        joined,
+        made_at: copy.map(|copy| copy.made_at),
+        trouble,
+    });
+    Ok(overview)
 }

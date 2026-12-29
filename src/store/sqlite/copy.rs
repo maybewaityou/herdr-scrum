@@ -7,10 +7,12 @@ use super::Store;
 use super::delete_board::ROWS_OF_A_BOARD;
 use super::error::StoreError;
 use super::upgrade_backup::copy_into;
+use crate::domain::HubLink;
+use crate::store::migrations::{SCHEMA_VERSION, schema_version};
 
-/// How the copies themselves get to the Hub. With that in it, every copy would differ from
-/// the one before, and be sent because of that.
-const LEFT_OUT: &str = "shared_board";
+/// How the copies themselves get to the Hub, and from it. With that in it, every copy would
+/// differ from the one before, and be sent because of that.
+const LEFT_OUT: [&str; 2] = ["shared_board", "joined_board"];
 
 /// A board as it was at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +49,7 @@ impl Store {
         for table in &tables {
             let rows = ROWS_OF_A_BOARD.iter().find(|(name, _)| name == table);
             let delete = match rows {
-                Some((_, those_of_the_board)) if table != LEFT_OUT => {
+                Some((_, those_of_the_board)) if !LEFT_OUT.contains(&table.as_str()) => {
                     let delete =
                         format!("DELETE FROM \"{table}\" WHERE ({those_of_the_board}) IS NOT TRUE");
                     tx.execute(&delete, [board_id])?;
@@ -78,6 +80,31 @@ impl Store {
             database,
             schema_version,
         })
+    }
+
+    /// Open a copy that another Machine has made of its board. It stays in memory, where it is
+    /// upgraded if it is from an older version, and nothing can be written to it.
+    pub fn open_copy(database: &[u8]) -> Result<Self, StoreError> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.deserialize_read_exact(MAIN_DB, database, database.len(), false)?;
+        let version = schema_version(&conn)?;
+        if version > SCHEMA_VERSION {
+            return Err(StoreError::NewerCopy(version));
+        }
+        let store = Self::from_conn(conn, None)?;
+        // They are in the Herdr sessions there. The sockets here can have the same paths.
+        store.conn.execute("DELETE FROM board_workspace", [])?;
+        store.conn.pragma_update(None, "query_only", true)?;
+        Ok(store)
+    }
+
+    /// Have a copy know the Machines as well. They belong to a computer, so it comes without
+    /// them. `link` says who they are to the Main Machine, as this computer last heard it.
+    pub fn show_machines(&mut self, link: &HubLink) -> Result<(), StoreError> {
+        self.conn.pragma_update(None, "query_only", false)?;
+        let shown = self.replace_hub(link);
+        self.conn.pragma_update(None, "query_only", true)?;
+        shown
     }
 
     /// Whether anybody may have written since [`Self::remember_copy`] was last called for
@@ -118,6 +145,7 @@ mod tests {
 
     use std::path::Path;
 
+    use crate::domain::COPY_INTERVAL;
     use crate::store::sqlite::delete_board::tests::{OF_NO_BOARD, board_with_everything, contents};
     use crate::store::sqlite::test_support::*;
 
@@ -147,13 +175,11 @@ mod tests {
             assert!(!has(&copy, text), "{text} is in the file");
         }
         assert!(has(&copy, "reviewer") && has(&copy, "merger"));
-        assert_eq!(
-            copy.schema_version,
-            crate::store::migrations::SCHEMA_VERSION
-        );
+        assert_eq!(copy.schema_version, SCHEMA_VERSION);
         let copied = open_copy(&copy, temp.path());
         assert_eq!(copied.hub().expect("hub"), None);
         assert_eq!(copied.shared_boards().expect("list"), []);
+        assert_eq!(copied.joined_boards().expect("list"), []);
         let broken = names(
             &copied.conn,
             "SELECT \"table\" FROM pragma_foreign_key_check",
@@ -162,11 +188,12 @@ mod tests {
 
         // The same as if only this board were left.
         store.unshare_board(other.id).expect("unshare");
+        store.leave_board(other.id).expect("leave");
         let version = store.data_version().expect("version");
         assert!(store.delete_board(&other, version).expect("delete"));
         let there = contents(&copied);
         for (table, rows) in contents(&store) {
-            if table == LEFT_OUT || OF_NO_BOARD.contains(&table.as_str()) {
+            if [&LEFT_OUT[..], &OF_NO_BOARD].concat().contains(&&*table) {
                 assert_eq!(there[&table], [""; 0], "{table}");
                 continue;
             }
@@ -213,7 +240,7 @@ mod tests {
         let shared = store.shared_board(board.id).expect("look up");
         let now = jiff::Timestamp::now();
         store
-            .record_copy(&shared.expect("shared"), now, "abc")
+            .record_copy(&shared.expect("shared"), now, "abc", COPY_INTERVAL)
             .expect("record");
         let again = Store::open(&path).expect("open again");
         assert!(again.copy_of_board(board.id).expect("copy") == first);

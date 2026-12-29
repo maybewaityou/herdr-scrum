@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Child;
+use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
@@ -24,7 +24,9 @@ const FRAME_WITH_CURSOR: &str = "\x1b[?25h";
 
 /// A board with one item, open in a terminal.
 pub struct Screen {
-    root: tempfile::TempDir,
+    root: PathBuf,
+    /// Unless `root` belongs to somebody else.
+    _temp: Option<tempfile::TempDir>,
     /// Exists once the board has opened the editor, and names the directory it ran in.
     pub edited: PathBuf,
     user: File,
@@ -61,8 +63,6 @@ impl Screen {
             &["item", "new", "first", "--json"],
         );
 
-        let (user, terminal) = open_terminal();
-        let end = || terminal.try_clone().expect("clone the terminal");
         let mut board = herdr_scrum();
         board
             .arg("board")
@@ -75,13 +75,20 @@ impl Screen {
             .env_remove("VISUAL")
             .env_remove("NO_COLOR")
             .env_remove("HERDR_PANE_ID")
-            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
-            .stdin(end())
-            .stdout(end())
-            .stderr(end());
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
         if let Some(pane) = pane {
             board.env("HERDR_PANE_ID", pane);
         }
+        let mut screen = Self::show(board, root.path());
+        screen._temp = Some(root);
+        screen
+    }
+
+    /// Run `board`, a command that opens one, in a terminal. What belongs to it is in `root`.
+    pub fn show(mut board: Command, root: &Path) -> Self {
+        let (user, terminal) = open_terminal();
+        let end = || terminal.try_clone().expect("clone the terminal");
+        board.stdin(end()).stdout(end()).stderr(end());
         // The board takes its size from the terminal of its session, and from stdout only
         // if there is none. In the session of the tests, that would be the terminal they
         // run in. This one cannot take its place: it would end together with the board,
@@ -103,8 +110,9 @@ impl Screen {
             }
         });
         Self {
-            root,
-            edited,
+            root: root.to_path_buf(),
+            _temp: None,
+            edited: root.join("edited"),
             user,
             terminal,
             board,
@@ -119,7 +127,7 @@ impl Screen {
 
     /// Run the CLI in another directory. It has a board of its own.
     pub fn scrum_in(&self, project: &str, args: &[&str]) -> Value {
-        let path = |name: &str| self.root.path().join(name);
+        let path = |name: &str| self.root.join(name);
         fs::create_dir_all(path(project)).expect("project dir");
         scrum_json_with_fake(
             &path("state"),
@@ -134,18 +142,18 @@ impl Screen {
 
     /// Change the database behind the back of the board.
     pub fn sql(&self, statement: &str) {
-        let path = self.root.path().join("state/scrum.db");
+        let path = self.root.join("state/scrum.db");
         let changed = rusqlite::Connection::open(path).and_then(|db| db.execute(statement, []));
         assert!(changed.expect("change the database") > 0, "{statement}");
     }
 
     /// The directory with the projects, the database and the fake herdr.
     pub fn root(&self) -> &Path {
-        self.root.path()
+        &self.root
     }
 
     pub fn herdr_log(&self) -> PathBuf {
-        self.root.path().join("herdr.log")
+        self.root.join("herdr.log")
     }
 
     /// All that the board wrote so far, with the control sequences.

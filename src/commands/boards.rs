@@ -1,4 +1,5 @@
 use std::io::{IsTerminal, Write};
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use jiff::ZonedDateTime;
@@ -6,33 +7,41 @@ use jiff::civil::Date;
 use serde::Serialize;
 
 use crate::cli::{
-    BoardsArgs, BoardsCommand, BoardsDeleteArgs, BoardsRenameArgs, BoardsTargetArgs, GoalCommand,
+    BoardsArgs, BoardsCommand, BoardsDeleteArgs, BoardsJoinArgs, BoardsRenameArgs,
+    BoardsTargetArgs, GoalCommand,
 };
-use crate::commands::context::{Ctx, open_board, resolve_board};
-use crate::commands::hub::{shared_json, timer_warning};
+use crate::commands::context::{
+    Ctx, as_of, board_named, current_cwd, look_up_board, look_up_place, open_board, resolve_board,
+    resolve_own_board,
+};
+use crate::commands::hub::{joined_json, shared_json, timer_warning};
 use crate::commands::refusal::with_advice;
 use crate::config::{BackupConfig, Config};
-use crate::domain::{Board, ProductGoal, ProductGoalState, SprintProgress};
+use crate::domain::{Board, JoinedBoard, ProductGoal, ProductGoalState, SprintProgress};
 use crate::output;
+use crate::service::joined_boards::{self, Joined, OpenedCopy};
 use crate::service::watch::BackgroundTimer;
 use crate::service::{
-    Backups, BoardOverview, automatic_backups, board_overview, delete_board, guard_unused,
-    missing_repo, shared_boards, shell_quote,
+    Backups, BoardOverview, JoinedOverview, automatic_backups, board_overview, delete_board,
+    guard_unused, joined_overview, missing_repo, shared_boards, shell_quote,
 };
 use crate::store::{ItemFilter, SprintFilter, Store};
 use crate::tui::ui::padded;
 
 pub fn run(args: BoardsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    match args.command {
+    let done = match args.command {
         Some(BoardsCommand::Rename(rename)) => rename_board(rename, ctx),
         Some(BoardsCommand::Archive(target)) => set_archived(target, ctx, true),
         Some(BoardsCommand::Unarchive(target)) => set_archived(target, ctx, false),
-        Some(BoardsCommand::Delete(args)) => delete(args).map_err(with_advice),
+        Some(BoardsCommand::Delete(args)) => delete(args),
         Some(BoardsCommand::Share(target)) => share(target, ctx),
         Some(BoardsCommand::Unshare(target)) => unshare(target, ctx),
+        Some(BoardsCommand::Join(args)) => join(args, ctx),
+        Some(BoardsCommand::Leave(target)) => leave(target, ctx),
         Some(BoardsCommand::Goal(goal)) => product_goal(goal.command, ctx),
         None => list(args.json, args.archived, ctx.config),
-    }
+    };
+    done.map_err(with_advice)
 }
 
 #[derive(Serialize)]
@@ -49,6 +58,11 @@ struct ListedBoard {
     your_turn: usize,
     /// `null` unless the board is shared with other machines.
     shared: Option<serde_json::Value>,
+    /// `null` unless it is the board of another machine.
+    joined: Option<serde_json::Value>,
+    /// Such as ` · on mac, as of 14:02`.
+    #[serde(skip)]
+    whence: String,
 }
 
 #[derive(Serialize)]
@@ -80,6 +94,11 @@ impl ListedBoard {
             blocked: overview.blocked,
             your_turn: overview.your_turns.len(),
             shared: overview.shared.as_ref().map(shared_json),
+            joined: overview.joined.as_ref().map(|it| {
+                let trouble = it.trouble.as_deref();
+                joined_json(&it.joined, it.made_at, trouble)
+            }),
+            whence: overview.joined.as_ref().map_or_else(String::new, whence),
         }
     }
 
@@ -107,10 +126,37 @@ impl ListedBoard {
             None => "",
         };
         format!(
-            "your turn: {} · {} in progress · {} blocked · {sprint}{shared}",
-            self.your_turn, self.in_progress, self.blocked
+            "your turn: {} · {} in progress · {} blocked · {sprint}{shared}{}",
+            self.your_turn, self.in_progress, self.blocked, self.whence
         )
     }
+}
+
+/// Which Machine a joined board is from, and how old the numbers are.
+fn whence(overview: &JoinedOverview) -> String {
+    let machine = &overview.joined.main_machine;
+    let copy = overview.made_at.map_or_else(
+        || "no copy yet".to_string(),
+        |at| format!("as of {}", as_of(at)),
+    );
+    let warning = match overview.trouble {
+        Some(_) => ", WARNING: see `hub status`",
+        None => "",
+    };
+    format!(" · on {machine}, {copy}{warning}")
+}
+
+/// How the board stands. One that shows the board of another Machine has its numbers.
+fn overview(store: &Store, config: &Config, board: Board) -> anyhow::Result<BoardOverview> {
+    let Some(joined) = store.joined_board(board.id)? else {
+        return Ok(board_overview(store, config, board)?);
+    };
+    let copy = joined_boards::open_copy(store, &joined).map_err(|error| format!("{error:#}"));
+    let copy = match &copy {
+        Ok(copy) => Ok(copy.as_ref().map(OpenedCopy::on_hand)),
+        Err(error) => Err(error.clone()),
+    };
+    Ok(joined_overview(store, config, board, joined, copy)?)
 }
 
 fn list(json: bool, archived: bool, config: &Config) -> anyhow::Result<()> {
@@ -120,7 +166,7 @@ fn list(json: bool, archived: bool, config: &Config) -> anyhow::Result<()> {
     let boards: Vec<ListedBoard> = boards
         .filter(|board| board.archived_at.is_some() == archived)
         .map(|board| {
-            let overview = board_overview(&store, config, board)?;
+            let overview = overview(&store, config, board)?;
             Ok(ListedBoard::new(overview, today))
         })
         .collect::<anyhow::Result<_>>()?;
@@ -177,11 +223,81 @@ fn rename_board(args: BoardsRenameArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 /// The board that `slug` names, or that of the current repository.
 fn target(store: &mut Store, slug: Option<&str>, ctx: Ctx<'_>) -> anyhow::Result<Board> {
     match slug {
-        Some(value) => store
-            .board_by_slug_or_id(value)?
-            .ok_or_else(|| anyhow::anyhow!("board not found: {value}")),
-        None => Ok(resolve_board(store, ctx)?.board),
+        Some(value) => board_named(store, value),
+        None => resolve_own_board(store, ctx),
     }
+}
+
+/// How long `boards join` waits for the first copy. Without its Live Connection, the Main
+/// Machine only learns with the next run of its Background Timer that one is wanted.
+const FIRST_COPY: Duration = Duration::from_secs(75);
+
+fn join(args: BoardsJoinArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let slug = args.slug.as_deref();
+    let Joined { joined, own } = joined_boards::join(&mut store, &current_cwd(), slug, ctx.config)?;
+    let JoinedBoard {
+        slug, main_machine, ..
+    } = &joined;
+    let copy = joined_boards::first_copy(&mut store, &joined, FIRST_COPY, || {
+        eprintln!("waiting for {main_machine} to send the first copy of the board…");
+    });
+    if args.json {
+        let made_at = copy.as_ref().ok().copied().flatten();
+        let problem = copy.as_ref().err().map(|error| format!("{error:#}"));
+        let joined = joined_json(&joined, made_at, problem.as_deref());
+        println!("{}", serde_json::to_string_pretty(&joined)?);
+    } else {
+        let repo = own.repo_root.as_deref().unwrap_or("-");
+        println!("board {slug} of {main_machine} is now shown in {repo}");
+        println!(
+            "it is read-only here: change it on {main_machine}; `herdr-scrum boards leave` \
+             ends this"
+        );
+        if let Ok(Some(at)) = &copy {
+            println!("the copy here is as of {}", as_of(*at));
+        }
+    }
+    match copy {
+        Ok(Some(_)) => {}
+        Ok(None) => eprintln!(
+            "warning: {main_machine} has not sent a copy yet; the board shows it as soon as one \
+             comes. `herdr-scrum hub status` tells whether {main_machine} is online"
+        ),
+        Err(error) => eprintln!("warning: there is no copy of the board yet: {error:#}"),
+    }
+    if let Some(warning) = timer_warning(&BackgroundTimer::new().status()) {
+        eprintln!("warning: {warning}");
+    }
+    Ok(())
+}
+
+fn leave(args: BoardsTargetArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let (mut store, own) = match args.slug.as_deref() {
+        Some(slug) => {
+            let store = Store::open_default().context("open scrum database")?;
+            let board = board_named(&store, slug)?;
+            (store, board)
+        }
+        None => look_up_place(ctx)?,
+    };
+    let joined = store.joined_board(own.id)?;
+    if let Some(joined) = &joined {
+        joined_boards::leave(&mut store, joined)?;
+    }
+    let slug = joined.as_ref().map_or(&own.slug, |joined| &joined.slug);
+    if args.json {
+        let left = serde_json::json!({ "board": slug, "was_joined": joined.is_some() });
+        println!("{left}");
+    } else if let Some(joined) = &joined {
+        println!(
+            "board {slug} of {} is not shown here any more; its copy is deleted",
+            joined.main_machine
+        );
+    } else {
+        println!("board {slug} is not joined");
+    }
+    Ok(())
 }
 
 fn share(args: BoardsTargetArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -381,8 +497,10 @@ fn counted(count: usize, what: &str) -> String {
 }
 
 fn product_goal(command: GoalCommand, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let only_reads = matches!(command, GoalCommand::Show(_));
-    let (mut store, board) = open_board(ctx, only_reads)?;
+    let (mut store, board) = match command {
+        GoalCommand::Show(_) => look_up_board(ctx)?,
+        _ => open_board(ctx, false)?,
+    };
     match command {
         GoalCommand::Set(args) => {
             let goal = store.set_product_goal(board.id, &args.text)?;

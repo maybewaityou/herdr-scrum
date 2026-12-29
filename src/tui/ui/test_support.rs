@@ -11,13 +11,14 @@ use ratatui::text::Span;
 use crate::domain::ItemKind;
 use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckRound, CheckState, EntryVerdict, FinalizeState,
-    FollowUp, FollowUpSource, FollowUpState, Item, ItemFinalize, ItemReview, NewItem, QueuedStart,
-    ReviewState, Sprint, SprintProgress, SprintState, StartState, Status,
+    FollowUp, FollowUpSource, FollowUpState, HubLink, Item, ItemFinalize, ItemReview, JoinedBoard,
+    NewItem, QueuedStart, ReviewState, Sprint, SprintProgress, SprintState, StartState, Status,
 };
-use crate::service::BoardOverview;
+use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
+use crate::service::{BoardOverview, JoinedOverview};
 use crate::store::Store;
-use crate::tui::app::{BoardView, ListedBoard, PlannedStart, RetroView};
+use crate::tui::app::{BoardView, JoinedView, ListedBoard, PlannedStart, RetroView};
 use crate::tui::ui::StatusText;
 use crate::tui::ui::theme::selection_bg;
 
@@ -64,6 +65,31 @@ pub(super) fn sample_view() -> BoardView {
         herdr_version: "herdr 0.9.5".to_string(),
         ..BoardView::default()
     }
+}
+
+/// The board of `main_machine`, 3 seconds after it was copied. All is well, and it is five
+/// past two in the afternoon.
+pub(super) fn show_joined(view: &mut BoardView, main_machine: &str) {
+    let now = jiff::civil::date(2026, 12, 26).at(14, 5, 0, 0);
+    let now = now
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .expect("a time");
+    view.now = now.timestamp();
+    let mut hub = HubLink::sample(view.now);
+    // The first one of the sample is online.
+    hub.machines[0].name = main_machine.to_string();
+    view.joined = Some(JoinedView {
+        main_machine: main_machine.to_string(),
+        made_at: Some(view.now - SignedDuration::from_secs(3)),
+        trouble: None,
+        live: LiveStatus {
+            state: LiveState::Connected,
+            since: Some(view.now - SignedDuration::from_hours(1)),
+            last_problem: None,
+        },
+        timer_runs: true,
+        hub: Some(hub),
+    });
 }
 
 /// Have every item be in its status for `minutes`.
@@ -465,6 +491,26 @@ pub(super) fn assert_wrapped(rows: &[String], text: &str) {
     }
 }
 
+/// How it goes with the copy of a board of `main_machine`.
+pub(super) fn joined_overview(
+    main_machine: &str,
+    made_at: Option<Timestamp>,
+    trouble: Option<String>,
+) -> JoinedOverview {
+    let joined = JoinedBoard {
+        board_id: 1,
+        hub_id: "b_1".to_string(),
+        slug: "demo".to_string(),
+        main_machine_id: "m_1".to_string(),
+        main_machine: main_machine.to_string(),
+    };
+    JoinedOverview {
+        joined,
+        made_at,
+        trouble,
+    }
+}
+
 /// A board with an active sprint, open if it is the first one.
 pub(super) fn listed_board(id: i64, name: &str) -> ListedBoard {
     let board = Board {
@@ -490,6 +536,7 @@ pub(super) fn listed_board(id: i64, name: &str) -> ListedBoard {
             blocked: 1,
             your_turns: Default::default(),
             shared: None,
+            joined: None,
         },
         label: name.to_string(),
         is_open: id == 1,

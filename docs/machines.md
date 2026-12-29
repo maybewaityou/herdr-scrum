@@ -5,11 +5,11 @@
 You can connect your computers to each other through a small service that you run
 yourself, the hub. It is the project `herdr-scrum-hub`, whose README says how to run it.
 
-For now this shows which of your machines are online, and makes sure that items are only
+This shows which of your machines are online, and makes sure that items are only
 [assigned](commands.md#machines) to machines that exist. You can also [share a
-board](#share-a-board), but the other machines cannot open it yet. A board that you do not
-share never leaves its computer. Without a hub everything works as before, and herdr-scrum
-sends no requests.
+board](#share-a-board) and [open it on the others](#open-a-board-on-another-machine), where it
+follows every change. A board that you do not share never leaves its computer. Without a hub
+everything works as before, and herdr-scrum sends no requests.
 
 ## Supported systems
 
@@ -196,6 +196,57 @@ either direction. That may be over:
     last problem, 40s ago: the message `has` is not sent yet: the hub did not answer in time; check the network and whether the hub runs
 ```
 
+## Open a board on another machine
+
+On another computer that is [connected](#add-another-machine), run this in its clone of the
+same repository:
+
+```bash
+herdr-scrum boards join           # or name the board: join demo
+herdr-scrum boards leave
+```
+
+From then on, the shortcut opens the shared board there. The header says whose it is and how
+old it is:
+
+```text
+read-only · main machine mac · 3s ago
+read-only · main machine mac offline 5m · as of 14:02
+```
+
+- The board is found by the first commit of the repository, whatever the directory is called.
+  It is refused in another repository, and in a shallow clone, until you run `git fetch
+  --unshallow` there.
+- It is also refused if this repository already has items on this computer, because you would
+  not see them any more. The command says how many there are and how to make room: archive or
+  delete that board, or move the items to another one.
+- `boards leave` deletes the copy and brings back what was there before.
+
+**What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
+and charts. Each key and command that would change something is refused and says on which
+machine to do it. Commands that only read, such as `item list`, `item show`, `standup` and
+`report`, read the copy, and say on the standard error from when it is.
+
+**What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
+notifications, reminders and backups are up to the main machine alone. Keys, language, colours
+and WIP limits are those of the computer that you are looking at.
+
+**How new it is.** While the board is open, a change on the main machine appears within seconds.
+What you have selected and opened stays as it is. The time in the header is that of the last
+change, so on a quiet board it may be hours ago although all is well. For this, both computers
+need the [live connection](facilitator-and-notifications.md#live-connection). With only the
+background timer, a change takes a minute or two. If this computer runs neither, the header says
+`not updated`. In both cases the status line says what to run.
+
+**When nothing new arrives.** The board goes on showing the last copy, and says from when it
+is. If the main machine is offline, or the hub is out of reach, it catches up by itself later. A
+copy that is damaged, that is older than the one here or that the main machine has not signed is
+not used.
+
+**With different versions.** A copy from an older herdr-scrum can be opened, which changes nothing
+on the main machine. One from a newer version cannot: the board names both versions, and goes on
+once you have [updated](updating.md) this computer.
+
 ## Remove a machine
 
 On the first machine, `hub revoke` has the hub accept nothing any more from another one:
@@ -205,8 +256,8 @@ herdr-scrum hub revoke mini
 ```
 
 On any machine, `hub disconnect` deletes its token and its key, and removes the live
-connection. The background timer stays. It does not tell the hub, which goes on listing the
-machine until you revoke it:
+connection. The background timer stays. The boards of other machines are not shown here any
+more. It does not tell the hub, which goes on listing the machine until you revoke it:
 
 ```bash
 herdr-scrum hub disconnect
@@ -236,12 +287,15 @@ for a hub on the same computer, because the token would cross the network unencr
 | A machine does not understand a message | Update herdr-scrum on both computers. |
 | The hub has refused a message, or a file that came with one is damaged or lost | Update the hub and herdr-scrum. The text names the item that the message is about. |
 | The live connection does not run | Run `herdr-scrum watch install`. Until then, changes arrive once a minute. |
+| The signature of a copy is wrong | As for a message that is not signed with the key of your machines. |
+| The hub does not show a board to this computer any more | It is not shared any more, or was shared anew. Run `boards join` again, or `boards leave`. |
 
 - A hub that does not answer never holds up your boards: the background timer syncs them
   first, and then gives the hub 5 seconds. If there are files that belong to
-  [messages](#messages-between-machines), or copies of [shared boards](#share-a-board), each
-  of the two gets about 20 more, and the rest follows a minute later. If the live connection is asking the hub just then, the
-  timer waits for that instead, but no longer than 10 seconds.
+  [messages](#messages-between-machines), they get about 20 more, and copies of [shared
+  boards](#share-a-board) up to a minute in each direction. The rest follows a minute later.
+  If the live connection is asking the hub just then, the timer waits for that instead, but no
+  longer than 10 seconds.
 - When only you can solve it, because the machine was revoked or a version is too old, this
   computer stops asking and [tells you once](facilitator-and-notifications.md#notifications).
   It goes on after `hub connect`, `hub status` or an update has helped.

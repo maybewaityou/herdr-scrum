@@ -3,13 +3,15 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 use anyhow::{Context, bail};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
+use super::context::as_of;
 use super::watch::ago;
 use crate::cli::{HubArgs, HubCommand, HubConnectArgs, HubNameArgs, HubStatusArgs};
 use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
-use crate::domain::{HubLink, MessageStatus, Presence, SharedBoard};
+use crate::domain::{HubLink, JoinedBoard, MessageStatus, Presence, SharedBoard};
 use crate::output;
 use crate::service::hub::{self, HubStatus};
+use crate::service::joined_boards::JoinedStatus;
 use crate::service::live_connection::{self, End, LiveState, LiveStatus};
 use crate::service::watch::{BackgroundTimer, TimerStatus};
 use crate::store::Store;
@@ -132,6 +134,7 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
         print_machines(link);
     }
     print_shared_boards(&status.shared);
+    print_joined_boards(&status.joined);
     Ok(())
 }
 
@@ -153,6 +156,31 @@ fn print_shared_boards(boards: &[SharedBoard]) {
         if let Some(problem) = &board.problem {
             let failed = ago(now.duration_since(problem.at));
             println!("    {:<slug$}  WARNING {failed} ago: {}", "", problem.text);
+        }
+    }
+}
+
+/// From when the copy is that this computer has of each board that it has joined.
+fn print_joined_boards(boards: &[JoinedStatus]) {
+    if boards.is_empty() {
+        return;
+    }
+    println!("  joined boards:");
+    let slug = boards.iter().map(|board| board.joined.slug.len()).max();
+    let slug = slug.unwrap_or_default();
+    for board in boards {
+        let copy = match board.made_at {
+            Some(at) => format!("as of {}", as_of(at)),
+            None => "no copy yet".to_string(),
+        };
+        let JoinedBoard {
+            slug: name,
+            main_machine,
+            ..
+        } = &board.joined;
+        println!("    {name:<slug$}  on {main_machine}, {copy}");
+        if let Some(trouble) = &board.trouble {
+            println!("    {:<slug$}  WARNING {trouble}", "");
         }
     }
 }
@@ -300,6 +328,10 @@ fn status_json(status: Option<&HubStatus>) -> serde_json::Value {
         "listed_at": link.and_then(|link| link.listed_at).map(|at| at.to_string()),
         "machines": machines.collect::<Vec<_>>(),
         "shared_boards": status.shared.iter().map(shared_json).collect::<Vec<_>>(),
+        "joined_boards": status.joined.iter().map(|board| {
+            let trouble = board.trouble.as_ref().map(ToString::to_string);
+            joined_json(&board.joined, board.made_at, trouble.as_deref())
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -312,6 +344,20 @@ pub(super) fn shared_json(board: &SharedBoard) -> serde_json::Value {
             "message": problem.text,
             "at": problem.at.to_string(),
         })),
+    })
+}
+
+/// The same for a joined board and the copy of it that is here.
+pub(super) fn joined_json(
+    joined: &JoinedBoard,
+    made_at: Option<Timestamp>,
+    trouble: Option<&str>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "board": joined.slug,
+        "main_machine": joined.main_machine,
+        "as_of": made_at.map(|at| at.to_string()),
+        "problem": trouble,
     })
 }
 
@@ -352,6 +398,11 @@ fn disconnect() -> anyhow::Result<()> {
         .into_iter()
         .map(|board| board.slug)
         .collect();
+    let joined: Vec<String> = store
+        .joined_boards()?
+        .into_iter()
+        .map(|board| board.slug)
+        .collect();
     let link = hub::disconnect(&mut store)?;
     if let Err(error) = BackgroundTimer::new().uninstall_connection() {
         eprintln!(
@@ -374,6 +425,12 @@ fn disconnect() -> anyhow::Result<()> {
              until {} is revoked",
             shared.join(", "),
             link.name
+        );
+    }
+    if !joined.is_empty() {
+        println!(
+            "boards of other machines are not shown here any more: {}",
+            joined.join(", ")
         );
     }
     if link.can_invite {

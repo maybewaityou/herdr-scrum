@@ -1,13 +1,16 @@
 use std::path::PathBuf;
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, bail};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
 
+use super::watch::ago;
 use crate::config::Config;
-use crate::domain::Board;
+use crate::domain::{Board, JoinedBoard};
 use crate::herdr::PluginContext;
 use crate::service::{
-    RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, repo_root,
-    unsaved_repo_board,
+    Refusal, RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo,
+    joined_boards, repo_root, unsaved_repo_board,
 };
 use crate::store::Store;
 
@@ -27,35 +30,111 @@ enum IfNone {
     Pretend,
 }
 
-/// The board to work on. A repository gets one the first time.
+/// The board to work on. A repository gets one the first time. Refused if the repository
+/// shows the board of another Machine, which can only be changed there.
 pub fn resolve_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoard> {
-    resolve(store, ctx, IfNone::Create).inspect(print_move)
+    let found = resolve(store, ctx, IfNone::Create).inspect(print_move)?;
+    guard_own(store, &found.board)?;
+    Ok(found)
 }
 
 /// The board for a command that only reads, and the store to read it from. It looks
 /// the same where there is none yet, and leaves neither a board nor a database behind.
+///
+/// For the board of another Machine, that is the copy of it here. This says on the standard
+/// error how old that is.
 pub fn look_up_board(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board)> {
+    let (store, board) = look_up_place(ctx)?;
+    match store.joined_board(board.id)? {
+        Some(joined) => read_copy(&store, &joined),
+        None => Ok((store, board)),
+    }
+}
+
+/// Like [`look_up_board`], for a command that writes nothing itself, but previews or does
+/// something that only makes sense where the board can be changed.
+pub fn look_up_own_board(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board)> {
+    let (store, board) = look_up_place(ctx)?;
+    guard_own(&store, &board)?;
+    Ok((store, board))
+}
+
+/// The board of this computer, also if that of another Machine is shown in its place.
+pub fn look_up_place(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board)> {
     let mut store = Store::open_default_for_reading().context("open scrum database")?;
     let found = resolve(&mut store, ctx, IfNone::Pretend).inspect(print_move)?;
     Ok((store, found.board))
 }
 
-/// Like [`resolve_board`], but leaves it to the caller to tell the user of a move.
+/// Refuse to change a board that this computer only has a copy of.
+pub fn guard_own(store: &Store, board: &Board) -> anyhow::Result<()> {
+    if let Some(joined) = store.joined_board(board.id)? {
+        return Err(Refusal::from(joined).into());
+    }
+    Ok(())
+}
+
+fn read_copy(store: &Store, joined: &JoinedBoard) -> anyhow::Result<(Store, Board)> {
+    let JoinedBoard {
+        slug, main_machine, ..
+    } = joined;
+    let trouble = joined_boards::trouble(store, joined);
+    let copy = joined_boards::open_copy(store, joined)
+        .with_context(|| format!("cannot open the copy of board {slug} from {main_machine}"))?;
+    let Some(copy) = copy else {
+        let why = trouble.map_or_else(
+            || {
+                "one comes within seconds while the board is open (`herdr-scrum board`) and \
+                 both computers are connected to the hub"
+                    .to_string()
+            },
+            |trouble| trouble.to_string(),
+        );
+        bail!("there is no copy of board {slug} from {main_machine} here yet: {why}");
+    };
+    let age = Timestamp::now().duration_since(copy.made_at);
+    eprintln!(
+        "note: this is board {slug} of {main_machine} as of {} ({} ago); it can only be changed \
+         there",
+        as_of(copy.made_at),
+        ago(age)
+    );
+    if let Some(trouble) = trouble {
+        eprintln!("warning: there may be a newer copy: {trouble}");
+    }
+    Ok((copy.store, copy.board))
+}
+
+/// The local time, with the day unless it is today.
+pub fn as_of(at: Timestamp) -> String {
+    let at = at.to_zoned_datetime(TimeZone::system());
+    let is_today = at.date() == ZonedDateTime::now().date();
+    let format = if is_today { "%H:%M" } else { "%Y-%m-%d %H:%M" };
+    at.strftime(format).to_string()
+}
+
+/// The board of this computer, also if that of another Machine is shown in its place.
+pub fn resolve_own_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<Board> {
+    let found = resolve(store, ctx, IfNone::Create).inspect(print_move)?;
+    Ok(found.board)
+}
+
+/// Like [`resolve_own_board`], but leaves it to the caller to tell the user of a move.
 pub fn resolve_board_silently(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoard> {
     resolve(store, ctx, IfNone::Create)
 }
 
-/// [`look_up_board`] if `only_reads`, as a dry run does, and else [`resolve_board`].
-pub fn open_board(ctx: Ctx<'_>, only_reads: bool) -> anyhow::Result<(Store, Board)> {
-    if only_reads {
-        return look_up_board(ctx);
+/// [`look_up_own_board`] if `only_previews`, as a dry run does, and else [`resolve_board`].
+pub fn open_board(ctx: Ctx<'_>, only_previews: bool) -> anyhow::Result<(Store, Board)> {
+    if only_previews {
+        return look_up_own_board(ctx);
     }
     let mut store = Store::open_default().context("open scrum database")?;
     let found = resolve_board(&mut store, ctx)?;
     Ok((store, found.board))
 }
 
-/// Like [`resolve_board`], but if the repository has moved, it is left to the next
+/// Like [`resolve_board_silently`], but if the repository has moved, it is left to the next
 /// command to record that and to tell the user, who does not see what this one prints.
 pub fn resolve_board_unseen(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<Board> {
     Ok(find_board(store, ctx, IfNone::Create)?.board)
@@ -84,9 +163,7 @@ fn print_move(found: &RepoBoard) {
 
 fn find_board(store: &mut Store, ctx: Ctx<'_>, if_none: IfNone) -> anyhow::Result<RepoBoard> {
     if let Some(value) = ctx.board {
-        let board = store
-            .board_by_slug_or_id(value)?
-            .ok_or_else(|| anyhow!("board not found: {value}"))?;
+        let board = board_named(store, value)?;
         return Ok(chosen_board(store, board, &current_cwd())?);
     }
     if let Some(value) = ctx.config.default_board.as_deref()
@@ -109,6 +186,19 @@ fn find_board(store: &mut Store, ctx: Ctx<'_>, if_none: IfNone) -> anyhow::Resul
         ));
     }
     Ok(found)
+}
+
+/// The board called `value`, its slug or id. A joined board can also be called as it is on
+/// its Main Machine.
+pub fn board_named(store: &Store, value: &str) -> anyhow::Result<Board> {
+    if let Some(board) = store.board_by_slug_or_id(value)? {
+        return Ok(board);
+    }
+    let joined = store.joined_boards()?;
+    let joined = joined.iter().find(|joined| joined.slug == value);
+    let board = joined.map(|joined| store.board_by_id(joined.board_id));
+    let board = board.transpose()?.flatten();
+    board.ok_or_else(|| anyhow!("board not found: {value}"))
 }
 
 /// Where the user is: the focused pane's directory in a plugin action, else

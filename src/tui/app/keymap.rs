@@ -49,6 +49,59 @@ pub enum KeyAction {
     Assign,
 }
 
+impl KeyAction {
+    /// Whether the board of another Machine has this too: it changes nothing but what is on
+    /// the screen here.
+    pub fn only_shows(self) -> bool {
+        match self {
+            Self::Mark
+            | Self::Filter
+            | Self::ClearFilter
+            | Self::YourTurn
+            | Self::Reload
+            | Self::Help
+            | Self::Quit
+            | Self::SprintHistory
+            | Self::Boards
+            | Self::Standup
+            | Self::ToggleCancelled
+            | Self::ToggleArchived
+            | Self::ToggleDetails
+            | Self::Burndown
+            | Self::Cfd
+            | Self::Swimlane
+            | Self::SprintReview
+            | Self::Retro
+            | Self::FollowUps => true,
+            Self::NewItem
+            | Self::Edit
+            | Self::Move
+            | Self::Start
+            | Self::Review
+            | Self::Diff
+            | Self::Rework
+            | Self::Prompt
+            | Self::Done
+            | Self::Block
+            | Self::Unblock
+            | Self::Rename
+            | Self::Link
+            | Self::Unlink
+            | Self::Focus
+            | Self::Plan
+            | Self::Depend
+            | Self::Assign
+            | Self::Archive
+            | Self::RankUp
+            | Self::RankDown
+            | Self::SprintStart
+            | Self::SprintEdit
+            | Self::SprintClose
+            | Self::Planner => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Keymap {
     new_item: char,

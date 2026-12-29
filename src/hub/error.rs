@@ -43,6 +43,17 @@ pub enum HubError {
     #[error("a file that belongs to this is not completely uploaded yet; upload it first")]
     FileIncomplete,
 
+    /// What has arrived there is not what its SHA-256 says, twice in a row.
+    #[error(
+        "a file has arrived damaged at the hub, and once more when it was sent again; check the \
+         network and the disks of both computers"
+    )]
+    FileMismatch,
+
+    /// The Hub deletes a copy of a board as soon as it has a newer one.
+    #[error("the hub does not have this file any more; it may have a newer one")]
+    FileGone,
+
     /// Its SHA-256 is not the one that it was asked for by.
     #[error(
         "the file that the hub has sent is damaged; the machine that it is from has to send it again"
@@ -97,6 +108,7 @@ impl HubError {
             "MACHINE_NAME_TAKEN" => Self::MachineNameTaken,
             "ALREADY_SHARED" => Self::AlreadyShared,
             "FILE_INCOMPLETE" => Self::FileIncomplete,
+            "FILE_MISMATCH" => Self::FileMismatch,
             "TOO_MANY_REQUESTS" => Self::TooManyRequests,
             _ if status >= 500 => Self::Unavailable(status),
             _ => Self::Refused {
@@ -109,7 +121,8 @@ impl HubError {
     /// Whether the same request may succeed a little later.
     pub fn is_temporary(&self) -> bool {
         match self {
-            Self::TooManyRequests
+            Self::FileGone
+            | Self::TooManyRequests
             | Self::Unavailable(_)
             | Self::Unreachable(_)
             | Self::TimedOut => true,
@@ -121,6 +134,7 @@ impl HubError {
             | Self::MachineNameTaken
             | Self::AlreadyShared
             | Self::FileIncomplete
+            | Self::FileMismatch
             | Self::DamagedFile
             | Self::Certificate(_)
             | Self::Refused { .. }
@@ -148,6 +162,8 @@ impl HubError {
             Self::MachineNameTaken => "machine_name_taken",
             Self::AlreadyShared => "already_shared",
             Self::FileIncomplete => "file_incomplete",
+            Self::FileMismatch => "file_mismatch",
+            Self::FileGone => "file_gone",
             Self::DamagedFile => "damaged_file",
             Self::TooManyRequests => "too_many_requests",
             Self::Unavailable(_) => "unavailable",
@@ -229,6 +245,13 @@ mod tests {
                 false,
             ),
             (from("FILE_INCOMPLETE", 412), "upload it", false, false),
+            (
+                from("FILE_MISMATCH", 400),
+                "check the network",
+                false,
+                false,
+            ),
+            (HubError::FileGone, "a newer one", true, false),
             (HubError::DamagedFile, "send it again", false, false),
             (from("TOO_MANY_REQUESTS", 429), "in a minute", true, false),
             (from("INTERNAL_SERVER_ERROR", 500), "HTTP 500", true, false),

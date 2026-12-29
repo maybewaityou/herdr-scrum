@@ -13,6 +13,7 @@ pub mod failure;
 pub mod finalize;
 pub mod follow_up;
 pub mod item;
+pub mod joined_board;
 pub mod machine;
 pub mod machine_message;
 pub mod message;
@@ -44,6 +45,7 @@ pub use failure::Failure;
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
+pub use joined_board::JoinedBoard;
 pub use machine::{HubLink, HubStop, Machine, Presence, machine_name};
 pub use machine_message::{
     Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NewMessage, Outcome, Outgoing, Topic,

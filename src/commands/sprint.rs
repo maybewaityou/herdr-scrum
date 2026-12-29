@@ -7,7 +7,7 @@ use crate::cli::{
     SprintArgs, SprintCancelArgs, SprintCloseArgs, SprintCommand, SprintCurrentArgs,
     SprintEditArgs, SprintReviewArgs, SprintScheduleArgs, SprintStartArgs,
 };
-use crate::commands::context::{Ctx, look_up_board, resolve_board};
+use crate::commands::context::{Ctx, look_up_board, look_up_own_board, resolve_board};
 use crate::commands::item::{Listed, start_queue_of, warn_left_open};
 use crate::domain::{ScrumEvent, Status};
 use crate::herdr::Herdr;
@@ -78,7 +78,11 @@ fn release_carryover(
 }
 
 fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (mut store, board) = look_up_board(ctx)?;
+    let (mut store, board) = if args.print && args.feedback.is_empty() {
+        look_up_board(ctx)?
+    } else {
+        look_up_own_board(ctx)?
+    };
     let config = ctx.config;
     let sprint = event_sprint(&store, board.id, args.sprint.as_deref())?;
 

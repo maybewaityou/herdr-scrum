@@ -495,9 +495,7 @@ impl<'a> Exchange<'a> {
         }
         let what = describe(&message.kind, message.key());
         let from = name_of(store, &message.from)?;
-        if let Some(HubError::Refused { code, .. }) = cause
-            && code == "NOT_FOUND"
-        {
+        if cause == Some(&HubError::FileGone) {
             // It will never come. Nothing else about the item has to wait for that.
             let text = format!("{what} from {from} has no effect: the hub has lost its file");
             store.handle_message(&message.id, |_| Ok(Outcome::Problem(text.clone())))?;
@@ -584,7 +582,8 @@ fn not_sent(store: &mut Store, message: &Outgoing, error: HubError) -> anyhow::R
 /// Whether the Hub refuses this message for good, and would take another one.
 fn is_about_the_message(error: &HubError) -> bool {
     match error {
-        HubError::NotJoined | HubError::NotMainMachine => true,
+        // The file was sent twice, and arrived damaged both times.
+        HubError::NotJoined | HubError::NotMainMachine | HubError::FileMismatch => true,
         // Those two are about the request as such, for example if the Hub is too old for it.
         HubError::Refused { code, .. } => !matches!(&**code, "NOT_FOUND" | "UNAUTHORIZED"),
         _ => false,

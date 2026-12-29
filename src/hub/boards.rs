@@ -1,4 +1,5 @@
-//! Shared Boards, as their Main Machine tells the Hub about them.
+//! Shared Boards: what their Main Machine tells the Hub about them, and what the other
+//! Machines get from it.
 
 use serde::Deserialize;
 use serde_json::json;
@@ -18,11 +19,25 @@ const LONGEST_NAME: usize = 255;
 pub struct ListedBoard {
     #[serde(rename = "boardId")]
     pub id: String,
+    pub slug: String,
+    pub name: String,
+    /// The first commit of its repository.
+    pub root_commit: String,
     pub main_machine_id: String,
     /// The Machines that have joined it, by their ids.
     pub machine_ids: Vec<String>,
     /// Whether another Machine has the board open, or had until a moment ago.
     pub copy_wanted: bool,
+}
+
+/// The copy of a board that the Hub has now. Nothing in it is certain before its signature
+/// has been checked.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OfferedCopy {
+    /// The SHA-256 of the file.
+    pub file: String,
+    pub payload: String,
+    pub signature: String,
 }
 
 impl ListedBoard {
@@ -88,6 +103,27 @@ impl Hub {
         self.send("boards.setCopy", &Request::Mutation(input))
             .map(|_| ())
     }
+
+    /// Take part in a board of another Machine.
+    pub fn join_board(&self, board_id: &str) -> Result<(), HubError> {
+        let input = json!({ "boardId": board_id });
+        self.repeat("boards.join", &Request::Mutation(input))
+            .map(|_| ())
+    }
+
+    /// End that. It is no error if the Hub does not know of it any more.
+    pub fn leave_board(&self, board_id: &str) -> Result<(), HubError> {
+        let input = json!({ "boardId": board_id });
+        self.repeat("boards.leave", &Request::Mutation(input))
+            .map(|_| ())
+    }
+
+    /// The newest copy of a board that this Machine has joined, if there is one yet. For a
+    /// while, this also has the Main Machine send a new one whenever the board changes.
+    pub fn copy(&self, board_id: &str) -> Result<Option<OfferedCopy>, HubError> {
+        let input = json!({ "boardId": board_id });
+        self.ask("boards.getCopy", &Request::Query(input))
+    }
 }
 
 #[cfg(test)]
@@ -121,6 +157,9 @@ mod tests {
 
         let listed = ListedBoard {
             id: id.clone(),
+            slug: "demo".to_string(),
+            name: "New".to_string(),
+            root_commit: root.clone(),
             main_machine_id: me,
             machine_ids: Vec::new(),
             copy_wanted: false,
@@ -136,5 +175,43 @@ mod tests {
         }
         assert_eq!(main.boards(), Ok(Vec::new()));
         assert_ne!(main.share_board("demo", "Demo", &root), Ok(id));
+    }
+
+    #[test]
+    fn only_who_has_joined_gets_the_copy_and_is_seen_to_watch() {
+        let hub = TestHub::start();
+        let limit = Duration::from_secs(20);
+        let main = client(&hub, &hub.first_token("mac"), limit);
+        let id = main
+            .share_board("demo", "Demo", &"ab".repeat(20))
+            .expect("share");
+        let token = main.invite("mini").expect("invite").token;
+        let other = client(&hub, token.expose(), limit);
+        for machine in [&main, &other] {
+            assert_eq!(machine.copy(&id), Err(HubError::NotJoined));
+        }
+
+        other.join_board(&id).expect("join");
+        other.join_board(&id).expect("the second time as well");
+        assert!(!main.boards().expect("list")[0].copy_wanted);
+        assert_eq!(other.copy(&id), Ok(None), "there is none yet");
+        assert!(main.boards().expect("list")[0].copy_wanted);
+
+        let file = super::super::sha256(b"copy");
+        main.upload(&id, &file, b"copy", || true).expect("upload");
+        main.set_copy(&id, &file, "{}", "ab").expect("set");
+        let offered = OfferedCopy {
+            file,
+            payload: "{}".to_string(),
+            signature: "ab".to_string(),
+        };
+        assert_eq!(other.copy(&id), Ok(Some(offered)));
+
+        for _ in 0..2 {
+            other.leave_board(&id).expect("the second time as well");
+        }
+        assert_eq!(other.copy(&id), Err(HubError::NotJoined));
+        let error = other.join_board("b_none").expect_err("no such board");
+        assert!(matches!(error, HubError::Refused { .. }), "{error}");
     }
 }

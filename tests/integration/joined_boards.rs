@@ -1,0 +1,482 @@
+//! `boards join`: a computer that shows the board of another one, against a stand-in for the
+//! hub.
+
+use std::fs;
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::common::*;
+use crate::screen::Screen;
+use crate::test_hub::TestHub;
+use crate::watch::Home;
+
+/// `hub run`, for as long as the test needs it.
+struct LiveConnection(Child);
+
+impl LiveConnection {
+    fn of(home: &Home) -> Self {
+        let mut command = home.command(&["hub", "run"]);
+        let command = command.stdout(Stdio::null()).stderr(Stdio::null());
+        let process = Self(command.spawn().expect("start"));
+        wait_until("connected", || {
+            json_of(home, &["hub", "status", "--json"])["live_connection"]["state"] == "connected"
+        });
+        process
+    }
+}
+
+impl Drop for LiveConnection {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The board `demo` of the computer `mac`, and the computer `mini` with a clone of its
+/// repository.
+struct Machines {
+    hub: TestHub,
+    mac: Home,
+    mini: Home,
+}
+
+impl Machines {
+    /// `mac` has S-1 and S-2, and shares its board.
+    fn new() -> Self {
+        let machines = Self {
+            hub: TestHub::start(),
+            mac: Home::new(),
+            mini: Home::new(),
+        };
+        let Self { hub, mac, mini } = &machines;
+        git_init(&mac.path("demo"));
+        mac.ok(&["item", "new", "first on mac"]);
+        mac.ok(&["item", "new", "second on mac"]);
+        mac.ok(&["hub", "connect", &hub.first_code("mac")]);
+        mac.ok(&["boards", "share"]);
+        let code = mac.ok(&["hub", "invite", "mini"]);
+        mini.ok(&["hub", "connect", code.trim()]);
+        machines
+    }
+
+    fn clone_with(&self, options: &[&str]) {
+        let from = format!("file://{}", self.mac.path("demo").display());
+        let mut args = vec!["clone", "--quiet"];
+        args.extend(options);
+        args.extend([from.as_str(), "."]);
+        git_run(&self.mini.path("demo"), &args);
+    }
+
+    /// Both are connected, and `mini` shows the board.
+    fn joined() -> (Self, [LiveConnection; 2]) {
+        let machines = Self::new();
+        machines.clone_with(&[]);
+        let live = [&machines.mac, &machines.mini].map(LiveConnection::of);
+        let joined = machines.mini.ok(&["boards", "join"]);
+        assert!(joined.contains("the copy here is as of "), "{joined}");
+        (machines, live)
+    }
+}
+
+fn json_of(home: &Home, args: &[&str]) -> Value {
+    serde_json::from_str(&home.ok(args)).expect("json")
+}
+
+fn refused(home: &Home, args: &[&str]) -> String {
+    let output = home.run(args);
+    assert!(!output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stderr).expect("utf-8")
+}
+
+/// The board as the human of this computer has it open.
+fn open_board(home: &Home) -> Screen {
+    let mut board = home.command(&["board"]);
+    board.env("TERM", "xterm-256color");
+    Screen::show(board, home.temp.path())
+}
+
+#[test]
+fn a_change_on_the_main_machine_is_on_the_open_board_within_seconds() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    // Only what is new makes the board read anything again.
+    mini.configure("[ui]\nrefresh_secs = 300");
+    let mut board = open_board(mini);
+    board.wait_to_see("read-only · main machine mac · ");
+    board.wait_to_see("first on mac");
+    // The human reads the details of S-2.
+    board.send("j\r");
+    board.wait_to_see("Details · S-2");
+
+    // Long before the next minute.
+    let seconds = Duration::from_secs(20);
+    let changes: [(&[&str], &str); 2] = [
+        (&["item", "edit", "S-2", "--title", "renamed"], "renamed"),
+        // Above the other two.
+        (&["item", "new", "urgent", "--priority", "1"], "urgent"),
+    ];
+    for (change, shows) in changes {
+        let started = Instant::now();
+        mac.ok(change);
+        board.wait_to_see(shows);
+        assert!(started.elapsed() < seconds, "{:?}", started.elapsed());
+        assert!(board.shown().contains("Details · S-2"));
+    }
+    board.send("\x1b");
+    board.wait_until("the board without the details", |shown| {
+        !shown.contains("Details · S-2")
+    });
+    let shown = board.shown();
+    assert!(
+        shown.contains("▸ S-2") && !shown.contains("▸ S-3"),
+        "{shown}"
+    );
+
+    // Nothing can be changed here, and the human is told where to do that.
+    board.send("n");
+    board.wait_to_see("this board is read-only here; change it on its main machine mac");
+}
+
+#[test]
+fn an_open_board_says_when_nothing_new_arrives_and_goes_back_to_the_own_one() {
+    let (machines, live) = Machines::joined();
+    let Machines { hub, mini, .. } = &machines;
+    mini.configure("[ui]\nrefresh_secs = 1");
+    let board = open_board(mini);
+    board.wait_to_see("read-only · main machine mac · ");
+    board.wait_to_see("first on mac");
+    let [mac_live, mini_live] = live;
+    drop(mac_live);
+    hub.last_seen("mac", jiff::SignedDuration::from_mins(5));
+    board.wait_to_see("main machine mac offline 5m · as of ");
+    drop(mini_live);
+    board.wait_to_see("read-only · main machine mac · not updated · as of ");
+    board.wait_to_see("`herdr-scrum watch install`");
+
+    // The human goes back to what was here before.
+    let left = mini.ok(&["boards", "leave"]);
+    assert_eq!(
+        left,
+        "board demo of mac is not shown here any more; its copy is deleted\n"
+    );
+    board.wait_until("the own board", |shown| {
+        !shown.contains("read-only") && !shown.contains("on mac")
+    });
+    assert!(mini.ok(&["sprint", "current"]).contains("s1"));
+    mini.ok(&["item", "new", "own"]);
+    board.wait_to_see("own");
+}
+
+#[test]
+fn a_board_is_found_by_the_first_commit_of_its_repository() {
+    let machines = Machines::new();
+    let Machines { mac, mini, .. } = &machines;
+    let _live = LiveConnection::of(mac);
+    let join = &["boards", "join"];
+
+    let says = refused(mini, join);
+    assert!(says.contains("git"), "there is no repository: {says}");
+    // A history of its own.
+    git_init(&mini.path("demo"));
+    git_run(
+        &mini.path("demo"),
+        &[
+            "commit",
+            "--quiet",
+            "--amend",
+            "--allow-empty",
+            "-m",
+            "another first commit",
+        ],
+    );
+    for args in [&join[..], &["boards", "join", "demo"]] {
+        let says = refused(mini, args);
+        assert!(says.contains("first commit"), "{says}");
+        assert!(!says.contains("--unshallow"), "{says}");
+    }
+    let says = refused(mini, &["boards", "join", "nothing"]);
+    assert!(says.contains("nothing") && says.contains("demo"), "{says}");
+    assert_eq!(mini.ok(&["boards", "leave"]), "board demo is not joined\n");
+    assert_eq!(machines.hub.joined("demo"), [""; 0]);
+}
+
+#[test]
+fn a_shallow_clone_or_one_with_items_cannot_join() {
+    let machines = Machines::new();
+    let Machines { mac, mini, .. } = &machines;
+    let _live = LiveConnection::of(mac);
+    let demo = mac.path("demo");
+    git_run(
+        &demo,
+        &["commit", "--quiet", "--allow-empty", "-m", "second"],
+    );
+    machines.clone_with(&["--depth", "1"]);
+    let says = refused(mini, &["boards", "join"]);
+    assert!(says.contains("git fetch --unshallow"), "{says}");
+    git_run(&mini.path("demo"), &["fetch", "--quiet", "--unshallow"]);
+
+    for title in ["one", "two"] {
+        mini.ok(&["item", "new", title]);
+    }
+    let says = refused(mini, &["boards", "join"]);
+    for part in [
+        "2 item",
+        "boards archive demo",
+        "boards delete demo",
+        "item transfer KEY --to-board BOARD",
+    ] {
+        assert!(says.contains(part), "no {part:?} in {says}");
+    }
+    assert_eq!(machines.hub.joined("demo"), [""; 0]);
+
+    // One of the ways out.
+    mini.ok(&["boards", "delete", "demo", "--yes"]);
+    let joined = json_of(mini, &["boards", "join", "--json"]);
+    assert_eq!(joined["board"], "demo");
+    assert_eq!(joined["main_machine"], "mac");
+    assert!(joined["as_of"].is_string(), "{joined}");
+    assert_eq!(joined["problem"], Value::Null);
+    let items = json_of(mini, &["item", "list", "--json"]);
+    assert_eq!(items.as_array().expect("items").len(), 2);
+    let left = json_of(mini, &["boards", "leave", "--json"]);
+    assert_eq!(left["was_joined"], true);
+}
+
+/// Every command that changes a board, as somebody would run it.
+const CHANGES: &[&str] = &[
+    "item new another",
+    "item move S-1 ready",
+    "item start S-1",
+    "item start S-1 --dry-run",
+    "item unqueue S-1",
+    "item review start S-1",
+    "item review start S-1 --dry-run",
+    "item review finish S-1 --verdict approved --token 0",
+    "item review cancel S-1",
+    "item check S-1",
+    "item finalize start S-1",
+    "item finalize start S-1 --dry-run",
+    "item finalize finish S-1 --token 0",
+    "item finalize fail S-1 --token 0",
+    "item finalize cancel S-1",
+    "item rework S-1 again",
+    "item prompt S-1 hello",
+    "item focus S-1",
+    "item link S-1 --pane p1",
+    "item unlink S-1",
+    "item edit S-1 --title other",
+    "item block S-1 --reason nothing",
+    "item unblock S-1",
+    "item depend S-1 --on S-2",
+    "item undepend S-1 --on S-2",
+    "item archive S-1",
+    "item unarchive S-1",
+    "item rank S-1 --top",
+    "item transfer S-1 --to-board notes",
+    "item refine S-1",
+    "sprint start --name s2",
+    "sprint schedule --name s2 --days 7",
+    "sprint edit --name s2",
+    "sprint close",
+    "sprint cancel --reason nothing",
+    "sprint review",
+    "plan --from README.md",
+    "plan --from README.md --dry-run",
+    "boards rename other",
+    "boards goal set other",
+    "boards goal achieve",
+    "boards goal abandon",
+    "report snapshot",
+    "retro write",
+    "retro add-action better",
+    "follow-up file 1",
+    "follow-up dismiss 1",
+    "sync",
+    "badges",
+    "import github --repo a/b",
+    "import markdown --from README.md",
+];
+
+/// Those that only read one.
+const SHOWS: &[&str] = &[
+    "item list",
+    "item list --json",
+    "item show S-1",
+    "item estimate S-1",
+    "item review show S-1",
+    "item finalize show S-1",
+    "sprint current",
+    "sprint review --print",
+    "requirements list",
+    "boards goal show",
+    "standup",
+    "report burndown",
+    "report cfd",
+    "report velocity",
+    "report cycle",
+    "report aging",
+    "report impediments",
+    "retro actions",
+    "follow-up list",
+    "export",
+    "backup",
+];
+
+/// The others are about this computer, not about the board in this repository. What they do
+/// with a joined board has tests of its own.
+const OTHERS: &[&str] = &[
+    "agent-event",
+    "board",
+    "boards archive",
+    "boards delete",
+    "boards join",
+    "boards leave",
+    "boards share",
+    "boards unarchive",
+    "boards unshare",
+    "doctor",
+    "hub connect",
+    "hub disconnect",
+    "hub invite",
+    "hub revoke",
+    "hub run",
+    "hub status",
+    "requirements show",
+    "restore",
+    "startup",
+    "watch install",
+    "watch run",
+    "watch status",
+    "watch uninstall",
+];
+
+/// All commands without the options, as the help lists them.
+fn all_commands(home: &Home, under: &[&str]) -> Vec<String> {
+    let help = home.ok(&[under, &["--help"]].concat());
+    let listed = help.lines().skip_while(|line| *line != "Commands:").skip(1);
+    let names = listed
+        .take_while(|line| !line.is_empty())
+        .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| *name != "help");
+    let below: Vec<String> = names
+        .flat_map(|name| all_commands(home, &[under, &[name]].concat()))
+        .collect();
+    if below.is_empty() {
+        return vec![under.join(" ")];
+    }
+    below
+}
+
+#[test]
+fn every_command_that_changes_the_board_names_the_main_machine_instead() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    fs::write(mini.path("demo/README.md"), "- [ ] a task\n").expect("a file");
+    let known = |command: &String| {
+        let is_it = |it: &&str| *it == command || it.starts_with(&format!("{command} "));
+        [CHANGES, SHOWS, OTHERS].concat().iter().any(is_it)
+    };
+    let mut new = all_commands(mini, &[]);
+    assert!(new.len() > 70, "{new:?}");
+    new.retain(|command| !known(command));
+    assert_eq!(new, [""; 0], "put these into one of the lists above");
+
+    let before = mac.ok(&["export"]);
+    let mut wrong = Vec::new();
+    for command in CHANGES {
+        let args: Vec<&str> = command.split(' ').collect();
+        let output = mini.run(&args);
+        let says = String::from_utf8_lossy(&output.stderr);
+        if output.status.success() || !says.contains("on its main machine mac") {
+            wrong.push(format!("{command}: {output:?}"));
+        }
+    }
+    for command in SHOWS {
+        let args: Vec<&str> = command.split(' ').collect();
+        let output = mini.run(&args);
+        let says = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() || !says.contains("note: this is board demo of mac as of ") {
+            wrong.push(format!("{command}: {output:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(mac.ok(&["export"]), before);
+    assert_eq!(mini.ok(&["export"]), before, "it reads the copy");
+}
+
+/// `mini` has a pane with the same id as that of the agent of S-1 on `mac`, and another agent
+/// of the same name in it. It must not be taken for that one.
+#[test]
+fn the_timer_and_the_event_hook_do_nothing_for_the_board_of_another_machine() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    for args in [
+        &["item", "move", "S-1", "ready"][..],
+        &["item", "move", "S-1", "in-progress"],
+        &["item", "link", "S-1", "--pane", "w1:p1", "--agent", "dev"],
+    ] {
+        mac.ok(args);
+    }
+    let database = rusqlite::Connection::open(mac.path("state/scrum.db")).expect("open");
+    let old = "UPDATE sprint SET starts_on = '2020-01-01', ends_on = '2020-01-08'";
+    database.execute(old, []).expect("an old sprint");
+    mini.configure(
+        "[facilitator]\nenabled = true\nstandup_at = \"00:00\"\n\
+         [sprint]\nauto_close = true\n[review]\nauto = true",
+    );
+    let log = mini.path("herdr.log");
+    list_agent(&log, "dev", "w1:p1", "idle");
+    let event = serde_json::json!({
+        "event": "pane_agent_status_changed",
+        "data": {
+            "type": "pane_agent_status_changed",
+            "pane_id": "w1:p1",
+            "workspace_id": "w1",
+            "agent_status": "idle",
+            "agent": "claude",
+        },
+    });
+    let run = |args: &[&str]| {
+        let mut command = mini.command(args);
+        command.env("FAKE_HERDR_LOG", &log);
+        command.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+        let output = command.output().expect("run herdr-scrum");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).expect("utf-8")
+    };
+    // The copy has all that would give them something to do.
+    let _open = open_board(mini);
+    wait_until("the copy has it", || {
+        let item = json_of(mini, &["item", "show", "S-1", "--json"]);
+        let sprint = json_of(mini, &["sprint", "current", "--json"]);
+        item.to_string().contains("w1:p1") && sprint.to_string().contains("2020-01-08")
+    });
+
+    let board = mac.ok(&["export"]);
+    for command in [
+        &["watch", "run"][..],
+        &["agent-event"],
+        &["sync", "--all-boards"],
+    ] {
+        assert_eq!(run(command), "", "{command:?}");
+    }
+    assert_eq!(mini.notifications(), "");
+    let calls = fs::read_to_string(&log).expect("the calls of herdr");
+    for change in ["send", "report", "rename", "close", "metadata"] {
+        assert!(!calls.contains(change), "{change} in {calls}");
+    }
+    assert_eq!(mac.ok(&["export"]), board);
+    assert_eq!(mini.ok(&["export"]), board);
+    let backups = fs::read_dir(mini.path("state/backups"))
+        .into_iter()
+        .flatten();
+    assert_eq!(backups.count(), 0, "`mac` saves its board itself");
+
+    // The own board is the business of this computer again.
+    mini.ok(&["boards", "leave"]);
+    let says = run(&["watch", "run"]);
+    assert!(says.starts_with("[demo] standup: s1 · ship"), "{says}");
+}

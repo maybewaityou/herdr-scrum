@@ -74,6 +74,9 @@ impl App {
     }
 
     pub(super) fn key_follow_ups(&mut self, code: KeyCode) {
+        if matches!(code, KeyCode::Char('n' | 'x')) && self.guard_on_main_machine() {
+            return;
+        }
         let Some(list) = &mut self.view.follow_up_list else {
             return;
         };

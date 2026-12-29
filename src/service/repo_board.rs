@@ -192,7 +192,8 @@ fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn git_root(cwd: &Path) -> Option<PathBuf> {
+/// The top directory of the checkout that `cwd` is in.
+pub(super) fn git_root(cwd: &Path) -> Option<PathBuf> {
     let output = process::output(
         Command::new("git")
             .arg("-C")

@@ -15,13 +15,13 @@ mod messages;
 mod secret;
 mod signature;
 
-pub use boards::{COPY_FORMAT, ListedBoard};
+pub use boards::{COPY_FORMAT, ListedBoard, OfferedCopy};
 pub use client::{CheckedIn, Hub, PROTOCOL};
 pub use code::{ConnectionCode, HubUrl};
 pub use credentials::Credentials;
 pub use error::HubError;
 pub use events::{Listener, ListenerEnded, Pace, Signal};
-pub use files::{LARGEST_FILE, is_sha256, sha256};
+pub use files::{Arrived, LARGEST_FILE, is_sha256, sha256};
 pub use messages::{MESSAGES_AT_ONCE, Received};
 pub use secret::Secret;
 pub use signature::{SignatureError, Signed};
