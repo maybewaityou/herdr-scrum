@@ -295,11 +295,15 @@ pub(super) fn return_next(
 }
 
 /// Check that nobody has begun to deal with `item` since Automatic Review set out to
-/// return it.
+/// return it. If the item has come from another Machine, it was reviewed there, and that one
+/// has checked it.
 pub(super) fn guard_returning(conn: &Connection, item: &Item) -> Result<(), StoreError> {
     let returning = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM auto_review
-                        WHERE item_id = ?1 AND step = 'returning' AND superseded_at IS NULL)",
+                        WHERE item_id = ?1 AND step = 'returning' AND superseded_at IS NULL)
+             OR EXISTS (SELECT 1 FROM received_dispatch
+                        WHERE item_id = ?1 AND superseded_at IS NULL
+                          AND step NOT IN ('not_started', 'ended'))",
         [item.id],
         |row| row.get(0),
     )?;

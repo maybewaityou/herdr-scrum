@@ -355,7 +355,8 @@ impl Handling<'_> {
     /// A Completion Report has come. The Dispatch goes on: a Rework belongs to it as well.
     pub fn dispatch_reported(&self, id: &str) -> Result<(), StoreError> {
         let changed = self.0.execute(
-            "UPDATE dispatch SET reported_at = ?2, started_at = COALESCE(started_at, ?2)
+            "UPDATE dispatch SET reported_at = ?2, started_at = COALESCE(started_at, ?2),
+                                 rework = NULL, rework_message = NULL, reworks_sent = 0
              WHERE id = ?1 AND ended_at IS NULL",
             params![id, now_rfc3339()],
         )?;

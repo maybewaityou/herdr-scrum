@@ -7,7 +7,8 @@ use super::base_branches;
 use super::context::as_of;
 use super::watch::ago;
 use crate::cli::{
-    HubArgs, HubCommand, HubConnectArgs, HubDisconnectArgs, HubNameArgs, HubStatusArgs,
+    HubArgs, HubCommand, HubConnectArgs, HubDisconnectArgs, HubNameArgs, HubReworkArgs,
+    HubStatusArgs,
 };
 use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
@@ -17,6 +18,7 @@ use crate::service::finished_elsewhere::{self, CleanedUp, Kept};
 use crate::service::hub::{self, HubStatus, NotStopped};
 use crate::service::joined_boards::JoinedStatus;
 use crate::service::live_connection::{self, End, LiveState, LiveStatus};
+use crate::service::received_rework;
 use crate::service::watch::{BackgroundTimer, TimerStatus};
 use crate::store::Store;
 
@@ -31,6 +33,7 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::Disconnect(args) => disconnect(&args),
         HubCommand::Follow(args) => base_branches::run(args),
         HubCommand::CleanUp => clean_up(),
+        HubCommand::Rework(args) => rework(&args),
         HubCommand::Run => stay_connected(),
     }
 }
@@ -434,6 +437,14 @@ fn clean_up() -> anyhow::Result<()> {
             CleanedUp::Kept(Kept { what, why }) => println!("{key}: {what} stays here: {why}"),
             CleanedUp::NotYet(why) => eprintln!("{key}: its agent could not be stopped: {why}"),
         }
+    }
+    Ok(())
+}
+
+fn rework(args: &HubReworkArgs) -> anyhow::Result<()> {
+    match received_rework::go_on(&mut open()?, &Config::load(), &args.dispatch)? {
+        Some(outcome) => println!("{}: {} has the reason", outcome.item.key, outcome.agent),
+        None => println!("there is no rework to begin"),
     }
     Ok(())
 }

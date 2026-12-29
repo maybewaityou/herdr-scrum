@@ -17,7 +17,7 @@ use super::auto_review::tab::Alive;
 use super::board_pane::close_workspace;
 use super::bundle::Destination;
 use super::dod::changes;
-use super::finalize::{branch_is_merged, delete_branch, remove_worktree, rev_parse};
+use super::finalize::{branch_is_merged, delete_branch, git, remove_worktree, rev_parse};
 use super::live_connection;
 use super::messages::stop::{herdr_of, stop_agent};
 use super::notify::{notification_title, notify};
@@ -166,7 +166,12 @@ fn remove(
     };
     let why = if is_at_main_machine(repo, received, &tip) {
         match delete_branch(repo, &branch, &tip) {
-            Ok(()) => return Ok(None),
+            Ok(()) => {
+                // What the Main Machine has sent of it.
+                let sent = Destination::Item(&received.start.key).reference();
+                let _ = git(repo, &["update-ref", "-d", &sent]);
+                return Ok(None);
+            }
             Err(error) => format!("{error:#}"),
         }
     } else {
@@ -180,10 +185,12 @@ fn remove(
 fn is_at_main_machine(repo: &Path, received: &ReceivedDispatch, tip: &str) -> bool {
     let base = &received.start.base;
     let arrived = Destination::Branch(&base.branch).reference();
+    let returned = Destination::Item(&received.start.key).reference();
     let theirs = [
         received.reported.as_deref(),
         Some(base.commit.as_str()),
         Some(arrived.as_str()),
+        Some(returned.as_str()),
     ];
     let mut theirs = theirs
         .into_iter()

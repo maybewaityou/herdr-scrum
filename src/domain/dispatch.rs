@@ -23,6 +23,10 @@ pub const START: &str = "start";
 pub const STARTED: &str = "started";
 pub const NOT_STARTED: &str = "not_started";
 
+/// The kind of the message that returns the item to the same Machine for a Rework. It belongs to
+/// the Dispatch that the work came from.
+pub const REWORK: &str = "rework";
+
 /// The kind of the message that a Dispatch ends with, if the Main Machine ends it.
 pub const STOP: &str = "stop";
 
@@ -198,6 +202,31 @@ impl StopReason {
     }
 }
 
+/// Who returns an item for Rework, in the words of a `rework` message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReturnedBy {
+    Human,
+    AutomaticReview,
+    /// Automatic Review as well: the item was accepted, and could not be merged. The agent
+    /// merges the Base Branch first.
+    Merge,
+}
+
+/// What a [`REWORK`] message contains.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReworkPayload {
+    /// [`super::MESSAGE_FORMAT`].
+    pub format: u64,
+    pub key: String,
+    pub dispatch: String,
+    pub by: ReturnedBy,
+    pub reason: String,
+    /// The commit that the branch of the item is at on the Main Machine. The Bundle has what
+    /// the other one lacks of it.
+    pub head: String,
+}
+
 /// What a [`STOP`] message contains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StopPayload {
@@ -329,6 +358,24 @@ pub(crate) mod tests {
         newer["definition_of_done"][0]["news"] = json!(true);
         let start: StartPayload = serde_json::from_value(newer).expect("read");
         assert_eq!(serde_json::to_value(&start).expect("write"), example());
+    }
+
+    #[test]
+    fn a_rework_is_written_as_the_protocol_says_and_read_back_unchanged() {
+        let example = json!({
+          "format": 1,
+          "key": "S-12",
+          "dispatch": "0b0e5c1a-0000-4000-8000-000000000002",
+          "by": "automatic_review",
+          "reason": "60 秒内仍能重复发送",
+          "head": "9b2d7f3e5a1c4d6e8f0a2b4c6d8e0f1a3b5c7d9e"
+        });
+        let rework: ReworkPayload = serde_json::from_value(example.clone()).expect("the example");
+        assert_eq!(rework.by, ReturnedBy::AutomaticReview);
+        assert_eq!(serde_json::to_value(&rework).expect("write"), example);
+        for (by, text) in [(ReturnedBy::Human, "human"), (ReturnedBy::Merge, "merge")] {
+            assert_eq!(serde_json::to_value(by).expect("write"), json!(text));
+        }
     }
 
     #[test]

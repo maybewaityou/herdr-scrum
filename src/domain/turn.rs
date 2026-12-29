@@ -119,6 +119,9 @@ impl TurnEvent {
                 }
                 _ => None,
             },
+            EventKind::DispatchFailed if self.to == Some(Status::Review) => {
+                Some(with_note("its Rework has not begun"))
+            }
             EventKind::QueuedStartFailed | EventKind::DispatchFailed => {
                 Some(with_note("it was not started"))
             }

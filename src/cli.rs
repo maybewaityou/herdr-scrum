@@ -1433,6 +1433,10 @@ pub enum HubCommand {
     /// itself
     #[command(hide = true)]
     CleanUp,
+    /// Begin the rework of an item that its main machine has returned to this computer, which
+    /// does it by itself
+    #[command(hide = true)]
+    Rework(HubReworkArgs),
     /// Stay connected to the hub; launchd or systemd runs this
     Run,
 }
@@ -1463,6 +1467,12 @@ pub struct HubStatusArgs {
 pub struct HubFollowArgs {
     /// Slug of a joined board (default: all of them)
     pub board: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HubReworkArgs {
+    /// Number of the dispatch that brought the item here
+    pub dispatch: String,
 }
 
 #[derive(Debug, Args)]

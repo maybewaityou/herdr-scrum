@@ -1,6 +1,6 @@
 //! Rework: returning an item from Review to In Progress, with the reason.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, params};
 
 use super::agents::link_payload;
 use super::auto_review::guard_returning;
@@ -48,6 +48,36 @@ fn ensure_reworkable(conn: &Connection, item: &Item) -> Result<(), StoreError> {
     guard_unattended(conn, item)
 }
 
+/// Move an item from Review to In Progress, and record why. Automatic Review may only do that
+/// as long as no human has begun to deal with the item, if `is_undecided` says that this is
+/// still open.
+pub(super) fn return_in_tx(
+    tx: &Transaction<'_>,
+    item: &Item,
+    rework: NewRework<'_>,
+    is_undecided: bool,
+) -> Result<(), StoreError> {
+    ensure_reworkable(tx, item)?;
+    if is_undecided && rework.by == ReworkBy::AutomaticReview {
+        guard_returning(tx, item)?;
+    }
+    let event_id = apply_transition(
+        tx,
+        item,
+        Status::InProgress,
+        None,
+        rework.by.event_kind(),
+        Some(rework.reason),
+    )?;
+    if let Some(commit) = rework.commit {
+        tx.execute(
+            "UPDATE item_event SET payload_json = json_object('commit', ?1) WHERE id = ?2",
+            params![commit, event_id],
+        )?;
+    }
+    Ok(())
+}
+
 impl Store {
     /// Whether `item` can be returned for Rework now; the error says why not.
     pub fn ensure_reworkable(&self, item: &Item) -> Result<(), StoreError> {
@@ -68,26 +98,9 @@ impl Store {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        ensure_reworkable(&tx, &item)?;
         // Starting an agent takes a while, in which a human may have accepted the item.
         // One that was there already has been told by now.
-        if new_agent.is_some() && rework.by == ReworkBy::AutomaticReview {
-            guard_returning(&tx, &item)?;
-        }
-        let event_id = apply_transition(
-            &tx,
-            &item,
-            Status::InProgress,
-            None,
-            rework.by.event_kind(),
-            Some(rework.reason),
-        )?;
-        if let Some(commit) = rework.commit {
-            tx.execute(
-                "UPDATE item_event SET payload_json = json_object('commit', ?1) WHERE id = ?2",
-                params![commit, event_id],
-            )?;
-        }
+        return_in_tx(&tx, &item, rework, new_agent.is_some())?;
         match new_agent {
             Some(agent) => {
                 tx.execute(

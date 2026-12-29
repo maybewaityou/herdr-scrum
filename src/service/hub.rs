@@ -23,6 +23,7 @@ use super::messages::base::send_base_branches;
 use super::messages::stop::{end_unshared, give_up_all};
 use super::messages::{Exchange, Handler, Handlers};
 use super::notify::{notification_title, notify};
+use super::rework_elsewhere;
 use super::shared_boards::hand_over_copies;
 use super::take_back::{guard_nothing_elsewhere, guard_nothing_here};
 use crate::config::Config;
@@ -475,7 +476,8 @@ fn pass_on_messages(
     config: &Config,
 ) -> anyhow::Result<Option<Duration>> {
     let mut next = exchange.run(store)?;
-    if starting::dispatch_again(store, exchange, config)? {
+    let is_dispatched = starting::dispatch_again(store, exchange, config)?;
+    if rework_elsewhere::look_after(store, exchange)? || is_dispatched {
         next = exchange.run(store)?;
     }
     starting::announce_news(store, config)?;

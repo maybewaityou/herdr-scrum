@@ -15,6 +15,7 @@ use super::{
     active_style, active_text, centered_rect_fixed, clear_popup, discard_question, draw_popup_list,
     fit_line, keep_in_range, max_scroll, padded,
 };
+use crate::service::Recipient;
 use crate::tui::app::{
     BoardView, Dropdown, FormField, LinkField, LinkForm, Modal, NewItemField, NewItemForm,
     NoteAction, NoteForm, PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField,
@@ -545,9 +546,10 @@ pub(super) fn draw_rework_form(
             Constraint::Length(1),
         ])
         .split(inner);
-    let recipient = match &form.running_agent {
-        Some(agent) => fill("To: {} (still running)", &[agent]),
-        None => tr("To: a new agent, with all earlier reasons").to_string(),
+    let recipient = match &form.recipient {
+        Recipient::Linked(agent) => fill("To: {} (still running)", &[agent]),
+        Recipient::New => tr("To: a new agent, with all earlier reasons").to_string(),
+        Recipient::Elsewhere(machine) => fill("To: the agent on {}", &[machine]),
     };
     frame.render_widget(Paragraph::new(recipient), chunks[0]);
 
@@ -717,6 +719,7 @@ pub(super) fn draw_sprint_edit_form(
 
 #[cfg(test)]
 mod tests {
+    use crate::service::Recipient;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -950,7 +953,7 @@ mod tests {
             "S-1".to_string(),
             String::new(),
             lines.join("\n"),
-            Some("scrum-demo-s-1".to_string()),
+            Recipient::Linked("scrum-demo-s-1".to_string()),
         ));
         let screen = |view: &BoardView| -> String {
             let mut terminal = Terminal::new(TestBackend::new(120, 30)).expect("terminal");
@@ -982,7 +985,7 @@ mod tests {
 
         let form = view.rework_form.as_mut().unwrap();
         form.text.clear();
-        form.running_agent = None;
+        form.recipient = Recipient::New;
         let empty = screen(&view);
         assert!(empty.contains("To: a new agent"), "{empty}");
         assert!(empty.contains("type the reason"), "{empty}");

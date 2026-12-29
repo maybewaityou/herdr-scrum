@@ -26,7 +26,9 @@ use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveState;
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
-use crate::service::{ArrivedReport, KeptText, PreparationStep, Round, StandupItem, parse_plan};
+use crate::service::{
+    ArrivedReport, KeptText, PreparationStep, Recipient, Round, StandupItem, parse_plan,
+};
 use crate::store::Store;
 use crate::tui::app::{
     BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView, LinkField,
@@ -930,8 +932,11 @@ fn forms(screens: &mut Screens) {
     });
     screens.overlay(Modal::ReworkForm, "to a running agent", |view| {
         let form = view.rework_form.as_mut().unwrap();
-        form.running_agent = text("甲");
+        form.recipient = Recipient::Linked("甲".to_string());
         form.text = "缺少测试".to_string();
+    });
+    screens.overlay(Modal::ReworkForm, "to another machine", |view| {
+        view.rework_form.as_mut().unwrap().recipient = Recipient::Elsewhere("甲".to_string());
     });
     screens.overlay(Modal::NoteForm, "unblock", |view| {
         view.note_form.as_mut().unwrap().action = NoteAction::Unblock;

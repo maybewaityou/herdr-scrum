@@ -18,6 +18,7 @@ pub(super) mod files;
 mod handlers;
 mod not_started;
 mod report;
+mod rework;
 mod start;
 mod started;
 pub(super) mod stop;
@@ -66,6 +67,17 @@ pub(super) trait Handler {
     ///
     /// Whoever finds out that the message has no effect must not have written anything.
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError>;
+
+    /// The file that has to come before `message` can take effect is gone for good, so that will
+    /// never happen, `why` says which. The Main Machine may wait for an answer all the same.
+    fn has_lost_its_file(
+        &self,
+        _message: &Incoming,
+        _why: &str,
+        _handling: &Handling<'_>,
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
 
     /// Have other processes do what handled messages have left to do. This must not wait for
     /// them. Every step calls it, also if nothing has arrived, so it finds what was interrupted
@@ -513,7 +525,11 @@ impl<'a> Exchange<'a> {
         if cause == Some(&HubError::FileGone) {
             // It will never come. Nothing else about the item has to wait for that.
             let text = format!("{what} from {from} has no effect: the hub has lost its file");
-            store.handle_message(&message.id, |_| Ok(Outcome::Problem(text.clone())))?;
+            let why = "the hub has lost the file with the commits";
+            store.handle_message(&message.id, |handling| {
+                self.handler.has_lost_its_file(message, why, handling)?;
+                Ok(Outcome::Problem(text.clone()))
+            })?;
             self.tell(&text);
             return Ok(());
         }

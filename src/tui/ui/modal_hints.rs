@@ -279,6 +279,7 @@ pub(super) mod tests {
     use crate::domain::{
         CfdPoint, GoalProgress, ItemReview, Presence, ReviewState, Sprint, SprintSnapshot, Status,
     };
+    use crate::service::Recipient;
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
     use crate::service::take_back::TakeBack;
@@ -567,7 +568,7 @@ pub(super) mod tests {
                 "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel"
             }
             Modal::ReworkForm => {
-                let form = ReworkForm::new(key(), String::new(), String::new(), None);
+                let form = ReworkForm::new(key(), String::new(), String::new(), Recipient::New);
                 view.rework_form = Some(form);
                 "⏎ Edit in $EDITOR  • Tab Next field  • Shift-Tab Previous field  • Esc Cancel"
             }

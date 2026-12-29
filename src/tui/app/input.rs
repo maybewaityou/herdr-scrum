@@ -235,7 +235,12 @@ mod tests {
     fn rework(field: ReworkField) -> ReworkForm {
         ReworkForm {
             field,
-            ..ReworkForm::new("S-1".to_string(), String::new(), String::new(), None)
+            ..ReworkForm::new(
+                "S-1".to_string(),
+                String::new(),
+                String::new(),
+                crate::service::Recipient::New,
+            )
         }
     }
 

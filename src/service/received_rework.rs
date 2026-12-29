@@ -1,0 +1,267 @@
+//! The Rework of an item that the Main Machine has dispatched to this computer.
+//!
+//! The `rework` message is only recorded, see [`super::messages`]. A process of its own then
+//! does what [`rework_item`] does with an item of this computer: the agent that has done the
+//! work gets the reason if it is still there, or else a new one starts in the same worktree.
+//! Before that, the branch gets what the Main Machine has added to it.
+//!
+//! Whatever keeps an agent from going on is told to the Main Machine, where the item is up to
+//! the human then. That includes an interruption: nobody knows whether the agent has got the
+//! reason already, and it must not get it twice.
+
+use std::path::Path;
+
+use anyhow::{Context, anyhow, bail};
+
+use super::auto_review::tab::Alive;
+use super::bundle::{self, Bundle, BundleError, Destination};
+use super::finalize::{branch_is_merged, rev_parse};
+use super::incoming::move_branch;
+use super::live_connection;
+use super::messages::Files;
+use super::messages::commits::{commits_of, has};
+use super::messages::stop::stop_agent;
+use super::queue::is_gone;
+use super::received::config_for;
+use super::refusal::Refusal;
+use super::rework::{ReworkOutcome, rework_item};
+use super::start::{StartOptions, worktree_branch};
+use super::start_queue::repository;
+use crate::config::{AgentLanguage, Config};
+use crate::domain::dispatch::{ReceivedDispatch, ReturnedBy, ReworkPayload};
+use crate::domain::{Board, Item, ReworkBy, Status};
+use crate::process;
+use crate::store::{Handling, NewRework, ReceivedRework, Store, StoreError};
+
+/// What the Main Machine hears if the process is gone that was to begin a Rework.
+const INTERRUPTED: &str = "beginning the Rework was interrupted";
+
+/// Name of the lock that shows that some process begins the Rework of a Dispatch.
+fn lock_name(received: &ReceivedDispatch) -> String {
+    // Its number has come from elsewhere.
+    let id = received.id.chars().filter(char::is_ascii_alphanumeric);
+    format!("rework-{}", id.collect::<String>())
+}
+
+/// Start a process for every Rework that has arrived, and end those that were interrupted.
+/// Every step calls this. It does not wait for them.
+///
+/// What cannot be read or written now can be at the next step.
+pub(super) fn begin(store: &mut Store) {
+    for ReceivedRework {
+        received, begun_at, ..
+    } in store.reworks_to_begin().unwrap_or_default()
+    {
+        let lock = lock_name(&received);
+        let failed = if begun_at.is_some() {
+            is_gone(store, &lock, begun_at.as_deref()).then(|| {
+                Alive::forget(store, &lock);
+                INTERRUPTED.to_string()
+            })
+        } else if store.claim_rework(&received).unwrap_or(false) {
+            // In a unit test, this is not the program. The tests call `go_on` themselves.
+            let started = match cfg!(test) {
+                true => Ok(()),
+                false => process::begin_apart(&["hub", "rework", "--", &received.id]),
+            };
+            started.err().map(|error| error.to_string())
+        } else {
+            None
+        };
+        if let Some(why) = failed {
+            let _ =
+                store.in_one_transaction(|handling| handling.rework_is_not_begun(&received, &why));
+        }
+    }
+}
+
+/// Begin the Rework that has come for the Dispatch `id`, and tell the Main Machine how that
+/// went. `None` if there is nothing to do any more, or if another process does it.
+pub fn go_on(
+    store: &mut Store,
+    config: &Config,
+    id: &str,
+) -> anyhow::Result<Option<ReworkOutcome>> {
+    let mut reworks = store.reworks_to_begin()?.into_iter();
+    let Some(rework) = reworks.find(|rework| rework.received.id == id) else {
+        return Ok(None);
+    };
+    let received = &rework.received;
+    let Some(_alive) = Alive::hold(store, &lock_name(received))? else {
+        return Ok(None);
+    };
+    let result = give_to_agent(store, config, &rework);
+    let answer = |store: &mut Store, answer: &dyn Fn(&Handling<'_>) -> Result<(), StoreError>| {
+        store.in_one_transaction(|handling| answer(handling))
+    };
+    match &result {
+        Ok(outcome) => {
+            let new = outcome.started.as_ref().map(|it| it.agent_name.as_str());
+            answer(store, &|handling| handling.rework_is_begun(received, new))?;
+        }
+        Err(error) => {
+            let here = match error.downcast_ref() {
+                Some(BundleError::MissingCommits(_)) => commits_here(store, &rework).ok(),
+                _ => None,
+            };
+            let why = format!("{error:#}");
+            answer(store, &|handling| match &here {
+                Some(commits) => {
+                    let main_machine = (received.board.as_str(), received.main_machine.as_str());
+                    let has = has(main_machine, commits, Some(&received.id));
+                    handling.rework_lacks_commits(received, &has)
+                }
+                None => handling.rework_is_not_begun(received, &why),
+            })?;
+        }
+    }
+    live_connection::wake(store);
+    result.map(Some)
+}
+
+fn commits_here(store: &Store, rework: &ReceivedRework) -> anyhow::Result<Vec<String>> {
+    let board = board_of(store, &rework.item)?;
+    commits_of(repository(&board)?, &rework.received.start.base.branch)
+}
+
+/// The board of this computer that the item is on.
+fn board_of(store: &Store, item: &Item) -> anyhow::Result<Board> {
+    let board = store.board_by_id(item.board_id)?;
+    board.context("the board is not here any more")
+}
+
+fn give_to_agent(
+    store: &mut Store,
+    config: &Config,
+    received: &ReceivedRework,
+) -> anyhow::Result<ReworkOutcome> {
+    let ReceivedRework {
+        received,
+        item,
+        rework,
+        file,
+        ..
+    } = received;
+    let board = board_of(store, item)?;
+    let config = config_for(store, config, &board, &received.start)?;
+    let mut options =
+        StartOptions::from_config(&config, &board, Some(received.start.agent.clone()))?;
+    options.from_commit = Some(rework.head.clone());
+    options.hub_base = Some(received.start.base.branch.clone());
+
+    let repo = repository(&board)?;
+    let to_merge = take_in(store, repo, &board, item, received, rework, file.as_deref())?;
+    let reason = match &to_merge {
+        Some(reference) => {
+            let merge = merge_first(reference, &options.language);
+            format!("{}\n\n{merge}", rework.reason.trim())
+        }
+        None => rework.reason.clone(),
+    };
+    into_review(store, &board, item)?;
+    let base = Destination::Branch(&received.start.base.branch).reference();
+    let base = base.strip_prefix("refs/remotes/").unwrap_or(&base);
+    let new = NewRework {
+        by: match rework.by {
+            ReturnedBy::Human => ReworkBy::Human,
+            ReturnedBy::AutomaticReview | ReturnedBy::Merge => ReworkBy::AutomaticReview,
+        },
+        reason: &reason,
+        commit: None,
+        unmerged_base: (rework.by == ReturnedBy::Merge).then_some(base),
+    };
+    rework_item(
+        store,
+        &board,
+        &config,
+        &item.key,
+        new,
+        &options,
+        &mut |_| {},
+    )
+}
+
+/// Have the commits of the Main Machine here, and the branch of the item where it should be.
+/// Returns what is left for the agent to merge into it.
+///
+/// The branch only moves if nothing is lost by that. Its agent may have gone on after the last
+/// report, or have rewritten what it reported.
+fn take_in(
+    store: &Store,
+    repo: &Path,
+    board: &Board,
+    item: &Item,
+    received: &ReceivedDispatch,
+    rework: &ReworkPayload,
+    file: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let head = rework.head.as_str();
+    let to = Destination::Item(&rework.key);
+    let file = match file {
+        Some(name) => Some((Files::of(store)?.path(name), name)),
+        None => None,
+    };
+    let bundle = file.as_ref().map(|(file, sha256)| Bundle { file, sha256 });
+    bundle::receive(repo, bundle, head, to)?;
+
+    let branch = worktree_branch(board, item);
+    let Some(tip) = rev_parse(repo, &format!("refs/heads/{branch}")) else {
+        // The new agent begins at `head`.
+        return Ok(None);
+    };
+    let reported = received.reported.as_deref();
+    let reported = reported.and_then(|commit| rev_parse(repo, commit));
+    for own in [Some(tip.clone()), reported].into_iter().flatten() {
+        if branch_is_merged(repo, head, &own)? {
+            return Ok(None);
+        }
+    }
+    if branch_is_merged(repo, &tip, head)? {
+        match move_branch(board, item, repo, head) {
+            Ok(_) => return Ok(None),
+            Err(error)
+                if matches!(
+                    error.downcast_ref(),
+                    Some(Refusal::UncommittedChanges { .. })
+                ) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Some(to.reference()))
+}
+
+/// What the agent has to do before anything else if the branch could not be moved.
+fn merge_first(reference: &str, language: &AgentLanguage) -> String {
+    if language.is_chinese() {
+        format!(
+            "主机上这个工作项的分支还有这里没有的提交，例如合并过基础分支。先提交手头的改动，\
+             再运行 `git merge {reference}` 合入它们；有冲突时保留双方改动的意图。"
+        )
+    } else {
+        format!(
+            "On the main machine, the branch of this item has commits that are not here, such as \
+             a merge of the Base Branch. First commit what you have, then run \
+             `git merge {reference}` to bring them in. Resolve conflicts so that both sides keep \
+             doing what they were meant to."
+        )
+    }
+}
+
+/// The Main Machine returns the item from Review. Here, its agent may still be taken to be at
+/// work, for example because it has stopped without a report.
+fn into_review(store: &mut Store, board: &Board, item: &Item) -> anyhow::Result<()> {
+    match item.status {
+        Status::Review => {}
+        Status::InProgress | Status::Blocked => {
+            store.move_item(board.id, &item.key, Status::Review)?;
+        }
+        status => bail!("{} is {} there", item.key, status.label()),
+    }
+    // In another session, nobody can tell the agent anything, and a second one next to it would
+    // work on the same files.
+    if store.other_session_of_item(item.id)?.is_some() {
+        stop_agent(store, item).map_err(|error| anyhow!("stop its earlier agent: {error:#}"))?;
+        store.unlink_item(board.id, &item.key)?;
+    }
+    Ok(())
+}

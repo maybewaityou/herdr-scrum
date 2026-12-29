@@ -1136,6 +1136,7 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
+    let chooses_agent = args.agent.is_some() || !args.agent_args.is_empty();
     let mut options = StartOptions::from_config(ctx.config, &board, args.agent)?;
     options.force = args.force;
     if !args.agent_args.is_empty() {
@@ -1163,9 +1164,12 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&outcome)?);
     } else {
         let (status, agent) = (outcome.item.status.label(), &outcome.agent);
-        match &outcome.started {
-            None => println!("{key} is {status} again; sent the reason to {agent}"),
-            Some(started) => {
+        match (&outcome.started, &outcome.machine) {
+            (_, Some(machine)) => {
+                println!("{key} is {status} again; {machine} gets the reason and goes on with it");
+            }
+            (None, None) => println!("{key} is {status} again; sent the reason to {agent}"),
+            (Some(started), None) => {
                 println!("{key} is {status} again; started {agent} with the reason");
                 if let Some(path) = &started.worktree_path {
                     println!("worktree: {path}");
@@ -1175,6 +1179,12 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
+    }
+    if let (true, Some(machine)) = (chooses_agent, &outcome.machine) {
+        eprintln!(
+            "warning: the choice of an agent has no effect: {machine} goes on with the one that \
+             has done the work, or starts another one of that kind"
+        );
     }
     if let Some(started) = &outcome.started {
         warn_left_open(&started.left_open);

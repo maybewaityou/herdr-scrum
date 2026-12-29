@@ -1300,9 +1300,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_open_report_attempt
 
 /// v48 (M16) adds what the two Machines have to remember about an item that was reported.
 ///
+/// `dispatch.rework` is what the last `rework` message contained, whose id is `rework_message`,
+/// until the Machine has answered or reported again. `reworks_sent` says how often it was sent,
+/// because the Machine may lack commits of its Bundle.
+///
 /// `received_dispatch.reported_commit` is the commit of the last Completion Report. Everything
-/// up to there is at the Main Machine, so its branch can go once the item is finished.
+/// up to there is at the Main Machine, so its branch can go once the item is finished. `rework`
+/// is what is still to be begun, `rework_file` its Bundle, and `rework_begun_at` is when a
+/// process set out to do it.
 ///
 /// As for both tables, a backup leaves it out.
-const SCHEMA_V48_COLUMNS: &[(&str, &str, &str)] =
-    &[("received_dispatch", "reported_commit", "TEXT")];
+const SCHEMA_V48_COLUMNS: &[(&str, &str, &str)] = &[
+    ("dispatch", "rework", "TEXT"),
+    ("dispatch", "rework_message", "TEXT"),
+    ("dispatch", "reworks_sent", "INTEGER NOT NULL DEFAULT 0"),
+    ("received_dispatch", "reported_commit", "TEXT"),
+    ("received_dispatch", "rework", "TEXT"),
+    ("received_dispatch", "rework_file", "TEXT"),
+    ("received_dispatch", "rework_begun_at", "TEXT"),
+];
