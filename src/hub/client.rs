@@ -33,6 +33,8 @@ pub struct Hub {
     pub(super) url: HubUrl,
     token: Secret,
     deadline: Cell<Instant>,
+    /// Whether what is temporary is tried again, as long as there is time.
+    tries_again: bool,
 }
 
 /// What the Hub says to a Machine that checks in.
@@ -128,6 +130,15 @@ impl Hub {
             url: url.clone(),
             token: token.clone(),
             deadline: Cell::new(Instant::now() + limit),
+            tries_again: true,
+        }
+    }
+
+    /// The same Hub for somebody who does not wait until it works again.
+    pub fn without_retries(self) -> Self {
+        Self {
+            tries_again: false,
+            ..self
         }
     }
 
@@ -138,6 +149,7 @@ impl Hub {
             url: self.url.clone(),
             token: self.token.clone(),
             deadline: Cell::new(Instant::now() + limit),
+            tries_again: self.tries_again,
         }
     }
 
@@ -236,7 +248,8 @@ impl Hub {
         read(self.send(procedure, request)?)
     }
 
-    /// Send a request, and again after what is temporary, as long as there is time.
+    /// Send a request, and again after what is temporary, as long as there is time and unless
+    /// [`Self::without_retries`] says otherwise.
     pub(super) fn repeat(
         &self,
         procedure: &str,
@@ -246,7 +259,7 @@ impl Hub {
         loop {
             let result = self.send(procedure, request);
             let pause = match &result {
-                Err(error) if error.is_temporary() => pauses.next(),
+                Err(error) if self.tries_again && error.is_temporary() => pauses.next(),
                 _ => return result,
             };
             if pause >= self.time_left() {

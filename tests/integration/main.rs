@@ -38,6 +38,7 @@ mod machines;
 mod merge_queue;
 mod messages;
 mod mouse;
+mod newest_copies;
 mod notifications;
 mod own_checks;
 mod own_worktree;

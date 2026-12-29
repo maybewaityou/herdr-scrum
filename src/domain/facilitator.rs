@@ -153,6 +153,14 @@ pub fn format_lasted(lasted: SignedDuration) -> String {
     }
 }
 
+/// The same with seconds, for what may have been only a moment ago.
+pub fn format_age(age: SignedDuration) -> String {
+    match age.as_secs().max(0) {
+        seconds @ ..60 => format!("{seconds}s"),
+        _ => format_lasted(age),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Machines that are Offline
 // ---------------------------------------------------------------------------
