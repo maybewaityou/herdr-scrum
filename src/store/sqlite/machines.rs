@@ -606,4 +606,31 @@ mod tests {
             .expect("assign");
         assert_eq!(machine(&store, board.id, "S-1").as_deref(), Some("mini"));
     }
+    #[test]
+    fn an_item_of_an_older_database_goes_by_its_board() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = board(&mut store);
+        let new = new_item("work", None);
+        store.create_item(board.id, &new, None).expect("item");
+        // As v37 left it.
+        store
+            .conn
+            .execute_batch(
+                "ALTER TABLE item DROP COLUMN always_worktree; PRAGMA user_version = 37;",
+            )
+            .expect("v37");
+        drop(store);
+
+        let mut store = Store::open(&path).expect("upgrade");
+        let item = store.get_item(board.id, "S-1").unwrap().expect("S-1");
+        assert!(!item.always_worktree);
+        for always_worktree in [true, false] {
+            let item = store.set_always_worktree(board.id, "S-1", always_worktree);
+            assert_eq!(item.expect("mark").always_worktree, always_worktree);
+        }
+        let unknown = store.set_always_worktree(board.id, "S-2", true);
+        assert!(matches!(unknown, Err(StoreError::ItemNotFound(_))));
+    }
 }

@@ -231,11 +231,12 @@ impl Store {
                     points, sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by,
                     labels, external_ref, created_at, updated_at, completed_at,
                     archived_at, rank, due_on, estimate_minutes, spent_minutes,
-                    awaiting_agent_work, goal_item, base_branch, machine)
+                    awaiting_agent_work, goal_item, base_branch, machine,
+                    always_worktree)
                  VALUES
                    (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                     ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                    ?19, ?20, ?21, 0, ?22, ?23, ?24)",
+                    ?19, ?20, ?21, 0, ?22, ?23, ?24, ?25)",
                 params![
                     board_id,
                     item.key,
@@ -260,7 +261,8 @@ impl Store {
                     item.spent_minutes,
                     item.goal_item,
                     item.base_branch,
-                    item.machine
+                    item.machine,
+                    item.always_worktree
                 ],
             )?;
             item_ids.insert(item.key.clone(), tx.last_insert_rowid());

@@ -438,6 +438,7 @@ mod tests {
             base_branch: None,
             goal_item: false,
             machine: None,
+            always_worktree: false,
         }
     }
 }

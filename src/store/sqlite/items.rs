@@ -24,7 +24,8 @@ pub(super) const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, descripti
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
                             archived_at, rank, parent_id, due_on, estimate_minutes,
-                            spent_minutes, awaiting_agent_work, goal_item, base_branch, machine";
+                            spent_minutes, awaiting_agent_work, goal_item, base_branch, machine,
+                            always_worktree";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -37,7 +38,8 @@ pub(super) const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.ke
                                       item.completed_at, item.archived_at, item.rank, \
                                       item.parent_id, item.due_on, item.estimate_minutes, \
                                       item.spent_minutes, item.awaiting_agent_work, \
-                                      item.goal_item, item.base_branch, item.machine";
+                                      item.goal_item, item.base_branch, item.machine, \
+                                      item.always_worktree";
 
 /// Where an item should move inside its status + priority group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +109,7 @@ pub(super) fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         goal_item: row.get::<_, i64>("goal_item")? != 0,
         base_branch: row.get("base_branch")?,
         machine: row.get("machine")?,
+        always_worktree: row.get("always_worktree")?,
     })
 }
 
@@ -196,6 +199,23 @@ fn assign_sprint(
         if let (Some(id), Some(name)) = (sprint_id, &sprint_name) {
             record_scope_event(tx, item.id, EventKind::AddedToSprint, id, name, &now)?;
         }
+    }
+    Ok(())
+}
+
+/// See [`Store::set_always_worktree`].
+fn mark_always_worktree(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    key: &str,
+    always_worktree: bool,
+) -> Result<(), StoreError> {
+    let changed = tx.execute(
+        "UPDATE item SET always_worktree = ?1 WHERE board_id = ?2 AND key = ?3",
+        params![always_worktree, board_id, key],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::ItemNotFound(key.to_string()));
     }
     Ok(())
 }
@@ -573,6 +593,7 @@ impl Store {
             .into_iter()
             .next()
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        mark_always_worktree(&tx, target_board_id, &target_key, source.always_worktree)?;
 
         if !copy {
             tx.execute(
@@ -599,6 +620,28 @@ impl Store {
 
         self.get_item(target_board_id, &target_key)?
             .ok_or_else(|| StoreError::ItemNotFound(target_key))
+    }
+
+    /// Whether an item always has a worktree of its own, see [`Item::always_worktree`].
+    /// It has to be said before the item is started: work that has begun stays where it is.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "S-113 and S-121 are the first items that dispatch one"
+        )
+    )]
+    pub fn set_always_worktree(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        always_worktree: bool,
+    ) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        mark_always_worktree(&tx, board_id, key, always_worktree)?;
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
     pub fn update_item(

@@ -131,6 +131,11 @@ pub enum Refusal {
     )]
     NotGit { repo: String },
 
+    /// Whatever the board does without a repository, this item is not worked on in a
+    /// checkout that it shares.
+    #[error("{key} needs a worktree of its own, but {repo} is not a Git working tree")]
+    NeedsWorktree { key: String, repo: String },
+
     #[error(
         "no base branch: the main checkout of {repo} is not on a branch; \
          set [worktree] base_branch"

@@ -12,8 +12,8 @@ pub const BADGE_KEYS: [&str; 5] = [
 ];
 
 /// `configured` is the board's `workspace_mode` from the plugin config; items
-/// whose target says otherwise (see [`item_workspace_mode`]) still get the
-/// right badges.
+/// that are marked, or whose target says otherwise (see [`item_workspace_mode`]),
+/// still get the right badges.
 pub fn refresh_board_badges(
     store: &Store,
     board: &Board,
@@ -39,7 +39,7 @@ pub fn refresh_board_badges(
         if item.workspace_id.is_none() && item.pane_id.is_none() || !is_here(store, item) {
             continue;
         }
-        let item_mode = mode_for_workspace(shared_workspace, item, mode);
+        let item_mode = mode_for_workspace(shared_workspace, item, mode.for_item(item));
         refresh_item_badges_in_mode(&herdr, item, item_mode);
         count += 1;
     }
@@ -101,8 +101,9 @@ fn is_here(store: &Store, item: &Item) -> bool {
 ///
 /// A worktree start on a non-Git board falls back to the board's shared
 /// workspace, and items started before a mode change keep their old target,
-/// so the configured mode alone is not enough: an item linked to the board's
-/// shared workspace is a shared item.
+/// so the `configured` mode of the item (see
+/// [`crate::config::Config::workspace_mode_of`]) alone is not enough: an item linked to
+/// the board's shared workspace is a shared item.
 pub fn item_workspace_mode(store: &Store, item: &Item, configured: WorkspaceMode) -> WorkspaceMode {
     if configured == WorkspaceMode::Shared || item.workspace_id.is_none() || !is_here(store, item) {
         return configured;

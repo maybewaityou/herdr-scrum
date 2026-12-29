@@ -403,6 +403,7 @@ mod tests {
     use serde_json::json;
 
     use crate::domain::Machine;
+    use crate::store::migrations;
     use crate::store::sqlite::test_support::*;
 
     /// Connected as `mac`, with `mini` as the other Machine and the board `b_1`, whose
@@ -467,6 +468,21 @@ mod tests {
         let then = rfc3339(Timestamp::now() - by);
         let update = format!("UPDATE {table} SET {column} = ?1");
         store.conn.execute(&update, [then]).expect("age");
+    }
+
+    #[test]
+    fn a_database_from_before_messages_gets_the_tables_and_keeps_the_rest() {
+        let (mut store, board) = connected();
+        let tables = "DROP TABLE outgoing_message; DROP TABLE incoming_message;
+                      DROP TABLE machine_commits; PRAGMA user_version = 38;";
+        store.conn.execute_batch(tables).expect("v38");
+        migrations::migrate(&store.conn).expect("upgrade");
+        let version = migrations::schema_version(&store.conn).expect("version");
+        assert_eq!(version, migrations::SCHEMA_VERSION);
+        assert!(store.shared_board(board).expect("look up").is_some());
+        store.send_message(&prompt("b_1")).expect("write");
+        store.take_in_messages(&[incoming("1")]).expect("take in");
+        assert_eq!((unsent(&store).len(), waiting(&store).len()), (1, 1));
     }
 
     /// A process that is killed leaves an open transaction, of which nothing is kept.

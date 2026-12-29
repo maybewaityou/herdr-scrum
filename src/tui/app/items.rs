@@ -336,7 +336,8 @@ impl App {
             agent.as_deref(),
         ) {
             Ok(item) => {
-                refresh_item_badges(&Herdr::new(), &self.store, &item, self.workspace_mode());
+                let mode = self.workspace_mode_of(&item);
+                refresh_item_badges(&Herdr::new(), &self.store, &item, mode);
                 self.view.info(status_text!("{} link updated", item.key));
                 self.view.link_form = None;
                 self.pending_select = Some(item.key);
@@ -403,7 +404,8 @@ impl App {
                 .store
                 .block_item(self.board.id, key, note.as_deref(), None)
                 .map(|item| {
-                    refresh_item_badges(&Herdr::new(), &self.store, &item, self.workspace_mode());
+                    let mode = self.workspace_mode_of(&item);
+                    refresh_item_badges(&Herdr::new(), &self.store, &item, mode);
                     status_text!("{} blocked", key)
                 })
                 .map_err(anyhow::Error::from),

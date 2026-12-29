@@ -341,6 +341,11 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
              or set workspace_mode = \"shared\" or \"per-item\"; this is not one: {}",
             repo
         ),
+        Refusal::NeedsWorktree { key, repo } => status_text!(
+            "{} needs a worktree of its own; this is not a Git working tree: {}",
+            key,
+            repo
+        ),
         Refusal::NoBaseBranch { repo } => status_text!(
             "no base branch: the main checkout is not on a branch; \
              set [worktree] base_branch: {}",
@@ -585,6 +590,14 @@ mod tests {
                  workspace_mode = \"shared\" or \"per-item\"; this is not one: /demo",
                 "worktree 模式需要 Git 仓库；请改用 Git 仓库的看板，或设置 \
                  workspace_mode = \"shared\" 或 \"per-item\"；这里不是 Git 仓库：/demo",
+            ),
+            (
+                Refusal::NeedsWorktree {
+                    key: key(),
+                    repo: repo(),
+                },
+                "S-1 needs a worktree of its own; this is not a Git working tree: /demo",
+                "S-1 必须有自己的 worktree；这里不是 Git 仓库：/demo",
             ),
             (
                 Refusal::NoBaseBranch { repo: repo() },

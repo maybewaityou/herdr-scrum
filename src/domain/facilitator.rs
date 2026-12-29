@@ -453,6 +453,7 @@ mod tests {
             awaiting_agent_work: false,
             base_branch: None,
             machine: None,
+            always_worktree: false,
         }
     }
 

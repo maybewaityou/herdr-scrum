@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 38;
+pub const SCHEMA_VERSION: i64 = 39;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -231,8 +231,13 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     }
 
     if version < 38 {
-        conn.execute_batch(SCHEMA_V38)?;
+        add_columns(conn, SCHEMA_V38_COLUMNS)?;
         conn.pragma_update(None, "user_version", 38)?;
+    }
+
+    if version < 39 {
+        conn.execute_batch(SCHEMA_V39)?;
+        conn.pragma_update(None, "user_version", 39)?;
     }
 
     Ok(())
@@ -1018,7 +1023,16 @@ CREATE TABLE IF NOT EXISTS shared_board (
 );
 "#;
 
-/// v38 (M16) adds the messages between this computer and the other Machines.
+/// v38 (M16) marks the items that always have a worktree of their own, whatever
+/// `workspace_mode` their board has: those that another Machine works on. No item is marked
+/// at first.
+///
+/// It says how an item is worked on and nothing about a link, so like `machine` it is backed
+/// up and restored, and goes with an item to another board.
+const SCHEMA_V38_COLUMNS: &[(&str, &str, &str)] =
+    &[("item", "always_worktree", "INTEGER NOT NULL DEFAULT 0")];
+
+/// v39 (M16) adds the messages between this computer and the other Machines.
 ///
 /// `outgoing_message` has those that the Hub does not have yet, in the order of `seq`. A row
 /// is written together with the change that it tells of, and goes once the Hub has it. If
@@ -1026,17 +1040,18 @@ CREATE TABLE IF NOT EXISTS shared_board (
 /// `problem` is why the last attempt failed, at `failed_at`.
 ///
 /// `incoming_message` has those that have arrived, in the order of `seq`. One is `waiting`,
-/// with its `payload`, until it has taken effect. What it changes is written together with its new state, and the row stays for a while, so that none
-/// takes effect twice. `at` is when the state was recorded. `note` says more about it, for one
-/// that is `waiting` why it could not be handled at `at`. The id of a `forged` one says
-/// nothing: whoever made it up may have taken that of another message.
+/// with its `payload`, until it has taken effect. What it changes is written together with its
+/// new state, and the row stays for a while, so that none takes effect twice. `at` is when the
+/// state was recorded. `note` says more about it, for one that is `waiting` why it could not
+/// be handled at `at`. The id of a `forged` one says nothing: whoever made it up may have taken
+/// that of another message.
 ///
 /// `machine_commits` has what another Machine has last said about the commits it has, as a
 /// JSON array.
 ///
 /// Boards and Machines are named here as the Hub names them. All of this is between this
 /// computer and the Hub, so none of it is backed up or restored.
-const SCHEMA_V38: &str = r#"
+const SCHEMA_V39: &str = r#"
 CREATE TABLE IF NOT EXISTS outgoing_message (
   seq INTEGER PRIMARY KEY,
   id TEXT NOT NULL UNIQUE,

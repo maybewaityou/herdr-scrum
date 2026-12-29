@@ -343,7 +343,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   messages about the same item. One that somebody has changed is dropped, and you are told
   once. `hub status` shows how many messages the hub does not have yet, since when, and what
   went wrong last. Nothing is dispatched to other machines with this yet. The database moves to
-  schema v38.
+  schema v39.
 - While a machine is offline, the cards of the items that are In Progress or Blocked on it
   say so, as in `▣ mini · offline 5m`. After 30 minutes the status line names the machine and
   these items, and the Facilitator sends one notification about them, once until the machine
