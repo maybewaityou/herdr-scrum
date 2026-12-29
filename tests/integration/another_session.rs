@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::auto_accept::ACCEPT;
 use crate::auto_review::{self, succeeded};
-use crate::common::{finalize_token_from_log, list_agent, review_token_from_log};
+use crate::common::{end_session, finalize_token_from_log, list_agent, review_token_from_log};
 use crate::notifications::finalizer;
 
 /// The names of the two Herdr sessions that have an item.
@@ -71,7 +71,7 @@ impl Board {
 
     /// The session `work` ends, and everything that was in it is gone.
     pub fn end_work(&self) {
-        self.work.take().expect("it has not ended yet");
+        end_session(self.work.take().expect("it has not ended yet"));
     }
 
     /// A server listens on the socket of `work` again.
