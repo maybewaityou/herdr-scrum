@@ -94,6 +94,9 @@ impl App {
         };
         let machine = taken.from.first().map_or("", |from| &from.machine);
         let mut status = status_text!("{} is taken back from {}; it is Ready now", key, machine);
+        for (_, note) in &taken.saved {
+            status.push(StatusText::from(note));
+        }
         for warning in taken.progress.warnings {
             status.push(StatusText::from(&warning));
         }

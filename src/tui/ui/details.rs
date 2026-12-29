@@ -13,6 +13,7 @@ use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{
     agent_status_label, event_label, fill, history_status, lasted_label, tr, translate,
 };
+use super::joined::clock;
 use super::machines::{machine_color, machine_state};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
@@ -25,6 +26,8 @@ use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
     ItemFinalize, ItemReview, ReviewState, Status, Value, automatic_acceptance,
 };
+use crate::service::saved_progress::standing;
+use crate::store::ProgressElsewhere;
 use crate::tui::app::{BoardView, ItemDetailView, KeyAction, Lasted, SpawnKind};
 
 const NO_REPORT: &str = "none; the agent stopped without reporting completion";
@@ -81,6 +84,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(text) = dispatch_text(view, item) {
             lines.extend(field("start", &text, plain));
+        }
+        if let Some(text) = progress_text(view, item) {
+            lines.extend(field("progress", &text, plain));
         }
         if item.archived_at.is_some() {
             lines.extend(field("archived", tr("yes · Space + A restores"), muted));
@@ -356,6 +362,10 @@ pub(super) fn draw_item_detail(
         detail_section(&mut lines, "Dispatch");
         lines.extend(section_text(&text, Style::default(), text_width));
     }
+    if let Some(text) = progress_text(view, item) {
+        detail_section(&mut lines, "Saved Progress");
+        lines.extend(section_text(&text, Style::default(), text_width));
+    }
     if let Some(description) = &item.description {
         detail_section(&mut lines, "Description");
         lines.extend(section_text(description, Style::default(), text_width));
@@ -553,6 +563,19 @@ fn dispatch_text(view: &BoardView, item: &Item) -> Option<String> {
     Some(fill("starting on {} · {}", &[&dispatch.machine, &lasted]))
 }
 
+/// How far the work on an item at another Machine is saved here. The copy of a board from its
+/// Main Machine does not say that.
+fn progress_text(view: &BoardView, item: &Item) -> Option<String> {
+    if view.joined.is_some() {
+        return None;
+    }
+    let none = ProgressElsewhere::default();
+    let elsewhere = view.elsewhere.get(&item.id).unwrap_or(&none);
+    let local = |at| clock(at, view.now);
+    let standing = standing(elsewhere, view.dispatches.get(&item.id), local);
+    standing.as_ref().map(translate)
+}
+
 /// What an item in the Start Queue waits for, and the agent that it is for.
 fn queued_start_text(view: &BoardView, item_id: i64) -> Option<String> {
     let queued = view.queued_starts.get(&item_id)?;
@@ -747,7 +770,10 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
+    use jiff::{Timestamp, tz::TimeZone};
+
     use super::{auto_review_text, draw_details, draw_item_detail, format_timestamp, panel_label};
+    use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
@@ -755,9 +781,10 @@ mod tests {
         Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
+    use crate::store::ProgressElsewhere;
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
-    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill};
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill, in_chinese};
     use crate::tui::ui::test_support::*;
 
     /// Everything in the panel, as if it were high enough.
@@ -779,6 +806,127 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    #[test]
+    fn the_details_say_how_far_the_work_at_another_machine_is_saved() {
+        let started = |reported_at| Dispatch {
+            started_at: Some(Timestamp::now()),
+            reported_at,
+            ..dispatch_to("mini")
+        };
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let saved = SavedProgress {
+            at: view.now,
+            ..SavedProgress::sample(&view.items[0])
+        };
+        let clock = view.now.to_zoned_datetime(TimeZone::system());
+        let clock = clock.strftime("%H:%M");
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: Default::default(),
+        });
+        let shown = |view: &BoardView| {
+            let texts = [panel(view).join("\n"), render(view, 60)];
+            // Wide characters take two cells.
+            texts.map(|text| text.replace(' ', ""))
+        };
+        let expect = |view: &BoardView, texts: [&str; 2]| {
+            let [en, zh] = texts.map(|text| text.replace("{}", &clock.to_string()));
+            for text in shown(view) {
+                assert!(text.contains(&en.replace(' ', "")), "no {en:?} in {text}");
+            }
+            for text in in_chinese(|| shown(view)) {
+                assert!(text.contains(&zh.replace(' ', "")), "no {zh:?} in {text}");
+            }
+        };
+        let is_silent = |view: &BoardView| {
+            let texts = shown(view).join("\n").to_lowercase();
+            assert!(!texts.contains("saved"), "{texts}");
+        };
+        is_silent(&view);
+
+        view.dispatches.insert(1, started(None));
+        expect(&view, ["nothing saved so far", "还没有存下的进度"]);
+        view.dispatches.insert(1, started(Some(view.now)));
+        expect(
+            &view,
+            ["nothing new since the last report", "上次报告之后没有新的"],
+        );
+        let elsewhere = |saved: &SavedProgress| ProgressElsewhere {
+            saved: Some(saved.clone()),
+            awaited_from: None,
+        };
+        view.elsewhere.insert(1, elsewhere(&saved));
+        expect(
+            &view,
+            [
+                "saved as of {}, with what was not committed",
+                "已存到 {}，包括没有提交的改动",
+            ],
+        );
+        let committed = SavedProgress {
+            changes: None,
+            ..saved.clone()
+        };
+        view.elsewhere.insert(1, elsewhere(&committed));
+        expect(
+            &view,
+            [
+                "saved as of {}; everything was committed",
+                "已存到 {}；当时全部都已提交",
+            ],
+        );
+        let left_out = SavedProgress {
+            changes_left_out: true,
+            ..committed
+        };
+        view.elsewhere.insert(1, elsewhere(&left_out));
+        expect(
+            &view,
+            [
+                "saved as of {}; what was not committed is only on mini",
+                "已存到 {}；没有提交的改动只在 mini 上",
+            ],
+        );
+
+        // It was just taken back.
+        view.dispatches.clear();
+        let asked = |saved| ProgressElsewhere {
+            saved,
+            awaited_from: Some("mini".to_string()),
+        };
+        view.elsewhere.insert(1, asked(None));
+        expect(
+            &view,
+            ["mini was asked for the rest", "已请 mini 把其余的送来"],
+        );
+        view.elsewhere.insert(1, asked(Some(saved.clone())));
+        expect(
+            &view,
+            [
+                "saved as of {}, with what was not committed; mini was asked for the rest",
+                "已存到 {}，包括没有提交的改动；已请 mini 把其余的送来",
+            ],
+        );
+    }
+
+    /// Its copy does not have what its Main Machine has saved, so nothing can be said.
+    #[test]
+    fn the_board_of_another_machine_does_not_say_what_is_saved_there() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let dispatch = Dispatch {
+            started_at: Some(Timestamp::now()),
+            ..dispatch_to("mini")
+        };
+        view.dispatches.insert(1, dispatch);
+        assert!(panel(&view).join("\n").contains("nothing saved so far"));
+        show_joined(&mut view, "mac");
+        let shown = panel(&view).join("\n");
+        assert!(!shown.contains("nothing saved so far"), "{shown}");
     }
 
     #[test]

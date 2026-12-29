@@ -18,7 +18,7 @@ use anyhow::Context;
 use jiff::Timestamp;
 
 use super::auto_review::{forget_runner, is_at_work, is_running};
-use super::{arrived_reports, board_pane, merge_queue, start_queue};
+use super::{arrived_reports, board_pane, merge_queue, saved_progress, start_queue};
 use crate::domain::{Board, CheckState};
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -28,7 +28,8 @@ use crate::store::Store;
 const CLOSE_GRACE_SECS: i64 = 2;
 
 /// Close tabs belonging to finished rounds and drop scrum-owned workspaces that
-/// are left empty. Returns the number of surfaces closed.
+/// are left empty. Returns the number of surfaces closed. The Saved Progress of items that are
+/// Done or cancelled goes as well.
 ///
 /// Best effort by design: a transient herdr failure leaves the row in place so
 /// the next reload/sync retries it.
@@ -161,6 +162,8 @@ pub fn cleanup_finished_rounds(
             closed += 1;
         }
     }
+
+    saved_progress::remove(store).context("remove the saved progress of finished items")?;
 
     // The board's shared workspace is usually the one that ends up empty after
     // the round tabs go away. Only close it when Herdr reports no tabs left:

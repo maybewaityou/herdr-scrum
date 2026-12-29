@@ -9,10 +9,11 @@ use crate::cli::{
 };
 use crate::commands::context::{Ctx, look_up_board, look_up_own_board, resolve_board};
 use crate::commands::item::{Listed, Starts, warn_left_open};
-use crate::domain::{ScrumEvent, Status};
+use crate::domain::{Message, ScrumEvent, Status};
 use crate::herdr::Herdr;
+use crate::service::flow::EndedSprint;
 use crate::service::sprint_events::{DocumentOutcome, event_sprint, write_document};
-use crate::service::{flow, increment, live_connection, refresh_workspace_summary, release_items};
+use crate::service::{flow, increment, refresh_workspace_summary, release_items};
 use crate::store::{ItemFilter, SprintEdit, SprintFilter, Store};
 
 pub fn run(args: SprintArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -30,7 +31,7 @@ pub fn run(args: SprintArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn cancel(args: SprintCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let summary = store.cancel_sprint(board.id, &args.reason)?;
+    let EndedSprint { summary, saved } = flow::cancel_sprint(&mut store, &board, &args.reason)?;
     release_carryover(
         &store,
         &board,
@@ -56,6 +57,7 @@ fn cancel(args: SprintCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             summary.carryover_keys.join(", ")
         );
     }
+    print_saved(&saved);
     if summary.done_count > 0 {
         println!(
             "{} done item(s) ({} points) stay with the sprint; a cancelled sprint is not counted in velocity",
@@ -65,6 +67,13 @@ fn cancel(args: SprintCancelArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What has become of the work on the items that were at other Machines.
+fn print_saved(saved: &[(String, Message)]) {
+    for (key, note) in saved {
+        println!("{key}: {note}");
+    }
+}
+
 /// Best effort: ending a sprint must succeed even when Herdr is down.
 fn release_carryover(
     store: &Store,
@@ -72,8 +81,6 @@ fn release_carryover(
     carryover: &[crate::domain::Item],
     mode: crate::config::WorkspaceMode,
 ) {
-    // Closing has taken back what was at other Machines.
-    live_connection::wake(store);
     let herdr = Herdr::new();
     warn_left_open(&release_items(&herdr, store, carryover, mode));
     refresh_workspace_summary(&herdr, store, board, mode);
@@ -445,11 +452,9 @@ fn print_next_planned(sprint: &crate::domain::Sprint) {
 fn close(args: SprintCloseArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let summary = store.close_sprint_with_goal(
-        board.id,
-        args.goal_met.map(Into::into),
-        args.goal_note.as_deref(),
-    )?;
+    let goal_met = args.goal_met.map(Into::into);
+    let EndedSprint { summary, saved } =
+        flow::close_sprint(&mut store, &board, goal_met, args.goal_note.as_deref())?;
     let progress = summary.sprint.goal_progress.unwrap_or_default();
     let config = ctx.config;
     let tag = match increment::tag_increment(config, &board, &summary.sprint) {
@@ -522,6 +527,7 @@ fn close(args: SprintCloseArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             summary.carryover_keys.join(", ")
         );
     }
+    print_saved(&saved);
     if summary.archived_count > 0 {
         println!(
             "kept {} archived item(s) archived ({} points)",

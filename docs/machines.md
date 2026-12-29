@@ -652,6 +652,32 @@ If you start an item there again, the new start counts. An earlier agent of the 
 there. The next one goes on with [what the main machine has of the
 item](#earlier-work-on-another-machine), or, if that has nothing, with what is in the worktree there.
 
+### Unfinished work is saved here
+
+While an agent works on another machine, the main machine gets how far it has come every few
+minutes: the commits, what is not committed yet, and new files. If that machine goes away in the
+middle of the work, [take the item back](#take-an-item-back) and go on from there. The details
+and `item show` say from when it is:
+
+```console
+  progress:    saved as of 14:05, with what was not committed
+```
+
+- Something is sent only if there are changes, and at most every two minutes.
+- **The agent does not notice.** Its branch, its files and what it has staged stay as they are,
+  and no Git hook runs.
+- **Files that Git ignores are never sent.** All others go through the hub, which can read them.
+  So a file with passwords has to be in `.gitignore`.
+- The main machine keeps the newest state only, apart from the branch of the item, at
+  `refs/scrum/saved/s-12`. Nothing is reviewed or merged from there: the [Completion
+  Report](review-and-merge.md#completion-report) brings everything itself. After the report, and
+  once the item is Done or cancelled, this is deleted.
+- **No more than 16 MB** are sent at a time. If it is more, what is not committed is left out, and
+  the details say that it is only on the other machine. If the commits alone are larger, the main
+  machine keeps what it has. `hub status` on the other machine says why.
+- If herdr-scrum on the main machine is too old for this, nothing is saved. Everything else goes
+  on as before.
+
 ## What another machine has finished
 
 An agent on another machine hands in its work like one here, with a [Completion
@@ -764,7 +790,8 @@ middle of it. Look there before you send it again, because the agent may have it
 - **The changes.** The commits come to the main machine with the [Completion
   Report](review-and-merge.md#completion-report). From then on `D` [shows
   them](review-and-merge.md#looking-at-the-changes) as for any other item. Until then it says on
-  which machine the code is.
+  which machine the code is. Git shows what [is saved here](#unfinished-work-is-saved-here), for
+  example with `git diff main...refs/scrum/saved/s-12`.
 
 ### When the item is finished
 
@@ -786,7 +813,8 @@ herdr-scrum item take-back S-12
 ```
 
 On the board, select the item and press `M`. The board first says whether the machine is
-online, whether the agent there is at work and where its commits stay.
+online, whether the agent there is at work, how far its work [is saved
+here](#unfinished-work-is-saved-here) and where the rest stays.
 
 - **The item is Ready at once**, and not assigned any more. You can start it here or on another
   machine. This also goes for an item in Review; if its result is good, accept it instead. While
@@ -795,15 +823,19 @@ online, whether the agent there is at work and where its commits stay.
   [live connection](facilitator-and-notifications.md#live-connection), and a minute or two
   without it. If it is offline, it does so when it is back. What the agent reports until then has
   no effect.
-- **Commits that have not come back stay there**, on the branch of the item, such as
-  `scrum/demo/s-12`, with its worktree and what is not committed in it. The command and the board
-  name the branch.
-- If you start the item on the same machine again, the next agent there goes on with all of that,
-  and the commits come with its report.
-- If commits have come back before, for example with a report, the next agent [goes on with
-  them](working-with-agents.md#earlier-work), here or on [any
-  machine](#earlier-work-on-another-machine). On the machine that has more, that is kept next to
-  them. If nothing has come back, the item starts as the settings of the board say.
+- **The commits that are saved here go on the branch of the item**, such as `scrum/demo/s-12`.
+  What was not committed stays at `refs/scrum/saved/s-12`, on top of that branch. If the branch
+  here has commits that are not part of that work, it stays as it is, and the history of the item
+  says where the work is.
+- **A machine that is online sends the rest** as soon as its agent is stopped, also what is not
+  committed, and the same happens with that. Nothing waits for it. If you start the item before
+  it is here, it has no effect any more. A machine that is offline is not asked for it later.
+- **The next agent [goes on with all of that](working-with-agents.md#earlier-work)**, here or on
+  [any machine](#earlier-work-on-another-machine). If nothing was saved or reported, the item
+  starts as the settings of the board say.
+- **Everything stays on the other machine as well**: the branch, the worktree and what is not
+  committed in it. The command and the board name the branch. If you start the item there again
+  and that machine has more than what is here, that is kept next to it.
 - When you [close or cancel a sprint](sprints.md#timebox-scope-and-flow), its unfinished items are
   taken back as well. Moving an item to Ready or Backlog by hand does not take it back, and is
   refused.
@@ -872,6 +904,7 @@ starts them without the variables of your shell.
 | A message is not signed with the key of your machines | If the machine that is named was invited by an earlier first machine, revoke it and invite it again. If not, somebody has changed the message in the hub: find out who can get at it. |
 | A machine does not understand a message | Update herdr-scrum on both computers. |
 | The hub has refused a message, or a file that came with one is damaged or lost | Update the hub and herdr-scrum. The text names the item that the message is about. |
+| Unfinished work was not sent, or not saved | The text says why. If a large file is the reason and does not belong into the repository, add it to `.gitignore`. |
 | The live connection does not run | Run `herdr-scrum watch install`. Until then, changes arrive once a minute. |
 | The signature of a copy is wrong | As for a message that is not signed with the key of your machines. |
 | The hub does not show a board to this computer any more | It is not shared any more, or was shared anew. Run `boards join` again, or `boards leave`. |

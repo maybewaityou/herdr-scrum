@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
 use crate::common::*;
+use crate::progress_from_machines::{minutes_pass, wait_until_saved};
 use crate::reports_from_machines::*;
 use crate::test_dispatch::{AGENT, PANE};
 use crate::test_hub::Fault;
@@ -258,6 +259,52 @@ fn a_machine_finishes_what_has_become_too_hard_for_it() {
 
 /// The human returns it while the agent is still there. The Reviewer does so after the agent has
 /// exited, and the Finalizer when a new one has done its part.
+/// A report has all that was told before it, and a Rework begins from there.
+#[test]
+fn what_was_saved_goes_with_the_report_and_comes_again_after_a_rework() {
+    let machines = Machines::with_agent("");
+    let refs = || {
+        let refs = ["for-each-ref", "--format=%(refname)", "refs/scrum/saved"];
+        git(&machines.mac.path("demo"), &refs)
+    };
+    let saved = |what: &str| wait_until_saved(&machines, what, Value::is_object);
+    let draft = machines.worktree(1).join("draft");
+    fs::write(&draft, "half").expect("write");
+    saved("the unfinished work is saved");
+    assert_eq!(refs(), "refs/scrum/saved/s-1");
+
+    let commit = machines.commit(1, "work");
+    machines.reported(&commit);
+    assert_eq!(show(&machines.mac, 1)["saved_progress"], Value::Null);
+    succeeded(machines.mac.run(&["sync"]));
+    assert_eq!(refs(), "");
+    let shown = machines.mac.ok(&["item", "show", "S-1"]);
+    assert!(
+        shown.contains("  progress:    nothing new since the last report\n"),
+        "{shown}"
+    );
+    // The agent has nothing to do, whatever happens in its worktree.
+    let messages = machines.has_sent("progress");
+    fs::write(&draft, "of somebody else").expect("write");
+    minutes_pass(&machines.mini);
+    machines.pass_on();
+    machines.pass_on();
+    assert_eq!(machines.has_sent("progress"), messages);
+
+    machines.return_it("It is too slow");
+    machines.mini_takes_it_up();
+    fs::write(&draft, "faster").expect("write");
+    let again = saved("the work after the rework is saved");
+    assert_eq!(again["commit"], commit.as_str());
+    wait_until("the newest is saved", || {
+        // What was there before the agent went on may have been sent first.
+        minutes_pass(&machines.mini);
+        machines.pass_on();
+        let content = ["show", "refs/scrum/saved/s-1:draft"];
+        git(&machines.mac.path("demo"), &content) == "faster"
+    });
+}
+
 #[test]
 fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
     let (machines, first) = Machines::in_review(AUTOMATIC, "work");

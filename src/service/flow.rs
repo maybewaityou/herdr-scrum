@@ -7,12 +7,53 @@ use std::collections::HashMap;
 use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::Serialize;
 
-use super::live_connection;
+use super::{live_connection, saved_progress};
 use crate::config::Config;
 use crate::domain::{
-    BlockedBy, Board, EventKind, Item, ItemEvent, Sprint, SprintState, Status, Wording,
+    BlockedBy, Board, EventKind, GoalOutcome, Item, ItemEvent, Message, Sprint, SprintState,
+    Status, Wording,
 };
-use crate::store::{SprintCloseSummary, Store};
+use crate::store::{SprintCloseSummary, Store, StoreError};
+
+// ---------------------------------------------------------------------------
+// Ending a sprint
+// ---------------------------------------------------------------------------
+
+/// A sprint that was just closed or cancelled.
+pub struct EndedSprint {
+    pub summary: SprintCloseSummary,
+    /// The items that were at other Machines are taken back. This is what has become of the work
+    /// that was saved here, by their keys.
+    pub saved: Vec<(String, Message)>,
+}
+
+/// Close the active sprint. Its unfinished items return to the Product Backlog, also from other
+/// Machines.
+pub fn close_sprint(
+    store: &mut Store,
+    board: &Board,
+    goal_met: Option<GoalOutcome>,
+    goal_note: Option<&str>,
+) -> Result<EndedSprint, StoreError> {
+    let summary = store.close_sprint_with_goal(board.id, goal_met, goal_note)?;
+    Ok(after_the_end(store, summary))
+}
+
+/// The same for a sprint whose goal is obsolete.
+pub fn cancel_sprint(
+    store: &mut Store,
+    board: &Board,
+    reason: &str,
+) -> Result<EndedSprint, StoreError> {
+    let summary = store.cancel_sprint(board.id, reason)?;
+    Ok(after_the_end(store, summary))
+}
+
+fn after_the_end(store: &mut Store, summary: SprintCloseSummary) -> EndedSprint {
+    live_connection::wake(store);
+    let saved = saved_progress::bring_back(store, &summary.carryover);
+    EndedSprint { summary, saved }
+}
 
 // ---------------------------------------------------------------------------
 // Timebox
@@ -60,8 +101,8 @@ pub fn enforce_timebox(
         return Ok(None);
     };
     if config.sprint.auto_close {
-        let summary = store.close_sprint_with_goal(board.id, None, None)?;
-        live_connection::wake(store);
+        // What was saved of items at other Machines is in their histories.
+        let summary = close_sprint(store, board, None, None)?.summary;
         return Ok(Some(TimeboxOutcome::Closed(Box::new(summary))));
     }
     Ok(Some(TimeboxOutcome::Overdue {

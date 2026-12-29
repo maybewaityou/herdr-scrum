@@ -9,7 +9,9 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use super::dispatch_progress::dispatch_is_sent;
 use super::error::StoreError;
 use super::hub::machine_name;
+use super::sent_progress::progress_is_sent;
 use super::{Store, now_rfc3339, parse_rfc3339, rfc3339};
+use crate::domain::dispatch::PROGRESS;
 use crate::domain::{
     Failure, Incoming, LARGEST_PAYLOAD, MessageStatus, NewMessage, Outcome, Outgoing,
 };
@@ -116,7 +118,7 @@ pub(super) fn time(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<Times
     Ok(text.as_deref().and_then(parse_rfc3339))
 }
 
-fn failure(row: &Row<'_>, text: &str, at: &str) -> rusqlite::Result<Option<Failure>> {
+pub(super) fn failure(row: &Row<'_>, text: &str, at: &str) -> rusqlite::Result<Option<Failure>> {
     let text: Option<String> = row.get(text)?;
     let times = time(row, at)?.zip(time(row, "retry_at")?);
     Ok(text
@@ -177,12 +179,13 @@ impl Store {
         Ok(id)
     }
 
-    /// Those that the Hub does not have yet, in the order in which they were written.
+    /// Those that the Hub does not have yet, in the order in which they were written. How far the
+    /// work on an item has come goes last, because nothing else is to wait for it.
     pub fn outgoing_messages(&self) -> Result<Vec<Outgoing>, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT * FROM outgoing_message WHERE NOT refused ORDER BY seq")?;
-        let messages = stmt.query_map([], map_outgoing)?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT * FROM outgoing_message WHERE NOT refused ORDER BY kind = ?1, seq",
+        )?;
+        let messages = stmt.query_map([PROGRESS], map_outgoing)?;
         Ok(messages.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -191,6 +194,7 @@ impl Store {
         let tx = self.write_tx()?;
         tx.execute("DELETE FROM outgoing_message WHERE id = ?1", [id])?;
         dispatch_is_sent(&tx, id)?;
+        progress_is_sent(&tx, id)?;
         tx.commit()?;
         Ok(())
     }
@@ -251,12 +255,13 @@ impl Store {
         Ok(())
     }
 
-    /// Those that have arrived and were not handled yet, in the order in which they came.
+    /// Those that have arrived and were not handled yet, in the order in which they came, and
+    /// with the same exception.
     pub fn waiting_messages(&self) -> Result<Vec<Incoming>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT * FROM incoming_message WHERE state = 'waiting' ORDER BY seq",
+            "SELECT * FROM incoming_message WHERE state = 'waiting' ORDER BY kind = ?1, seq",
         )?;
-        let messages = stmt.query_map([], map_incoming)?;
+        let messages = stmt.query_map([PROGRESS], map_incoming)?;
         Ok(messages.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -369,16 +374,20 @@ impl Store {
     }
 
     /// The files that a message needs, by their SHA-256: one that is to be sent, or one that
-    /// has arrived in the last days, because what is left to do may need it.
+    /// has arrived in the last days, because what is left to do may need it. Of those that say how
+    /// far the work on an item has come, only the last one is needed, and only until its commits
+    /// are taken out: there can be a new one every few minutes.
     pub fn files_of_messages(&self) -> Result<HashSet<String>, StoreError> {
         let since = rfc3339(Timestamp::now() - FILES_KEPT_FOR);
         let mut stmt = self.conn.prepare_cached(
             "SELECT file FROM outgoing_message WHERE NOT refused AND file IS NOT NULL
              UNION
              SELECT file FROM incoming_message
-             WHERE file IS NOT NULL AND (state = 'waiting' OR at >= ?1)",
+             WHERE file IS NOT NULL AND (state = 'waiting' OR (at >= ?1 AND kind <> ?2))
+             UNION
+             SELECT file FROM saved_progress WHERE file IS NOT NULL",
         )?;
-        let files = stmt.query_map([since], |row| row.get(0))?;
+        let files = stmt.query_map([since.as_str(), PROGRESS], |row| row.get(0))?;
         Ok(files.collect::<rusqlite::Result<_>>()?)
     }
 

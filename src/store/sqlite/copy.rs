@@ -10,10 +10,18 @@ use super::upgrade_backup::copy_into;
 use crate::domain::HubLink;
 use crate::store::migrations::{SCHEMA_VERSION, schema_version};
 
-/// How the copies themselves get to the Hub, and from it, and how often this computer has
-/// tried to take in a Completion Report. With that in it, a copy would differ from the one
-/// before although the board does not, and be sent because of that.
-const LEFT_OUT: [&str; 3] = ["shared_board", "joined_board", "report_attempt"];
+/// How the copies themselves get to the Hub, and from it, how often this computer has tried to
+/// take in a Completion Report, and how far the work on an item has come elsewhere. With that
+/// in it, a copy would differ from the one before although the board does not, and be sent
+/// because of that.
+const LEFT_OUT: [&str; 6] = [
+    "shared_board",
+    "joined_board",
+    "report_attempt",
+    "saved_progress",
+    "sent_progress",
+    "progress_message",
+];
 
 /// A board as it was at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
