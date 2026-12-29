@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, WorkspaceMode};
 use crate::domain::{
     AgentStatus, Board, CheckState, DodCheckResult, FinalizeState, Item, ItemFinalize, ItemReview,
-    ReviewState, Rework, ReworkBy, Status, hanging,
+    Message, ReviewState, Rework, ReworkBy, Status, hanging,
 };
 use crate::herdr::Herdr;
 use crate::store::{NewRework, Store, StoreError};
@@ -48,7 +48,7 @@ pub struct ReworkOutcome {
     /// Set when a new agent had to be started.
     pub started: Option<StartOutcome>,
     /// Non-fatal notices, such as an exceeded WIP limit.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
 }
 
 /// Whether `item` can be returned for Rework as it is now.
@@ -158,7 +158,7 @@ pub fn rework_item(
             };
             let mut started = start_rework(store, board, &before, rework, &options, report)?;
             let mut outcome = MoveOutcome::default();
-            outcome.warnings.extend(started.warning.take());
+            outcome.warn(started.warning.take());
             push_flow_warnings(
                 store,
                 board,
@@ -221,10 +221,8 @@ fn tell_linked_agent(
                  {error}"
             )
         })?;
-    let mut outcome = MoveOutcome {
-        warnings: hand_back.finish(store, slice::from_mut(&mut after)),
-        ..MoveOutcome::default()
-    };
+    let mut outcome = MoveOutcome::default();
+    outcome.warn(hand_back.finish(store, slice::from_mut(&mut after)));
     settle_move(
         store,
         board,

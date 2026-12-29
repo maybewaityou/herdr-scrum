@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
 use crate::common::git;
+use crate::test_hub::TestHub;
 
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
 const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
@@ -245,6 +246,59 @@ fn only_so_many_items_are_in_progress_and_the_first_in_the_queue_comes_first() {
         ["review", "review", "in_progress", "blocked", "ready"]
     );
     assert_eq!(queue.started().len(), 4);
+}
+
+/// This computer is `mac`. Three items of `mini` are In Progress, which is more than may be
+/// there and here.
+#[test]
+fn what_another_machine_works_on_takes_up_no_room_here() {
+    let hub = TestHub::start();
+    let queue = Queue::new(7, &format!("{ONE}[wip_limits.machines]\nmini = 2\n"));
+    let ok = |args: &[&str]| queue.board.ok(args);
+    ok(&["hub", "connect", &hub.first_code("mac")]);
+    ok(&["hub", "invite", "mini"]);
+    for (at, machine) in [(1, "mini"), (2, "mini"), (3, "mini"), (4, "mac")] {
+        ok(&["item", "edit", &format!("S-{at}"), "--machine", machine]);
+    }
+    let move_there = |at: usize| {
+        let key = format!("S-{at}");
+        let args = ["item", "move", &key, "in-progress"];
+        text(queue.board.command(&args).output().expect("move"))
+    };
+    for at in [1, 2] {
+        let said = move_there(at);
+        assert!(!said.contains("WIP limit"), "{said}");
+    }
+    let said = move_there(3);
+    let warning = "In Progress has 3 item(s) on mini; the WIP limit there is 2";
+    assert!(said.contains(warning), "{said}");
+
+    // Everybody wants the one place here at the same time.
+    let start = |at: usize| {
+        let mut command = queue
+            .board
+            .command(&["item", "start", &format!("S-{at}"), "--queue"]);
+        command.stdout(Stdio::null()).spawn().expect("start")
+    };
+    for mut started in [4, 5, 6, 7].map(start) {
+        assert!(started.wait().expect("wait").success());
+    }
+    let here = || {
+        let statuses = queue.statuses().split_off(3);
+        let at_work = statuses.iter().filter(|it| *it == "in_progress").count();
+        (at_work, queue.started().len())
+    };
+    assert_eq!(here(), (1, 1));
+    queue.everybody_syncs();
+    assert_eq!(queue.turns(), Vec::<String>::new(), "no room");
+
+    // The next one starts as soon as that one is finished, whatever `mini` does.
+    let first = queue.started().remove(0);
+    ok(&["item", "move", &first, "review"]);
+    queue.everybody_syncs();
+    assert_eq!(queue.turns().len(), 1);
+    succeeded(queue.board.run_tab());
+    assert_eq!(here(), (1, 2));
 }
 
 /// S-2 waits for S-1, which nobody works on.

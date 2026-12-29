@@ -171,7 +171,7 @@ impl App {
                     status_text!("{} is back In Progress; sent the reason to {}", key, agent)
                 };
                 for warning in &outcome.warnings {
-                    status.push(StatusText::verbatim(shortened(warning)));
+                    status.push(StatusText::verbatim(shortened(&ui::translate(warning))));
                 }
                 if let Some(started) = &outcome.started {
                     status.push_left_open(&started.left_open);
@@ -191,7 +191,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use super::*;
-    use crate::domain::{ReviewVerdict, Status, StopCause};
+    use crate::domain::{Message, ReviewVerdict, Status, StopCause};
     use crate::store::{EntryVerdicts, FirstStep, NewReview, NextStep};
     use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
@@ -436,7 +436,7 @@ mod tests {
                     item,
                     agent: "agent-1".to_string(),
                     started,
-                    warnings: vec!["2 items are In Progress".to_string()],
+                    warnings: vec![Message::verbatim("2 items are In Progress")],
                 })),
             );
 

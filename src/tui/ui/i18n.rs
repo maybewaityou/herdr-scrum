@@ -1330,6 +1330,13 @@ translations! {
         "{} items" => "{} 项",
         "{} items · {} archived" => "{} 项 · {} 项已归档",
         "WIP over: {}" => "超过 WIP 上限：{}",
+        "In Progress has {} item(s); the WIP limit is {}" => {
+            "“进行中”有 {} 个工作项；WIP 上限是 {}"
+        }
+        "In Progress has {} item(s) on {}; the WIP limit there is {}" => {
+            "“进行中”有 {} 个工作项在 {} 上；那里的 WIP 上限是 {}"
+        }
+        "Review has {} item(s); the WIP limit is {}" => "“评审”有 {} 个工作项；WIP 上限是 {}",
         "config: {}; keeping the previous config" => "配置：{}；沿用之前的配置",
         "agent sync: {}" => "同步 Agent：{}",
         "agents: {}" => "读取 Agent：{}",

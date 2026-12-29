@@ -127,6 +127,10 @@ _Avoid_: Snapshot, replica, mirror
 What hands an item from the **Main Machine** to another **Machine**: its text, the commit to start from and the Definition of Done. It lasts until the item is Done or cancelled, is taken back or is dispatched again. What the **Machine** reports about an earlier one has no effect. In Chinese it is 派发.
 _Avoid_: Order, job, assignment
 
+**Bundle**:
+The commits of a branch that another **Machine** lacks, in one file on its way there through the **Hub**. What arrives is checked and kept apart from the branches, so receiving it changes the work of nobody. In Chinese it is 提交包.
+_Avoid_: Patch, archive, package
+
 **Offline**:
 The state of a **Machine** that the **Hub** has not heard from for two and a half minutes. It says nothing about the agents there, which may be at work. In Chinese it is 离线.
 _Avoid_: Gone, dead, down
