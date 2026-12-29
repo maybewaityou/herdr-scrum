@@ -61,7 +61,8 @@ impl Machines {
             write_script(bin.join("herdr"), &script);
             fs::create_dir_all(home.path("herdr.log.state/checkouts")).expect("dir");
         }
-        mac.configure(&format!("{config}{DOD}"));
+        // The first line belongs to the notifications.
+        mac.configure(&format!("enabled = true\n{config}{DOD}"));
         mini.configure(DOD);
 
         mac.ok(&["hub", "connect", &hub.first_code("mac")]);
@@ -274,7 +275,7 @@ fn run_last_tab(home: &Home) -> String {
 #[test]
 fn what_another_machine_has_finished_is_reviewed_and_merged_here() {
     // The board itself works in the main checkout.
-    let config = "workspace_mode = \"shared\"\n\
+    let config = "[boards.demo]\nworkspace_mode = \"shared\"\n\
                   [review]\nauto = true\nauto_done = true\n\
                   [finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
     let machines = Machines::new(1, config);
@@ -499,8 +500,9 @@ fn a_report_gets_through_whatever_is_interrupted() {
     assert_eq!(machines.take_ins().len(), 3);
     assert_eq!(events(mac, 1, "completion_reported").len(), 1);
     assert_eq!(show(mac, 1)["follow_ups"].as_array().map(Vec::len), Some(1));
-    let closed = fs::read_to_string(mac.path("herdr.log.state/closed"));
-    assert_eq!(closed.expect("tabs").lines().count(), 3);
+    let closed = fs::read_to_string(mac.path("herdr.log.state/closed")).expect("closed");
+    let tabs = closed.lines().filter(|id| id.contains(":t"));
+    assert_eq!(tabs.count(), 3, "{closed}");
     let left = database(mac).query_row("SELECT count(*) FROM report_attempt", [], |row| {
         row.get::<_, i64>(0)
     });
@@ -526,8 +528,8 @@ fn a_report_waits_until_herdr_answers() {
     refused(mac.run(&["item", "take-in", "S-1"]));
     assert_eq!(status(mac, 1), "in_progress");
     let told = mac.notifications();
-    let told = told.lines().filter(|line| line.contains(problem));
-    assert!((1..=2).contains(&told.count()), "each reason once");
+    let count = told.lines().filter(|line| line.contains(problem)).count();
+    assert_eq!(count, 1, "{told}");
 
     fs::remove_file(mac.path("broken")).expect("remove");
     let said = mac.ok(&["item", "take-in", "S-1"]);

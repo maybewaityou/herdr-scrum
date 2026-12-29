@@ -142,7 +142,8 @@ fn begin_one(store: &mut Store, config: &Config, message: &Incoming) -> anyhow::
     if let Err(error) = open_tab(store, &board, &item, message, attempt) {
         // Whoever has failed to run a command in a tab has closed it.
         store.forget_report_attempt(attempt)?;
-        has_to_wait(store, config, &board, &item, message, &error)?;
+        let tells = config.notifications.enabled;
+        has_to_wait(store, config, &board, &item, message, &error, tells)?;
     }
     Ok(())
 }
@@ -207,6 +208,19 @@ pub fn run(
     key: &str,
     attempt: i64,
 ) -> anyhow::Result<Option<TakenIn>> {
+    // Nobody looks at the tab.
+    let tells = config.notifications.enabled;
+    finish(store, board, config, key, attempt, tells)
+}
+
+fn finish(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    attempt: i64,
+    tells: bool,
+) -> anyhow::Result<Option<TakenIn>> {
     let item = find(store, board, key)?;
     // Once this is released, the next sync closes the tab.
     let _alive = Alive::hold_in_turn(store, &lock_name(attempt))?.ok_or_else(|| at_it(key))?;
@@ -215,7 +229,13 @@ pub fn run(
         return Ok(None);
     };
     let report = next_report_of(store, &item)?.filter(|message| message.id == open.message);
-    let dealt = report.map(|message| deal_with(store, board, config, &item, &message));
+    let dealt = report.map(|message| {
+        let dealt = try_to(store, board, config, &item, &message, tells);
+        if let Err(error) = &dealt {
+            has_to_wait(store, config, board, &item, &message, error, tells)?;
+        }
+        dealt
+    });
     store.end_report_attempt(attempt)?;
     // What was written after it can have its turn, and so can what is to be sent.
     live_connection::wake(store);
@@ -244,7 +264,8 @@ pub fn take_in_by_hand(
     }
     let attempt = store.begin_report_attempt(item.id, &message.id)?;
     let attempt = attempt.ok_or_else(|| at_it(key))?;
-    let dealt = run(store, board, config, key, attempt)?;
+    // They read here what is wrong.
+    let dealt = finish(store, board, config, key, attempt, false)?;
     dealt.ok_or_else(|| at_it(key))
 }
 
@@ -308,27 +329,15 @@ impl Arrived<'_> {
 }
 
 /// Deal with a report that this process has got to itself. It can be interrupted anywhere, and
-/// has the same effect when it is repeated: only its last step takes the message away.
-fn deal_with(
-    store: &mut Store,
-    board: &Board,
-    config: &Config,
-    item: &Item,
-    message: &Incoming,
-) -> anyhow::Result<TakenIn> {
-    let dealt = try_to(store, board, config, item, message);
-    if let Err(error) = &dealt {
-        has_to_wait(store, config, board, item, message, error)?;
-    }
-    dealt
-}
-
+/// has the same effect when it is repeated: only its last step takes the message away. `tells`
+/// is whether the human hears of a report that is of no use.
 fn try_to(
     store: &mut Store,
     board: &Board,
     config: &Config,
     item: &Item,
     message: &Incoming,
+    tells: bool,
 ) -> anyhow::Result<TakenIn> {
     let from = name_of(store, &message.from)?;
     let report = payload(message).ok_or_else(|| anyhow!("the report cannot be read"))?;
@@ -356,7 +365,9 @@ fn try_to(
             let key = &item.key;
             let text = format!("{key}: {note}; have its agent report again");
             not_used(store, item, message, &note, Outcome::Problem(text.clone()))?;
-            tell(config, board, &text);
+            if tells {
+                tell(config, board, &text);
+            }
             Ok(TakenIn::NotUsed(note))
         }
         Err(Failed::Now(error)) => Err(error),
@@ -446,7 +457,7 @@ fn not_used(
 }
 
 /// Record why a report could not be dealt with, and until when to leave it alone. The human
-/// hears of each reason once.
+/// hears of each reason once, if this `tells` them.
 fn has_to_wait(
     store: &mut Store,
     config: &Config,
@@ -454,6 +465,7 @@ fn has_to_wait(
     item: &Item,
     message: &Incoming,
     error: &anyhow::Error,
+    tells: bool,
 ) -> anyhow::Result<()> {
     let (key, from) = (&item.key, name_of(store, &message.from)?);
     let text = format!("the report of {key} from {from} has to wait: {error:#}");
@@ -461,7 +473,7 @@ fn has_to_wait(
     let is_news = before.is_none_or(|before| before.text != text);
     let problem = Failure::after(before, Timestamp::now(), text.clone(), true);
     store.message_has_to_wait(&message.id, &problem)?;
-    if is_news && !is_over_soon(error) {
+    if tells && is_news && !is_over_soon(error) {
         tell(config, board, &text);
     }
     Ok(())
@@ -478,9 +490,7 @@ fn is_over_soon(error: &anyhow::Error) -> bool {
 }
 
 fn tell(config: &Config, board: &Board, text: &str) {
-    if config.notifications.enabled {
-        // `hub status` and `item show` have it as well.
-        let title = notification_title(Some(&board.name));
-        let _ = notify(&config.notifications, &title, text);
-    }
+    // `hub status` and `item show` have it as well.
+    let title = notification_title(Some(&board.name));
+    let _ = notify(&config.notifications, &title, text);
 }

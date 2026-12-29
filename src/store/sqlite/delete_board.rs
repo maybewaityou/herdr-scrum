@@ -210,6 +210,8 @@ pub(super) mod tests {
                                                 item_id, step, stop_reason, received_at)
                    SELECT 'd-{slug}', 'b_of_{slug}', 'm_mac', 'S-1', '{{}}', id, 'ended', 'done', ''
                    FROM new_item;
+                 INSERT INTO report_attempt (item_id, message, begun_at, ended_at, tab_id)
+                   SELECT id, 'm-{slug}', '', '', 'w9:t2' FROM new_item;
                  INSERT INTO product_goal (board_id, text, created_at) VALUES ({id}, 'win', '');
                  INSERT INTO facilitator_mark VALUES ({id}, 'standup', 'today', '');
                  INSERT INTO board_workspace VALUES ({id}, 'socket', 'w9');
