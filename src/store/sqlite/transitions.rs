@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::agents::clear_link;
 use super::checks::{end_checks, end_finished_checks};
+use super::dispatches::end_with_item;
 use super::error::StoreError;
 use super::items::query_item;
 use super::now_rfc3339;
@@ -128,6 +129,7 @@ pub(super) fn apply_transition(
     if item.status == Status::Ready && to != Status::Ready {
         leave_start_queue(tx, item.id)?;
     }
+    end_with_item(tx, item, to)?;
     if to == Status::Cancelled {
         fail_dependents(tx, item, QueuedStart::CANCELLED)?;
     }

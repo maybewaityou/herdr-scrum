@@ -21,6 +21,7 @@ mod checks;
 mod completion;
 mod copy;
 mod delete_board;
+mod dispatches;
 mod error;
 mod events;
 mod facilitator;
@@ -72,7 +73,9 @@ pub use self::sprint_plan::ReusedItem;
 pub use self::sprints::{SprintEdit, SprintFilter};
 pub use self::start_queue::{NewQueuedStart, NewStarts};
 #[cfg(test)]
-pub use self::test_support::{connect_to_sample_hub, link_in_session};
+pub use self::test_support::{
+    connect_to_sample_hub, dispatched_to_mini, link_in_session, received_from_mac,
+};
 
 /// How long to wait for another process that holds the database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -258,6 +261,7 @@ mod tests {
             include_str!("completion.rs"),
             include_str!("copy.rs"),
             include_str!("delete_board.rs"),
+            include_str!("dispatches.rs"),
             include_str!("error.rs"),
             include_str!("events.rs"),
             include_str!("finalize.rs"),

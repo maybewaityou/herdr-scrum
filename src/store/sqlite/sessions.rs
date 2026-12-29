@@ -4,6 +4,7 @@
 use rusqlite::params;
 
 use super::agents::{LINK_SERVER, round_server, this_server};
+use super::dispatches::NOT_DISPATCHED;
 use super::error::StoreError;
 use super::{Store, now_rfc3339};
 
@@ -20,6 +21,7 @@ impl Store {
                SELECT {LINK_SERVER} AS server FROM item i
                WHERE (i.pane_id IS NOT NULL OR i.agent_name IS NOT NULL)
                  AND i.archived_at IS NULL AND i.status IN ('in_progress', 'blocked')
+                 AND {NOT_DISPATCHED}
                UNION
                SELECT {reviewer} FROM item_review r JOIN item i ON i.id = r.item_id
                WHERE r.state = 'pending'

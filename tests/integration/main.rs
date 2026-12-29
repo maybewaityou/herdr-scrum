@@ -17,6 +17,7 @@ mod command_path;
 mod common;
 mod completion;
 mod delete_board;
+mod dispatches;
 mod docs;
 mod doctor;
 mod dod;
@@ -70,5 +71,7 @@ mod version;
 mod waiting_at_start;
 mod watch;
 
+#[path = "../../src/test_dispatch.rs"]
+mod test_dispatch;
 #[path = "../../src/test_hub.rs"]
 mod test_hub;

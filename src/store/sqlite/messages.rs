@@ -23,7 +23,9 @@ const FILES_KEPT_FOR: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// The transaction in which a message takes effect.
 ///
 /// Whoever handles one gets nothing else, so that all it does is there exactly once, however
-/// often the message comes, and other messages do not have to wait for long.
+/// often the message comes, and other messages do not have to wait for long. What a command
+/// changes together with a message or a Dispatch goes through one as well, see
+/// [`Store::in_one_transaction`].
 pub struct Handling<'a>(pub(super) Transaction<'a>);
 
 impl Handling<'_> {
@@ -35,14 +37,6 @@ impl Handling<'_> {
     /// The name of the Machine with this id, if the Hub knows it.
     pub fn machine_name(&self, id: &str) -> Result<Option<String>, StoreError> {
         machine_name(&self.0, id)
-    }
-
-    /// Whether the message belongs to the Dispatch that counts now for its item, or to none.
-    /// What an earlier one still sends must not have an effect.
-    ///
-    /// Nothing is dispatched yet, so there is no Dispatch that counts.
-    pub fn is_current(&self, message: &Incoming) -> Result<bool, StoreError> {
-        Ok(message.dispatch().is_none())
     }
 }
 
@@ -107,7 +101,7 @@ pub(super) fn forget_messages(
     Ok(())
 }
 
-fn time(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<Timestamp>> {
+pub(super) fn time(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<Timestamp>> {
     let text: Option<String> = row.get(column)?;
     Ok(text.as_deref().and_then(parse_rfc3339))
 }
@@ -285,6 +279,24 @@ impl Store {
         forget_old(&handling.0)?;
         handling.0.commit()?;
         Ok(Some(outcome))
+    }
+
+    /// Make a change that is not the effect of a message with what is there for that: all of
+    /// it, or nothing if `change` returns an error.
+    ///
+    /// Whoever has written a message in it has to call `live_connection::wake` afterwards.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "S-113 is the first item that dispatches one")
+    )]
+    pub fn in_one_transaction<T>(
+        &mut self,
+        change: impl FnOnce(&Handling<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let handling = Handling(self.write_tx()?);
+        let changed = change(&handling)?;
+        handling.0.commit()?;
+        Ok(changed)
     }
 
     /// Record why a message cannot be handled yet.

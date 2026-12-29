@@ -75,6 +75,13 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
             agent,
             keymap.label(KeyAction::Unlink)
         ),
+        StoreError::Dispatched { key, machine } => {
+            status_text!("{} has been dispatched to {}", key, machine)
+        }
+        StoreError::DecidedElsewhere(key) => status_text!(
+            "{} came from the main machine of its board, which accepts and merges it",
+            key
+        ),
         StoreError::MachineNotRegistered { name, registered } => status_text!(
             "no machine named {} is registered with the hub; there are: {}",
             name,
@@ -128,6 +135,8 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         StoreError::LeftMergeQueue(_) => return None,
         // `Refusal::StartCancelled` says it.
         StoreError::LeftStartQueue(_) => return None,
+        // Only a message or a dispatch does, which no key begins yet.
+        StoreError::BoardNotShared(_) | StoreError::DispatchOver(_) => return None,
         // The verdict of a Reviewer or the result of a Finalizer.
         StoreError::ReviewNotFound(_)
         | StoreError::ReviewTokenMismatch(_)

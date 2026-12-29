@@ -41,7 +41,7 @@ CI also builds with Rust 1.89, the minimum version, so use only APIs that exist 
 - **Accountability stays with the human.** Read `docs/adr/` before changing the Facilitator, or anything that moves, orders or accepts items automatically.
 - **One path per operation**: the CLI and the TUI share guards and side effects through `src/service`. Put new behaviour there, so that both get it.
 - **Layers**: `domain` depends on no other layer; `service`, `store`, `herdr` and `hub` never depend on `commands` or `tui`. Only `service` uses `hub`.
-- **Hub protocol**: what is sent to the Hub is defined in `docs/protocol.md` of the project herdr-scrum-hub. A change starts there, never here. `src/test_hub.rs` is the stand-in for tests; extend it as the protocol says.
+- **Hub protocol**: what is sent to the Hub is defined in `docs/protocol.md` of the project herdr-scrum-hub. A change starts there, never here. `src/test_hub.rs` is the stand-in for tests; extend it as the protocol says. `src/test_dispatch.rs` gives both unit and integration tests an item that another Machine works on, as the databases of the two computers have it.
 - **Schema**: released migrations are frozen. Add a version in `src/store/migrations.rs`, raise `SCHEMA_VERSION`, and decide whether backup and restore must carry the new data.
 - **Output**: print with `println!` and `eprintln!`, or write to `output::stdout()`. `src/output.rs` makes sure that a command finishes its work even if nobody reads on (`| head -1`).
 - **Processes**: start them with the functions of `src/process.rs`, in unit tests as well. The comment on `spawn` explains why, and a test checks it.

@@ -2,11 +2,11 @@
 
 use serde_json::Value;
 
+use super::Handler;
 use super::base::{self, BASE};
 use super::commits::HAS;
-use super::{Handler, NOT_UNDERSTOOD};
 use crate::config::Config;
-use crate::domain::{Incoming, MESSAGE_FORMAT, Outcome};
+use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome};
 use crate::service::base_branches::begin_to_follow;
 use crate::store::{Handling, Store, StoreError};
 

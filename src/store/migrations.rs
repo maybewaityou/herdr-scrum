@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 41;
+pub const SCHEMA_VERSION: i64 = 42;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -249,6 +249,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 41 {
         conn.execute_batch(SCHEMA_V41)?;
         conn.pragma_update(None, "user_version", 41)?;
+    }
+
+    if version < 42 {
+        conn.execute_batch(SCHEMA_V42)?;
+        conn.pragma_update(None, "user_version", 42)?;
     }
 
     Ok(())
@@ -1134,7 +1139,70 @@ CREATE TABLE IF NOT EXISTS joined_board (
 );
 "#;
 
-/// v41 (M16) records how the Base Branch gets from the Main Machine to the others.
+/// v41 (M16) adds the Dispatches, as each of the two computers has them on record. In both
+/// tables, `seq` is the order in which they were recorded.
+///
+/// `dispatch` is on the Main Machine and has every time that an item was given to another
+/// Machine. `id` is that of the `start` message, `machine_id` what the Hub calls the Machine,
+/// and `machine` its name. `reported_at` is when the last Completion Report came, which does not
+/// end a Dispatch, because a Rework belongs to it as well. `outcome` is how it has ended, and
+/// `reason` why the agent could not be started.
+///
+/// `received_dispatch` is on the other Machine. `payload` and `file` are what came with the
+/// `start` message from `main_machine`, and `item_id` is the item on the board of this computer,
+/// once there is one. A Dispatch is superseded when another one of the same item comes, however
+/// far it has got.
+///
+/// Both have at most one row for an item that counts, which the unique indexes make sure of
+/// whatever processes do at the same time.
+///
+/// Neither is backed up or restored. A restored board is another one that is not shared, so
+/// nobody would answer for its Dispatches: its items keep their Machine and that they always
+/// have a worktree, and can be dispatched again. In the same way a backup knows nothing of the
+/// agents of this computer. A copy for the other Machines has both, because they show where an
+/// item is.
+const SCHEMA_V41: &str = r#"
+CREATE TABLE IF NOT EXISTS dispatch (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  machine_id TEXT NOT NULL,
+  machine TEXT NOT NULL,
+  base_branch TEXT NOT NULL,
+  base_commit TEXT NOT NULL,
+  dispatched_at TEXT NOT NULL,
+  started_at TEXT,
+  reported_at TEXT,
+  ended_at TEXT,
+  outcome TEXT CHECK(outcome IN ('not_started','withdrawn','replaced',
+                                 'done','cancelled','taken_back')),
+  reason TEXT,
+  CHECK((ended_at IS NULL) = (outcome IS NULL)),
+  CHECK((reason IS NOT NULL) = (outcome IS 'not_started'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_dispatch
+  ON dispatch(item_id) WHERE ended_at IS NULL;
+CREATE TABLE IF NOT EXISTS received_dispatch (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  hub_board_id TEXT NOT NULL,
+  main_machine TEXT NOT NULL,
+  key TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  file TEXT,
+  item_id INTEGER REFERENCES item(id),
+  step TEXT NOT NULL CHECK(step IN ('waiting','started','not_started','reported','ended')),
+  stop_reason TEXT CHECK(stop_reason IN ('done','cancelled','taken_back')),
+  received_at TEXT NOT NULL,
+  superseded_at TEXT,
+  CHECK((stop_reason IS NOT NULL) = (step = 'ended'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_current_received_dispatch
+  ON received_dispatch(hub_board_id, key) WHERE superseded_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_received_dispatch_item ON received_dispatch(item_id);
+"#;
+
+/// v42 (M16) records how the Base Branch gets from the Main Machine to the others.
 ///
 /// `sent_base` is about the boards that this computer shares: what it has sent last to each
 /// Machine that has joined one. `head` is the commit that `branch` was at, `message_id` is the
@@ -1149,7 +1217,7 @@ CREATE TABLE IF NOT EXISTS joined_board (
 ///
 /// Like the messages, this is between the computer and the Hub, so it is not backed up or
 /// restored.
-const SCHEMA_V41: &str = r#"
+const SCHEMA_V42: &str = r#"
 CREATE TABLE IF NOT EXISTS sent_base (
   hub_board_id TEXT NOT NULL,
   machine_id TEXT NOT NULL,
