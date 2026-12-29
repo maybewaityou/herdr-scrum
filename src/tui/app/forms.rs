@@ -283,13 +283,22 @@ impl PlannedStart {
         matches!(self.outcome, PlannedOutcome::Kept(_))
     }
 
-    /// Whether that is on another Machine.
-    pub fn is_elsewhere(&self) -> bool {
+    fn queued(&self) -> &QueuedStart {
         match &self.outcome {
-            PlannedOutcome::Queued(queued) | PlannedOutcome::Kept(queued) => {
-                queued.destination.is_some()
-            }
+            PlannedOutcome::Queued(queued) | PlannedOutcome::Kept(queued) => queued,
         }
+    }
+
+    /// Whether there is something to say about its Machine: that is another one, or the queue
+    /// chooses it.
+    pub fn has_machine(&self) -> bool {
+        self.queued().destination.is_some() || self.queued().choice.is_some()
+    }
+
+    /// If the queue chooses its Machine, what there is to say about that after the
+    /// [`outlook`](Self::outlook).
+    pub fn chosen(&self) -> Option<Message> {
+        self.queued().chosen_as_well()
     }
 
     pub fn outlook(&self) -> Message {

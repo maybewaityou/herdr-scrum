@@ -452,9 +452,16 @@ pub struct ItemStartArgs {
 
     /// Start what can start now, and each of the others by itself once its
     /// blockers are Done and In Progress has room on its machine
-    /// (`[wip_limits] in_progress`). A machine that is offline is waited for
+    /// (`[wip_limits] in_progress`). A machine that is offline is waited for.
+    /// Items without a machine start here, unless the config has a priority for
+    /// machines or excludes this one: then the queue chooses a machine for them
     #[arg(long, conflicts_with = "force")]
     pub queue: bool,
+
+    /// Have the queue choose the machine of each item: the first by priority that
+    /// is online and has room. Items that are assigned to one are not any more
+    #[arg(long, requires = "queue", conflicts_with = "on")]
+    pub anywhere: bool,
 
     #[arg(long)]
     pub json: bool,

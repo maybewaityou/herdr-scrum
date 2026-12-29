@@ -275,6 +275,12 @@ fn shown(output: &str) -> String {
                 *cell = character;
             }
             column += 1;
+            // The board moves on by itself, but a terminal clears what was in the second cell.
+            if is_wide(character)
+                && let Some(cell) = rows.get_mut(row).and_then(|row| row.get_mut(column))
+            {
+                *cell = ' ';
+            }
             continue;
         }
         match output.next() {
@@ -304,6 +310,11 @@ fn shown(output: &str) -> String {
     rows.join("\n")
 }
 
+/// Whether it takes up two cells: Chinese characters and the punctuation that goes with them.
+fn is_wide(character: char) -> bool {
+    matches!(character, '\u{2e80}'..='\u{9fff}' | '\u{ff00}'..='\u{ff60}')
+}
+
 /// The next frame may have arrived up to any point, also in the middle of its end.
 #[test]
 fn only_complete_frames_are_shown() {
@@ -323,6 +334,12 @@ fn only_complete_frames_are_shown() {
         assert_eq!(rows(&format!("{old}{new}")), ["new", "new"]);
         assert_eq!(rows(&new[..new.len() - 1]), ["", ""], "no frame yet");
     }
+}
+
+#[test]
+fn a_wide_character_covers_what_was_in_both_of_its_cells() {
+    let shown = shown(&format!("\x1b[1;1Hboard\x1b[1;1H看\x1b[1;3H板{FRAME}"));
+    assert!(shown.starts_with("看 板 d "), "{shown}");
 }
 
 /// The sprint planner has a cursor.

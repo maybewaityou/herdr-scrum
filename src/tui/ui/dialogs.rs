@@ -103,6 +103,8 @@ pub(super) struct DoneEvidence<'a> {
     pub acceptance: Acceptance,
     pub dod: Option<&'a DodStatus>,
     pub checks_running: bool,
+    /// Why the checks cannot run, see [`BoardView::done_uncheckable`].
+    pub uncheckable: Option<&'a str>,
 }
 
 pub(super) fn draw_done_modal(
@@ -118,6 +120,7 @@ pub(super) fn draw_done_modal(
         acceptance,
         dod,
         checks_running,
+        uncheckable,
     } = evidence;
     let width = area.width.saturating_sub(4).min(72);
     let inner_width = usize::from(width.saturating_sub(2)).max(1);
@@ -159,17 +162,19 @@ pub(super) fn draw_done_modal(
             lines.extend(dod_entry_lines(entry, inner_width));
         }
         if dod.entries.iter().any(|entry| entry.check.is_some()) {
-            lines.push(if *checks_running {
-                Line::from(Span::styled(
+            let (hint, color) = match uncheckable {
+                _ if *checks_running => (
                     tr("the checks are running; accept once they are done"),
-                    Style::default().fg(yellow()),
-                ))
-            } else {
-                Line::from(Span::styled(
+                    yellow(),
+                ),
+                Some(why) => (*why, yellow()),
+                None => (
                     tr("accepting runs the checks not yet passed on this commit"),
-                    Style::default().fg(muted_text()),
-                ))
-            });
+                    muted_text(),
+                ),
+            };
+            let hint = Span::styled(hint.to_string(), Style::default().fg(color));
+            lines.push(Line::from(hint));
         }
     }
 
@@ -256,6 +261,13 @@ pub(super) fn draw_round_dialog(
     if let Some(machine) = round.machine() {
         fields.insert(0, ("Machine", machine.to_string()));
     }
+    let chosen = match round {
+        Round::Start(queued) => queued.chosen(),
+        _ => None,
+    };
+    if let Some(chosen) = &chosen {
+        fields.insert(0, ("Machine", translate(chosen)));
+    }
     let widths = fields.iter().map(|(label, _)| Span::raw(tr(label)).width());
     let label_width = widths.max().unwrap_or_default();
     for (label, value) in &fields {
@@ -277,6 +289,10 @@ pub(super) fn draw_round_dialog(
                     "Its agent starts by itself once every dependency is Done, and {} is online and has room.",
                     &[machine],
                 ),
+                None if chosen.is_some() => {
+                    tr("Its agent starts by itself once every dependency is Done and a machine that gets new items is online and has room. The queue chooses that machine.")
+                        .to_string()
+                }
                 None if is_start => {
                     tr("Its agent starts by itself once every dependency is Done and In Progress has room.")
                         .to_string()

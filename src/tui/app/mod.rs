@@ -21,8 +21,8 @@ use crate::service::retro::RetroDraft;
 use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
     RunningBuild, StartOutcome, Undelivered, agent_statuses, announce, arrived_reports,
-    cleanup_finished_rounds, exceeded_limits, refresh_changed_badges, refresh_workspace_summary,
-    release_items, sync_agents, unsaved_items, your_turns,
+    chosen_queue, cleanup_finished_rounds, exceeded_limits, refresh_changed_badges,
+    refresh_workspace_summary, release_items, sync_agents, unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -752,7 +752,7 @@ impl App {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(status_text!("finalizes: {}", error)),
         }
-        match self.store.start_queue(self.board.id) {
+        match chosen_queue(&self.store, &self.board, &self.config) {
             Ok(queue) => {
                 let queue = queue
                     .into_iter()

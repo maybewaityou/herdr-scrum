@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use super::Message;
+use super::machine_choice::{Lack, QueueChoice};
 
 /// What has become of an item in the Start Queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,12 +62,16 @@ pub struct QueuedStart {
     pub due_at: Option<String>,
     /// The items that have to be Done first.
     pub waits_for: Vec<String>,
-    /// How many items for the same Machine are before it that wait for nothing but room
-    /// there either.
+    /// How many items are before it that wait for nothing but room either, see
+    /// [`count_ahead`](super::machine_choice::count_ahead).
     pub ahead: u32,
-    /// `None` if its agent starts on this computer.
+    /// `None` if its agent starts on this computer, or if there is a `choice`. That has both in
+    /// a preview once it would be dispatched.
     #[serde(flatten)]
     pub destination: Option<Destination>,
+    /// If no human has said on which Machine its agent starts, and the queue is to choose one.
+    #[serde(rename = "machine_choice", skip_serializing_if = "Option::is_none")]
+    pub choice: Option<QueueChoice>,
 }
 
 impl QueuedStart {
@@ -108,7 +113,51 @@ impl QueuedStart {
 
     /// Whether it waits for nothing but room.
     pub fn waits_for_room(&self) -> bool {
-        !self.is_starting() && !self.has_open_dependencies() && !self.waits_until_online()
+        let can_take_it = match &self.choice {
+            Some(choice) => {
+                choice.now.is_none() && matches!(choice.waits_for, None | Some(Lack::Room))
+            }
+            None => !self.waits_until_online(),
+        };
+        !self.is_starting() && !self.has_open_dependencies() && can_take_it
+    }
+
+    /// Whether it may be dispatched one day: it is for another Machine, or the queue may choose
+    /// one. This is over once somebody is starting its agent on this computer.
+    pub fn may_start_elsewhere(&self) -> bool {
+        self.destination.is_some() || self.choice.is_some() && !self.is_starting()
+    }
+
+    /// The Machine that the queue would choose now, if it is the turn of the item.
+    pub fn next_machine(&self) -> Option<&str> {
+        let is_turn = self.is_open() && !self.is_starting() && !self.has_open_dependencies();
+        let choice = self.choice.as_ref().filter(|_| is_turn)?;
+        choice.now.as_deref()
+    }
+
+    /// That the queue chooses the Machine, and which one it has chosen or would choose now.
+    /// `None` if this is not up to it.
+    pub fn chosen(&self) -> Option<Message> {
+        let choice = self.choice.as_ref()?;
+        Some(match &choice.now {
+            Some(machine) if self.is_starting() => {
+                Message::new("{}, chosen by the queue", [machine.clone()])
+            }
+            Some(machine) => Message::new("chosen by the queue, now {}", [machine.clone()]),
+            None => Message::new("chosen by the queue", []),
+        })
+    }
+
+    /// [`Self::chosen`] for whoever has just read [`Self::standing`] or the like, which may have
+    /// named the Machine already.
+    pub fn chosen_as_well(&self) -> Option<Message> {
+        if self.machine().or(self.next_machine()).is_some() {
+            return self
+                .choice
+                .as_ref()
+                .map(|_| Message::new("chosen by the queue", []));
+        }
+        self.chosen()
     }
 
     /// What the item waits for, or what became of it.
@@ -135,6 +184,12 @@ impl QueuedStart {
             until_online: "queued to start on {} · waits until it is online",
             for_room_there: "queued to start on {} · next once it has room",
             for_room_there_behind: "queued to start on {} · waits for room there, {} ahead",
+            next_on: "queued to start · goes to {} next",
+            for_room_anywhere: "queued to start · next once a machine has room",
+            for_room_anywhere_behind: "queued to start · waits until a machine has room, {} ahead",
+            until_any_online: "queued to start · waits until a machine is online",
+            for_any_machine: "queued to start · no machine gets new items",
+            for_a_machine: "queued to start · waits for a machine",
         })
     }
 
@@ -151,6 +206,12 @@ impl QueuedStart {
             until_online: "already queued for {} · waits until it is online",
             for_room_there: "already queued for {} · next once it has room",
             for_room_there_behind: "already queued for {} · waits for room there, {} ahead",
+            next_on: "already queued · goes to {} next",
+            for_room_anywhere: "already queued · next once a machine has room",
+            for_room_anywhere_behind: "already queued · waits until a machine has room, {} ahead",
+            until_any_online: "already queued · waits until a machine is online",
+            for_any_machine: "already queued · no machine gets new items",
+            for_a_machine: "already queued · waits for a machine",
         })
     }
 
@@ -170,11 +231,30 @@ impl QueuedStart {
             until_online: "waits until {} is online",
             for_room_there: "waits until {} has room",
             for_room_there_behind: "waits until {} has room, {} ahead",
+            next_on: "goes to {} next",
+            for_room_anywhere: "waits until a machine has room",
+            for_room_anywhere_behind: "waits until a machine has room, {} ahead",
+            until_any_online: "waits until a machine is online",
+            for_any_machine: "no machine gets new items",
+            for_a_machine: "waits for a machine",
         })
     }
 
     fn waiting(&self, says: &Waits) -> Message {
         let (items, ahead) = (self.waits_for.join(", "), self.ahead.to_string());
+        if let Some(choice) = &self.choice {
+            return match (&choice.now, choice.waits_for) {
+                _ if self.has_open_dependencies() => Message::new(says.for_items, [items]),
+                (Some(machine), _) => Message::new(says.next_on, [machine.clone()]),
+                (None, Some(Lack::Room)) if self.ahead > 0 => {
+                    Message::new(says.for_room_anywhere_behind, [ahead])
+                }
+                (None, Some(Lack::Room)) => Message::new(says.for_room_anywhere, []),
+                (None, Some(Lack::Online)) => Message::new(says.until_any_online, []),
+                (None, Some(Lack::Machine)) => Message::new(says.for_any_machine, []),
+                (None, None) => Message::new(says.for_a_machine, []),
+            };
+        }
         let Some(machine) = self.machine().map(str::to_string) else {
             return if self.has_open_dependencies() {
                 Message::new(says.for_items, [items])
@@ -206,6 +286,14 @@ struct Waits {
     until_online: &'static str,
     for_room_there: &'static str,
     for_room_there_behind: &'static str,
+    /// The rest is for one that the queue chooses a Machine for.
+    next_on: &'static str,
+    for_room_anywhere: &'static str,
+    for_room_anywhere_behind: &'static str,
+    until_any_online: &'static str,
+    for_any_machine: &'static str,
+    /// Nobody knows here what no Machine has.
+    for_a_machine: &'static str,
 }
 
 #[cfg(test)]
@@ -227,6 +315,7 @@ mod tests {
             waits_for: vec!["S-1".to_string(), "S-2".to_string()],
             ahead: 2,
             destination: None,
+            choice: None,
         };
         let mut says = |change: fn(&mut QueuedStart)| {
             change(&mut queued);
@@ -286,6 +375,7 @@ mod tests {
                 machine: "mini".to_string(),
                 waits_until_online: true,
             }),
+            choice: None,
         };
         let mut says = |change: fn(&mut QueuedStart)| {
             change(&mut queued);
@@ -355,6 +445,7 @@ mod tests {
             waits_for: Vec::new(),
             ahead: 0,
             destination: None,
+            choice: None,
         };
         let mut expected = serde_json::json!({
             "agent": "claude",
@@ -373,5 +464,128 @@ mod tests {
         expected["machine"] = "mini".into();
         expected["waits_until_online"] = false.into();
         assert_eq!(json(&queued), expected);
+    }
+
+    #[test]
+    fn it_says_that_the_queue_chooses_the_machine_and_what_that_lacks() {
+        let mut queued = QueuedStart {
+            id: 1,
+            item_id: 1,
+            state: StartState::Queued,
+            agent: "claude".to_string(),
+            agent_args: None,
+            herdr_socket: String::new(),
+            queued_at: String::new(),
+            starting_since: None,
+            due_at: None,
+            waits_for: vec!["S-20".to_string()],
+            ahead: 0,
+            destination: None,
+            choice: Some(QueueChoice {
+                now: Some("air".to_string()),
+                waits_for: None,
+            }),
+        };
+        let mut says = |change: fn(&mut QueuedStart)| {
+            change(&mut queued);
+            let chosen = queued.chosen().expect("up to the queue");
+            [
+                chosen,
+                queued.standing(),
+                queued.already(),
+                queued.outlook(),
+            ]
+            .map(|message| message.to_string())
+        };
+        let lacks = |queued: &mut QueuedStart, lack| {
+            let waits_for = Some(lack);
+            queued.choice = Some(QueueChoice {
+                now: None,
+                waits_for,
+            });
+        };
+        assert_eq!(
+            says(|_| ()),
+            [
+                "chosen by the queue, now air",
+                "queued to start · waits for S-20",
+                "already queued · waits for S-20",
+                "waits for S-20"
+            ]
+        );
+        assert_eq!(
+            says(|queued| queued.waits_for.clear()),
+            [
+                "chosen by the queue, now air",
+                "queued to start · goes to air next",
+                "already queued · goes to air next",
+                "goes to air next"
+            ]
+        );
+        assert_eq!(
+            says(|queued| queued.starting_since = Some(String::new())),
+            [
+                "air, chosen by the queue",
+                "starting its agent",
+                "starting already",
+                "starts now"
+            ]
+        );
+        queued.starting_since = None;
+        lacks(&mut queued, Lack::Room);
+        assert_eq!(
+            queued.chosen().expect("a choice").to_string(),
+            "chosen by the queue"
+        );
+        let mut standing = |lack, ahead| {
+            lacks(&mut queued, lack);
+            queued.ahead = ahead;
+            [queued.standing(), queued.already(), queued.outlook()]
+                .map(|message| message.to_string())
+        };
+        assert_eq!(
+            standing(Lack::Room, 0),
+            [
+                "queued to start · next once a machine has room",
+                "already queued · next once a machine has room",
+                "waits until a machine has room"
+            ]
+        );
+        assert_eq!(
+            standing(Lack::Room, 2),
+            [
+                "queued to start · waits until a machine has room, 2 ahead",
+                "already queued · waits until a machine has room, 2 ahead",
+                "waits until a machine has room, 2 ahead"
+            ]
+        );
+        assert_eq!(
+            standing(Lack::Online, 2),
+            [
+                "queued to start · waits until a machine is online",
+                "already queued · waits until a machine is online",
+                "waits until a machine is online"
+            ]
+        );
+        assert_eq!(
+            standing(Lack::Machine, 0),
+            [
+                "queued to start · no machine gets new items",
+                "already queued · no machine gets new items",
+                "no machine gets new items"
+            ]
+        );
+        // On the copy of a board, nobody knows the settings.
+        queued.choice = Some(QueueChoice::default());
+        assert_eq!(
+            queued.standing().to_string(),
+            "queued to start · waits for a machine"
+        );
+        let json = serde_json::to_value(&queued).expect("json");
+        let unknown = serde_json::json!({ "now": null, "waits_for": null });
+        assert_eq!(json["machine_choice"], unknown);
+        lacks(&mut queued, Lack::Online);
+        let json = serde_json::to_value(&queued).expect("json");
+        assert_eq!(json["machine_choice"]["waits_for"], "online");
     }
 }

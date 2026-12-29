@@ -7,7 +7,7 @@ use super::App;
 use super::forms::RoundDialog;
 use crate::domain::Item;
 use crate::domain::dispatch::Dispatch;
-use crate::service::{Round, cancel_round};
+use crate::service::{Round, cancel_round, chosen_queue};
 use crate::tui::ui::{self, StatusText, status_text};
 
 impl App {
@@ -48,7 +48,12 @@ impl App {
                     let is_open = true;
                     Some(Round::Dispatch { dispatch, is_open })
                 }
-                None => self.store.queued_start(item)?.map(Round::Start),
+                None => {
+                    let queue = chosen_queue(&self.store, &self.board, &self.config)?;
+                    let mut queue = queue.into_iter().map(|(_, queued)| queued);
+                    let queued = queue.find(|queued| queued.item_id == item.id);
+                    queued.map(Round::Start)
+                }
             })
         });
         match start {
@@ -76,7 +81,7 @@ impl App {
     pub(super) fn refresh_round_dialog(&mut self) -> Option<StatusText> {
         let dialog = self.view.round_dialog.as_mut()?;
         let was_queued = dialog.round.is_queued();
-        if let Err(error) = dialog.round.reload(&self.store) {
+        if let Err(error) = dialog.round.reload(&self.store, &self.board, &self.config) {
             return Some(match &dialog.round {
                 Round::Review(_) => status_text!("reviews: {}", error),
                 Round::Merge(_) => status_text!("finalizes: {}", error),

@@ -5,6 +5,10 @@
 //! may dispatch it, and so does every step that deals with the Hub: that learns first which
 //! Machines are back, and what has become of the items that took up the room.
 //!
+//! Some items have no Machine, and the queue chooses one of those that it could dispatch them to now
+//! ([`machine_choice`]). If it chooses this computer, the item stays in the queue until a sync
+//! starts it here.
+//!
 //! An item leaves the queue in the transaction that dispatches it. So two processes cannot
 //! dispatch it twice, and none that is interrupted leaves one behind that takes up room and is
 //! never dispatched. Nothing is tried twice either: an item that cannot be packed leaves the
@@ -15,21 +19,23 @@ use anyhow::Context;
 use jiff::Timestamp;
 
 use super::{
-    DispatchOptions, DispatchOutcome, Dispatched, NotItsTurn, Order, Parcels, Turn, absent,
-    ask_hub, dispatch, guard_registered, keys_of, not_joined, not_startable, plan_with,
-    send_dispatched, somebody_listens, worktree_branch,
+    DispatchOptions, DispatchOutcome, Dispatched, NotItsTurn, Order, Parcels, Place, Turn, absent,
+    ask_hub, dispatch, guard_connected, guard_registered, keys_of, not_joined, not_startable,
+    place_of, plan_with, send_dispatched, somebody_listens, worktree_branch,
 };
 use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
-use crate::domain::{Board, EventKind, Item, Message, Presence, QueuedStart, event_note};
+use crate::domain::{
+    Board, Destination, EventKind, Item, MachineRules, Message, Presence, QueuedStart, event_note,
+};
 use crate::service::assign::guard_start_on;
 use crate::service::auto_review::{Notice, Progress};
+use crate::service::machine_choice::{self, machine_rules};
 use crate::service::messages::Exchange;
 use crate::service::refusal::Refusal;
-use crate::store::{Store, StoreError};
+use crate::store::{StartAt, Store, StoreError};
 
-/// Refuse items that may not be queued: `on` the Machine with this name, or else where they are
-/// assigned to. All of them may be, or none.
+/// Refuse items that may not be queued to start `at` that place. All of them may be, or none.
 ///
 /// Waiting is what the queue is for. So it does not matter whether a Machine is Offline or an
 /// item depends on others, but somebody has to be there who can get the item one day.
@@ -38,14 +44,29 @@ pub(in crate::service) fn guard_queueable(
     board: &Board,
     config: &Config,
     keys: &[String],
-    on: Option<&str>,
+    at: StartAt<'_>,
 ) -> anyhow::Result<()> {
+    if let StartAt::Chosen = at {
+        guard_connected(store.hub()?.as_ref())?;
+        if store.shared_board(board.id)?.is_none() {
+            let key = keys.first().cloned().unwrap_or_default();
+            return Err(StoreError::BoardNotShared(key).into());
+        }
+    }
     let is_not_queued = |item: &Item| Ok(store.guard_start_not_queued(item)?);
-    let plan = plan_with(store, board, config, keys, on, true, is_not_queued)?;
+    let plan = plan_with(store, board, config, keys, at, true, is_not_queued)?;
     let Some(link) = store.hub()? else {
         return Ok(());
     };
     let mut problems = Vec::new();
+    let chosen = plan.items.iter().map(|(item, _)| item);
+    let mut chosen = chosen.filter(|item| matches!(place_of(at, Some(&link), item), Place::Chosen));
+    if let Some(item) = chosen.next()
+        && !machine_choice::has_candidates(store, board, config, &link)?
+    {
+        let key = item.key.clone();
+        problems.push(Refusal::NoMachineToChoose { key }.into());
+    }
     for (machine, items) in plan.elsewhere() {
         if link.presence(machine, Timestamp::now()) == Presence::NeverConnected {
             problems.extend(absent(&link, machine, &items));
@@ -62,14 +83,28 @@ pub fn look_around(store: &mut Store, board: &Board) {
     let _ = ask_hub(store, board);
 }
 
-/// Take down which items of a preview would be dispatched at once.
+/// Take down which items of a preview would be dispatched at once, and where.
 pub(in crate::service) fn preview(
     store: &Store,
     board: &Board,
     config: &Config,
     items: &mut [(Item, QueuedStart)],
 ) -> Result<(), StoreError> {
+    let here = store.hub()?.map(|hub| hub.name);
     for (_, queued) in items {
+        if queued.choice.is_some() {
+            let next = queued
+                .next_machine()
+                .filter(|next| here.as_deref() != Some(next));
+            if let Some(machine) = next.map(str::to_string) {
+                queued.destination = Some(Destination {
+                    machine,
+                    waits_until_online: false,
+                });
+                queued.starting_since = Some(Timestamp::now().to_string());
+            }
+            continue;
+        }
         let Some(machine) = queued.machine().filter(|_| queued.waits_for_room()) else {
             continue;
         };
@@ -120,7 +155,7 @@ pub fn dispatch_queued(
 ) -> anyhow::Result<Dispatched> {
     let mut done = Dispatched::default();
     let ended = dispatch_due(store, board, config, None, &mut done);
-    let elsewhere = || queued.iter().filter(|(_, it)| it.destination.is_some());
+    let elsewhere = || queued.iter().filter(|(_, it)| it.may_start_elsewhere());
     // A step that deals with the Hub may have been faster.
     for (item, entry) in elsewhere() {
         let is_known = done.results.iter().any(|(key, _)| *key == item.key);
@@ -131,7 +166,7 @@ pub fn dispatch_queued(
     }
     if done.results.iter().any(|(_, result)| result.is_ok()) {
         done.warnings = send_dispatched(store, config);
-    } else if !store.queued_by_machine(board.id)?.is_empty() && !somebody_listens(store) {
+    } else if waits_for_machine(store, board)? && !somebody_listens(store) {
         done.warnings.push(
             "nothing on this computer listens to the hub, so what waits for another machine is \
              not started until `herdr-scrum watch install` has set that up"
@@ -153,6 +188,14 @@ pub fn dispatch_queued(
     let asked: Vec<&str> = queued.iter().map(|(item, _)| item.key.as_str()).collect();
     in_order(&mut done.results, &asked);
     ended.context("Start Queue").map(|()| done)
+}
+
+/// Whether anything in the queue waits for nothing but a Machine other than this computer, or for
+/// any that the queue may choose.
+fn waits_for_machine(store: &Store, board: &Board) -> Result<bool, StoreError> {
+    let queue = store.start_queue(board.id)?;
+    let mut queue = queue.iter().map(|(_, queued)| queued);
+    Ok(queue.any(|queued| queued.may_start_elsewhere() && !queued.has_open_dependencies()))
 }
 
 /// Why no agent starts on an item that was in the queue, as its history says.
@@ -254,16 +297,23 @@ fn dispatch_due(
         exchange,
         ..Parcels::default()
     };
+    let rules = machine_rules(store, board, config)?;
     let mut tried = Vec::new();
-    while let Some((key, queued, turn)) = next(store, board, config, &tried)? {
-        tried.push(turn.id);
+    while let Some(next) = next(store, board, config, &rules, &tried)? {
+        let Next {
+            key,
+            queued,
+            machine,
+            turn,
+        } = next;
+        tried.push((turn.id, machine.clone()));
         let options = DispatchOptions {
             agent: Some(queued.agent.clone()),
             ..DispatchOptions::default()
         };
         let order = Order {
             key: &key,
-            machine: queued.machine().unwrap_or_default(),
+            machine: &machine,
             turn: Some(turn),
         };
         match dispatch(store, board, config, order, &options, &mut parcels) {
@@ -280,24 +330,51 @@ fn dispatch_due(
     Ok(())
 }
 
-/// The first item in the queue that can be dispatched now and was not `tried` yet. Each one that
-/// was dispatched takes up room, and others may have changed something since.
-fn next(
+/// An item whose turn it is, with the Machine that gets it.
+struct Next<'a> {
+    key: String,
+    queued: QueuedStart,
+    machine: String,
+    turn: Turn<'a>,
+}
+
+/// The first item in the queue that can be dispatched now, unless it was `tried` at that Machine
+/// already. Each one that was dispatched takes up room, and others may have changed something
+/// since.
+fn next<'a>(
     store: &Store,
     board: &Board,
     config: &Config,
-    tried: &[i64],
-) -> Result<Option<(String, QueuedStart, Turn)>, StoreError> {
-    for (key, queued) in store.start_queue(board.id)? {
-        let Some(machine) = queued.machine().filter(|_| !tried.contains(&queued.id)) else {
+    rules: &'a MachineRules,
+    tried: &[(i64, String)],
+) -> Result<Option<Next<'a>>, StoreError> {
+    let here = store.hub()?.map(|hub| hub.name);
+    for (key, queued) in store.chosen_queue(board.id, rules)? {
+        let machine = match queued.choice {
+            Some(_) => queued
+                .next_machine()
+                .filter(|next| here.as_deref() != Some(next)),
+            None => queued.machine(),
+        };
+        let is_new = |machine: &&str| {
+            let mut tried = tried.iter();
+            !tried.any(|(id, before)| *id == queued.id && before == machine)
+        };
+        let Some(machine) = machine.filter(is_new).map(str::to_string) else {
             continue;
         };
         let turn = Turn {
             id: queued.id,
-            limit: config.wip_limits.in_progress_on(Some(machine)),
+            limit: config.wip_limits.in_progress_on(Some(&machine)),
+            chosen_by: queued.choice.is_some().then_some(rules),
         };
-        if store.is_turn_to_dispatch(board.id, turn.id, turn.limit)? {
-            return Ok(Some((key, queued, turn)));
+        if turn.chosen_by.is_some() || store.is_turn_to_dispatch(board.id, turn.id, turn.limit)? {
+            return Ok(Some(Next {
+                key,
+                queued,
+                machine,
+                turn,
+            }));
         }
     }
     Ok(None)
@@ -331,7 +408,7 @@ fn has_changed(error: &anyhow::Error) -> bool {
 
 /// Leave the items to the human that no Machine can get any more, however long they wait: theirs
 /// was revoked, has left the board or is excluded by the settings, or the board is not shared any
-/// more.
+/// more. One that the queue chooses for waits for another Machine then.
 fn give_up_unreachable(
     store: &mut Store,
     board: &Board,

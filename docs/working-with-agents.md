@@ -88,6 +88,8 @@ waits for, and confirming it queues those. Nothing is ever started that you have
   items are In Progress on this computer than [`[wip_limits]
   in_progress`](sprints.md#capacity-and-wip-limits) allows. Items of other machines take up
   no room here, and wait for [room there](machines.md#queue-items-for-other-machines) instead.
+  If you have several machines, you can also [let the queue
+  choose](machines.md#let-the-queue-choose-the-machine) which one starts an item.
   Without that limit only the dependencies count. In `worktree` mode the item's
   worktree has the work it depends on, which is merged by then. To start an item past the
   limit, run `item start` without `--queue`; it warns when that puts a machine over its limit.
@@ -132,7 +134,8 @@ until you confirm.
 Then the agent creates the items and queues all of them, and you can close it. The board
 starts each one by the rules [above](#items-that-start-by-themselves).
 
-- Which machine does an item is your decision. The agent only proposes one.
+- Which machine does an item is your decision. The agent only proposes one, or leaves it to the
+  queue if you have [said which machines come first](machines.md#let-the-queue-choose-the-machine).
 - Accepting the items, unless the board has [Automatic
   Acceptance](review-and-merge.md#automatic-acceptance), adding further ones and pushing stay
   with you as well.

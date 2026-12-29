@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::finalize::git;
+use super::start::worktree_branch;
+use super::worktree::{BranchCheckout, branch_checkout, branch_tip};
 use super::{Refusal, shell};
-use crate::config::{DodConfig, WorkspaceMode};
+use crate::config::{Config, DodConfig, WorkspaceMode};
 use crate::domain::{Board, DodCheckResult, DodItem, DodStatus, EntryVerdict, Item, same_text};
 use crate::store::Store;
 
@@ -32,12 +34,13 @@ pub fn dod_status(store: &Store, dod: &DodConfig, item: &Item) -> anyhow::Result
     ))
 }
 
-/// Where an item's checks run: its linked worktree in `worktree` mode, else the board's
-/// repository; `None` if the board has none.
+/// Where an item's checks run: in `worktree` mode wherever its branch is checked out, else
+/// in the board's repository; `None` if the board has none.
 ///
-/// An item that always has a worktree is never checked anywhere else. It may be worked on
-/// by another Machine, and a check of the main checkout would pass for code that has
-/// nothing to do with it.
+/// A check of the main checkout would pass for code that has nothing to do with the item, so
+/// it is refused if the branch exists and is not checked out. Without a branch, the item is
+/// worked on in the main checkout, unless it always has a worktree: then another Machine may
+/// be at work on it.
 pub fn check_dir(
     board: &Board,
     item: &Item,
@@ -49,17 +52,51 @@ pub fn check_dir(
     if !repo.is_dir() {
         return Ok(None);
     }
-    if mode == WorkspaceMode::Worktree
-        && let Some(path) = super::worktree::item_worktree_path(board, item)
-        && path.is_dir()
-    {
-        return Ok(Some(path));
+    let key = || item.key.clone();
+    if mode == WorkspaceMode::Worktree {
+        match branch_checkout(&repo, &worktree_branch(board, item)) {
+            BranchCheckout::Worktree(path) => return Ok(Some(path)),
+            BranchCheckout::Main => return Ok(Some(repo)),
+            BranchCheckout::Missing { reopen } => {
+                return Err(Refusal::WorktreeGone { key: key(), reopen });
+            }
+            BranchCheckout::NoBranch => {}
+        }
     }
     if item.always_worktree {
-        let key = item.key.clone();
-        return Err(Refusal::NoWorktree { key });
+        return Err(Refusal::NoWorktree { key: key() });
     }
     Ok(Some(repo))
+}
+
+/// The commit that the work on an item is at: that of the checkout in which its checks run,
+/// or of its branch if that is not checked out.
+pub(super) fn work_commit(board: &Board, item: &Item, mode: WorkspaceMode) -> Option<String> {
+    match check_dir(board, item, mode) {
+        Ok(dir) => head(&dir?),
+        Err(_) => branch_tip(board, item),
+    }
+}
+
+/// Why the checks that an item still needs for Done cannot run, if so.
+///
+/// What has passed on the commit of its branch does not run again, so it does not matter
+/// then whether that is checked out.
+pub fn why_uncheckable(
+    store: &Store,
+    config: &Config,
+    board: &Board,
+    item: &Item,
+) -> anyhow::Result<Option<Refusal>> {
+    let dod = config.dod_for(&board.slug);
+    if !dod.gate_active() {
+        return Ok(None);
+    }
+    let Err(refusal) = check_dir(board, item, config.workspace_mode_of(board, item)) else {
+        return Ok(None);
+    };
+    let passed = PassedChecks::on_branch(store, &dod.items, board, item)?;
+    Ok(passed.is_none().then_some(refusal))
 }
 
 /// The checks of an item, and which of them the checkout has passed as it is.
@@ -186,9 +223,31 @@ impl PassedChecks {
         item: &Item,
         dir: &Path,
     ) -> anyhow::Result<Option<Self>> {
-        let Some(commit) = clean_commit(dir) else {
-            return Ok(None);
-        };
+        match clean_commit(dir) {
+            Some(commit) => Self::on(store, dod, item, commit),
+            None => Ok(None),
+        }
+    }
+
+    /// The same for the commit that the item's branch is at, wherever that is checked out.
+    pub fn on_branch(
+        store: &Store,
+        dod: &[DodItem],
+        board: &Board,
+        item: &Item,
+    ) -> anyhow::Result<Option<Self>> {
+        match branch_tip(board, item) {
+            Some(commit) => Self::on(store, dod, item, commit),
+            None => Ok(None),
+        }
+    }
+
+    fn on(
+        store: &Store,
+        dod: &[DodItem],
+        item: &Item,
+        commit: String,
+    ) -> anyhow::Result<Option<Self>> {
         let passed = store.passed_checks(item.id, &commit)?;
         let results: Option<Vec<_>> = dod
             .iter()
@@ -485,11 +544,60 @@ mod tests {
 
         // Its worktree is where it belongs, whatever the board does.
         let worktree = repo.with_file_name("worktree");
-        let branch = crate::service::start::worktree_branch(&board, &marked);
+        let branch = worktree_branch(&board, &marked);
         let path = worktree.display().to_string();
         git_ok(&repo, &["worktree", "add", "--quiet", "-b", &branch, &path]);
         let found = dir(&marked).expect("a worktree").expect("a repository");
         assert_eq!(found.canonicalize().ok(), worktree.canonicalize().ok());
+    }
+
+    #[test]
+    fn a_branch_without_a_worktree_is_only_checked_where_it_is_checked_out() {
+        let (dir, repo) = repository();
+        // The command has to work in a shell.
+        let odd = dir.path().join("it's odd");
+        std::fs::rename(&repo, &odd).expect("rename");
+        let repo = odd;
+        let (_, board, item) = work_item();
+        let board = Board {
+            repo_root: Some(repo.display().to_string()),
+            ..board
+        };
+        let branch = worktree_branch(&board, &item);
+        let dir = |mode| check_dir(&board, &item, mode);
+        let tip = || work_commit(&board, &item, WorkspaceMode::Worktree);
+        let main = Ok(Some(repo.clone()));
+        assert_eq!(dir(WorkspaceMode::Worktree), main, "there is no branch");
+
+        let base = git_ok(&repo, &["rev-parse", "HEAD"]);
+        git_ok(&repo, &["switch", "-q", "-c", &branch]);
+        git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "work"]);
+        let work = git_ok(&repo, &["rev-parse", "HEAD"]);
+        assert_eq!(dir(WorkspaceMode::Worktree), main, "it is on the branch");
+
+        git_ok(&repo, &["switch", "-q", "-"]);
+        let quoted = repo.display().to_string().replace('\'', r"'\''");
+        let gone = |reopen: String| {
+            let key = item.key.clone();
+            Err(Refusal::WorktreeGone { key, reopen })
+        };
+        let create =
+            format!("herdr worktree create --cwd '{quoted}' --branch 'scrum/demo/s-1' --no-focus");
+        assert_eq!(dir(WorkspaceMode::Worktree), gone(create));
+        for mode in [WorkspaceMode::Shared, WorkspaceMode::PerItem] {
+            assert_eq!(dir(mode), main, "{mode:?}");
+        }
+        assert_eq!(tip().as_ref(), Some(&work), "not {base}");
+
+        // Git keeps the place of a worktree whose directory somebody has deleted.
+        let worktree = repo.with_file_name("worktree");
+        let path = worktree.display().to_string();
+        git_ok(&repo, &["worktree", "add", "--quiet", &path, &branch]);
+        let on_record = git_ok(&worktree, &["rev-parse", "--show-toplevel"]);
+        std::fs::remove_dir_all(&worktree).expect("delete");
+        let add = format!("git -C '{quoted}' worktree add --force '{on_record}' 'scrum/demo/s-1'");
+        assert_eq!(dir(WorkspaceMode::Worktree), gone(add));
+        assert_eq!(tip(), Some(work));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use jiff::SignedDuration;
 
 use crate::config::session_name;
 use crate::domain::facilitator::format_lasted;
-use crate::domain::{Item, JoinedBoard, Message, Status, event_note};
+use crate::domain::{CheckRound, Item, JoinedBoard, Message, Status, event_note};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
@@ -95,6 +95,13 @@ pub enum Refusal {
          `[machines.{machine}] assign = false` in config.toml"
     )]
     StartExcluded { key: String, machine: String },
+
+    /// The queue is to choose, and would wait for as long as the settings are like this.
+    #[error(
+        "{key} cannot be queued: no machine gets new items that has joined the board, see \
+         `[machines.NAME] assign` in config.toml"
+    )]
+    NoMachineToChoose { key: String },
 
     /// Whoever dispatches an item wants it done now, and nobody would pick it up.
     #[error(
@@ -212,6 +219,14 @@ pub enum Refusal {
     #[error("{key} needs a worktree of its own, but {repo} is not a Git working tree")]
     NeedsWorktree { key: String, repo: String },
 
+    /// Its branch is not checked out, and the main checkout holds something else.
+    #[error("{}", Self::worktree_gone(.key, .reopen))]
+    WorktreeGone {
+        key: String,
+        /// The command that brings the worktree back.
+        reopen: String,
+    },
+
     /// The main checkout holds something else than the work on it.
     #[error(
         "{key} has no worktree on this machine, so there is nothing to check or to report here"
@@ -272,6 +287,12 @@ impl Refusal {
     pub(super) fn excluded(machine: &str) -> Message {
         let machine = machine.to_string();
         Message::new(event_note::EXCLUDED, [machine.clone(), machine])
+    }
+
+    /// Automatic Review keeps this as the reason why it has stopped.
+    pub(super) fn worktree_gone(key: &str, reopen: &str) -> Message {
+        let values = [key.to_string(), reopen.to_string()];
+        Message::new(CheckRound::WORKTREE_GONE, values)
     }
 }
 

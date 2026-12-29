@@ -215,6 +215,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let style = Style::default().fg(machine_color(view, machine));
             lines.extend(field("machine", &machine_state(view, machine), style));
         }
+        if let Some(chosen) = chosen_text(view, item.id) {
+            lines.extend(field("machine", &chosen, plain));
+        }
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
             || item.pane_id.is_some()
@@ -445,6 +448,9 @@ pub(super) fn draw_item_detail(
     if let Some(machine) = &item.machine {
         lines.extend(field("machine", &machine_state(view, machine)));
     }
+    if let Some(chosen) = chosen_text(view, item.id) {
+        lines.extend(field("machine", &chosen));
+    }
     if item.workspace_id.is_some()
         || item.tab_id.is_some()
         || item.pane_id.is_some()
@@ -520,7 +526,11 @@ fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usiz
 }
 
 fn check_text(round: &CheckRound) -> String {
-    with_detail(round.state.label(), round.detail())
+    let detail = round.detail().map(|(template, value)| {
+        let note = EventKind::DodCheckInterrupted.read_note(&value);
+        (template, note.map_or(value, |note| translate(&note)))
+    });
+    with_detail(round.state.label(), detail)
 }
 
 /// Why a text could not be saved and where it is. The status line often has no room for
@@ -578,6 +588,12 @@ fn queued_start_text(view: &BoardView, item_id: i64) -> Option<String> {
         translate(&queued.standing()),
         queued.agent
     ))
+}
+
+/// That the queue chooses the Machine of the item, which has none then.
+fn chosen_text(view: &BoardView, item_id: i64) -> Option<String> {
+    let chosen = view.queued_starts.get(&item_id)?.chosen()?;
+    Some(translate(&chosen))
 }
 
 /// How it goes with a report from another machine that the item is not in Review with yet, and
@@ -760,12 +776,16 @@ mod tests {
 
     use jiff::{Timestamp, tz::TimeZone};
 
-    use super::{auto_review_text, draw_details, draw_item_detail, format_timestamp, panel_label};
+    use super::{
+        auto_review_text, check_text, draw_details, draw_item_detail, format_timestamp, note_text,
+        panel_label,
+    };
     use crate::domain::dispatch::{Dispatch, SavedProgress};
+    use crate::domain::machine_choice::Lack;
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
-        DodItem, DodStatus, Enforce, FinalizeState, ItemEvent, ReviewState, Status, StopCause,
-        Waiting,
+        DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message, ReviewState,
+        Status, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -1184,6 +1204,58 @@ mod tests {
         }
     }
 
+    /// Both keep the English as their note.
+    #[test]
+    fn a_worktree_that_is_gone_is_explained_in_chinese() {
+        let reopen = "herdr worktree create --cwd '/demo' --branch 'scrum/demo/s-1' --no-focus";
+        let values = ["S-1".to_string(), reopen.to_string()];
+        let note = Message::new(CheckRound::WORKTREE_GONE, values).to_string();
+        let chinese =
+            format!("无法校验 S-1：它的分支在这里没有 worktree；用这条命令开回来：`{reopen}`");
+        let mut review = auto_review(1, AutoReviewStep::Stopped);
+        review.note = Some(note.clone());
+        let event = |kind: EventKind, note: &str| {
+            let event = ItemEvent {
+                id: 1,
+                item_id: 1,
+                at: String::new(),
+                kind: kind.to_string(),
+                from_status: None,
+                to_status: None,
+                note: Some(note.to_string()),
+            };
+            note_text(&event, note)
+        };
+        for (cause, before, in_history) in [
+            (StopCause::Failed, "需要你处理 · ", ""),
+            (
+                StopCause::NoCheckResult,
+                "需要你处理 · 完成定义的校验没有结果：",
+                "完成定义的校验没有结果：",
+            ),
+            (
+                StopCause::NotAccepted,
+                "需要你处理 · 已通过，但无法接受：",
+                "已通过，但无法接受：",
+            ),
+        ] {
+            review.stop_cause = Some(cause);
+            in_chinese(|| {
+                assert_eq!(auto_review_text(&review), format!("{before}{chinese}"));
+                let told = event(EventKind::AutoReviewStopped, &review.stopped_because());
+                assert_eq!(told, format!("{in_history}{chinese}"));
+            });
+        }
+        let round = CheckRound {
+            note: Some(note.clone()),
+            ..check_round(CheckState::Cancelled, "")
+        };
+        in_chinese(|| {
+            assert_eq!(check_text(&round), format!("校验被中断 · {chinese}"));
+            assert_eq!(event(EventKind::DodCheckInterrupted, &note), chinese);
+        });
+    }
+
     #[test]
     fn why_it_needs_the_human_comes_first() {
         let mut view = sample_view();
@@ -1336,6 +1408,57 @@ mod tests {
                 assert!(squeeze(shown).contains(&squeeze(text)), "{shown}");
             }
         }
+    }
+
+    #[test]
+    fn that_the_queue_chooses_the_machine_is_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let waits = queued_start(1, &["S-2"], 0);
+        let full = queued_without(Lack::Room, queued_start(1, &[], 1));
+        for (queued, locale, machine, start) in [
+            (
+                queued_anywhere("air", waits.clone()),
+                Locale::En,
+                "chosen by the queue, now air",
+                "queued to start · waits for S-2 · codex",
+            ),
+            (
+                queued_anywhere("air", waits),
+                Locale::Zh,
+                "由队列选，现在会选 air",
+                "排队等待启动 · 等 S-2 · codex",
+            ),
+            (
+                full.clone(),
+                Locale::En,
+                "chosen by the queue",
+                "queued to start · waits until a machine has room, 1 ahead · codex",
+            ),
+            (
+                full,
+                Locale::Zh,
+                "由队列选",
+                "排队等待启动 · 等机器有空位，前面 1 项 · codex",
+            ),
+        ] {
+            view.queued_starts.insert(1, queued);
+            TEST_LOCALE.set(Some(locale));
+            view.item_detail = None;
+            let panel = panel(&view).concat();
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let squeeze = |text: &str| text.replace(' ', "");
+            for shown in [&panel, &render(&view, 60)] {
+                for text in [machine, start] {
+                    assert!(squeeze(shown).contains(&squeeze(text)), "{text}: {shown}");
+                }
+            }
+        }
+        TEST_LOCALE.set(None);
     }
 
     #[test]
