@@ -2,10 +2,9 @@
 //! copies that other Machines see.
 //!
 //! The Hub only gets a copy while another Machine has the board open, and only if there is
-//! something new in it. That is part of the step that every Machine does once a minute, see
-//! [`super::hub::check_in`]. Neither the board nor any other command waits for it.
+//! something new in it. That is part of the step that every Machine does at least once a
+//! minute, see [`super::hub::check_in`]. Neither the board nor any other command waits for it.
 
-use std::fs::File;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -15,7 +14,6 @@ use jiff::Timestamp;
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use serde_json::json;
 
-use super::file_lock::FileLock;
 use super::hub::{self, connection, record_stop};
 use super::repo_board::missing_repo;
 use super::worktree::configured_or_current_branch;
@@ -26,8 +24,8 @@ use crate::process;
 use crate::store::Store;
 
 /// How long all copies of one step may take. A Hub far away needs longer for a whole file
-/// than for a question, but what else the step has to do must not wait for minutes. A copy
-/// that is not through by then goes on with the next step.
+/// than for a question, but neither the rest of the step nor another process that wants to do
+/// it must wait for minutes. A copy that is not through by then goes on with the next step.
 const COPY_LIMIT: Duration = Duration::from_secs(20);
 
 /// Higher ones take several times as long for a few percent.
@@ -113,7 +111,8 @@ fn root_commit(repo: &Path, base: Option<&str>) -> anyhow::Result<String> {
 /// Give the Hub a new copy of every Shared Board that another Machine has open and that has
 /// changed. Returns how soon this wants to be asked again; `None` leaves it at a minute.
 ///
-/// `me` is the id of this Machine. What goes wrong with a copy is recorded for `hub status`
+/// This is a part of the step, so only one process at a time does it. `me` is the id of this
+/// Machine. What goes wrong with a copy is recorded for `hub status`
 /// and for the board. An error is about the Hub as a whole, or about the database.
 pub(super) fn hand_over_copies(
     store: &mut Store,
@@ -151,16 +150,10 @@ pub(super) fn hand_over_copies(
         return Ok(None);
     }
 
-    // Both the Background Timer and the process that stays connected do this step.
-    let path = store.path().context("a shared board has a file")?;
-    let lock = File::create(path.with_file_name("hub-copy.lock"))?;
-    let Ok(_only_one) = FileLock::try_exclusive(lock) else {
-        return Ok(Some(COPY_INTERVAL));
-    };
     let hub = hub.within(COPY_LIMIT);
     let mut next = Duration::MAX;
     for id in wanted {
-        // It may be another one by now, or somebody else has just sent a copy.
+        // The human may have ended it while the copy of another board was on its way.
         let Some(board) = store.shared_board(id)? else {
             continue;
         };
@@ -235,7 +228,10 @@ fn hand_over_copy(
 mod tests {
     use super::*;
 
-    use std::thread::sleep;
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread::{self, sleep};
+    use std::time::Instant;
 
     use jiff::SignedDuration;
     use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
@@ -244,6 +240,7 @@ mod tests {
     use super::super::hub::tests::{Computer, error};
     use crate::domain::{ItemKind, NewItem};
     use crate::hub::Secret;
+    use crate::service::live_connection;
     use crate::test_hub::{Copy, Fault, TestHub};
 
     fn git(repo: &Path, args: &[&str]) -> String {
@@ -425,6 +422,66 @@ mod tests {
             let apart = made(&pair[1]).duration_since(made(&pair[0]));
             assert!(apart >= SignedDuration::from_secs(2), "{apart}");
         }
+    }
+
+    /// The Background Timer and the Live Connection may get to it at the same moment.
+    #[test]
+    fn processes_that_come_together_send_one_copy() {
+        let hub = TestHub::start();
+        let (mac, _) = main_machine(&hub);
+        hub.watch("demo", true);
+        let start = Barrier::new(4);
+        thread::scope(|scope| {
+            let processes = [(); 4].map(|()| {
+                scope.spawn(|| {
+                    let mut store = Store::open(&mac.dir.path().join("scrum.db")).expect("open");
+                    start.wait();
+                    hub::check_in(&mut store, &Config::default())
+                })
+            });
+            for process in processes {
+                let next = process.join().expect("no panic");
+                assert_eq!(next.expect("check in"), SOON);
+            }
+        });
+        assert_eq!(hub.copies("demo").len(), 1);
+        assert_eq!(uploads(&hub), 3, "it begins, sends one chunk and ends once");
+    }
+
+    /// No event says that something has changed on this computer.
+    #[test]
+    fn the_live_connection_sends_a_change_within_seconds() {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        let path = mac.dir.path().join("scrum.db");
+        let is_over = AtomicBool::new(false);
+        // Much less than the minute after which it would come anyway.
+        let wait_until = |is_so: &dyn Fn() -> bool| {
+            let begun = Instant::now();
+            while !is_so() && begun.elapsed().as_secs() < 30 {
+                sleep(Duration::from_millis(20));
+            }
+        };
+        let copies = || hub.copies("demo").len();
+        let (first, second) = thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut store = Store::open(&path).expect("open");
+                let is_over = || is_over.load(Ordering::Relaxed);
+                live_connection::run(&mut store, Config::default, is_over, |_| {})
+            });
+            // Somebody opens the board, which is an event.
+            wait_until(&|| hub.streams() == 1);
+            hub.watch("demo", true);
+            wait_until(&|| copies() == 1);
+            let first = copies();
+            add_item(&mut mac.store, &demo, "one");
+            wait_until(&|| copies() == 2);
+            let second = copies();
+            is_over.store(true, Ordering::Relaxed);
+            (first, second)
+        });
+        assert_eq!((first, second), (1, 2));
+        assert_eq!(titles(&hub, "demo"), ["one"]);
     }
 
     #[test]

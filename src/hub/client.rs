@@ -24,8 +24,8 @@ const LONGEST_TEXT: usize = 200;
 /// The Hub, as one Machine talks to it for a limited time.
 #[derive(Debug)]
 pub struct Hub {
-    agent: Agent,
-    url: HubUrl,
+    pub(super) agent: Agent,
+    pub(super) url: HubUrl,
     token: Secret,
     deadline: Instant,
 }
@@ -61,21 +61,39 @@ struct Answer {
     data: Option<Value>,
 }
 
-/// How long to wait before each further attempt, as the protocol wants it.
-struct Pauses(Duration);
+/// How long to wait before each further attempt.
+#[derive(Debug)]
+pub(super) struct Pauses {
+    first: Duration,
+    next: Duration,
+    longest: Duration,
+}
 
 impl Pauses {
-    const FIRST: Duration = Duration::from_secs(1);
-    const LONGEST: Duration = Duration::from_secs(60);
+    /// As the protocol wants it.
+    pub(super) const FIRST: Duration = Duration::from_secs(1);
+    pub(super) const LONGEST: Duration = Duration::from_secs(60);
 
-    fn new() -> Self {
-        Self(Self::FIRST)
+    pub(super) fn new(first: Duration, longest: Duration) -> Self {
+        Self {
+            first,
+            next: first,
+            longest,
+        }
     }
 
-    fn next(&mut self) -> Duration {
-        let pause = self.0;
-        self.0 = (pause * 2).min(Self::LONGEST);
+    pub(super) fn next(&mut self) -> Duration {
+        let pause = self.next;
+        self.next = (pause * 2).min(self.longest);
         pause
+    }
+
+    /// Begin again with the first one, now that a connection has lasted for so long. One
+    /// that breaks at once has not shown that the Hub works again.
+    pub(super) fn reset_after(&mut self, lasted: Duration) {
+        if lasted > self.next {
+            self.next = self.first;
+        }
     }
 }
 
@@ -210,7 +228,7 @@ impl Hub {
         procedure: &str,
         request: &Request,
     ) -> Result<Option<Value>, HubError> {
-        let mut pauses = Pauses::new();
+        let mut pauses = Pauses::new(Pauses::FIRST, Pauses::LONGEST);
         loop {
             let result = self.send(procedure, request);
             let pause = match &result {
@@ -224,7 +242,7 @@ impl Hub {
         }
     }
 
-    fn time_left(&self) -> Duration {
+    pub(super) fn time_left(&self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
     }
 
@@ -238,7 +256,7 @@ impl Hub {
             return Err(HubError::TimedOut);
         }
         let url = format!("{}/api/v1/std/{procedure}", self.url);
-        let token = format!("Bearer {}", self.token.expose());
+        let token = self.bearer();
         let response = match request {
             Request::Query(input) => self
                 .agent
@@ -264,7 +282,12 @@ impl Hub {
         self.data_of(response.map_err(|error| self.failed(&error))?)
     }
 
-    fn data_of(&self, response: Response<Body>) -> Result<Option<Value>, HubError> {
+    /// What each request has to say about who sends it.
+    pub(super) fn bearer(&self) -> String {
+        format!("Bearer {}", self.token.expose())
+    }
+
+    pub(super) fn data_of(&self, response: Response<Body>) -> Result<Option<Value>, HubError> {
         let (head, mut body) = response.into_parts();
         let status = head.status.as_u16();
         let text = body.read_to_string().map_err(|error| self.failed(&error))?;
@@ -282,7 +305,7 @@ impl Hub {
         }
     }
 
-    fn failed(&self, error: &ureq::Error) -> HubError {
+    pub(super) fn failed(&self, error: &ureq::Error) -> HubError {
         let tls = match error {
             ureq::Error::Timeout(_) => return HubError::TimedOut,
             ureq::Error::Rustls(error) => Some(error),
@@ -298,7 +321,7 @@ impl Hub {
     }
 
     /// `text`, which comes from elsewhere, as it can be shown.
-    fn shown(&self, text: &str) -> String {
+    pub(super) fn shown(&self, text: &str) -> String {
         plain(&text.replace(self.token.expose(), "…"))
     }
 }
@@ -462,9 +485,14 @@ pub(super) mod tests {
 
     #[test]
     fn the_pauses_double_up_to_a_minute() {
-        let mut pauses = Pauses::new();
+        let mut pauses = Pauses::new(Pauses::FIRST, Pauses::LONGEST);
         let seconds = [(); 8].map(|()| pauses.next().as_secs());
         assert_eq!(seconds, [1, 2, 4, 8, 16, 32, 60, 60]);
+
+        for (lasted, next) in [(0, 60), (60, 60), (61, 1), (0, 2), (4, 4), (5, 8), (17, 1)] {
+            pauses.reset_after(Duration::from_secs(lasted));
+            assert_eq!(pauses.next().as_secs(), next, "after {lasted} s");
+        }
     }
 
     #[test]

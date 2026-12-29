@@ -1,13 +1,13 @@
 use anyhow::{Context, bail};
-use jiff::{SignedDuration, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::sync::sync_all_once;
 use crate::cli::{WatchArgs, WatchCommand};
 use crate::config::{self, Config};
 use crate::domain::facilitator::format_lasted;
 use crate::herdr::HerdrError;
-use crate::service::hub;
-use crate::service::watch::{BackgroundTimer, LastRun, RunResult, TimerStatus};
+use crate::service::live_connection::{self, LiveState};
+use crate::service::watch::{BackgroundTimer, ConnectionStatus, LastRun, RunResult, TimerStatus};
 use crate::store::Store;
 
 pub fn run(args: WatchArgs) -> anyhow::Result<()> {
@@ -43,6 +43,14 @@ fn install(timer: &BackgroundTimer) -> anyhow::Result<()> {
         status.scheduler
     );
     print_details(&status);
+    if let Some(connection) = &status.live_connection {
+        println!(
+            "installed the live connection: {} keeps this computer connected to the hub, so that \
+             changes arrive within seconds",
+            status.scheduler
+        );
+        print_connection_details(connection);
+    }
     if !config.facilitator_in_use() {
         println!(
             "the Facilitator is off; to get escalations and reminders, set `[facilitator] \
@@ -57,8 +65,16 @@ fn uninstall(timer: &BackgroundTimer) -> anyhow::Result<()> {
     if cfg!(debug_assertions) && !config::state_dir_is_set() {
         bail!("a debug build does not remove the background timer of the live board");
     }
+    let has_connection = timer
+        .connection_status()
+        .is_some_and(|connection| connection.installed);
     if timer.uninstall()? {
-        println!("removed the background timer");
+        let both = if has_connection {
+            " and the live connection"
+        } else {
+            ""
+        };
+        println!("removed the background timer{both}");
     } else {
         println!("the background timer is not installed");
     }
@@ -77,6 +93,41 @@ fn print_status(status: &TimerStatus) {
     if let Some(error) = hub_error {
         println!("  hub:  WARNING {error}");
     }
+    if let Some(connection) = &status.live_connection {
+        println!(
+            "live connection: {}",
+            describe_connection(status.scheduler, connection)
+        );
+        if connection.installed {
+            print_connection_details(connection);
+        }
+    }
+}
+
+fn print_connection_details(connection: &ConnectionStatus) {
+    println!("  unit: {}", connection.unit.display());
+    println!("  log:  {}", connection.log);
+}
+
+/// One line, also for `doctor`.
+pub(super) fn describe_connection(scheduler: &str, connection: &ConnectionStatus) -> String {
+    if !connection.installed {
+        return "not installed (`herdr-scrum watch install`)".to_string();
+    }
+    if let Some(problem) = &connection.problem {
+        return format!("WARNING {problem}");
+    }
+    let lasted = connection.live.since.map(|since| {
+        let lasted = Timestamp::now().duration_since(since);
+        format!(" for {}", ago(lasted))
+    });
+    let lasted = lasted.unwrap_or_default();
+    let state = match connection.live.state {
+        LiveState::Off => "not running yet".to_string(),
+        LiveState::Connected => format!("connected{lasted}"),
+        LiveState::Disconnected => format!("not connected{lasted}; see `herdr-scrum hub status`"),
+    };
+    format!("on ({scheduler}; {state})")
 }
 
 fn print_details(status: &TimerStatus) {
@@ -120,7 +171,7 @@ pub(super) fn ago(age: SignedDuration) -> String {
 /// What the timer runs. Nobody watches, so it only prints what is new, and
 /// leaves the result for `watch status` and `doctor`.
 fn run_once(timer: &BackgroundTimer) -> anyhow::Result<()> {
-    timer.rotate_log();
+    timer.rotate_logs();
     let log_size = timer.log_size();
 
     let result = sync_once();
@@ -168,8 +219,7 @@ fn check_in() -> anyhow::Result<()> {
         // The sync has said so, and without the database nobody knows of a connection.
         return Ok(());
     };
-    // If it is wanted again sooner than in a minute, that is not up to the timer.
-    hub::check_in(&mut store, &config).map(|_| ())
+    live_connection::check_in_unless_done(&mut store, &config)
 }
 
 fn herdr_is_not_running(error: &anyhow::Error) -> bool {

@@ -16,10 +16,10 @@ sends no requests.
 | System | |
 |---|---|
 | macOS | supported |
-| Linux | supported, with systemd for the background timer |
+| Linux | supported, with systemd for what runs in the background |
 | Windows | in WSL 2, as on Linux; nobody has tried it on a real Windows computer yet |
 
-In WSL 2, systemd has to be on, because the background timer needs it. Put this into
+In WSL 2, systemd has to be on, because what runs in the background needs it. Put this into
 `/etc/wsl.conf`, then run `wsl --shutdown` in Windows and open the distribution again:
 
 ```ini
@@ -39,13 +39,16 @@ Install Herdr, herdr-scrum and your agents inside WSL, and keep the repositories
    herdr-scrum hub connect -
    ```
 
-3. Install the [background timer](facilitator-and-notifications.md#background-timer), if you
-   have not yet. Every minute it tells the hub that this computer is there; without it, the
-   others see it as offline.
+3. Then run this, also if you have installed the background timer before:
 
    ```bash
    herdr-scrum watch install
    ```
+
+   The [background timer](facilitator-and-notifications.md#background-timer) tells the hub
+   every minute that this computer is there; without it, the others see it as offline. The
+   [live connection](facilitator-and-notifications.md#live-connection), which comes with it
+   once there is a hub, brings changes here within seconds.
 
 `hub connect CODE` works as well, but leaves the code in the history of your shell. With
 `-` it is read from the standard input, also from a pipe such as `pbpaste |`.
@@ -68,8 +71,8 @@ as `mini`. It is only shown once, so pass it on in a way that nobody else can re
 your password manager, and do not keep it. `herdr-scrum hub invite mini | pbcopy` puts it
 into the clipboard without showing it.
 
-On the other computer, run `herdr-scrum hub connect -`, paste the code, and install the
-background timer as above. If the code got lost, run `hub revoke mini` and invite it again.
+On the other computer, run `herdr-scrum hub connect -`, paste the code, and run
+`herdr-scrum watch install` as above. If the code got lost, run `hub revoke mini` and invite it again.
 
 ## See your machines
 
@@ -77,6 +80,7 @@ background timer as above. If the code got lost, run `hub revoke mini` and invit
 $ herdr-scrum hub status
 hub: https://hub.example.com
   this computer: mac
+  live connection: on for 3h
   machines:
     mac   macos-aarch64  0.4.0  this computer
     mini  macos-aarch64  0.4.0  offline 12m
@@ -85,8 +89,12 @@ hub: https://hub.example.com
 
 - A machine is offline when the hub has not heard from it for two and a half minutes. Its
   agents may still be at work.
-- `hub status` asks the hub at that moment. The board shows what the background timer heard
-  last, and `unknown` if that was more than two and a half minutes ago.
+- `hub status` asks the hub at that moment. The board shows what this computer heard last.
+  That is at most seconds old with the live connection, and a minute with only the background
+  timer. After two and a half minutes without news it shows `unknown`.
+- `live connection` says since when this computer is connected (`on`) or not (`down`), or
+  that nothing keeps it connected (`off`). The line below it has the last problem, which may
+  be over.
 - `--json` has the same for programs. Neither shows the token or the key.
 
 ## Assign items
@@ -126,9 +134,10 @@ notices if somebody has changed it, but it is not encrypted: whoever runs the hu
 it.
 
 **When it is sent.** Only while another machine has the board open, and only if the board
-has changed since the last copy. The [background
-timer](facilitator-and-notifications.md#background-timer) does it, so a change arrives
-within about a minute. The board and the commands never wait for that.
+has changed since the last copy. The [live
+connection](facilitator-and-notifications.md#live-connection) sends a change within seconds,
+with at least two seconds between two copies. Without it, the background timer does so once a
+minute. The board and the commands never wait for that.
 
 **When it does not get through.** The header says `shared, copy failed`, and `hub status`
 says why:
@@ -139,7 +148,8 @@ says why:
           WARNING 40s ago: the hub did not answer in time; check the network and whether the hub runs
 ```
 
-The timer tries again, and only sends the parts of a copy that are still missing.
+This computer tries again by itself, and only sends the parts of a copy that are still
+missing.
 
 **When you no longer want it.** `boards unshare` has the hub delete its copy. If the hub does
 not answer, the board stays shared, and the command says so. Do this before you [delete the
@@ -154,8 +164,9 @@ On the first machine, `hub revoke` has the hub accept nothing any more from anot
 herdr-scrum hub revoke mini
 ```
 
-On any machine, `hub disconnect` deletes its token and its key. It does not tell the hub,
-which goes on listing the machine until you revoke it:
+On any machine, `hub disconnect` deletes its token and its key, and removes the live
+connection. The background timer stays. It does not tell the hub, which goes on listing the
+machine until you revoke it:
 
 ```bash
 herdr-scrum hub disconnect
@@ -176,15 +187,17 @@ for a hub on the same computer, because the token would cross the network unencr
 
 | What they say | What to do |
 |---|---|
-| The hub cannot be reached, or did not answer in time | Check the network, and whether the hub runs. The background timer tries again every minute. |
+| The hub cannot be reached, or did not answer in time | Check the network, and whether the hub runs. This computer tries again by itself, at least every minute. |
 | The certificate of the hub is not valid | Renew it, or correct the clock of this computer. |
 | The hub does not accept this computer any more | It was revoked. Get a new code and run `hub connect` again. |
 | herdr-scrum or the hub is too old | Update the one that is named, then run `hub status`. |
 | The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
+| The live connection does not run | Run `herdr-scrum watch install`. Until then, changes arrive once a minute. |
 
 - A hub that does not answer never holds up your boards: the background timer syncs them
   first, and then gives the hub 5 seconds, and 20 more if there are copies of [shared
-  boards](#share-a-board) to send.
-- When only you can solve it, because the machine was revoked or a version is too old, the
-  timer stops asking and [tells you once](facilitator-and-notifications.md#notifications). It
-  goes on after `hub connect`, `hub status` or an update has helped.
+  boards](#share-a-board) to send. If the live connection is asking the hub just then, the
+  timer waits for that instead, but no longer than 10 seconds.
+- When only you can solve it, because the machine was revoked or a version is too old, this
+  computer stops asking and [tells you once](facilitator-and-notifications.md#notifications).
+  It goes on after `hub connect`, `hub status` or an update has helped.

@@ -14,6 +14,7 @@ use crate::commands::refusal::with_advice;
 use crate::config::{BackupConfig, Config};
 use crate::domain::{Board, ProductGoal, ProductGoalState, SprintProgress};
 use crate::output;
+use crate::service::watch::BackgroundTimer;
 use crate::service::{
     Backups, BoardOverview, automatic_backups, board_overview, delete_board, guard_unused,
     missing_repo, shared_boards, shell_quote,
@@ -199,7 +200,7 @@ fn share(args: BoardsTargetArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             board.slug
         );
     }
-    if let Some(warning) = timer_warning() {
+    if let Some(warning) = timer_warning(&BackgroundTimer::new().status()) {
         eprintln!("warning: {warning}");
     }
     Ok(())

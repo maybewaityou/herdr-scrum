@@ -22,6 +22,12 @@ impl FileLock {
         Ok(Self(file))
     }
 
+    /// Only to see whether somebody has an exclusive lock: it keeps no other from looking.
+    pub(super) fn try_shared(file: File) -> Result<Self, TryLockError> {
+        file.try_lock_shared()?;
+        Ok(Self(file))
+    }
+
     /// Wait until nobody else has the lock, but no longer than `limit`: then it is still
     /// taken, [`TryLockError::WouldBlock`].
     pub(super) fn exclusive_within(file: File, limit: Duration) -> Result<Self, TryLockError> {
@@ -69,6 +75,16 @@ mod tests {
             drop(held);
             FileLock::try_exclusive(open()).expect("released");
         }
+    }
+
+    #[test]
+    fn whoever_only_looks_is_in_nobodys_way() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let open = || File::open(temp.path()).expect("open");
+        let looks = [(); 2].map(|()| FileLock::try_shared(open()).expect("nobody has it"));
+        drop(looks);
+        let _held = FileLock::try_exclusive(open()).expect("exclusive");
+        assert!(FileLock::try_shared(open()).is_err());
     }
 
     #[test]

@@ -177,6 +177,8 @@ impl Store {
 mod tests {
     use super::*;
 
+    use jiff::SignedDuration;
+
     use crate::store::sqlite::test_support::*;
 
     fn machine(name: &str, online: bool) -> Machine {
@@ -219,6 +221,51 @@ mod tests {
 
         assert!(store.forget_hub().expect("forget"));
         assert_eq!(store.hub().expect("hub"), None);
+    }
+
+    #[test]
+    fn what_is_known_is_not_written_again() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let mut both = [machine("air", false), machine("mini", true)];
+        both[0].last_seen_at = both[1].last_seen_at;
+        store
+            .connect_hub("m_mini", "mini", true, &both)
+            .expect("connect");
+        // As an open board looks at it.
+        let board = Store::open(&path).expect("store");
+        let mut record = |machines: &[Machine]| {
+            let before = board.data_version().expect("version");
+            let recorded = store.record_hub_contact("m_mini", "mini", true, machines);
+            assert!(recorded.expect("record"));
+            assert_eq!(board.hub().unwrap().unwrap().machines.len(), machines.len());
+            board.data_version().expect("version") != before
+        };
+        assert!(!record(&both));
+        // It is online all the time.
+        both[1].last_seen_at = Some(Timestamp::now());
+        assert!(!record(&both));
+        both[0].last_seen_at = Some(Timestamp::now());
+        assert!(record(&both), "it was offline for less long");
+        both[0].online = true;
+        assert!(record(&both));
+        assert!(!record(&both));
+        assert!(record(&both[1..]));
+
+        // Whoever reads it has to know that it still holds.
+        let old = Timestamp::now() - SignedDuration::from_secs(50);
+        let aged = Store::open(&path).expect("store");
+        aged.conn
+            .execute("UPDATE hub SET listed_at = ?1", [old.to_string()])
+            .expect("age it");
+        assert!(record(&both[1..]));
+        assert!(!record(&both[1..]));
+        // This is over now.
+        let mut stopped = Store::open(&path).expect("store");
+        stopped.stop_hub("m_mini", HubStop::Revoked).expect("stop");
+        assert!(record(&both[1..]));
+        assert_eq!(board.hub().unwrap().unwrap().stopped, None);
     }
 
     /// A step of the Background Timer may still wait for the Hub at that time.

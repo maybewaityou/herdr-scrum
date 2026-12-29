@@ -1,15 +1,17 @@
 use std::io::{BufRead, IsTerminal, Read, Write};
 
-use anyhow::Context;
-use jiff::{SignedDuration, Timestamp};
+use anyhow::{Context, bail};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::watch::ago;
 use crate::cli::{HubArgs, HubCommand, HubConnectArgs, HubNameArgs, HubStatusArgs};
+use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{HubLink, Presence, SharedBoard};
 use crate::output;
 use crate::service::hub::{self, HubStatus};
-use crate::service::watch::BackgroundTimer;
+use crate::service::live_connection::{self, End, LiveState, LiveStatus};
+use crate::service::watch::{BackgroundTimer, TimerStatus};
 use crate::store::Store;
 
 const NOT_CONNECTED: &str = "not connected (`herdr-scrum hub connect CODE`)";
@@ -21,6 +23,7 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::Invite(args) => invite(args),
         HubCommand::Revoke(args) => revoke(args),
         HubCommand::Disconnect => disconnect(),
+        HubCommand::Run => stay_connected(),
     }
 }
 
@@ -46,8 +49,14 @@ fn connect(args: HubConnectArgs) -> anyhow::Result<()> {
              have; run `herdr-scrum hub revoke NAME` for each of them, then invite it again"
         );
     }
-    if let Some(warning) = timer_warning() {
-        eprintln!("warning: {warning}");
+    let timer = BackgroundTimer::new().status();
+    if !timer.works() {
+        eprintln!("warning: {TIMER_WARNING}");
+    } else if !connection_works(&timer) {
+        println!(
+            "run `herdr-scrum watch install` again: this computer then stays connected to the \
+             hub, and changes arrive within seconds instead of a minute"
+        );
     }
     Ok(())
 }
@@ -67,12 +76,24 @@ fn read_code() -> anyhow::Result<String> {
     Ok(code)
 }
 
-/// Without the Background Timer the others take this computer for Offline.
-pub(super) fn timer_warning() -> Option<&'static str> {
-    (!BackgroundTimer::new().status().works()).then_some(
-        "the background timer does not run, so the other machines will see this computer as \
-         offline; run `herdr-scrum watch install`",
+const TIMER_WARNING: &str = "the background timer does not run, so the other machines will see \
+                             this computer as offline; run `herdr-scrum watch install`";
+
+/// What keeps this computer, which is connected to a Hub, from what the others do. Without
+/// the Background Timer they take it for Offline.
+pub(super) fn timer_warning(timer: &TimerStatus) -> Option<&'static str> {
+    if !timer.works() {
+        return Some(TIMER_WARNING);
+    }
+    (!connection_works(timer)).then_some(
+        "the live connection does not run, so changes arrive once a minute instead of within \
+         seconds; run `herdr-scrum watch install`",
     )
+}
+
+fn connection_works(timer: &TimerStatus) -> bool {
+    let connection = timer.live_connection.as_ref();
+    connection.is_some_and(|connection| connection.works())
 }
 
 fn status(args: HubStatusArgs) -> anyhow::Result<()> {
@@ -96,6 +117,9 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
     }
     if let Some(link) = &status.link {
         println!("  this computer: {}", link.name);
+    }
+    print_live(&status.live);
+    if let Some(link) = &status.link {
         if status.problem.is_some()
             && let Some(at) = link.listed_at
         {
@@ -130,6 +154,34 @@ fn print_shared_boards(boards: &[SharedBoard]) {
             println!("    {:<slug$}  WARNING {failed} ago: {}", "", problem.text);
         }
     }
+}
+
+fn print_live(live: &LiveStatus) {
+    let since = |at| ago(Timestamp::now().duration_since(at));
+    let lasted = live.since.map_or("?".to_string(), since);
+    match live.state {
+        LiveState::Off => println!("  live connection: off (`herdr-scrum watch install`)"),
+        LiveState::Connected => println!("  live connection: on for {lasted}"),
+        LiveState::Disconnected => println!("  live connection: down for {lasted}"),
+    }
+    if let Some((at, problem)) = &live.last_problem {
+        println!("    last problem, {} ago: {problem}", since(*at));
+    }
+}
+
+fn live_json(live: &LiveStatus) -> serde_json::Value {
+    serde_json::json!({
+        "state": match live.state {
+            LiveState::Off => "off",
+            LiveState::Connected => "connected",
+            LiveState::Disconnected => "disconnected",
+        },
+        "since": live.since.map(|at| at.to_string()),
+        "last_problem": live.last_problem.as_ref().map(|(at, problem)| serde_json::json!({
+            "at": at.to_string(),
+            "message": problem,
+        })),
+    })
 }
 
 pub(super) fn clock_warning(ahead: SignedDuration) -> String {
@@ -214,6 +266,7 @@ fn status_json(status: Option<&HubStatus>) -> serde_json::Value {
             "kind": problem.kind(),
             "message": problem.to_string(),
         })),
+        "live_connection": live_json(&status.live),
         "clock_ahead_seconds": status.clock_ahead.map(|ahead| ahead.as_secs()),
         "listed_at": link.and_then(|link| link.listed_at).map(|at| at.to_string()),
         "machines": machines.collect::<Vec<_>>(),
@@ -270,7 +323,14 @@ fn disconnect() -> anyhow::Result<()> {
         .into_iter()
         .map(|board| board.slug)
         .collect();
-    let Some(link) = hub::disconnect(&mut store)? else {
+    let link = hub::disconnect(&mut store)?;
+    if let Err(error) = BackgroundTimer::new().uninstall_connection() {
+        eprintln!(
+            "warning: the live connection is still installed, although it has nothing to do any \
+             more: {error:#}; `herdr-scrum watch install` removes it and keeps the timer"
+        );
+    }
+    let Some(link) = link else {
         println!("this computer is not connected to a hub");
         return Ok(());
     };
@@ -297,6 +357,29 @@ fn disconnect() -> anyhow::Result<()> {
             "run `herdr-scrum hub revoke {}` on the first machine to remove it there",
             link.name
         );
+    }
+    Ok(())
+}
+
+/// What launchd or systemd runs. Nobody watches, so it only prints what changes.
+fn stay_connected() -> anyhow::Result<()> {
+    // First, because an update may replace this build at any time.
+    let build = BackgroundTimer::new().linked_build();
+    let is_replaced = || build.as_ref().is_some_and(|build| build.is_replaced());
+    // The log file of launchd has no times.
+    let say = |text: &str| {
+        println!(
+            "{} {text}",
+            ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S")
+        );
+    };
+    let mut store = Store::open_default_for_reading().context("open scrum database")?;
+    let config = || Config::try_load().unwrap_or_default();
+    match live_connection::run(&mut store, config, is_replaced, say)? {
+        End::Disconnected => say("this computer is not connected to the hub any more"),
+        End::NotConnected => bail!("this computer is {NOT_CONNECTED}"),
+        End::AlreadyRuns => bail!("the live connection of this computer already runs"),
+        End::Replaced => say("this build was replaced; the new one goes on"),
     }
     Ok(())
 }

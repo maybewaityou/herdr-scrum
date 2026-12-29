@@ -135,6 +135,10 @@ _Avoid_: Patch, archive, package
 The state of a **Machine** that the **Hub** has not heard from for two and a half minutes. It says nothing about the agents there, which may be at work. In Chinese it is 离线.
 _Avoid_: Gone, dead, down
 
+**Live Connection**:
+A process that keeps a **Machine** connected to the **Hub**, so that what happens elsewhere arrives within seconds. The operating system keeps it running, next to the **Background Timer**, which does the same once a minute without it. In Chinese it is 实时连接.
+_Avoid_: Daemon, listener, socket, sync process
+
 ### Facilitation
 
 **Impediment**:

@@ -1,4 +1,4 @@
-//! The Background Timer as a launchd agent of the user (macOS).
+//! The Background Timer and the Live Connection as launchd agents of the user (macOS).
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 
-use super::{Job, call};
+use super::{Job, RESTART_SECS, Task, call};
 use crate::config;
 use crate::process;
 
@@ -29,6 +29,14 @@ pub(super) fn plist(name: &str, job: &Job) -> String {
             )
         })
         .collect();
+    let [command, subcommand] = job.task.args();
+    let when = match job.task {
+        Task::Timer => "  <key>StartInterval</key>\n  <integer>60</integer>\n".to_string(),
+        Task::Connection => format!(
+            "  <key>KeepAlive</key>\n  <true/>\n  \
+             <key>ThrottleInterval</key>\n  <integer>{RESTART_SECS}</integer>\n"
+        ),
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -39,15 +47,13 @@ pub(super) fn plist(name: &str, job: &Job) -> String {
   <key>ProgramArguments</key>
   <array>
     <string>{program}</string>
-    <string>watch</string>
-    <string>run</string>
+    <string>{command}</string>
+    <string>{subcommand}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
 {env}  </dict>
-  <key>StartInterval</key>
-  <integer>60</integer>
-  <key>RunAtLoad</key>
+{when}  <key>RunAtLoad</key>
   <true/>
   <key>AbandonProcessGroup</key>
   <true/>
@@ -119,14 +125,18 @@ fn domain() -> anyhow::Result<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn values_cannot_break_the_plist() {
-        let job = Job {
+    fn job(task: Task) -> Job {
+        Job {
+            task,
             program: "/Users/a & b/<x>/herdr-scrum".into(),
             env: vec![("PATH", "/usr/bin:/a&b".to_string())],
             log: "/tmp/output.log".into(),
-        };
-        let plist = plist("scrum.watch", &job);
+        }
+    }
+
+    #[test]
+    fn values_cannot_break_the_plist() {
+        let plist = plist("scrum.watch", &job(Task::Timer));
         for expected in [
             "<string>scrum.watch</string>",
             "<string>/Users/a &amp; b/&lt;x&gt;/herdr-scrum</string>\n    <string>watch</string>",
@@ -134,5 +144,21 @@ mod tests {
         ] {
             assert!(plist.contains(expected), "no {expected} in {plist}");
         }
+    }
+
+    #[test]
+    fn the_timer_runs_every_minute_and_the_connection_all_the_time() {
+        let timer = plist("scrum", &job(Task::Timer));
+        let interval = "  <key>StartInterval</key>\n  <integer>60</integer>\n";
+        assert!(timer.contains(interval), "{timer}");
+        assert!(!timer.contains("KeepAlive"), "{timer}");
+
+        // Nothing else is different.
+        let always = "  <key>KeepAlive</key>\n  <true/>\n  \
+                      <key>ThrottleInterval</key>\n  <integer>10</integer>\n";
+        let expected = timer
+            .replace(interval, always)
+            .replace("<string>watch</string>", "<string>hub</string>");
+        assert_eq!(plist("scrum", &job(Task::Connection)), expected);
     }
 }
