@@ -311,6 +311,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   input), `hub status` shows each machine with its system, its version and whether it is
   online, `hub invite NAME` makes the code for another computer, and `hub revoke NAME` and
   `hub disconnect` end it. `docs/machines.md` has the steps and the supported systems.
+- In a terminal, the hub is reached through the proxy that the shell names in `ALL_PROXY`,
+  `HTTPS_PROXY` or `HTTP_PROXY`, also a SOCKS one, except for what `NO_PROXY` lists.
 - While this computer is connected, items can only be assigned to machines that the hub
   knows, `M` shows which of them are online, and an item that is assigned to this computer
   can be started here. Items with another name keep it and are marked `not registered`.
