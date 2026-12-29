@@ -215,7 +215,8 @@ them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on i
 `s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
 most useful ones stay, and `?` and `q` are always there. `?` lists all keys as
 `[keys]` binds them, in two columns from 116 columns on; `no key` stands for an action
-that is bound to something no key sends, such as a tab. While you type a filter, or a
+that has [left its key to another one](configuration.md#keys), or is bound to something no key
+sends, such as a tab, and the name to set under `[keys]` is behind it. While you type a filter, or a
 form or another overlay is open, the footer shows the keys for that instead, and the one
 that ends or closes it is always there. The line above the columns
 shows what an action came to, or why a key did nothing, until you press the next

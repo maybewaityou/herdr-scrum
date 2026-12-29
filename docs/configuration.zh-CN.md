@@ -9,6 +9,7 @@
 在看板上按 `,`,会用[你的编辑器](board.zh-CN.md#使用编辑器)打开这个文件,关闭编辑器后改动马上生效。文件还不存在时,打开的是一份模板,最常用的设置都写在里面并且注释掉了;有改动才会留下这个文件。在[其他机器的看板](machines.zh-CN.md#在另一台机器上打开看板)上按 `,`,打开的也是你面前这台电脑的配置文件。
 
 - 只要有一个名称不认识或有别的错误,整个文件就无效。命令会给出警告,并且全部使用默认值;已经打开的看板保留原来的设置,并在各列上方说明错在哪一行,直到改好为止。`doctor` 也会说明错在哪里。
+- `[keys]` 里写错名称或值时,只是这一项[不生效](#按键):看板和 `doctor` 会给出警告,文件里的其余设置照常生效。
 - `[小节]` 下面的内容,直到下一个小节为止,都属于这个小节。所以 `workspace_mode` 这类不属于任何小节的设置,要写在第一个 `[...]` 之前。如果在文件开头插入了一个小节,后面的设置位置就不对了,提示会说明其中一个设置现在在哪个小节里、应该移到哪里。
 - 命令每次运行都会读取配置文件。`[ui]` 里的 `theme`、`locale`、`mouse`、`refresh_secs`、`columns` 和 `details` 只在打开看板时读取,其余设置在每次刷新时重新读取。按 `,` 改了这几项时,看板会说明要重新打开才生效。
 
@@ -103,7 +104,11 @@ diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 
 ## 按键
 
-`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`assign`、`follow_ups`、`boards`、`edit_config`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。只有 `,` 可以直接设给别的动作:这时 `edit_config` 没有按键,直到你给它另设一个。
+`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`assign`、`follow_ups`、`boards`、`edit_config`。方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+
+名称不是动作名、值不是一个字符,或者这个键已经是另一个动作的,这一项就不生效。各列上方的那一行会逐项说明是哪一个、为什么,直到改好为止;`doctor` 也会说明。`workspace_mode` 这类应该写在第一个 `[...]` 之前的设置,会提示移到那里。两项设了同一个键时,只有一项得到它。
+
+有些动作是 0.3.0 版之后加的:`diff`(`D`)、`rework`(`w`)、`retro`(`T`)、`toggle_details`(`i`)、`your_turn`(`y`)、`boards`(`o`)、`depend`(`a`)、`follow_ups`(`O`)、`assign`(`M`)和 `edit_config`(`,`)。你把别的动作设在这些键上时,键归你,升级后新加了这样的动作也一样。后来加的那个动作这时没有按键,直到你给它另设一个;帮助(`?`)里会标为`未绑定`,并写明要设的名称。
 
 ```toml
 [keys]

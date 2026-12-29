@@ -81,6 +81,7 @@ enforce = "block"
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。校验[已经通过](#passed-checks)的条目可以不写。
 - 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
+- <a id="gone-worktree"></a>`worktree` 模式下,主检出里没有工作项的代码时,不会在那里校验:工作项的分支还在、却没有 worktree 时,`item check` 和接受都会被拒绝,并给出把 worktree 开回来的命令。`enforce = "warn"` 时照样接受,只给出警告。在分支当前的提交上已经通过的校验仍然有效。这条命令不会[准备 worktree](working-with-agents.zh-CN.md#准备-worktree),校验需要时请在里面自己运行 `setup`。主检出就在工作项的分支上,或者工作项没有分支时,校验在主检出里运行。
 - 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](working-with-agents.zh-CN.md#setup-和校验用哪个-path)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
 - <a id="passed-checks"></a>`worktree` 模式下,工作项的提交通过了全部校验之后,审核者和收尾 Agent 也不再重复运行。审核简报会列出这些结果,并请审核者把时间用在读代码、运行与验收标准有关的测试和实际试用上。审核者没有写到的条目按校验结果补上,在 `--json` 中带有 `checked_commit`;它写了不满足时以它为准。合并带来新提交时,收尾 Agent 仍然要测试。
@@ -218,6 +219,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 - 返工后没有新提交就又报告完工。同样的内容不会再审一次。`worktree` 以外的模式不要求 Agent 提交,所以那里有未提交的改动也算新内容。
 - 审核者没有给出结论就退出或停下。不会另请一个,也不算一次返工。如果它只是有问题要问,回答它即可:之后给出的结论仍然有效。你也可以不等它,直接退回、接受或重新请人审核:原来那轮审核随即取消,迟到的结论不再起作用。
 - 校验被中断、审核者启动不了,或工作项退不回去,例如它的 Agent 正在等待审批(Waiting for Approval)。
+- 工作项的分支[没有 worktree](#gone-worktree)。用原因里的命令把它开回来,然后自己审核、接受或退回,也可以再报告一次完工,从头开始。
 - 审核者[启动时要你确认](working-with-agents.zh-CN.md#agent-启动时要你确认)。这时卡片会直接说明:「⚠ codex 在 demo 等你确认：先按 f，再按 v」。
 
 其他细节:

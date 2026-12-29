@@ -454,6 +454,11 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             key,
             repo
         ),
+        Refusal::WorktreeGone { key, reopen } => status_text!(
+            "{} cannot be checked: its branch has no worktree here; open it again with `{}`",
+            key,
+            reopen
+        ),
         Refusal::NoWorktree { key } => status_text!(
             "{} has no worktree on this machine, so there is nothing to check or to report here",
             key
@@ -725,6 +730,16 @@ mod tests {
                 },
                 "S-1 needs a worktree of its own; this is not a Git working tree: /demo",
                 "S-1 必须有自己的 worktree；这里不是 Git 仓库：/demo",
+            ),
+            (
+                Refusal::WorktreeGone {
+                    key: key(),
+                    reopen: "herdr worktree create --cwd '/demo'".to_string(),
+                },
+                "S-1 cannot be checked: its branch has no worktree here; open it again with \
+                 `herdr worktree create --cwd '/demo'`",
+                "无法校验 S-1：它的分支在这里没有 worktree；用这条命令开回来：\
+                 `herdr worktree create --cwd '/demo'`",
             ),
             (
                 Refusal::NoWorktree { key: key() },

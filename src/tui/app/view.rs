@@ -563,6 +563,9 @@ pub struct BoardView {
     /// The terminal reports the mouse, so the help explains it.
     pub mouse: bool,
     pub pending_done: Option<String>,
+    /// Why the checks of that item cannot run. The status line, which says it once the human
+    /// has accepted, has no room for the command that helps.
+    pub done_uncheckable: Option<String>,
     /// Lines scrolled down in the Done dialog. Only drawing knows how many there
     /// are, so it keeps this in range.
     pub done_scroll: Cell<u16>,
@@ -638,6 +641,8 @@ pub struct BoardView {
     /// their WIP limit.
     pub notice: StatusText,
     pub notice_is_error: bool,
+    /// What in `[keys]` has no effect. It is only a warning: the rest of the config counts.
+    pub ignored_keys: StatusText,
     /// The plugin was updated while this board was open, which still runs the
     /// version before.
     pub new_version: bool,

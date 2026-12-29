@@ -18,6 +18,8 @@ of the computer that you are looking at.
   warning and use the defaults for everything. A board that is open keeps the settings it has
   and says above the columns in which line the mistake is, until you have corrected it. `doctor`
   says what is wrong as well.
+- Under `[keys]`, a wrong name or value only means that this one entry has [no effect](#keys).
+  The board and `doctor` warn of it, and everything else in the file counts.
 - Everything below a `[section]` belongs to it, up to the next one. A setting without a section,
   such as `workspace_mode`, therefore has to be above the first `[...]`. If you insert a section
   at the start of the file, the settings that follow are no longer in the right place, and the
@@ -149,10 +151,20 @@ that are written to `docs/`. Unknown locales fall back to English.
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
 `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`, `toggle_cancelled`,
 `toggle_archived`, `toggle_details`, `burndown`, `cfd`, `swimlane`, `your_turn`,
-`depend`, `assign`, `follow_ups`, `boards`, `edit_config`. A character already used by another
-action is ignored; arrows, Enter, Esc, Ctrl-* and the detail scroll keys stay fixed. Only `,`
-can be given to another action just like that: `edit_config` has no key then, until you give it
-one.
+`depend`, `assign`, `follow_ups`, `boards`, `edit_config`. Arrows, Enter, Esc, Ctrl-* and the
+detail scroll keys stay fixed.
+
+An entry has no effect if its name is no action, if its value is not a single character, or if
+another action has that key. The line above the columns names each of these entries with the
+reason until you have corrected it, and so does `doctor`. A setting that belongs above the first
+`[...]`, such as `workspace_mode`, is to be moved there. If two entries want the same key, only
+one of them gets it.
+
+Some actions came after version 0.3.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
+`toggle_details` (`i`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`), `follow_ups` (`O`),
+`assign` (`M`) and `edit_config` (`,`). If you bind another action to one of these keys, it is
+yours, also after an update that brings such an action. The later action then has no key until
+you give it one; the help (`?`) shows it with `no key` and the name to set.
 
 ```toml
 [keys]

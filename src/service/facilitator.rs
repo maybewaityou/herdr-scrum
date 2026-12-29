@@ -5,6 +5,8 @@
 //! the notices to send. Per ADR 0001 it never changes an item's status,
 //! order, points or Sprint scope, and never messages an agent.
 
+use std::collections::HashMap;
+
 use anyhow::Context;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -249,9 +251,12 @@ fn escalation_text(item: &Item, escalation: &Escalation, machine: Option<&str>) 
                 .unwrap_or_default()
         ),
         EscalationKind::Impediment => format!(
-            "{} {} has been blocked for {lasted}{}",
+            "{} {} has been blocked for {lasted}{}{}",
             item.key,
             item.title,
+            machine
+                .map(|machine| format!(" (on {machine})"))
+                .unwrap_or_default(),
             escalation
                 .reason
                 .as_deref()
@@ -286,10 +291,21 @@ fn standup_digest(
         .iter()
         .filter(|item| item.status == Status::Review)
         .count();
-    Ok(render_digest(sprint, &report, review))
+    let dispatches = store.open_dispatches(board.id)?;
+    let elsewhere = items.iter().filter_map(|item| {
+        let there = dispatches.get(&item.id)?;
+        Some((item.key.as_str(), there.machine.as_str()))
+    });
+    Ok(render_digest(sprint, &report, review, &elsewhere.collect()))
 }
 
-fn render_digest(sprint: Option<&Sprint>, report: &StandupReport, review: usize) -> String {
+/// `elsewhere` has the Machine of each item that is at another one, by its key.
+fn render_digest(
+    sprint: Option<&Sprint>,
+    report: &StandupReport,
+    review: usize,
+    elsewhere: &HashMap<&str, &str>,
+) -> String {
     let mut parts = Vec::new();
     match (&report.sprint_goal, sprint) {
         (Some(goal), _) => {
@@ -303,9 +319,13 @@ fn render_digest(sprint: Option<&Sprint>, report: &StandupReport, review: usize)
                     .open
                     .iter()
                     .take(3)
-                    .map(|item| match item.status {
-                        Status::Blocked => format!("{} (blocked)", item.key),
-                        _ => item.key.clone(),
+                    .map(|item| {
+                        let key = item.key.as_str();
+                        match elsewhere.get(key) {
+                            _ if item.status != Status::Blocked => key.to_string(),
+                            Some(machine) => format!("{key} (blocked, on {machine})"),
+                            None => format!("{key} (blocked)"),
+                        }
                     })
                     .collect();
                 if !open.is_empty() {
@@ -525,6 +545,59 @@ mod tests {
         );
         assert_eq!(escalations(&mut store, 11), [expected]);
         assert_eq!(escalations(&mut store, 12), [""; 0], "once is enough");
+    }
+
+    #[test]
+    fn an_impediment_names_the_other_machine_until_the_item_is_taken_back() {
+        let (mut store, board) = fixture();
+        let sprint = store.start_sprint(board.id, "S1", 7, None).unwrap();
+        let key = dispatched_to_mini(&mut store, &board).key;
+        let there = store
+            .set_item_sprint(board.id, &key, Some(sprint.id))
+            .unwrap();
+        store.set_goal_item(board.id, &key, true).unwrap();
+        let dispatch = store.open_dispatch(there.id).unwrap().expect("a dispatch");
+        let told = store.in_one_transaction(|handling| {
+            handling.agent_is_impeded(&dispatch, Some("why?"), Timestamp::now())
+        });
+        told.expect("handle");
+        let notices = |store: &mut Store, after: i64| -> [String; 2] {
+            let now = Timestamp::now();
+            let digest = standup_digest(store, &board, Some(&sprint), now, &[]).expect("digest");
+            let digest = digest.lines().next().unwrap_or_default().to_string();
+            let notices = run(store, &board, now + SignedDuration::from_hours(after));
+            let mut escalations = notices
+                .into_iter()
+                .filter(|it| it.kind == NoticeKind::Escalation);
+            [escalations.next().expect("an Escalation").body, digest]
+        };
+        let title = &there.title;
+        assert_eq!(
+            notices(&mut store, 5),
+            [
+                format!("{key} {title} has been blocked for 5h (on mini): why?"),
+                format!("S1 · goal items 0/1 done · open: {key} (blocked, on mini)"),
+            ]
+        );
+
+        store
+            .take_back(board.id, std::slice::from_ref(&key))
+            .unwrap();
+        store
+            .move_item(board.id, &key, Status::InProgress)
+            .expect("go on here");
+        store
+            .block_item(board.id, &key, Some("why?"), None)
+            .expect("block");
+        // An Impediment is escalated once a day.
+        let lasted = format_lasted(SignedDuration::from_hours(30));
+        assert_eq!(
+            notices(&mut store, 30),
+            [
+                format!("{key} {title} has been blocked for {lasted}: why?"),
+                format!("S1 · goal items 0/1 done · open: {key} (blocked)"),
+            ]
+        );
     }
 
     /// The Main Machine does, and nobody plans a Sprint for a board that only has such items.

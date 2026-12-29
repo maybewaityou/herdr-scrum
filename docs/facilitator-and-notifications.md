@@ -39,7 +39,9 @@ enabled` is set.
   be the Developer Agent, whose item is Blocked meanwhile, or a Reviewer or
   Finalizer, whose item stays in Review. An Impediment (`item block --reason`) is
   escalated after 4 hours, then at most once a day. Each one is an `escalated`
-  item event, counted by `report impediments` and `retro write`.
+  item event, counted by `report impediments` and `retro write`. If the Developer Agent
+  is on another machine, the reminder [names that
+  machine](machines.md#while-an-agent-works-on-another-machine).
 - **Offline machines**: once a [machine](machines.md#while-a-machine-is-offline) has been
   offline for 30 minutes while items of the board are In Progress or Blocked on it, or [wait to
   start there](machines.md#queue-items-for-other-machines), one notification names all of them. It is not repeated until the machine was back and has gone
@@ -105,6 +107,8 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 - You are told once, whether the event hook, the background timer, a TUI or a `sync`
   notices it first, and in whichever Herdr session. If the sandbox of an agent keeps
   its command from notifying you, the next sync does.
+- If you have to see to it on another machine, the notification [names that
+  machine](machines.md#while-an-agent-works-on-another-machine).
 - `sync --notify` does what `[notifications] enabled = true` does, for that one `sync`.
 - What happened more than a day ago is not announced any more.
 - A notification is titled `herdr-scrum · <board>`. It is sent by `[notifications]

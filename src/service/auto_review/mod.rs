@@ -401,7 +401,12 @@ fn unreviewed(
 ) -> anyhow::Result<Option<String>> {
     let dir = match checkout_dir(board, config, item) {
         Ok(dir) => dir,
-        Err(error) => return Ok(review.commit.is_some().then(|| format!("{error:#}"))),
+        // Without a repository there is nothing to compare either.
+        Err(error) => {
+            let is_refused = error.downcast_ref::<Refusal>().is_some();
+            let is_known = review.commit.is_some();
+            return Ok((is_refused || is_known).then(|| format!("{error:#}")));
+        }
     };
     let Some(commit) = &review.commit else {
         // Without Git there is nothing to compare. In a repository without a commit,

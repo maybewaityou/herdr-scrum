@@ -675,7 +675,7 @@ fn the_main_machine_hears_how_an_agent_is_that_was_started_here() {
     );
     let told = mac.notifications();
     assert!(
-        told.contains("S-1 needs you: blocked · which one?"),
+        told.contains("S-1 needs you: blocked (on mini) · which one?"),
         "{told}"
     );
     succeeded(mini.at(&worktree, &["item", "unblock", "S-1"]));

@@ -526,7 +526,11 @@ fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usiz
 }
 
 fn check_text(round: &CheckRound) -> String {
-    with_detail(round.state.label(), round.detail())
+    let detail = round.detail().map(|(template, value)| {
+        let note = EventKind::DodCheckInterrupted.read_note(&value);
+        (template, note.map_or(value, |note| translate(&note)))
+    });
+    with_detail(round.state.label(), detail)
 }
 
 /// Why a text could not be saved and where it is. The status line often has no room for
@@ -772,13 +776,16 @@ mod tests {
 
     use jiff::{Timestamp, tz::TimeZone};
 
-    use super::{auto_review_text, draw_details, draw_item_detail, format_timestamp, panel_label};
+    use super::{
+        auto_review_text, check_text, draw_details, draw_item_detail, format_timestamp, note_text,
+        panel_label,
+    };
     use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
-        DodItem, DodStatus, Enforce, FinalizeState, ItemEvent, ReviewState, Status, StopCause,
-        Waiting,
+        DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message, ReviewState,
+        Status, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -1195,6 +1202,58 @@ mod tests {
             let key = format!("（`{}`）", assignment.key());
             assert!(text.ends_with(&key), "{text}");
         }
+    }
+
+    /// Both keep the English as their note.
+    #[test]
+    fn a_worktree_that_is_gone_is_explained_in_chinese() {
+        let reopen = "herdr worktree create --cwd '/demo' --branch 'scrum/demo/s-1' --no-focus";
+        let values = ["S-1".to_string(), reopen.to_string()];
+        let note = Message::new(CheckRound::WORKTREE_GONE, values).to_string();
+        let chinese =
+            format!("无法校验 S-1：它的分支在这里没有 worktree；用这条命令开回来：`{reopen}`");
+        let mut review = auto_review(1, AutoReviewStep::Stopped);
+        review.note = Some(note.clone());
+        let event = |kind: EventKind, note: &str| {
+            let event = ItemEvent {
+                id: 1,
+                item_id: 1,
+                at: String::new(),
+                kind: kind.to_string(),
+                from_status: None,
+                to_status: None,
+                note: Some(note.to_string()),
+            };
+            note_text(&event, note)
+        };
+        for (cause, before, in_history) in [
+            (StopCause::Failed, "需要你处理 · ", ""),
+            (
+                StopCause::NoCheckResult,
+                "需要你处理 · 完成定义的校验没有结果：",
+                "完成定义的校验没有结果：",
+            ),
+            (
+                StopCause::NotAccepted,
+                "需要你处理 · 已通过，但无法接受：",
+                "已通过，但无法接受：",
+            ),
+        ] {
+            review.stop_cause = Some(cause);
+            in_chinese(|| {
+                assert_eq!(auto_review_text(&review), format!("{before}{chinese}"));
+                let told = event(EventKind::AutoReviewStopped, &review.stopped_because());
+                assert_eq!(told, format!("{in_history}{chinese}"));
+            });
+        }
+        let round = CheckRound {
+            note: Some(note.clone()),
+            ..check_round(CheckState::Cancelled, "")
+        };
+        in_chinese(|| {
+            assert_eq!(check_text(&round), format!("校验被中断 · {chinese}"));
+            assert_eq!(event(EventKind::DodCheckInterrupted, &note), chinese);
+        });
     }
 
     #[test]

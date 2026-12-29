@@ -358,11 +358,16 @@ case "$1" in
         path=$(flag_value --path "$@")
         if [ -z "$path" ]; then path="$state/wt-checkout"; fi
         label=$(flag_value --label "$@")
-        # Herdr cuts a new branch from --base, or from HEAD without it. There is
-        # only one checkout here, so a second one stays a fiction.
+        # Herdr checks out a branch that exists, and cuts a new one from --base, or from
+        # HEAD without it. There is only one checkout here, so a second one stays a fiction.
         if [ "$2" = create ] && [ ! -e "$path" ]; then
+          repo=$(flag_value --cwd "$@")
           base=$(flag_value --base "$@")
-          git -C "$(flag_value --cwd "$@")" worktree add --quiet -b "$branch" "$path" "${base:-HEAD}" 2>/dev/null
+          if git -C "$repo" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null 2>&1; then
+            git -C "$repo" worktree add --quiet "$path" "$branch" 2>/dev/null
+          else
+            git -C "$repo" worktree add --quiet -b "$branch" "$path" "${base:-HEAD}" 2>/dev/null
+          fi
         fi
         printf '%s' "$branch" > "$state/worktree_branch"
         printf '%s' "$path" > "$state/worktree_path"

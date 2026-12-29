@@ -482,6 +482,58 @@ pub(super) mod tests {
         }
     }
 
+    /// The stand-in has the limits of the protocol. Without them, no test would notice that the
+    /// program does what the real Hub refuses.
+    #[test]
+    fn a_request_has_one_megabyte_at_most() {
+        let hub = TestHub::start();
+        let mac = client(&hub, &hub.first_token("mac"), LIMIT);
+        let send = |size: usize| {
+            let mut input = json!({ "programVersion": "1", "platform": "macos", "more": "" });
+            let more = "x".repeat(size - input.to_string().len());
+            input["more"] = json!(more);
+            assert_eq!(input.to_string().len(), size);
+            mac.send("machines.checkIn", &Request::Mutation(input))
+        };
+        let taken = send(1024 * 1024).expect("not too large").expect("data");
+        assert_eq!(taken["name"], "mac");
+        let error = send(1024 * 1024 + 1).expect_err("too large");
+        assert!(
+            matches!(&error, HubError::Refused { code, .. } if code == "PAYLOAD_TOO_LARGE"),
+            "{error:?}"
+        );
+        assert!(!error.is_temporary(), "it would be the same again");
+    }
+
+    #[test]
+    fn a_machine_calls_600_times_a_minute_at_most() {
+        let hub = TestHub::start();
+        let mac = client(&hub, &hub.first_token("mac"), LIMIT).without_retries();
+        let token = mac.invite("mini").expect("invite").token;
+        hub.has_called("mac", 599);
+        mac.check_in().expect("the last one");
+        assert_eq!(mac.check_in(), Err(HubError::TooManyRequests));
+        let mini = client(&hub, token.expose(), LIMIT).without_retries();
+        mini.check_in().expect("each machine has its own");
+    }
+
+    #[test]
+    fn what_a_machine_says_about_itself_and_the_names_of_others_are_short() {
+        let hub = TestHub::start();
+        let mac = client(&hub, &hub.first_token("mac"), LIMIT);
+        let check_in = |platform: &str| {
+            let input = json!({ "programVersion": "1", "platform": platform });
+            mac.send("machines.checkIn", &Request::Mutation(input))
+        };
+        check_in(&"x".repeat(64)).expect("not too long");
+        check_in(&"x".repeat(65)).expect_err("too long");
+        mac.invite(&"x".repeat(32)).expect("not too long");
+        for name in [&*"x".repeat(33), "", "Mini", "mi ni"] {
+            let error = mac.invite(name).expect_err("not a name");
+            assert!(matches!(error, HubError::Refused { .. }), "{name}: {error}");
+        }
+    }
+
     #[test]
     fn a_hub_that_does_not_answer_takes_no_longer_than_the_limit() {
         let hub = TestHub::start();

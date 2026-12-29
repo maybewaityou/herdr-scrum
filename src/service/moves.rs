@@ -20,7 +20,7 @@ use crate::store::{IncomingReport, NewReport, Store, StoreError};
 
 use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
-use super::dod::Checks;
+use super::dod::{Checks, PassedChecks};
 use super::finalize::{FinalizeOptions, Merge, request_finalize};
 use super::live_connection;
 use super::messages::name_of;
@@ -639,9 +639,10 @@ pub(crate) fn guard_blockers(
 /// The Definition of Done gate for Review -> Done.
 ///
 /// Entries the current reviewer marked unmet and entries whose `check` fails
-/// count as failures. A check that has passed on the commit in the checkout does
-/// not run again. `warn` turns them into warnings; `block` rejects the
-/// move. `force` skips the checks and records a `dod_bypassed` event.
+/// count as failures. A check that has passed on the commit in the checkout, or on that of
+/// the item's branch while it is not checked out, does not run again. `warn` turns them into
+/// warnings; `block` rejects the move. `force` skips the checks and records a `dod_bypassed`
+/// event.
 fn dod_gate(
     store: &mut Store,
     board: &Board,
@@ -687,11 +688,19 @@ fn dod_gate(
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
         match super::dod::check_dir(board, item, config.workspace_mode_of(board, item)) {
-            Err(refusal) if dod.enforce == Enforce::Block => return Err(refusal.into()),
-            Err(Refusal::NoWorktree { key }) if dod.enforce != Enforce::Block => {
-                outcome.warn([own_warnings::dod_no_worktree(&key)]);
-            }
-            Err(refusal) => return Err(refusal.into()),
+            Err(refusal) => match PassedChecks::on_branch(store, &dod.items, board, item)? {
+                // Nothing is left to run, so it does not matter where that could be done.
+                Some(PassedChecks { results, .. }) => {
+                    store.record_dod_check(board.id, &item.key, &results)?;
+                    outcome.dod_checks.push((item.key.clone(), results));
+                }
+                None if dod.enforce == Enforce::Block => return Err(refusal.into()),
+                None => outcome.warn([match refusal {
+                    Refusal::NoWorktree { key } => own_warnings::dod_no_worktree(&key),
+                    Refusal::WorktreeGone { key, reopen } => Refusal::worktree_gone(&key, &reopen),
+                    refusal => return Err(refusal.into()),
+                }]),
+            },
             Ok(Some(dir)) => {
                 let checks = Checks::plan(store, dod, item, dir)?;
                 // A human may take over while the checks of Automatic Review run.
