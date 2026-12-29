@@ -9,6 +9,7 @@
 //! the human then. That includes an interruption: nobody knows whether the agent has got the
 //! reason already, and it must not get it twice.
 
+use std::io;
 use std::path::Path;
 
 use anyhow::{Context, anyhow, bail};
@@ -41,6 +42,16 @@ fn lock_name(received: &ReceivedDispatch) -> String {
     // Its number has come from elsewhere.
     let id = received.id.chars().filter(char::is_ascii_alphanumeric);
     format!("rework-{}", id.collect::<String>())
+}
+
+/// Get to be the only process that begins the Rework of a Dispatch.
+pub(super) fn hold(store: &Store, received: &ReceivedDispatch) -> io::Result<Option<Alive>> {
+    Alive::hold(store, &lock_name(received))
+}
+
+/// Whether some process does that at the moment.
+pub(super) fn is_at_it(store: &Store, received: &ReceivedDispatch) -> bool {
+    Alive::is_held(store, &lock_name(received))
 }
 
 /// Start a process for every Rework that has arrived, and end those that were interrupted.
@@ -87,7 +98,7 @@ pub fn go_on(
         return Ok(None);
     };
     let received = &rework.received;
-    let Some(_alive) = Alive::hold(store, &lock_name(received))? else {
+    let Some(_alive) = hold(store, received)? else {
         return Ok(None);
     };
     let result = give_to_agent(store, config, &rework);

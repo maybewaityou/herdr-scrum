@@ -21,6 +21,7 @@ use super::finalize::{branch_is_merged, delete_branch, git, remove_worktree, rev
 use super::live_connection;
 use super::messages::stop::{herdr_of, stop_agent};
 use super::notify::{notification_title, notify};
+use super::received_rework;
 use super::start::worktree_branch;
 use super::worktree::item_worktree_path;
 use crate::config::Config;
@@ -97,6 +98,13 @@ fn finish(
     item: &Item,
     received: &ReceivedDispatch,
 ) -> anyhow::Result<CleanedUp> {
+    // The agent that a Rework starts needs the worktree. Its item is not in Review any more, so
+    // it is closed again at the end of that, and the next step finds nobody.
+    if received_rework::is_at_it(store, received) {
+        return Ok(CleanedUp::NotYet(
+            "an agent is just being started for its Rework".to_string(),
+        ));
+    }
     // It would go on writing to what is removed here.
     if let Err(error) = stop_agent(store, item) {
         return Ok(CleanedUp::NotYet(format!("{error:#}")));
@@ -197,4 +205,43 @@ fn is_at_main_machine(repo: &Path, received: &ReceivedDispatch, tip: &str) -> bo
         .flatten()
         .filter_map(|commit| rev_parse(repo, commit));
     theirs.any(|commit| branch_is_merged(repo, tip, &commit).unwrap_or(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::domain::Status;
+    use crate::domain::dispatch::{ReceivedStep, StopReason};
+    use crate::store::received_from_mac;
+
+    #[test]
+    fn nothing_is_removed_while_an_agent_is_being_started() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(&dir.path().join("scrum.db")).expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None);
+        let board = board.expect("board");
+        let key = received_from_mac(&mut store, &board).key;
+        let item = store.get_item(board.id, &key).unwrap().expect("the item");
+        store.unlink_item(board.id, &key).expect("unlink");
+        let received = store.received_dispatch(item.id).unwrap();
+        let received = received.expect("a dispatch");
+        let step = ReceivedStep::Ended(StopReason::Done);
+        store
+            .in_one_transaction(|handling| handling.set_received_step(&received.id, step))
+            .expect("stop");
+
+        let config = Config::default();
+        let starting = received_rework::hold(&store, &received).expect("lock");
+        let [(_, CleanedUp::NotYet(why))] = &clean_up(&mut store, &config).unwrap()[..] else {
+            panic!("it has to wait");
+        };
+        assert!(why.contains("Rework"), "{why}");
+        drop(starting);
+        let all = clean_up(&mut store, &config).expect("clean up");
+        assert_eq!(all, [(key.clone(), CleanedUp::Removed)]);
+        let item = store.get_item(board.id, &key).unwrap().expect("the item");
+        assert_eq!(item.status, Status::Done);
+        assert!(clean_up(&mut store, &config).expect("clean up").is_empty());
+    }
 }
