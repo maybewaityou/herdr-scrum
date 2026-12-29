@@ -28,15 +28,15 @@ items = [
 "#;
 
 /// The board `demo` of `mac`, whose items are all at `mini`, where an agent works on each.
-struct Machines {
-    hub: TestHub,
-    mac: Home,
-    mini: Home,
-    dispatches: Vec<TestDispatch>,
+pub struct Machines {
+    pub hub: TestHub,
+    pub mac: Home,
+    pub mini: Home,
+    pub dispatches: Vec<TestDispatch>,
 }
 
 impl Machines {
-    fn new(items: usize, config: &str) -> Self {
+    pub fn new(items: usize, config: &str) -> Self {
         let hub = TestHub::start();
         let [mac, mini] = [(); 2].map(|()| Home::new());
         let repo = mac.path("demo");
@@ -93,7 +93,7 @@ impl Machines {
     }
 
     /// Record that `mini` gets the item, and that its agent has started there.
-    fn dispatch(&mut self, at: usize) {
+    pub fn dispatch(&mut self, at: usize) {
         let database = database(&self.mac);
         let dispatch = dispatched(&database, &key(at), "mini");
         let base = "UPDATE dispatch SET base_commit = ?1 WHERE id = ?2";
@@ -104,7 +104,7 @@ impl Machines {
     }
 
     /// The same on `mini`, for the last dispatch.
-    fn receive(&self, at: usize) {
+    pub fn receive(&self, at: usize) {
         let database = database(&self.mini);
         let dispatch = self.dispatches.last().expect("a dispatch");
         received(&database, dispatch);
@@ -127,16 +127,16 @@ impl Machines {
         git_run(&self.mini.path("demo"), &add);
     }
 
-    fn base(&self) -> String {
+    pub fn base(&self) -> String {
         git(&self.mac.path("demo"), &["rev-parse", "main"])
     }
 
     /// Where the agent works on `mini`.
-    fn worktree(&self, at: usize) -> PathBuf {
+    pub fn worktree(&self, at: usize) -> PathBuf {
         self.mini.path(&format!("s-{at}"))
     }
 
-    fn commit(&self, at: usize, file: &str) -> String {
+    pub fn commit(&self, at: usize, file: &str) -> String {
         let worktree = self.worktree(at);
         fs::write(worktree.join(file), "done\n").expect("write");
         git_run(&worktree, &["add", "."]);
@@ -145,7 +145,7 @@ impl Machines {
     }
 
     /// What the agent on `mini` runs.
-    fn agent(&self, at: usize, args: &[&str]) -> Output {
+    pub fn agent(&self, at: usize, args: &[&str]) -> Output {
         let mut command = self.mini.command(args);
         command.current_dir(self.worktree(at));
         command.env("HERDR_PANE_ID", test_dispatch::PANE);
@@ -153,7 +153,7 @@ impl Machines {
     }
 
     /// The Completion Report of the agent.
-    fn report(&self, at: usize) -> Output {
+    pub fn report(&self, at: usize) -> Output {
         let key = key(at);
         let report = ["item", "move", &key, "review", "--summary", "It is done"];
         let follow_up = format!("Item {at} is slow");
@@ -161,51 +161,51 @@ impl Machines {
     }
 
     /// Both computers do their next step with the hub.
-    fn pass_on(&self) {
+    pub fn pass_on(&self) {
         self.mini.tick();
         self.mac.tick();
     }
 
-    fn has_sent(&self, kind: &str) -> usize {
+    pub fn has_sent(&self, kind: &str) -> usize {
         let messages = self.hub.messages().into_iter();
         messages.filter(|message| message.kind == kind).count()
     }
 
     /// The commit on the branch of an item on `mac`.
-    fn on_mac(&self, at: usize) -> String {
+    pub fn on_mac(&self, at: usize) -> String {
         git(&self.mac.path("demo"), &["rev-parse", &branch(at)])
     }
 
     /// The tabs on `mac` that were opened to take in a report.
-    fn take_ins(&self) -> Vec<String> {
+    pub fn take_ins(&self) -> Vec<String> {
         let mut commands = tab_commands(&self.mac);
         commands.retain(|command| command.contains(" item take-in "));
         commands
     }
 }
 
-fn key(at: usize) -> String {
+pub fn key(at: usize) -> String {
     format!("S-{at}")
 }
 
-fn branch(at: usize) -> String {
+pub fn branch(at: usize) -> String {
     format!("scrum/demo/s-{at}")
 }
 
-fn text(path: &Path) -> &str {
+pub fn text(path: &Path) -> &str {
     path.to_str().expect("UTF-8")
 }
 
-fn database(home: &Home) -> Connection {
+pub fn database(home: &Home) -> Connection {
     Connection::open(home.path("state/scrum.db")).expect("open database")
 }
 
-fn show(home: &Home, at: usize) -> Value {
+pub fn show(home: &Home, at: usize) -> Value {
     let shown = home.ok(&["item", "show", &key(at), "--json"]);
     serde_json::from_str(&shown).expect("json")
 }
 
-fn status(home: &Home, at: usize) -> String {
+pub fn status(home: &Home, at: usize) -> String {
     let shown = show(home, at);
     shown["item"]["status"]
         .as_str()
@@ -214,7 +214,7 @@ fn status(home: &Home, at: usize) -> String {
 }
 
 /// The notes of all events of this kind.
-fn events(home: &Home, at: usize, kind: &str) -> Vec<String> {
+pub fn events(home: &Home, at: usize, kind: &str) -> Vec<String> {
     let shown = show(home, at);
     let events = shown["events"].as_array().expect("events").iter();
     let events = events.filter(|event| event["kind"] == kind);
@@ -228,13 +228,13 @@ fn ran(home: &Home) -> String {
     ran.lines().collect::<Vec<_>>().join(" ")
 }
 
-fn refused(output: Output) -> String {
+pub fn refused(output: Output) -> String {
     assert!(!output.status.success(), "{output:?}");
     String::from_utf8(output.stderr).expect("UTF-8")
 }
 
 /// What tabs were told to run, oldest first.
-fn tab_commands(home: &Home) -> Vec<String> {
+pub fn tab_commands(home: &Home) -> Vec<String> {
     let log = fs::read_to_string(home.path("herdr.log")).unwrap_or_default();
     log.lines()
         .filter_map(|line| line.strip_prefix("pane run "))
@@ -243,7 +243,7 @@ fn tab_commands(home: &Home) -> Vec<String> {
 }
 
 /// The shell of a tab that was told to run `command`.
-fn tab(home: &Home, command: &str) -> Command {
+pub fn tab(home: &Home, command: &str) -> Command {
     let mut shell = with_git("sh");
     // `exec` lets a test kill the command without a shell around it.
     shell
@@ -263,12 +263,12 @@ fn tab(home: &Home, command: &str) -> Command {
     shell
 }
 
-fn run_tab(home: &Home, command: &str) -> String {
+pub fn run_tab(home: &Home, command: &str) -> String {
     succeeded(tab(home, command).output().expect("run the tab's command"))
 }
 
 /// The newest tab goes on with what is due for an item in Review.
-fn run_last_tab(home: &Home) -> String {
+pub fn run_last_tab(home: &Home) -> String {
     run_tab(home, tab_commands(home).last().expect("a tab"))
 }
 

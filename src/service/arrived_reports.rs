@@ -32,7 +32,7 @@ use super::start_queue::repository;
 use crate::config::Config;
 use crate::domain::{
     Board, DodCheckResult, Failure, Incoming, Item, Message, Outcome, REPORT, ReportPayload,
-    event_note, short_commit,
+    Status, event_note, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::hub::is_sha256;
@@ -124,6 +124,25 @@ pub fn arrived_reports(
         }
     }
     Ok(arrived)
+}
+
+/// The keys of the items of a board that are not in Review yet because their report has to wait.
+/// It is up to the human to see to it, although the next step also tries again.
+pub(super) fn held_up(store: &Store, board: &Board) -> anyhow::Result<Vec<String>> {
+    let mut held_up = Vec::new();
+    if store.path().is_none() {
+        return Ok(held_up);
+    }
+    for message in next_reports(store)? {
+        if message.problem.is_some()
+            && let Some(item) = store.item_of_message(&message)?
+            && item.board_id == board.id
+            && matches!(item.status, Status::InProgress | Status::Blocked)
+        {
+            held_up.push(item.key);
+        }
+    }
+    Ok(held_up)
 }
 
 /// Have the reports dealt with that have arrived, each in a tab of its own.

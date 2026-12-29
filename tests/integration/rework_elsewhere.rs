@@ -1,0 +1,560 @@
+//! An item that another machine has worked on goes back there for Rework, and what that machine
+//! keeps of it goes away once the item is finished. As in [`crate::reports_from_machines`], each
+//! of the two computers has a clone and a Herdr of its own.
+
+use std::fs;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::auto_review::succeeded;
+use crate::common::*;
+use crate::reports_from_machines::*;
+use crate::test_dispatch::{AGENT, PANE};
+use crate::test_hub::Fault;
+use crate::watch::Home;
+
+/// The board itself works in the main checkout. Whatever is approved is merged.
+const AUTOMATIC: &str = "[boards.demo]\nworkspace_mode = \"shared\"\n\
+                         [review]\nauto = true\nauto_done = true\n\
+                         [finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+/// Where `mini` keeps the commits that `mac` has sent for S-1.
+const INCOMING: &str = "refs/scrum/incoming/s-1";
+const BRANCH: &str = "refs/heads/scrum/demo/s-1";
+
+impl Machines {
+    /// `mini` has S-1, and Herdr there knows its agent and its worktree.
+    fn with_agent(config: &str) -> Self {
+        let machines = Self::new(1, config);
+        machines.agent_is("idle");
+        machines.mini.configure("enabled = true");
+        let checkout = machines.mini.path("herdr.log.state/checkouts/1");
+        let worktree = machines.worktree(1);
+        let known = format!("{}\n{}\nw1\nS-1\n", text(&worktree), branch(1));
+        fs::write(checkout, known).expect("write");
+        machines
+    }
+
+    /// `mini` has S-1, and its agent has reported `file`, which is in Review on `mac` now.
+    /// Returns the commit.
+    fn in_review(config: &str, file: &str) -> (Self, String) {
+        let machines = Self::with_agent(config);
+        let commit = machines.commit(1, file);
+        machines.reported(&commit);
+        (machines, commit)
+    }
+
+    /// The agent reports, and `mac` takes `commit` in.
+    fn reported(&self, commit: &str) {
+        succeeded(self.report(1));
+        self.pass_on();
+        let take_in = self.take_ins().pop().expect("a tab that takes it in");
+        let said = run_tab(&self.mac, &take_in);
+        assert!(said.contains("S-1 is in Review"), "{said}");
+        assert_eq!(
+            (status(&self.mac, 1), self.on_mac(1)),
+            ("review".to_string(), commit.to_string())
+        );
+    }
+
+    /// Herdr on `mini` lists the agent that has done the work, and nobody else.
+    fn agent_is(&self, status: &str) {
+        list_agent(&log(&self.mini), AGENT, PANE, status);
+    }
+
+    fn agent_has_exited(&self) {
+        list_agents(&log(&self.mini), &[]);
+    }
+
+    /// Return S-1 as the human does. Returns what the command says.
+    fn return_it(&self, reason: &str) -> String {
+        let said = self.mac.ok(&["item", "rework", "S-1", reason]);
+        assert_eq!(status(&self.mac, 1), "in_progress");
+        said
+    }
+
+    /// `mini` hears of a Rework and does what it can about it.
+    fn mini_takes_it_up(&self) {
+        succeeded(self.mac.tick());
+        succeeded(self.mini.tick());
+        self.mini_is_done_with_it();
+    }
+
+    fn mini_is_done_with_it(&self) {
+        wait_until("mini has dealt with the rework", || {
+            let rework = "SELECT count(*) FROM received_dispatch WHERE rework IS NOT NULL";
+            let rework = database(&self.mini).query_row(rework, [], |row| row.get::<_, i64>(0));
+            rework.expect("read") == 0
+        });
+    }
+
+    /// What agents on `mini` were told so far, all of it.
+    fn told_there(&self, name: &str) -> Vec<String> {
+        let log = fs::read_to_string(log(&self.mini)).unwrap_or_default();
+        let start = format!("agent prompt {name} ");
+        let told = log.split(&start).skip(1);
+        told.map(str::to_string).collect()
+    }
+
+    fn started_there(&self) -> Vec<String> {
+        let log = fs::read_to_string(log(&self.mini)).unwrap_or_default();
+        let started = log.lines().filter_map(|it| it.strip_prefix("agent start "));
+        started
+            .map(|it| it.split(' ').next().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// The commit on the branch of S-1 on `mini`.
+    fn on_mini(&self) -> String {
+        git(&self.worktree(1), &["rev-parse", "HEAD"])
+    }
+
+    /// `mini` hears that S-1 is finished, and does its part.
+    fn mini_cleans_up(&self) {
+        succeeded(self.mac.tick());
+        succeeded(self.mini.tick());
+        wait_until("mini has cleaned up", || {
+            let left = "SELECT count(*) FROM item WHERE pane_id IS NOT NULL OR tab_id IS NOT NULL
+                                                     OR workspace_id IS NOT NULL";
+            let left = database(&self.mini).query_row(left, [], |row| row.get::<_, i64>(0));
+            left.expect("read") == 0
+        });
+    }
+
+    /// The branch of S-1 on `mini`, and what has come for it.
+    fn refs_there(&self) -> String {
+        let refs = ["for-each-ref", "--format=%(refname)", "refs/scrum", BRANCH];
+        git(&self.mini.path("demo"), &refs)
+    }
+
+    /// The Rework has failed on `mini`, and the item is as if it had never been returned.
+    fn is_the_humans_turn(&self, why: &str) {
+        let shown = show(&self.mac, 1);
+        assert_eq!(shown["item"]["status"], "review", "{shown}");
+        let failed = events(&self.mac, 1, "dispatch_failed");
+        let last = failed.last().expect("an event");
+        assert!(last.contains("mini") && last.contains(why), "{last}");
+        assert!(self.is_up_to_the_human(), "{shown}");
+        let told = self.mac.notifications();
+        assert!(told.contains(why), "{told}");
+    }
+
+    /// Whether something is up to the human on `mac`, where S-1 is the only item.
+    fn is_up_to_the_human(&self) -> bool {
+        let boards = self.mac.ok(&["boards", "--json"]);
+        let boards: Value = serde_json::from_str(&boards).expect("json");
+        boards[0]["your_turn"] == 1
+    }
+
+    /// The last message of this kind, whoever has sent it.
+    fn last(&self, kind: &str) -> Value {
+        let messages = self.hub.messages().into_iter();
+        let last = messages.filter(|message| message.kind == kind).last();
+        let last = last.unwrap_or_else(|| panic!("no {kind}"));
+        serde_json::from_str(&last.payload).expect("json")
+    }
+
+    /// Commit a file on `main` of `mac`, as somebody does who works on something else.
+    fn commit_on_mac(&self, at: &Path, file: &str) -> String {
+        fs::write(at.join(file), "from mac\n").expect("write");
+        git_run(at, &["add", "."]);
+        git_run(at, &["commit", "-q", "-m", file]);
+        git(at, &["rev-parse", "HEAD"])
+    }
+
+    /// The worktree of S-1 on `mac`.
+    fn worktree_on_mac(&self) -> std::path::PathBuf {
+        let list = git(&self.mac.path("demo"), &["worktree", "list", "--porcelain"]);
+        let is_it = |it: &&str| it.trim_end().ends_with(&branch(1));
+        let found = list.split("\n\n").find(is_it).expect("a worktree");
+        let path = found.lines().next().expect("a line");
+        path.strip_prefix("worktree ").expect("a path").into()
+    }
+}
+
+fn log(home: &Home) -> std::path::PathBuf {
+    home.path("herdr.log")
+}
+
+fn is_ancestor(repo: &Path, commit: &str, of: &str) -> bool {
+    let mut is = with_git("git");
+    is.current_dir(repo);
+    is.args(["merge-base", "--is-ancestor", commit, of]);
+    is.status().expect("run git").success()
+}
+
+/// The token in the newest brief that has this `command`.
+fn token_for(home: &Home, command: &str) -> String {
+    let told = fs::read_to_string(log(home)).expect("the log");
+    let lines = told.lines().filter(|line| line.contains(command));
+    let tokens = lines.filter_map(|line| line.split_once("--token "));
+    let (_, token) = tokens.last().unwrap_or_else(|| panic!("{command}: {told}"));
+    token.chars().take_while(char::is_ascii_hexdigit).collect()
+}
+
+/// A Reviewer comes to this `verdict` about S-1.
+fn decide(mac: &Home, verdict: &str, note: &str) {
+    run_last_tab(mac);
+    let token = token_for(mac, "item review finish");
+    let docs = r#"[{"text": "docs are up to date", "met": true}]"#;
+    mac.ok(&[
+        "item",
+        "review",
+        "finish",
+        "S-1",
+        "--verdict",
+        verdict,
+        "--note",
+        note,
+        "--token",
+        &token,
+        "--dod-json",
+        docs,
+    ]);
+    run_last_tab(mac);
+}
+
+/// The human returns it while the agent is still there. The Reviewer does so after the agent has
+/// exited, and the Finalizer when a new one has done its part.
+#[test]
+fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
+    let (machines, first) = Machines::in_review(AUTOMATIC, "work");
+    let mac = &machines.mac;
+
+    let said = machines.return_it("the numbers are wrong");
+    let expected = "S-1 is In Progress again; mini gets the reason and goes on with it";
+    assert!(said.contains(expected), "{said}");
+    machines.mini_takes_it_up();
+    let [told] = &machines.told_there(AGENT)[..] else {
+        panic!("{:?}", machines.told_there(AGENT));
+    };
+    assert!(told.contains("\nthe numbers are wrong\n"), "{told}");
+    assert_eq!(status(&machines.mini, 1), "in_progress");
+    assert_eq!(machines.last("rework")["by"], "human");
+    assert_eq!(machines.last("rework")["head"], first);
+    machines.agent_is("working");
+    let second = machines.commit(1, "numbers");
+    machines.reported(&second);
+    assert_eq!(machines.started_there(), [""; 0]);
+    assert_eq!(machines.has_sent("started"), 0);
+
+    machines.agent_has_exited();
+    decide(mac, "rejected", "no tests");
+    assert_eq!(status(mac, 1), "in_progress");
+    assert_eq!(events(mac, 1, "auto_rework_requested"), ["no tests"]);
+    machines.mini_takes_it_up();
+    assert_eq!(machines.last("rework")["by"], "automatic_review");
+    let started = machines.started_there();
+    let [agent] = &started[..] else {
+        machines.pass_on();
+        panic!("{:?}", machines.last("not_started"));
+    };
+    let brief = machines.told_there(agent).concat();
+    for part in ["no tests", "the numbers are wrong", "git merge hub/main"] {
+        assert!(brief.contains(part), "{part}: {brief}");
+    }
+    machines.pass_on();
+    assert_eq!(show(mac, 1)["item"]["agent_name"], json!(agent));
+    assert_eq!(status(mac, 1), "in_progress");
+    let third = machines.commit(1, "tests");
+    machines.reported(&third);
+
+    // Somebody has changed the same on `main` since.
+    let main = machines.commit_on_mac(&mac.path("demo"), "other");
+    decide(mac, "approved", "fine");
+    let token = token_for(mac, "item finalize finish");
+    let fail = ["item", "finalize", "fail", "S-1", "--needs-rework"];
+    let note = ["--note", "it does not fit to other", "--token", &token];
+    mac.ok(&[&fail[..], &note[..]].concat());
+    run_last_tab(mac);
+    assert_eq!(status(mac, 1), "in_progress");
+    machines.mini_takes_it_up();
+    assert_eq!(machines.last("rework")["by"], "merge");
+    let brief = machines.told_there(machines.started_there().last().expect("an agent"));
+    let brief = brief.last().expect("a brief");
+    assert!(brief.contains("it does not fit to other"), "{brief}");
+    assert!(brief.contains("`hub/main`"), "{brief}");
+    // The Base Branch comes with a message of its own, which has its own tests.
+    let from = text(&mac.path("demo")).to_string();
+    let fetch = ["fetch", "-q", &from, "main:refs/remotes/hub/main"];
+    git_run(&machines.mini.path("demo"), &fetch);
+    git_run(
+        &machines.worktree(1),
+        &["merge", "-q", "--no-edit", "hub/main"],
+    );
+    machines.reported(&machines.on_mini());
+
+    decide(mac, "approved", "fine");
+    let token = token_for(mac, "item finalize finish");
+    mac.ok(&["item", "finalize", "finish", "S-1", "--token", &token]);
+    assert_eq!(status(mac, 1), "done");
+    let repo = mac.path("demo");
+    for commit in [&first, &second, &third, &main] {
+        assert!(is_ancestor(&repo, commit, "main"), "{commit}");
+    }
+
+    // Nothing is left of it on the machine that has done the work.
+    machines.mini_cleans_up();
+    assert_eq!(status(&machines.mini, 1), "done");
+    assert!(!machines.worktree(1).exists());
+    assert_eq!(machines.refs_there(), "");
+    let log = fs::read_to_string(log(&machines.mini)).expect("the log");
+    let closed = log.lines().filter(|line| line.contains(" close "));
+    let closed: Vec<_> = closed.collect();
+    assert_eq!(closed, ["tab close w1:t2", "workspace close w1"]);
+    assert_eq!(machines.mini.notifications(), "");
+}
+
+/// The human has merged `main` into the branch of the item before they return it.
+#[test]
+fn what_the_main_machine_has_added_gets_there_before_the_agent_goes_on() {
+    let (machines, first) = Machines::in_review("", "work");
+    let (mac, there) = (&machines.mac, machines.worktree(1));
+    let here = machines.worktree_on_mac();
+    machines.commit_on_mac(&mac.path("demo"), "newer");
+    git_run(&here, &["merge", "-q", "--no-edit", "main"]);
+    let merged = machines.on_mac(1);
+    machines.return_it("no tests");
+    machines.mini_takes_it_up();
+    assert_eq!(machines.last("rework")["head"], merged);
+    assert_eq!(machines.on_mini(), merged);
+    assert!(there.join("newer").exists());
+    let told = machines.told_there(AGENT).concat();
+    assert!(
+        told.contains("no tests") && !told.contains(INCOMING),
+        "{told}"
+    );
+
+    // The agent rewrites everything that was there, and the main machine follows.
+    git_run(&there, &["reset", "-q", "--soft", &machines.base()]);
+    let rewritten = machines.commit(1, "tests");
+    machines.reported(&rewritten);
+    assert!(here.join("tests").exists());
+    assert!(!is_ancestor(&mac.path("demo"), &first, BRANCH));
+
+    // This time the agent has something that it has not committed.
+    let added = machines.commit_on_mac(&here, "added");
+    fs::write(there.join("draft"), "half").expect("write");
+    machines.return_it("too slow");
+    machines.mini_takes_it_up();
+    assert_eq!(machines.on_mini(), rewritten);
+    let told = machines.told_there(AGENT).pop().expect("the reason");
+    assert!(told.contains("too slow"), "{told}");
+    assert!(told.contains(&format!("git merge {INCOMING}")), "{told}");
+    machines.commit(1, "faster");
+    git_run(&there, &["merge", "-q", "--no-edit", INCOMING]);
+    machines.reported(&machines.on_mini());
+    assert!(is_ancestor(&mac.path("demo"), &added, BRANCH));
+    assert_eq!(
+        fs::read_to_string(here.join("draft")).expect("read"),
+        "half"
+    );
+}
+
+#[test]
+fn what_is_not_committed_on_the_main_machine_is_left_to_the_human() {
+    let (machines, first) = Machines::in_review("", "work");
+    let mac = &machines.mac;
+    let here = machines.worktree_on_mac();
+    machines.return_it("no tests");
+    machines.mini_takes_it_up();
+    fs::write(here.join("work"), "tried something\n").expect("write");
+    // The agent has rewritten its commit.
+    let there = machines.worktree(1);
+    fs::write(there.join("tests"), "").expect("write");
+    git_run(&there, &["add", "."]);
+    git_run(&there, &["commit", "-q", "--amend", "-m", "work and tests"]);
+    let second = machines.on_mini();
+    succeeded(machines.report(1));
+    machines.pass_on();
+    // Nobody opens a tab for something that cannot work.
+    if let Some(take_in) = machines.take_ins().get(1) {
+        tab(mac, take_in).output().expect("run the tab");
+    }
+
+    let shown = show(mac, 1);
+    let problem = shown["arrived_report"]["problem"].to_string();
+    assert!(problem.contains("uncommitted changes"), "{shown}");
+    assert_eq!(status(mac, 1), "in_progress");
+    assert_eq!(machines.on_mac(1), first);
+    let draft = fs::read_to_string(here.join("work"));
+    assert_eq!(draft.expect("read"), "tried something\n");
+    assert!(machines.is_up_to_the_human(), "{shown}");
+    let told = mac.notifications();
+    assert!(told.contains("uncommitted changes"), "{told}");
+
+    git_run(&here, &["checkout", "-q", "work"]);
+    mac.ok(&["item", "take-in", "S-1"]);
+    assert_eq!(
+        (status(mac, 1), machines.on_mac(1)),
+        ("review".to_string(), second)
+    );
+}
+
+/// The hub keeps files for a limited time.
+#[test]
+fn a_rework_whose_commits_the_hub_has_lost_is_up_to_the_human() {
+    let (machines, first) = Machines::in_review("", "work");
+    let mac = &machines.mac;
+    machines.commit_on_mac(&machines.worktree_on_mac(), "added");
+    machines.return_it("no tests");
+    succeeded(mac.tick());
+    let sent = machines.hub.messages().into_iter();
+    let sent = sent.filter(|message| message.kind == "rework").last();
+    let file = sent.and_then(|message| message.file).expect("a bundle");
+    machines.hub.set_file("demo", &file, None);
+
+    machines.mini_takes_it_up();
+    assert_eq!(machines.told_there(AGENT), [""; 0]);
+    assert_eq!(status(&machines.mini, 1), "review");
+    machines.pass_on();
+    machines.is_the_humans_turn("the hub has lost the file with the commits");
+    assert_eq!(machines.on_mini(), first);
+
+    // Another one brings them once more.
+    machines.return_it("no tests");
+    machines.mini_takes_it_up();
+    assert_eq!(machines.on_mini(), machines.on_mac(1));
+    assert_eq!(machines.told_there(AGENT).len(), 1);
+}
+
+/// `mini` has another clone now, which does not have what the main machine relies on.
+#[test]
+fn a_rework_that_lacks_commits_is_sent_once_more() {
+    let (machines, _) = Machines::in_review("", "work");
+    let mac = &machines.mac;
+    let newer = machines.commit_on_mac(&mac.path("demo"), "newer");
+    git_run(
+        &machines.worktree_on_mac(),
+        &["merge", "-q", "--no-edit", "main"],
+    );
+    let base = "UPDATE dispatch SET base_commit = ?1";
+    database(mac).execute(base, [&newer]).expect("the base");
+
+    machines.return_it("no tests");
+    machines.mini_takes_it_up();
+    machines.mini.tick();
+    assert_eq!(machines.has_sent("has"), 1);
+    assert_eq!(machines.last("has")["dispatch"], machines.dispatches[0].id);
+    assert_eq!(machines.told_there(AGENT), [""; 0]);
+    machines.mini_takes_it_up();
+    assert_eq!(machines.has_sent("rework"), 2);
+    assert_eq!(machines.on_mini(), machines.on_mac(1));
+    assert_eq!(machines.told_there(AGENT).len(), 1);
+    assert_eq!(status(mac, 1), "in_progress");
+    assert_eq!(events(mac, 1, "rework_requested").len(), 1);
+    assert_eq!(machines.has_sent("not_started"), 0);
+}
+
+/// First the agent there does not get the reason, then no new one starts, and then the process
+/// is gone that was to see to it.
+#[test]
+fn a_rework_that_no_agent_begins_is_up_to_the_human_again() {
+    let (machines, _) = Machines::in_review("", "work");
+    let state = machines.mini.path("herdr.log.state");
+    machines.agent_is("blocked");
+    fs::write(state.join("prompt_blocked"), "").expect("write");
+    machines.return_it("no tests");
+    machines.mini_takes_it_up();
+    machines.pass_on();
+    machines.is_the_humans_turn(AGENT);
+    fs::remove_file(state.join("prompt_blocked")).expect("remove");
+
+    machines.agent_has_exited();
+    fs::write(state.join("agents_broken"), "").expect("write");
+    machines.return_it("no tests");
+    machines.mini_takes_it_up();
+    machines.pass_on();
+    machines.is_the_humans_turn("agent did not boot");
+    fs::remove_file(state.join("agents_broken")).expect("remove");
+
+    machines.return_it("no tests");
+    succeeded(machines.mac.tick());
+    // As if somebody else had set out to do it long ago.
+    let is_gone = "CREATE TRIGGER gone AFTER UPDATE OF rework ON received_dispatch
+                   WHEN NEW.rework IS NOT NULL BEGIN
+                     UPDATE received_dispatch SET rework_begun_at = '2026-12-01T00:00:00Z'
+                     WHERE id = NEW.id;
+                   END";
+    let mini = database(&machines.mini);
+    mini.execute_batch(is_gone).expect("a trigger");
+    machines.pass_on();
+    machines.pass_on();
+    machines.is_the_humans_turn("beginning the Rework was interrupted");
+    mini.execute_batch("DROP TRIGGER gone").expect("drop");
+
+    machines.return_it("no tests");
+    machines.mini_takes_it_up();
+    let started = machines.started_there();
+    let brief = machines.told_there(started.last().expect("an agent"));
+    assert_eq!(brief.len(), 1, "{started:?}");
+    assert_eq!(status(&machines.mini, 1), "in_progress");
+}
+
+#[test]
+fn a_machine_that_is_offline_gets_the_reason_once_it_is_back() {
+    let (machines, _) = Machines::in_review("", "work");
+    // Its last message about the agent has not left it yet.
+    machines.agent_has_exited();
+    machines.hub.fail(Some(Fault::Disconnect));
+    machines.mini.tick();
+    machines.hub.fail(None);
+    let long = jiff::SignedDuration::from_mins(20);
+    machines.hub.last_seen("mini", long);
+    succeeded(machines.mac.tick());
+    let mut rework = machines.mac.command(&["item", "rework", "S-1", "no tests"]);
+    let output = rework.output().expect("rework");
+    let warned = String::from_utf8_lossy(&output.stderr).to_string();
+    succeeded(output);
+    let expected = "mini is offline; it gets the reason once it is back";
+    assert!(warned.contains(expected), "{warned}");
+
+    machines.mini_takes_it_up();
+    let started = machines.started_there();
+    assert_eq!(started.len(), 1);
+    machines.pass_on();
+    machines.pass_on();
+    // That the earlier agent has exited does not matter any more.
+    assert_eq!(status(&machines.mac, 1), "in_progress");
+    assert_eq!(machines.last("agent")["status"], "gone");
+}
+
+/// An agent may still be at work then, and have done more than it has reported.
+#[test]
+fn a_cancelled_item_leaves_only_what_the_main_machine_does_not_have() {
+    for (file, is_committed) in [(None, true), (Some("more"), true), (Some("draft"), false)] {
+        let (machines, _) = Machines::in_review("", "work");
+        machines.mac.ok(&["item", "move", "S-1", "in-progress"]);
+        machines.agent_is("working");
+        let there = machines.worktree(1);
+        match file {
+            Some(file) if is_committed => drop(machines.commit(1, file)),
+            Some(file) => fs::write(there.join(file), "half").expect("write"),
+            None => {}
+        }
+        machines.mac.ok(&["item", "move", "S-1", "cancelled"]);
+        machines.mini_cleans_up();
+        // The human hears of what stays, but only once.
+        let told = || machines.mini.notifications().lines().count();
+        wait_until("mini has said what stays", || {
+            told() == usize::from(file.is_some())
+        });
+        machines.mini.tick();
+
+        assert_eq!(status(&machines.mini, 1), "cancelled");
+        let log = fs::read_to_string(log(&machines.mini)).expect("the log");
+        assert!(log.contains(&format!("\npane close {PANE}\n")), "{log}");
+        assert_eq!(there.exists(), !is_committed);
+        let told = machines.mini.notifications();
+        let Some(file) = file else {
+            assert_eq!(machines.refs_there(), "");
+            assert_eq!(told, "");
+            continue;
+        };
+        let last = ["log", "-1", "--format=%s", BRANCH];
+        let last = git(&machines.mini.path("demo"), &last);
+        assert_eq!(last, if is_committed { file } else { "work" });
+        assert_eq!(told.lines().count(), 1, "{told}");
+        assert!(told.contains("S-1"), "{told}");
+    }
+}

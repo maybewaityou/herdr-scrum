@@ -55,6 +55,7 @@ mod reports;
 mod reports_from_machines;
 mod review;
 mod rework;
+mod rework_elsewhere;
 mod screen;
 mod scripts;
 mod sessions;

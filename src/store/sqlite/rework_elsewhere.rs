@@ -24,7 +24,7 @@ use super::received::answer;
 use super::rework::{NewRework, return_in_tx};
 use super::shared_boards::shared_board;
 use super::told_agents::tell_status;
-use super::transitions::apply_transition;
+use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::agent_message::ToldStatus;
 use crate::domain::dispatch::{
@@ -126,6 +126,7 @@ impl Handling<'_> {
         }
         let item = item_of(tx, dispatch)?;
         return_in_tx(tx, &item, rework, true)?;
+        await_linked_agent(tx, &item)?;
         forget(tx, dispatch)?;
         forget_status(tx, dispatch)?;
         send(tx, dispatch, &item, payload, file)
@@ -167,8 +168,9 @@ impl Handling<'_> {
                 ],
             )?;
         }
+        // Its brief starts the work, so it does not have to pick that up first.
         self.0.execute(
-            "UPDATE item SET agent_name = ?2 WHERE id = ?1",
+            "UPDATE item SET agent_name = ?2, awaiting_agent_work = 0 WHERE id = ?1",
             params![dispatch.item_id, clean_text(Some(agent))],
         )?;
         Ok(())
