@@ -48,6 +48,7 @@ pub mod start_queue;
 pub mod sync;
 mod unsaved;
 pub mod watch;
+mod wip_limits;
 pub mod worktree;
 
 pub use backup::{auto_backup, automatic_backups, build_backup};
@@ -106,4 +107,5 @@ pub use unsaved::{
     EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, retro_text,
     run_editor, unsaved_items,
 };
+pub use wip_limits::{ExceededLimit, exceeded_limits};
 pub use worktree::uncommitted_review_warning;

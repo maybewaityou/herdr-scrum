@@ -1,5 +1,6 @@
-use serde::Deserialize;
-use std::collections::HashMap;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
@@ -163,7 +164,8 @@ pub struct Config {
     /// Merge and cleanup policy applied when an item moves Review -> Done.
     /// Read it through [`Config::finalize_for`].
     pub finalize: FinalizeConfig,
-    /// Soft WIP limits shown as warnings; they never block a move.
+    /// Soft WIP limits shown as warnings; they never block a move. Only the Start Queue
+    /// keeps to the one for In Progress.
     pub wip_limits: WipLimitsConfig,
     /// TUI behaviour: polling interval and mouse capture.
     pub ui: UiConfig,
@@ -596,11 +598,18 @@ impl UiConfig {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct WipLimitsConfig {
+    /// On each Machine, because only what runs on the same computer slows each other down.
+    /// Read it through [`Self::in_progress_on`].
     pub in_progress: Option<u32>,
+    /// On the whole board: every review takes place on the Main Machine.
     pub review: Option<u32>,
+    /// Instead of `in_progress`, on the Machines with these names.
+    #[serde(deserialize_with = "machine_limits")]
+    pub machines: BTreeMap<String, u32>,
 }
 
 impl WipLimitsConfig {
+    /// The limit of a status. That of In Progress is for a Machine without one of its own.
     pub fn limit_for(&self, status: crate::domain::Status) -> Option<u32> {
         match status {
             crate::domain::Status::InProgress => self.in_progress,
@@ -608,6 +617,27 @@ impl WipLimitsConfig {
             _ => None,
         }
     }
+
+    /// How many items may be In Progress on `machine`: `None` for this computer while it has
+    /// no name.
+    pub fn in_progress_on(&self, machine: Option<&str>) -> Option<u32> {
+        machine
+            .and_then(|name| self.machines.get(name).copied())
+            .or(self.limit_for(crate::domain::Status::InProgress))
+    }
+}
+
+/// A name that no Machine can have is a mistake, and its limit would never apply.
+fn machine_limits<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, u32>, D::Error> {
+    let limits = BTreeMap::<String, u32>::deserialize(deserializer)?;
+    let checked = limits.into_iter().map(|(name, limit)| {
+        let checked = crate::domain::machine_name(&name);
+        let checked = checked.map_err(|error| D::Error::custom(format!("{name:?}: {error}")))?;
+        Ok((checked, limit))
+    });
+    checked.collect()
 }
 
 /// Controls the brief sent to a newly started agent.
@@ -2171,6 +2201,38 @@ mod tests {
         assert_eq!(
             config.wip_limits.limit_for(crate::domain::Status::Ready),
             None
+        );
+    }
+
+    #[test]
+    fn a_machine_can_have_a_wip_limit_of_its_own() {
+        let limits = |toml: &str| toml::from_str::<Config>(toml).expect("config").wip_limits;
+        let machines = "[wip_limits.machines]\nmini = 2\n";
+        let both = limits(&format!("[wip_limits]\nin_progress = 4\n{machines}"));
+        assert_eq!(both.in_progress_on(Some("mini")), Some(2));
+        assert_eq!(both.in_progress_on(Some("air")), Some(4));
+        assert_eq!(both.in_progress_on(None), Some(4));
+
+        let only_mini = limits(machines);
+        assert_eq!(only_mini.in_progress_on(Some("mini")), Some(2));
+        assert_eq!(only_mini.in_progress_on(Some("air")), None);
+        assert_eq!(only_mini.in_progress_on(None), None);
+    }
+
+    #[test]
+    fn a_wip_limit_for_a_name_that_no_machine_can_have_is_an_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let limits = "[wip_limits]\nin_progress = 4\n[wip_limits.machines]\nmini = 2\n";
+        std::fs::write(&path, format!("{limits}\"Mac mini\" = 3\n")).expect("write");
+        let error = Config::load_from(&path).expect_err("a wrong name");
+        let ConfigError::Parse { source, .. } = &error else {
+            panic!("{error}");
+        };
+        assert_eq!(
+            source.message(),
+            "\"Mac mini\": the name of a machine must be 1 to 32 lowercase letters, digits or \
+             hyphens"
         );
     }
 

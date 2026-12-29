@@ -150,9 +150,17 @@ enforce = "warn"                     # off | warn(默认)| block
 
 ```toml
 [wip_limits]
-in_progress = 3
+in_progress = 4
 review = 5
+
+[wip_limits.machines]
+mini = 2
 ```
+
+- `in_progress` 是一块看板在你的每台[机器](commands.zh-CN.md#机器)上最多几项 In Progress,因为 Agent 只有在同一台电脑上才会互相拖慢。`[wip_limits.machines]` 给一台机器单独的数字,也可以写这台电脑在[同步服务](machines.zh-CN.md)上的名字。
+- 没有分配的工作项和分配给这台电脑的,都算在这台电脑上。没有连接同步服务时,这台电脑没有名字,所以分配给哪台机器就算在哪台机器上。没有工作项分配给其他机器时,这个上限就是整块看板的上限。
+- 移动时的警告只看被移动的工作项所在的机器。状态栏列出每台超出的机器,其他机器会写出名字:`超过 WIP 上限：进行中 mini 3/2`。
+- `review` 按整块看板计算,因为所有工作项都在这台电脑上审核。
 
 ## Sprint Review 与回顾
 

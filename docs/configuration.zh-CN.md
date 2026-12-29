@@ -31,7 +31,7 @@
 | `[sprint_planner]` `skills` | 规划器采用的工作流 | [需求工作流技能](sprints.zh-CN.md#需求工作流技能) |
 | `[sprint_planner]` `backend`、`command`、`args`、`timeout_secs` | 规划器运行什么命令 | [规划后端](sprints.zh-CN.md#规划后端) |
 | `[sprint_review]` `tag`、`tag_prefix` | 关闭冲刺时打 Git tag | [Sprint Review](sprints.zh-CN.md#sprint-review) |
-| `[wip_limits]` `in_progress`、`review` | 在途工作超过多少时警告,以及排队的工作项何时[启动](working-with-agents.zh-CN.md#排队启动) | [容量与 WIP 上限](sprints.zh-CN.md#容量与-wip-上限) |
+| `[wip_limits]` `in_progress`、`review`、`machines` | 在途工作超过多少时警告,以及排队的工作项何时[启动](working-with-agents.zh-CN.md#排队启动) | [容量与 WIP 上限](sprints.zh-CN.md#容量与-wip-上限) |
 | `[facilitator]` `enabled`、`standup_at`、`approval_after_mins`、`impediment_after_hours` | 提醒与障碍升级 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
 | `[notifications]` `enabled`、`command` | 桌面通知 | [通知](facilitator-and-notifications.zh-CN.md#通知) |
 | `[backup]` `dir`、`interval_hours`、`keep` | 自动备份 | [备份与恢复](commands.zh-CN.md#备份与恢复) |

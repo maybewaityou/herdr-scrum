@@ -157,10 +157,10 @@ minutes at most, and fails with `another worktree of ... is still being created`
 #### Start queue
 
 `item start <key>... --queue` starts what can start now and queues the rest. A queued item
-starts by itself once all its dependencies are Done and fewer items are In Progress than
-`[wip_limits] in_progress`; without that limit only the dependencies count. The first in the
-queue starts first, but one that waits for a dependency lets later ones pass. Nothing starts
-that a human has not queued.
+starts by itself once all its dependencies are Done and fewer items are In Progress on this
+computer than [`[wip_limits] in_progress`](#capacity-and-wip-warnings); without that limit
+only the dependencies count. The first in the queue starts first, but one that waits for a
+dependency lets later ones pass. Nothing starts that a human has not queued.
 
 - Every key has to be Ready and not queued already, or nothing happens. `--queue` and
   `--force` exclude each other. `--agent` and `--agent-arg` are kept for the start.
@@ -765,6 +765,10 @@ bypassing the DoD, with `reason`), `unfinished`, `feedback`,
   limit; the move still succeeds. Only the [start queue](#start-queue) keeps to
   `in_progress`. The TUI shows `WIP over: ...` in its status
   line. Archived items are not counted.
+- `in_progress` counts the items on each [machine](#machines) by itself, and
+  `[wip_limits.machines]` can give one another number. Items without a machine count for this
+  computer. A move only warns about the machine of its item: `In Progress has 3 item(s) on
+  mini; the WIP limit there is 2`. `review` counts the whole board.
 
 ### `report` shapes
 
@@ -1184,8 +1188,11 @@ agent_language = "en"         # briefs and agent replies: en | zh | any language
 claude = ["--dangerously-skip-permissions"]
 
 [wip_limits]
-in_progress = 3
-review = 5
+in_progress = 3           # on each machine
+review = 5                # on the whole board
+
+[wip_limits.machines]
+mini = 2                  # instead of in_progress, on this machine
 
 [backup]
 dir = "/path/to/backups"

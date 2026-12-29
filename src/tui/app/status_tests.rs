@@ -176,3 +176,48 @@ fn what_a_reload_has_to_say() {
     assert!(error.contains("no server"), "{error}");
     assert_eq!(chinese, format!("读取 Agent：{error}"));
 }
+
+/// All items but S-1 are assigned to `mini`, and S-4 goes back from Review.
+#[test]
+fn too_much_work_on_another_machine_is_said_with_its_name() {
+    let dir = tempfile::tempdir().expect("dir");
+    let say = || {
+        herdr_running(dir.path(), r#"echo '{"result":{"agents":[]}}'"#);
+        let mut app = board();
+        let limits = "[wip_limits]\nin_progress = 1\nreview = 0\n[wip_limits.machines]\nmini = 2";
+        app.config = toml::from_str::<Config>(limits).unwrap();
+        let theirs = ["S-2", "S-3", "S-4"].map(String::from);
+        let board = app.board.id;
+        app.store
+            .assign_items(board, &theirs, Some("mini"))
+            .unwrap();
+        app.reload();
+        let before = app.view.notice.to_string();
+
+        app.select_item("S-4");
+        app.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        let options = &app.view.move_picker.as_ref().expect("picker").options;
+        let target = options.iter().position(|to| *to == Status::InProgress);
+        app.view.move_picker.as_mut().unwrap().selected = target.expect("a legal move");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        let moved = app.view.status.to_string();
+        app.reload();
+        [before, moved, app.view.notice.to_string()]
+    };
+    assert_eq!(
+        say(),
+        [
+            "WIP over: Review 1/0",
+            "S-4 -> In Progress · In Progress has 3 item(s) on mini; the WIP limit there is 2",
+            "WIP over: In Progress mini 3/2",
+        ]
+    );
+    assert_eq!(
+        ui::in_chinese(say),
+        [
+            "超过 WIP 上限：评审 1/0",
+            "S-4 已移到“进行中” · “进行中”有 3 个工作项在 mini 上；那里的 WIP 上限是 2",
+            "超过 WIP 上限：进行中 mini 3/2",
+        ]
+    );
+}

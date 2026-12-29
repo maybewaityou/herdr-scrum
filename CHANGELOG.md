@@ -326,6 +326,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The token and the signing key are only in `hub.json` in the state directory, which only
   your user can read, and in no backup, log or output. Without a connection, herdr-scrum
   sends no requests. The database moves to schema v36 for the list of the machines.
+- `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
+  `mini = 2`. This computer can be named there as well.
 
 ### Changed
 
@@ -559,6 +561,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   closes it as well, in place of `?`.
 - A list in an overlay stays where it is while the selected entry is on the screen. Before, one
   that is longer than the overlay moved with every step below its first page.
+- `[wip_limits] in_progress` counts the items on each machine by itself instead of those of the
+  whole board, so what another machine works on no longer keeps the start queue waiting here.
+  Items that are not assigned count for this computer. The warning of a move and the status
+  line name the other machine that has too many: `WIP over: In Progress mini 3/2`. `review`
+  still counts the whole board, and nothing changes for a board whose items are all done
+  here. On a board in Chinese, the warning of a move is in Chinese now.
 - `M` on the board is now taken by the new `assign` action. If you had bound another action
   to `M` under `[keys]`, that binding is ignored until you also bind `assign` to a free key.
 

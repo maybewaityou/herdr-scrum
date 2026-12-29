@@ -252,9 +252,23 @@ starts the next item once fewer are In Progress.
 
 ```toml
 [wip_limits]
-in_progress = 3
+in_progress = 4
 review = 5
+
+[wip_limits.machines]
+mini = 2
 ```
+
+- `in_progress` is how many items of a board may be In Progress on each of your
+  [machines](commands.md#machines), because agents only slow each other down on the same
+  computer. `[wip_limits.machines]` gives a machine a number of its own, which can also be
+  the one that this computer has in the [hub](machines.md).
+- Items that are not assigned count for this computer, like those that are assigned to it.
+  Without a hub this computer has no name, so every assigned item counts for the machine that
+  it names. If nothing is assigned to another machine, the limit is that of the whole board.
+- A move warns about the machine of the item that you move. The status line lists every
+  machine with too many items, others by name: `WIP over: In Progress mini 3/2`.
+- `review` counts the whole board, because all items are reviewed on this computer.
 
 ## Sprint Review and Retrospective
 
