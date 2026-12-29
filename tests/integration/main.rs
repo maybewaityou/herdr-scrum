@@ -67,6 +67,7 @@ mod sync;
 mod tables;
 mod take_back;
 mod theme;
+mod told_agents;
 mod unmerged;
 mod unread_output;
 mod unsaved;

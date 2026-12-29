@@ -386,6 +386,10 @@ An item that you hand back to its agent, with `item move KEY in-progress`,
 it and stopped, even if it had stopped before. If the agent is Waiting for
 Approval at that moment, the item becomes Blocked and the command says so.
 
+The agent of an item can also be on [another
+machine](machines.md#while-an-agent-works-on-another-machine). That machine then says how it is,
+and `sync` on the main machine leaves the item alone.
+
 ## Several Herdr sessions
 
 A sync only judges the agents of the Herdr session it runs in. Items whose agent

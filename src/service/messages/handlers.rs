@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::base::{self, BASE};
 use super::commits::HAS;
 use super::stop::{let_go, stop};
-use super::{Handler, prompts, start};
+use super::{Handler, agents, prompts, start};
 use crate::config::Config;
 use crate::domain::dispatch::{START, STOP};
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT};
@@ -27,7 +27,7 @@ impl Handler for Handlers {
             PROMPT,
             NOT_DELIVERED,
         ];
-        format == MESSAGE_FORMAT && known.contains(&kind)
+        format == MESSAGE_FORMAT && (known.contains(&kind) || agents::is_known(kind))
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
@@ -50,6 +50,7 @@ impl Handler for Handlers {
             NOT_UNDERSTOOD => not_understood(message, handling),
             PROMPT => prompts::received(message, handling),
             NOT_DELIVERED => prompts::not_delivered(message, handling),
+            kind if agents::is_known(kind) => agents::handle(message, handling),
             _ => Ok(Outcome::NotUnderstood),
         }
     }

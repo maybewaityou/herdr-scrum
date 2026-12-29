@@ -12,6 +12,7 @@
 //! None waits for long either. Whoever handles one only writes to the database, see
 //! [`Handler`]. Files go in chunks, and between two of them everything else is passed on.
 
+mod agents;
 pub(super) mod base;
 pub(super) mod commits;
 pub(super) mod files;
@@ -33,7 +34,7 @@ pub(super) use self::files::Files;
 pub(super) use self::handlers::Handlers;
 use super::hub::{LIMIT, SOON};
 use super::live_connection;
-use super::notify::{notification_title, notify};
+use super::notify::{Undelivered, announce, notification_title, notify};
 use crate::config::Config;
 use crate::domain::{
     Failure, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Outcome, Outgoing, Topic,
@@ -78,6 +79,17 @@ pub(super) fn send(store: &mut Store, message: &NewMessage<'_>) -> Result<String
     let id = store.send_message(message)?;
     live_connection::wake(store);
     Ok(id)
+}
+
+/// Tell the human at once what the messages that were handled mean for them. Without this, it
+/// takes until the next sync if nobody has the board open. That sync also sends what could not
+/// be sent here, and says why if it cannot either.
+pub(super) fn announce_shared(store: &Store, config: &Config) {
+    for board in store.list_boards().unwrap_or_default() {
+        if let Ok(Some(_)) = store.shared_board(board.id) {
+            let _ = announce(store, &board, config, Undelivered::LeaveToSync);
+        }
+    }
 }
 
 /// Passes on the messages of this computer during one step. Only one process at a time does so.

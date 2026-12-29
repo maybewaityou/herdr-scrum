@@ -379,6 +379,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   stays as it is, also with `--json`. `hub follow` has it follow at once. Nothing is pushed to
   GitHub, and nothing is read or sent for boards that are not shared. The database moves to
   schema v42.
+- The main machine of a shared board shows how the agent of an item is that works on another
+  machine. That machine says within seconds when the agent works, stops, exits or is Waiting
+  for Approval, and when somebody there runs `item block` or `item unblock`. The item follows
+  that as it follows an agent on this computer, so cards, details, `standup` and the count of
+  what waits for you include it. Notifications and Escalations name the machine: `its agent on
+  mini is Waiting for Approval`. In `sync --json` such a change has a `machine`. While the
+  machine is offline the item stays as it is, and catches up afterwards. The database moves to
+  schema v45.
 - While a machine is offline, the cards of the items that are In Progress or Blocked on it
   say so, as in `▣ mini · offline 5m`. After 30 minutes the status line names the machine and
   these items, and the Facilitator sends one notification about them, once until the machine

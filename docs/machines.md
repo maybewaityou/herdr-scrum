@@ -125,6 +125,27 @@ board stops saying so within seconds after the machine is back.
 - While this computer does not reach the hub itself, it does not know which machines are
   offline. After two and a half minutes it shows and reports none.
 
+### While an agent works on another machine
+
+The board on the main machine shows an item whose agent [is on another
+machine](#have-agents-work-on-another-machine) like one whose agent is here. The other machine says how the agent is as soon as that changes, and when it runs
+`item block` or `item unblock`. With the [live
+connection](facilitator-and-notifications.md#live-connection) on both computers this takes
+seconds, without it a minute or two.
+
+- The item [follows its agent](working-with-agents.md#how-an-item-follows-its-agent) by the same
+  rules. Its card, the details, `standup` and the [count of what waits for
+  you](board.md#your-turn) go by that.
+- When an agent there needs you, the notification says where: `S-12 needs you: its agent on mini
+  is Waiting for Approval`. So does the reminder of the
+  [Facilitator](facilitator-and-notifications.md#facilitator). Answer the agent in Herdr on that
+  machine.
+- Only what the other machine says counts. That Herdr on the main machine does not know the agent
+  means nothing. Once the other machine says that the agent has exited, the item goes to Review
+  without a Completion Report.
+- While the other machine is offline, the item stays as it is. As soon as the machine is back, the
+  item catches up with what has happened there. A message that comes late does not undo a later one.
+
 ## Share a board
 
 ```bash
@@ -314,8 +335,9 @@ The reason is only known on the other machine, so ask there:
 
 The main machine can dispatch an item to a computer that has [joined its
 board](#open-a-board-on-another-machine). That computer starts an agent on it by itself, and
-tells the main machine whether it has started. Reviews, merges and what is Done stay with the
-main machine.
+tells the main machine whether it has started, and from then on [how the agent
+is](#while-an-agent-works-on-another-machine). Reviews, merges and what is Done stay with the main
+machine.
 
 ### Get a computer ready for it
 
