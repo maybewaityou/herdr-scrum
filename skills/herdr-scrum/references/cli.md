@@ -1540,4 +1540,5 @@ TUI.
 | `the database was not upgraded from schema ...` | The backup before the upgrade failed, so nothing was changed. Report the reason to the user; do not move or delete files in the state directory. |
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
 | `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive or delete the board. |
+| `doctor` warns that something in `[keys]` has no effect | The board ignores that entry, and everything else in the file counts. Tell the user; change their keys only when they ask. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

@@ -114,6 +114,54 @@ fn doctor_and_the_warning_of_a_command_say_where_a_misplaced_setting_belongs() {
     assert!(stderr.contains(&warning), "stderr: {stderr}");
 }
 
+/// Nothing of this makes the file invalid: the rest of it counts, and the exit status is the same.
+#[test]
+fn doctor_warns_of_what_has_no_effect_in_keys() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = temp.path().join("config");
+    let doctor = |text: &str| {
+        write_config(&config, text);
+        let output = herdr_scrum()
+            .arg("doctor")
+            .current_dir(temp.path())
+            .env("HERDR_BIN_PATH", "/nonexistent/herdr")
+            .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+            .env("HERDR_PLUGIN_STATE_DIR", temp.path().join("state"))
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .output()
+            .expect("run doctor");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+
+    let stdout = doctor(
+        "agent_language = \"zh\"\n[keys]\nstart = \"e\"\ndone = \"ctrl-d\"\nstrat = \"x\"\n\
+         workspace_mode = \"worktree\"\nreview = \"w\"\n",
+    );
+    let warnings: Vec<&str> = stdout.lines().filter(|it| it.contains("WARNING")).collect();
+    assert_eq!(
+        warnings,
+        [
+            "config: WARNING `[keys] done = \"ctrl-d\"` has no effect: a key is a single character",
+            "config: WARNING `[keys] start = \"e\"` has no effect: this is the key of `edit`",
+            "config: WARNING `[keys]` has no setting `strat`",
+            "config: WARNING `[keys]` has no setting `workspace_mode`; move it above the first \
+             `[...]`",
+        ]
+    );
+    assert!(stdout.contains("config: OK"), "{stdout}");
+    assert!(stdout.contains("agent language: zh"), "{stdout}");
+
+    // `rework` came later than `review`, so it leaves its key to that.
+    let stdout = doctor("[keys]\nreview = \"w\"\n");
+    assert!(!stdout.contains("WARNING"), "{stdout}");
+
+    let stdout = doctor("[wip_limits.machines]\ndefault_sprint_days = 7\n");
+    let error = "`[wip_limits.machines]` has no setting `default_sprint_days`; move it above the \
+                 first `[...]`\n";
+    assert!(stdout.contains(error), "{stdout}");
+}
+
 #[test]
 fn doctor_names_overrides_for_boards_that_do_not_exist() {
     let temp = tempfile::tempdir().expect("tempdir");

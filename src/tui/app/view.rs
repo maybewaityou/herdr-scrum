@@ -639,6 +639,8 @@ pub struct BoardView {
     /// their WIP limit.
     pub notice: StatusText,
     pub notice_is_error: bool,
+    /// What in `[keys]` has no effect. It is only a warning: the rest of the config counts.
+    pub ignored_keys: StatusText,
     /// The plugin was updated while this board was open, which still runs the
     /// version before.
     pub new_version: bool,
