@@ -49,7 +49,8 @@ pub struct KnownProgress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DueProgress {
     pub received: ReceivedDispatch,
-    pub known: KnownProgress,
+    /// `None` if it was told nothing yet: then it knows the item as its `start` message has it.
+    pub known: Option<KnownProgress>,
     /// Whether the Main Machine wants the last one, because it has taken the item back.
     pub is_last: bool,
     /// Whether the agent had not started by then. The item is as the `start` message has it.
@@ -59,15 +60,16 @@ pub struct DueProgress {
 }
 
 fn map_due(row: &Row<'_>) -> Result<DueProgress, StoreError> {
-    let received = map_received(row)?;
-    let commit: Option<String> = row.get("known_commit")?;
-    let known = KnownProgress {
-        commit: commit.unwrap_or_else(|| received.start.base.commit.clone()),
-        tree: row.get("known_tree")?,
-        left_out: row.get("known_left_out")?,
+    let known = match row.get("known_commit")? {
+        Some(commit) => Some(KnownProgress {
+            commit,
+            tree: row.get("known_tree")?,
+            left_out: row.get("known_left_out")?,
+        }),
+        None => None,
     };
     Ok(DueProgress {
-        received,
+        received: map_received(row)?,
         known,
         is_last: row.get("is_last")?,
         not_begun: row.get("not_begun")?,

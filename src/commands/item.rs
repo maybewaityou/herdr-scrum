@@ -1096,6 +1096,9 @@ pub(super) fn print_start(outcome: &StartOutcome) {
             println!("agent args: {}", outcome.agent_args.join(" "));
         }
         println!("mode: {}", outcome.workspace_mode);
+        if let Some(earlier_work) = &outcome.earlier_work {
+            println!("earlier: {earlier_work}");
+        }
         if let Some(warning) = &outcome.warning {
             println!("warning: {warning}");
         }
@@ -1119,6 +1122,9 @@ pub(super) fn print_start(outcome: &StartOutcome) {
         println!("agent args: {}", outcome.agent_args.join(" "));
     }
     println!("mode:      {}", outcome.workspace_mode);
+    if let Some(earlier_work) = &outcome.earlier_work {
+        println!("earlier:   {earlier_work}");
+    }
     if let Some(warning) = &outcome.warning {
         println!("warning:   {warning}");
     }

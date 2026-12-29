@@ -25,6 +25,37 @@ SQLite link step rejects a second start as a final guard. If you edit the item
 during the setup, the agent gets the new text; if you move it out of Ready, no
 agent starts.
 
+### Earlier work
+
+An item that is started again, for example after you have put it back to Ready or [taken it
+back](machines.md#take-an-item-back) from another machine, does not begin from scratch if somebody
+has already done a part of it:
+
+- **commits** on its branch, such as `scrum/demo/s-12`, that the [Base Branch](#base-branch)
+  lacks;
+- **changes that are not committed** in its worktree. Those that have come back from another
+  machine are kept at `refs/scrum/saved/s-12`. The start puts them into the worktree, still
+  uncommitted. Which of them were staged is not kept.
+
+The new agent goes on with them. Its brief says on which machine that was done, where to find it,
+and to look at `git log` and `git diff` before anything else. If the item was [returned for
+Rework](review-and-merge.md#rework), the reasons are in the brief as well. The command and the board
+say what the agent goes on with:
+
+```text
+earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/demo/s-12
+```
+
+- Such an item always starts in a [worktree](#worktree), also if the board has another workspace
+  mode: only there does the agent find the branch.
+- Nothing in the worktree is overwritten. If it has other changes than those that are kept, the
+  agent goes on with what is in the worktree. The start and the brief name the reference with the
+  others.
+- Kept changes only count as long as the branch is at the commit that they were made on.
+
+On [another machine](machines.md#earlier-work-on-another-machine), the agent gets all of this as
+well.
+
 ### Several items at once
 
 To start several items at once, mark them with `Space` and press `s`, or pass
@@ -152,7 +183,8 @@ The first start creates (or checks out) a branch named
 `scrum/<board-slug>/<item-key>`, opens the worktree as a dedicated Herdr
 workspace grouped with the repository workspace, and runs the agent there; the
 task brief's `{repo_root}` points at the worktree path. Restarting the same
-item reuses its worktree by branch instead of creating another checkout, and a
+item reuses its worktree by branch instead of creating another checkout, so the
+new agent [goes on with what is there](#earlier-work), and a
 failed start only closes the Herdr tab/workspace — the checkout and any
 uncommitted work are left on disk. With `[finalize] agent` configured, the
 Review → Done gate removes the worktree and the item's branch after the merge.
@@ -287,14 +319,15 @@ in `[start]`; unknown placeholders are kept as-is and `doctor` lists them:
 ```
 
 Placeholders: `{key}`, `{title}`, `{kind}`, `{priority}`, `{points}`, `{repo_root}`,
-`{description}`, `{acceptance}`, `{rework_reasons}` (why the item was returned from Review
+`{description}`, `{acceptance}`, `{earlier_work}` (what somebody has done on the item
+before, empty if nobody has, see [Earlier work](#earlier-work)), `{rework_reasons}` (why the item was returned from Review
 so far, empty if it never was, see [Rework](review-and-merge.md#rework)),
 `{definition_of_done}` (see [Definition of Done](review-and-merge.md#definition-of-done)),
 `{commit_instructions}` (the steps before the report in `worktree` mode, empty in `shared`
 and `per-item`), and `{report_instructions}` (the commands to report completion or a
 blocker, see [Completion Report](review-and-merge.md#completion-report)). A custom
 `worktree` brief that omits `{commit_instructions}` still gets these steps appended, so the
-finalize merge cannot silently miss uncommitted work; `{rework_reasons}` and
+finalize merge cannot silently miss uncommitted work; `{earlier_work}`, `{rework_reasons}` and
 `{report_instructions}` are appended to every brief that omits them. Unset fields render
 as `(none)`. The built-in template is used when neither field is set.
 

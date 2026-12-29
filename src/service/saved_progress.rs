@@ -11,7 +11,8 @@
 //! unless somebody has already gone on with the item.
 //!
 //! A commit with what was not committed over there never gets on the branch. It stays at the ref,
-//! on top of the commit that the branch is at.
+//! on top of the commit that the branch is at, and the next agent gets it as Earlier Work, see
+//! [`super::earlier_work`].
 
 use std::collections::HashSet;
 use std::fs;
@@ -350,7 +351,9 @@ fn place(
             }
         }
     }
-    // It contains all that the branch had, so the warning about lost commits cannot come.
+    // It contains all that the branch had, so the warning about lost commits cannot come. The other
+    // one can: changes in the worktree here that had gone to that Machine make place for what has
+    // become of them there. They are kept too, see `earlier_work::sent_elsewhere`.
     move_branch(board, item, repo, commit)?;
     Ok(Placed::Moved)
 }

@@ -63,6 +63,9 @@ pub enum EventKind {
     Dispatched,
     /// No agent has started at the Machine that the item was dispatched to; the note says why.
     DispatchFailed,
+    /// The Main Machine has sent Earlier Work, and this computer had other work on the item.
+    /// The note says where that is kept.
+    OwnWorkKept,
     Linked,
     Unlinked,
     Ranked,
@@ -156,6 +159,7 @@ impl EventKind {
         EventKind::QueuedStartFailed,
         EventKind::Dispatched,
         EventKind::DispatchFailed,
+        EventKind::OwnWorkKept,
         EventKind::Linked,
         EventKind::Unlinked,
         EventKind::Ranked,
@@ -221,6 +225,7 @@ impl EventKind {
             EventKind::QueuedStartFailed => "queued_start_failed",
             EventKind::Dispatched => "dispatched",
             EventKind::DispatchFailed => "dispatch_failed",
+            EventKind::OwnWorkKept => "own_work_kept",
             EventKind::Linked => "linked",
             EventKind::Unlinked => "unlinked",
             EventKind::Ranked => "ranked",

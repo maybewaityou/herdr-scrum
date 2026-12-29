@@ -49,6 +49,9 @@ impl StartReport {
                     let note = status_text!("{} prompt warning: {}", key, error);
                     self.notes.push(note);
                 }
+                if let Some(earlier_work) = &outcome.earlier_work {
+                    self.note(StatusText::from(earlier_work));
+                }
                 if let Some(warning) = outcome.warning {
                     self.note(StatusText::verbatim(warning));
                 }
@@ -65,6 +68,9 @@ impl StartReport {
             Ok(outcome) => outcome,
             Err(error) => return self.fail(&key, &error),
         };
+        if let Some(earlier_work) = &outcome.earlier_work {
+            self.note(StatusText::from(earlier_work));
+        }
         if let Some(warning) = outcome.warning {
             self.note(StatusText::verbatim(one_line(&warning)));
         }
@@ -784,7 +790,11 @@ impl App {
                         short_commit(&outcome.base_commit).to_string(),
                     ],
                 );
-                prompts.push(format!("{}: {}", item.key, ui::translate(&plan)));
+                let mut prompt = format!("{}: {}", item.key, ui::translate(&plan));
+                if let Some(earlier_work) = &outcome.earlier_work {
+                    prompt = format!("{prompt}\n{}", ui::translate(earlier_work));
+                }
+                prompts.push(prompt);
                 warning = warning.or(outcome.warning);
                 continue;
             }

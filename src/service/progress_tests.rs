@@ -15,6 +15,7 @@ use rusqlite::Connection;
 
 use super::bundle::Destination;
 use super::bundle::tests::{commit, everything_in, git, identify, path};
+use super::earlier_work::EarlierWork;
 use super::flow::{cancel_sprint, close_sprint};
 use super::hub::tests::Computer;
 use super::hub::{check_in_with, connect, invite, status};
@@ -139,6 +140,30 @@ impl Pair {
         database(&self.mini).execute(earlier, []).expect("earlier");
         self.dispatch = dispatched(&database(&self.mac), "S-1", "mini");
         self.has_arrived();
+    }
+
+    /// The same with Earlier Work, which the agent has in its worktree.
+    fn dispatch_again_with(&mut self, commit: &str, changes: Option<&str>) {
+        self.dispatch_again();
+        // The commits come with the message.
+        let all = format!("+{}:refs/scrum/incoming/s-1", changes.unwrap_or(commit));
+        let origin = repo(&self.mac);
+        git(&repo(&self.mini), &["fetch", "-q", path(&origin), &all]);
+        let work = serde_json::json!({ "from": "mini", "commit": commit, "changes": changes });
+        let continues = "UPDATE received_dispatch
+                         SET payload = json_set(payload, '$.format', 2, '$.continue', json(?1))
+                         WHERE id = ?2";
+        let values = [&work.to_string(), &self.dispatch.id];
+        let changed = database(&self.mini).execute(continues, values);
+        assert_eq!(changed.expect("the earlier work"), 1);
+    }
+
+    /// The last message says that everything is as `mac` has sent it, and brings no file.
+    fn assert_is_as_given(&self, commit: &str, changes: Option<&str>) {
+        let payload = self.payload();
+        assert_eq!(payload["commit"], commit);
+        assert_eq!(payload["changes"].as_str(), changes);
+        assert_eq!(self.messages().pop().expect("a message").file, None);
     }
 
     fn write(&self, name: &str, content: &str) {
@@ -490,15 +515,22 @@ fn a_machine_that_is_online_sends_its_last_changes_when_the_item_is_taken_back()
     assert_eq!(awaited(&pair), None);
     assert_eq!(pair.history().len(), 2);
     assert_eq!(pair.item().status, Status::Ready);
-    // As the documentation says how to have it in a worktree.
-    let place = worktree(&pair.mac);
-    git(
-        &repo(&pair.mac),
-        &["worktree", "add", "-q", path(&place), BRANCH],
+    // The next agent goes on with all of it.
+    let (item, origin) = (pair.item(), repo(&pair.mac));
+    let demo = pair.mac.store.board_by_id(pair.demo.id).expect("look up");
+    let demo = demo.expect("demo");
+    let earlier = EarlierWork::find(&pair.mac.store, &demo, &item, &origin, &pair.base);
+    let mut earlier = earlier.expect("look").expect("earlier work");
+    assert_eq!(
+        earlier.message("S-1").to_string(),
+        format!("S-1 goes on with the commits and the uncommitted changes on {BRANCH}")
     );
-    git(&place, &["cherry-pick", "--no-commit", SAVED]);
+    let place = worktree(&pair.mac);
+    git(&origin, &["worktree", "add", "-q", path(&place), BRANCH]);
+    earlier.restore(&place).expect("restore");
     let draft = fs::read_to_string(place.join("draft"));
     assert_eq!(draft.expect("the draft"), "nearly");
+    assert_eq!(git(&place, &["status", "--porcelain"]), "?? draft");
     assert_eq!(pair.branch(), Some(second.clone()));
     // That was the last one, and `mini` keeps everything.
     pair.write("draft", "changed by somebody");
@@ -552,6 +584,77 @@ fn an_agent_that_has_not_started_yet_has_nothing_new() {
     let payload = pair.payload();
     assert_eq!(payload["commit"], pair.base.as_str());
     assert_eq!(payload["changes"], serde_json::Value::Null);
+}
+
+/// The Main Machine has that already: it is what it has sent itself.
+#[test]
+fn earlier_work_is_only_sent_back_once_it_has_changed() {
+    let mut pair = Pair::new();
+    let first = commit(&worktree(&pair.mini), "one");
+    pair.write("draft", "half");
+    pair.tell();
+    pair.pass_on();
+    pair.is_offline();
+    pair.take_back();
+    let changes = pair.on_mac(SAVED).expect("saved");
+    // The worktree on `mini` is as the agent there has left it, and so as `mac` has it.
+    pair.dispatch_again_with(&first, Some(&changes));
+    assert_eq!(pair.tell(), 0);
+
+    pair.write("draft", "nearly");
+    assert_eq!(pair.tell_later(), 1);
+    pair.pass_on();
+    assert_eq!(pair.file("draft"), "nearly");
+
+    pair.write("draft", "half");
+    assert_eq!(pair.tell_later(), 1);
+    pair.pass_on();
+    pair.assert_is_as_given(&first, Some(&changes));
+    assert_eq!(pair.payload()["last"], false);
+    assert_eq!(pair.tell_later(), 0);
+
+    pair.is_online();
+    pair.take_back();
+    assert_eq!(pair.hears_of_it(), 1);
+    pair.pass_on();
+    pair.assert_is_as_given(&first, Some(&changes));
+    assert_eq!(pair.payload()["last"], true);
+    pair.assert_can_go_on(&first);
+    assert_eq!(pair.file("draft"), "half");
+
+    // The agent has thrown the draft away, which is news as well.
+    pair.dispatch_again_with(&first, Some(&changes));
+    fs::remove_file(worktree(&pair.mini).join("draft")).expect("remove");
+    assert_eq!(pair.tell(), 1);
+    pair.pass_on();
+    assert_eq!(pair.payload()["commit"], first.as_str());
+    assert_eq!(pair.payload()["changes"], serde_json::Value::Null);
+    assert_eq!(pair.on_mac(SAVED), Some(first));
+}
+
+/// Nobody has put the work into the worktree there yet, so that must not count as thrown away.
+#[test]
+fn earlier_work_stays_if_the_next_agent_has_not_started_yet() {
+    let mut pair = Pair::new();
+    let first = commit(&worktree(&pair.mini), "one");
+    pair.write("draft", "half");
+    pair.tell();
+    pair.pass_on();
+    pair.is_offline();
+    pair.take_back();
+    let changes = pair.on_mac(SAVED).expect("saved");
+    pair.dispatch_again_with(&first, Some(&changes));
+    let waits = "UPDATE received_dispatch SET step = 'waiting' WHERE superseded_at IS NULL";
+    database(&pair.mini).execute(waits, []).expect("waits");
+    fs::remove_file(worktree(&pair.mini).join("draft")).expect("remove");
+
+    pair.is_online();
+    pair.take_back();
+    assert_eq!(pair.hears_of_it(), 1);
+    pair.pass_on();
+    pair.assert_is_as_given(&first, Some(&changes));
+    pair.assert_can_go_on(&first);
+    assert_eq!(pair.file("draft"), "half");
 }
 
 #[test]

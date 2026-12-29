@@ -14,12 +14,14 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Context;
 use jiff::Timestamp;
 
 use super::auto_review::tab::Alive;
+use super::earlier_work::tree_of;
 use super::finalize::rev_parse;
 use super::live_connection;
 use super::messages::files::Files;
@@ -195,7 +197,7 @@ fn tell_one(store: &mut Store, due: &DueProgress) -> anyhow::Result<bool> {
 
 fn look(store: &Store, due: &DueProgress, now: Timestamp) -> anyhow::Result<Seen> {
     let start = &due.received.start;
-    let as_given = || News::Some(State::as_given(start)).into();
+    let as_given = || News::Some(State::as_given(start, None)).into();
     let board = match due.received.item_id.filter(|_| !due.not_begun) {
         Some(item) => store.board_of_item(item)?,
         None => None,
@@ -251,9 +253,16 @@ fn look(store: &Store, due: &DueProgress, now: Timestamp) -> anyhow::Result<Seen
         file: None,
         problem,
     };
-    let is_news = |state: &State| due.is_last || state.known != due.known;
+    let given = State::as_given(start, Some(repo));
+    let known = due.known.as_ref().unwrap_or(&given.known);
+    let is_news = |state: &State| due.is_last || state.known != *known;
     if !is_news(&state) {
         return Ok(News::None(state.problem).into());
+    }
+    if state.known == given.known {
+        // The Main Machine has these commits itself.
+        let problem = state.problem;
+        return Ok(News::Some(State { problem, ..given }).into());
     }
     let files = Files::of(store)?;
     let mut size = state.pack(&snapshot, &files, &start.base)?;
@@ -288,15 +297,20 @@ fn look(store: &Store, due: &DueProgress, now: Timestamp) -> anyhow::Result<Seen
 }
 
 impl State {
-    /// The item as the Main Machine has given it to this computer.
-    fn as_given(start: &StartPayload) -> Self {
+    /// The item as the Main Machine has given it to this computer. Without the repository,
+    /// nobody can compare that with anything else.
+    fn as_given(start: &StartPayload, repo: Option<&Path>) -> Self {
+        let (commit, changes) = start.given();
+        let tree = repo
+            .zip(changes)
+            .and_then(|(repo, changes)| tree_of(repo, changes).ok());
         Self {
             known: KnownProgress {
-                commit: start.base.commit.clone(),
-                tree: None,
+                commit: commit.to_string(),
+                tree,
                 left_out: false,
             },
-            changes: None,
+            changes: changes.map(str::to_string),
             file: None,
             problem: None,
         }

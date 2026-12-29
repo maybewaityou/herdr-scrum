@@ -89,6 +89,10 @@ _Avoid_: CI run, build, test run
 The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address. An item that is at another **Machine** goes back there; the **Dispatch** goes on.
 _Avoid_: Changes requested, retry, reopen
 
+**Earlier Work**:
+What somebody has done on an item before it is started again: the commits on its branch that the **Base Branch** lacks, and the changes that nobody has committed. The next **Developer Agent** goes on with it, also at another **Machine**. After a **Rework** it is just the work. In Chinese it is 已有的进度.
+_Avoid_: Progress, partial work, checkpoint, WIP
+
 **Your Turn**:
 When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, its **Reviewer** or **Finalizer** is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance**, the merge or a start from the **Start Queue** could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
 _Avoid_: Attention needed, alert, action required
@@ -152,7 +156,7 @@ Ending a **Dispatch** so that the item is Ready on its **Main Machine** again an
 _Avoid_: Recall, revoke, withdraw, reclaim
 
 **Saved Progress**:
-How far the work on an item at another **Machine** had come at one moment, as its **Main Machine** keeps it: the commits, and what was not committed yet. There is only the newest one, apart from the branch of the item, and a **Completion Report** ends it. In Chinese it is 存下的进度.
+How far the work on an item at another **Machine** had come at one moment, as its **Main Machine** keeps it: the commits, and what was not committed yet. There is only the newest one, apart from the branch of the item, and a **Completion Report** ends it. Once the item is taken back, it is **Earlier Work** for the next agent. In Chinese it is 存下的进度.
 _Avoid_: Checkpoint, snapshot, draft, partial report
 
 **Bundle**:
