@@ -159,6 +159,13 @@ another reason: as `start_failed` for `item start` and `item rework`, and as
 One worktree of a repository is created at a time. A start waits for the others, for ten
 minutes at most, and fails with `another worktree of ... is still being created` after that.
 
+If somebody has already done a part of the item, the new agent goes on with it: with the
+commits on its branch that the base branch lacks, and with changes that are not committed, in
+its worktree or at `refs/scrum/saved/s-12`. Its brief says where that was done and where to
+look. `earlier_work` in the JSON says what it goes on with, and is `null` otherwise. Such an
+item starts in a worktree in every `workspace_mode`. If the worktree has other changes than the
+saved ones, it stays as it is, and `warning` names the reference of the others.
+
 #### Start queue
 
 `item start <key>... --queue` starts what can start now and queues the rest. A queued item
@@ -210,6 +217,10 @@ the main machine of a [shared board](#hub) that the other one has joined.
 
 - The other machine gets the text of the item, the commit of the base branch here with the
   commits that it lacks, and the Definition of Done, `setup` and language of this computer.
+- What somebody has already done on the item goes along as well, with the changes that are not
+  committed. The worktree here stays as it is; its changes are also kept at
+  `refs/scrum/outgoing/s-12`. What only the other machine has of the item is kept there, at
+  `refs/scrum/kept/s-12-...`, and its history there says so (`own_work_kept`).
 - The conditions are those of a start here. It is also refused if the machine is offline, has
   not joined the board or gets [no new items](#machines), or if the item is on its way already
   (`S-1 has been dispatched to mini; take it back first`). Nothing is started then. With
@@ -217,7 +228,7 @@ the main machine of a [shared board](#hub) that the other one has joined.
   only for this computer.
 - The command does not wait for the agent. It prints `dispatched S-1 to mini; ...`, and with
   `--json` an object with `key`, `machine`, `dispatch`, `agent`, `branch`, `base_branch`,
-  `base_commit`, `setup`, `dry_run` and `warning`.
+  `base_commit`, `setup`, `dry_run`, `earlier_work` and `warning`.
 - The item stays Ready until its agent is at work. Meanwhile `dispatch` in `item show --json` has
   `id`, `machine`, `base`, `dispatched_at`, `started_at` (`null` until then) and
   `reported_at`; `item list --json` has the same for such items only. `item move KEY in-progress`
@@ -225,7 +236,10 @@ the main machine of a [shared board](#hub) that the other one has joined.
 - If nobody there picks it up within two minutes, or the agent cannot start, the item stays
   Ready with a `dispatch_failed` event whose note says why, and waits for the human. Nothing is
   tried again.
-- Events: `dispatched` (`to mini from main at 1f0c5b0`), then `started` (`scrum-shop-s-12 on
+- A machine with an older herdr-scrum cannot go on with earlier work. Its `dispatch_failed` says
+  `mini does not understand it; update herdr-scrum there`: tell the user.
+- Events: `dispatched` (`to mini from main at 1f0c5b0`, and `, with the earlier work up to
+  9b2d7f3` if there is any), then `started` (`scrum-shop-s-12 on
   mini`) or `dispatch_failed`.
 - `--dry-run` says what would be sent, and does not ask the hub.
 

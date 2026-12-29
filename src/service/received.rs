@@ -13,6 +13,7 @@ use anyhow::{Context, bail};
 
 use super::PreparationStep;
 use super::bundle::{self, Bundle, BundleError, Destination};
+use super::earlier_work::EarlierWork;
 use super::finalize::{branch_is_merged, rev_parse};
 use super::incoming::move_branch;
 use super::live_connection;
@@ -220,7 +221,16 @@ fn start(
     };
     let item = unlinked.as_ref().unwrap_or(item);
     take_in_commits(store, repo, dispatch)?;
-    place_branch(board, item, repo, &start.base.commit)?;
+    match &start.continues {
+        Some(continues) => {
+            let base = &start.base.commit;
+            let work = EarlierWork::take_over(store, board, item, repo, continues, base)
+                .context("take over the work that was done on it before")?;
+            options.earlier_work = Some(work);
+            options.from_commit = Some(continues.commit.clone());
+        }
+        None => place_branch(board, item, repo, &start.base.commit)?,
+    }
     start_queued(store, board, item, queued.id, &options, report)
 }
 
@@ -251,12 +261,29 @@ fn stop_agents(store: &Store, herdr: &Herdr, board: &Board, item: &Item) -> anyh
 }
 
 /// Have the commit that the work begins at in this repository, and at `refs/remotes/hub/` for
-/// the Base Branch, which is what the agent merges in the end.
+/// the Base Branch, which is what the agent merges in the end. Earlier Work goes to where all
+/// commits of the item go that come from the Main Machine.
 fn take_in_commits(store: &Store, repo: &Path, dispatch: &ReceivedDispatch) -> anyhow::Result<()> {
-    let base = &dispatch.start.base;
+    let start = &dispatch.start;
+    let base = &start.base;
     let to = Destination::Branch(&base.branch);
+    let files = Files::of(store)?;
+    let file = dispatch
+        .file
+        .as_deref()
+        .map(|name| (files.path(name), name));
+    let bundle = file.as_ref().map(|(file, sha256)| Bundle { file, sha256 });
     // Several items can arrive at once.
     let _alone = hold_worktrees(repo, CREATION_LIMIT)?;
+    let bundle = match &start.continues {
+        Some(work) => {
+            // It contains the commit of the Base Branch, which then needs no Bundle.
+            let all = Destination::Item(&start.key);
+            bundle::receive(repo, bundle, work.newest(), all)?;
+            None
+        }
+        None => bundle,
+    };
     // A newer one may have been here first, and what is there must not go back.
     if let Some(newest) = rev_parse(repo, &to.reference())
         && bundle::has(repo, &base.commit)?
@@ -264,12 +291,6 @@ fn take_in_commits(store: &Store, repo: &Path, dispatch: &ReceivedDispatch) -> a
     {
         return Ok(());
     }
-    let files = Files::of(store)?;
-    let file = dispatch
-        .file
-        .as_deref()
-        .map(|name| (files.path(name), name));
-    let bundle = file.as_ref().map(|(file, sha256)| Bundle { file, sha256 });
     bundle::receive(repo, bundle, &base.commit, to)?;
     Ok(())
 }

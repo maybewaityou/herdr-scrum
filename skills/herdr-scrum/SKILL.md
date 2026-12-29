@@ -690,6 +690,14 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 `--agent` is optional: it defaults to `[review] agent`, then
 `default_agent_kind`, then `claude`.
 
+### Earlier work
+
+If your brief says that an agent has already done a part of the item, do not start over. Look at
+that first, with the `git log`, `git status` and `git diff` commands from the brief: the commits
+are on your branch, and what was not committed is in your worktree. If the brief also names a
+reference with other work, such as `refs/scrum/kept/s-12-0b0e5c1a`, take over what is still
+needed from it, and mention in your summary what you left out.
+
 ### Rework
 
 When a human or Automatic Review returns your item, you get a message with the reason,

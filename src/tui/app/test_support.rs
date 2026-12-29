@@ -268,6 +268,7 @@ pub(super) fn outcome(key: &str) -> StartOutcome {
         agent_args: Vec::new(),
         dry_run: false,
         prompt_error: None,
+        earlier_work: None,
         warning: None,
         left_open: Default::default(),
     }

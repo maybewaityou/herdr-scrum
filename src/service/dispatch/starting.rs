@@ -13,11 +13,13 @@ use std::time::Duration;
 use anyhow::Context;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{NewDispatch, pack_missing, repository, start_payload};
+use super::{NewDispatch, Parcel, pack_earlier_work, pack_missing, repository, start_payload};
 use crate::config::Config;
 use crate::domain::dispatch::{Base, DispatchEnd};
 use crate::domain::{Item, Message, event_note};
 use crate::hub::{Hub, HubError, Withdrawn};
+use crate::service::earlier_work::EarlierWork;
+use crate::service::finalize::rev_parse;
 use crate::service::messages::Exchange;
 use crate::service::start::default_agent_kind;
 use crate::service::worktree::base_branch_for_start;
@@ -182,19 +184,32 @@ fn replace(
     let configured = config.base_branch_for(&board.slug);
     let base_branch = base_branch_for_start(repo, &before, &branch, configured.as_deref())?;
     let machine = dispatch.machine.as_str();
-    let packed = pack_missing(store, Some(exchange), &board, repo, &base_branch, machine)?;
-
-    let base = Base {
+    let commit = rev_parse(repo, &format!("refs/heads/{base_branch}"));
+    let mut base = Base {
+        commit: commit.with_context(|| format!("look up the branch {base_branch}"))?,
         branch: base_branch,
-        commit: packed.commit,
     };
+    let exchange = Some(exchange);
+    let earlier_work = EarlierWork::find(store, &board, &before, repo, &base.commit)?;
+    let parcel = if let Some(work) = earlier_work {
+        pack_earlier_work(store, exchange, &board, &before, &work, base, machine)?
+    } else {
+        let packed = pack_missing(store, exchange, &board, repo, &base.branch, machine)?;
+        base.commit = packed.commit;
+        Parcel {
+            base,
+            continues: None,
+            file: packed.sha256,
+        }
+    };
+    let file = parcel.file.clone();
     let agent = default_agent_kind(config, starting.agent.clone());
-    let start = start_payload(&board, config, &item(store)?, base, &agent);
+    let start = start_payload(store, &board, config, &item(store)?, parcel, &agent)?;
     let new = NewDispatch {
         board_id: board.id,
         machine,
         start: &start,
-        file: packed.sha256.as_deref(),
+        file: file.as_deref(),
         replaces: Some(&dispatch.id),
         turn: None,
     };
