@@ -236,6 +236,26 @@ fn an_excluded_machine_finishes_what_it_has() {
     assert_eq!(status(&machines.mac, 1), "ready");
 }
 
+/// It has turned out to be hard, and the human wants only easy items there from now on.
+#[test]
+fn a_machine_finishes_what_has_become_too_hard_for_it() {
+    let (machines, _) = Machines::in_review("", "work");
+    let config = "[machines.mini]\nmax_difficulty = \"easy\"\n\
+                  [machines.mac]\nmax_difficulty = \"easy\"\n";
+    machines.mac.configure(config);
+    machines
+        .mac
+        .ok(&["item", "edit", "S-1", "--difficulty", "hard"]);
+    machines.agent_has_exited();
+    machines.return_it("no tests");
+    machines.mini_takes_it_up();
+    assert_eq!(machines.started_there().len(), 1);
+    let second = machines.commit(1, "tests");
+    machines.reported(&second);
+    machines.mac.ok(&["item", "move", "S-1", "done", "--force"]);
+    assert_eq!(status(&machines.mac, 1), "done");
+}
+
 /// The human returns it while the agent is still there. The Reviewer does so after the agent has
 /// exited, and the Finalizer when a new one has done its part.
 #[test]

@@ -38,8 +38,8 @@ use crate::service::refine;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
     LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn, Undelivered,
-    announce, arrived_reports, block_item, chosen_queue, edit_item_interactive, focus_item,
-    guard_assignable, move_many, move_one, planner_cwd, refresh_item_badges,
+    announce, arrived_reports, block_item, chosen_queue, copy_item, edit_item_interactive,
+    focus_item, guard_new_item, move_many, move_one, planner_cwd, refresh_item_badges,
     refresh_workspace_summary, release_items, report_completion, rework_item, send_prompt,
     take_in_arrived, take_in_by_hand, unblock_item, update_item,
 };
@@ -324,7 +324,7 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         machine: args.machine,
     };
 
-    guard_assignable(ctx.config, None, new.machine.as_deref())?;
+    guard_new_item(ctx.config, &new)?;
     let mut item = store.create_item(board.id, &new, sprint_id)?;
     if let Some(parent) = args.parent.as_deref() {
         item = store.set_parent(board.id, &item.key, Some(parent))?;
@@ -1608,7 +1608,15 @@ fn transfer(args: ItemTransferArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(source_board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
-    let target_item = store.transfer_item(source_board.id, target.id, &args.key, args.copy)?;
+    let target_item = if args.copy {
+        let (copy, refusal) = copy_item(&mut store, ctx.config, &source_board, &target, &args.key)?;
+        if let Some(refusal) = refusal {
+            eprintln!("warning: the copy is not assigned to a machine: {refusal}");
+        }
+        copy
+    } else {
+        store.transfer_item(source_board.id, target.id, &args.key, false)?
+    };
 
     if !args.copy {
         let herdr = Herdr::new();

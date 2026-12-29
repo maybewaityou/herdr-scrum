@@ -251,6 +251,38 @@ fn the_queue_chooses_for_an_item_without_a_machine_if_this_computer_is_excluded(
     assert_eq!(chosen, "air, chosen by the queue");
 }
 
+/// S-1 is assigned to `air`, and S-3 is for this computer, `mini`. Nobody has said how hard they are.
+#[test]
+fn an_item_does_not_start_on_a_machine_that_only_takes_easier_ones() {
+    let mut app = board();
+    let settings =
+        "[machines.air]\nmax_difficulty = \"easy\"\n[machines.mini]\nmax_difficulty = \"easy\"\n";
+    app.config = toml::from_str(settings).expect("config");
+    for (key, machine) in [("S-1", "air"), ("S-3", "mini")] {
+        app.select_item(key);
+        let texts = both(&mut app, |app| {
+            press(app, KeyCode::Char('s'));
+            app.view.status.to_string()
+        });
+        let setting = format!("`[machines.{machine}] max_difficulty = \"easy\"`");
+        assert_eq!(
+            texts,
+            [
+                format!(
+                    "{key} is medium by default, and {machine} only takes items up to easy: \
+                     {setting} in config.toml; change the difficulty of the item or this setting, \
+                     or choose another machine"
+                ),
+                format!(
+                    "{key} 的难度是中等（没有标明），超过了 {machine} 的难度上限（简单）：配置里写了 \
+                     {setting}；可以改工作项的难度或这项设置，也可以换一台机器"
+                ),
+            ]
+        );
+        assert!(app.view.status_is_error && app.view.start_form.is_none());
+    }
+}
+
 #[test]
 fn an_item_that_starts_elsewhere_says_so_and_cannot_be_started_again() {
     let mut app = board();

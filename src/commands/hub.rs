@@ -347,7 +347,9 @@ pub(super) fn settings_text(settings: &MachineConfig) -> Option<String> {
     let priority = settings.own_priority();
     let priority = priority.map(|priority| format!("priority {priority}"));
     let excluded = (!settings.assign).then(|| "no new items".to_string());
-    let texts: Vec<String> = priority.into_iter().chain(excluded).collect();
+    let limit = settings.max_difficulty;
+    let limit = limit.map(|limit| format!("up to {limit}"));
+    let texts: Vec<String> = priority.into_iter().chain(limit).chain(excluded).collect();
     (!texts.is_empty()).then(|| texts.join(", "))
 }
 
@@ -398,6 +400,7 @@ fn status_json(status: Option<&HubStatus>, config: &Config) -> serde_json::Value
                 "last_seen_at": machine.last_seen_at.map(|at| at.to_string()),
                 "priority": settings.rank(),
                 "assign": settings.assign,
+                "max_difficulty": settings.max_difficulty,
                 "without_live_connection_since": link
                     .late_since(&machine.name, now)
                     .map(|at| at.to_string()),

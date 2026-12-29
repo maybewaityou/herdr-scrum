@@ -112,12 +112,16 @@ How early a **Machine** is to be considered when somebody chooses one for an ite
 _Avoid_: Weight, rank, order
 
 **Queue's Choice**:
-The **Machine** that the **Start Queue** finds for an item which the human has not given to one: by **Machine Priority**, among those that get new items, have joined the board, are Online and have room. It is made when the item is dispatched or started, and then stays. Until then the interface shows which one it would be now. The human asks for it in the settings or when they queue the item; otherwise the item starts on the **Main Machine**. In Chinese it is 由队列选机器.
+The **Machine** that the **Start Queue** finds for an item which the human has not given to one: by **Machine Priority**, among those that get new items, have joined the board, are Online, have room and take its **Difficulty**. It is made when the item is dispatched or started, and then stays. Until then the interface shows which one it would be now. The human asks for it in the settings or when they queue the item; otherwise the item starts on the **Main Machine**. In Chinese it is 由队列选机器.
 _Avoid_: Load balancing, scheduling, auto-assignment
 
 **Excluded Machine**:
 A **Machine** that gets no new items, because the human has said so in the settings of the **Main Machine** (`assign = false`). No item can be assigned to it or started on it, and it is never the **Queue's Choice**. What is at work there goes on until it is Done or taken back. The interface says that it gets no new items. In Chinese it is 不分配的机器.
 _Avoid_: Disabled machine, paused machine, drained, blocked
+
+**Difficulty Limit**:
+The hardest **Difficulty** that a **Machine** takes, as the human has set it on the **Main Machine** (`max_difficulty`); without it, a Machine takes all. No harder item can be assigned to it or started on it, nor is it the **Queue's Choice** for one. What is at work there goes on. The interface says up to medium. In Chinese it is 难度上限.
+_Avoid_: Skill, capability, strength, maximum level
 
 **Main Machine**:
 The one **Machine** on which a **Shared Board** can change, and on which its items are reviewed, accepted and merged. In Chinese it is 主机.

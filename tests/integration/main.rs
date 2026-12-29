@@ -18,6 +18,7 @@ mod common;
 mod completion;
 mod delete_board;
 mod difficulty;
+mod difficulty_limits;
 mod dispatch_queue;
 mod dispatches;
 mod dispatching;
