@@ -76,7 +76,7 @@ Consequences for agents:
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item take-back <key>... [--json]` | **Human-only**: [take items back](#machines) from the machine that works on them, all or none |
-| `item start <key>... [--agent KIND] [--on NAME] [--dry-run] [--force\|--queue] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue); with `--on`, on [another machine](#start-on-another-machine) |
+| `item start <key>... [--agent KIND] [--on NAME] [--dry-run] [--force\|--queue [--anywhere]] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue), and with `--anywhere` on the machine that [the queue chooses](#the-queue-chooses-the-machine); with `--on`, on [another machine](#start-on-another-machine) |
 | `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
 | `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; exits with an error if one fails or the run has no result |
 | `item take-in <key>` | Try again at once to bring what [another machine has finished](#reports-from-other-machines) into Review; it also happens by itself |
@@ -173,7 +173,8 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
   assigns all of them to that machine first. They count for the limit of their machine, which
   `[wip_limits.machines]` can set, from the moment they are dispatched, and wait while it is
   offline. A machine that is full or offline does not hold up items for others. The machine must
-  have joined the board, or nothing is queued. The queue never chooses or changes a machine.
+  have joined the board, or nothing is queued. The queue never changes the machine of an item,
+  and only [chooses one](#the-queue-chooses-the-machine) for items that have none.
 - It prints `<key>: queued to start · waits for S-1` (or `· waits for room, 2 ahead`, `· next
   once In Progress has room`) for what waits; for another machine `queued to start on mini ·
   waits for S-1` (or `· waits until it is online`, `· waits for room there, 2 ahead`, `· next once
@@ -201,6 +202,39 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
   `dispatch_failed`. A command that makes room prints `<key>: its turn to
   be started; starting it from tab ...`, with `--json` on stderr. Do not wait for it and do
   not start the item yourself.
+
+#### The queue chooses the machine
+
+With `item start <key>... --queue`, the queue chooses the machine of items that have none, if the
+board is shared and the `config.toml` of the main machine has a `priority` for at least one machine
+in [`[machines.NAME]`](#machines), or `assign = false` for this computer. `--anywhere` has it choose
+without these settings, and first cancels the assignment of items that have one; it needs
+`--queue` and excludes `--on`. In all other cases items without a machine start on this computer.
+
+- The queue chooses once every dependency is Done, among the machines that have joined the
+  board, are online, have room (`[wip_limits]`) and do not have `assign = false`. The lowest
+  `priority` comes first (3 if it is not set), then the fewest items at work, then this computer,
+  then the name. If there is none, the item waits for the first one that fits.
+- An item of another machine is assigned to it from then on; one that starts on this computer
+  stays unassigned. Nothing changes the machine later, and a start that fails is not tried on
+  another one.
+- To have an item done on a certain machine, use `--on NAME`, for this computer with its own name.
+- `queued_start` has `machine_choice` for such an item: `now` is the machine that it would be at
+  the moment or `null`, and `waits_for` is `room`, `online` (none of them is online), `machine`
+  (none that has joined gets new items) or `null`. An item that has just started or was dispatched
+  has `machine_choice` with the chosen one in `now`. Both are missing for all other items. `ahead`
+  counts only items that the queue chooses for as well.
+- The text says so after what the item waits for: `S-2: queued to start · waits for S-1 · chosen
+  by the queue, now mini`. Other states are `goes to mini next`, `next once a machine has room`,
+  `waits until a machine has room, 2 ahead`, `waits until a machine is online` and `no machine
+  gets new items`. `item show` has `machine: chosen by the queue, now mini`. With `--dry-run`, it
+  says what would be chosen now.
+- It is refused if no machine that has joined the board gets new items: `S-1 cannot be queued: no
+  machine gets new items that has joined the board`. `--anywhere` is also refused without a
+  [hub](#hub) and on a board that is not shared.
+- The note of `start_queued` is `for a machine that the queue chooses`, unless the item waits for
+  others, which it names then. The choice is recorded
+  as `machine_changed` with the note `the start queue chose mini`.
 
 #### Start on another machine
 
@@ -382,10 +416,13 @@ machine](#start-on-another-machine).
   the text of `item list` and `item show` says `(not registered)`, the JSON does not.
 - `[machines.NAME] assign = false` in the `config.toml` of the main machine keeps new items away
   from a machine. No item can be assigned to it, also not in a plan, or started on it, also not
-  with `--force`; for the name of this computer that includes items without a machine. The
+  with `--force`; for the name of this computer that includes items without a machine, unless
+  they are queued and [the queue chooses](#the-queue-chooses-the-machine) another one. The
   refusal says `mini gets no new items` and names the setting. What was assigned to it stays so,
   what waits for it leaves the [start queue](#start-queue), and what is at work there goes on,
   also with a Rework. Only the user changes this setting: tell them, or propose another machine.
+- `[machines.NAME] priority`, from 1 (first) to 5, says which machine [the queue
+  chooses](#the-queue-chooses-the-machine) first. This is also up to the user.
 - Events are recorded as `machine_changed`, with a note such as `assigned to mini`,
   `reassigned from mini to studio` or `no longer assigned to studio`.
 - `item take-back KEY...` takes items back from the machine that works on them, whether or not

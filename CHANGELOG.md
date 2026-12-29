@@ -471,7 +471,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   cannot start there, it leaves the queue, you are told once, and the next one follows. The card,
   the details, `item show` and the dialog say what each item waits for. `item unqueue`, or `s`
   and `c` on the board, also calls off an item that was sent but has no agent yet; it stays
-  assigned. The queue never chooses a machine. The database moves to schema v49.
+  assigned. The database moves to schema v49.
 - The history in the details of an item says why a queued start has failed.
 - `,` on the board opens the config file of this computer in your editor, also on the board of
   another machine. What you have changed counts as soon as you are back. If there is a mistake
@@ -483,8 +483,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `$VISUAL` nor `$EDITOR` is set. It was always `vi`.
 - `[machines.NAME]` in the `config.toml` of the main machine says which machines get new items. With
   `assign = false`, no item can be assigned to that machine or started on it, and what waits for it
-  in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, is only
-  shown so far. `hub status`, `doctor` and the list of `M` show both.
+  in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, says which
+  machine the start queue chooses first. `hub status`, `doctor` and the list of `M` show both.
+- The start queue chooses the machine of items that have none, on a shared board on which a machine
+  has a `priority` or this computer has `assign = false`: the first by priority that is online and
+  has room, and with the same priority the one with the fewest items at work. `item start --queue
+  --anywhere` asks for that without such settings. If no machine fits, the item waits for the first
+  one that does. The card, the details, `item show`, the dialog and `--dry-run` say which machine it
+  would be now, and the history says which one the queue chose. An item that you have assigned to a
+  machine never goes to another one, and a start that fails is not tried elsewhere. The database
+  moves to schema v53.
 
 ### Changed
 

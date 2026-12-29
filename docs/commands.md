@@ -327,7 +327,8 @@ agent there.
 - Each assignment, change and cancellation is in the history of the item.
 - An item that is assigned to another machine never starts here by accident: it starts there,
   or not at all if this computer is not connected to a hub. To do it here, cancel the
-  assignment or start it with `--on` and the name of this computer.
+  assignment or start it with `--on` and the name of this computer. For items without a machine,
+  you can [let the queue choose one](machines.md#let-the-queue-choose-the-machine).
 - While another machine works on an item, its assignment cannot be changed. `item take-back`
   [takes the item back](machines.md#take-an-item-back).
 - An item that waits in the [start
