@@ -5,7 +5,7 @@
 // Neither of the two needs all of it.
 #![allow(dead_code)]
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -13,12 +13,17 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 const PROTOCOL: &str = "1";
 const ONLINE_FOR: SignedDuration = SignedDuration::from_secs(150);
+/// A Machine that has a board open asks for its copy at least once in this time.
+const WANTED_FOR: SignedDuration = SignedDuration::from_secs(150);
+const LARGEST_REQUEST: usize = 1024 * 1024;
+const LARGEST_FILE: usize = 64 * 1024 * 1024;
+const CHUNK: usize = 512 * 1024;
 const PING_EVERY: Duration = Duration::from_secs(20);
 const STREAMS_AT_ONCE: usize = 3;
 /// The procedure that answers with events for as long as it is connected.
@@ -54,8 +59,15 @@ struct State {
     revoked: Vec<String>,
     /// How many there have been, revoked ones included.
     registered: usize,
+    boards: Vec<Board>,
+    /// How many there have been, unshared ones included.
+    shared: usize,
+    /// If it is not the one of the protocol.
+    chunk_size: Option<usize>,
     fault: Option<Fault>,
     faults: VecDeque<Fault>,
+    /// For the next requests for one procedure, after that many others.
+    later: BTreeMap<String, (usize, Fault)>,
     /// Only for the event stream.
     stream_fault: Option<Fault>,
     streams: Vec<EventStream>,
@@ -88,6 +100,56 @@ struct Machine {
     last_seen_at: Option<Timestamp>,
 }
 
+struct Board {
+    id: String,
+    slug: String,
+    name: String,
+    root_commit: String,
+    /// The ids of Machines.
+    main: String,
+    joined: Vec<String>,
+    asked_at: Option<Timestamp>,
+    copies: Vec<Copy>,
+    /// By their SHA-256.
+    files: BTreeMap<String, File>,
+}
+
+impl Board {
+    fn is_wanted(&self, now: Timestamp) -> bool {
+        self.asked_at
+            .is_some_and(|at| now.duration_since(at) <= WANTED_FOR)
+    }
+}
+
+/// What the Main Machine has said about a copy of its board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copy {
+    pub at: Timestamp,
+    /// The SHA-256 of the file.
+    pub file: String,
+    pub payload: String,
+    pub signature: String,
+}
+
+struct File {
+    size: usize,
+    chunk_size: usize,
+    chunks: Vec<Option<Vec<u8>>>,
+}
+
+impl File {
+    fn missing(&self) -> Vec<usize> {
+        let chunks = self.chunks.iter().enumerate();
+        let missing = chunks.filter(|(_, chunk)| chunk.is_none());
+        missing.map(|(index, _)| index).collect()
+    }
+
+    fn contents(&self) -> Option<Vec<u8>> {
+        let chunks: Option<Vec<_>> = self.chunks.iter().cloned().collect();
+        chunks.map(|chunks| chunks.concat())
+    }
+}
+
 impl State {
     fn now(&self) -> Timestamp {
         Timestamp::now() + self.clock_ahead
@@ -96,6 +158,10 @@ impl State {
     fn revoke(&mut self, is_meant: impl Fn(&Machine) -> bool) {
         let revoked = self.machines.extract_if(.., |machine| is_meant(machine));
         let revoked: Vec<_> = revoked.map(|machine| machine.id).collect();
+        self.boards.retain(|board| !revoked.contains(&board.main));
+        for board in &mut self.boards {
+            board.joined.retain(|id| !revoked.contains(id));
+        }
         for id in revoked {
             let error = stream_error("MACHINE_REVOKED", 401);
             self.end_streams(&error, |of| of == id);
@@ -115,6 +181,19 @@ impl State {
             }
             !ends
         });
+    }
+
+    /// Take down that somebody has the board open, and tell its Main Machine if that is new.
+    fn wanted(&mut self, board: usize) {
+        let now = self.now();
+        let board = &mut self.boards[board];
+        let was_wanted = board.is_wanted(now);
+        board.asked_at = Some(now);
+        if !was_wanted {
+            let event = json!({ "type": "copy_wanted", "boardId": board.id });
+            let main = board.main.clone();
+            self.send(&event, |to| to == main);
+        }
     }
 
     fn send_presence(&mut self, id: &str, online: bool) {
@@ -221,6 +300,65 @@ impl TestHub {
     /// Fail the next request like this. Several calls are for as many requests.
     pub fn fail_once(&self, fault: Fault) {
         self.state().faults.push_back(fault);
+    }
+
+    /// Fail the requests for `procedure` like this from now on, after `count` more that do
+    /// not. `None` ends that.
+    pub fn fail_after(&self, count: usize, procedure: &str, fault: Option<Fault>) {
+        let later = &mut self.state().later;
+        later.remove(procedure);
+        if let Some(fault) = fault {
+            later.insert(procedure.to_string(), (count, fault));
+        }
+    }
+
+    /// Have files in smaller chunks than the protocol says, for one that is small.
+    pub fn set_chunk_size(&self, bytes: usize) {
+        self.state().chunk_size = Some(bytes);
+    }
+
+    /// The slugs of the Shared Boards, in the order in which they were shared.
+    pub fn boards(&self) -> Vec<String> {
+        let state = self.state();
+        state.boards.iter().map(|b| b.slug.clone()).collect()
+    }
+
+    /// What the Hub was told about a Shared Board: its id, its name and its first commit.
+    pub fn board(&self, slug: &str) -> [String; 3] {
+        self.with_board(slug, |board| {
+            [&board.id, &board.name, &board.root_commit].map(String::clone)
+        })
+    }
+
+    /// Act as if another Machine had just opened the board, or closed it for long.
+    pub fn watch(&self, slug: &str, is_open: bool) {
+        let mut state = self.state();
+        let index = state.boards.iter().position(|board| board.slug == slug);
+        let index = index.expect("a shared board");
+        if is_open {
+            state.wanted(index);
+        } else {
+            state.boards[index].asked_at = None;
+        }
+    }
+
+    /// The copies that the Hub got of a board, oldest first. A real one only keeps the last.
+    pub fn copies(&self, slug: &str) -> Vec<Copy> {
+        self.with_board(slug, |board| board.copies.clone())
+    }
+
+    /// The file with this SHA-256.
+    pub fn file(&self, slug: &str, sha256: &str) -> Vec<u8> {
+        self.with_board(slug, |board| {
+            let file = board.files.get(sha256).expect("a file");
+            file.contents().expect("a complete file")
+        })
+    }
+
+    fn with_board<T>(&self, slug: &str, look: impl FnOnce(&mut Board) -> T) -> T {
+        let mut state = self.state();
+        let board = state.boards.iter_mut().find(|board| board.slug == slug);
+        look(board.expect("a shared board"))
     }
 
     /// Fail like this whenever somebody wants the event stream, and nothing else.
@@ -348,7 +486,17 @@ fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
     let mut shared = state.lock().expect("the state");
     shared.requests.push(request.procedure.clone());
     shared.asked_at.push(Instant::now());
-    let mut fault = shared.faults.pop_front().or_else(|| shared.fault.clone());
+    let later = match shared.later.get_mut(&request.procedure) {
+        Some((0, fault)) => Some(fault.clone()),
+        Some((count, _)) => {
+            *count -= 1;
+            None
+        }
+        None => None,
+    };
+    // What was asked for one by one comes first, and what is for all requests last.
+    let mut fault = shared.faults.pop_front().or(later);
+    fault = fault.or_else(|| shared.fault.clone());
     if request.procedure == STREAM {
         fault = fault.or_else(|| shared.stream_fault.clone());
         let refused = match &fault {
@@ -589,7 +737,7 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
                     "programVersion": machine.program_version,
                     "lastSeenAt": machine.last_seen_at.map(|at| at.to_string()),
                     "online": machine.last_seen_at.is_some_and(online),
-                    "boardIds": [],
+                    "boardIds": boards_of(&state.boards, &machine.id),
                 })
             });
             Ok(machines.collect())
@@ -615,6 +763,218 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
                 return Err(Refusal(404, "NOT_FOUND", Value::Null));
             }
             Ok(Value::Null)
+        }
+        (_, procedure) if procedure.starts_with("boards.") => {
+            let caller = state.machines[caller].id.clone();
+            answer_about_boards(state, request, &input, &caller)
+        }
+        (_, procedure) if procedure.starts_with("blobs.") => {
+            let caller = state.machines[caller].id.clone();
+            answer_about_files(state, request, &input, &caller)
+        }
+        _ => Err(Refusal(404, "NOT_FOUND", Value::Null)),
+    }
+}
+
+/// The ids of the boards that a Machine takes part in.
+fn boards_of(boards: &[Board], machine: &str) -> Vec<String> {
+    let takes_part = |board: &&Board| {
+        board.main == machine || board.joined.iter().any(|joined| joined == machine)
+    };
+    let boards = boards.iter().filter(takes_part);
+    boards.map(|board| board.id.clone()).collect()
+}
+
+fn answer_about_boards(
+    state: &mut State,
+    request: &Request,
+    input: &Value,
+    caller: &str,
+) -> Result<Value, Refusal> {
+    let bad = || Refusal(400, "BAD_REQUEST", Value::Null);
+    let text = |name: &str| input[name].as_str().map(str::to_string).ok_or_else(bad);
+    let now = state.now();
+    let is_first = state.machines.iter().any(|m| m.is_first && m.id == caller);
+    if request.procedure == "boards.list" {
+        let boards = state.boards.iter().map(|board| {
+            json!({
+                "boardId": board.id,
+                "slug": board.slug,
+                "name": board.name,
+                "rootCommit": board.root_commit,
+                "mainMachineId": board.main,
+                "machineIds": board.joined,
+                "copyWanted": board.is_wanted(now),
+            })
+        });
+        return Ok(boards.collect());
+    }
+    if request.procedure == "boards.share" {
+        let [slug, name, root_commit] = [text("slug")?, text("name")?, text("rootCommit")?];
+        let is_commit = [40, 64].contains(&root_commit.len())
+            && root_commit
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        let is_short = |text: &str| (1..=255).contains(&text.encode_utf16().count());
+        if !is_commit || !is_short(&slug) || !is_short(&name) {
+            return Err(bad());
+        }
+        let known = state.boards.iter().position(|board| board.slug == slug);
+        let index = match known {
+            Some(index) if state.boards[index].main != caller => {
+                return Err(Refusal(409, "ALREADY_SHARED", Value::Null));
+            }
+            Some(index) => index,
+            None => {
+                state.shared += 1;
+                state.boards.push(Board {
+                    id: format!("b_{}", state.shared),
+                    slug,
+                    name: String::new(),
+                    root_commit: String::new(),
+                    main: caller.to_string(),
+                    joined: Vec::new(),
+                    asked_at: None,
+                    copies: Vec::new(),
+                    files: BTreeMap::new(),
+                });
+                state.boards.len() - 1
+            }
+        };
+        let board = &mut state.boards[index];
+        (board.name, board.root_commit) = (name, root_commit);
+        return Ok(json!({ "boardId": board.id }));
+    }
+
+    let id = text("boardId")?;
+    let index = state.boards.iter().position(|board| board.id == id);
+    let refused = |status, code| Err(Refusal(status, code, Value::Null));
+    match (request.procedure.as_str(), index) {
+        // What is over already is no error.
+        ("boards.unshare" | "boards.leave", None) => return Ok(Value::Null),
+        ("boards.join", None) => return refused(404, "NOT_FOUND"),
+        (_, None) => return refused(403, "NOT_JOINED"),
+        (_, Some(_)) => {}
+    }
+    let index = index.expect("a board");
+    let board = &mut state.boards[index];
+    let is_main = board.main == caller;
+    match request.procedure.as_str() {
+        "boards.unshare" if is_main || is_first => {
+            state.boards.remove(index);
+            Ok(Value::Null)
+        }
+        "boards.unshare" => refused(403, "NOT_MAIN_MACHINE"),
+        "boards.join" | "boards.leave" if is_main => Err(bad()),
+        "boards.join" => {
+            if !board.joined.iter().any(|joined| joined == caller) {
+                board.joined.push(caller.to_string());
+            }
+            Ok(Value::Null)
+        }
+        "boards.leave" => {
+            board.joined.retain(|joined| joined != caller);
+            Ok(Value::Null)
+        }
+        "boards.getCopy" => {
+            if !board.joined.iter().any(|joined| joined == caller) {
+                return refused(403, "NOT_JOINED");
+            }
+            state.wanted(index);
+            let board = &state.boards[index];
+            let copy = board.copies.last().map(|copy| {
+                json!({
+                    "file": copy.file,
+                    "size": board.files[&copy.file].size,
+                    "payload": copy.payload,
+                    "signature": copy.signature,
+                })
+            });
+            // Unlike no value at all, which the answer then does not have.
+            Ok(copy.unwrap_or(Value::Null))
+        }
+        "boards.setCopy" if !is_main => refused(403, "NOT_MAIN_MACHINE"),
+        "boards.setCopy" => {
+            let copy = Copy {
+                at: now,
+                file: text("file")?,
+                payload: text("payload")?,
+                signature: text("signature")?,
+            };
+            let file = board.files.get(&copy.file);
+            if file.is_none_or(|file| !file.missing().is_empty()) {
+                return refused(412, "FILE_INCOMPLETE");
+            }
+            board.copies.push(copy);
+            Ok(Value::Null)
+        }
+        _ => refused(404, "NOT_FOUND"),
+    }
+}
+
+fn answer_about_files(
+    state: &mut State,
+    request: &Request,
+    input: &Value,
+    caller: &str,
+) -> Result<Value, Refusal> {
+    let bad = || Refusal(400, "BAD_REQUEST", Value::Null);
+    let text = |name: &str| input[name].as_str().map(str::to_string).ok_or_else(bad);
+    let number = |name: &str| {
+        let number = input[name].as_u64().and_then(|it| usize::try_from(it).ok());
+        number.ok_or_else(bad)
+    };
+    let [id, sha256] = [text("boardId")?, text("sha256")?];
+    let chunk_size = state.chunk_size.unwrap_or(CHUNK);
+    let board = state.boards.iter_mut().find(|board| {
+        board.id == id && (board.main == caller || board.joined.iter().any(|it| it == caller))
+    });
+    let board = board.ok_or(Refusal(403, "NOT_JOINED", Value::Null))?;
+    if request.procedure == "blobs.begin" {
+        let size = number("size")?;
+        if size == 0 || size > LARGEST_FILE {
+            return Err(bad());
+        }
+        let file = board.files.entry(sha256).or_insert_with(|| File {
+            size,
+            chunk_size,
+            chunks: vec![None; size.div_ceil(chunk_size)],
+        });
+        return Ok(json!({ "chunkSize": file.chunk_size, "missing": file.missing() }));
+    }
+
+    let index = number("index")?;
+    let file = board.files.get_mut(&sha256);
+    let file = file.ok_or(Refusal(404, "NOT_FOUND", Value::Null))?;
+    if index >= file.chunks.len() {
+        return Err(bad());
+    }
+    match request.procedure.as_str() {
+        "blobs.put" => {
+            let data = STANDARD.decode(text("data")?).map_err(|_| bad())?;
+            let rest = file.size - index * file.chunk_size;
+            if data.len() != rest.min(file.chunk_size) {
+                return Err(bad());
+            }
+            file.chunks[index] = Some(data);
+            if let Some(contents) = file.contents() {
+                let digest = ring::digest::digest(&ring::digest::SHA256, &contents);
+                let digest = digest.as_ref().iter().map(|byte| format!("{byte:02x}"));
+                if digest.collect::<String>() != sha256 {
+                    file.chunks.fill(None);
+                    return Err(bad());
+                }
+            }
+            Ok(json!({ "missing": file.missing() }))
+        }
+        "blobs.get" => {
+            let chunk = file.chunks[index].as_ref();
+            let chunk = chunk.ok_or(Refusal(412, "FILE_INCOMPLETE", Value::Null))?;
+            Ok(json!({
+                "data": STANDARD.encode(chunk),
+                "chunks": file.chunks.len(),
+                "size": file.size,
+            }))
         }
         _ => Err(Refusal(404, "NOT_FOUND", Value::Null)),
     }

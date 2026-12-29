@@ -3,6 +3,7 @@
 //! The [`Store`] type is defined here; its operations are grouped by domain
 //! in the child modules, each adding an `impl Store` block.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,6 +18,7 @@ mod auto_review;
 mod boards;
 mod checks;
 mod completion;
+mod copy;
 mod delete_board;
 mod error;
 mod events;
@@ -34,6 +36,7 @@ mod restore;
 mod reviews;
 mod rework;
 mod sessions;
+mod shared_boards;
 mod sprint_close;
 mod sprint_plan;
 mod sprints;
@@ -71,6 +74,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Store {
     conn: Connection,
     path: Option<PathBuf>,
+    /// Shared Boards by their id, and where the database was when each was last copied.
+    copied: HashMap<i64, copy::Position>,
 }
 
 fn parse_rfc3339(value: &str) -> Option<Timestamp> {
@@ -170,6 +175,7 @@ impl Store {
         Ok(Some(Self {
             conn,
             path: Some(path),
+            copied: HashMap::new(),
         }))
     }
 
@@ -187,7 +193,11 @@ impl Store {
         // WAL is a best effort: in-memory databases do not support it.
         let _ = conn.execute_batch("PRAGMA journal_mode = WAL;");
         migrations::migrate(&conn)?;
-        Ok(Self { conn, path })
+        Ok(Self {
+            conn,
+            path,
+            copied: HashMap::new(),
+        })
     }
 
     /// Open a write transaction that takes the write lock up front.
@@ -240,6 +250,7 @@ mod tests {
             include_str!("boards.rs"),
             include_str!("checks.rs"),
             include_str!("completion.rs"),
+            include_str!("copy.rs"),
             include_str!("delete_board.rs"),
             include_str!("error.rs"),
             include_str!("events.rs"),
@@ -255,6 +266,7 @@ mod tests {
             include_str!("restore.rs"),
             include_str!("reviews.rs"),
             include_str!("rework.rs"),
+            include_str!("shared_boards.rs"),
             include_str!("sprint_close.rs"),
             include_str!("sprint_plan.rs"),
             include_str!("sprints.rs"),

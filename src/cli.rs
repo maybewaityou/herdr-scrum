@@ -1646,6 +1646,10 @@ pub enum BoardsCommand {
     Unarchive(BoardsTargetArgs),
     /// Delete a board and its data, after a last backup if `[backup] dir` is set
     Delete(BoardsDeleteArgs),
+    /// Show a board on your other machines too, through the hub
+    Share(BoardsTargetArgs),
+    /// Stop that, and have the hub delete its copy of the board
+    Unshare(BoardsTargetArgs),
     /// Product Goal of the current board
     Goal(BoardsGoalArgs),
 }

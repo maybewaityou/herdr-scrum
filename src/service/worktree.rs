@@ -138,7 +138,10 @@ pub(super) fn started_base_branch(
     }
 }
 
-fn configured_or_current_branch(repo: &Path, configured: Option<&str>) -> anyhow::Result<String> {
+pub(super) fn configured_or_current_branch(
+    repo: &Path,
+    configured: Option<&str>,
+) -> anyhow::Result<String> {
     if let Some(configured) = configured {
         return Ok(configured.to_string());
     }

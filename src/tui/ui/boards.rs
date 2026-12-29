@@ -115,6 +115,11 @@ fn numbers(board: &ListedBoard, width: usize) -> Line<'static> {
     ] {
         facts.push(Span::styled(count(status, number), gray));
     }
+    // Short, because it is behind everything else: only a shared board has a copy.
+    facts.extend(overview.shared.as_ref().map(|shared| match shared.problem {
+        None => Span::styled(tr("shared"), gray),
+        Some(_) => Span::styled(tr("copy failed"), warning()),
+    }));
     let taken: usize = facts.iter().map(|fact| DOT.len() - 1 + fact.width()).sum();
     let room = width.saturating_sub(INDENT.len() + taken);
     let sprint = match &overview.sprint {
@@ -154,14 +159,14 @@ fn warning() -> Style {
 
 #[cfg(test)]
 mod tests {
-    use jiff::ToSpan;
+    use jiff::{Timestamp, ToSpan};
 
     use super::super::draw;
     use super::super::i18n::{Locale, TEST_LOCALE};
     use super::super::status_text;
     use super::super::test_support::*;
     use super::*;
-    use crate::domain::SprintProgress;
+    use crate::domain::{SharedBoard, SprintProgress};
     use crate::tui::app::{BoardList, SpawnKind};
 
     /// The rows of the list in a window of this size, without its frame.
@@ -241,6 +246,36 @@ mod tests {
         ] {
             TEST_LOCALE.set(Some(locale));
             assert_eq!(rows(&view, 80, 24), expected);
+        }
+    }
+
+    #[test]
+    fn the_list_says_which_boards_other_machines_can_see() {
+        let mut boards: Vec<_> = (1..=3).map(|id| listed_board(id, "api")).collect();
+        let fine = SharedBoard::default();
+        let problem = fine.failed(Timestamp::now(), "slow".to_string(), true);
+        let failing = SharedBoard {
+            problem: Some(problem),
+            ..fine.clone()
+        };
+        boards[0].overview.shared = Some(fine);
+        boards[1].overview.shared = Some(failing);
+        let view = view(boards, 3);
+        for (locale, expected) in [
+            (
+                Locale::En,
+                ["Blocked 1 · shared", "Blocked 1 · copy failed", "Blocked 1"],
+            ),
+            (
+                Locale::Zh,
+                ["阻塞 1 · 已共享", "阻塞 1 · 副本没有送到", "阻塞 1"],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let rows = rows(&view, 80, 24);
+            for (row, end) in [&rows[1], &rows[3], &rows[5]].into_iter().zip(expected) {
+                assert!(row.ends_with(end), "{rows:?}");
+            }
         }
     }
 

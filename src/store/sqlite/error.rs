@@ -50,6 +50,10 @@ pub enum StoreError {
     #[error("board {board} is in use:\n  - {}", .items.join("\n  - "))]
     BoardInUse { board: String, items: Vec<String> },
 
+    /// The CLI adds how to end that.
+    #[error("board {0} is shared: your other machines can see it, and the hub has a copy")]
+    BoardShared(String),
+
     #[error(
         "the board already has an active Product Goal ({0}); mark it achieved or abandoned first"
     )]

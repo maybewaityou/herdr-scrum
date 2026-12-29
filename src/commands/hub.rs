@@ -4,11 +4,10 @@ use anyhow::{Context, bail};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::watch::ago;
-
 use crate::cli::{HubArgs, HubCommand, HubConnectArgs, HubNameArgs, HubStatusArgs};
 use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
-use crate::domain::{HubLink, Presence};
+use crate::domain::{HubLink, Presence, SharedBoard};
 use crate::output;
 use crate::service::hub::{self, HubStatus};
 use crate::service::live_connection::{self, End, LiveState, LiveStatus};
@@ -131,7 +130,30 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
         }
         print_machines(link);
     }
+    print_shared_boards(&status.shared);
     Ok(())
+}
+
+/// When the Hub last got a copy of each board that is shared from here, and why not since.
+fn print_shared_boards(boards: &[SharedBoard]) {
+    if boards.is_empty() {
+        return;
+    }
+    let now = Timestamp::now();
+    println!("  shared boards:");
+    let slug = boards.iter().map(|board| board.slug.len()).max();
+    let slug = slug.unwrap_or_default();
+    for board in boards {
+        let copied = match board.copied_at {
+            Some(at) => format!("last copy {} ago", ago(now.duration_since(at))),
+            None => "no copy yet".to_string(),
+        };
+        println!("    {:<slug$}  {copied}", board.slug);
+        if let Some(problem) = &board.problem {
+            let failed = ago(now.duration_since(problem.at));
+            println!("    {:<slug$}  WARNING {failed} ago: {}", "", problem.text);
+        }
+    }
 }
 
 fn print_live(live: &LiveStatus) {
@@ -248,6 +270,19 @@ fn status_json(status: Option<&HubStatus>) -> serde_json::Value {
         "clock_ahead_seconds": status.clock_ahead.map(|ahead| ahead.as_secs()),
         "listed_at": link.and_then(|link| link.listed_at).map(|at| at.to_string()),
         "machines": machines.collect::<Vec<_>>(),
+        "shared_boards": status.shared.iter().map(shared_json).collect::<Vec<_>>(),
+    })
+}
+
+/// How it goes with the copies of a Shared Board, for programs.
+pub(super) fn shared_json(board: &SharedBoard) -> serde_json::Value {
+    serde_json::json!({
+        "board": board.slug,
+        "last_copy_at": board.copied_at.map(|at| at.to_string()),
+        "problem": board.problem.as_ref().map(|problem| serde_json::json!({
+            "message": problem.text,
+            "at": problem.at.to_string(),
+        })),
     })
 }
 
@@ -282,7 +317,13 @@ fn revoke(args: HubNameArgs) -> anyhow::Result<()> {
 }
 
 fn disconnect() -> anyhow::Result<()> {
-    let link = hub::disconnect(&mut open()?)?;
+    let mut store = open()?;
+    let shared: Vec<String> = store
+        .shared_boards()?
+        .into_iter()
+        .map(|board| board.slug)
+        .collect();
+    let link = hub::disconnect(&mut store)?;
     if let Err(error) = BackgroundTimer::new().uninstall_connection() {
         eprintln!(
             "warning: the live connection is still installed, although it has nothing to do any \
@@ -298,6 +339,14 @@ fn disconnect() -> anyhow::Result<()> {
          {name}",
         name = link.name
     );
+    if !shared.is_empty() {
+        println!(
+            "no board is shared from here any more ({}); the hub keeps what it has of them \
+             until {} is revoked",
+            shared.join(", "),
+            link.name
+        );
+    }
     if link.can_invite {
         println!(
             "this was the first machine: to use the hub again, connect it with a new code from \

@@ -9,13 +9,15 @@ use crate::cli::{
     BoardsArgs, BoardsCommand, BoardsDeleteArgs, BoardsRenameArgs, BoardsTargetArgs, GoalCommand,
 };
 use crate::commands::context::{Ctx, open_board, resolve_board};
+use crate::commands::hub::{shared_json, timer_warning};
 use crate::commands::refusal::with_advice;
 use crate::config::{BackupConfig, Config};
 use crate::domain::{Board, ProductGoal, ProductGoalState, SprintProgress};
 use crate::output;
+use crate::service::watch::BackgroundTimer;
 use crate::service::{
     Backups, BoardOverview, automatic_backups, board_overview, delete_board, guard_unused,
-    missing_repo, shell_quote,
+    missing_repo, shared_boards, shell_quote,
 };
 use crate::store::{ItemFilter, SprintFilter, Store};
 use crate::tui::ui::padded;
@@ -26,6 +28,8 @@ pub fn run(args: BoardsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         Some(BoardsCommand::Archive(target)) => set_archived(target, ctx, true),
         Some(BoardsCommand::Unarchive(target)) => set_archived(target, ctx, false),
         Some(BoardsCommand::Delete(args)) => delete(args).map_err(with_advice),
+        Some(BoardsCommand::Share(target)) => share(target, ctx),
+        Some(BoardsCommand::Unshare(target)) => unshare(target, ctx),
         Some(BoardsCommand::Goal(goal)) => product_goal(goal.command, ctx),
         None => list(args.json, args.archived, ctx.config),
     }
@@ -43,6 +47,8 @@ struct ListedBoard {
     blocked: u32,
     /// How many items wait for the human.
     your_turn: usize,
+    /// `null` unless the board is shared with other machines.
+    shared: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -73,10 +79,12 @@ impl ListedBoard {
             in_progress: overview.in_progress,
             blocked: overview.blocked,
             your_turn: overview.your_turns.len(),
+            shared: overview.shared.as_ref().map(shared_json),
         }
     }
 
-    /// Such as `your turn: 2 · 3 in progress · 1 blocked · sprint-4: 12/40pt, 5d left`.
+    /// Such as `your turn: 2 · 3 in progress · 1 blocked · sprint-4: 12/40pt, 5d left`, and
+    /// `· shared` if it is.
     fn numbers(&self) -> String {
         let sprint = match &self.sprint {
             Some(sprint) => {
@@ -93,8 +101,13 @@ impl ListedBoard {
             }
             None => "no active sprint".to_string(),
         };
+        let shared = match &self.shared {
+            Some(shared) if shared["problem"].is_null() => " · shared",
+            Some(_) => " · shared, WARNING: see `hub status`",
+            None => "",
+        };
         format!(
-            "your turn: {} · {} in progress · {} blocked · {sprint}",
+            "your turn: {} · {} in progress · {} blocked · {sprint}{shared}",
             self.your_turn, self.in_progress, self.blocked
         )
     }
@@ -161,14 +174,61 @@ fn rename_board(args: BoardsRenameArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn set_archived(args: BoardsTargetArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = match args.slug.as_deref() {
+/// The board that `slug` names, or that of the current repository.
+fn target(store: &mut Store, slug: Option<&str>, ctx: Ctx<'_>) -> anyhow::Result<Board> {
+    match slug {
         Some(value) => store
             .board_by_slug_or_id(value)?
-            .ok_or_else(|| anyhow::anyhow!("board not found: {value}"))?,
-        None => resolve_board(&mut store, ctx)?.board,
-    };
+            .ok_or_else(|| anyhow::anyhow!("board not found: {value}")),
+        None => Ok(resolve_board(store, ctx)?.board),
+    }
+}
+
+fn share(args: BoardsTargetArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = target(&mut store, args.slug.as_deref(), ctx)?;
+    shared_boards::share(&mut store, &board, ctx.config)?;
+    if args.json {
+        let shared = store.shared_board(board.id)?;
+        let shared = shared.as_ref().map(shared_json);
+        println!("{}", serde_json::to_string_pretty(&shared)?);
+    } else {
+        println!("board {} is shared with your other machines", board.slug);
+        println!(
+            "the hub gets a copy whenever one of them has it open; `herdr-scrum boards unshare \
+             {}` ends that",
+            board.slug
+        );
+    }
+    if let Some(warning) = timer_warning(&BackgroundTimer::new().status()) {
+        eprintln!("warning: {warning}");
+    }
+    Ok(())
+}
+
+fn unshare(args: BoardsTargetArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = target(&mut store, args.slug.as_deref(), ctx)?;
+    let was_shared = shared_boards::unshare(&mut store, &board)?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::json!({ "board": board.slug, "was_shared": was_shared })
+        );
+    } else if was_shared {
+        println!(
+            "board {} is not shared any more; the hub has deleted its copy",
+            board.slug
+        );
+    } else {
+        println!("board {} is not shared", board.slug);
+    }
+    Ok(())
+}
+
+fn set_archived(args: BoardsTargetArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = target(&mut store, args.slug.as_deref(), ctx)?;
 
     let board = if archive {
         store.archive_board(board.id)?

@@ -46,7 +46,7 @@ pub struct Invited {
     pub token: Secret,
 }
 
-enum Request {
+pub(super) enum Request {
     Query(Value),
     Mutation(Value),
 }
@@ -126,6 +126,16 @@ impl Hub {
         }
     }
 
+    /// The same Hub, with `limit` from now on for all that is asked of it through this one.
+    pub fn within(&self, limit: Duration) -> Self {
+        Self {
+            agent: self.agent.clone(),
+            url: self.url.clone(),
+            token: self.token.clone(),
+            deadline: Instant::now() + limit,
+        }
+    }
+
     /// Say that this computer is online, and learn who it is to the Hub.
     pub fn check_in(&self) -> Result<CheckedIn, HubError> {
         #[derive(Deserialize)]
@@ -195,12 +205,29 @@ impl Hub {
         self.repeat("machines.revoke", &input).map(|_| ())
     }
 
-    fn ask<T: DeserializeOwned>(&self, procedure: &str, request: &Request) -> Result<T, HubError> {
+    pub(super) fn ask<T: DeserializeOwned>(
+        &self,
+        procedure: &str,
+        request: &Request,
+    ) -> Result<T, HubError> {
         read(self.repeat(procedure, request)?)
     }
 
+    /// Like [`Self::ask`], but only once: for whoever comes back later by itself.
+    pub(super) fn ask_once<T: DeserializeOwned>(
+        &self,
+        procedure: &str,
+        request: &Request,
+    ) -> Result<T, HubError> {
+        read(self.send(procedure, request)?)
+    }
+
     /// Send a request, and again after what is temporary, as long as there is time.
-    fn repeat(&self, procedure: &str, request: &Request) -> Result<Option<Value>, HubError> {
+    pub(super) fn repeat(
+        &self,
+        procedure: &str,
+        request: &Request,
+    ) -> Result<Option<Value>, HubError> {
         let mut pauses = Pauses::new(Pauses::FIRST, Pauses::LONGEST);
         loop {
             let result = self.send(procedure, request);
@@ -219,7 +246,11 @@ impl Hub {
         self.deadline.saturating_duration_since(Instant::now())
     }
 
-    fn send(&self, procedure: &str, request: &Request) -> Result<Option<Value>, HubError> {
+    pub(super) fn send(
+        &self,
+        procedure: &str,
+        request: &Request,
+    ) -> Result<Option<Value>, HubError> {
         let limit = self.time_left();
         if limit.is_zero() {
             return Err(HubError::TimedOut);
@@ -301,7 +332,7 @@ fn read<T: DeserializeOwned>(data: Option<Value>) -> Result<T, HubError> {
 }
 
 /// For an answer in the form of the protocol that has something else in it.
-fn not_understood<E>(_: E) -> HubError {
+pub(super) fn not_understood<E>(_: E) -> HubError {
     HubError::NotAHub("its answer has another form".to_string())
 }
 
@@ -317,13 +348,13 @@ fn platform() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::test_hub::{Fault, TestHub};
 
     const LIMIT: Duration = Duration::from_secs(20);
 
-    fn client(hub: &TestHub, token: &str, limit: Duration) -> Hub {
+    pub fn client(hub: &TestHub, token: &str, limit: Duration) -> Hub {
         let url = HubUrl::parse(&hub.url()).expect("url");
         Hub::new(&url, &Secret::new(token), limit)
     }

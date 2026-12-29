@@ -488,6 +488,7 @@ pub(super) fn listed_board(id: i64, name: &str) -> ListedBoard {
             in_progress: 2,
             blocked: 1,
             your_turns: Default::default(),
+            shared: None,
         },
         label: name.to_string(),
         is_open: id == 1,

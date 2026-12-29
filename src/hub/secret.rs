@@ -20,9 +20,7 @@ impl Secret {
     pub fn new_key() -> io::Result<Self> {
         let mut bytes = [0u8; 32];
         File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        Ok(Self(
-            bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
-        ))
+        Ok(Self(to_hex(&bytes)))
     }
 
     pub fn expose(&self) -> &str {
@@ -30,7 +28,12 @@ impl Secret {
     }
 
     pub(super) fn is_key(&self) -> bool {
-        self.0.len() == 64 && self.0.bytes().all(|byte| byte.is_ascii_hexdigit())
+        self.key().is_some()
+    }
+
+    /// The bytes of a signing key. `None` if this is not one.
+    pub(super) fn key(&self) -> Option<[u8; 32]> {
+        from_hex(&self.0)?.try_into().ok()
     }
 
     /// 32 bytes in base64url. Such a text also fits into a header.
@@ -39,6 +42,21 @@ impl Secret {
         let is_allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
         rest.len() == 43 && rest.bytes().all(is_allowed)
     }
+}
+
+/// In lowercase, as the protocol has every key, signature and SHA-256.
+pub(super) fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub(super) fn from_hex(text: &str) -> Option<Vec<u8>> {
+    let digit = |byte: u8| char::from(byte).to_digit(16);
+    let pairs = text.as_bytes().chunks(2);
+    let bytes = pairs.map(|pair| {
+        let [high, low] = *pair else { return None };
+        u8::try_from(digit(high)? * 16 + digit(low)?).ok()
+    });
+    bytes.collect()
 }
 
 impl fmt::Debug for Secret {
@@ -57,6 +75,18 @@ mod tests {
         assert!(one.is_key() && two.is_key());
         assert_ne!(one, two);
         assert_eq!(format!("{one:?}"), "Secret(…)");
+        assert_eq!(to_hex(&one.key().expect("32 bytes")), one.expose());
+    }
+
+    #[test]
+    fn hexadecimal_has_two_digits_for_each_byte() {
+        assert_eq!(from_hex("00ff1A"), Some(vec![0, 255, 26]));
+        for text in ["0", "0g", "+1", "é"] {
+            assert_eq!(from_hex(text), None, "{text}");
+        }
+        for text in ["ab".repeat(31), "ab".repeat(33), "+1".repeat(32)] {
+            assert_eq!(Secret::new(text).key(), None);
+        }
     }
 
     #[test]

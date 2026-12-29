@@ -19,7 +19,7 @@ use super::wrap::{clamped, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::{
     AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, QueuedStart,
-    ReviewState, Sprint, SprintProgress, SprintState, Status,
+    ReviewState, SharedBoard, Sprint, SprintProgress, SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -143,12 +143,21 @@ pub(super) fn sprint_days(sprint: &Sprint, today: Date) -> SprintDays {
     }
 }
 
+/// That other Machines can see a board, and whether something is wrong with that: they wait
+/// for a copy of it that could not be sent.
+fn shared_label(shared: &SharedBoard) -> (&'static str, bool) {
+    match shared.problem {
+        None => (tr("shared"), false),
+        Some(_) => (tr("shared, copy failed"), true),
+    }
+}
+
 /// The board, the view and its sprint, in at most `width` columns.
 ///
 /// What waits for the human, the progress of the sprint and the days left have their
 /// room first. The others get what is left in this order: the filter and the view, the
-/// key that closes an overdue sprint, the names of the sprint and the board, the Product
-/// Goal, and the dates.
+/// key that closes an overdue sprint, the names of the sprint and the board, whether the
+/// board is shared, the Product Goal, and the dates.
 ///
 /// Where the human can change to other boards, the name of this one matters more than
 /// that of its sprint, and more than a view that is the usual one.
@@ -232,9 +241,26 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
     let named = sprint.filter(|_| !matches!(view.sprint_view, SprintView::Sprint(_)));
     let name = named.and_then(|sprint| room.take(&sprint.name, dot, LEAST));
     let board = board.or_else(|| room.take(&view.board_name, between, LEAST));
+    let shared = view.shared.as_ref().filter(|_| board.is_some());
+    let shared = shared.and_then(|shared| {
+        let (label, is_failing) = shared_label(shared);
+        let style = if is_failing {
+            bold.fg(yellow())
+        } else {
+            Style::default()
+        };
+        Some(Span::styled(room.take_whole(label, dot)?, style))
+    });
     if let Some(board) = board {
         let separator = if shown.width() > 0 { SEPARATOR } else { "" };
-        shown.spans.insert(0, Span::raw(board + separator));
+        let mut named = vec![Span::raw(board)];
+        named.extend(
+            shared
+                .into_iter()
+                .flat_map(|shared| [Span::raw(DOT), shared]),
+        );
+        named.push(Span::raw(separator));
+        shown.spans.splice(0..0, named);
     }
     let goal = view.product_goal.as_ref().and_then(|goal| {
         let goal = fit_line(Line::from(format!("◆ {goal}")), LONGEST_GOAL);
@@ -902,6 +928,8 @@ pub(super) mod tests {
 
     use std::time::Instant;
 
+    use jiff::Timestamp;
+
     use crate::domain::{
         Assignment, AutoReviewStep, ItemFinalize, Message, ReviewState, Sprint, SprintState,
         Status, StopCause, Waiting,
@@ -1082,6 +1110,50 @@ pub(super) mod tests {
                 titles.as_flattened(),
                 lines.map(|it| format!("Scrum   {it}"))
             );
+        }
+    }
+
+    #[test]
+    fn the_header_says_whether_other_machines_can_see_the_board() {
+        let failing = SharedBoard::default().failed(Timestamp::now(), "slow".to_string(), true);
+        let failing = SharedBoard {
+            problem: Some(failing),
+            ..SharedBoard::default()
+        };
+        for ((locale, goal), [fine, failed]) in GOALS.into_iter().zip([
+            [
+                "demo · shared  ·  Current work  ·  sprint-12 · 12/40pt · 3d left",
+                "demo · shared, copy failed  ·  Current work  ·  ",
+            ],
+            [
+                "demo · 已共享  ·  当前工作  ·  sprint-12 · 12/40点 · 剩 3 天",
+                "demo · 已共享，副本没有送到  ·  当前工作  ·  ",
+            ],
+        ]) {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sprint_board(goal, 3);
+            view.board_name = "demo".to_string();
+            assert!(!title(&view, 160).contains(shared_label(&failing).0));
+            view.shared = Some(SharedBoard::default());
+            assert_eq!(title(&view, 80), format!("Scrum   {fine}"));
+            view.shared = Some(failing.clone());
+            let shown = title(&view, 120);
+            assert!(shown.starts_with(&format!("Scrum   {failed}")), "{shown}");
+
+            // It is whole or not there, and takes nothing from the numbers.
+            view.board_name = "a-board-with-quite-a-long-name-".repeat(3);
+            let (label, _) = shared_label(&failing);
+            let numbers = progress_label(view.progress.expect("progress"));
+            let seen: Vec<bool> = (80..=220)
+                .map(|width| {
+                    let shown = title(&view, width);
+                    assert!(shown.contains(&numbers), "{shown}");
+                    let is_shown = shown.contains(label);
+                    assert!(is_shown || !shown.contains(tr("shared")), "{shown}");
+                    is_shown
+                })
+                .collect();
+            assert_eq!([seen[0], seen[140]], [false, true]);
         }
     }
 

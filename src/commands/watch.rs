@@ -159,6 +159,7 @@ pub(super) fn describe(status: &TimerStatus) -> String {
     format!("on ({}, every minute; {last_run})", status.scheduler)
 }
 
+/// An age that can be less than a minute.
 pub(super) fn ago(age: SignedDuration) -> String {
     if age.as_secs() < 60 {
         format!("{}s", age.as_secs().max(0))
