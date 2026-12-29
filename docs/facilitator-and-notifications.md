@@ -153,8 +153,10 @@ apply at once.
 
 The timer asks the [hub](machines.md) once a minute. With the live connection, this computer
 also hears within seconds when something happens on another machine, for example when one
-goes online or offline, or when an open board of that machine changes. `watch install` installs it next to the timer if this computer is
-connected to a hub; after `hub connect`, run it again. Without a hub nothing changes.
+goes online or offline, when an open board of that machine changes, or when its [Base
+Branch](machines.md#the-base-branch-on-every-machine) has new commits. `watch install` installs
+it next to the timer if this computer is connected to a hub; after `hub connect`, run it again.
+Without a hub nothing changes.
 
 It is a process that launchd or systemd keeps running, `herdr-scrum hub run`. It does what
 the timer does with the hub, only earlier. The timer then leaves that to it, and takes over

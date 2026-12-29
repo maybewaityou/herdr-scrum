@@ -62,6 +62,8 @@ worktree 模式下审核 diff 与 finalize 合并都以 commit 为准,因此内�
 
 新的工作项分支从该工作项的**基础分支(Base Branch)**切出,与主检出停在哪个分支无关。基础分支依次取 `[boards.<slug>.worktree] base_branch`、全局的 `[worktree] base_branch`、主检出的当前分支。启动时会把它记录在工作项上,审核 diff 和 finalize 合并都使用记录的分支,所以之后修改配置只影响后来启动的工作项。只要工作项分支还在,重新启动就沿用原来的基础分支。`item show` 和 TUI 详情会显示它。该分支在本地不存在,或者没有配置而主检出处于 detached HEAD 时,启动会被拒绝。`shared` 与 `per-item` 模式没有需要合并的分支,因此也没有基础分支。
 
+显示这块看板的其他电脑,会自动[得到这个分支的新提交](machines.zh-CN.md#每台机器上的基础分支)。
+
 ## 准备 worktree
 
 新 worktree 里只有 Git 跟踪的文件,没有 `.env`、`node_modules` 这类内容。启动 Agent 之前会先做两步准备:

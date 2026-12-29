@@ -357,6 +357,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
   once. `hub status` shows how many messages the hub does not have yet, since when, and what
   went wrong last. Nothing is dispatched to other machines with this yet. The database moves to
   schema v39.
+- The Base Branch of a shared board is the same on every machine that has joined it. New commits
+  on the main machine, from merged items or your own, are in the other clones within seconds
+  with the live connection, and within a few minutes without it. Each machine only gets what it
+  lacks, and one that was off gets all of it at once. The branch there is fast-forwarded with the
+  files of its checkout, but only if that takes nothing away from you. With uncommitted changes,
+  untracked files in the way, an unfinished merge or rebase, commits of its own, or after the
+  history was rewritten on the main machine, it stays as it is. The commits are at `hub/<branch>`
+  then, and it follows by itself once nothing is in the way. `hub status` shows on the main
+  machine which ones are up to date or how many commits behind, and on the others why the branch
+  stays as it is, also with `--json`. `hub follow` has it follow at once. Nothing is pushed to
+  GitHub, and nothing is read or sent for boards that are not shared. The database moves to
+  schema v42.
 - While a machine is offline, the cards of the items that are In Progress or Blocked on it
   say so, as in `▣ mini · offline 5m`. After 30 minutes the status line names the machine and
   these items, and the Facilitator sends one notification about them, once until the machine
@@ -374,7 +386,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   details, `item show` (`arrived_report`) and a notification say why, and `item take-in KEY`
   tries again at once. If the worktree cannot be prepared, the item is in Review and waits for
   you. A report that comes after you have taken the item back changes nothing; the history says
-  where its commits are kept. The database moves to schema v42.
+  where its commits are kept. The database moves to schema v43.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 

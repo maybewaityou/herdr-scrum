@@ -132,7 +132,11 @@ pub(super) fn hand_over_copies(
     let mut wanted = Vec::new();
     for board in shared {
         let is_it = |other: &&ListedBoard| other.id == board.hub_id && other.main_machine_id == me;
-        match listed.iter().find(is_it) {
+        let on_hub = listed.iter().find(is_it);
+        if let Some(on_hub) = on_hub {
+            store.keep_machines(&board.hub_id, &on_hub.machine_ids)?;
+        }
+        match on_hub {
             Some(on_hub) if on_hub.copy_wanted => wanted.push(board.board_id),
             // Nobody misses what could not be sent.
             Some(_) if board.problem.is_some() => store.record_copy_problem(&board, None)?,
