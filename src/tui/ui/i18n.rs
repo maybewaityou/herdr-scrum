@@ -477,6 +477,10 @@ translations! {
             "没有采用收到的副本：它比这里的更旧"
         }
         "no new copy: {}" => "取不到新的副本：{}",
+        "new copies only arrive once a minute; `herdr-scrum watch install` has them arrive \
+         within seconds" => {
+            "新的内容每分钟才到达一次；运行 `herdr-scrum watch install` 后几秒内就会到达"
+        }
         "run `herdr-scrum watch install` to have this board updated: `hub run` does not run here" => {
             "运行 `herdr-scrum watch install` 才会更新：这台机器上没有运行 `hub run`"
         }

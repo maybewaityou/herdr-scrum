@@ -64,7 +64,9 @@ and then the names of the board and the sprint.
 
 `shared` after the name of the board means that you [share it with your other
 machines](machines.md#share-a-board), and `shared, copy failed` that they do not get to see
-its latest state.
+its latest state. `read-only · main machine mac · 3s ago` means that the board [belongs to
+another machine](machines.md#open-a-board-on-another-machine), here `mac`, and how old is what
+you see.
 
 ### Columns
 
@@ -177,7 +179,8 @@ These are the numbers that each board shows once it is open. Boards with somethi
 come first, and `•` marks the one you are on. Enter changes to the selected board, Esc
 stays. When something waits for you on another board, the header says how many items do,
 such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-board) has
-`shared` behind its numbers, or `copy failed`.
+`shared` behind its numbers, or `copy failed`. One that you have
+[joined](machines.md#open-a-board-on-another-machine) has `on mac, as of 14:02`.
 
 - The change happens in the same pane, and settings under `[boards.<slug>]` apply to the
   board you are on. The shortcut in the repository of the new board now brings this pane,

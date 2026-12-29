@@ -243,6 +243,23 @@ impl LastRun {
     }
 }
 
+const LAST_RUN: &str = "last-run.json";
+
+fn read_last_run(dir: &Path) -> Option<LastRun> {
+    let text = fs::read_to_string(dir.join(LAST_RUN)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Whether the Background Timer that looks after this database does its work, as far as its
+/// last run tells. That takes no time, so that an open board can ask with each refresh.
+pub fn has_run_lately(store: &Store) -> bool {
+    let run = store
+        .path()
+        .and_then(|path| read_last_run(&path.with_file_name("watch")));
+    run.and_then(|run| run.age())
+        .is_some_and(|age| age <= MAX_SILENCE)
+}
+
 impl BackgroundTimer {
     pub fn new() -> Self {
         let state = config::plugin_state_dir();
@@ -467,8 +484,7 @@ impl BackgroundTimer {
     }
 
     pub fn last_run(&self) -> Option<LastRun> {
-        let text = fs::read_to_string(self.last_run_path()).ok()?;
-        serde_json::from_str(&text).ok()
+        read_last_run(&self.dir)
     }
 
     /// Remember a run for `status`, unless the timer is not installed (any more).
@@ -476,7 +492,7 @@ impl BackgroundTimer {
         if !self.dir.exists() {
             return Ok(());
         }
-        let path = self.last_run_path();
+        let path = self.dir.join(LAST_RUN);
         // A reader never finds half a file.
         let new = path.with_extension("new");
         fs::write(&new, serde_json::to_string(run)?)?;
@@ -527,10 +543,6 @@ impl BackgroundTimer {
     /// `scripts/refresh-cli-link.sh` knows this path as well.
     fn link(&self) -> PathBuf {
         self.dir.join("herdr-scrum")
-    }
-
-    fn last_run_path(&self) -> PathBuf {
-        self.dir.join("last-run.json")
     }
 
     fn log(&self, task: Task) -> PathBuf {
@@ -712,6 +724,24 @@ mod tests {
         fs::create_dir(&timer.dir).expect("dir");
         timer.record(&run).expect("record");
         assert_eq!(timer.last_run(), Some(run));
+    }
+
+    #[test]
+    fn a_timer_works_if_its_last_run_is_recent() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let timer = timer(temp.path());
+        let store = Store::open(&timer.database).expect("store");
+        assert!(!has_run_lately(&store), "it is not installed");
+
+        fs::create_dir(&timer.dir).expect("dir");
+        let mut run = LastRun::now(RunResult::Ok, None);
+        timer.record(&run).expect("record");
+        assert!(has_run_lately(&store));
+
+        let silent = MAX_SILENCE + SignedDuration::from_secs(1);
+        run.at = (Timestamp::now() - silent).to_string();
+        timer.record(&run).expect("record");
+        assert!(!has_run_lately(&store));
     }
 
     #[test]

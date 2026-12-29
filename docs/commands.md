@@ -104,6 +104,8 @@ herdr-scrum hub revoke mini
 herdr-scrum hub disconnect
 herdr-scrum boards share           # let your other computers see this board
 herdr-scrum boards unshare
+herdr-scrum boards join            # on another computer, in its clone: show the board there
+herdr-scrum boards leave
 
 # Due date and time tracking (dates are YYYY-MM-DD, time is minutes)
 herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
@@ -431,7 +433,9 @@ It is refused while an item is linked to an agent, is being checked, reviewed or
 or waits in the [merge queue](review-and-merge.md#one-merge-at-a-time), and while one of
 the texts is open in an editor. The command names them all. It is also refused if the
 configuration file cannot be read, because the directory for backups is not known then, and
-for a [shared board](machines.md#share-a-board), until you run `boards unshare`.
+for a [shared board](machines.md#share-a-board), until you run `boards unshare`, and where a
+board of [another machine](machines.md#open-a-board-on-another-machine) is shown, until you run
+`boards leave`.
 
 A window that has the board open [says that it is deleted](board.md#all-boards), and a
 [`sync --watch`](facilitator-and-notifications.md#sync---watch) on it ends.

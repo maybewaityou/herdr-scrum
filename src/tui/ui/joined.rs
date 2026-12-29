@@ -33,7 +33,7 @@ pub struct JoinedLabel {
 
 fn supply(joined: &JoinedView, now: Timestamp) -> Supply {
     let stop = joined.hub.as_ref().and_then(|hub| hub.stopped);
-    if joined.trouble.is_some() || stop.is_some() || joined.live.state == LiveState::Off {
+    if joined.trouble.is_some() || stop.is_some() || nobody_asks(joined) {
         return Supply::Stopped;
     }
     let since = |at: Option<Timestamp>| at.map(|at| now.duration_since(at));
@@ -49,6 +49,11 @@ fn supply(joined: &JoinedView, now: Timestamp) -> Supply {
         Some((Presence::Unknown, listed_at)) => Supply::HubIsAway(since(listed_at)),
         _ => Supply::Works,
     }
+}
+
+/// Whether nothing on this computer gets new copies.
+fn nobody_asks(joined: &JoinedView) -> bool {
+    joined.live.state == LiveState::Off && !joined.timer_runs
 }
 
 pub fn joined_label(joined: &JoinedView, now: Timestamp) -> JoinedLabel {
@@ -160,12 +165,15 @@ pub(super) fn joined_problem(joined: &JoinedView) -> Option<StatusText> {
         }
         CopyTrouble::Other(error) => status_text!("no new copy: {}", error),
     });
-    trouble.or_else(|| {
-        (joined.live.state == LiveState::Off).then(|| {
-            status_text!(
-                "run `herdr-scrum watch install` to have this board updated: `hub run` does not run here"
-            )
-        })
+    trouble.or_else(|| match joined.live.state {
+        LiveState::Off if nobody_asks(joined) => Some(status_text!(
+            "run `herdr-scrum watch install` to have this board updated: `hub run` does not run here"
+        )),
+        LiveState::Off => Some(status_text!(
+            "new copies only arrive once a minute; `herdr-scrum watch install` has them arrive \
+             within seconds"
+        )),
+        LiveState::Connected | LiveState::Disconnected => None,
     })
 }
 
@@ -281,6 +289,7 @@ mod tests {
                     let now = view.now;
                     let shown = joined(view);
                     shown.live.state = LiveState::Off;
+                    shown.timer_runs = false;
                     // On another day, the time alone would mislead.
                     shown.made_at = Some(now - SignedDuration::from_hours(24));
                 },
@@ -291,6 +300,18 @@ mod tests {
                 [
                     "run `herdr-scrum watch install` to have this board updated: `hub run` does not run here",
                     "运行 `herdr-scrum watch install` 才会更新：这台机器上没有运行 `hub run`",
+                ],
+            ),
+            (
+                |view| joined(view).live.state = LiveState::Off,
+                [
+                    "read-only · main machine mac · 3s ago",
+                    "只读 · 主机 mac · 3 秒前",
+                ],
+                [
+                    "new copies only arrive once a minute; `herdr-scrum watch install` has them \
+                     arrive within seconds",
+                    "新的内容每分钟才到达一次；运行 `herdr-scrum watch install` 后几秒内就会到达",
                 ],
             ),
             (
@@ -445,6 +466,7 @@ mod tests {
         joined(&mut view).made_at = None;
         assert!(!is_warning(&view), "the first one comes in a moment");
         joined(&mut view).live.state = LiveState::Off;
+        joined(&mut view).timer_runs = false;
         assert!(is_warning(&view));
     }
 
