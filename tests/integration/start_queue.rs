@@ -876,3 +876,53 @@ fn the_event_hook_starts_the_next_item() {
         ("review", vec!["S-2".into()])
     );
 }
+
+/// A plain start does not keep to the limit, and says once when it goes past it.
+#[test]
+fn a_plain_start_warns_when_it_goes_past_the_limit() {
+    let queue = Queue::new(3, ONE);
+    let output = queue.board.run(&["item", "start", "S-1", "S-3"]);
+    let said = text(output);
+    let warning = "warning: In Progress has 2 item(s); the WIP limit is 1";
+    assert_eq!(said.matches(warning).count(), 1, "{said}");
+    assert_eq!(queue.statuses()[0], "in_progress");
+    assert_eq!(queue.statuses()[2], "in_progress");
+
+    // Within the limit, without one, and for a queue or a dry run: nothing to say.
+    let queue = Queue::new(2, TWO);
+    let said = text(queue.board.run(&["item", "start", "S-1", "S-2"]));
+    assert!(!said.contains("WIP limit"), "{said}");
+    let queue = Queue::new(2, ONE);
+    let said = text(queue.board.run(&["item", "start", "S-1"]));
+    assert!(!said.contains("WIP limit"), "{said}");
+    let said = text(queue.board.run(&["item", "start", "S-2", "--queue"]));
+    assert!(!said.contains("WIP limit"), "{said}");
+    let said = text(queue.board.run(&["item", "start", "S-2", "--dry-run"]));
+    assert!(!said.contains("WIP limit"), "{said}");
+}
+
+/// Unblocking returns the item to In Progress past the limit, and says so.
+#[test]
+fn an_unblock_warns_when_it_goes_past_the_limit() {
+    let queue = Queue::new(2, ONE);
+    queue.moved(1, "in-progress");
+    queue.moved(2, "in-progress");
+    queue
+        .board
+        .ok(&["item", "block", "S-2", "--reason", "waiting"]);
+    let output = queue.board.run(&["item", "unblock", "S-2"]);
+    let said = text(output);
+    let warning = "warning: In Progress has 2 item(s); the WIP limit is 1";
+    assert_eq!(said.matches(warning).count(), 1, "{said}");
+    assert_eq!(queue.statuses()[1], "in_progress");
+
+    // Two may be In Progress, so nothing is said.
+    let queue = Queue::new(2, TWO);
+    queue.moved(1, "in-progress");
+    queue.moved(2, "in-progress");
+    queue
+        .board
+        .ok(&["item", "block", "S-2", "--reason", "waiting"]);
+    let said = text(queue.board.run(&["item", "unblock", "S-2"]));
+    assert!(!said.contains("WIP limit"), "{said}");
+}

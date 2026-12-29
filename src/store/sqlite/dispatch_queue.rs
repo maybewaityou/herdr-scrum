@@ -75,6 +75,12 @@ impl Store {
         is_turn(&self.conn, board_id, id, limit)
     }
 
+    /// How many items of a board are In Progress on the other Machine called `machine`, or were
+    /// dispatched there and have not started yet.
+    pub fn at_work_on(&self, board_id: i64, machine: &str) -> Result<u32, StoreError> {
+        at_work_on(&self.conn, board_id, machine)
+    }
+
     /// How many more items the other Machine called `machine` has room for, given the `limit`.
     /// `None` for any number.
     pub fn room_on(

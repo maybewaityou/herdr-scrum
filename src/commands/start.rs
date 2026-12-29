@@ -11,8 +11,8 @@ use super::refusal::{with_advice, with_start_advice};
 use crate::cli::ItemStartArgs;
 use crate::domain::short_commit;
 use crate::service::{
-    DispatchOptions, DispatchOutcome, StartOptions, StartOutcome, StartUpdate, dispatch_planned,
-    plan_starts, start_items,
+    DispatchOptions, DispatchOutcome, ExceededLimit, StartOptions, StartOutcome, StartUpdate,
+    dispatch_planned, exceeded_by_work, plan_starts, start_items,
 };
 
 /// One item in the output of `item start --json`.
@@ -92,6 +92,27 @@ pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     for warning in &dispatched.warnings {
         eprintln!("warning: {warning}");
+    }
+    if !args.dry_run {
+        let keys: Vec<&str> = started
+            .iter()
+            .map(|outcome| match outcome {
+                Started::Here(outcome) => outcome.key.as_str(),
+                Started::Elsewhere(outcome) => outcome.key.as_str(),
+            })
+            .collect();
+        let items: Vec<_> = keys
+            .into_iter()
+            .filter_map(|key| store.get_item(board.id, key).ok().flatten())
+            .collect();
+        let warnings = exceeded_by_work(&store, &board, ctx.config, &items);
+        for warning in warnings
+            .unwrap_or_default()
+            .iter()
+            .map(ExceededLimit::warning)
+        {
+            eprintln!("warning: {warning}");
+        }
     }
 
     // One key keeps the error and the JSON of a single start.

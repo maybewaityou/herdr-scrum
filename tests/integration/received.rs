@@ -1082,3 +1082,24 @@ fn a_message_from_the_main_machine_gets_to_the_agent_that_was_started_here() {
     mini.step();
     assert_eq!(mini.answers(), ["started 1"], "nothing else to say");
 }
+
+/// The main machine keeps the count of a dispatched item, so the limit here does not warn
+/// when its agent unblocks it.
+#[test]
+fn an_unblock_at_another_machine_warns_nothing_past_the_limit_there() {
+    let mini = Mini::new("[wip_limits]\nin_progress = 0\n");
+    let start = mini.start(1, "S-1");
+    mini.send(&start);
+    mini.step();
+    let said = mini.run_tab();
+    assert!(said.contains(" works on S-1"), "{said}");
+    mini.step();
+    let worktree = mini.worktree(BRANCH);
+    let block = ["item", "block", "S-1", "--reason", "which one?"];
+    succeeded(mini.at(&worktree, &block));
+    let output = mini.at(&worktree, &["item", "unblock", "S-1"]);
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(!stderr.contains("WIP limit"), "{stderr}");
+    assert_eq!(mini.own("S-1", "status"), "in_progress");
+}
