@@ -242,7 +242,11 @@ fn the_board_says_what_has_become_of_the_dispatches() {
     let mut told = |results: Vec<_>| {
         let texts = both(&mut app, |app| {
             let (results, warnings) = (results.clone(), Vec::new());
-            let update = WorkerUpdate::Dispatched { results, warnings };
+            let update = WorkerUpdate::Dispatched {
+                results,
+                waiting: Vec::new(),
+                warnings,
+            };
             app.start_tx.send(update).expect("send");
             app.poll_start_results();
             app.view.status.to_string()
@@ -297,6 +301,7 @@ fn starts_here_and_elsewhere_are_reported_together() {
         let failed = ("S-2".to_string(), Err("no such branch".to_string()));
         WorkerUpdate::Dispatched {
             results: vec![dispatched("S-1", None), failed],
+            waiting: Vec::new(),
             warnings: Vec::new(),
         }
     };
@@ -335,6 +340,7 @@ fn starts_here_and_elsewhere_are_reported_together() {
     let mut app = begin();
     let update = WorkerUpdate::Dispatched {
         results: vec![dispatched("S-1", None), dispatched("S-2", None)],
+        waiting: Vec::new(),
         warnings: Vec::new(),
     };
     let told = tell(&mut app, update);

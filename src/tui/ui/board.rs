@@ -684,6 +684,13 @@ fn start_label(queued: &QueuedStart) -> String {
     if queued.has_open_dependencies() {
         return fill("starts after {}", &[queued.waits_for.join(", ")]);
     }
+    if let Some(machine) = queued.machine() {
+        return match queued.ahead {
+            _ if queued.waits_until_online() => fill("once {} is online", &[machine]),
+            0 => fill("next on {}", &[machine]),
+            ahead => fill("on {} · {} ahead", &[machine, &ahead.to_string()]),
+        };
+    }
     match queued.ahead {
         0 => tr("start queue · next").to_string(),
         ahead => fill("start queue · {} ahead", &[ahead.to_string()]),

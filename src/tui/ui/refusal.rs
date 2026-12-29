@@ -316,11 +316,6 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             keys.join(", "),
             machine
         ),
-        Refusal::QueueElsewhere { key, machine } => status_text!(
-            "{} is assigned to the machine {}, and the start queue is only for this computer so far",
-            key,
-            machine
-        ),
         Refusal::ReviewOutsideReview { key, status } => status_text!(
             "{} is {}; only Review items can be reviewed",
             key,

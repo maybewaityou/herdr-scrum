@@ -8,6 +8,7 @@ use serde::Serialize;
 use super::context::{Ctx, open_board, resolve_board, resolve_own_board};
 use super::item::{print_start, warn_left_open};
 use super::refusal::with_advice;
+use super::start::{guard_agent_args, print_dispatch};
 use super::sync::print_notices;
 use crate::cli::{ItemStartArgs, ItemStartQueuedArgs, ItemUnqueueArgs};
 use crate::config::Config;
@@ -15,8 +16,9 @@ use crate::domain::{Board, Item, QueuedStart};
 use crate::output;
 use crate::service::auto_review::Progress;
 use crate::service::{
-    QueuedAgent, StartOptions, StartOutcome, StartUpdate, cancel_start, preview_starts, queue,
-    queue_starts, start_claimed, start_items, start_queue,
+    DispatchOutcome, QueuedAgent, StartOptions, StartOutcome, StartUpdate, cancel_start,
+    dispatch_queued, look_around, preview_dispatches, preview_starts, queue, queue_starts,
+    queue_starts_on, split_by_place, start_claimed, start_items, start_queue,
 };
 use crate::store::Store;
 
@@ -25,9 +27,10 @@ use crate::store::Store;
 #[serde(untagged)]
 enum Queued<'a> {
     Started(Box<StartOutcome>),
+    Dispatched(Box<DispatchOutcome>),
     Waits {
         key: &'a str,
-        queued_start: &'a QueuedStart,
+        queued_start: QueuedStart,
     },
 }
 
@@ -35,28 +38,60 @@ enum Queued<'a> {
 pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let config = ctx.config;
     let (mut store, board) = open_board(ctx, args.dry_run)?;
+    let on = args.on.as_deref();
+    let (_, elsewhere) = split_by_place(&store, &board, &args.keys, on)?;
+    if let Some(key) = elsewhere.first() {
+        let item = store.get_item(board.id, key)?;
+        let machine = item.and_then(|item| item.machine).unwrap_or_default();
+        guard_agent_args(&args.agent_args, key, on.unwrap_or(&machine))?;
+        if !args.dry_run {
+            look_around(&mut store, &board);
+        }
+    }
     let mut agent = QueuedAgent::from_config(config, args.agent);
     agent.args = (!args.agent_args.is_empty()).then_some(args.agent_args);
 
-    let queue = if args.dry_run {
-        preview_starts
-    } else {
-        queue_starts
+    let keys = &args.keys;
+    let queued = match on {
+        _ if args.dry_run => preview_starts(&mut store, &board, config, keys, on, &agent),
+        Some(on) => queue_starts_on(&mut store, &board, config, keys, on, &agent),
+        None => queue_starts(&mut store, &board, config, keys, &agent),
     };
-    let queued = queue(&mut store, &board, config, &args.keys, &agent)?;
-    let mut results = HashMap::new();
+    let queued = queued.map_err(with_advice)?;
+
+    let mut results: HashMap<String, anyhow::Result<Queued<'_>>> = HashMap::new();
+    let mut warnings = Vec::new();
+    if queued
+        .iter()
+        .any(|(_, queued)| queued.destination.is_some())
+    {
+        // First, because it only takes seconds, and preparing a worktree can take minutes.
+        let dispatched = if args.dry_run {
+            preview_dispatches(&mut store, &board, config, &queued)
+        } else {
+            let dispatched = dispatch_queued(&mut store, &board, config, &queued)?;
+            warnings = dispatched.warnings;
+            dispatched.results
+        };
+        for (key, result) in dispatched {
+            let result = result.map(|outcome| Queued::Dispatched(Box::new(outcome)));
+            results.insert(key, result);
+        }
+    }
     let mut report = |key: &str, update: StartUpdate| match update {
         // As with a plain start, stdout is for the result.
         StartUpdate::Preparing(step) => eprintln!("{key}: {step}"),
         StartUpdate::Finished(result) => {
-            results.insert(key.to_string(), result);
+            results.insert(key.to_string(), result.map(Queued::Started));
         }
     };
     if args.dry_run {
         let mut options = StartOptions::from_config(config, &board, Some(agent.kind))?;
         options.dry_run = true;
         options.agent_args = agent.args.unwrap_or(options.agent_args);
-        let starting = queued.iter().filter(|(_, queued)| queued.is_starting());
+        let is_starting_here =
+            |queued: &QueuedStart| queued.is_starting() && queued.machine().is_none();
+        let starting = queued.iter().filter(|(_, queued)| is_starting_here(queued));
         let items: Vec<Item> = starting.map(|(item, _)| item.clone()).collect();
         start_items(&board, &items, &options, &mut report);
     } else {
@@ -67,16 +102,26 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut failed = Vec::new();
     for (item, queued) in &queued {
         match results.remove(&item.key) {
-            Some(Ok(outcome)) => {
-                warn_left_open(&outcome.left_open);
-                lines.push(Queued::Started(outcome));
+            Some(Ok(line)) => {
+                if let Queued::Started(outcome) = &line {
+                    warn_left_open(&outcome.left_open);
+                }
+                lines.push(line);
             }
             Some(Err(error)) => failed.push((&item.key, with_advice(error))),
             None => lines.push(Queued::Waits {
                 key: &item.key,
-                queued_start: queued,
+                queued_start: match queued.destination {
+                    // Others were dispatched since, and are not ahead of it any more.
+                    Some(_) if !args.dry_run => store.queued_start_by_id(queued.id)?,
+                    _ => None,
+                }
+                .unwrap_or_else(|| queued.clone()),
             }),
         }
+    }
+    for warning in &warnings {
+        eprintln!("warning: {warning}");
     }
     if args.json {
         // One key keeps the JSON of a single start.
@@ -113,12 +158,17 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn print_lines(lines: &[Queued<'_>]) {
     let mut is_first = true;
     for line in lines {
-        if let Queued::Started(outcome) = line {
-            if !is_first {
-                println!();
-            }
-            is_first = false;
-            print_start(outcome);
+        if matches!(line, Queued::Waits { .. }) {
+            continue;
+        }
+        if !is_first {
+            println!();
+        }
+        is_first = false;
+        match line {
+            Queued::Started(outcome) => print_start(outcome),
+            Queued::Dispatched(outcome) => print_dispatch(outcome),
+            Queued::Waits { .. } => {}
         }
     }
     let mut waits = false;
@@ -143,11 +193,18 @@ pub fn unqueue(args: ItemUnqueueArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut failed = Vec::new();
     for key in &args.keys {
         match cancel_start(&mut store, &board, ctx.config, key) {
-            Ok((queued, progress)) => {
+            Ok((cancelled, progress)) => {
                 print_progress(&progress, args.json);
-                left.push(serde_json::json!({ "key": key, "was_starting": queued.is_starting() }));
-                if !args.json {
-                    println!("{key} is out of the start queue; it stays Ready");
+                let was_starting = cancelled.was_starting;
+                left.push(serde_json::json!({ "key": key, "was_starting": was_starting }));
+                if args.json {
+                    continue;
+                }
+                match cancelled.machine {
+                    Some(machine) => println!(
+                        "{key} is out of the start queue; it stays Ready and assigned to {machine}"
+                    ),
+                    None => println!("{key} is out of the start queue; it stays Ready"),
                 }
             }
             Err(error) => failed.push(error),

@@ -147,6 +147,8 @@ enum WorkerUpdate {
     /// Items were given to other Machines, or were not, each with the reason.
     Dispatched {
         results: Vec<(String, Result<DispatchOutcome, String>)>,
+        /// Those that have to wait in the Start Queue after all.
+        waiting: Vec<String>,
         warnings: Vec<String>,
     },
     /// An item was accepted while another one is being merged, and waits for its turn.

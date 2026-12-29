@@ -200,7 +200,7 @@ fn round_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
         Round::Merge(_) if is_queued => "Leave the queue",
         Round::Merge(_) => "Cancel the merge",
         Round::Start(_) if is_queued => "Leave the queue",
-        Round::Start(_) => "Cancel the start",
+        Round::Start(_) | Round::Dispatch { .. } => "Cancel the start",
     };
     if dialog.confirms {
         return (vec![("y", cancel)], ("n/Esc", "Back"));

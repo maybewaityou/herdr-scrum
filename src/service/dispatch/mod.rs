@@ -2,14 +2,16 @@
 //! agent on it (ADR 0005).
 //!
 //! Whoever starts items first asks where ([`plan_starts`]). [`dispatch_planned`] then gives those
-//! away that belong to another Machine. What comes after that is up to the step that every
-//! Machine does at least once a minute, see [`starting`]: an item stays Ready until the other
-//! Machine has said that its agent is at work.
+//! away that belong to another Machine, and [`queued`] does so with those that wait in the Start
+//! Queue, once their turn comes. What comes after that is up to the step that every Machine does
+//! at least once a minute, see [`starting`]: an item stays Ready until the other Machine has said
+//! that its agent is at work.
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::fs;
+use std::panic::resume_unwind;
 use std::path::Path;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -20,7 +22,7 @@ use super::bundle::{self, Packed};
 use super::finalize::{branch_is_merged, rev_parse};
 use super::hub::{self, SOON, connection};
 use super::live_connection;
-use super::messages::Files;
+use super::messages::{Exchange, Files};
 use super::refusal::{NotStartable, Refusal};
 use super::start::{
     clear_stale_link, default_agent_kind, guard_start_anywhere, is_git_worktree, load_items,
@@ -32,14 +34,18 @@ use crate::config::Config;
 use crate::domain::dispatch::{Base, DispatchedItem, NewDispatch, StartPayload};
 use crate::domain::{Board, HubLink, Item, MESSAGE_FORMAT, Presence};
 use crate::herdr::Herdr;
-use crate::hub::LARGEST_FILE;
+use crate::hub::{LARGEST_FILE, ListedBoard};
 use crate::store::{Store, StoreError};
 
+pub(super) mod queued;
 pub(super) mod starting;
 
 /// How long a command waits until the Hub has what it has dispatched. The Background Timer
 /// goes on with the rest.
 const SENDING_LIMIT: Duration = Duration::from_secs(120);
+
+/// How long to wait before looking again whether the packing is done.
+const PACKING: Duration = Duration::from_millis(50);
 
 /// Items that are about to be started, each with the other Machine where that is to happen.
 #[derive(Debug, Clone, Default)]
@@ -68,10 +74,6 @@ impl StartPlan {
             }
         }
         machines
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
     }
 
     /// The keys of all of them, in the order in which they were asked for, each with the other
@@ -123,24 +125,33 @@ pub fn plan_starts(
     on: Option<&str>,
     force: bool,
 ) -> anyhow::Result<StartPlan> {
+    plan_with(store, board, keys, on, force, |_| Ok(()))
+}
+
+/// The same for whoever has an `also` that an item has to pass.
+fn plan_with(
+    store: &Store,
+    board: &Board,
+    keys: &[String],
+    on: Option<&str>,
+    force: bool,
+    also: impl Fn(&Item) -> anyhow::Result<()>,
+) -> anyhow::Result<StartPlan> {
     let link = store.hub()?;
     if let Some(name) = on {
-        let Some(link) = &link else {
-            bail!(
-                "this computer is not connected to a hub, so it knows no other machine; \
-                 `herdr-scrum hub connect CODE` connects it"
-            );
-        };
-        guard_registered(link, name)?;
+        guard_known(link.as_ref(), name)?;
     }
     let place = |item: &Item| {
         let machine = on.or(item.machine.as_deref())?;
         let is_here = link.as_ref().is_some_and(|link| link.is_this(machine));
         (!is_here).then(|| machine.to_string())
     };
-    let items = load_items(store, board, keys, |item| match place(item) {
-        Some(machine) => guard_elsewhere(store, board, link.as_ref(), item, &machine, force),
-        None => guard_start_anywhere(store, board, item, force),
+    let items = load_items(store, board, keys, |item| {
+        match place(item) {
+            Some(machine) => guard_elsewhere(store, board, link.as_ref(), item, &machine, force)?,
+            None => guard_start_anywhere(store, board, item, force)?,
+        }
+        also(item)
     })?;
     let items = items.into_iter().map(|mut item| {
         let machine = place(&item);
@@ -153,6 +164,17 @@ pub fn plan_starts(
     Ok(StartPlan {
         items: items.collect(),
     })
+}
+
+/// Refuse the name of a Machine that a human has given and that nobody knows here.
+fn guard_known(link: Option<&HubLink>, name: &str) -> anyhow::Result<()> {
+    let Some(link) = link else {
+        bail!(
+            "this computer is not connected to a hub, so it knows no other machine; \
+             `herdr-scrum hub connect CODE` connects it"
+        );
+    };
+    Ok(guard_registered(link, name)?)
 }
 
 fn guard_registered(link: &HubLink, machine: &str) -> Result<(), StoreError> {
@@ -192,9 +214,9 @@ fn guard_elsewhere(
     Ok(guard_registered(link, machine)?)
 }
 
-/// Refuse items for a Machine that is known to be Offline, without asking the Hub. For what
-/// changes nothing yet: a dry run, or a form that is on the screen while the human still decides.
-pub fn guard_presence(store: &Store, plan: &StartPlan) -> anyhow::Result<()> {
+/// Refuse items for a Machine that is known to be Offline, without asking the Hub. For a dry run,
+/// which changes nothing.
+fn guard_presence(store: &Store, plan: &StartPlan) -> anyhow::Result<()> {
     let Some(link) = store.hub()? else {
         return Ok(());
     };
@@ -215,38 +237,49 @@ fn guard_machines(store: &mut Store, board: &Board, plan: &StartPlan) -> anyhow:
     if elsewhere.is_empty() {
         return Ok(());
     }
-    let (credentials, link) = connection(store)?;
-    let hub = hub::hub(&credentials);
     let names: Vec<&str> = elsewhere.iter().map(|(machine, _)| *machine).collect();
     let context = || format!("ask the hub about {}", names.join(", "));
-    let link = HubLink {
-        machines: hub::refresh(store, &link, &hub).with_context(context)?,
-        listed_at: Some(Timestamp::now()),
-        ..link
-    };
-    let boards = hub.boards().with_context(context)?;
-    let shared = store.shared_board(board.id)?;
-    let on_hub = boards
-        .iter()
-        .find(|listed| shared.as_ref().is_some_and(|it| it.hub_id == listed.id));
-
+    let (link, on_hub) = ask_hub(store, board).with_context(context)?;
     not_startable(elsewhere.into_iter().filter_map(|(name, items)| {
         if let Some(problem) = absent(&link, name, &items) {
             return Some(problem);
         }
         let machine = link.machine(name)?;
-        let has_joined = on_hub.is_some_and(|board| board.has(&machine.id));
-        (!has_joined).then(|| {
-            let (board, machine) = (board.slug.clone(), name.to_string());
-            let keys = keys_of(&items);
-            Refusal::MachineNotJoined {
-                keys,
-                machine,
-                board,
-            }
-            .into()
-        })
+        let has_joined = on_hub.as_ref().is_some_and(|board| board.has(&machine.id));
+        (!has_joined).then(|| not_joined(board, name, &items))
     }))
+}
+
+fn not_joined(board: &Board, machine: &str, items: &[Item]) -> anyhow::Error {
+    Refusal::MachineNotJoined {
+        keys: keys_of(items),
+        machine: machine.to_string(),
+        board: board.slug.clone(),
+    }
+    .into()
+}
+
+/// What the Hub says now about the Machines, which is recorded, and about the `board` if that is
+/// shared.
+fn ask_hub(store: &mut Store, board: &Board) -> anyhow::Result<(HubLink, Option<ListedBoard>)> {
+    let (credentials, link) = connection(store)?;
+    let hub = hub::hub(&credentials);
+    let link = HubLink {
+        machines: hub::refresh(store, &link, &hub)?,
+        listed_at: Some(Timestamp::now()),
+        ..link
+    };
+    let Some(shared) = store.shared_board(board.id)? else {
+        return Ok((link, None));
+    };
+    let on_hub = hub
+        .boards()?
+        .into_iter()
+        .find(|listed| listed.id == shared.hub_id);
+    if let Some(on_hub) = &on_hub {
+        store.keep_machines(&on_hub.id, &on_hub.machine_ids)?;
+    }
+    Ok((link, on_hub))
 }
 
 fn keys_of(items: &[Item]) -> Vec<String> {
@@ -360,6 +393,28 @@ pub fn dispatch_planned(
     })
 }
 
+/// An item that is to be given to another Machine.
+#[derive(Debug, Clone, Copy)]
+struct Order<'a> {
+    key: &'a str,
+    machine: &'a str,
+    /// `None` if a human wants it there now, whatever is at work over there.
+    turn: Option<Turn>,
+}
+
+/// The entry of the Start Queue that an item is dispatched for.
+#[derive(Debug, Clone, Copy)]
+struct Turn {
+    id: i64,
+    /// How many items may be In Progress at the Machine.
+    limit: Option<u32>,
+}
+
+/// The item has to wait again, or somebody else was faster.
+#[derive(Debug, thiserror::Error)]
+#[error("it is not the turn of {0} any more")]
+struct NotItsTurn(String);
+
 /// Give the items to the other Machine called `machine`, one after the other. The results are in
 /// the same order.
 ///
@@ -375,45 +430,102 @@ fn dispatch_items(
 ) -> Vec<anyhow::Result<DispatchOutcome>> {
     let mut parcels = Parcels::default();
     let results = items.iter().map(|item| {
-        let key = &item.key;
-        dispatch(store, board, config, machine, key, options, &mut parcels).map_err(|error| {
-            // Those two say everything themselves.
-            if error.is::<Refusal>() || error.is::<StoreError>() {
-                error
-            } else {
-                error.context(format!("dispatch {key} to {machine}"))
-            }
-        })
+        let order = Order {
+            key: &item.key,
+            machine,
+            turn: None,
+        };
+        dispatch(store, board, config, order, options, &mut parcels)
     });
     results.collect()
 }
 
-/// What the Machine needs of each Base Branch, so that a batch packs it only once.
+/// What has to go to the Machines, so that a batch packs it only once for each.
 #[derive(Default)]
-struct Parcels(HashMap<String, Packed>);
+struct Parcels<'a, 'hub> {
+    /// By the Machine, and by the Base Branch with the commit that it was at. Before the next
+    /// item, somebody may have merged what that depends on.
+    packed: HashMap<(String, Base), Packed>,
+    /// If this is part of a step: it goes on while something is packed.
+    exchange: Option<&'a mut Exchange<'hub>>,
+}
 
-impl Parcels {
+impl Parcels<'_, '_> {
+    /// What `machine` lacks of the `base`, or of what has been added to that branch since.
     fn get(
         &mut self,
-        branch: &str,
-        pack: impl FnOnce() -> anyhow::Result<Packed>,
+        store: &mut Store,
+        board: &Board,
+        repo: &Path,
+        base: &Base,
+        machine: &str,
     ) -> anyhow::Result<Packed> {
-        Ok(match self.0.entry(branch.to_string()) {
-            Entry::Occupied(known) => known.get().clone(),
-            Entry::Vacant(new) => new.insert(pack()?).clone(),
-        })
+        let parcel = (machine.to_string(), base.clone());
+        if let Some(packed) = self.packed.get(&parcel) {
+            return Ok(packed.clone());
+        }
+        let exchange = self.exchange.as_deref_mut();
+        let packed = pack_missing(store, exchange, board, repo, &base.branch, machine)?;
+        self.packed.insert(parcel, packed.clone());
+        Ok(packed)
     }
 }
 
+/// Pack what `machine` lacks of `branch`. That can take a while in a large repository, and
+/// nothing else in the step that the `exchange` belongs to may wait for that long.
+fn pack_missing(
+    store: &mut Store,
+    exchange: Option<&mut Exchange<'_>>,
+    board: &Board,
+    repo: &Path,
+    branch: &str,
+    machine: &str,
+) -> anyhow::Result<Packed> {
+    let link = store.hub()?;
+    let theirs = commits_there(store, board, link.as_ref(), machine)?;
+    let files = Files::of(store)?;
+    let pack = || pack(&files, repo, branch, &theirs, machine);
+    let Some(exchange) = exchange else {
+        return pack();
+    };
+    thread::scope(|scope| {
+        let packing = scope.spawn(pack);
+        while !packing.is_finished() {
+            exchange.keep_up(store);
+            thread::sleep(PACKING);
+        }
+        packing.join().unwrap_or_else(|panic| resume_unwind(panic))
+    })
+}
+
+/// Give an item to another Machine. The caller has it sent.
 fn dispatch(
     store: &mut Store,
     board: &Board,
     config: &Config,
-    machine: &str,
-    key: &str,
+    order: Order<'_>,
     options: &DispatchOptions,
-    parcels: &mut Parcels,
+    parcels: &mut Parcels<'_, '_>,
 ) -> anyhow::Result<DispatchOutcome> {
+    try_dispatch(store, board, config, order, options, parcels).map_err(|error| {
+        // Those say everything themselves.
+        if error.is::<Refusal>() || error.is::<StoreError>() || error.is::<NotItsTurn>() {
+            error
+        } else {
+            error.context(format!("dispatch {} to {}", order.key, order.machine))
+        }
+    })
+}
+
+fn try_dispatch(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    order: Order<'_>,
+    options: &DispatchOptions,
+    parcels: &mut Parcels<'_, '_>,
+) -> anyhow::Result<DispatchOutcome> {
+    let Order { key, machine, turn } = order;
     let link = store.hub()?;
     // As they are now: the first items of a batch may have taken a while.
     let item = |store: &Store| -> anyhow::Result<Item> {
@@ -427,17 +539,19 @@ fn dispatch(
     let branch = worktree_branch(board, &before);
     let configured = config.base_branch_for(&board.slug);
     let base_branch = base_branch_for_start(repo, &before, &branch, configured.as_deref())?;
+    let commit = rev_parse(repo, &format!("refs/heads/{base_branch}"));
+    let commit = commit.with_context(|| format!("look up the branch {base_branch}"))?;
     let packed = if options.dry_run {
-        let commit = rev_parse(repo, &format!("refs/heads/{base_branch}"));
         Packed {
-            commit: commit.with_context(|| format!("look up the branch {base_branch}"))?,
+            commit,
             sha256: None,
         }
     } else {
-        parcels.get(&base_branch, || {
-            let theirs = commits_there(store, board, link.as_ref(), machine)?;
-            pack(&Files::of(store)?, repo, &base_branch, &theirs, machine)
-        })?
+        let base = Base {
+            branch: base_branch.clone(),
+            commit,
+        };
+        parcels.get(store, board, repo, &base, machine)?
     };
 
     let mut item = item(store)?;
@@ -481,13 +595,19 @@ fn dispatch(
         start: &start,
         file: packed.sha256.as_deref(),
         replaces: None,
-        turn: None,
+        turn: turn.map(|turn| turn.id),
     };
     let dispatched = store.in_one_transaction(|handling| {
+        if let Some(Turn { id, limit }) = turn
+            && !handling.is_turn_to_dispatch(board.id, id, limit)?
+        {
+            return Ok(None);
+        }
         let dispatched = handling.dispatch(new)?;
         handling.record_dispatch(&dispatched, &start.agent)?;
-        Ok(dispatched)
+        Ok(Some(dispatched))
     })?;
+    let dispatched = dispatched.ok_or_else(|| NotItsTurn(key.to_string()))?;
     outcome.dispatch = Some(dispatched.id);
     Ok(outcome)
 }
@@ -612,7 +732,7 @@ fn send_dispatched(store: &mut Store, config: &Config) -> Vec<String> {
              minute"
         ));
     }
-    if !runs_live && !watch::has_run_lately(store) {
+    if !somebody_listens(store) {
         warnings.push(
             "nothing on this computer listens for the answer, so the item stays Ready until \
              `herdr-scrum watch install` has set that up"
@@ -620,6 +740,11 @@ fn send_dispatched(store: &mut Store, config: &Config) -> Vec<String> {
         );
     }
     warnings
+}
+
+/// Whether anything on this computer goes on with what is dispatched once this process is gone.
+fn somebody_listens(store: &Store) -> bool {
+    store.path().is_some_and(live_connection::runs) || watch::has_run_lately(store)
 }
 
 /// A large file takes several steps.

@@ -77,9 +77,9 @@ pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_rou
 pub use cleanup::cleanup_finished_rounds;
 pub use delete_board::{Backups, delete_board, guard_unused};
 pub use diff::show_diff;
+pub use dispatch::queued::{dispatch_queued, look_around, preview_dispatches};
 pub use dispatch::{
-    DispatchOptions, DispatchOutcome, StartPlan, dispatch_planned, guard_presence, plan_starts,
-    split_by_place,
+    DispatchOptions, DispatchOutcome, dispatch_planned, plan_starts, split_by_place,
 };
 pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
@@ -116,7 +116,8 @@ pub use start::{
     start_items, unknown_prompt_placeholders,
 };
 pub use start_queue::{
-    QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts, start_claimed,
+    QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts,
+    queue_starts_on, start_claimed,
 };
 pub use sync::{
     AgentChanges, AgentSync, agent_statuses, boards_of_agent, refresh_changed_badges, sync_agents,

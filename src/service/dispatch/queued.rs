@@ -1,0 +1,302 @@
+//! Dispatching items out of the Start Queue (ADR 0004).
+//!
+//! An item for another Machine waits until what it depends on is Done, that Machine is Online,
+//! and it has room for one more. It belongs to no Herdr session. So whoever moves the queues on
+//! may dispatch it, and so does every step that deals with the Hub: that learns first which
+//! Machines are back, and what has become of the items that took up the room.
+//!
+//! An item leaves the queue in the transaction that dispatches it. So two processes cannot
+//! dispatch it twice, and none that is interrupted leaves one behind that takes up room and is
+//! never dispatched. Nothing is tried twice either: an item that cannot be packed leaves the
+//! queue, and the human hears why. What comes after the Dispatch is up to
+//! [`starting`](super::starting).
+
+use anyhow::Context;
+use jiff::Timestamp;
+
+use super::{
+    DispatchOptions, DispatchOutcome, Dispatched, NotItsTurn, Order, Parcels, Turn, absent,
+    ask_hub, dispatch, not_joined, not_startable, plan_with, send_dispatched, somebody_listens,
+    worktree_branch,
+};
+use crate::config::Config;
+use crate::domain::dispatch::Dispatch;
+use crate::domain::{Board, Item, Message, Presence, QueuedStart, event_note};
+use crate::service::auto_review::{Notice, Progress};
+use crate::service::messages::Exchange;
+use crate::service::refusal::Refusal;
+use crate::store::{Store, StoreError};
+
+/// Refuse items that may not be queued: `on` the Machine with this name, or else where they are
+/// assigned to. All of them may be, or none.
+///
+/// Waiting is what the queue is for. So it does not matter whether a Machine is Offline or an
+/// item depends on others, but somebody has to be there who can get the item one day.
+pub(in crate::service) fn guard_queueable(
+    store: &Store,
+    board: &Board,
+    keys: &[String],
+    on: Option<&str>,
+) -> anyhow::Result<()> {
+    let is_not_queued = |item: &Item| Ok(store.guard_start_not_queued(item)?);
+    let plan = plan_with(store, board, keys, on, true, is_not_queued)?;
+    let Some(link) = store.hub()? else {
+        return Ok(());
+    };
+    let mut problems = Vec::new();
+    for (machine, items) in plan.elsewhere() {
+        if link.presence(machine, Timestamp::now()) == Presence::NeverConnected {
+            problems.extend(absent(&link, machine, &items));
+        } else if !store.has_joined(board.id, machine)? {
+            problems.push(not_joined(board, machine, &items));
+        }
+    }
+    not_startable(problems.into_iter())
+}
+
+/// Learn from the Hub how the other Machines are at the moment. If it cannot be reached, what it
+/// said last has to do: the items only wait.
+pub fn look_around(store: &mut Store, board: &Board) {
+    let _ = ask_hub(store, board);
+}
+
+/// Take down which items of a preview would be dispatched at once.
+pub(in crate::service) fn preview(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    items: &mut [(Item, QueuedStart)],
+) -> Result<(), StoreError> {
+    for (_, queued) in items {
+        let Some(machine) = queued.machine().filter(|_| queued.waits_for_room()) else {
+            continue;
+        };
+        let limit = config.wip_limits.in_progress_on(Some(machine));
+        let room = store.room_on(board.id, machine, limit)?;
+        if room.is_none_or(|room| queued.ahead < room) {
+            queued.starting_since = Some(Timestamp::now().to_string());
+        } else {
+            queued.ahead -= room.unwrap_or_default();
+        }
+    }
+    Ok(())
+}
+
+/// What dispatching those items of a [`preview`] would do that would be dispatched at once.
+pub fn preview_dispatches(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    items: &[(Item, QueuedStart)],
+) -> Vec<(String, anyhow::Result<DispatchOutcome>)> {
+    let mut parcels = Parcels::default();
+    let due = items.iter().filter(|(_, queued)| queued.is_starting());
+    due.filter_map(|(item, queued)| {
+        let options = DispatchOptions {
+            agent: Some(queued.agent.clone()),
+            dry_run: true,
+            ..DispatchOptions::default()
+        };
+        let order = Order {
+            key: &item.key,
+            machine: queued.machine()?,
+            turn: None,
+        };
+        let outcome = dispatch(store, board, config, order, &options, &mut parcels);
+        Some((item.key.clone(), outcome))
+    })
+    .collect()
+}
+
+/// Dispatch all items of the board whose turn it is now, and have them sent. For a human who has
+/// just `queued` some and wants to know what has become of them.
+pub fn dispatch_queued(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    queued: &[(Item, QueuedStart)],
+) -> anyhow::Result<Dispatched> {
+    let mut done = Dispatched::default();
+    let ended = dispatch_due(store, board, config, None, &mut done);
+    // A step that deals with the Hub may have been faster.
+    for (item, entry) in queued.iter().filter(|(_, it)| it.destination.is_some()) {
+        let is_known = done.results.iter().any(|(key, _)| *key == item.key);
+        if !is_known && let Some(open) = store.open_dispatch(item.id)? {
+            let outcome = made(board, config, item, &entry.agent, open);
+            done.results.push((item.key.clone(), Ok(outcome)));
+        }
+    }
+    if done.results.iter().any(|(_, result)| result.is_ok()) {
+        done.warnings = send_dispatched(store, config);
+    } else if !store.queued_by_machine(board.id)?.is_empty() && !somebody_listens(store) {
+        done.warnings.push(
+            "nothing on this computer listens to the hub, so what waits for another machine is \
+             not started until `herdr-scrum watch install` has set that up"
+                .to_string(),
+        );
+    }
+    ended.context("Start Queue").map(|()| done)
+}
+
+/// A Dispatch that another process has made for an item in the queue.
+fn made(
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    agent: &str,
+    dispatch: Dispatch,
+) -> DispatchOutcome {
+    DispatchOutcome {
+        key: item.key.clone(),
+        machine: dispatch.machine,
+        dispatch: Some(dispatch.id),
+        agent: agent.to_string(),
+        branch: worktree_branch(board, item),
+        base_branch: dispatch.base.branch,
+        base_commit: dispatch.base.commit,
+        setup: config.setup_for(&board.slug).command,
+        dry_run: false,
+        warning: None,
+    }
+}
+
+/// Dispatch all items whose turn it is. The caller has to have them sent: if there are any, there
+/// are notices. Within a step, the `exchange` goes on in the meantime.
+pub(in crate::service) fn advance(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    exchange: Option<&mut Exchange<'_>>,
+) -> Progress {
+    let mut done = Dispatched::default();
+    let mut progress = Progress::default();
+    if let Err(error) = dispatch_due(store, board, config, exchange, &mut done) {
+        progress.warnings.push(format!("Start Queue: {error:#}"));
+    }
+    for (key, result) in done.results {
+        // The human hears of a failure as they do of every item whose turn it was.
+        let Ok(outcome) = result else {
+            continue;
+        };
+        let warning = outcome.warning.map(|warning| format!("{key}: {warning}"));
+        progress.warnings.extend(warning);
+        let machine = outcome.machine;
+        progress.notices.push(Notice::Dispatched { key, machine });
+    }
+    progress
+}
+
+/// Dispatch one item after the other, as long as it is anybody's turn. What has become of them is
+/// in `done`, also if this fails.
+fn dispatch_due(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    exchange: Option<&mut Exchange<'_>>,
+    done: &mut Dispatched,
+) -> anyhow::Result<()> {
+    give_up_unreachable(store, board)?;
+    let mut parcels = Parcels {
+        exchange,
+        ..Parcels::default()
+    };
+    let mut tried = Vec::new();
+    while let Some((key, queued, turn)) = next(store, board, config, &tried)? {
+        tried.push(turn.id);
+        let options = DispatchOptions {
+            agent: Some(queued.agent.clone()),
+            ..DispatchOptions::default()
+        };
+        let order = Order {
+            key: &key,
+            machine: queued.machine().unwrap_or_default(),
+            turn: Some(turn),
+        };
+        match dispatch(store, board, config, order, &options, &mut parcels) {
+            Ok(outcome) => done.results.push((key, Ok(outcome))),
+            Err(error) if has_changed(&error) => {}
+            // The database may be busy. The item is still in the queue.
+            Err(error) if error.is::<StoreError>() => return Err(error),
+            Err(error) => {
+                store.fail_queued_start(turn.id, &format!("{error:#}"))?;
+                done.results.push((key, Err(error)));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The first item in the queue that can be dispatched now and was not `tried` yet. Each one that
+/// was dispatched takes up room, and others may have changed something since.
+fn next(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    tried: &[i64],
+) -> Result<Option<(String, QueuedStart, Turn)>, StoreError> {
+    for (key, queued) in store.start_queue(board.id)? {
+        let Some(machine) = queued.machine().filter(|_| !tried.contains(&queued.id)) else {
+            continue;
+        };
+        let turn = Turn {
+            id: queued.id,
+            limit: config.wip_limits.in_progress_on(Some(machine)),
+        };
+        if store.is_turn_to_dispatch(board.id, turn.id, turn.limit)? {
+            return Ok(Some((key, queued, turn)));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether an item was not dispatched because it has just changed: it has left the queue, has to
+/// wait again, or cannot get to its Machine any more, which [`give_up_unreachable`] finds.
+fn has_changed(error: &anyhow::Error) -> bool {
+    let refusal = matches!(
+        error.downcast_ref(),
+        Some(
+            Refusal::OpenDependencies { .. }
+                | Refusal::StartOutsideReady { .. }
+                | Refusal::StartArchived { .. }
+                | Refusal::AssignedToMachine { .. }
+                | Refusal::AssignedButNotShared { .. }
+        )
+    );
+    let store = matches!(
+        error.downcast_ref(),
+        Some(
+            StoreError::LeftStartQueue(_)
+                | StoreError::Dispatched { .. }
+                | StoreError::ItemNotFound(_)
+                | StoreError::BoardNotShared(_)
+                | StoreError::MachineNotRegistered { .. }
+        )
+    );
+    refusal || store || error.is::<NotItsTurn>()
+}
+
+/// Leave the items to the human that no Machine can get any more, however long they wait: theirs
+/// was revoked or has left the board, or the board is not shared any more.
+fn give_up_unreachable(store: &mut Store, board: &Board) -> Result<(), StoreError> {
+    let mut queue = store.start_queue(board.id)?;
+    queue.retain(|(_, queued)| queued.machine().is_some());
+    if queue.is_empty() {
+        return Ok(());
+    }
+    let link = match store.shared_board(board.id)? {
+        Some(_) => store.hub()?,
+        None => None,
+    };
+    for (_, queued) in queue {
+        let machine = queued.machine().unwrap_or_default();
+        let why = match &link {
+            None => event_note::NOT_SHARED,
+            Some(link) if link.machine(machine).is_none() => event_note::NOT_REGISTERED,
+            Some(_) if !store.has_joined(board.id, machine)? => event_note::HAS_LEFT,
+            Some(_) => continue,
+        };
+        let note = Message::new(why, [machine.to_string()]);
+        store.fail_queued_start(queued.id, &note.to_string())?;
+    }
+    Ok(())
+}

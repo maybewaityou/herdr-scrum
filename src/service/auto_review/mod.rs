@@ -73,6 +73,8 @@ pub enum Notice {
     Merging { key: String, tab: String },
     /// Its turn in the Start Queue has come, and a tab starts its agent.
     Starting { key: String, tab: String },
+    /// Its turn in the Start Queue has come, and it is on its way to another Machine.
+    Dispatched { key: String, machine: String },
     /// No tab could be opened. The next sync tries again.
     Waiting {
         key: String,
@@ -135,6 +137,9 @@ impl fmt::Display for Notice {
                     f,
                     "{key}: its turn to be started; starting it from tab {tab}"
                 )
+            }
+            Notice::Dispatched { key, machine } => {
+                write!(f, "{key}: its turn to be started; dispatched to {machine}")
             }
             Notice::Waiting { key, what, reason } => {
                 write!(f, "{key}: the next sync {what} ({reason})")

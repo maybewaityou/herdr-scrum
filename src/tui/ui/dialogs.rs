@@ -222,6 +222,10 @@ pub(super) fn draw_round_dialog(
         ),
         (Round::Start(_), true) => ("Starting its agent", "Agent", "Cancel the start?"),
         (Round::Start(_), false) => ("Not in the start queue any more", "Agent", ""),
+        (Round::Dispatch { .. }, true) => {
+            ("Starting on another machine", "Agent", "Cancel the start?")
+        }
+        (Round::Dispatch { .. }, false) => ("The start is over", "Agent", ""),
     };
     let width = area.width.saturating_sub(4).min(72);
     let inner_width = usize::from(width.saturating_sub(2));
@@ -238,7 +242,7 @@ pub(super) fn draw_round_dialog(
     );
     lines.push(Line::from(""));
 
-    let since = || time_since(round.requested_at());
+    let since = || time_since(&round.requested_at());
     let standing = translate(&round.standing());
     let mut fields = match (is_open, is_queued) {
         (true, true) => vec![("Queue", standing), ("Waiting for", since())],
@@ -248,6 +252,9 @@ pub(super) fn draw_round_dialog(
     // A merge has nobody before its turn.
     if !round.agent().is_empty() {
         fields.insert(0, (agent, round.agent().to_string()));
+    }
+    if let Some(machine) = round.machine() {
+        fields.insert(0, ("Machine", machine.to_string()));
     }
     let widths = fields.iter().map(|(label, _)| Span::raw(tr(label)).width());
     let label_width = widths.max().unwrap_or_default();
@@ -263,19 +270,37 @@ pub(super) fn draw_round_dialog(
     lines.push(Line::from(""));
 
     if is_open {
-        let is_start = matches!(round, Round::Start(_));
+        let is_start = matches!(round, Round::Start(_) | Round::Dispatch { .. });
         if is_queued {
-            lines.push(Line::from(tr(if is_start {
-                "Its agent starts by itself once every dependency is Done and In Progress has room."
-            } else {
-                "The board merges one item at a time. This one follows by itself when it is its turn."
-            })));
+            lines.push(Line::from(match round.machine() {
+                Some(machine) => fill(
+                    "Its agent starts by itself once every dependency is Done, and {} is online and has room.",
+                    &[machine],
+                ),
+                None if is_start => {
+                    tr("Its agent starts by itself once every dependency is Done and In Progress has room.")
+                        .to_string()
+                }
+                None => {
+                    tr("The board merges one item at a time. This one follows by itself when it is its turn.")
+                        .to_string()
+                }
+            }));
         }
-        lines.push(Line::from(tr(if is_start {
-            "If you cancel it, the item stays Ready. You can start or queue it again."
-        } else {
-            "If you cancel it, the item stays in Review. You can then have it reviewed, accept it or return it."
-        })));
+        lines.push(Line::from(match round.machine() {
+            Some(machine) => fill(
+                "If you cancel it, the item stays Ready and assigned to {}. You can start or queue it again.",
+                &[machine],
+            ),
+            None if is_start => {
+                tr("If you cancel it, the item stays Ready. You can start or queue it again.")
+                    .to_string()
+            }
+            None => {
+                tr("If you cancel it, the item stays in Review. You can then have it reviewed, accept it or return it.")
+                    .to_string()
+            }
+        }));
         let automatic = item.and_then(|item| view.auto_reviews.get(&item.id));
         if let Round::Review(review) = round
             && automatic.is_some_and(|it| it.review_id == Some(review.id))

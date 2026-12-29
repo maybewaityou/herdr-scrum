@@ -1471,6 +1471,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "unblocked"
             | "agent_sync"
             | "machine_changed"
+            | "queued_start_failed"
             | "dispatched"
             | "dispatch_failed"
             | "taken_back"
