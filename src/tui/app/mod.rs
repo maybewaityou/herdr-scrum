@@ -414,10 +414,33 @@ impl App {
         match Config::load_from(path) {
             Ok(config) => {
                 self.view.keymap = Keymap::from_config(&config.keys);
+                self.view.ignored_keys = self.ignored_keys(&config);
                 self.config = config;
                 None
             }
-            Err(error) => Some(self.config_problem(&error)),
+            Err(error) => {
+                // That was about what the file said before.
+                self.view.ignored_keys = StatusText::default();
+                Some(self.config_problem(&error))
+            }
+        }
+    }
+
+    /// What in `[keys]` of `config` has no effect, and the key to correct it.
+    fn ignored_keys(&self, config: &Config) -> StatusText {
+        let ignored = Keymap::ignored(config);
+        if ignored.is_empty() {
+            return StatusText::default();
+        }
+        let ignored: Vec<StatusText> = ignored.iter().map(StatusText::from).collect();
+        let mut text = status_text!("check config.toml: {}", StatusText::joined(&ignored, " | "));
+        self.push_key_to_correct(&mut text);
+        text
+    }
+
+    fn push_key_to_correct(&self, text: &mut StatusText) {
+        if let Some(key) = self.view.keymap.key(KeyAction::EditConfig) {
+            text.push(status_text!("press {} to correct it", key));
         }
     }
 
@@ -442,9 +465,7 @@ impl App {
             }
             _ => status_text!("config: {}; keeping the previous config", error),
         };
-        if let Some(key) = self.view.keymap.key(KeyAction::EditConfig) {
-            text.push(status_text!("press {} to correct it", key));
-        }
+        self.push_key_to_correct(&mut text);
         text
     }
 
@@ -987,6 +1008,73 @@ mod tests {
         std::fs::write(app.config_path.as_ref().expect("path"), "x").expect("write config");
         app.reload();
         assert!(!app.view.notice.contains("press"), "{}", app.view.notice);
+    }
+
+    #[test]
+    fn what_has_no_effect_in_keys_is_named_and_the_rest_counts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_config(dir.path());
+        let text = "[wip_limits]\nreview = 2\n[keys]\nreload = \"z\"\nstart = \"e\"\n\
+                    done = \"F5\"\nworkspace_mode = \"worktree\"\n";
+        let mut say = || {
+            edit_config(&mut app, text);
+            assert_eq!(app.view.notice, "", "nothing is wrong with the file");
+            assert_eq!(app.config.wip_limits.review, Some(2));
+            assert_eq!(app.view.keymap.action_for('z'), Some(KeyAction::Reload));
+            assert_eq!(app.view.keymap.action_for('s'), Some(KeyAction::Start));
+            app.view.ignored_keys.to_string()
+        };
+        assert_eq!(
+            say(),
+            "check config.toml: `[keys] done = \"F5\"` has no effect: a key is a single character \
+             | `[keys] start = \"e\"` has no effect: this is the key of `edit` \
+             | `[keys]` has no setting `workspace_mode`; move it above the first `[...]` \
+             · press , to correct it"
+        );
+        assert_eq!(
+            ui::in_chinese(say),
+            "请检查 config.toml：`[keys] done = \"F5\"` 不生效：按键只能是一个字符 \
+             | `[keys] start = \"e\"` 不生效：这是 `edit` 的按键 \
+             | `[keys]` 里没有 `workspace_mode` 这个设置，请把它移到第一个 `[...]` 之前 \
+             · 按 , 修改"
+        );
+        app.handle_key(KeyCode::Char('j'), KeyModifiers::NONE);
+        app.reload();
+        assert_ne!(app.view.ignored_keys, "", "until it is corrected");
+
+        // A file that is wrong as a whole has another message, about what is in it now.
+        edit_config(&mut app, "[keys]\nstart = 3\n");
+        assert_eq!(app.view.ignored_keys, "");
+        assert!(app.view.notice.contains("line 2"), "{}", app.view.notice);
+        // The key of an action that came later is there for the user.
+        edit_config(&mut app, "[keys]\nstart = \"w\"\n");
+        assert_eq!(app.view.ignored_keys, "");
+        assert_eq!(app.view.keymap.action_for('w'), Some(KeyAction::Start));
+    }
+
+    #[test]
+    fn a_misplaced_limit_is_told_where_it_belongs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_config(dir.path());
+        assert_eq!(
+            said_after(
+                &mut app,
+                "[wip_limits.machines]\nmini = 2\ndefault_sprint_days = 7\n"
+            ),
+            [
+                [
+                    "",
+                    "config.toml, line 3: `[wip_limits.machines]` has no setting \
+                     `default_sprint_days`; move it above the first `[...]`; keeping the \
+                     previous config · press , to correct it"
+                ],
+                [
+                    "",
+                    "config.toml 第 3 行：`[wip_limits.machines]` 里没有 `default_sprint_days` \
+                     这个设置，请把它移到第一个 `[...]` 之前；沿用之前的配置 · 按 , 修改"
+                ],
+            ]
+        );
     }
 
     #[test]
