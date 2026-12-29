@@ -91,7 +91,12 @@ fn the_main_board_shows_within_seconds_what_the_agent_does_at_another_machine() 
     let machines = at_mini();
     let Machines { mac, mini, .. } = &machines;
     let _live = [mac, mini].map(LiveConnection::of);
-    let started = Instant::now();
+    // Without the live connections, each change would wait for the next minute.
+    let mut begun = Instant::now();
+    let mut is_shown_in_time = || {
+        let took = std::mem::replace(&mut begun, Instant::now()).elapsed();
+        assert!(took < Duration::from_secs(40), "{took:?}");
+    };
 
     agent_is(mini, Some("blocked"));
     wait_for_status(mac, "blocked");
@@ -102,12 +107,14 @@ fn the_main_board_shows_within_seconds_what_the_agent_does_at_another_machine() 
     // Nothing on `mac` has run a sync.
     let waits = "S-1 needs you: its agent on mini is Waiting for Approval";
     wait_until("the notification", || mac.notifications().contains(waits));
+    is_shown_in_time();
 
     agent_is(mini, Some("working"));
     wait_for_status(mac, "in_progress");
     assert_eq!(numbers(mac), [1, 0, 0]);
     let standup = mac.ok(&["standup"]);
     assert!(standup.contains(&format!("{AGENT}:working")), "{standup}");
+    is_shown_in_time();
 
     as_the_agent(mini, &["item", "block", "S-1", "--reason", "no key"]);
     wait_for_status(mac, "blocked");
@@ -119,11 +126,11 @@ fn the_main_board_shows_within_seconds_what_the_agent_does_at_another_machine() 
         mac.notifications()
             .contains("S-1 needs you: blocked · no key")
     });
+    is_shown_in_time();
 
     as_the_agent(mini, &["item", "unblock", "S-1", "--note", "found it"]);
     wait_for_status(mac, "in_progress");
-    let elapsed = started.elapsed();
-    assert!(elapsed < Duration::from_secs(40), "{elapsed:?}");
+    is_shown_in_time();
     // The human of `mini` hears of none of this.
     assert!(!mini.notifications().contains("S-1"));
 }

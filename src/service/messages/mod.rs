@@ -55,7 +55,7 @@ use crate::store::{Handling, Store, StoreError};
 const EXCHANGE_LIMIT: Duration = Duration::from_secs(20);
 
 /// While a file is on its way, the Hub is asked for messages no more often than this.
-const BETWEEN_CHUNKS: Duration = Duration::from_secs(1);
+pub(super) const BETWEEN_CHUNKS: Duration = Duration::from_secs(1);
 
 /// What the messages that arrive do here.
 pub(super) trait Handler {
