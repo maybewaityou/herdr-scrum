@@ -91,6 +91,8 @@ struct State {
     lost: Option<String>,
     /// How long each request for a procedure is on its way.
     slow: BTreeMap<String, Duration>,
+    /// The procedures whose requests wait for the test.
+    held: BTreeMap<String, Held>,
     clock_ahead: SignedDuration,
     requests: Vec<String>,
     /// When each of them came.
@@ -98,6 +100,13 @@ struct State {
     /// Connections that never get an answer.
     silent: Vec<TcpStream>,
     is_closing: bool,
+}
+
+#[derive(Default)]
+struct Held {
+    /// How many requests wait now, and how many of them may go on.
+    waiting: usize,
+    let_through: usize,
 }
 
 struct EventStream {
@@ -513,6 +522,32 @@ impl TestHub {
         self.state().slow.insert(procedure.to_string(), by);
     }
 
+    /// Have each request for `procedure` wait for [`Self::let_through`]. So a test can do
+    /// something while one is on its way, no matter how long that takes.
+    pub fn hold(&self, procedure: &str) {
+        let held = Held::default();
+        self.state().held.insert(procedure.to_string(), held);
+    }
+
+    /// Whether a request for `procedure` waits.
+    pub fn holds(&self, procedure: &str) -> bool {
+        let state = self.state();
+        let held = state.held.get(procedure);
+        held.is_some_and(|held| held.waiting > held.let_through)
+    }
+
+    /// Let one request go on, the one that waits or the next one.
+    pub fn let_through(&self, procedure: &str) {
+        let mut state = self.state();
+        let held = state.held.get_mut(procedure).expect("`hold` comes first");
+        held.let_through += 1;
+    }
+
+    /// Let all of them go on, and those that come later too.
+    pub fn stop_holding(&self, procedure: &str) {
+        self.state().held.remove(procedure);
+    }
+
     /// Fail like this whenever somebody wants the event stream, and nothing else.
     pub fn fail_streams(&self, fault: Option<Fault>) {
         self.state().stream_fault = fault;
@@ -640,6 +675,24 @@ fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
         drop(shared);
         thread::sleep(slow);
         shared = state.lock().expect("the state");
+    }
+    let mut waits = false;
+    while let Some(held) = shared.held.get_mut(&request.procedure) {
+        if !waits {
+            held.waiting += 1;
+            waits = true;
+        }
+        if held.let_through > 0 {
+            held.let_through -= 1;
+            held.waiting -= 1;
+            break;
+        }
+        drop(shared);
+        thread::sleep(Duration::from_millis(5));
+        shared = state.lock().expect("the state");
+        if shared.is_closing {
+            return Ok(());
+        }
     }
     shared.requests.push(request.procedure.clone());
     shared.asked_at.push(Instant::now());
