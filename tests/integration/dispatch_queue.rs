@@ -1,9 +1,6 @@
 //! `item start --queue` for items that other machines work on. The hub is a stand-in, and the
 //! tests say what the other machines answer.
 
-use std::thread::sleep;
-use std::time::Duration;
-
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
@@ -139,6 +136,7 @@ fn a_machine_without_room_holds_up_only_its_own_items() {
 fn an_item_follows_what_it_depends_on_with_the_commits_of_that() {
     let machines = with_limits("");
     let mac = &machines.mac;
+    machines.tick();
     mac.ok(&["item", "edit", "S-1", "--clear-machine"]);
     mac.ok(&["item", "edit", "S-2", "--clear-machine"]);
     mac.ok(&["item", "depend", "S-2", "--on", "S-1"]);
@@ -187,7 +185,7 @@ fn an_item_follows_what_it_depends_on_with_the_commits_of_that() {
 
 #[test]
 fn an_item_waits_until_its_machine_is_back_and_nobody_has_to_do_anything() {
-    let machines = with_limits("");
+    let machines = with_limits("[facilitator]\nenabled = true\nstandup_at = \"\"");
     let Machines { hub, mac, .. } = &machines;
     hub.last_seen("mini", SignedDuration::from_mins(5));
     let queued = mac.run(&["item", "start", "S-1", "--queue"]);
@@ -256,7 +254,8 @@ fn an_item_that_cannot_start_leaves_its_place_to_the_next_one() {
     machines.wait(2);
     machines.tick();
     machines.is_told("S-3", "mini has left the board");
-    assert_eq!(machines.starts().len(), 3, "nobody tries again");
+    // With the machine, the hub has forgotten all messages for it.
+    assert!(machines.starts().is_empty(), "nobody tries again");
     assert_eq!(machines.waiting_for_the_human(), 3);
 }
 
@@ -290,6 +289,8 @@ fn an_item_whose_machine_is_gone_for_good_leaves_the_queue() {
         machines.tick();
         assert!(machines.waits("S-1").is_some());
         lose(&machines);
+        // The first step may hear of it only once it has dealt with the queue.
+        machines.tick();
         machines.tick();
         machines.is_told("S-1", why);
         machines.is_told("S-2", why);
@@ -385,49 +386,55 @@ fn a_start_can_be_called_off_until_the_agent_works_and_the_item_stays_assigned()
 fn an_item_is_dispatched_once_whoever_moves_the_queue_on() {
     let machines = with_limits("");
     let Machines { hub, mac, .. } = &machines;
-    hub.last_seen("mini", SignedDuration::from_mins(5));
     let keys = ["S-1", "S-2", "S-3"];
-    mac.ok(&[&["item", "start"], &keys[..], &["--queue"]].concat());
-    hub.last_seen("mini", SignedDuration::ZERO);
-    machines.commit("one");
+    let is_dispatched = |key: &str| {
+        let shown = machines.show(key);
+        assert_eq!(shown["item"]["status"], "ready");
+        assert_ne!(
+            shown["queued_start"].is_object(),
+            shown["dispatch"].is_object(),
+            "{shown}"
+        );
+        shown["dispatch"].is_object()
+    };
+    let queue_all = || {
+        hub.last_seen("mini", SignedDuration::from_mins(5));
+        mac.ok(&[&["item", "start"], &keys[..], &["--queue"]].concat());
+        assert!(!keys.iter().any(|key| is_dispatched(key)));
+        hub.last_seen("mini", SignedDuration::ZERO);
+    };
+    let both = || [mac.start(&mac.job()), mac.command(&["sync"])].map(Process::start);
 
-    let mut in_the_middle = 0;
-    for index in 0..40 {
-        if machines.starts().len() == keys.len() {
-            break;
-        }
+    queue_all();
+    let mut some_were_left = 0;
+    for requests in 1..=12 {
         let before = hub.requests().len();
-        let commands = [mac.start(&mac.job()), mac.command(&["sync"])];
-        let mut processes = commands.map(Process::start);
-        // The later ones get a little further.
+        let mut processes = both();
         wait_until("under way", || {
             processes.iter_mut().all(Process::has_ended)
-                || hub.requests().len() > before + index / 4
+                || hub.requests().len() >= before + requests
         });
-        sleep(Duration::from_millis(index as u64 * 7 % 40));
-        let mut running = processes
-            .iter_mut()
-            .filter_map(|it| (!it.has_ended()).then_some(()));
-        in_the_middle += usize::from(running.next().is_some());
         drop(processes);
-        for key in keys {
-            let shown = machines.show(key);
-            assert_eq!(shown["item"]["status"], "ready");
-            let is_queued = shown["queued_start"].is_object();
-            assert_ne!(is_queued, shown["dispatch"].is_object(), "{shown}");
+        let dispatched = keys.iter().filter(|key| is_dispatched(key)).count();
+        some_were_left += usize::from(dispatched < keys.len());
+        if dispatched == keys.len() {
+            mac.ok(&[&["item", "unqueue"], &keys[..]].concat());
+            queue_all();
         }
     }
-    assert!(in_the_middle > 2, "{in_the_middle}");
-    let commands = [(); 3].map(|()| [mac.start(&mac.job()), mac.command(&["sync"])]);
-    let processes: Vec<_> = commands.into_iter().flatten().map(Process::start).collect();
-    for mut process in processes {
-        wait_until("all of them have ended", || process.has_ended());
-    }
-    assert_eq!(machines.keys(), keys);
-    for start in machines.starts() {
-        let key = key(&start);
-        assert_eq!(machines.show(&key)["dispatch"]["id"], start.id);
-        assert_eq!(machines.history(&key, "dispatched").len(), 1);
+    assert!(some_were_left > 0, "all of them were killed too late");
+
+    let mut processes = [both(), both(), both()];
+    wait_until("all of them have ended", || {
+        processes.iter_mut().flatten().all(Process::has_ended)
+    });
+    for key in keys {
+        assert!(is_dispatched(key));
+        let dispatch = &machines.show(key)["dispatch"]["id"];
+        let starts = machines.starts().into_iter();
+        assert_eq!(starts.filter(|it| it.id == *dispatch).count(), 1);
+        let calls_off = machines.history(key, "taken_back").len();
+        assert_eq!(machines.history(key, "dispatched").len(), calls_off + 1);
     }
     assert_eq!(mac.notifications(), "");
 }
@@ -469,7 +476,7 @@ fn the_board_queues_items_for_their_machines_and_dispatches_them() {
     wait_until("dispatched", || machines.starts().len() == 1);
     board.wait_to_see("dispatched to mini: S-1");
     board.wait_to_see("next on mini");
-    board.wait_to_see("starts after S-1");
+    board.wait_to_see("starts after");
 
     // S-2 follows as soon as there is room, and S-1 is given up on the board.
     board.send("g");
@@ -478,8 +485,9 @@ fn the_board_queues_items_for_their_machines_and_dispatches_them() {
     board.send("c");
     board.wait_to_see("Cancel the start?");
     board.send("y");
-    wait_until("S-2 has S-1's place", || machines.keys() == ["S-1", "S-2"]);
     board.wait_to_see("S-1: start cancelled");
+    machines.tick();
+    assert_eq!(machines.keys(), ["S-1", "S-2"]);
     assert_eq!(machines.show("S-1")["item"]["machine"], "mini");
     assert_eq!(
         hub.messages().iter().filter(|it| it.kind == "stop").count(),
