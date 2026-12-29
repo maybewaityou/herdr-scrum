@@ -124,8 +124,8 @@ fn read_code() -> anyhow::Result<String> {
     Ok(code)
 }
 
-pub(super) const TIMER_WARNING: &str = "the background timer does not run, so the other machines will see \
-                             this computer as offline; run `herdr-scrum watch install`";
+pub(super) const TIMER_WARNING: &str = "the background timer does not run, so the other machines will see this computer as offline; \
+     run `herdr-scrum watch install`";
 
 /// What keeps this computer, which is connected to a Hub, from what the others do. Without
 /// the Background Timer they take it for Offline.
