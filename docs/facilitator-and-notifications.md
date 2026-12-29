@@ -89,6 +89,8 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | The [hub](machines.md#when-something-is-wrong) does not accept this computer any more, or one of the two is too old | `[notifications] enabled` |
 | A [message](machines.md#messages-between-machines) between your machines was changed on its way, refused by the hub, or has lost its file | `[notifications] enabled` |
 | What [another machine has finished](machines.md#what-another-machine-has-finished) has to wait, or cannot be used | `[notifications] enabled` |
+| Nobody goes on with an item that was [returned to another machine](machines.md#return-an-item-for-rework) | `[notifications] enabled` |
+| An item of another machine [is finished](machines.md#when-the-item-is-finished), but its worktree or branch stays on this computer | `[notifications] enabled` |
 | What you [wrote to an agent on another machine](machines.md#write-to-an-agent-there) was not delivered | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |

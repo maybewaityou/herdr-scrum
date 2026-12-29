@@ -27,6 +27,7 @@ use super::moves::{
 };
 use super::prepare::PreparationStep;
 use super::refusal::Refusal;
+use super::rework_elsewhere;
 use super::start::{StartOptions, StartOutcome, finish_steps, guard_assignment, start_rework};
 use super::sync::HandBack;
 use super::worktree::{item_worktree_path, started_base_branch};
@@ -38,13 +39,19 @@ pub enum Recipient {
     Linked(String),
     /// There is no agent to send anything to, so a new one has to start.
     New,
+    /// The Machine with this name, where the item is. It finds out by itself which of the two
+    /// it is over there.
+    Elsewhere(String),
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ReworkOutcome {
     pub item: Item,
-    /// The agent that has the reason now.
+    /// The agent that has the reason now, or soon has it on another machine. If its name is not
+    /// known there, that of the machine.
     pub agent: String,
+    /// The other machine that the reason goes to.
+    pub machine: Option<String>,
     /// Set when a new agent had to be started.
     pub started: Option<StartOutcome>,
     /// Non-fatal notices, such as an exceeded WIP limit.
@@ -73,6 +80,10 @@ pub fn rework_recipient(
     force: bool,
 ) -> anyhow::Result<Recipient> {
     guard_rework(store, board, item, force)?;
+    // Its agent is not here, even if one here has the same name.
+    if let Some(dispatch) = store.open_dispatch(item.id)? {
+        return Ok(Recipient::Elsewhere(dispatch.machine));
+    }
     let new = || guard_assignment(store, item).map(|()| Recipient::New);
     if item.pane_id.is_none() && item.agent_name.is_none() {
         return new();
@@ -149,6 +160,11 @@ pub fn rework_item(
         ReworkBy::AutomaticReview => store.guard_returning(&before)?,
     }
     match recipient {
+        Recipient::Elsewhere(_) => {
+            let dispatch = store.open_dispatch(before.id)?;
+            let dispatch = dispatch.ok_or_else(|| StoreError::NotDispatched(key.to_string()))?;
+            rework_elsewhere::return_item(store, board, config, before, &dispatch, rework)
+        }
         Recipient::Linked(agent) => {
             tell_linked_agent(store, board, config, before, agent, rework, options)
         }
@@ -171,6 +187,7 @@ pub fn rework_item(
             Ok(ReworkOutcome {
                 item,
                 agent: started.agent_name.clone(),
+                machine: None,
                 started: Some(started),
                 warnings: outcome.warnings,
             })
@@ -233,6 +250,7 @@ fn tell_linked_agent(
     Ok(ReworkOutcome {
         item: after,
         agent,
+        machine: None,
         started: None,
         warnings: outcome.warnings,
     })

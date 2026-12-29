@@ -153,7 +153,9 @@ work*. An item counts while
 - it waits for you to accept it, or its review or merge ended without that,
 - its agent ran `item block`, or stopped without a report,
 - Automatic Review or Automatic Acceptance stopped and left it to you,
-- its [queued start](working-with-agents.md#items-that-start-by-themselves) failed, or
+- its [queued start](working-with-agents.md#items-that-start-by-themselves) failed,
+- [another machine](machines.md#what-another-machine-has-finished) has finished it, but its commits
+  cannot be taken in here, or
 - its agent, Reviewer or Finalizer is Waiting for Approval, from the first moment.
 
 These are the rules for [notifications](facilitator-and-notifications.md#notifications),

@@ -14,5 +14,9 @@ pub fn started(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, S
         return Ok(earlier_dispatch());
     };
     handling.agent_has_started(&dispatch, agent)?;
+    if !dispatch.is_starting() {
+        // A new one, for a Rework.
+        handling.rework_has_begun(&dispatch, agent)?;
+    }
     Ok(Outcome::Done)
 }

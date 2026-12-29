@@ -425,6 +425,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
   tries again at once. If the worktree cannot be prepared, the item is in Review and waits for
   you. A report that comes after you have taken the item back changes nothing; the history says
   where its commits are kept. The database moves to schema v46.
+- An item that another machine has worked on goes back there for Rework, whoever returns it: you
+  with `item rework` or `w`, Automatic Review, or a merge that has failed. The agent there gets
+  the reason, or a new one starts in the same worktree, and the next report is reviewed like the
+  first one. Commits that only the main machine has, such as a merge of the base branch, get there
+  before the agent goes on. A machine that is offline gets the reason once it is back. If no agent
+  can go on, the item is in Review again, and a notification and the history say why. In `item
+  rework --json`, `machine` names the machine.
+- Once an item is Done or cancelled, the machine that has worked on it ends the agent and removes
+  the worktree and the branch there. What was not committed or not reported stays, and that
+  computer says so. The database moves to schema v48.
+- If the hub has lost the commits that come with an item or a Rework, the main machine hears of
+  it and no longer waits for the agent to start. What has come back and cannot be taken in, for
+  example because the worktree has uncommitted changes, now counts as your turn.
 - `item prompt` and `p` reach an agent that works on another machine. They return at once and say
   which machine it is, as in `sent to mini, where the agent of S-12 works`, and for how long it
   has been offline. The messages arrive there in their order, each of them once, even if a

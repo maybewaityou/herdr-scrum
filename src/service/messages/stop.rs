@@ -4,6 +4,9 @@
 //! The Dispatch is over as soon as that has arrived, so what the agent still reports goes nowhere.
 //! The agent itself is stopped by the same step, and by every later one until that has worked:
 //! Herdr may not answer, or the agent may just be starting. The item is let go of only then.
+//! If it is Done or cancelled, its worktree and its branch go as well, see [`clean_up`].
+//!
+//! [`clean_up`]: crate::service::finished_elsewhere::clean_up
 //!
 //! No message comes any more once the board is not shared with this computer, or once the Hub
 //! has revoked it. The Main Machine cannot wait for a report then, so that ends the Dispatch as
@@ -12,7 +15,7 @@
 use anyhow::Context;
 
 use crate::config::WorkspaceMode;
-use crate::domain::dispatch::{ReceivedStep, StopPayload, StopReason};
+use crate::domain::dispatch::{ReceivedStep, StopPayload};
 use crate::domain::{Incoming, Item, Outcome};
 use crate::herdr::{Herdr, HerdrError};
 use crate::hub::Hub;
@@ -30,14 +33,8 @@ pub(super) fn stop(message: &Incoming, handling: &Handling<'_>) -> Result<Outcom
         let why = "this computer is the main machine of the board";
         return Ok(Outcome::Ignored(why.to_string()));
     };
-    match reason {
-        StopReason::TakenBack => {
-            handling.set_received_step(&received.id, ReceivedStep::Ended(reason))?;
-            Ok(Outcome::Done)
-        }
-        // S-116 removes the worktree and the branch then.
-        StopReason::Done | StopReason::Cancelled => Ok(Outcome::NotUnderstood),
-    }
+    handling.set_received_step(&received.id, ReceivedStep::Ended(reason))?;
+    Ok(Outcome::Done)
 }
 
 /// An item whose agent could not be stopped.
@@ -54,7 +51,7 @@ pub struct NotStopped {
 pub(in crate::service) fn let_go(store: &mut Store) -> Result<Vec<NotStopped>, StoreError> {
     let mut not_stopped = Vec::new();
     let mut has_let_go = false;
-    for item in store.items_to_let_go(StopReason::TakenBack)? {
+    for item in store.items_to_let_go()? {
         match stop_agent(store, &item) {
             Ok(()) => {
                 store.let_go_of_taken_back(item.id)?;
@@ -75,15 +72,11 @@ pub(in crate::service) fn let_go(store: &mut Store) -> Result<Vec<NotStopped>, S
 
 /// Close the pane of the agent that works on an item. Whatever else is open in the workspace of
 /// its worktree stays; if that was all, Herdr closes the workspace too.
-fn stop_agent(store: &Store, item: &Item) -> anyhow::Result<()> {
+pub(in crate::service) fn stop_agent(store: &Store, item: &Item) -> anyhow::Result<()> {
     if item.linked_to().is_none() {
         return Ok(());
     }
-    // The Background Timer may belong to another session than the agent.
-    let herdr = match store.other_session_of_item(item.id)? {
-        Some(socket) => Herdr::in_session(&socket),
-        None => Herdr::new(),
-    };
+    let herdr = herdr_of(store, item)?;
     let agents = match herdr.agents() {
         Ok(list) => list.agents,
         // The agent has ended with its session.
@@ -99,6 +92,14 @@ fn stop_agent(store: &Store, item: &Item) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The Herdr session that an item is worked on in. The Background Timer may belong to another.
+pub(in crate::service) fn herdr_of(store: &Store, item: &Item) -> Result<Herdr, StoreError> {
+    Ok(match store.other_session_of_item(item.id)? {
+        Some(socket) => Herdr::in_session(&socket),
+        None => Herdr::new(),
+    })
 }
 
 fn is_gone(error: &HerdrError) -> bool {

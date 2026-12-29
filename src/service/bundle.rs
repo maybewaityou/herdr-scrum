@@ -88,7 +88,8 @@ pub struct Bundle<'a> {
 pub enum Destination<'a> {
     /// What the Main Machine has on the branch with this name.
     Branch(&'a str),
-    /// What another Machine has done for the item with this key.
+    /// What another Machine has done for the item with this key, or what the Main Machine has
+    /// returned for Rework.
     Item(&'a str),
     /// The same for a Dispatch that has ended before that came.
     Late { key: &'a str, dispatch: &'a str },

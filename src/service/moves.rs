@@ -415,8 +415,17 @@ pub(super) fn settle_move(
         apply_link_side_effects(&herdr, store, Some(&before), &after, mode, left_open);
         refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }
+    tell_its_machine(store, &after);
     push_flow_warnings(store, board, config, &[before], after.status, outcome);
     outcome.items.push(after);
+}
+
+/// The Machine that has worked on an item hears soon that it is finished. The change itself has
+/// written the message.
+pub(super) fn tell_its_machine(store: &Store, item: &Item) {
+    if item.machine.is_some() && matches!(item.status, Status::Done | Status::Cancelled) {
+        live_connection::wake(store);
+    }
 }
 
 /// An item that the Main Machine still waits for only gets into Review with a report, which is
@@ -505,6 +514,9 @@ pub fn move_many(
             apply_link_side_effects(&herdr, store, previous, item, mode, left_open);
         }
         refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
+    }
+    for item in &moved {
+        tell_its_machine(store, item);
     }
     push_flow_warnings(store, board, config, &before, target, &mut outcome);
     outcome.items = moved;

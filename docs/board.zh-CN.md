@@ -90,6 +90,7 @@ In Progress、Blocked 和 Review 的卡片还显示时长,例如 `12分钟`、`3
 - Agent 运行了 `item block`,或没有报告就停下;
 - 自动审核或自动接受停下来,留给你处理;
 - [排队启动](working-with-agents.zh-CN.md#排队启动)失败;
+- [其他机器做完的工作项](machines.zh-CN.md#其他机器做完的工作项),提交没能接进这里;
 - 实现 Agent、审核者或收尾 Agent 处于 Waiting for Approval,从一开始就算。
 
 规则和[通知](facilitator-and-notifications.zh-CN.md#通知)相同,但不需要打开任何设置,而且不管等了多久,你处理之前一直都算。有人正在处理的不算,排队等待合并或启动的不算,你自己阻塞或自己移到 Review 的也不算。你取消审核或合并后,工作项和之前一样等你处理。

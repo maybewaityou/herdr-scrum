@@ -17,6 +17,7 @@ use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
 use crate::service::dod::{PassedChecks, changes};
 use crate::service::merge_queue;
+use crate::service::moves::tell_its_machine;
 use crate::service::refusal::Refusal;
 use crate::service::release::LeftOpen;
 use crate::service::start::{
@@ -546,7 +547,9 @@ pub fn finish_finalize(
 
     let herdr = Herdr::new();
     let mut warnings = Vec::new();
-    let worktree_workspace = match remove_worktree(&herdr, board, &finalize, &mut warnings) {
+    let path = finalize.worktree_path.as_deref();
+    let branch = finalize.head_ref.as_deref();
+    let worktree_workspace = match remove_worktree(&herdr, board, path, branch, &mut warnings) {
         Ok(workspace) => workspace,
         Err(error) => {
             let _ = store.fail_finalize(board.id, &item.key, token, Some(&error.to_string()));
@@ -559,6 +562,7 @@ pub fn finish_finalize(
     let outcome = store
         .finish_finalize(board.id, &item.key, token, note, commit)
         .context("complete finalize")?;
+    tell_its_machine(store, &outcome.item);
     if let Some((repo, branch, merged)) = &merge
         && let Err(error) = delete_branch(repo, branch, &merged.tested)
     {
@@ -821,7 +825,7 @@ fn advance(repo: &Path, base: &str, old: &str, new: &str) -> anyhow::Result<()> 
 ///
 /// `git branch -d` is no help: it wants the branch merged into whatever the main
 /// checkout is on, and `-D` would drop a commit made in the meantime.
-fn delete_branch(repo: &Path, branch: &str, tested: &str) -> anyhow::Result<()> {
+pub(super) fn delete_branch(repo: &Path, branch: &str, tested: &str) -> anyhow::Result<()> {
     if let Some(checkout) = checkout_on(repo, branch)? {
         return Err(anyhow!("it is checked out in {}", checkout.display()));
     }
@@ -884,14 +888,16 @@ pub(super) fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<Strin
     (!commit.is_empty()).then_some(commit)
 }
 
-/// Remove the item's checkout and return the workspace Herdr has open for it.
+/// Remove an item's checkout, which is at `path` or on `branch`, and return the workspace Herdr
+/// has open for it.
 ///
 /// This is only the first half of `herdr worktree remove`, which also closes the
 /// workspace and so would kill a finalizer in there before Done is recorded.
-fn remove_worktree(
+pub(super) fn remove_worktree(
     herdr: &Herdr,
     board: &Board,
-    finalize: &ItemFinalize,
+    path: Option<&str>,
+    branch: Option<&str>,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<Option<String>> {
     let Some(repo) = board.repo_root.as_deref().map(PathBuf::from) else {
@@ -909,8 +915,6 @@ fn remove_worktree(
     };
     // The path comes first: the branch may be checked out elsewhere as well, and
     // that checkout is not the item's.
-    let path = finalize.worktree_path.as_deref();
-    let branch = finalize.head_ref.as_deref();
     let entry = listed.as_ref().and_then(|listed| {
         let worktrees = &listed.worktrees;
         worktrees
@@ -924,7 +928,7 @@ fn remove_worktree(
     });
     let Some(entry) = entry else {
         // Herdr no longer knows the worktree; make sure Git does not either.
-        if let Some(path) = finalize.worktree_path.as_deref()
+        if let Some(path) = path
             && worktree_registered(&repo, path)?
         {
             git_worktree_remove(&repo, path)?;

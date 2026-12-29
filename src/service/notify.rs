@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::process::Command;
 
+use super::arrived_reports;
 use crate::config::{Config, NotificationsConfig};
 use crate::domain::{Automation, Board};
 use crate::process;
@@ -41,13 +42,17 @@ pub fn announce(
 }
 
 /// The keys of the items on a board that wait for the human now, by the same rules
-/// but whether or not they were notified, see [`Store::your_turns`].
+/// but whether or not they were notified, see [`Store::your_turns`]. What another Machine has
+/// finished and cannot be taken in here is among them.
 pub fn your_turns(
     store: &Store,
     board: &Board,
     config: &Config,
 ) -> Result<HashSet<String>, StoreError> {
-    store.your_turns(board.id, automation(board, config))
+    let mut turns = store.your_turns(board.id, automation(board, config))?;
+    // Whoever shows the details says it if this cannot be read.
+    turns.extend(arrived_reports::held_up(store, board).unwrap_or_default());
+    Ok(turns)
 }
 
 fn automation(board: &Board, config: &Config) -> Automation {

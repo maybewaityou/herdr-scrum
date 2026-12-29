@@ -43,10 +43,10 @@ use super::shared_boards::shared_board;
 use super::start_queue::{end_queued_start, leave_start_queue};
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::{
-    Base, Dispatch, DispatchEnd, NewDispatch, ReceivedDispatch, ReceivedStep, START, StartPayload,
-    StopReason,
+    Base, Dispatch, DispatchEnd, NewDispatch, ReceivedDispatch, ReceivedStep, START, STOP,
+    StartPayload, StopPayload, StopReason,
 };
-use crate::domain::{Incoming, Item, NOT_UNDERSTOOD, NewMessage, Status};
+use crate::domain::{Incoming, Item, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Status};
 
 /// SQL condition: the item `i` is not at another Machine now, nor on its way there. If it is,
 /// nothing on this computer says how its agent is.
@@ -103,6 +103,7 @@ pub(super) fn map_received(row: &Row<'_>) -> Result<ReceivedDispatch, StoreError
         file: row.get("file")?,
         item_id: row.get("item_id")?,
         step,
+        reported: row.get("reported_commit")?,
         received_at: time(row, "received_at")?.unwrap_or_default(),
     })
 }
@@ -192,8 +193,39 @@ pub(super) fn end_dispatch(
     Ok(())
 }
 
-/// An item that is Done or cancelled is not at another Machine any more. This is called for
-/// every change of a status, and whoever wants the Machine to know has to tell it.
+/// End a Dispatch whose work there is over, and have the Machine hear of it. Whoever has
+/// committed that has to call `live_connection::wake`.
+pub(super) fn stop_dispatch(
+    tx: &Transaction<'_>,
+    item: &Item,
+    open: &Dispatch,
+    reason: StopReason,
+) -> Result<(), StoreError> {
+    end_dispatch(tx, &open.id, &DispatchEnd::Stopped(reason))?;
+    // The Machine may know of the Dispatch even if the Hub has not confirmed its `start` message.
+    // If it does not, it ignores this.
+    let Some(board) = shared_board(tx, item.board_id)? else {
+        return Ok(());
+    };
+    let stop = StopPayload {
+        format: MESSAGE_FORMAT,
+        key: item.key.clone(),
+        dispatch: open.id.clone(),
+        reason,
+    };
+    let message = NewMessage {
+        board: &board.hub_id,
+        to: &open.machine_id,
+        kind: STOP,
+        payload: serde_json::to_value(stop)?,
+        file: None,
+    };
+    send_in_tx(tx, &message)?;
+    Ok(())
+}
+
+/// An item that is Done or cancelled is not at another Machine any more, which stops its agent
+/// and cleans up. This is called for every change of a status.
 pub(super) fn end_with_item(
     tx: &Transaction<'_>,
     item: &Item,
@@ -205,7 +237,7 @@ pub(super) fn end_with_item(
         _ => return Ok(()),
     };
     match open_dispatch(tx, item.id)? {
-        Some(open) => end_dispatch(tx, &open.id, &DispatchEnd::Stopped(reason)),
+        Some(open) => stop_dispatch(tx, item, &open, reason),
         None => Ok(()),
     }
 }
@@ -323,7 +355,8 @@ impl Handling<'_> {
     /// A Completion Report has come. The Dispatch goes on: a Rework belongs to it as well.
     pub fn dispatch_reported(&self, id: &str) -> Result<(), StoreError> {
         let changed = self.0.execute(
-            "UPDATE dispatch SET reported_at = ?2, started_at = COALESCE(started_at, ?2)
+            "UPDATE dispatch SET reported_at = ?2, started_at = COALESCE(started_at, ?2),
+                                 rework = NULL, rework_message = NULL, reworks_sent = 0
              WHERE id = ?1 AND ended_at IS NULL",
             params![id, now_rfc3339()],
         )?;
@@ -334,7 +367,7 @@ impl Handling<'_> {
     /// its `start` message yet, that is not sent any more. The item stays assigned, and goes on
     /// having a worktree of its own.
     ///
-    /// Moving the item to Done or cancelling it does this as well.
+    /// Moving the item to Done or cancelling it does this as well, and tells the Machine.
     pub fn end_dispatch(&self, id: &str, end: &DispatchEnd) -> Result<(), StoreError> {
         end_dispatch(&self.0, id, end)
     }
@@ -832,6 +865,15 @@ mod tests {
                 item(&store, &board, &key).machine.as_deref(),
                 Some("mini"),
                 "the item says where it was done"
+            );
+            // The Machine cleans up when it hears of it.
+            let sent = store.outgoing_messages().expect("list").pop();
+            let sent = sent.expect("a message");
+            assert_eq!((sent.kind.as_str(), sent.key), (STOP, Some(key)));
+            assert!(
+                sent.payload.contains(&format!("\"reason\":\"{expected}\"")),
+                "{}",
+                sent.payload
             );
         }
     }

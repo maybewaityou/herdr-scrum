@@ -1091,6 +1091,7 @@ translations! {
         "[ Return for rework ]" => "[ 退回返工 ]",
         "Rework" => "返工",
         "To: {} (still running)" => "发给：{}（仍在运行）",
+        "To: the agent on {}" => "发给：{} 上的 Agent",
         "To: a new agent, with all earlier reasons" => "发给：新启动的 Agent，附历次退回原因",
         "(empty)" => "（空）",
         "(empty: type the reason, or write it in $EDITOR)" => {
@@ -1125,6 +1126,10 @@ translations! {
         "assigned to {}" => "分配给 {}",
         "reassigned from {} to {}" => "从 {} 改派给 {}",
         "no longer assigned to {}" => "不再分配给 {}",
+        "the main machine of the board says so" => "看板的主机上已经如此",
+        "the main machine of the board says so; {} stays here: {}" => {
+            "看板的主机上已经如此；{} 留在这里：{}"
+        }
         "taken back from {}" => "从 {} 收回",
         "the main machine of the board took it back" => "看板的主机把它收回了",
         "the tab of {} stays open in the Herdr session {}"
@@ -1141,6 +1146,10 @@ translations! {
         "rework: a reason is required" => "返工：必须填写原因",
         "rework cancelled" => "已取消返工",
         "returning {} for rework…" => "正在把 {} 退回返工…",
+        "{} is back In Progress; {} goes on with it" => "{} 已回到进行中，由 {} 继续",
+        "{} is offline; it gets the reason once it is back" => {
+            "{} 离线；恢复连接后会收到原因"
+        }
         "{} is back In Progress; sent the reason to {}" => "{} 已回到进行中；原因已发给 {}",
         "{} is back In Progress; started {} with the reason" => {
             "{} 已回到进行中；已启动 {} 并附上原因"

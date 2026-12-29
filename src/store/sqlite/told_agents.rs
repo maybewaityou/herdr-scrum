@@ -90,6 +90,24 @@ fn tell(
     Ok(true)
 }
 
+/// Tell the Main Machine how the agent of an item is now, and remember what was said.
+pub(super) fn tell_status(
+    tx: &Transaction<'_>,
+    item: &Item,
+    status: ToldStatus,
+) -> Result<bool, StoreError> {
+    let status = status.as_str();
+    let about = |at: &str| json!({ "status": status, "at": at });
+    if !tell(tx, item, AGENT, about)? {
+        return Ok(false);
+    }
+    tx.execute(
+        &format!("UPDATE received_dispatch SET told_status = ?2 WHERE item_id = ?1 AND {HEARD}"),
+        params![item.id, status],
+    )?;
+    Ok(true)
+}
+
 /// Tell the Main Machine that an Impediment was declared for an item, or that one is over. This
 /// is called for every change of a status; `blocked_by` and `note` are those of the new one.
 pub(super) fn tell_impediment(
@@ -151,22 +169,7 @@ impl Store {
         let tx = self.write_tx()?;
         let mut any = false;
         for (item, status) in news {
-            let status = status.as_str();
-            if tell(
-                &tx,
-                &item,
-                AGENT,
-                |at| json!({ "status": status, "at": at }),
-            )? {
-                tx.execute(
-                    &format!(
-                        "UPDATE received_dispatch SET told_status = ?2
-                         WHERE item_id = ?1 AND {HEARD}"
-                    ),
-                    params![item.id, status],
-                )?;
-                any = true;
-            }
+            any |= tell_status(&tx, &item, status)?;
         }
         tx.commit()?;
         Ok(any)
@@ -269,6 +272,10 @@ impl Handling<'_> {
         let tx = &self.0;
         if !is_news(tx, dispatch, "agent_status_at", at)? {
             return Ok(late());
+        }
+        if status == ToldStatus::Gone && self.agent_lacks_rework(dispatch)? {
+            let why = "it is about the agent before the rework, which has yet to begin there";
+            return Ok(Outcome::Ignored(why.to_string()));
         }
         tx.execute(
             "UPDATE dispatch SET agent_status = ?2 WHERE id = ?1",

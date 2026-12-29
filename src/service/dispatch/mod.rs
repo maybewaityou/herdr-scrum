@@ -613,7 +613,7 @@ fn try_dispatch(
 }
 
 /// The repository from which another Machine gets the commits.
-fn repository<'a>(board: &'a Board, item: &Item) -> Result<&'a Path, Refusal> {
+pub(super) fn repository<'a>(board: &'a Board, item: &Item) -> Result<&'a Path, Refusal> {
     let repo = board.repo_root.as_deref().ok_or(Refusal::NoRepository {
         board: board.slug.clone(),
     })?;
@@ -643,7 +643,7 @@ fn work_here(repo: &Path, branch: &str, base: &str, machine: &str) -> Option<Str
 }
 
 /// The commits that a Machine has of the board, as far as it has said so.
-fn commits_there(
+pub(super) fn commits_there(
     store: &Store,
     board: &Board,
     link: Option<&HubLink>,
@@ -659,7 +659,7 @@ fn commits_there(
 
 /// Write what `machine` lacks of `branch` to a file next to the database, unless it has all of
 /// it. `theirs` are the commits that it has.
-fn pack(
+pub(super) fn pack(
     files: &Files,
     repo: &Path,
     branch: &str,

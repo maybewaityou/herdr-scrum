@@ -7,7 +7,7 @@ use super::view::scroll_by;
 use crate::domain::{
     GoalOutcome, GoalProgress, Item, ItemKind, Message, QueuedStart, Sprint, Status,
 };
-use crate::service::{Round, ScopeChange};
+use crate::service::{Recipient, Round, ScopeChange};
 use crate::tui::ui::{StatusText, tr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,8 +404,7 @@ pub struct ReworkForm {
     pub text: String,
     /// The text at first: the suggestion, or a reason that could not be sent.
     pub opened_with: String,
-    /// The agent that gets the reason; `None` starts a new one.
-    pub running_agent: Option<String>,
+    pub recipient: Recipient,
     pub field: ReworkField,
     /// First visible line of the reason. Only drawing knows how many lines the
     /// text takes, so it also keeps this in range.
@@ -413,18 +412,13 @@ pub struct ReworkForm {
 }
 
 impl ReworkForm {
-    pub fn new(
-        item_key: String,
-        suggestion: String,
-        text: String,
-        running_agent: Option<String>,
-    ) -> Self {
+    pub fn new(item_key: String, suggestion: String, text: String, recipient: Recipient) -> Self {
         Self {
             item_key,
             suggestion,
             opened_with: text.clone(),
             text,
-            running_agent,
+            recipient,
             field: ReworkField::Reason,
             scroll: Cell::default(),
         }

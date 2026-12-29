@@ -281,6 +281,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 47)?;
     }
 
+    if version < 48 {
+        add_columns(conn, SCHEMA_V48_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 48)?;
+    }
+
     if version < 49 {
         add_columns(conn, SCHEMA_V49_COLUMNS)?;
         conn.pragma_update(None, "user_version", 49)?;
@@ -1345,6 +1350,28 @@ CREATE TABLE IF NOT EXISTS received_prompt (
 );
 CREATE INDEX IF NOT EXISTS idx_received_prompt_item ON received_prompt(item_id);
 "#;
+
+/// v48 (M16) adds what the two Machines have to remember about an item that was reported.
+///
+/// `dispatch.rework` is what the last `rework` message contained, whose id is `rework_message`,
+/// until the Machine has answered or reported again. `reworks_sent` says how often it was sent,
+/// because the Machine may lack commits of its Bundle.
+///
+/// `received_dispatch.reported_commit` is the commit of the last Completion Report. Everything
+/// up to there is at the Main Machine, so its branch can go once the item is finished. `rework`
+/// is what is still to be begun, `rework_file` its Bundle, and `rework_begun_at` is when a
+/// process set out to do it.
+///
+/// As for both tables, a backup leaves it out.
+const SCHEMA_V48_COLUMNS: &[(&str, &str, &str)] = &[
+    ("dispatch", "rework", "TEXT"),
+    ("dispatch", "rework_message", "TEXT"),
+    ("dispatch", "reworks_sent", "INTEGER NOT NULL DEFAULT 0"),
+    ("received_dispatch", "reported_commit", "TEXT"),
+    ("received_dispatch", "rework", "TEXT"),
+    ("received_dispatch", "rework_file", "TEXT"),
+    ("received_dispatch", "rework_begun_at", "TEXT"),
+];
 
 /// v49 (M16) records which Machines had joined a Shared Board when the Hub last said so: a JSON
 /// array of their ids, NULL until then. The Start Queue dispatches nothing to one that has left.

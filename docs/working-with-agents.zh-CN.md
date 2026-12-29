@@ -50,6 +50,8 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 
 这台电脑加入了另一台机器的看板时,那台机器可以让 Agent 在这里工作。工作项一到,它们就自己启动,不受上限限制,而且总有自己的 worktree。这台电脑要准备什么、以哪边的设置为准,见[让 Agent 在另一台机器上工作](machines.zh-CN.md#让-agent-在另一台机器上工作)。
 
+这样的工作项被[退回返工](machines.zh-CN.md#退回返工)时,这里的 Agent 会收到原因,或者在同一个 worktree 里启动新的 Agent。它[完成以后](machines.zh-CN.md#工作项完成以后),这里的 Agent、worktree 和分支会自动清理。
+
 ## 工作区模式
 
 ```toml

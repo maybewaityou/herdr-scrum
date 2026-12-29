@@ -86,7 +86,7 @@ One run of the commands in the Definition of Done for an item, started by its **
 _Avoid_: CI run, build, test run
 
 **Rework**:
-The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address.
+The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address. An item that is at another **Machine** goes back there; the **Dispatch** goes on.
 _Avoid_: Changes requested, retry, reopen
 
 **Your Turn**:

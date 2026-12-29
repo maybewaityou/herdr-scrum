@@ -213,7 +213,7 @@ impl Mini {
         said
     }
 
-    /// Have Herdr know the agents that are linked to an item, with this status.
+    /// Have Herdr know the agents that are linked to an item, with this status, and no others.
     fn agents_are(&self, status: &str) {
         let database = rusqlite::Connection::open(self.home().path("state/scrum.db"));
         let database = database.expect("open");
@@ -949,6 +949,99 @@ fn an_item_that_is_taken_back_before_it_starts_can_be_dispatched_again() {
     assert_eq!(mini.shown_on_mac()["item"]["status"], "in_progress");
     assert_eq!(mini.agents().len(), 1);
     assert_eq!(mac.notifications(), "");
+}
+
+/// The hub keeps files for a limited time, and `mini` was off for longer.
+#[test]
+fn a_start_whose_commits_the_hub_has_lost_is_up_to_the_human() {
+    let mini = Mini::with_mac("enabled = true\n");
+    let mac = &mini.machines.mac;
+    mini.commit_on_mac("new");
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    let sent = mini.hub().messages().into_iter();
+    let start = { sent }.find(|message| message.kind == "start");
+    let file = start.and_then(|start| start.file).expect("a bundle");
+    mini.hub().set_file("demo", &file, None);
+
+    // The first step has something to complain about, and the second one sends the answer.
+    for _ in 0..2 {
+        succeeded(mini.job().output().expect("run the job"));
+    }
+    mini.step_of_mac();
+    assert_eq!(mini.kinds(), ["not_started"]);
+    assert_eq!(mini.tabs(), [""; 0]);
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["dispatch"], Value::Null, "{shown}");
+    let why = "on mini: the hub has lost the file with the commits";
+    let failed = ("dispatch_failed".to_string(), why.to_string());
+    assert_eq!(mini.history_on_mac(1), [failed]);
+    let told = mac.notifications();
+    assert!(told.contains("S-1") && told.contains(why), "{told}");
+}
+
+/// The agent had made a commit that the main machine has never seen, and that one has gone on.
+#[test]
+fn an_item_that_comes_back_to_a_machine_goes_on_with_what_is_there() {
+    let mini = Mini::with_mac("");
+    let mac = &mini.machines.mac;
+    let start = || {
+        mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+        mini.step();
+        mini.run_tab();
+        mini.step();
+        mini.step_of_mac();
+        let shown = mini.shown_on_mac();
+        assert_eq!(
+            shown["item"]["status"],
+            "in_progress",
+            "{:?}",
+            mini.answer()
+        );
+    };
+    let commit = |file: &str| {
+        let worktree = mini.worktree(BRANCH);
+        fs::write(worktree.join(file), "").expect("write");
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "--quiet", "-m", file]);
+        git(&worktree, &["rev-parse", "HEAD"])
+    };
+    start();
+    let first = commit("one");
+    let worktree = mini.worktree(BRANCH);
+    fs::write(worktree.join("draft"), "half").expect("write");
+    mac.ok(&["item", "take-back", "S-1"]);
+    mini.step_of_mac();
+    mini.step();
+    assert_eq!(mini.own("S-1", "agent_name"), Value::Null);
+    mini.agents_are("gone");
+
+    let newer = mini.commit_on_mac("newer");
+    start();
+    assert_eq!(mini.agents().len(), 2);
+    assert_eq!(mini.worktree(BRANCH), worktree);
+    let draft = fs::read_to_string(worktree.join("draft"));
+    assert_eq!(draft.expect("read"), "half");
+    assert_eq!(git(&mini.repo, &["rev-parse", "hub/main"]), newer);
+
+    let second = commit("two");
+    let report = ["item", "move", "S-1", "review", "--summary", "it works"];
+    succeeded(mini.at(&worktree, &report));
+    mini.step();
+    mini.step_of_mac();
+    // In the tab that was opened for it.
+    let attempt = "SELECT 'item take-in S-1 --attempt ' || id FROM report_attempt";
+    let take_in = database(mac).query_row(attempt, [], |row| row.get::<_, String>(0));
+    let take_in = take_in.expect("an attempt");
+    let mut take_in = mac.command(&take_in.split(' ').collect::<Vec<_>>());
+    let log = mac.path("herdr.log");
+    fs::create_dir_all(mac.path("herdr.log.state/checkouts")).expect("a directory");
+    succeeded(take_in.env("FAKE_HERDR_LOG", log).output().expect("run"));
+    assert_eq!(mini.shown_on_mac()["item"]["status"], "review");
+    let repo = mac.path("demo");
+    assert_eq!(git(&repo, &["rev-parse", BRANCH]), second);
+    let commits = git(&repo, &["rev-list", BRANCH]);
+    assert!(commits.contains(&first), "{commits}");
 }
 
 /// The main machine has a message for the agent, which only this computer can find.

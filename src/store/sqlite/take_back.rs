@@ -9,20 +9,15 @@
 use rusqlite::{Transaction, params};
 
 use super::agents::clear_link;
-use super::dispatches::{OPEN, end_dispatch, map_dispatch, map_received, open_dispatch};
+use super::dispatches::{OPEN, map_dispatch, map_received, open_dispatch, stop_dispatch};
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS_QUALIFIED, map_item, query_item};
-use super::messages::{Handling, send_in_tx};
+use super::messages::Handling;
 use super::reviews::guard_unattended;
-use super::shared_boards::shared_board;
 use super::transitions::apply_transition;
 use super::{Store, now_rfc3339};
-use crate::domain::dispatch::{
-    Dispatch, DispatchEnd, ReceivedDispatch, ReceivedStep, STOP, StopPayload, StopReason,
-};
-use crate::domain::{
-    EventKind, Incoming, Item, MESSAGE_FORMAT, Message, NewMessage, Status, event_note,
-};
+use crate::domain::dispatch::{Dispatch, ReceivedDispatch, ReceivedStep, StopReason};
+use crate::domain::{EventKind, Incoming, Item, Message, Status, event_note};
 
 /// An item that is at another Machine now, or on its way there.
 #[derive(Debug, Clone)]
@@ -33,9 +28,14 @@ pub struct ItemElsewhere {
     pub dispatch: Dispatch,
 }
 
-/// SQL condition: somebody works on the item here, or its agent may still be there.
-const HELD_HERE: &str = "(item.status IN ('in_progress', 'blocked', 'review')
-      OR COALESCE(item.workspace_id, item.pane_id, item.tab_id, item.agent_name) IS NOT NULL)";
+/// SQL condition: the Dispatch `r` of `item` has ended, and that has yet to take effect here.
+/// Its agent may still be there, or the item is not yet where the Main Machine has it.
+pub(super) const UNSETTLED: &str = "(r.superseded_at IS NULL AND r.step = 'ended'
+      AND (COALESCE(item.workspace_id, item.pane_id, item.tab_id, item.agent_name) IS NOT NULL
+           OR CASE r.stop_reason
+                WHEN 'taken_back' THEN item.status IN ('in_progress', 'blocked', 'review')
+                ELSE item.status <> r.stop_reason
+              END))";
 
 /// End the Dispatch of an item that is to go on here or at another Machine, and have the
 /// Machine stop its agent. The item is not assigned any more. Its status is up to the caller.
@@ -47,33 +47,15 @@ pub(super) fn take_back_in_tx(
     item: &Item,
     open: &Dispatch,
 ) -> Result<(), StoreError> {
-    stop_dispatch(tx, item, open)?;
+    call_off(tx, item, open)?;
     let unassign = "UPDATE item SET machine = NULL WHERE id = ?1";
     tx.execute(unassign, [item.id])?;
     Ok(())
 }
 
 /// The same without a change to where the item is assigned.
-fn stop_dispatch(tx: &Transaction<'_>, item: &Item, open: &Dispatch) -> Result<(), StoreError> {
-    end_dispatch(tx, &open.id, &DispatchEnd::Stopped(StopReason::TakenBack))?;
-    // The Machine may know of the Dispatch even if the Hub has not confirmed its `start` message.
-    // If it does not, it ignores this.
-    if let Some(board) = shared_board(tx, item.board_id)? {
-        let stop = StopPayload {
-            format: MESSAGE_FORMAT,
-            key: item.key.clone(),
-            dispatch: open.id.clone(),
-            reason: StopReason::TakenBack,
-        };
-        let message = NewMessage {
-            board: &board.hub_id,
-            to: &open.machine_id,
-            kind: STOP,
-            payload: serde_json::to_value(stop)?,
-            file: None,
-        };
-        send_in_tx(tx, &message)?;
-    }
+fn call_off(tx: &Transaction<'_>, item: &Item, open: &Dispatch) -> Result<(), StoreError> {
+    stop_dispatch(tx, item, open, StopReason::TakenBack)?;
     tx.execute(
         "UPDATE item SET updated_at = ?2,
                 always_worktree = always_worktree AND EXISTS (
@@ -167,7 +149,7 @@ impl Store {
         let Some(open) = open_dispatch(&tx, item.id)?.filter(Dispatch::is_starting) else {
             return Ok(None);
         };
-        stop_dispatch(&tx, item, &open)?;
+        call_off(&tx, item, &open)?;
         record(&tx, item, &taken_back_from(&open))?;
         tx.commit()?;
         Ok(Some(open))
@@ -200,14 +182,14 @@ impl Store {
 /// On the Machine that has had the items.
 impl Handling<'_> {
     /// Whether what the message begins has to wait, because the agent that has worked on the
-    /// item for the last Dispatch is still to be stopped here.
+    /// item for the last Dispatch is still to be stopped here, or what it has left is still to
+    /// be removed.
     pub fn is_being_stopped(&self, message: &Incoming) -> Result<bool, StoreError> {
-        let held = format!(
+        let unsettled = format!(
             "SELECT 1 FROM received_dispatch r JOIN item ON item.id = r.item_id
-             WHERE r.hub_board_id = ?1 AND r.key = ?2 AND r.superseded_at IS NULL
-               AND r.step = 'ended' AND {HELD_HERE}"
+             WHERE r.hub_board_id = ?1 AND r.key = ?2 AND {UNSETTLED}"
         );
-        let mut stmt = self.0.prepare_cached(&held)?;
+        let mut stmt = self.0.prepare_cached(&unsettled)?;
         Ok(stmt.exists(params![message.board, message.key()])?)
     }
 }
@@ -240,17 +222,16 @@ impl Store {
         }
     }
 
-    /// The items whose Dispatch has ended for `reason`, but which this computer has not let go
+    /// The items that their Main Machine has taken back, but which this computer has not let go
     /// of yet: their agents may still be at work.
-    pub fn items_to_let_go(&self, reason: StopReason) -> Result<Vec<Item>, StoreError> {
+    pub fn items_to_let_go(&self) -> Result<Vec<Item>, StoreError> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {ITEM_COLUMNS_QUALIFIED}
              FROM received_dispatch r JOIN item ON item.id = r.item_id
-             WHERE r.superseded_at IS NULL AND r.step = 'ended' AND r.stop_reason = ?1
-               AND {HELD_HERE}
+             WHERE r.stop_reason = 'taken_back' AND {UNSETTLED}
              ORDER BY r.seq"
         ))?;
-        let items = stmt.query_map([reason.as_str()], map_item)?;
+        let items = stmt.query_map([], map_item)?;
         Ok(items.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -262,8 +243,7 @@ impl Store {
             .prepare_cached(&format!(
                 "SELECT {ITEM_COLUMNS_QUALIFIED}
                  FROM received_dispatch r JOIN item ON item.id = r.item_id
-                 WHERE r.superseded_at IS NULL AND r.step = 'ended'
-                   AND r.stop_reason = 'taken_back' AND item.id = ?1 AND {HELD_HERE}"
+                 WHERE r.stop_reason = 'taken_back' AND item.id = ?1 AND {UNSETTLED}"
             ))?
             .query_map([item_id], map_item)?
             .next()
@@ -282,7 +262,7 @@ mod tests {
 
     use serde_json::json;
 
-    use crate::domain::dispatch::{NewDispatch, StartPayload};
+    use crate::domain::dispatch::{NewDispatch, STOP, StartPayload};
     use crate::domain::{BlockedBy, Board};
     use crate::store::sqlite::test_support::*;
     use crate::test_dispatch::{self, TestDispatch};
@@ -564,7 +544,7 @@ mod tests {
             waits.expect("look up")
         };
         let to_let_go = |store: &Store| {
-            let items = store.items_to_let_go(StopReason::TakenBack);
+            let items = store.items_to_let_go();
             let keys = items.expect("list").into_iter().map(|item| item.key);
             keys.collect::<Vec<_>>()
         };

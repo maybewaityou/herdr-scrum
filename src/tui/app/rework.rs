@@ -5,7 +5,7 @@ use super::forms::{ReworkField, ReworkForm, TextEditRequest, TextTarget};
 use super::{App, SpawnKind, WorkerUpdate};
 use crate::domain::ReworkBy;
 use crate::service::{
-    Recipient, ReworkOutcome, StartOptions, rework_item, rework_recipient, suggested_reason,
+    ReworkOutcome, StartOptions, rework_item, rework_recipient, suggested_reason,
 };
 use crate::store::{NewRework, Store};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -56,11 +56,7 @@ impl App {
             _ => suggestion.clone(),
         };
 
-        let running_agent = match recipient {
-            Recipient::Linked(agent) => Some(agent),
-            Recipient::New => None,
-        };
-        let form = ReworkForm::new(item.key, suggestion, text, running_agent);
+        let form = ReworkForm::new(item.key, suggestion, text, recipient);
         self.view.rework_form = Some(form);
         self.long_text_request = None;
         self.view
@@ -161,7 +157,9 @@ impl App {
                     self.last_move = None;
                 }
                 let agent = &outcome.agent;
-                let mut status = if outcome.started.is_some() {
+                let mut status = if let Some(machine) = &outcome.machine {
+                    status_text!("{} is back In Progress; {} goes on with it", key, machine)
+                } else if outcome.started.is_some() {
                     status_text!(
                         "{} is back In Progress; started {} with the reason",
                         key,
@@ -192,6 +190,7 @@ mod tests {
 
     use super::*;
     use crate::domain::{Message, ReviewVerdict, Status, StopCause};
+    use crate::service::Recipient;
     use crate::store::{EntryVerdicts, FirstStep, NewReview, NextStep};
     use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
@@ -260,7 +259,7 @@ mod tests {
         press(&mut app, KeyCode::Char('w'));
         assert_eq!(text(&app), "The retry has no test.");
         let form = app.view.rework_form.as_ref().unwrap();
-        assert_eq!(form.running_agent, None, "nobody is linked");
+        assert_eq!(form.recipient, Recipient::New, "nobody is linked");
 
         press(&mut app, KeyCode::Backspace);
         for character in "!w".chars() {
@@ -433,6 +432,7 @@ mod tests {
             finish(
                 &mut app,
                 Ok(Box::new(ReworkOutcome {
+                    machine: None,
                     item,
                     agent: "agent-1".to_string(),
                     started,

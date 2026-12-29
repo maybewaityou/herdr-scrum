@@ -26,7 +26,7 @@ fn waiting(tx: &Transaction<'_>, item_id: i64) -> Result<Option<ReceivedDispatch
 }
 
 /// Record how the start of an agent has gone, and tell the Main Machine.
-fn answer(
+pub(super) fn answer(
     tx: &Transaction<'_>,
     dispatch: &ReceivedDispatch,
     (step, kind): (ReceivedStep, &str),

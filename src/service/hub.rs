@@ -16,12 +16,14 @@ use jiff::SignedDuration;
 
 use super::dispatch::{queued, starting};
 use super::file_lock::FileLock;
+use super::finished_elsewhere;
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
 use super::messages::base::send_base_branches;
 use super::messages::stop::{end_unshared, give_up_all};
 use super::messages::{Exchange, Handler, Handlers, announce_shared};
 use super::notify::{notification_title, notify};
+use super::rework_elsewhere;
 use super::shared_boards::hand_over_copies;
 use super::take_back::{guard_nothing_elsewhere, guard_nothing_here};
 use crate::config::Config;
@@ -414,6 +416,7 @@ pub(super) fn check_in_with(
             // Until all agents have stopped. Without any, this costs two questions to the
             // database.
             give_up_all(store)?;
+            finished_elsewhere::begin(store);
             return Ok(None);
         }
         Standing::Stopped(_) | Standing::NotConnected => return Ok(None),
@@ -476,6 +479,7 @@ fn pass_on_messages(
 ) -> anyhow::Result<Option<Duration>> {
     let mut next = exchange.run(store)?;
     let mut is_new = starting::dispatch_again(store, exchange, config)?;
+    is_new |= rework_elsewhere::look_after(store, exchange)?;
     for shared in store.shared_boards()? {
         if let Some(board) = store.board_by_id(shared.board_id)? {
             // Its warnings are for whoever watches, and the next sync has them as well.

@@ -254,6 +254,9 @@ reason from a file, `-` from stdin.
 - If it is Waiting for Approval, nothing happens: answer it first, then return
   the item again. A second agent would work on the same files.
 
+An item that [another machine](machines.md#return-an-item-for-rework) has worked on goes back there,
+and the same happens on that computer.
+
 [Automatic Review](#automatic-review) returns items in the same way, as an
 `auto_rework_requested` event. If the reason is a [failed merge](#unmerged), the event
 and the message to the agent say so.

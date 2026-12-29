@@ -222,6 +222,10 @@ impl Store {
             let item = find()?;
             let dispatch = message.payload["dispatch"].as_str().unwrap_or_default();
             handling.set_received_step(dispatch, ReceivedStep::Reported)?;
+            handling.0.execute(
+                "UPDATE received_dispatch SET reported_commit = ?2 WHERE id = ?1",
+                params![dispatch, message.payload["commit"].as_str()],
+            )?;
             let by_agent = is_own_agent(&item, caller_pane);
             record_report(&handling.0, &item, summary.into(), by_agent)?;
             handling.send(message)?;

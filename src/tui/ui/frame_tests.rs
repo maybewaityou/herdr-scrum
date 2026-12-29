@@ -19,7 +19,7 @@ use crate::domain::{
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::retro::ProposedAction;
 use crate::service::standup::{Block, StandupGoal};
-use crate::service::{Round, StandupItem, parse_plan};
+use crate::service::{Recipient, Round, StandupItem, parse_plan};
 use crate::tui::app::test_support::test_app;
 use crate::tui::app::{BoardView, ChatRole, Modal, ReworkField, SwimlaneGroup};
 
@@ -336,7 +336,7 @@ fn full(modal: Modal, text: &str) -> BoardView {
     }
     if let Some(form) = &mut view.rework_form {
         form.text = format!("{}\n{last}", list(text).repeat(2));
-        form.running_agent = some(text);
+        form.recipient = Recipient::Linked(text.to_string());
     }
     if let Some(form) = &mut view.prompt_form {
         form.text = list(text);

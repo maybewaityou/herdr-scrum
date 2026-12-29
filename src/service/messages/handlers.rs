@@ -1,22 +1,25 @@
 //! What each kind of message does here.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::base::{self, BASE};
 use super::commits::HAS;
 use super::not_started::{not_started, start_not_understood};
 use super::report::report;
+use super::rework::rework;
 use super::started::started;
 use super::stop::{let_go, stop};
 use super::{Handler, agents, prompts, start};
 use crate::config::Config;
-use crate::domain::dispatch::{NOT_STARTED, START, STARTED, STOP};
+use crate::domain::dispatch::{NOT_STARTED, REWORK, START, STARTED, STOP};
 use crate::domain::{
-    Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT, REPORT,
+    Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, NewMessage, Outcome, PROMPT, REPORT,
 };
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
+use crate::service::finished_elsewhere;
 use crate::service::received;
+use crate::service::received_rework;
 use crate::store::{Handling, Store, StoreError};
 
 /// Those that this build knows.
@@ -30,6 +33,7 @@ impl Handler for Handlers {
             START,
             STARTED,
             NOT_STARTED,
+            REWORK,
             STOP,
             REPORT,
             NOT_UNDERSTOOD,
@@ -61,6 +65,7 @@ impl Handler for Handlers {
             STARTED => started(message, handling),
             NOT_STARTED => not_started(message, handling),
             STOP => stop(message, handling),
+            REWORK => rework(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
             PROMPT => prompts::received(message, handling),
             NOT_DELIVERED => prompts::not_delivered(message, handling),
@@ -69,11 +74,38 @@ impl Handler for Handlers {
         }
     }
 
+    fn has_lost_its_file(
+        &self,
+        message: &Incoming,
+        why: &str,
+        handling: &Handling<'_>,
+    ) -> Result<(), StoreError> {
+        if !matches!(message.kind.as_str(), START | REWORK) {
+            return Ok(());
+        }
+        let payload = json!({
+            "format": MESSAGE_FORMAT,
+            "key": message.key(),
+            "dispatch": message.dispatch(),
+            "reason": why,
+        });
+        handling.send(&NewMessage {
+            board: &message.board,
+            to: &message.from,
+            kind: NOT_STARTED,
+            payload,
+            file: None,
+        })?;
+        Ok(())
+    }
+
     fn begin_work(&self, store: &mut Store, config: &Config) {
         begin_to_follow(store);
         // The next step tries again.
         let _ = let_go(store);
+        finished_elsewhere::begin(store);
         received::start_waiting(store);
+        received_rework::begin(store);
         arrived_reports::begin(store, config);
         prompts::begin_work(store, config);
     }

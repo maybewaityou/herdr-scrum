@@ -115,6 +115,11 @@ start by themselves as soon as the item arrives, without a limit and always in a
 their own. [Have agents work on another machine](machines.md#have-agents-work-on-another-machine)
 says what this computer needs for that, and which settings count.
 
+If such an item is [returned for Rework](machines.md#return-an-item-for-rework), its agent here gets
+the reason, or a new one starts in the same worktree. Once it is
+[finished](machines.md#when-the-item-is-finished), its agent, worktree and branch here go away by
+themselves.
+
 ## Workspace modes
 
 ```toml

@@ -65,7 +65,7 @@ pub fn config_of(
 /// The settings of this computer, except for what the Main Machine has decided: the Definition
 /// of Done, the language, and that the item has a worktree of its own. A setup that this
 /// computer has for the board wins, because only here somebody knows how that has to be done.
-fn config_for(
+pub(super) fn config_for(
     store: &Store,
     config: &Config,
     board: &Board,

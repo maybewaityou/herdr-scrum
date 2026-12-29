@@ -42,6 +42,12 @@ pub fn status(command: &mut Command) -> io::Result<ExitStatus> {
     spawn(command)?.wait()
 }
 
+/// Have this program run with `args`, in a process of its own that may outlive this one.
+/// Nobody waits for it, or sees what it prints.
+pub fn begin_apart(args: &[&str]) -> io::Result<()> {
+    start_detached(Command::new(std::env::current_exe()?).args(args))
+}
+
 /// Start `command` without any input or output, and leave it alone: it goes on when this
 /// process ends or gets a signal from its terminal.
 pub fn start_detached(command: &mut Command) -> io::Result<()> {
