@@ -203,6 +203,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::RepositoryGone { .. }
         | Refusal::NotGit { .. }
         | Refusal::NeedsWorktree { .. }
+        | Refusal::WorktreeGone { .. }
         | Refusal::NoWorktree { .. }
         | Refusal::NotStartedYet { .. }
         | Refusal::NotWaitedFor { .. }

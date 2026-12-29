@@ -15,7 +15,7 @@ use crate::notifications::{finalize, finalizer};
 
 /// The settings of a board under which its items work in the main checkout.
 const MODES: [&str; 2] = ["shared", "per-item"];
-const BRANCH: &str = "scrum/demo/s-1";
+pub const BRANCH: &str = "scrum/demo/s-1";
 /// Only an item with a worktree is told this.
 const COMMIT: &str = "Commit the completed work on the item's branch";
 /// It says in which checkout it ran.
@@ -57,11 +57,11 @@ fn start(board: &Board, key: &str) -> Value {
     json_of(board, &["item", "start", key, "--agent", "claude"])
 }
 
-fn checkout(board: &Board) -> PathBuf {
+pub fn checkout(board: &Board) -> PathBuf {
     PathBuf::from(format!("{}.state", board.log.display())).join("wt-checkout")
 }
 
-fn commit(checkout: &Path, file: &str) -> String {
+pub fn commit(checkout: &Path, file: &str) -> String {
     fs::write(checkout.join(file), "").expect("write");
     git(checkout, &["add", "."]);
     git(checkout, &["commit", "--quiet", "-m", file]);
@@ -69,13 +69,13 @@ fn commit(checkout: &Path, file: &str) -> String {
 }
 
 /// Where the checks have run so far.
-fn ran(board: &Board) -> Vec<PathBuf> {
+pub fn ran(board: &Board) -> Vec<PathBuf> {
     let ran = fs::read_to_string(format!("{}.ran", board.log.display())).unwrap_or_default();
     ran.lines().map(PathBuf::from).collect()
 }
 
 /// The commits that were not accepted, oldest first.
-fn returned_commits(board: &Board) -> Vec<String> {
+pub fn returned_commits(board: &Board) -> Vec<String> {
     let database = Connection::open(board.temp.path().join("state/scrum.db")).expect("open");
     let mut commits = database
         .prepare(
@@ -87,7 +87,7 @@ fn returned_commits(board: &Board) -> Vec<String> {
     commits.map(|commit| commit.expect("a commit")).collect()
 }
 
-fn canonical(path: &Path) -> PathBuf {
+pub fn canonical(path: &Path) -> PathBuf {
     fs::canonicalize(path).expect("a directory")
 }
 

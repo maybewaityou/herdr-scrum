@@ -4,6 +4,7 @@ use super::App;
 use super::forms::{BatchMovePicker, MovePicker, PendingArchive};
 use crate::domain::{Item, Status, allowed_transitions};
 use crate::herdr::Herdr;
+use crate::service::dod::why_uncheckable;
 use crate::service::moves;
 use crate::service::{
     LeftOpen, MoveOptions, MoveOutcome, move_many, move_one, refresh_workspace_summary,
@@ -406,6 +407,10 @@ impl App {
                 ui::status_label(item.status)
             ));
         } else if !self.show_merge(&item) {
+            // What cannot be read here is an error once the human has accepted.
+            let refused = why_uncheckable(&self.store, &self.config, &self.board, &item);
+            let refused = refused.ok().flatten();
+            self.view.done_uncheckable = refused.map(|refusal| self.explain(&refusal.into()));
             self.view.pending_done = Some(item.key);
             self.view.done_scroll.set(0);
         }
@@ -414,13 +419,85 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::Status;
-    use crate::store::{ItemFilter, SprintFilter};
+    use crate::process;
+    use crate::store::{ItemFilter, SprintFilter, Store};
+    use crate::tui::app::App;
     use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{BoardColumn, SprintView};
+    use crate::tui::ui::in_chinese;
+
+    /// The status line has no room for the command, so it has to be here in full.
+    #[test]
+    fn the_done_dialog_says_how_to_get_the_worktree_back() {
+        let dir = tempfile::tempdir().expect("dir");
+        let repo = dir.path().join("demo");
+        let git = |args: &[&str]| {
+            let mut git = Command::new("git");
+            git.arg("-C").arg(dir.path()).args(args);
+            for who in ["AUTHOR", "COMMITTER"] {
+                git.env(format!("GIT_{who}_NAME"), "Test");
+                git.env(format!("GIT_{who}_EMAIL"), "test@example.com");
+            }
+            let output = process::output(&mut git).expect("run git");
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        };
+        git(&["init", "-q", "-b", "main", "demo"]);
+        git(&["-C", "demo", "commit", "-q", "--allow-empty", "-m", "one"]);
+
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", Some(&repo));
+        let board = board.expect("board");
+        let new = sample_new_item("work");
+        store.create_item(board.id, &new, None).expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            store.move_item(board.id, "S-1", status).expect("move");
+        }
+        let config = "workspace_mode = \"worktree\"\n\
+                      [dod]\nitems = [{ text = \"tests pass\", check = \"true\" }]\n";
+        let config = toml::from_str(config).expect("settings");
+        let mut app = App::for_board(store, board, config);
+        app.reload();
+        app.select_item("S-1");
+        // Without the ends of its lines, where the text goes on.
+        let dialog = |app: &mut App| -> String {
+            app.handle_key(KeyCode::Char('d'), KeyModifiers::NONE);
+            assert!(app.view.pending_done.is_some(), "{}", app.view.status);
+            let shown = shown(app);
+            app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+            // It is wider than the columns behind it, and narrower than the header above.
+            let in_dialog = |line: &str| {
+                let mut parts = line.split('│').map(|part| (part.chars().count(), part));
+                let part = parts.find(|(width, _)| (40..100).contains(width));
+                part.map(|(_, part)| part.to_string())
+            };
+            let text: String = shown.lines().filter_map(in_dialog).collect();
+            text.chars().filter(|c| !c.is_whitespace()).collect()
+        };
+        let command = format!(
+            "`herdrworktreecreate--cwd'{}'--branch'scrum/demo/s-1'--no-focus`",
+            repo.display()
+        );
+
+        // There is nothing but the main checkout.
+        let as_always = "acceptingrunsthechecksnotyetpassed";
+        assert!(dialog(&mut app).contains(as_always));
+        git(&["-C", "demo", "branch", "scrum/demo/s-1"]);
+        let english = dialog(&mut app);
+        let expected = "S-1cannotbechecked:itsbranchhasnoworktreehere;openitagainwith";
+        let expected = format!("{expected}{command}");
+        assert!(english.contains(&expected), "{english}");
+        assert!(!english.contains(as_always), "{english}");
+        let chinese = in_chinese(|| dialog(&mut app));
+        let expected =
+            format!("无法校验S-1：它的分支在这里没有worktree；用这条命令开回来：{command}");
+        assert!(chinese.contains(&expected), "{chinese}");
+    }
 
     #[test]
     fn bracket_keys_reorder_within_a_priority_group() {

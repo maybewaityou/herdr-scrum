@@ -199,6 +199,7 @@ impl AutoReview {
         Self::NOT_MERGED,
         CheckRound::STOPPED,
         CheckRound::NEVER_RAN,
+        CheckRound::WORKTREE_GONE,
         Self::REJECTED,
         Self::REJECTED_SILENTLY,
     ];
@@ -325,6 +326,11 @@ mod tests {
                 Some(vec!["codex", "~/demo"]),
             ),
             (CheckRound::NEVER_RAN, Some(vec![])),
+            (
+                "S-1 cannot be checked: its branch has no worktree here; open it again with \
+                 `git -C '/a: b' worktree add`",
+                Some(vec!["S-1", "git -C '/a: b' worktree add"]),
+            ),
             (AutoReview::UNCOMMITTED, Some(vec![])),
             (
                 "it depends on unfinished items: S-2, S-3",

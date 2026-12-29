@@ -32,6 +32,7 @@ mod facilitator;
 mod finalize;
 mod focus;
 mod follow_ups;
+mod gone_worktree;
 mod hub;
 mod import_export;
 mod increment;

@@ -148,7 +148,11 @@ impl EventKind {
                 CHECKED_WITH_FAILURES,
                 CHECKED,
             ],
-            Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
+            Self::DodCheckInterrupted => vec![
+                CheckRound::STOPPED,
+                CheckRound::NEVER_RAN,
+                CheckRound::WORKTREE_GONE,
+            ],
             Self::Moved => vec![DISPATCHED_AGAIN, ENDED_BUT_KEPT, ENDED_BY],
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
             Self::TakenBack => vec![TAKEN_BACK, TAKEN_BACK_BY],

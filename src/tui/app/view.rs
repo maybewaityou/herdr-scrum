@@ -559,6 +559,9 @@ pub struct BoardView {
     /// The terminal reports the mouse, so the help explains it.
     pub mouse: bool,
     pub pending_done: Option<String>,
+    /// Why the checks of that item cannot run. The status line, which says it once the human
+    /// has accepted, has no room for the command that helps.
+    pub done_uncheckable: Option<String>,
     /// Lines scrolled down in the Done dialog. Only drawing knows how many there
     /// are, so it keeps this in range.
     pub done_scroll: Cell<u16>,

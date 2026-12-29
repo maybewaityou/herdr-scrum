@@ -1848,6 +1848,9 @@ translations! {
             "worktree 模式需要 Git 仓库；请改用 Git 仓库的看板，\
              或设置 workspace_mode = \"shared\" 或 \"per-item\"；这里不是 Git 仓库：{}"
         }
+        "{} cannot be checked: its branch has no worktree here; open it again with `{}`" => {
+            "无法校验 {}：它的分支在这里没有 worktree；用这条命令开回来：`{}`"
+        }
         "{} has no worktree on this machine, so there is nothing to check or to report here" => {
             "{} 在这台机器上没有 worktree，这里没有可以校验或报告的内容"
         }

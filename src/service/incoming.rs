@@ -22,7 +22,7 @@ use super::moves::{self, MoveOutcome};
 use super::prepare::prepare;
 use super::refusal::Refusal;
 use super::start::{ensure_worktree, worktree_branch};
-use super::worktree::{CREATION_LIMIT, hold_worktrees, item_worktree_path};
+use super::worktree::{CREATION_LIMIT, branch_tip, hold_worktrees, item_worktree_path};
 use crate::config::{Config, SetupSettings};
 use crate::domain::{Board, Completion, Item, Message, Status, ensure_transition, short_commit};
 use crate::process;
@@ -65,7 +65,7 @@ pub fn take_in(
 
     let mut warnings = Vec::new();
     match store.incoming_report(item.id, report.message)? {
-        Some(recorded) if is_over(store, board, &item, repo, commit, recorded)? => {
+        Some(recorded) if is_over(store, board, &item, commit, recorded)? => {
             return Ok(MoveOutcome::default());
         }
         Some(_) => {}
@@ -111,8 +111,7 @@ pub(super) fn prepare_again(
     let Some((message, summary)) = store.unsettled_report(item)? else {
         return Ok(None);
     };
-    let repo = board.repo_root.as_deref().map(Path::new);
-    let Some(commit) = repo.and_then(|repo| tip(board, item, repo)) else {
+    let Some(commit) = branch_tip(board, item) else {
         return Ok(None);
     };
     let report = IncomingReport {
@@ -131,7 +130,6 @@ fn is_over(
     store: &Store,
     board: &Board,
     item: &Item,
-    repo: &Path,
     commit: &str,
     recorded: RecordedReport,
 ) -> anyhow::Result<bool> {
@@ -146,7 +144,7 @@ fn is_over(
     Ok(!is_latest
         || store.queued_finalize(item.id)?.is_some()
         || store.guard_unattended(item).is_err()
-        || tip(board, item, repo).as_deref() != Some(commit))
+        || branch_tip(board, item).as_deref() != Some(commit))
 }
 
 /// Whether the item is still at the Machine that it was given to with this Dispatch.
@@ -172,12 +170,6 @@ pub(super) fn guard_report(store: &Store, item: &Item) -> Result<(), StoreError>
     Ok(())
 }
 
-/// The commit that the item's branch is at.
-fn tip(board: &Board, item: &Item, repo: &Path) -> Option<String> {
-    let branch = worktree_branch(board, item);
-    rev_parse(repo, &format!("refs/heads/{branch}"))
-}
-
 /// Put the item's branch at `commit`, together with its worktree if it has one. Nothing
 /// happens if that holds anything that is not committed.
 ///
@@ -194,7 +186,7 @@ pub(super) fn move_branch(
         return Err(anyhow!("{commit} is not a commit in {repo}"));
     }
     let branch = worktree_branch(board, item);
-    let before = tip(board, item, repo);
+    let before = branch_tip(board, item);
     if before.as_deref() == Some(commit) {
         return Ok(None);
     }

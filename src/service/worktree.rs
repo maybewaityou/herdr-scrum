@@ -10,7 +10,7 @@ use anyhow::anyhow;
 
 use super::dod::is_clean;
 use super::file_lock::FileLock;
-use super::finalize::{git, rev_parse};
+use super::finalize::{git, rev_parse, shell_quote};
 use super::refusal::Refusal;
 use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, Message, Status};
@@ -98,6 +98,56 @@ pub fn item_worktree_path(board: &Board, item: &Item) -> Option<PathBuf> {
     let repo = board.repo_root.as_deref().map(Path::new)?;
     let branch = super::start::worktree_branch(board, item);
     find_worktree_path(&worktree_listing(repo)?, &branch)
+}
+
+/// Where the branch of an item is checked out.
+pub(super) enum BranchCheckout {
+    Worktree(PathBuf),
+    Main,
+    /// Nowhere, but the branch exists. The command checks it out in a worktree again.
+    Missing {
+        reopen: String,
+    },
+    /// There is no such branch.
+    NoBranch,
+}
+
+pub(super) fn branch_checkout(repo: &Path, branch: &str) -> BranchCheckout {
+    let listing = worktree_listing(repo).unwrap_or_default();
+    let listed = find_worktree_path(&listing, branch);
+    if let Some(path) = listed.clone().filter(|path| path.is_dir()) {
+        return BranchCheckout::Worktree(path);
+    }
+    if main_checkout_branch(&listing).as_deref() == Some(branch) {
+        return BranchCheckout::Main;
+    }
+    if !local_branch_exists(repo, branch) {
+        return BranchCheckout::NoBranch;
+    }
+    BranchCheckout::Missing {
+        reopen: reopen_command(repo, branch, listed.as_deref()),
+    }
+}
+
+/// `deleted` is where Git still has the worktree on record, if somebody has only deleted the
+/// directory. Herdr would create the new one in the same place, and Git refuses that.
+fn reopen_command(repo: &Path, branch: &str, deleted: Option<&Path>) -> String {
+    let quoted = |path: &Path| shell_quote(&path.to_string_lossy());
+    let (repo, branch) = (quoted(repo), shell_quote(branch));
+    match deleted {
+        Some(path) => {
+            let path = quoted(path);
+            format!("git -C {repo} worktree add --force {path} {branch}")
+        }
+        None => format!("herdr worktree create --cwd {repo} --branch {branch} --no-focus"),
+    }
+}
+
+/// The commit that the item's branch is at.
+pub(super) fn branch_tip(board: &Board, item: &Item) -> Option<String> {
+    let repo = board.repo_root.as_deref().map(Path::new)?;
+    let branch = super::start::worktree_branch(board, item);
+    rev_parse(repo, &format!("refs/heads/{branch}"))
 }
 
 /// The Base Branch of an item about to start on the worktree branch `branch`.

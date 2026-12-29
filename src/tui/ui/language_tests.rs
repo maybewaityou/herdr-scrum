@@ -9,7 +9,7 @@ use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 
 use super::details::draw_details;
 use super::draw;
-use super::i18n::{Locale, TEST_LOCALE, tr};
+use super::i18n::{Locale, TEST_LOCALE, tr, translate};
 use super::modal_hints::tests::{MODALS, open};
 use super::test_support::*;
 use crate::domain::dispatch::Dispatch;
@@ -1177,6 +1177,12 @@ fn dialogs(screens: &mut Screens) {
             view.items[0].acceptance = text("- 会重试\n- 有记录");
         });
     }
+    screens.overlay(Modal::PendingDone, "without the worktree", |view| {
+        view.dod.insert(1, dod());
+        let values = ["S-1", "命令"].map(String::from);
+        let why = Message::new(CheckRound::WORKTREE_GONE, values);
+        view.done_uncheckable = Some(translate(&why));
+    });
 }
 
 fn planner(screens: &mut Screens) {
