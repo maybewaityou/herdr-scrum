@@ -126,6 +126,8 @@ pub fn dispatch_queued(
             done.results.push((item.key.clone(), Ok(outcome)));
         }
     }
+    let asked: Vec<&str> = queued.iter().map(|(item, _)| item.key.as_str()).collect();
+    in_order(&mut done.results, &asked);
     if done.results.iter().any(|(_, result)| result.is_ok()) {
         done.warnings = send_dispatched(store, config);
     } else if !store.queued_by_machine(board.id)?.is_empty() && !somebody_listens(store) {
@@ -136,6 +138,18 @@ pub fn dispatch_queued(
         );
     }
     ended.context("Start Queue").map(|()| done)
+}
+
+/// Put the results into the order in which the items were `asked` for, whoever was faster. Those of
+/// other items whose turn it was come last.
+fn in_order<T>(results: &mut [(String, T)], asked: &[&str]) {
+    let place = |key: &str| {
+        asked
+            .iter()
+            .position(|it| *it == key)
+            .unwrap_or(asked.len())
+    };
+    results.sort_by_key(|(key, _)| place(key));
 }
 
 /// A Dispatch that another process has made for an item in the queue.
@@ -315,4 +329,19 @@ fn give_up_unreachable(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another process has dispatched S-3 and S-1 before this one could. S-9 and S-4 were in the
+    /// queue already.
+    #[test]
+    fn the_results_come_in_the_order_in_which_the_items_were_asked_for() {
+        let mut results = ["S-9", "S-2", "S-4", "S-1", "S-3"].map(|key| (key.to_string(), ()));
+        in_order(&mut results, &["S-3", "S-2", "S-1"]);
+        let keys = results.map(|(key, ())| key);
+        assert_eq!(keys, ["S-3", "S-2", "S-1", "S-9", "S-4"]);
+    }
 }
