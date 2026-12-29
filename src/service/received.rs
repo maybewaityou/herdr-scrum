@@ -1,0 +1,534 @@
+//! Items that the Main Machine of a joined board has dispatched to this computer: which settings
+//! count for them, and how their agents are started.
+//!
+//! The `start` message has put such an item on the own board and into the Start Queue there, see
+//! [`super::messages`]. From then on this goes like for an item that a human has queued here
+//! ([`start_queue`]): a tab starts the agent, and shows with a lock that it is at it. The
+//! difference is that nothing waits its turn, that the work begins where the Main Machine says,
+//! and that the Main Machine hears how it went instead of the human here.
+
+use std::path::Path;
+
+use anyhow::{Context, bail};
+
+use super::PreparationStep;
+use super::bundle::{self, Bundle, BundleError, Destination};
+use super::finalize::{branch_is_merged, rev_parse};
+use super::incoming::move_branch;
+use super::live_connection;
+use super::messages::commits::{commits, has};
+use super::messages::files::Files;
+use super::refusal::{Refusal, is_cancelled_start};
+use super::start::{StartOptions, StartOutcome, agent_name_base, start_queued, worktree_branch};
+use super::start_queue::{self, end_interrupted, is_interrupted};
+use super::worktree::{
+    CREATION_LIMIT, configured_or_current_branch, hold_worktrees, item_worktree_path,
+};
+use crate::config::{self, Config, DodConfig, WorkspaceMode, session_name};
+use crate::domain::dispatch::{ReceivedDispatch, StartPayload};
+use crate::domain::{Board, Item, QueuedStart, short_commit};
+use crate::herdr::{Agent, Herdr, own_pane_id};
+use crate::store::{Store, StoreError};
+
+/// The Dispatch that an item is here for, unless that is over.
+pub(super) fn current(store: &Store, item: &Item) -> Result<Option<ReceivedDispatch>, StoreError> {
+    let last = store.received_dispatch(item.id)?;
+    Ok(last.filter(|dispatch| !dispatch.step.is_over()))
+}
+
+/// Whether whoever calls this works on `item` of the own board `board`: from its pane, or in its
+/// worktree.
+pub fn is_worked_on_by_caller(board: &Board, item: &Item) -> bool {
+    if item.pane_id.is_some() && item.pane_id == own_pane_id() {
+        return true;
+    }
+    let worktree = item_worktree_path(board, item).and_then(|path| path.canonicalize().ok());
+    let here = std::env::current_dir().and_then(|path| path.canonicalize());
+    worktree.is_some_and(|worktree| here.is_ok_and(|here| here.starts_with(worktree)))
+}
+
+/// The settings that count for the item `key` of the own board `board` while it is here for its
+/// Main Machine. `None` if it is not: then it is only a part of the board over there.
+pub fn config_of(
+    store: &Store,
+    config: &Config,
+    board: &Board,
+    key: &str,
+) -> anyhow::Result<Option<Config>> {
+    let Some(item) = store.get_item(board.id, key)? else {
+        return Ok(None);
+    };
+    let Some(dispatch) = current(store, &item)? else {
+        return Ok(None);
+    };
+    Ok(Some(config_for(store, config, board, &dispatch.start)?))
+}
+
+/// The settings of this computer, except for what the Main Machine has decided: the Definition
+/// of Done, the language, and that the item has a worktree of its own. A setup that this
+/// computer has for the board wins, because only here somebody knows how that has to be done.
+fn config_for(
+    store: &Store,
+    config: &Config,
+    board: &Board,
+    start: &StartPayload,
+) -> Result<Config, StoreError> {
+    // The human may write either name of the board.
+    let joined = store.joined_board(board.id)?;
+    let slugs = [Some(&board.slug), joined.as_ref().map(|it| &it.slug)];
+    let own = slugs.into_iter().flatten();
+    let own = own.filter_map(|slug| Some(&config.boards.get(slug)?.worktree));
+    let setup = own.clone().find_map(|own| own.setup.clone());
+    let timeout = own.clone().find_map(|own| own.setup_timeout_secs);
+
+    let mut config = config.clone();
+    config.agent_language = Some(start.language.clone());
+    let own = config.boards.entry(board.slug.clone()).or_default();
+    own.workspace_mode = Some(WorkspaceMode::Worktree.as_str().to_string());
+    own.dod = Some(DodConfig {
+        items: start.definition_of_done.clone(),
+        timeout_secs: Some(start.check_timeout_secs),
+        ..DodConfig::default()
+    });
+    // An empty one, so that the setup of all boards here does not take its place.
+    own.worktree.setup = setup.or_else(|| Some(start.setup.clone().unwrap_or_default()));
+    own.worktree.setup_timeout_secs = timeout;
+    own.worktree.base_branch = Some(start.base.branch.clone());
+    Ok(config)
+}
+
+/// Open a tab for every item whose agent has to be started, and end the starts that were
+/// interrupted. Every step calls this, so Herdr is only asked if there is something to do.
+///
+/// What cannot be read or written now can be at the next step.
+pub(super) fn start_waiting(store: &mut Store) {
+    let herdr = Herdr::new();
+    for joined in store.joined_boards().unwrap_or_default() {
+        let Ok(Some(board)) = store.board_by_id(joined.board_id) else {
+            continue;
+        };
+        for (key, queued) in store.start_queue(board.id).unwrap_or_default() {
+            let _ = go_on(store, &herdr, &board, &key, &queued);
+        }
+    }
+}
+
+fn go_on(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    key: &str,
+    queued: &QueuedStart,
+) -> anyhow::Result<()> {
+    let Some(item) = store.get_item(board.id, key)? else {
+        return Ok(());
+    };
+    if is_interrupted(store, queued) {
+        // Before the Main Machine hears of it, and dispatches the item again.
+        stop_agents(store, herdr, board, &item)?;
+        return end_interrupted(store, board, queued);
+    }
+    if queued.is_starting() {
+        return Ok(());
+    }
+    // Two at once would prepare the same worktree. The other one ends as soon as it sees that
+    // nobody wants it any more, and calls the next step then.
+    let earlier = store.earlier_starts(item.id, queued.id)?;
+    if earlier
+        .iter()
+        .any(|id| start_queue::is_starting(store, *id))
+    {
+        return Ok(());
+    }
+    if !store.claim_start(board.id, queued.id, None, 0)? {
+        return Ok(());
+    }
+    let opened = start_queue::repository(board)
+        .map_err(anyhow::Error::from)
+        .and_then(|repo| {
+            start_queue::open_tab(store, herdr, board, &item, queued, repo).with_context(|| {
+                let session = session_name(&config::socket_path().to_string_lossy());
+                format!("cannot open a tab in the Herdr session {session}")
+            })
+        });
+    if let Err(error) = opened {
+        store.clear_queued_start_tab(queued.id)?;
+        store.fail_queued_start(queued.id, &format!("{error:#}"))?;
+    }
+    Ok(())
+}
+
+/// Start the agent of an item in the tab that was opened for it. The caller holds the lock of
+/// the entry `queued`, which has left the queue if this fails.
+pub(super) fn take_turn(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    queued: &QueuedStart,
+    dispatch: &ReceivedDispatch,
+    report: &mut dyn FnMut(PreparationStep),
+) -> anyhow::Result<StartOutcome> {
+    let error = match start(store, board, config, item, queued, dispatch, report) {
+        Ok(started) => return Ok(started),
+        Err(error) => error,
+    };
+    if is_cancelled_start(&error) {
+        return Err(error);
+    }
+    let note = format!("{error:#}");
+    if let Some(BundleError::MissingCommits(_)) = error.downcast_ref()
+        && let Ok(commits) = commits_here(board, &dispatch.start.base.branch)
+    {
+        let main_machine = (dispatch.board.as_str(), dispatch.main_machine.as_str());
+        let has = has(main_machine, &commits, Some(&dispatch.id));
+        let told = store.in_one_transaction(|handling| {
+            handling.lacks_commits(dispatch, queued.id, &has, &note)
+        });
+        return match told {
+            // Another one has come meanwhile, or none is wanted any more.
+            Ok(()) | Err(StoreError::DispatchOver(_)) => Err(error),
+            Err(error) => Err(error.into()),
+        };
+    }
+    store.fail_queued_start(queued.id, &note)?;
+    Err(error)
+}
+
+fn start(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    queued: &QueuedStart,
+    dispatch: &ReceivedDispatch,
+    report: &mut dyn FnMut(PreparationStep),
+) -> anyhow::Result<StartOutcome> {
+    let start = &dispatch.start;
+    let config = config_for(store, config, board, start)?;
+    let mut options = StartOptions::from_config(&config, board, Some(queued.agent.clone()))?;
+    options.from_commit = Some(start.base.commit.clone());
+    options.hub_base = Some(start.base.branch.clone());
+
+    let repo = start_queue::repository(board)?;
+    let is_linked = stop_agents(store, &Herdr::new(), board, item)
+        .context("look for an earlier agent of the item")?;
+    // Herdr may still list for a moment what was just closed, and nobody starts an agent for an
+    // item that has one.
+    let unlinked = match is_linked {
+        true => Some(store.unlink_item(board.id, &item.key)?),
+        false => None,
+    };
+    let item = unlinked.as_ref().unwrap_or(item);
+    take_in_commits(store, repo, dispatch)?;
+    place_branch(board, item, repo, &start.base.commit)?;
+    start_queued(store, board, item, queued.id, &options, report)
+}
+
+/// Close the panes of all agents that were started here for `item`. None of them is wanted: an
+/// earlier Dispatch has brought it, or whoever started it was killed before it was on record.
+/// What it has written stays in the worktree. Returns whether the item is linked to a pane of
+/// this Herdr session, which is closed now.
+fn stop_agents(store: &Store, herdr: &Herdr, board: &Board, item: &Item) -> anyhow::Result<bool> {
+    let base = agent_name_base("scrum", board, item);
+    let is_linked = item.pane_id.is_some() && store.is_in_this_session(item.id)?;
+    let is_of_item = |agent: &Agent| {
+        let name = agent.name.as_deref().unwrap_or_default();
+        let number = name.strip_prefix(&base).map(|rest| rest.strip_prefix('-'));
+        let is_named = match number {
+            // One that another agent had the name of is numbered.
+            Some(Some(number)) => number.bytes().all(|byte| byte.is_ascii_digit()),
+            Some(None) => name == base,
+            None => false,
+        };
+        is_named || (is_linked && agent.pane_id == item.pane_id)
+    };
+    for agent in herdr.agents()?.agents.iter().filter(|it| is_of_item(it)) {
+        if let Some(pane) = &agent.pane_id {
+            herdr.pane_close(pane)?;
+        }
+    }
+    Ok(is_linked)
+}
+
+/// Have the commit that the work begins at in this repository, and at `refs/remotes/hub/` for
+/// the Base Branch, which is what the agent merges in the end.
+fn take_in_commits(store: &Store, repo: &Path, dispatch: &ReceivedDispatch) -> anyhow::Result<()> {
+    let base = &dispatch.start.base;
+    let to = Destination::Branch(&base.branch);
+    // Several items can arrive at once.
+    let _alone = hold_worktrees(repo, CREATION_LIMIT)?;
+    // A newer one may have been here first, and what is there must not go back.
+    if let Some(newest) = rev_parse(repo, &to.reference())
+        && bundle::has(repo, &base.commit)?
+        && branch_is_merged(repo, &base.commit, &newest)?
+    {
+        return Ok(());
+    }
+    let files = Files::of(store)?;
+    let file = dispatch
+        .file
+        .as_deref()
+        .map(|name| (files.path(name), name));
+    let bundle = file.as_ref().map(|(file, sha256)| Bundle { file, sha256 });
+    bundle::receive(repo, bundle, &base.commit, to)?;
+    Ok(())
+}
+
+/// Have the branch of the item at `commit` if it exists already and nothing is lost by that. If
+/// the item was worked on here before, the agent goes on with what is there.
+fn place_branch(board: &Board, item: &Item, repo: &Path, commit: &str) -> anyhow::Result<()> {
+    let branch = worktree_branch(board, item);
+    let Some(tip) = rev_parse(repo, &format!("refs/heads/{branch}")) else {
+        return Ok(());
+    };
+    if branch_is_merged(repo, &tip, commit)? {
+        let moved = move_branch(board, item, repo, commit);
+        if let Err(error) = moved
+            && !matches!(
+                error.downcast_ref(),
+                Some(Refusal::UncommittedChanges { .. })
+            )
+        {
+            return Err(error);
+        }
+    } else if item.base_branch.is_none() {
+        bail!(
+            "there is a branch {branch} in {} already, with commits that {} does not have; \
+             rename or delete it",
+            repo.display(),
+            short_commit(commit)
+        );
+    }
+    Ok(())
+}
+
+/// Commits that the Main Machine can leave out of a Bundle for this computer.
+fn commits_here(board: &Board, base: &str) -> anyhow::Result<Vec<String>> {
+    let repo = start_queue::repository(board)?;
+    commits(repo, base).or_else(|_| {
+        // This clone may lack the Base Branch.
+        commits(repo, &configured_or_current_branch(repo, None)?)
+    })
+}
+
+/// What follows once a process is done with the start of an agent here: the Main Machine hears
+/// of it. A new Dispatch of the item may have waited for it.
+pub(super) fn is_done(store: &Store) {
+    live_connection::wake(store);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::service::bundle::pack;
+    use crate::service::bundle::tests::{commit, git, identify, path};
+    use crate::service::moves::tests::new_item;
+    use crate::store::{NewJoin, connect_to_sample_hub, received_from_mac};
+    use crate::test_dispatch::TestDispatch;
+
+    const BRANCH: &str = "scrum/demo/s-1";
+
+    /// `mac` has the board `demo` and one commit, which `mini` has as well. The own board of
+    /// `mini` is `demo-2`.
+    struct Clones {
+        dir: tempfile::TempDir,
+        mac: PathBuf,
+        mini: PathBuf,
+        store: Store,
+        board: Board,
+        item: Item,
+    }
+
+    impl Clones {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let [mac, mini] = ["mac", "mini"].map(|name| dir.path().join(name));
+            std::fs::create_dir(&mac).expect("mkdir");
+            git(&mac, &["init", "-q", "-b", "main"]);
+            identify(&mac);
+            commit(&mac, "first");
+            git(dir.path(), &["clone", "-q", path(&mac), path(&mini)]);
+            identify(&mini);
+
+            let mut store = Store::open(&dir.path().join("scrum.db")).expect("store");
+            connect_to_sample_hub(&mut store);
+            let demo = store.get_or_create_board("demo", "Demo", None);
+            demo.expect("another board");
+            let joins = NewJoin {
+                hub_id: "b_1",
+                slug: "demo",
+                name: "Demo",
+                main_machine_id: "m_mac",
+                main_machine: "mac",
+            };
+            let joined = store.join_board(None, &mini, joins).expect("join");
+            let board = store.board_by_id(joined.board_id).expect("look up");
+            let board = board.expect("the board");
+            assert_eq!(board.slug, "demo-2");
+            let item = store.create_item(board.id, &new_item("work"), None);
+            let item = item.expect("item");
+            let item = Item {
+                branch: Some(BRANCH.to_string()),
+                ..item
+            };
+            Self {
+                dir,
+                mac,
+                mini,
+                store,
+                board,
+                item,
+            }
+        }
+
+        /// The Dispatch of the item at the tip of `mac`, with a Bundle that leaves out what is
+        /// in `theirs`.
+        fn dispatch(&self, theirs: &[String]) -> ReceivedDispatch {
+            let files = Files::of(&self.store).expect("a directory");
+            let kept = files.keep(|to| {
+                let packed = pack(&self.mac, "main", theirs, to)?;
+                Ok((packed.commit, packed.sha256))
+            });
+            let (commit, file) = kept.expect("pack");
+            let mut start = TestDispatch::default().start();
+            start["base"]["commit"] = serde_json::json!(commit);
+            ReceivedDispatch {
+                file,
+                start: serde_json::from_value(start).expect("a start"),
+                ..example()
+            }
+        }
+
+        fn place(&self, commit: &str) -> anyhow::Result<()> {
+            place_branch(&self.board, &self.item, &self.mini, commit)
+        }
+
+        fn tip(&self, reference: &str) -> Option<String> {
+            rev_parse(&self.mini, reference)
+        }
+    }
+
+    fn example() -> ReceivedDispatch {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let key = received_from_mac(&mut store, &board).key;
+        let item = store.get_item(board.id, &key).unwrap().expect("the item");
+        let found = store.received_dispatch(item.id).expect("look up");
+        found.expect("a dispatch")
+    }
+
+    /// `[boards.demo-2.worktree]` is what the own board is called here, and `[boards.demo...]`
+    /// what `mac` and most people call it.
+    #[test]
+    fn a_setup_of_this_computer_for_the_board_wins_and_the_rest_comes_with_the_item() {
+        let clones = Clones::new();
+        let mut start = example().start;
+        start.setup = Some("of mac".to_string());
+        start.language = "zh".to_string();
+        start.check_timeout_secs = 77;
+        let settings = "[worktree]\nsetup = \"of all boards\"\nsetup_timeout_secs = 9\n\
+                        [agent_args]\nclaude = [\"--yes\"]\n\
+                        [dod]\nitems = [{ text = \"here\" }]\nenforce = \"block\"\n";
+        let of = |more: &str, start: &StartPayload| {
+            let config: Config = toml::from_str(&format!("{settings}{more}")).expect("settings");
+            config_for(&clones.store, &config, &clones.board, start).expect("read")
+        };
+        let slug = clones.board.slug.as_str();
+        let of_mac = of("", &start);
+        let setup = of_mac.setup_for(slug);
+        assert_eq!(setup.command.as_deref(), Some("of mac"));
+        assert_eq!(of_mac.workspace_mode_for(slug), WorkspaceMode::Worktree);
+        assert_eq!(of_mac.base_branch_for(slug).as_deref(), Some("main"));
+        assert_eq!(of_mac.agent_language.as_deref(), Some("zh"));
+        assert_eq!(of_mac.dod_for(slug).items, start.definition_of_done);
+        assert_eq!(of_mac.dod_for(slug).timeout_secs, Some(77));
+        assert_eq!(of_mac.agent_args["claude"], ["--yes"]);
+
+        for name in ["demo", "demo-2"] {
+            let own = format!("[boards.{name}.worktree]\nsetup = \"of mini\"\n");
+            let setup = of(&own, &start).setup_for(slug).command;
+            assert_eq!(setup.as_deref(), Some("of mini"), "{name}");
+        }
+        start.setup = None;
+        assert_eq!(of("", &start).setup_for(slug).command, None);
+    }
+
+    #[test]
+    fn the_work_begins_at_the_commit_of_the_main_machine_and_nothing_is_lost() {
+        let clones = Clones::new();
+        let old = clones.tip("main").expect("a commit");
+        let new = commit(&clones.mac, "new");
+        let dispatch = clones.dispatch(std::slice::from_ref(&old));
+        take_in_commits(&clones.store, &clones.mini, &dispatch).expect("take in");
+        assert_eq!(clones.tip("refs/remotes/hub/main"), Some(new.clone()));
+        assert_eq!(clones.tip("main"), Some(old.clone()));
+
+        clones.place(&new).expect("there is no branch yet");
+        assert_eq!(clones.tip(BRANCH), None);
+        git(&clones.mini, &["branch", BRANCH, &old]);
+        clones.place(&new).expect("move it");
+        assert_eq!(clones.tip(BRANCH), Some(new.clone()));
+
+        // Somebody has changed something in the worktree of the item meanwhile.
+        git(&clones.mini, &["branch", "--force", BRANCH, &old]);
+        let worktree = clones.dir.path().join("worktree");
+        let add = ["worktree", "add", "-q", path(&worktree), BRANCH];
+        git(&clones.mini, &add);
+        std::fs::write(worktree.join("draft"), "").expect("write");
+        clones.place(&new).expect("go on with that");
+        assert_eq!(clones.tip(BRANCH), Some(old));
+        std::fs::remove_file(worktree.join("draft")).expect("remove");
+        clones.place(&new).expect("move it");
+        assert_eq!(clones.tip(BRANCH), Some(new.clone()));
+
+        // Commits that are not at the Main Machine: nobody knows whose they are, unless the
+        // item was worked on here before.
+        let own = commit(&worktree, "own");
+        let newer = commit(&clones.mac, "newer");
+        let dispatch = clones.dispatch(&[new]);
+        take_in_commits(&clones.store, &clones.mini, &dispatch).expect("take in");
+        let refused = clones.place(&newer).expect_err("refused");
+        let refused = refused.to_string();
+        assert!(
+            refused.contains("there is a branch scrum/demo/s-1 in "),
+            "{refused}"
+        );
+        let mut clones = clones;
+        clones.item.base_branch = Some("main".to_string());
+        clones.place(&newer).expect("go on");
+        assert_eq!(clones.tip(BRANCH), Some(own));
+    }
+
+    /// Two items can be on their way at once, and arrive the other way round.
+    #[test]
+    fn an_older_dispatch_does_not_take_the_base_branch_back() {
+        let clones = Clones::new();
+        let first = clones.tip("main").expect("a commit");
+        let older = commit(&clones.mac, "older");
+        let of_older = clones.dispatch(std::slice::from_ref(&first));
+        let newer = commit(&clones.mac, "newer");
+        let of_newer = clones.dispatch(&[first]);
+        for dispatch in [&of_newer, &of_older] {
+            take_in_commits(&clones.store, &clones.mini, dispatch).expect("take in");
+            assert_eq!(clones.tip("refs/remotes/hub/main"), Some(newer.clone()));
+        }
+        assert!(bundle::has(&clones.mini, &older).expect("look up"));
+
+        // This one builds on a commit that never came here.
+        commit(&clones.mac, "lost");
+        let lost = git(&clones.mac, &["rev-parse", "main"]);
+        commit(&clones.mac, "last");
+        let of_last = clones.dispatch(&[lost]);
+        let error = take_in_commits(&clones.store, &clones.mini, &of_last);
+        let error = error.expect_err("it lacks a commit");
+        assert!(
+            matches!(error.downcast_ref(), Some(BundleError::MissingCommits(_))),
+            "{error:#}"
+        );
+        let here = commits_here(&clones.board, "main").expect("the commits here");
+        assert!(here.contains(&newer), "{here:?}");
+    }
+}

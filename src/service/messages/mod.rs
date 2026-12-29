@@ -13,8 +13,9 @@
 //! [`Handler`]. Files go in chunks, and between two of them everything else is passed on.
 
 pub(super) mod commits;
-mod files;
+pub(super) mod files;
 mod handlers;
+mod start;
 #[cfg(test)]
 mod tests;
 

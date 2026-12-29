@@ -56,6 +56,7 @@ pub(super) fn sample_view() -> BoardView {
         goal_item: false,
         machine: None,
         always_worktree: false,
+        branch: None,
     };
 
     BoardView {

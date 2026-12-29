@@ -35,19 +35,29 @@ pub fn tell_commits(
     repo: &Path,
 ) -> anyhow::Result<()> {
     let base = configured_or_current_branch(repo, config.base_branch_for(slug).as_deref())?;
-    let message = NewMessage {
+    let message = has((hub_board_id, main_machine), &commits(repo, &base)?, None);
+    send(store, &message)?;
+    Ok(())
+}
+
+/// What is said to a Main Machine about the `commits` that are here. `dispatch` is the one whose
+/// Bundle builds on others.
+pub fn has<'a>(
+    (hub_board_id, main_machine): (&'a str, &'a str),
+    commits: &[String],
+    dispatch: Option<&str>,
+) -> NewMessage<'a> {
+    NewMessage {
         board: hub_board_id,
         to: main_machine,
         kind: HAS,
         payload: json!({
             "format": MESSAGE_FORMAT,
-            "commits": commits(repo, &base)?,
-            "dispatch": null,
+            "commits": commits,
+            "dispatch": dispatch,
         }),
         file: None,
-    };
-    send(store, &message)?;
-    Ok(())
+    }
 }
 
 /// Commits that are here: first the one that the branch is at, then the one that was last
@@ -55,7 +65,7 @@ pub fn tell_commits(
 ///
 /// The human may have commits on the branch that the Main Machine does not know. Then it
 /// builds on the newest of the others that it does.
-fn commits(repo: &Path, branch: &str) -> anyhow::Result<Vec<String>> {
+pub fn commits(repo: &Path, branch: &str) -> anyhow::Result<Vec<String>> {
     let count = format!("--max-count={}", FURTHEST + 1);
     let output = process::output(Command::new("git").arg("-C").arg(repo).args([
         "rev-list",

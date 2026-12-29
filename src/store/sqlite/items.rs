@@ -7,7 +7,7 @@ use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::agents::{clear_link, link_payload};
-use super::dispatches::guard_may_leave_board;
+use super::dispatches::{NOT_RECEIVED, guard_may_leave_board};
 use super::error::StoreError;
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::merge_queue::archive_queued;
@@ -26,7 +26,7 @@ pub(super) const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, descripti
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
                             archived_at, rank, parent_id, due_on, estimate_minutes,
                             spent_minutes, awaiting_agent_work, goal_item, base_branch, machine,
-                            always_worktree";
+                            always_worktree, branch";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -40,7 +40,7 @@ pub(super) const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.ke
                                       item.parent_id, item.due_on, item.estimate_minutes, \
                                       item.spent_minutes, item.awaiting_agent_work, \
                                       item.goal_item, item.base_branch, item.machine, \
-                                      item.always_worktree";
+                                      item.always_worktree, item.branch";
 
 /// Where an item should move inside its status + priority group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +111,7 @@ pub(super) fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         base_branch: row.get("base_branch")?,
         machine: row.get("machine")?,
         always_worktree: row.get("always_worktree")?,
+        branch: row.get("branch")?,
     })
 }
 
@@ -221,6 +222,11 @@ pub(super) fn mark_always_worktree(
     Ok(())
 }
 
+pub(super) fn count_own_items(conn: &Connection, board_id: i64) -> Result<i64, StoreError> {
+    let count = format!("SELECT COUNT(*) FROM item i WHERE i.board_id = ?1 AND {NOT_RECEIVED}");
+    Ok(conn.query_row(&count, [board_id], |row| row.get(0))?)
+}
+
 impl Store {
     pub fn create_item(
         &mut self,
@@ -319,10 +325,11 @@ impl Store {
         Ok(has_items)
     }
 
-    /// How many items the board has, those that are over or archived included.
-    pub fn count_items(&self, board_id: i64) -> Result<i64, StoreError> {
-        let count = "SELECT COUNT(*) FROM item WHERE board_id = ?1";
-        Ok(self.conn.query_row(count, [board_id], |row| row.get(0))?)
+    /// How many items the board has that were created on this computer, those that are over or
+    /// archived included. Others came with a Dispatch while another board was joined in its
+    /// place.
+    pub fn count_own_items(&self, board_id: i64) -> Result<i64, StoreError> {
+        count_own_items(&self.conn, board_id)
     }
 
     pub fn list_items(&self, board_id: i64, filter: ItemFilter) -> Result<Vec<Item>, StoreError> {

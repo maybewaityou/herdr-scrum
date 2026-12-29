@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 41;
+pub const SCHEMA_VERSION: i64 = 42;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -249,6 +249,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 41 {
         conn.execute_batch(SCHEMA_V41)?;
         conn.pragma_update(None, "user_version", 41)?;
+    }
+
+    if version < 42 {
+        add_columns(conn, SCHEMA_V42_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 42)?;
     }
 
     Ok(())
@@ -1196,3 +1201,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_current_received_dispatch
   ON received_dispatch(hub_board_id, key) WHERE superseded_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_received_dispatch_item ON received_dispatch(item_id);
 "#;
+
+/// v42 (M16) adds the branch of an item that another Machine has dispatched to this computer.
+/// The Main Machine names it after its own board, which can be called something else here.
+///
+/// A restored item does without it, as it does without its Dispatch: the board that it is on
+/// then is another one, and its items must not share the branches of this one.
+const SCHEMA_V42_COLUMNS: &[(&str, &str, &str)] = &[("item", "branch", "TEXT")];
