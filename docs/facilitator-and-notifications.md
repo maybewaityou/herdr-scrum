@@ -85,8 +85,10 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it, or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
 | A Finalizer [stopped without a result](review-and-merge.md#when-a-finalizer-stops-without-a-result) | `[notifications] enabled` |
 | An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
+| An item could not be started [on another machine](machines.md#start-an-item-on-another-machine) | `[notifications] enabled` |
 | The [hub](machines.md#when-something-is-wrong) does not accept this computer any more, or one of the two is too old | `[notifications] enabled` |
 | A [message](machines.md#messages-between-machines) between your machines was changed on its way, refused by the hub, or has lost its file | `[notifications] enabled` |
+| What you [wrote to an agent on another machine](machines.md#write-to-an-agent-there) was not delivered | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 | A machine that works on items has been offline for 30 minutes | `[facilitator] enabled` |
@@ -131,8 +133,9 @@ that have it on. If this computer is connected to a [hub](machines.md), it then 
 the computer is online, asks for the others, exchanges messages with them and sends the
 copies of [shared boards](machines.md#share-a-board) that somebody is looking at. It leaves
 the boards of [other machines](machines.md#open-a-board-on-another-machine) alone, except that
-it gets their copies while they are open here, and starts and follows the agents that [work for
-them](machines.md#have-agents-work-on-another-machine) on this computer. It reads the
+it gets their copies while they are open here, starts and follows the agents that [work for
+them](machines.md#have-agents-work-on-another-machine) on this computer, and tells them [how
+these agents are](machines.md#while-an-agent-works-on-another-machine). It reads the
 configuration each time, so changes apply at once.
 
 - You install it once. Plugin updates move it to the new version.

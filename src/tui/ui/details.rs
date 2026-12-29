@@ -10,7 +10,9 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::follow_ups::{item_follow_ups, item_origin};
-use super::i18n::{agent_status_label, event_label, fill, history_status, tr, translate};
+use super::i18n::{
+    agent_status_label, event_label, fill, history_status, lasted_label, tr, translate,
+};
 use super::machines::{machine_color, machine_state};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
@@ -23,7 +25,7 @@ use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
     ItemFinalize, ItemReview, ReviewState, Status, automatic_acceptance,
 };
-use crate::tui::app::{BoardView, ItemDetailView, KeyAction, SpawnKind};
+use crate::tui::app::{BoardView, ItemDetailView, KeyAction, Lasted, SpawnKind};
 
 const NO_REPORT: &str = "none; the agent stopped without reporting completion";
 
@@ -70,6 +72,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             lines.extend(field("finalize", &text, warning));
         }
         if let Some(text) = queued_start_text(view, item.id) {
+            lines.extend(field("start", &text, plain));
+        }
+        if let Some(text) = dispatch_text(view, item) {
             lines.extend(field("start", &text, plain));
         }
         if item.archived_at.is_some() {
@@ -136,7 +141,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 SpawnKind::Review => view
                     .review(item.id)
                     .is_some_and(|review| review.state == ReviewState::Pending),
-                SpawnKind::Start | SpawnKind::Rework | SpawnKind::Prompt => false,
+                SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => {
+                    false
+                }
             };
             if !already_shown {
                 lines.extend(field("pending", &pending_label(pending), warning));
@@ -318,6 +325,10 @@ pub(super) fn draw_item_detail(
     }
     if let Some(text) = queued_start_text(view, item.id) {
         detail_section(&mut lines, "Start Queue");
+        lines.extend(section_text(&text, Style::default(), text_width));
+    }
+    if let Some(text) = dispatch_text(view, item) {
+        detail_section(&mut lines, "Dispatch");
         lines.extend(section_text(&text, Style::default(), text_width));
     }
     if let Some(description) = &item.description {
@@ -504,6 +515,14 @@ fn auto_review_text(review: &AutoReview) -> String {
 fn stopped_finalize_text(finalize: &ItemFinalize) -> String {
     let detail = (ItemFinalize::STOPPED, finalize.agent.clone());
     with_detail(finalize.label(), Some(detail))
+}
+
+/// Where an item is being started that was dispatched, and for how long that has gone on.
+fn dispatch_text(view: &BoardView, item: &Item) -> Option<String> {
+    let dispatch = view.starting_elsewhere(item)?;
+    let since = view.now.duration_since(dispatch.dispatched_at);
+    let lasted = lasted_label(Lasted::of(since));
+    Some(fill("starting on {} · {}", &[&dispatch.machine, &lasted]))
 }
 
 /// What an item in the Start Queue waits for, and the agent that it is for.

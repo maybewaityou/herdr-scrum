@@ -4,7 +4,7 @@
 
 你可以通过一个自己运行的小服务,把几台电脑连在一起。它叫同步服务,是单独的项目 `herdr-scrum-hub`,怎样运行见它的 README。
 
-它显示哪些机器在线,并保证工作项只会[分配](commands.zh-CN.md#机器)给真实存在的机器。你也可以[共享看板](#共享看板),再[在其他机器上打开它](#在另一台机器上打开看板),那里会跟着显示每一处改动,仓库的克隆也会[得到最新的提交](#每台机器上的基础分支)。没有共享的看板不会离开它所在的电脑。不用同步服务时,一切和以前一样,herdr-scrum 也不发送任何请求。
+它显示哪些机器在线,并保证工作项只会[分配](commands.zh-CN.md#机器)给真实存在的机器。你也可以[共享看板](#共享看板),再[在其他机器上打开它](#在另一台机器上打开看板),那里会跟着显示每一处改动,仓库的克隆也会[得到最新的提交](#每台机器上的基础分支)。你还可以[在那里启动工作项](#在另一台机器上启动工作项)。没有共享的看板不会离开它所在的电脑。不用同步服务时,一切和以前一样,herdr-scrum 也不发送任何请求。
 
 ## 支持的系统
 
@@ -81,8 +81,9 @@ hub: https://hub.example.com
 这台电脑连接以后,无论用 CLI、看板还是计划,工作项都只能分配给同步服务上登记过的机器。
 
 - 在看板上按 `M`,会列出你的所有机器,并说明哪些在线。
-- 分配给这台电脑的工作项可以在这里启动,和没有分配时一样。
+- 分配给这台电脑的工作项可以在这里启动,和没有分配时一样。分配给另一台机器的,会[在那里启动](#在另一台机器上启动工作项)。
 - 以前分配给其他名称的工作项保持不变,在卡片、详情、`item show` 和 `item list` 里会注明没有登记(`not registered`)。你撤销一台机器以后,它的工作项也是这样。
+- Agent 可以[把需求拆成工作项](working-with-agents.zh-CN.md#让-agent-拆分工作),并为每一项建议一台机器,全部由你确认一次。
 
 ### 机器离线时
 
@@ -90,6 +91,15 @@ hub: https://hub.example.com
 
 - 其他都不变:工作项的状态和分配保持原样,照常计入那台机器的[上限](sprints.zh-CN.md#容量与-wip-上限),也不会因此轮到你。
 - 这台电脑自己连不上同步服务时,不知道哪些机器离线。两分半钟以后,它不再显示离线,也不提醒。
+
+### Agent 在另一台机器上工作时
+
+Agent [在另一台机器上](#让-agent-在另一台机器上工作)的工作项,在主机的看板上和 Agent 就在本机的一样显示。Agent 的状态一变,或者它运行了 `item block`、`item unblock`,那台机器就会告诉主机。两台电脑都有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)时只要几秒,没有时需要一两分钟。
+
+- 工作项按同样的规则[跟随 Agent](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。卡片、详情、`standup` 和[轮到你的数量](board.zh-CN.md#轮到你)都以此为准。
+- 那里的 Agent 需要你时,通知会写明在哪台机器上:`S-12 needs you: its agent on mini is Waiting for Approval`。[Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) 的提醒也一样。要到那台机器的 Herdr 里答复它。
+- 只以那台机器说的为准。主机的 Herdr 里没有这个 Agent,不说明任何问题。那台机器说 Agent 已经退出时,工作项才会进入 Review,并标明没有完工报告。
+- 那台机器离线时,工作项保持原样。它一恢复,工作项就会跟上那里发生的事。迟到的消息不会推翻更晚的消息。
 
 ## 共享看板
 
@@ -226,7 +236,7 @@ herdr-scrum hub follow            # 也可以写明看板:hub follow demo
 
 ## 让 Agent 在另一台机器上工作
 
-主机可以把工作项派发给[加入了这块看板](#在另一台机器上打开看板)的电脑。那台电脑会自己启动 Agent,并告诉主机有没有启动成功。审核、合并和标记完成仍然由主机负责。
+主机可以把工作项派发给[加入了这块看板](#在另一台机器上打开看板)的电脑。那台电脑会自己启动 Agent,告诉主机有没有启动成功,之后也会告诉主机 [Agent 的状态](#agent-在另一台机器上工作时)。审核、合并和标记完成仍然由主机负责。
 
 ### 先准备好那台电脑
 
@@ -237,6 +247,21 @@ herdr-scrum hub follow            # 也可以写明看板:hub follow demo
 - **开着的 Herdr**,而且是你运行 `herdr-scrum watch install` 时所在的那个会话。不管还开着哪些会话,Agent 都在这个会话里启动。
 - **它自己的 [`[agent_args]`](working-with-agents.zh-CN.md#agent-类型与参数)。** 主机的参数从不发送。没有跳过确认的参数时,Agent 遇到第一个问题就会停下,等人到那台电脑前答复。
 - **Git 忽略、但工作需要的文件**,例如 `.env`。把它们放进那里的克隆,并写进 [`.worktreeinclude`](working-with-agents.zh-CN.md#准备-worktree),这样每个 worktree 里都会有。setup 和校验用到的工具也要在那里装好。
+
+### 在另一台机器上启动工作项
+
+```bash
+herdr-scrum item start S-12 --on mini   # 同时把它分配给 mini
+herdr-scrum item start S-12 S-14        # 各自在所分配的机器上启动
+```
+
+在看板上,对分配给其他机器的工作项按 `s` 也一样,标记几项后同时启动也可以:对话框写明每一项在哪台机器上启动。要在[共享看板](#共享看板)的主机上这样做。两台电脑都需要后台定时任务,最好还有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接):在两边各运行一次 `herdr-scrum watch install`。`--on` 后面写这台电脑的名称时,就在这里启动。
+
+基础分支上另一台机器缺少的提交会一起送去,不需要你推送或拉取。没有提交的改动和只在其他分支上的提交留在这里。
+
+**Agent 开始工作之前。** 工作项留在 Ready,卡片上显示 `▣ mini · 启动中`,详情和 `item show` 说明已经过了多久。这期间不能再启动一次,手动也只能取消它或把它[收回](#收回工作项):`mini` 答复 Agent 已经启动时,它会自己进入 In Progress。两件事都记入历史。
+
+**目前还不行的。** [启动队列](working-with-agents.zh-CN.md#排队启动)只管它所在的电脑,所以 `--queue` 会拒绝其他机器的工作项。另一台机器缺少的提交超过 64 MB 时不能这样送去:先更新那里的克隆,再在那里运行一次 `boards join`。
 
 ### 工作项怎样在那里启动
 
@@ -254,11 +279,41 @@ herdr-scrum hub follow            # 也可以写明看板:hub follow demo
 
 ### 没有启动时
 
-主机会知道没有启动,以及原因:Herdr 会话没有打开;setup 失败,并附上它最后的输出;或者启动被中断,例如电脑关机了。这时那里不会自己再试,只启动到一半的 Agent 会被关掉。
+条件和在主机上启动时一样。另外,那台机器要在线,并且已经加入看板;否则什么都不会发出,命令当场说明。发出以后遇到下面的情况,工作项留在 Ready、[轮到你](board.zh-CN.md#轮到你),并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因:
 
-如果那里的克隆缺少工作所依赖的提交,主机收到的是那里已经有哪些提交,以便补上其余的。
+- `mini` 两分钟内没有取走。这时会撤回,不会过了几小时又突然启动;
+- `mini` 没能启动 Agent:Herdr 会话没有打开;setup 失败,并附上它最后的输出;或者启动被中断,例如电脑关机了。只启动到一半的 Agent 会在那里被关掉;
+- 同步服务拒绝接收,或者提交没能送出。
 
-主机再次派发同一个工作项时,以新的一次为准。那里先前的 Agent 会被关掉,下一个 Agent 接着 worktree 里已有的内容做。
+两边都不会自动重试。解决原因以后再启动一次,或者用 `--on` 换一台机器。只有 `mini` 的克隆缺少工作所依赖的提交时,才会自动补发一次。
+
+再次在那里启动同一个工作项时,以新的一次为准。那里先前的 Agent 会被关掉,下一个 Agent 接着 worktree 里已有的内容做。
+
+### 给那里的 Agent 发消息
+
+不管 Agent 在哪台机器上工作,主机上的 `item prompt` 和 `p` 都能给它发消息:
+
+```console
+$ herdr-scrum item prompt S-12 "先提交再继续"
+sent to mini, where the agent of S-12 works
+```
+
+- 消息在主机上记下以后,命令马上结束。对方离线时会说明离线了多久,等它恢复以后再送到:`sent to mini, which has been offline for 3h 20m; the agent of S-12 gets it once that machine is back`。这台电脑自己连不上同步服务时,消息先留在这里。
+- 几条消息按你发出的顺序送到,每条只送一次。
+- 那里的 Agent 还没有启动,或者这次派发已经结束时,会被拒绝。
+
+Agent 正在等待审批、已经退出,或者那里没有打开的 Herdr 会话时,消息无法交给它。那台机器会报告原因,不会自动重试。工作项历史里有原因和消息的开头;开启了[通知](facilitator-and-notifications.zh-CN.md#通知)时,你也会收到通知:
+
+```text
+S-12: not delivered by mini, the agent is Waiting for Approval: 先提交再继续
+```
+
+看板开着时也会提示;在这个工作项上按 `p` 可以取回原文,再发一次。`maybe not delivered` 表示那台机器送到一半时被中断,Agent 可能已经收到,重发之前先到那里看一下。
+
+### 查看那里的工作
+
+- **Agent。** `item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。
+- **改动。** 提交随[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)一起回到主机。从那时起,`D` 和平时一样[显示它们](review-and-merge.zh-CN.md#查看改动)。在那之前,它会说明代码在哪台机器上。
 
 ## 收回工作项
 

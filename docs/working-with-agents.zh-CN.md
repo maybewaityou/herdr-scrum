@@ -4,7 +4,7 @@
 
 ## 启动工作项
 
-`item start` 要求工作项处于 **Ready** 状态,且看板关联了仓库。它为工作项打开一个标签页,在其中启动 Agent,并发送生成的[任务简报](#任务简报)。在哪个工作区、哪份检出里启动,由[工作区模式](#工作区模式)决定。分配给其他[机器](commands.zh-CN.md#机器)的工作项不能在这里启动。
+`item start` 要求工作项处于 **Ready** 状态,且看板关联了仓库。它为工作项打开一个标签页,在其中启动 Agent,并发送生成的[任务简报](#任务简报)。在哪个工作区、哪份检出里启动,由[工作区模式](#工作区模式)决定。分配给另一台机器的工作项,或者加了 `--on NAME` 时,[在那台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项)。
 
 使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。
 
@@ -35,6 +35,16 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 - Agent 是排队时选的那一种。任务简报和其他设置以启动时为准,所以排队期间仍然可以编辑工作项。
 - 不需要打开看板;关掉 Herdr 或重启电脑也不会改变队列。空出位置的命令会接着启动下一项,在工作项旁边的 Herdr 标签页里进行,做完自动关闭。没有命令会注意到的情况,例如 Agent 的窗格被关掉,由下一次同步处理,例如[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)的同步。有几个 Herdr 会话时,见[工作项在哪个会话里启动](#多个-herdr-会话)。
 - `item start --queue --dry-run` 显示现在会启动的工作项的提示词,以及其余各在等什么。
+
+### 让 Agent 拆分工作
+
+工作项不必自己写。在仓库里对一个装了[技能](#agent-技能)的 Agent 说出你要什么;有[多台机器](machines.zh-CN.md)时,在看板的主机上说。它把需求拆成工作项,用一张表给你看:每一项是什么、做到什么算完成、依赖哪几项、由哪台机器做、什么时候启动。你确认之前,看板上什么都不会有。
+
+确认以后,Agent 建好这些工作项并全部排队,之后就可以关掉它。每一项都由看板按[上面](#排队启动)的规则启动。
+
+- 由哪台机器做由你决定,Agent 只提出建议。
+- 接受工作项(除非看板开启了[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance))、增加新的工作项和推送,也仍然由你决定。
+- [技能](../skills/herdr-scrum/SKILL.md#split-requirements-and-queue-all-the-work)里写明了 Agent 怎样做,并有一个用两台机器的例子。
 
 ### 来自另一台机器的工作项
 
@@ -163,11 +173,13 @@ Codex 的回答对整个仓库有效,包括所有工作项的 worktree,所以每
 
 `item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent,或它的 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
 
+Agent 在[另一台机器上](machines.zh-CN.md#给那里的-agent-发消息)工作时,消息会发到那里,命令会说明是哪台机器,但不等 Agent 收到。
+
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
 ## 跳到工作项的 Agent
 
-`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里。
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里、在[另一台机器](machines.zh-CN.md#查看那里的工作)上。
 
 ## 工作项怎样跟随 Agent
 
@@ -176,6 +188,8 @@ Codex 的回答对整个仓库有效,包括所有工作项的 worktree,所以每
 Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
 
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
+
+工作项的 Agent 也可能在[另一台机器](machines.zh-CN.md#agent-在另一台机器上工作时)上。这时由那台机器说明它的状态,主机上的 `sync` 不会改动这个工作项。
 
 ## 多个 Herdr 会话
 
@@ -202,7 +216,7 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 ## Agent 技能
 
-`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**,除非看板启用 `review.auto_done`;独立审核 Agent 只回写结论,从不自己把工作项移到 Done。
+`skills/herdr-scrum/` 是一个可移植的 [Agent Skill][agent-skills],教编码 Agent 通过 CLI 操作看板:读取活跃冲刺、创建并认领工作项、[把需求拆成工作项](#让-agent-拆分工作)、报告阻塞、把完成的工作移到 Review,以及生成站会报告。它遵循与看板相同的规则——最重要的是,**Done 默认是人的决定**,除非看板启用 `review.auto_done`;独立审核 Agent 只回写结论,从不自己把工作项移到 Done。
 
 用 [`skills` CLI][skills-cli] 安装它。该 CLI 会索引包含 `skills/<name>/SKILL.md` 的公开仓库,检测已安装的 Agent,并把技能链接到它们的目录中:
 

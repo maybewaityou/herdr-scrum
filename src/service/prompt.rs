@@ -1,11 +1,13 @@
 use anyhow::anyhow;
 use serde::Serialize;
 
-use crate::domain::{Board, EventKind};
+use crate::domain::dispatch::Dispatch;
+use crate::domain::{Board, EventKind, Item};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
-use super::refusal::guard_this_session;
+use super::messages::prompts::{PassedOn, pass_on};
+use super::refusal::{Refusal, guard_this_session};
 
 /// How much of a prompt is kept in the item's event history.
 const PREVIEW_CHARS: usize = 200;
@@ -31,7 +33,76 @@ pub struct PromptNotRecorded {
     error: StoreError,
 }
 
-/// Send a message to the agent already linked to an item.
+/// What has become of a message to an agent.
+#[derive(Debug)]
+pub enum Prompted {
+    /// The agent has it.
+    Arrived(PromptOutcome),
+    /// The agent works on another Machine, which gets it from the Hub.
+    PassedOn(PassedOn),
+}
+
+/// Send a message to the agent that works on an item, wherever that is: see [`prompt_item`]
+/// for this computer. The output of an agent on another Machine cannot be captured.
+pub fn send_prompt(
+    store: &mut Store,
+    board: &Board,
+    key: &str,
+    message: &str,
+    capture_lines: Option<u32>,
+) -> anyhow::Result<Prompted> {
+    let message = written(message)?;
+    let item = find(store, board, key)?;
+    if agent_elsewhere(store, &item)?.is_some() {
+        return pass_on(store, &item, message).map(Prompted::PassedOn);
+    }
+    prompt_item(store, board, key, message, capture_lines).map(Prompted::Arrived)
+}
+
+/// The Dispatch of an item whose agent works on another Machine. `None` if the item is worked
+/// on here, or not at all. Refused if there is no agent there yet, or if the item was there
+/// last and that is over.
+pub fn agent_elsewhere(store: &Store, item: &Item) -> anyhow::Result<Option<Dispatch>> {
+    let key = item.key.clone();
+    match store.open_dispatch(item.id)? {
+        Some(dispatch) if dispatch.is_starting() => {
+            let machine = dispatch.machine;
+            Err(Refusal::DispatchStarting { key, machine }.into())
+        }
+        Some(dispatch) => Ok(Some(dispatch)),
+        None => match store.ended_dispatch(item)? {
+            Some(machine) => Err(Refusal::DispatchEnded { key, machine }.into()),
+            None => Ok(None),
+        },
+    }
+}
+
+fn written(message: &str) -> anyhow::Result<&str> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err(anyhow!("prompt message must not be empty"));
+    }
+    Ok(message)
+}
+
+fn find(store: &Store, board: &Board, key: &str) -> anyhow::Result<Item> {
+    let item = store.get_item(board.id, key)?;
+    item.ok_or_else(|| anyhow!("item not found: {key}"))
+}
+
+/// The agent linked to an item, if Herdr can give it a message from here.
+pub(super) fn agent_of(store: &Store, herdr: &Herdr, item: &Item) -> anyhow::Result<String> {
+    let key = &item.key;
+    let agent = item.agent_name.clone().ok_or_else(|| {
+        anyhow!(
+            "{key} has no linked agent; run `item start {key}` or `item link {key} --agent <name>` first"
+        )
+    })?;
+    guard_this_session(herdr, store, item)?;
+    Ok(agent)
+}
+
+/// Send a message to the agent already linked to an item, which works on this computer.
 ///
 /// The prompt is delivered through Herdr first; the `prompted` event is
 /// recorded afterwards. If delivery succeeds but the event cannot be written,
@@ -47,21 +118,10 @@ pub fn prompt_item(
     message: &str,
     capture_lines: Option<u32>,
 ) -> anyhow::Result<PromptOutcome> {
-    let message = message.trim();
-    if message.is_empty() {
-        return Err(anyhow!("prompt message must not be empty"));
-    }
-
-    let item = store
-        .get_item(board.id, key)?
-        .ok_or_else(|| anyhow!("item not found: {key}"))?;
-    let agent = item.agent_name.clone().ok_or_else(|| {
-        anyhow!(
-            "{key} has no linked agent; run `item start {key}` or `item link {key} --agent <name>` first"
-        )
-    })?;
+    let message = written(message)?;
+    let item = find(store, board, key)?;
     let herdr = Herdr::new();
-    guard_this_session(&herdr, store, &item)?;
+    let agent = agent_of(store, &herdr, &item)?;
 
     herdr
         .agent_prompt(&agent, message)
@@ -107,7 +167,8 @@ pub fn prompt_item(
     })
 }
 
-fn preview(message: &str) -> String {
+/// How a message begins, for the history.
+pub(super) fn preview(message: &str) -> String {
     truncate_chars(message, PREVIEW_CHARS)
 }
 

@@ -284,6 +284,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   cancelled, it stays Ready, leaves the queue and is your turn, and you are notified once with
   the reason. The queue is in the database, which moves to schema v33, and needs no open
   board. Without `--queue`, `item start` works as before, and its error names the option.
+- The Agent Skill says how an agent splits what you want into items: it proposes a machine for
+  each, shows you one table, writes nothing before you confirm, and then queues all of them at
+  once. The board starts them from there, so the agent need not stay. It works without a hub as
+  well.
 - The mouse selects everywhere, not only cards, and a double click does what Enter does
   there. A click on the title of a column or below its cards returns to the card you had
   selected in it. In an overlay, it selects an entry or a field. A double click opens the
@@ -299,9 +303,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   assignment. In the CLI that is `--machine NAME` for `item new` and `item edit`, and
   `item edit --clear-machine`; the items of a `plan` can have a `machine` as well. `/` and
   `item list --machine NAME` find the items of a machine, and the swimlanes can be grouped by
-  it. The history has every change. Nothing is sent to the machine yet. An assigned item
-  cannot be started or queued here, and `item list --ready` leaves it out, because it is to be
-  done elsewhere. A board without any assignment looks as before. The database moves to
+  it. The history has every change. `item list --ready` leaves an assigned item out, because it
+  is to be done elsewhere. A board without any assignment looks as before. The database moves to
   schema v35, in which existing items have no machine.
 - Your computers can know of each other through a hub, a small service that you run
   yourself. `hub connect CODE` connects this one (`-` reads the code from the standard
@@ -371,8 +374,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   seconds, also while a large copy is on its way. What cannot be handled yet only holds up
   messages about the same item. One that somebody has changed is dropped, and you are told
   once. `hub status` shows how many messages the hub does not have yet, since when, and what
-  went wrong last. Nothing is dispatched to other machines with this yet. The database moves to
-  schema v39.
+  went wrong last. The database moves to schema v39.
+- `item start S-12 --on mini` assigns an item to another machine that has joined the board and
+  starts its agent there. Items that are assigned already start on their machine with a plain
+  `item start` and with `s` on the board, also several at once; the dialog says where each of
+  them starts. The agent gets the text of the item, the commit that the base branch is at here,
+  and the Definition of Done, `setup` and language of this computer. Only the commits that the
+  other machine lacks are sent. The item stays Ready, with `▣ mini · starting` on its card,
+  until the agent is at work, and cannot be started twice. It is refused right away if the
+  machine is offline or has not joined the board. If nobody there picks it up within two
+  minutes, or the agent cannot start, the item stays Ready, it is your turn, and you are told
+  once why; nothing is tried again by itself. `item show --json` has the new field `dispatch`,
+  and so do the items of `item list --json` that have one. `--queue` is only for this computer.
+  Items that are not assigned to another machine start as before. The database moves to
+  schema v44.
 - The Base Branch of a shared board is the same on every machine that has joined it. New commits
   on the main machine, from merged items or your own, are in the other clones within seconds
   with the live connection, and within a few minutes without it. Each machine only gets what it
@@ -385,11 +400,28 @@ intends to follow [Semantic Versioning](https://semver.org/).
   stays as it is, also with `--json`. `hub follow` has it follow at once. Nothing is pushed to
   GitHub, and nothing is read or sent for boards that are not shared. The database moves to
   schema v42.
+- The main machine of a shared board shows how the agent of an item is that works on another
+  machine. That machine says within seconds when the agent works, stops, exits or is Waiting
+  for Approval, and when somebody there runs `item block` or `item unblock`. The item follows
+  that as it follows an agent on this computer, so cards, details, `standup` and the count of
+  what waits for you include it. Notifications and Escalations name the machine: `its agent on
+  mini is Waiting for Approval`. In `sync --json` such a change has a `machine`. While the
+  machine is offline the item stays as it is, and catches up afterwards. The database moves to
+  schema v45.
 - While a machine is offline, the cards of the items that are In Progress or Blocked on it
   say so, as in `▣ mini · offline 5m`. After 30 minutes the status line names the machine and
   these items, and the Facilitator sends one notification about them, once until the machine
   was back. The items keep their status, machine and place in the WIP limit, and are not your
   turn. While this computer does not reach the hub itself, it shows and reports nothing.
+- `item prompt` and `p` reach an agent that works on another machine. They return at once and say
+  which machine it is, as in `sent to mini, where the agent of S-12 works`, and for how long it
+  has been offline. The messages arrive there in their order, each of them once, even if a
+  computer is switched off in between. If the agent cannot get one, because it is Waiting for
+  Approval, has exited or its Herdr session is not open, the board and a notification say so,
+  the history has the reason (`prompt_not_delivered`), and `p` brings the text back; it is not
+  sent again by itself. `item focus` and `f` say on which machine the agent is and how to get to
+  it there, and `D` that the code is still there until its commits have come. For agents on this
+  computer nothing changes. The database moves to schema v47.
 - `item take-back KEY`, or `M` on the board, takes an item back from the machine that works on it,
   also while that one is offline. The item is Ready and not assigned, so it can start here or go
   to another machine. The other machine stops the agent once it hears of it, and keeps the

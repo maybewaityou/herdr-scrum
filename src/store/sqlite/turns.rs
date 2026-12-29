@@ -18,7 +18,7 @@ use crate::domain::{Automation, EventKind, Status, TurnEvent};
 
 /// How long an event is news. Whoever turns notifications on, or looks at a
 /// board again after a while, does not get to hear all that has piled up.
-const NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
+pub(super) const NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
 
 /// SQL condition: nobody but the human is at work on the item `i`, or about to be.
 /// `?3` is whether Automatic Review is on.
@@ -80,6 +80,7 @@ fn map_turn(row: &Row<'_>) -> rusqlite::Result<TurnEvent> {
         kind,
         to: to.and_then(|to| to.parse::<Status>().ok()),
         note: row.get("note")?,
+        machine: row.get("machine")?,
         by_human: row.get("by_human")?,
         automatic: row.get("is_automatic")?,
         accepting: row.get("is_accepting")?,
@@ -111,6 +112,7 @@ impl Store {
         let kinds: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT e.id, i.key, e.kind, e.to_status, e.note, e.by_human,
+                    json_extract(e.payload_json, '$.machine') AS machine,
                     EXISTS (SELECT 1 FROM auto_review a
                             WHERE a.item_id = i.id AND a.superseded_at IS NULL
                               AND a.review_id = (SELECT MAX(r.id) FROM item_review r
@@ -130,7 +132,8 @@ impl Store {
              )
              WHERE i.board_id = ?1 AND i.archived_at IS NULL AND {NOT_RECEIVED}
                AND (i.status IN ('review', 'blocked')
-                    OR (i.status = 'ready' AND e.kind = 'queued_start_failed'))
+                    OR (i.status = 'ready'
+                        AND e.kind IN ('queued_start_failed', 'dispatch_failed')))
                AND ({wanted})
              ORDER BY e.id"
         ))?;

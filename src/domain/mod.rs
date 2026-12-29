@@ -1,4 +1,5 @@
 pub mod acceptance;
+pub mod agent_message;
 pub mod agent_sync;
 pub mod assignment;
 pub mod auto_review;
@@ -20,6 +21,7 @@ pub mod machine;
 pub mod machine_message;
 pub mod message;
 pub mod product_goal;
+pub mod prompt;
 pub mod review;
 pub mod rework;
 pub mod shared_board;
@@ -32,7 +34,8 @@ pub mod verdict;
 
 pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
-    AGENT_GONE, AGENT_WORKING, AgentStatus, agent_settles_in, agent_sync_transition,
+    AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, agent_settles_in,
+    agent_sync_transition,
 };
 pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
@@ -56,6 +59,7 @@ pub use machine_message::{
 };
 pub use message::{Message, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};
+pub use prompt::{NOT_DELIVERED, NotDeliveredPayload, PROMPT, PromptPayload, Undeliverable};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
 pub use rework::{Rework, ReworkBy, automatic_reworks, reworks_since_acceptance};
 pub use shared_board::{COPY_INTERVAL, SharedBoard};

@@ -83,6 +83,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
                 "{elsewhere}; take it back first (`item take-back {key}`)"
             ));
         }
+        Some(not_shared @ StoreError::BoardNotShared(_)) => {
+            return Some(format!("{not_shared}; run `boards share` first"));
+        }
         Some(unknown @ StoreError::MachineNotRegistered { name, .. }) => {
             return Some(format!(
                 "{unknown}\n`hub invite {name}` on the first machine adds it"
@@ -149,10 +152,31 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::AssignedToMachine { key, .. } => {
             format!("; `item edit {key} --clear-machine` cancels the assignment")
         }
+        Refusal::AssignedButNotShared { key, .. } => format!(
+            "; `boards share` shares it, and `item edit {key} --clear-machine` cancels the \
+             assignment"
+        ),
+        Refusal::QueueElsewhere { key, .. } => {
+            format!("; `item start {key}` without --queue starts it there now")
+        }
+        Refusal::MachineOffline { .. } => {
+            "; start it again once that is back, or on another machine (`--on NAME`)".to_string()
+        }
+        Refusal::MachineNeverConnected { machine, .. } => {
+            format!("; `hub invite {machine}` has printed it, and `hub connect CODE` there uses it")
+        }
+        Refusal::MachineNotJoined { .. } => {
+            "; run `boards join` over there, in its clone of the repository".to_string()
+        }
         Refusal::AlreadyLinked { key, .. } => {
             format!("; unlink it first (`item unlink {key}`)")
         }
+        Refusal::DispatchStarting { key, .. } => {
+            format!("; `item show {key}` says when it has")
+        }
         Refusal::OnMainMachine { .. }
+        | Refusal::DispatchEnded { .. }
+        | Refusal::CodeElsewhere { .. }
         | Refusal::StartArchived { .. }
         | Refusal::ReviewArchived { .. }
         | Refusal::StartOutsideReady { .. }
