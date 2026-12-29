@@ -12,7 +12,7 @@ use crate::commands::item::{Listed, Starts, warn_left_open};
 use crate::domain::{ScrumEvent, Status};
 use crate::herdr::Herdr;
 use crate::service::sprint_events::{DocumentOutcome, event_sprint, write_document};
-use crate::service::{flow, increment, refresh_workspace_summary, release_items};
+use crate::service::{flow, increment, live_connection, refresh_workspace_summary, release_items};
 use crate::store::{ItemFilter, SprintEdit, SprintFilter, Store};
 
 pub fn run(args: SprintArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -72,6 +72,8 @@ fn release_carryover(
     carryover: &[crate::domain::Item],
     mode: crate::config::WorkspaceMode,
 ) {
+    // Closing has taken back what was at other Machines.
+    live_connection::wake(store);
     let herdr = Herdr::new();
     warn_left_open(&release_items(&herdr, store, carryover, mode));
     refresh_workspace_summary(&herdr, store, board, mode);

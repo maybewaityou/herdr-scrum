@@ -185,7 +185,7 @@ pub fn go_on(store: &mut Store, board: &Board, config: &Config, json: bool) {
     print_progress(&queue::go_on(store, board, config), json);
 }
 
-fn print_progress(progress: &Progress, json: bool) {
+pub fn print_progress(progress: &Progress, json: bool) {
     print_notices(&progress.notices, None, json);
     for warning in &progress.warnings {
         eprintln!("warning: {warning}");

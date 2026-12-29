@@ -16,6 +16,7 @@ use super::forms::{
 };
 use super::keymap::Keymap;
 use super::machines::MachinePicker;
+use super::take_back::TakeBackDialog;
 use super::targets::Targets;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
@@ -579,6 +580,7 @@ pub struct BoardView {
     pub batch_move: Option<BatchMovePicker>,
     pub dependency_picker: Option<DependencyPicker>,
     pub machine_picker: Option<MachinePicker>,
+    pub take_back: Option<TakeBackDialog>,
     /// Item keys marked with Space for batch actions.
     pub marked: HashSet<String>,
     pub start_form: Option<StartForm>,
@@ -662,6 +664,7 @@ pub enum Modal {
     MovePicker,
     Dependencies,
     Machines,
+    TakeBack,
     Dropdown,
     StartForm,
     LinkForm,
@@ -722,6 +725,7 @@ impl BoardView {
             (self.move_picker.is_some(), Modal::MovePicker),
             (self.dependency_picker.is_some(), Modal::Dependencies),
             (self.machine_picker.is_some(), Modal::Machines),
+            (self.take_back.is_some(), Modal::TakeBack),
             // The dropdown sits above every form so its keys are captured
             // while a form (new item or start) is open behind it.
             (self.dropdown.is_some(), Modal::Dropdown),
@@ -1466,6 +1470,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "machine_changed"
             | "dispatched"
             | "dispatch_failed"
+            | "taken_back"
             | "completion_reported"
             | "sprint_closed"
             | "review_approved"

@@ -192,6 +192,10 @@ pub enum StoreError {
     #[error("{key} has been dispatched to {machine}")]
     Dispatched { key: String, machine: String },
 
+    /// So it cannot be taken back either.
+    #[error("{0} is not at another machine")]
+    NotDispatched(String),
+
     /// Only what is shared can be dispatched.
     #[error("the board of {0} is not shared with other machines")]
     BoardNotShared(String),

@@ -78,9 +78,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Some(linked @ StoreError::WorkedOnHere { key, .. }) => {
             return Some(format!("{linked}; unlink it first (`item unlink {key}`)"));
         }
-        Some(dispatched @ StoreError::Dispatched { key, .. }) => {
+        Some(elsewhere @ StoreError::Dispatched { key, .. }) => {
             return Some(format!(
-                "{dispatched}; `item show {key}` says how that stands"
+                "{elsewhere}; take it back first (`item take-back {key}`)"
             ));
         }
         Some(not_shared @ StoreError::BoardNotShared(_)) => {

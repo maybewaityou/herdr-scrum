@@ -96,6 +96,7 @@ herdr-scrum item edit S-1 --machine mini
 herdr-scrum item edit S-1 --clear-machine
 herdr-scrum item list --machine mini
 herdr-scrum item start S-1 --on mini   # start its agent there (see machines.md)
+herdr-scrum item take-back S-1   # from the machine that works on it
 
 # Connect your computers through a hub (see machines.md)
 herdr-scrum hub connect -          # paste the connection code
@@ -326,8 +327,11 @@ agent there.
 - Each assignment, change and cancellation is in the history of the item.
 - An item that is assigned to another machine never starts here by accident: it starts there,
   or not at all if this computer is not connected to a hub. To do it here, cancel the
-  assignment or start it with `--on` and the name of this computer. An item that waits in the
-  [start queue](working-with-agents.md#items-that-start-by-themselves) or is linked to an agent
+  assignment or start it with `--on` and the name of this computer.
+- While another machine works on an item, its assignment cannot be changed. `item take-back`
+  [takes the item back](machines.md#take-an-item-back).
+- An item that waits in the [start
+  queue](working-with-agents.md#items-that-start-by-themselves) or is linked to an agent
   here cannot be assigned to another machine. Moving it by hand is still possible.
 - A [plan](sprints.md#plan-a-sprint-from-a-file) can assign items as well, and an item keeps
   its machine in a backup and on [another board](#move-an-item-to-another-board).

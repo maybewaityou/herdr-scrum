@@ -135,6 +135,10 @@ _Avoid_: Event, command, notification
 What hands an item from the **Main Machine** to another **Machine**: its text, the commit to start from and the Definition of Done. It lasts until the item is Done or cancelled, is taken back or is dispatched again. What the **Machine** reports about an earlier one has no effect. In Chinese it is 派发.
 _Avoid_: Order, job, assignment
 
+**Take Back**:
+Ending a **Dispatch** so that the item is Ready on its **Main Machine** again and can be started anywhere. The human does it for one item, or for all that are not finished by closing the **Sprint**. The other **Machine** stops the agent once it hears of it, and keeps the commits that have not come back. In Chinese it is 收回.
+_Avoid_: Recall, revoke, withdraw, reclaim
+
 **Bundle**:
 The commits of a branch that another **Machine** lacks, in one file on its way there through the **Hub**. What arrives is checked and kept apart from the branches, so receiving it changes the work of nobody. In Chinese it is 提交包.
 _Avoid_: Patch, archive, package

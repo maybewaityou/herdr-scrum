@@ -760,3 +760,29 @@ fn a_clone_that_has_lost_commits_gets_them_without_the_human() {
     assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), new);
     assert_eq!(mac.notifications(), "");
 }
+
+/// `mini` hears of all of it at once.
+#[test]
+fn an_item_that_is_taken_back_before_it_starts_can_be_dispatched_again() {
+    let mini = Mini::with_mac("");
+    let mac = &mini.machines.mac;
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    mac.ok(&["item", "take-back", "S-1"]);
+    mini.step_of_mac();
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["item"]["machine"], Value::Null);
+    assert_eq!(shown["dispatch"], Value::Null, "{shown}");
+    mini.step();
+    assert_eq!(mini.tabs(), [""; 0]);
+
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    mini.step_of_mac();
+    assert_eq!(mini.kinds(), ["started"]);
+    assert_eq!(mini.shown_on_mac()["item"]["status"], "in_progress");
+    assert_eq!(mini.agents().len(), 1);
+    assert_eq!(mac.notifications(), "");
+}

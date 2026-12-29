@@ -678,6 +678,8 @@ pub struct CloseSprintPreview {
     pub done_points: u32,
     pub done_count: u32,
     pub carryover_count: u32,
+    /// How many of them are at another Machine.
+    pub elsewhere_count: u32,
     pub archived_count: u32,
     pub archived_points: u32,
     /// The sprint's goal text, if it has one.

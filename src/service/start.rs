@@ -13,8 +13,8 @@ use crate::domain::{
     EventKind, FollowUp, Item, Rework, ReworkBy, Status, event_note, reworks_since_acceptance,
     short_commit,
 };
-use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
+use crate::herdr::{Agent, Herdr};
 use crate::process;
 use crate::store::{NewAgentLink, NewReview, NewRework, Store, StoreError};
 
@@ -2120,10 +2120,13 @@ fn linked_agent_alive(herdr: &Herdr, item: &Item) -> bool {
     let Ok(list) = herdr.agents() else {
         return true;
     };
-    list.agents.iter().any(|agent| {
-        (item.pane_id.is_some() && agent.pane_id == item.pane_id)
-            || (item.agent_name.is_some() && agent.name == item.agent_name)
-    })
+    list.agents.iter().any(|agent| is_agent_of(agent, item))
+}
+
+/// Whether this is the agent that `item` is linked to.
+pub(super) fn is_agent_of(agent: &Agent, item: &Item) -> bool {
+    (item.pane_id.is_some() && agent.pane_id == item.pane_id)
+        || (item.agent_name.is_some() && agent.name == item.agent_name)
 }
 
 pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<String> {

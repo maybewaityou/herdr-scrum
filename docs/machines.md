@@ -353,8 +353,8 @@ or pull anything. What is not committed, or only on another branch, stays here.
 
 **Until its agent works.** The item stays Ready, and its card says `▣ mini · starting`. The
 details and `item show` say for how long. It cannot be started a second time meanwhile, and
-by hand you can only cancel it: it goes to In Progress by itself as soon as `mini` says that the
-agent has started. The history has both.
+by hand you can only cancel it or [take it back](#take-an-item-back): it goes to In Progress by
+itself as soon as `mini` says that the agent has started. The history has both.
 
 **What does not work yet.** The [start
 queue](working-with-agents.md#items-that-start-by-themselves) is only for the computer that it
@@ -405,7 +405,48 @@ out to lack commits that the work builds on, they are sent once more without you
 If you start an item there again, the new start counts. An earlier agent of the item is closed
 there, and the next one goes on with what is in the worktree.
 
+## Take an item back
+
+An item that another machine works on can come back at any time, also while that machine is
+offline:
+
+```bash
+herdr-scrum item take-back S-12
+```
+
+On the board, select the item and press `M`. The board first says whether the machine is
+online, whether the agent there is at work and where its commits stay.
+
+- **The item is Ready at once**, and not assigned any more. You can start it here or on another
+  machine. This also goes for an item in Review; if its result is good, accept it instead. While
+  a reviewer or a finalizer works on it, cancel that first.
+- **The other machine stops the agent** once it hears of this. That takes seconds with the
+  [live connection](facilitator-and-notifications.md#live-connection), and a minute or two
+  without it. If it is offline, it does so when it is back. What the agent reports until then has
+  no effect.
+- **Commits that have not come back stay there**, on the branch of the item, such as
+  `scrum/demo/s-12`, with its worktree and what is not committed in it. The command and the board
+  name the branch.
+- If commits have come back before, for example with a report, the next agent goes on with them:
+  it starts in a worktree on the same branch. If not, the item starts as the settings of the
+  board say.
+- When you [close or cancel a sprint](sprints.md#timebox-scope-and-flow), its unfinished items are
+  taken back as well. Moving an item to Ready or Backlog by hand does not take it back, and is
+  refused.
+
+**Before you end the connection.** On the main machine, `boards unshare`, `hub revoke` and
+`hub disconnect` are refused while items are at another machine, because they would wait for a
+report that never comes. So are `boards leave` and `hub disconnect` on that machine. The commands
+list the items, and what to run for them. For `hub revoke`, only those at the machine that you
+remove count.
+
+If the main machine or the hub is gone for good, nobody can take the items back. Then run
+`herdr-scrum hub disconnect --force` on the other machine: it stops the agents of these items and
+keeps their branches.
+
 ## Remove a machine
+
+[Take back](#take-an-item-back) the items that are at the machine first.
 
 On the first machine, `hub revoke` has the hub accept nothing any more from another one:
 

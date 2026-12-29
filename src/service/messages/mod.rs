@@ -19,6 +19,7 @@ mod handlers;
 mod not_started;
 mod start;
 mod started;
+pub(super) mod stop;
 #[cfg(test)]
 mod tests;
 

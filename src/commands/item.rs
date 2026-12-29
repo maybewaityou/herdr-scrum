@@ -10,7 +10,7 @@ use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCheckArgs, ItemCommand, ItemDependArgs,
     ItemEditArgs, ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs,
     ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs,
-    ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemTakeBackArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
     Ctx, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board, resolve_board,
@@ -34,6 +34,7 @@ use crate::service::auto_review::{self, CheckRun, check_item};
 use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
+use crate::service::take_back::{self, TakeBack};
 use crate::service::{
     LeftOpen, MoveOptions, StartOptions, StartOutcome, Undelivered, announce,
     edit_item_interactive, focus_item, move_many, move_one, planner_cwd, prompt_item,
@@ -60,6 +61,7 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Focus(args) => focus(args, ctx),
         ItemCommand::Link(args) => link(args, ctx),
         ItemCommand::Unlink(args) => unlink(args, ctx),
+        ItemCommand::TakeBack(args) => take_back(args, ctx),
         ItemCommand::Edit(args) => edit(args, ctx),
         ItemCommand::Block(args) => block(args, ctx),
         ItemCommand::Unblock(args) => unblock(args, ctx),
@@ -1265,6 +1267,28 @@ fn unlink(args: ItemUnlinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!("{} unlinked", item.key);
     }
 
+    Ok(())
+}
+
+fn take_back(args: ItemTakeBackArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, ctx)?.board;
+    let taken = take_back::take_back(&mut store, &board, ctx.config, &args.keys)?;
+    if args.json {
+        match &taken.items[..] {
+            [item] => println!("{}", serde_json::to_string_pretty(item)?),
+            items => println!("{}", serde_json::to_string_pretty(items)?),
+        }
+    } else {
+        for from in &taken.from {
+            let TakeBack { item, machine, .. } = from;
+            println!("{} is taken back from {machine}", item.key);
+            for point in from.consequences(format_lasted) {
+                println!("  - {point}");
+            }
+        }
+    }
+    start_queue::print_progress(&taken.progress, args.json);
     Ok(())
 }
 
