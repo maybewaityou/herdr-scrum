@@ -12,7 +12,7 @@ use crate::domain::{Message, Status, event_note};
 use crate::service::DispatchOutcome;
 use crate::store::{NewQueuedStart, connect_to_sample_hub};
 use crate::test_dispatch::TestDispatch;
-use crate::tui::app::{SpawnKind, StartResult, WorkerUpdate};
+use crate::tui::app::{PlannedOutcome, SpawnKind, StartResult, WorkerUpdate};
 use crate::tui::ui::{self, StatusText};
 
 /// A Shared Board on `mini` whose items S-1 to S-3 are Ready. `air` is Online, and S-1 and S-2
@@ -193,10 +193,11 @@ fn an_item_that_no_machine_could_get_is_refused() {
     );
 }
 
-/// The items were assigned before the human excluded their Machine, or are for this computer.
+/// The items were assigned before the human excluded their Machine. `mini` is this computer.
 #[test]
 fn an_item_does_not_start_on_an_excluded_machine() {
     let mut app = board();
+    assign(&mut app, &["S-3"], "mini");
     let settings = "[machines.air]\nassign = false\n[machines.mini]\nassign = false\n";
     app.config = toml::from_str(settings).expect("config");
     let english = |key: &str, machine: &str| {
@@ -231,6 +232,23 @@ fn an_item_does_not_start_on_an_excluded_machine() {
     let status = app.view.status.to_string();
     assert_eq!(status, format!("start: {}", english("S-1", "air")));
     assert_eq!(start_of(&app, "S-1"), "");
+}
+
+/// Nobody has said where it is to start, and it cannot be here.
+#[test]
+fn the_queue_chooses_for_an_item_without_a_machine_if_this_computer_is_excluded() {
+    let mut app = board();
+    let joined = ["m_air".to_string()];
+    app.store.keep_machines("b_1", &joined).expect("joined");
+    app.config = toml::from_str("[machines.mini]\nassign = false\n").expect("config");
+    app.select_item("S-3");
+    press(&mut app, KeyCode::Char('s'));
+    let form = app.view.start_form.as_ref().expect("the form");
+    let PlannedOutcome::Queued(queued) = &form.plan[0].outcome else {
+        panic!("{:?}", form.plan);
+    };
+    let chosen = queued.chosen().expect("up to the queue").to_string();
+    assert_eq!(chosen, "air, chosen by the queue");
 }
 
 #[test]

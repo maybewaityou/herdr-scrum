@@ -17,7 +17,11 @@ use super::start_queue::start_queue;
 
 /// How many items of a board are In Progress on the other Machine called `machine`, or were
 /// dispatched there and are about to be. The latter are still Ready.
-fn at_work_on(conn: &Connection, board_id: i64, machine: &str) -> Result<u32, StoreError> {
+pub(super) fn at_work_on(
+    conn: &Connection,
+    board_id: i64,
+    machine: &str,
+) -> Result<u32, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT COUNT(*) FROM item i
          WHERE i.board_id = ?1 AND i.machine = ?2 AND i.archived_at IS NULL
@@ -155,9 +159,9 @@ mod tests {
     use jiff::{SignedDuration, Timestamp};
 
     use crate::domain::dispatch::{DispatchEnd, NewDispatch, StartPayload};
-    use crate::domain::{Board, HubLink, Item, Status};
-    use crate::store::NewQueuedStart;
+    use crate::domain::{Board, HubLink, Item, MachineRules, Status};
     use crate::store::sqlite::test_support::*;
+    use crate::store::{NewQueuedStart, StartAt};
     use crate::test_dispatch::TestDispatch;
 
     const CLAUDE: NewQueuedStart<'static> = NewQueuedStart {
@@ -420,7 +424,9 @@ mod tests {
         assert_eq!(machines(&store), [None, Some("studio".to_string())]);
 
         let both = &keys[..2];
-        let preview = store.preview_starts_on(board.id, both, "air", CLAUDE);
+        let rules = MachineRules::default();
+        let preview =
+            store.preview_starts_at(board.id, both, StartAt::Machine("air"), &rules, CLAUDE);
         let says = |queued: Vec<(Item, crate::domain::QueuedStart)>| {
             let queued = queued.into_iter();
             queued

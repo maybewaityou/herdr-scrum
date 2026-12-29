@@ -7,8 +7,8 @@ pub use sqlite::{
     KnownProgress, NewAgentLink, NewFinalize, NewJoin, NewMerge, NewQueuedStart, NewReport,
     NewReview, NewRework, NewStarts, NextStep, OpenRework, ProgressElsewhere,
     REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt, ReceivedRework, RecordedReport, ReorderTarget,
-    RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter, Starting, Store,
-    StoreError, TakeOver, Unmerged,
+    RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter, StartAt, Starting,
+    Store, StoreError, TakeOver, Unmerged,
 };
 #[cfg(test)]
 pub use sqlite::{connect_to_sample_hub, dispatched_to_mini, link_in_session, received_from_mac};

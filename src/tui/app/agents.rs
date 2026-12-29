@@ -702,7 +702,7 @@ impl App {
         self.mark_starting(&dispatching, SpawnKind::Dispatch);
         if queued
             .iter()
-            .any(|(_, queued)| queued.destination.is_some())
+            .any(|(_, queued)| queued.may_start_elsewhere())
         {
             self.dispatch(queued.clone());
         }
@@ -779,6 +779,9 @@ impl App {
         let mut prompts = Vec::with_capacity(queued.len() + kept.len());
         let mut warning = None;
         for (item, queued) in &queued {
+            let chosen = queued.chosen_as_well();
+            let chosen = chosen.map(|chosen| format!(" · {}", ui::translate(&chosen)));
+            let chosen = chosen.unwrap_or_default();
             if let Some(outcome) = dispatches.remove(&item.key) {
                 let outcome = outcome?;
                 let plan = Message::new(
@@ -790,7 +793,7 @@ impl App {
                         short_commit(&outcome.base_commit).to_string(),
                     ],
                 );
-                let mut prompt = format!("{}: {}", item.key, ui::translate(&plan));
+                let mut prompt = format!("{}: {}{chosen}", item.key, ui::translate(&plan));
                 if let Some(earlier_work) = &outcome.earlier_work {
                     prompt = format!("{prompt}\n{}", ui::translate(earlier_work));
                 }
@@ -800,8 +803,12 @@ impl App {
             }
             if !queued.is_starting() {
                 let outlook = ui::translate(&queued.outlook());
-                prompts.push(format!("{}: {outlook}", item.key));
+                prompts.push(format!("{}: {outlook}{chosen}", item.key));
                 continue;
+            }
+            if queued.choice.is_some() {
+                let outlook = ui::translate(&queued.outlook());
+                prompts.push(format!("{}: {outlook}{chosen}", item.key));
             }
             // A dry run prepares nothing.
             let report = &mut |_| {};
@@ -1161,7 +1168,7 @@ mod tests {
     use crate::config::Config;
     use crate::domain::{EventKind, QueuedStart, Status};
     use crate::service::{
-        PreparationStep, PromptOutcome, QueuedAgent, Refusal, StartUpdate, prompt_item,
+        PreparationStep, PromptOutcome, QueueFor, QueuedAgent, Refusal, StartUpdate, prompt_item,
         queue_starts,
     };
     use crate::store::Store;
@@ -1386,7 +1393,15 @@ mod tests {
     fn queue_elsewhere(app: &mut App, key: &str) {
         let agent = QueuedAgent::from_config(&app.config, None);
         let (store, board, config) = (&mut app.store, &app.board, &app.config);
-        queue_starts(store, board, config, &[key.to_string()], &agent).expect("queue");
+        queue_starts(
+            store,
+            board,
+            config,
+            &[key.to_string()],
+            QueueFor::Usual,
+            &agent,
+        )
+        .expect("queue");
     }
 
     /// The same for one whose agent some process is starting.
@@ -1620,7 +1635,8 @@ mod tests {
         let keys = ["S-2".to_string()];
         let agent = QueuedAgent::from_config(&app.config, None);
         let (store, board) = (&mut app.store, &app.board);
-        let queued = queue_starts(store, board, &app.config, &keys, &agent).expect("queue");
+        let queued =
+            queue_starts(store, board, &app.config, &keys, QueueFor::Usual, &agent).expect("queue");
         let id = queued[0].1.id;
         load_all_items(&mut app);
         app.select_item("S-2");
