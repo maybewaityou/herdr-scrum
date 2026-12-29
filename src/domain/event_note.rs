@@ -29,7 +29,7 @@ pub const WAITS_FOR_ROOM: &str = "waits until In Progress has room";
 pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
 /// The Machine, and the Base Branch with the commit that it is at.
 pub const DISPATCHED: &str = "to {} from {} at {}";
-pub const DISPATCHED_AGAIN: &str = "to {} once more, with the commits that it lacked";
+pub const DISPATCHED_ONCE_MORE: &str = "to {} once more, with the commits that it lacked";
 /// The agent, and the Machine that it works on.
 pub const STARTED_ON: &str = "{} on {}";
 /// Why no agent has started at a Machine. The second value is what that has said.
@@ -43,6 +43,7 @@ pub const NOT_UNDERSTOOD: &str = "{} does not understand it; update `herdr-scrum
 pub const ASSIGNED: &str = "assigned to {}";
 pub const REASSIGNED: &str = "reassigned from {} to {}";
 pub const UNASSIGNED: &str = "no longer assigned to {}";
+pub const DISPATCHED_AGAIN: &str = "dispatched again by the main machine of its board";
 pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
 
 impl EventKind {
@@ -77,7 +78,7 @@ impl EventKind {
                 QueuedStart::TRANSFERRED,
             ],
             Self::Started => vec![STARTED_ON],
-            Self::Dispatched => vec![DISPATCHED, DISPATCHED_AGAIN],
+            Self::Dispatched => vec![DISPATCHED, DISPATCHED_ONCE_MORE],
             Self::DispatchFailed => vec![
                 NOT_STARTED,
                 NOT_PACKED,
@@ -106,6 +107,7 @@ impl EventKind {
                 CHECKED,
             ],
             Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
+            Self::Moved => vec![DISPATCHED_AGAIN],
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
             Self::TabLeftOpen => vec![LEFT_OPEN],
             _ => Vec::new(),

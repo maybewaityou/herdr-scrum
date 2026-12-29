@@ -5,8 +5,6 @@ use crate::domain::dispatch::{Dispatch, DispatchEnd};
 use crate::domain::{Incoming, Message, Outcome, event_note};
 use crate::store::{Handling, StoreError};
 
-pub const NOT_STARTED: &str = "not_started";
-
 /// The item stays Ready, and it is up to the human what happens next.
 pub fn not_started(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
     let Some(reason) = message.payload["reason"].as_str().map(str::trim) else {

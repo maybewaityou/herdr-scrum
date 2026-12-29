@@ -27,15 +27,31 @@ pub fn main_machine(hub: &TestHub) -> Home {
 
 /// Have the hub get a message from `mini` for `mac`, with the signature that `mini` would make.
 pub fn send(hub: &TestHub, mac: &Home, number: usize, kind: &str, payload: &Value) -> String {
+    let id = format!("6f1f7c1e-0000-4000-8000-{number:012}");
+    let message = signed(hub, mac, ("mini", "mac"), &id, kind, payload, None);
+    hub.put_message(message);
+    id
+}
+
+/// A message about the board `demo` with the signature of a machine that has the key of `home`.
+pub fn signed(
+    hub: &TestHub,
+    home: &Home,
+    (from, to): (&str, &str),
+    id: &str,
+    kind: &str,
+    payload: &Value,
+    file: Option<&str>,
+) -> Message {
     let mut message = Message {
         seq: 0,
-        id: format!("6f1f7c1e-0000-4000-8000-{number:012}"),
+        id: id.to_string(),
         board: hub.board("demo")[0].clone(),
-        from: hub.machine_id("mini"),
-        to: hub.machine_id("mac"),
+        from: hub.machine_id(from),
+        to: hub.machine_id(to),
         kind: kind.to_string(),
         sent_at: Timestamp::now().to_string(),
-        file: None,
+        file: file.map(str::to_string),
         payload: payload.to_string(),
         signature: String::new(),
         is_taken: false,
@@ -52,8 +68,9 @@ pub fn send(hub: &TestHub, mac: &Home, number: usize, kind: &str, payload: &Valu
         payload,
         ..
     } = &message;
-    let signed = ["1", kind, board, from, to, id, sent_at, "", payload].join("\n");
-    let [_, key] = secrets(mac);
+    let file = file.unwrap_or_default();
+    let signed = ["1", kind, board, from, to, id, sent_at, file, payload].join("\n");
+    let [_, key] = secrets(home);
     let key: Vec<u8> = (0..key.len())
         .step_by(2)
         .map(|at| u8::from_str_radix(&key[at..at + 2], 16).expect("hex"))
@@ -62,9 +79,7 @@ pub fn send(hub: &TestHub, mac: &Home, number: usize, kind: &str, payload: &Valu
     let signature = hmac::sign(&key, signed.as_bytes());
     let signature = signature.as_ref().iter().map(|byte| format!("{byte:02x}"));
     message.signature = signature.collect();
-    let id = message.id.clone();
-    hub.put_message(message);
-    id
+    message
 }
 
 fn messages(home: &Home) -> Value {

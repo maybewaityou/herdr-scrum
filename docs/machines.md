@@ -224,7 +224,9 @@ read-only · main machine mac offline 5m · as of 14:02
 - It is also refused if this repository already has items on this computer, because you would
   not see them any more. The command says how many there are and how to make room: archive or
   delete that board, or move the items to another one.
-- `boards leave` deletes the copy and brings back what was there before.
+  Items that [came from the main machine](#have-agents-work-on-another-machine) do not count.
+- `boards leave` deletes the copy and brings back what was there before. Agents that the main
+  machine still waits for are not started any more.
 
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
 and charts. Each key and command that would change something is refused and says on which
@@ -232,8 +234,9 @@ machine to do it. Commands that only read, such as `item list`, `item show`, `st
 `report`, read the copy, and say on the standard error from when it is.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
-notifications, reminders and backups are up to the main machine alone. Keys, language, colours
-and WIP limits are those of the computer that you are looking at.
+notifications, reminders and backups are up to the main machine alone. The only agents there are
+those that [work for it](#have-agents-work-on-another-machine). Keys, language, colours and WIP
+limits are those of the computer that you are looking at.
 
 **How new it is.** While the board is open, a change on the main machine appears within seconds.
 What you have selected and opened stays as it is. The time in the header is that of the last
@@ -309,7 +312,30 @@ The reason is only known on the other machine, so ask there:
 - A machine gets at most 64 MB at once. If it lacks more, fetch the commits there with Git, and
   run `boards join` again, which tells the main machine what is there now.
 
-## Start an item on another machine
+## Have agents work on another machine
+
+The main machine can dispatch an item to a computer that has [joined its
+board](#open-a-board-on-another-machine). That computer starts an agent on it by itself, and
+tells the main machine whether it has started. Reviews, merges and what is Done stay with the
+main machine.
+
+### Get a computer ready for it
+
+Before a computer gets its first item, make sure that it has:
+
+- **A clone of the repository** in which you have run `boards join`. It need not be up to date.
+- **The agent**, installed and logged in. Start it there once yourself, because some ask
+  something the first time.
+- **Herdr, open** in the session in which you have run `herdr-scrum watch install`. The agents
+  start in that session, whichever others are open.
+- **Its own [`[agent_args]`](working-with-agents.md#agent-kinds-and-arguments).** Those of the
+  main machine are never sent. Without the arguments that skip confirmation, the agent stops at
+  its first question and waits for somebody at that computer.
+- **The files that Git ignores** and the work needs, such as `.env`. Put them into the clone
+  there, and name them in [`.worktreeinclude`](working-with-agents.md#prepare-a-worktree), so that
+  every worktree gets them. The tools that the setup and the checks use have to be there as well.
+
+### Start an item on another machine
 
 ```bash
 herdr-scrum item start S-12 --on mini   # assigns it to mini as well
@@ -318,42 +344,66 @@ herdr-scrum item start S-12 S-14        # each on the machine that it is assigne
 
 On the board, `s` does the same for an item that is assigned to another machine, also for
 several that are marked: the dialog says on which machine each of them starts. You do this on
-the main machine of a [shared board](#share-a-board), and the other machine has to have
-[joined](#open-a-board-on-another-machine) it. Both need the background timer, or better the
-[live connection](facilitator-and-notifications.md#live-connection): run `herdr-scrum watch
-install` on each. `--on` with the name of this computer starts the item here.
+the main machine of a [shared board](#share-a-board). Both computers need the background timer,
+or better the [live connection](facilitator-and-notifications.md#live-connection): run
+`herdr-scrum watch install` on each. `--on` with the name of this computer starts the item here.
 
-**What it starts with.** The text of the item, and the commit that your base branch is at on
-the main machine. The commits that the other machine lacks are sent along, so you need not
-push or pull anything. What is not committed, or only on another branch, stays here. The
-Definition of Done with the timeout of its checks, the `setup` of the worktree and the language
-are those that the main machine has for this board. Only the [arguments of the
-agent](working-with-agents.md#agent-kinds-and-arguments) are up to each machine. The agent always gets a
-worktree of its own there.
+The commits of your base branch that the other machine lacks are sent along, so you need not push
+or pull anything. What is not committed, or only on another branch, stays here.
 
 **Until its agent works.** The item stays Ready, and its card says `▣ mini · starting`. The
 details and `item show` say for how long. It cannot be started a second time meanwhile, and
 by hand you can only cancel it: it goes to In Progress by itself as soon as `mini` says that the
 agent has started. The history has both.
 
-**When it cannot start.** The conditions are those of a start here. In addition, the machine has
-to be online and to have joined the board; otherwise nothing is sent, and the command says so
-right away. After that, the item stays Ready, it is [your turn](board.md#your-turn), and you are
-[told once](facilitator-and-notifications.md#notifications) why, if
-
-- nobody at `mini` picks it up within two minutes. It is taken back then, so that no agent
-  starts hours later;
-- `mini` cannot start the agent, for example because the `setup` fails there;
-- the hub refuses it, or the commits cannot be sent.
-
-Nothing is tried again by itself. Start the item once more when you have seen to the cause, or
-start it on another machine with `--on`. Only if `mini` turns out to lack commits that it had
-before, they are sent once more without you.
-
 **What does not work yet.** The [start
 queue](working-with-agents.md#items-that-start-by-themselves) is only for the computer that it
 is on, so `--queue` refuses items of other machines. A machine that lacks more than 64 MB of
 commits cannot get them this way: update its clone, and run `boards join` there again.
+
+### How an item starts there
+
+- It always has a worktree of its own, whatever `workspace_mode` says there, and begins at the
+  commit that the main machine names, also where the branch `main` of that clone [is
+  older](#the-base-branch-on-every-machine). In the end the agent merges `hub/main`, which is
+  what has come from the main machine.
+- Several items start at the same time, each in its own tab. One whose setup is slow or fails does
+  not hold up the others, and the WIP limit there does not either.
+- The Definition of Done, the time limit of its checks, the language and the setup command come
+  from the main machine. Only `[agent_args]` and a custom brief are those of the computer itself.
+- If the setup has to be another one there, put it into the
+  [configuration](configuration.md) of that computer, under the name of the board. It then
+  replaces that of the main machine. A setup for all boards there does not:
+
+  ```toml
+  [boards.demo.worktree]
+  setup = "pnpm install --offline"
+  ```
+
+- The agent uses the same commands as always. `item show`, `item check`, `item block`, `item
+  unblock` and `item move KEY review` work on the item as that computer has it, as long as they
+  come from the pane of the agent or its worktree. Everybody else there sees the copy.
+
+### When it does not start
+
+The conditions are those of a start on the main machine. In addition, the other machine has to be
+online and to have joined the board; otherwise nothing is sent, and the command says so right
+away. After that, the item stays Ready, it is [your turn](board.md#your-turn), and you are [told
+once](facilitator-and-notifications.md#notifications) why, if
+
+- nobody at `mini` picks it up within two minutes. It is taken back then, so that no agent
+  starts hours later;
+- `mini` cannot start the agent: the Herdr session is not open, the setup has failed, with the end
+  of its output, or the start was interrupted, for example because the computer was switched off.
+  An agent that was only half started is closed there;
+- the hub refuses it, or the commits cannot be sent.
+
+Nothing is tried again by itself, neither here nor there. Start the item once more when you have
+seen to the cause, or start it on another machine with `--on`. Only if the clone at `mini` turns
+out to lack commits that the work builds on, they are sent once more without you.
+
+If you start an item there again, the new start counts. An earlier agent of the item is closed
+there, and the next one goes on with what is in the worktree.
 
 ## Remove a machine
 

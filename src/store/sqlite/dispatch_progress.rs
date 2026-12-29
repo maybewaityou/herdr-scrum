@@ -121,7 +121,7 @@ impl Handling<'_> {
         agent: &str,
     ) -> Result<(), StoreError> {
         self.set_agent(dispatch, agent)?;
-        let note = Message::new(event_note::DISPATCHED_AGAIN, [dispatch.machine.clone()]);
+        let note = Message::new(event_note::DISPATCHED_ONCE_MORE, [dispatch.machine.clone()]);
         record(&self.0, dispatch.item_id, EventKind::Dispatched, &note)
     }
 

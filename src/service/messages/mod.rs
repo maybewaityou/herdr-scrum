@@ -14,10 +14,11 @@
 
 pub(super) mod base;
 pub(super) mod commits;
-mod files;
+pub(super) mod files;
 mod handlers;
-pub(super) mod not_started;
-pub(super) mod started;
+mod not_started;
+mod start;
+mod started;
 #[cfg(test)]
 mod tests;
 

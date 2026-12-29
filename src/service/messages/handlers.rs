@@ -5,11 +5,14 @@ use serde_json::Value;
 use super::Handler;
 use super::base::{self, BASE};
 use super::commits::HAS;
-use super::not_started::{NOT_STARTED, not_started, start_not_understood};
-use super::started::{STARTED, started};
+use super::not_started::{not_started, start_not_understood};
+use super::start;
+use super::started::started;
 use crate::config::Config;
+use crate::domain::dispatch::{NOT_STARTED, START, STARTED};
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome};
 use crate::service::base_branches::begin_to_follow;
+use crate::service::received;
 use crate::store::{Handling, Store, StoreError};
 
 /// Those that this build knows.
@@ -17,11 +20,18 @@ pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        let is_known = matches!(kind, BASE | HAS | STARTED | NOT_STARTED | NOT_UNDERSTOOD);
+        let is_known = matches!(
+            kind,
+            BASE | HAS | START | STARTED | NOT_STARTED | NOT_UNDERSTOOD
+        );
         format == MESSAGE_FORMAT && is_known
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+        // The Main Machine has to hear even of one that cannot count here.
+        if message.kind == START {
+            return start::handle(message, handling);
+        }
         if !handling.is_current(message)? {
             return Ok(earlier_dispatch());
         }
@@ -37,6 +47,7 @@ impl Handler for Handlers {
 
     fn begin_work(&self, store: &mut Store, _config: &Config) {
         begin_to_follow(store);
+        received::start_waiting(store);
     }
 }
 

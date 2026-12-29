@@ -19,6 +19,10 @@ use super::item::ItemKind;
 /// the Dispatch, which all later messages about it carry.
 pub const START: &str = "start";
 
+/// The kinds of the answers to it: the agent is at work, or could not be started.
+pub const STARTED: &str = "started";
+pub const NOT_STARTED: &str = "not_started";
+
 /// What a [`START`] message contains: all that the other Machine needs to know to start an agent
 /// on the item. The Main Machine writes one, and the other Machine reads it.
 ///

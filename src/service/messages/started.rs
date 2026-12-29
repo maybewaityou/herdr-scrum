@@ -4,8 +4,6 @@ use super::handlers::earlier_dispatch;
 use crate::domain::{Incoming, Outcome};
 use crate::store::{Handling, StoreError};
 
-pub const STARTED: &str = "started";
-
 /// Only this moves a dispatched item to In Progress.
 pub fn started(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
     let agent = message.payload["agent_name"].as_str().map(str::trim);

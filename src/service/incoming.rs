@@ -151,7 +151,7 @@ fn tip(board: &Board, item: &Item, repo: &Path) -> Option<String> {
 ///
 /// The other Machine may have rewritten the history. The warning then says which commit is no
 /// longer on the branch, in case somebody has added it here.
-fn move_branch(
+pub(super) fn move_branch(
     board: &Board,
     item: &Item,
     repo: &Path,

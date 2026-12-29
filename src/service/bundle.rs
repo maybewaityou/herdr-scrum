@@ -299,7 +299,7 @@ pub(super) fn directory_in(objects: &Path) -> anyhow::Result<TempDir> {
 }
 
 /// Whether the commit is here, with everything that it consists of and its whole history.
-fn has(repo: &Path, commit: &str) -> anyhow::Result<bool> {
+pub(super) fn has(repo: &Path, commit: &str) -> anyhow::Result<bool> {
     if !is_commit_id(commit) {
         return Ok(false);
     }
