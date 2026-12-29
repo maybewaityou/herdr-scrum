@@ -373,6 +373,8 @@ machine.
 Before a computer gets its first item, make sure that it has:
 
 - **A clone of the repository** in which you have run `boards join`. It need not be up to date.
+- **Your name and email for Git**, `git config --global user.name` and `user.email`. Without
+  them the agent cannot commit there, or commits under a name that is not yours.
 - **The agent**, installed and logged in. Start it there once yourself, because some ask
   something the first time.
 - **Herdr, open** in the session in which you have run `herdr-scrum watch install`. The agents

@@ -99,11 +99,6 @@ impl Board {
             .env("HERDR_SOCKET_PATH", self.socket())
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
-            // A merge needs them, and a CI machine has none of its own.
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
             .env_remove("HERDR_PANE_ID")
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
         command

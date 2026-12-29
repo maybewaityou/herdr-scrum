@@ -4,7 +4,6 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -128,28 +127,24 @@ fn merge_an_item(mac: &Home) {
     fs::write(checkout.join("work"), "work").expect("write");
     git_run(&checkout, &["add", "work"]);
     git_run(&checkout, &["commit", "--quiet", "-m", "work"]);
-    let scrum = |args: &[&str]| {
-        scrum_with_fake(&state, &config, &demo, &herdr, &log, None, args);
-    };
-    scrum(&["item", "move", "S-1", "done"]);
+    let scrum = |args: &[&str]| scrum_with_fake(&state, &config, &demo, &herdr, &log, None, args);
+    let started = scrum(&["item", "move", "S-1", "done"]);
+    assert!(started.status.success(), "{started:?}");
 
     let calls = fs::read_to_string(&log).expect("the calls of herdr");
     let merge = calls.lines().rfind(|line| line.starts_with("git -C "));
-    let merged = Command::new("/bin/sh")
+    let merged = with_git("/bin/sh")
         .args(["-c", merge.expect("a merge command in the brief")])
         .current_dir(&checkout)
-        .env("PATH", path_with_git("/usr/bin:/bin"))
-        .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "t")))
-        .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|name| (name, "t@example.com")))
         .status();
     assert!(merged.expect("run the merge").success());
     let token = finalize_token_from_log(&log);
     // This closes the tab of the finalizer, and with it the command itself.
-    scrum(&[
+    let finished = scrum(&[
         "item", "finalize", "finish", "S-1", "--note", "merged", "--token", &token,
     ]);
     let item = scrum_json(&state, &config, &demo, &["item", "show", "S-1", "--json"]);
-    assert_eq!(item["item"]["status"], "done");
+    assert_eq!(item["item"]["status"], "done", "{finished:?}");
     assert!(demo.join("work").exists(), "it is merged");
 }
 

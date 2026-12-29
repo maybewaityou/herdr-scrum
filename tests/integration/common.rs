@@ -550,7 +550,11 @@ pub fn path_with_git(path: &str) -> String {
     }
 }
 
-/// `program` with the real Git in its `PATH`. All that may run Git is started with this.
+/// `program` with the real Git in its `PATH`, and with the same settings of Git everywhere.
+/// All that may run Git is started with this.
+///
+/// A test that needs the settings of whoever runs it passes on their computer and fails on
+/// the CI machine, where nobody has told Git their name.
 pub fn with_git(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     let own = env::var("PATH").unwrap_or_default();
@@ -558,6 +562,9 @@ pub fn with_git(program: impl AsRef<OsStr>) -> Command {
     if path != own {
         command.env("PATH", path);
     }
+    command.envs(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].map(|file| (file, "/dev/null")));
+    command.envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "Test")));
+    command.envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|name| (name, "t@example.com")));
     command
 }
 
@@ -767,7 +774,6 @@ pub fn git_run(dir: &Path, args: &[&str]) {
     let status = with_git("git")
         .arg("-C")
         .arg(dir)
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
         .args(args)
         .status()
         .expect("run git");
@@ -795,10 +801,6 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
         .arg("-C")
         .arg(dir)
         .args(args)
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.com")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.com")
         .output()
         .expect("run git");
     assert!(output.status.success(), "git {args:?}: {output:?}");

@@ -112,10 +112,6 @@ items = [
         });
         let mut shell = with_git("sh");
         shell.args(["-c", command.expect("a merge command")]);
-        for role in ["AUTHOR", "COMMITTER"] {
-            shell.env(format!("GIT_{role}_NAME"), "t");
-            shell.env(format!("GIT_{role}_EMAIL"), "t@example.com");
-        }
         let output = succeeded(shell.output().expect("merge"));
         output.lines().last().expect("a commit").to_string()
     }
