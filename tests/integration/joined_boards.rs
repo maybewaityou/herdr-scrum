@@ -13,10 +13,10 @@ use crate::test_hub::TestHub;
 use crate::watch::Home;
 
 /// `hub run`, for as long as the test needs it.
-struct LiveConnection(Child);
+pub struct LiveConnection(Child);
 
 impl LiveConnection {
-    fn of(home: &Home) -> Self {
+    pub fn of(home: &Home) -> Self {
         let mut command = home.command(&["hub", "run"]);
         let command = command.stdout(Stdio::null()).stderr(Stdio::null());
         let process = Self(command.spawn().expect("start"));
@@ -36,15 +36,15 @@ impl Drop for LiveConnection {
 
 /// The board `demo` of the computer `mac`, and the computer `mini` with a clone of its
 /// repository.
-struct Machines {
-    hub: TestHub,
-    mac: Home,
-    mini: Home,
+pub struct Machines {
+    pub hub: TestHub,
+    pub mac: Home,
+    pub mini: Home,
 }
 
 impl Machines {
     /// `mac` has S-1 and S-2, and shares its board.
-    fn new() -> Self {
+    pub fn new() -> Self {
         let machines = Self {
             hub: TestHub::start(),
             mac: Home::new(),

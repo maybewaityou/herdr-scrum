@@ -45,6 +45,7 @@ mod sprint_close;
 mod sprint_plan;
 mod sprints;
 mod start_queue;
+mod told_agents;
 mod transitions;
 mod turns;
 mod upgrade_backup;

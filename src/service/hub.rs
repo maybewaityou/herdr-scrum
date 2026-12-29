@@ -17,7 +17,7 @@ use jiff::SignedDuration;
 use super::file_lock::FileLock;
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
-use super::messages::{Exchange, Handler, Handlers};
+use super::messages::{Exchange, Handler, Handlers, announce_shared};
 use super::notify::{notification_title, notify};
 use super::shared_boards::hand_over_copies;
 use crate::config::Config;
@@ -368,6 +368,7 @@ pub(super) fn check_in_with(
             // Messages do not wait for copies. What is wrong with one of these does not keep
             // the others from being done.
             let messages = exchange.run(store);
+            announce_shared(store, config);
             let handed_over = hand_over_copies(store, &mut exchange);
             let fetched = fetch_copies(store, &mut exchange);
             let next = [messages?, handed_over?, fetched?];

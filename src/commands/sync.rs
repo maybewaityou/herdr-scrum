@@ -56,7 +56,9 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         if let Some(timebox) = &outcome.timebox {
             eprintln!("warning: {}{}", prefix(label), timebox.message());
         }
-        if let Err(error) = auto_backup(&store, &board, &config.backup) {
+        if !outcome.is_joined
+            && let Err(error) = auto_backup(&store, &board, &config.backup)
+        {
             eprintln!("backup: {}{error}", prefix(label));
         }
         let changes = &outcome.changes;
@@ -82,7 +84,9 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             );
         }
         // What the sync has changed is still worth reporting.
-        if let Err(error) = run_facilitator(&mut store, &board, config, &sync.agents, args.json) {
+        if !outcome.is_joined
+            && let Err(error) = run_facilitator(&mut store, &board, config, &sync.agents, args.json)
+        {
             eprintln!("warning: {}{error:#}", prefix(label));
         }
     }
@@ -117,9 +121,9 @@ impl Target {
     /// The boards as they are now. Every poll asks anew, because a board can be deleted
     /// at any time; for a single one, that is the error [`BoardDeleted`].
     ///
-    /// Those with the board of another Machine in their place are left out. It is that
-    /// Machine that carries over the agents, closes the sprint and sends the reminders, and
-    /// what this computer has there of its own is out of sight.
+    /// Those with the board of another Machine in their place are left out, unless that has
+    /// dispatched items to this computer: only here can anybody see how their agents are. The
+    /// rest is up to that Machine, see [`finish_sync`].
     fn boards(&self, store: &Store) -> anyhow::Result<Vec<Board>> {
         let mut boards = match self {
             Target::Board(board) if !store.has_board(board)? => {
@@ -128,8 +132,11 @@ impl Target {
             Target::Board(board) => vec![(**board).clone()],
             Target::AllBoards => store.list_boards()?,
         };
-        let joined = store.joined_boards()?;
-        boards.retain(|board| !joined.iter().any(|it| it.board_id == board.id));
+        for joined in store.joined_boards()? {
+            if !store.has_agents_to_tell_of(joined.board_id)? {
+                boards.retain(|board| board.id != joined.board_id);
+            }
+        }
         Ok(boards)
     }
 
@@ -161,8 +168,12 @@ fn prefix(label: Option<&str>) -> String {
     label.map(|label| format!("[{label}] ")).unwrap_or_default()
 }
 
+#[derive(Default)]
 struct SyncOutcome {
     changes: AgentChanges,
+    /// The board of another Machine is in the place of this one. That Machine sends the
+    /// reminders and makes the backups.
+    is_joined: bool,
     badged: usize,
     /// What Automatic Review and the Merge Queue did on the board.
     review_notices: Vec<Notice>,
@@ -172,7 +183,9 @@ struct SyncOutcome {
     timebox: Option<TimeboxOutcome>,
 }
 
-/// Everything a sync does for a board besides applying the agent states.
+/// Everything a sync does for a board besides applying the agent states. If the board of
+/// another Machine is in its place, that Machine has the items reviewed and merged, closes the
+/// sprint and tells the human, and only what concerns the agents here is left.
 fn finish_sync(
     store: &mut Store,
     board: &Board,
@@ -183,6 +196,15 @@ fn finish_sync(
     let herdr = Herdr::new();
     let mode = config.workspace_mode_for(&board.slug);
     let mut warnings = review_warnings(store, board, &changes.items, mode);
+    if store.joined_board(board.id)?.is_some() {
+        return Ok(SyncOutcome {
+            badged: refresh_board_badges(store, board, mode)?,
+            changes,
+            is_joined: true,
+            warnings,
+            ..SyncOutcome::default()
+        });
+    }
     // Release tabs of rounds that just reached a terminal state. Done before
     // badge refresh so an emptied shared workspace is not written to again.
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
@@ -209,6 +231,7 @@ fn finish_sync(
     let badged = refresh_board_badges(store, board, mode)?;
     Ok(SyncOutcome {
         changes,
+        is_joined: false,
         badged,
         review_notices: progress.notices,
         warnings,
@@ -385,7 +408,9 @@ fn watch_board(
     {
         eprintln!("warning: {}{}", prefix(label), timebox.message());
     }
-    if let Err(error) = auto_backup(store, board, &config.backup) {
+    if !outcome.is_joined
+        && let Err(error) = auto_backup(store, board, &config.backup)
+    {
         eprintln!("backup: {}{error}", prefix(label));
     }
     if args.capture {
@@ -404,6 +429,9 @@ fn watch_board(
         }
     } else {
         print_changes(changes, label);
+    }
+    if outcome.is_joined {
+        return Ok(());
     }
     run_facilitator(store, board, config, &sync.agents, args.json)
 }
@@ -479,7 +507,8 @@ fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]
         return;
     }
     let herdr = Herdr::new();
-    for change in changes {
+    // The output of an agent at another Machine cannot be read here.
+    for change in changes.iter().filter(|change| change.machine.is_none()) {
         let Ok(Some(item)) = store.get_item(board.id, &change.key) else {
             continue;
         };
@@ -513,12 +542,14 @@ fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]
 pub(super) fn print_changes(changes: &AgentChanges, label: Option<&str>) {
     let prefix = prefix(label);
     for change in &changes.items {
+        let machine = change.machine.as_ref().map(|it| format!(" on {it}"));
         println!(
-            "{prefix}{}: {} -> {} (agent {}){}",
+            "{prefix}{}: {} -> {} (agent {}{}){}",
             change.key,
             change.from.label(),
             change.to.label(),
             change.agent_status,
+            machine.unwrap_or_default(),
             no_report_suffix(change)
         );
     }

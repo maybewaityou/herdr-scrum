@@ -73,7 +73,8 @@ pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
 pub use focus::{FocusError, focus_item};
 pub use follow_up::file_follow_up;
 pub use moves::{
-    MoveOptions, MoveOutcome, move_many, move_one, report_completion, request_merge, unblock_item,
+    MoveOptions, MoveOutcome, block_item, move_many, move_one, report_completion, request_merge,
+    unblock_item,
 };
 pub use notify::{Undelivered, announce, your_turns};
 pub use overview::{BoardOverview, JoinedOverview, board_overview, joined_overview};

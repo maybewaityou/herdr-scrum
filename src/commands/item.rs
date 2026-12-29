@@ -32,7 +32,7 @@ use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
     LeftOpen, MoveOptions, StartOptions, StartOutcome, StartUpdate, Undelivered, announce,
-    edit_item_interactive, focus_item, move_many, move_one, planner_cwd, prompt_item,
+    block_item, edit_item_interactive, focus_item, move_many, move_one, planner_cwd, prompt_item,
     refresh_item_badges, refresh_workspace_summary, release_items, report_completion, rework_item,
     start_items, startable_items, unblock_item,
 };
@@ -1436,8 +1436,10 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let item = store.block_item(
-        board.id,
+    let item = block_item(
+        &mut store,
+        &board,
+        ctx.config,
         &args.key,
         args.reason.as_deref(),
         own_pane_id().as_deref(),
@@ -1445,8 +1447,6 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     // It makes room for another one.
     start_queue::go_on(&mut store, &board, ctx.config, args.json);
     let herdr = Herdr::new();
-    let mode = ctx.config.workspace_mode_of(&board, &item);
-    refresh_item_badges(&herdr, &store, &item, mode);
     let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_workspace_summary(&herdr, &store, &board, mode);
 

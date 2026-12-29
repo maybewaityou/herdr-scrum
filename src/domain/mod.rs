@@ -1,4 +1,5 @@
 pub mod acceptance;
+pub mod agent_message;
 pub mod agent_sync;
 pub mod assignment;
 pub mod auto_review;
@@ -31,7 +32,8 @@ pub mod verdict;
 
 pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
-    AGENT_GONE, AGENT_WORKING, AgentStatus, agent_settles_in, agent_sync_transition,
+    AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, agent_settles_in,
+    agent_sync_transition,
 };
 pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};

@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::Handler;
+use super::agents;
 use super::commits::HAS;
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome};
 use crate::store::{Handling, StoreError};
@@ -12,7 +13,7 @@ pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        format == MESSAGE_FORMAT && matches!(kind, HAS | NOT_UNDERSTOOD)
+        format == MESSAGE_FORMAT && (matches!(kind, HAS | NOT_UNDERSTOOD) || agents::is_known(kind))
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
@@ -23,6 +24,7 @@ impl Handler for Handlers {
         match message.kind.as_str() {
             HAS => has(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
+            kind if agents::is_known(kind) => agents::handle(message, handling),
             _ => Ok(Outcome::NotUnderstood),
         }
     }

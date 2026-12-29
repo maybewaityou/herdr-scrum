@@ -102,7 +102,16 @@ pub fn agent_sync_transition(
     agent: Option<&AgentStatus>,
     now: Timestamp,
 ) -> AgentSyncDecision {
-    let settled = !link_is_fresh(item, now);
+    decide(item, agent, !link_is_fresh(item, now))
+}
+
+/// The same for what another Machine has said about its agent. That Machine has waited for
+/// the settle grace, and says it only once, so it counts however fresh the item is here.
+pub(super) fn told_agent_transition(item: &Item, agent: Option<&AgentStatus>) -> AgentSyncDecision {
+    decide(item, agent, true)
+}
+
+fn decide(item: &Item, agent: Option<&AgentStatus>, settled: bool) -> AgentSyncDecision {
     let resume_work = item.awaiting_agent_work
         && matches!(agent, Some(AgentStatus::Working | AgentStatus::Blocked));
 
@@ -187,15 +196,15 @@ fn is_active_work(item: &Item) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::domain::ItemKind;
 
-    const NOW: &str = "2026-12-11T12:00:00Z";
-    const LONG_AGO: &str = "2026-12-11T11:00:00Z";
-    const JUST_NOW: &str = "2026-12-11T11:59:55Z";
+    pub const NOW: &str = "2026-12-11T12:00:00Z";
+    pub const LONG_AGO: &str = "2026-12-11T11:00:00Z";
+    pub const JUST_NOW: &str = "2026-12-11T11:59:55Z";
 
-    fn item(status: Status, updated_at: &str) -> Item {
+    pub fn item(status: Status, updated_at: &str) -> Item {
         Item {
             id: 1,
             board_id: 1,

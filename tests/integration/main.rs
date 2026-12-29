@@ -63,6 +63,7 @@ mod stopped_finalizer;
 mod sync;
 mod tables;
 mod theme;
+mod told_agents;
 mod unmerged;
 mod unread_output;
 mod unsaved;
