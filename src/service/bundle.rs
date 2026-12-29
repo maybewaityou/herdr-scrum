@@ -16,6 +16,7 @@ use ring::digest;
 use tempfile::TempDir;
 
 use super::finalize::{branch_is_merged, rev_parse};
+use super::received_commits;
 use crate::process;
 
 /// What a message says about the commits that come with it.
@@ -185,7 +186,7 @@ pub fn receive(
         }
         unpack(repo, &objects, bundle.file, commit)?;
     }
-    Ok(point(repo, &to.reference(), commit)?)
+    Ok(point(repo, to, commit)?)
 }
 
 impl Bundle<'_> {
@@ -325,12 +326,20 @@ fn completeness(commit: &str) -> [&str; 6] {
     ["rev-list", "--objects", "--quiet", commit, "--not", "--all"]
 }
 
-fn point(repo: &Path, reference: &str, commit: &str) -> anyhow::Result<Change> {
-    let change = match rev_parse(repo, reference) {
+fn point(repo: &Path, to: Destination<'_>, commit: &str) -> anyhow::Result<Change> {
+    let reference = to.reference();
+    let change = match rev_parse(repo, &reference) {
         None => Change::Created,
         Some(before) if before == commit => return Ok(Change::Unchanged),
         Some(before) if branch_is_merged(repo, &before, commit)? => Change::Advanced,
-        Some(before) => Change::Rewritten { before },
+        Some(before) => {
+            // Git forgets it after a while, and nobody could tell the commits any more from
+            // those of the human.
+            if let Destination::Branch(branch) = to {
+                received_commits::keep(repo, branch, &before)?;
+            }
+            Change::Rewritten { before }
+        }
     };
 
     let settings = without_hooks(repo);
@@ -338,7 +347,7 @@ fn point(repo: &Path, reference: &str, commit: &str) -> anyhow::Result<Change> {
     // Not through a symbolic reference, which could lead to a branch. The log tells later
     // which commits have come from the other Machine, and the user may have turned it off.
     args.extend(["update-ref", "--no-deref", "--create-reflog"]);
-    args.extend(["-m", "received through the hub", reference, commit]);
+    args.extend(["-m", "received through the hub", &reference, commit]);
     git(repo, &args)?;
     Ok(change)
 }

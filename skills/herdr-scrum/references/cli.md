@@ -1396,7 +1396,8 @@ New commits on the Base Branch of the main machine go to every machine that has 
 board, by themselves and within seconds or minutes. The branch there is fast-forwarded if that
 takes nothing away from the user. Otherwise it stays as it is, and the commits are at
 `hub/BRANCH` (`refs/remotes/hub/BRANCH`). Do not reset the branch or discard changes to make it
-follow; tell the user the reason.
+follow; tell the user the reason. It can name uncommitted changes that `git status` does not show,
+or files that are left from a failed attempt, with the `git stash` command that puts them aside.
 
 Only `hub status --json` has `base_branch`; other commands that print the fields of a shared or
 joined board leave it out.
