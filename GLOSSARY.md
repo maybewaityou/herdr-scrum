@@ -93,6 +93,32 @@ _Avoid_: Changes requested, retry, reopen
 When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, its **Reviewer** or **Finalizer** is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance**, the merge or a start from the **Start Queue** could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
 _Avoid_: Attention needed, alert, action required
 
+### Machines
+
+**Machine**:
+A computer of the human that is connected to the **Hub** under a name of its own. An item can be assigned to one, and its **Developer Agent** then works there. In Chinese it is 机器.
+_Avoid_: Worker, node, host, device
+
+**Main Machine**:
+The one **Machine** on which a **Shared Board** can change, and on which its items are reviewed, accepted and merged. In Chinese it is 主机.
+_Avoid_: Server, master, primary
+
+**Hub**:
+The service through which **Machines** see the same **Board** and pass **Dispatches**, reports and commits to each other. It keeps and forwards them, and decides nothing. In Chinese it is 同步服务.
+_Avoid_: Server, backend, cloud
+
+**Shared Board**:
+A **Board** that the human has chosen to show on other **Machines**. Any other board never leaves its computer. In Chinese it is 共享看板.
+_Avoid_: Remote board, team board, public board
+
+**Dispatch**:
+What hands an item from the **Main Machine** to another **Machine**: its text, the commit to start from and the Definition of Done. It lasts until the item is Done or cancelled, is taken back or is dispatched again. What the **Machine** reports about an earlier one has no effect. In Chinese it is 派发.
+_Avoid_: Order, job, assignment
+
+**Offline**:
+The state of a **Machine** that the **Hub** has not heard from for two and a half minutes. It says nothing about the agents there, which may be at work. In Chinese it is 离线.
+_Avoid_: Gone, dead, down
+
 ### Facilitation
 
 **Impediment**:
