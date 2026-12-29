@@ -397,6 +397,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   tries again at once. If the worktree cannot be prepared, the item is in Review and waits for
   you. A report that comes after you have taken the item back changes nothing; the history says
   where its commits are kept. The database moves to schema v46.
+- `item take-back KEY`, or `M` on the board, takes an item back from the machine that works on it,
+  also while that one is offline. The item is Ready and not assigned, so it can start here or go
+  to another machine. The other machine stops the agent once it hears of it, and keeps the
+  branch, the worktree and the commits that have not come back; late reports have no effect. The
+  board asks first, and says whether the machine is online and where the commits stay. Closing or
+  cancelling a sprint takes back what is not finished. While items are at another machine, `boards
+  unshare`, `hub revoke`, `hub disconnect` and `boards leave` are refused and name them. `hub
+  disconnect --force` is the way out when the main machine or the hub is gone for good.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 

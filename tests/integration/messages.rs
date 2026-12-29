@@ -26,7 +26,7 @@ pub fn main_machine(hub: &TestHub) -> Home {
 }
 
 /// Have the hub get a message from `mini` for `mac`, with the signature that `mini` would make.
-fn send(hub: &TestHub, mac: &Home, number: usize, kind: &str, payload: &Value) -> String {
+pub fn send(hub: &TestHub, mac: &Home, number: usize, kind: &str, payload: &Value) -> String {
     let id = format!("6f1f7c1e-0000-4000-8000-{number:012}");
     let message = signed(hub, mac, ("mini", "mac"), &id, kind, payload, None);
     hub.put_message(message);

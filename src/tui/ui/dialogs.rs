@@ -434,14 +434,20 @@ pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPr
             "{} unfinished item(s) return to the backlog",
             &[preview.carryover_count.to_string()],
         )),
-        Line::from(fill(
-            "{} archived item(s) stay archived ({} points)",
-            &[
-                preview.archived_count.to_string(),
-                preview.archived_points.to_string(),
-            ],
-        )),
     ];
+    if preview.elsewhere_count > 0 {
+        lines.push(Line::from(fill(
+            "{} of them are taken back from other machines, whose agents stop",
+            &[preview.elsewhere_count.to_string()],
+        )));
+    }
+    lines.push(Line::from(fill(
+        "{} archived item(s) stay archived ({} points)",
+        &[
+            preview.archived_count.to_string(),
+            preview.archived_points.to_string(),
+        ],
+    )));
     if let Some(goal) = &preview.goal {
         lines.push(Line::from(""));
         let label = Span::raw(format!("{}: ", tr("Sprint Goal")));
@@ -949,6 +955,7 @@ mod tests {
             done_points: 5,
             done_count: 2,
             carryover_count: 1,
+            elsewhere_count: 1,
             archived_count: 0,
             archived_points: 0,
             goal: Some("everybody can plan a sprint without help; ".repeat(5)),
@@ -1119,6 +1126,7 @@ mod tests {
             done_points: 5,
             done_count: 2,
             carryover_count: 1,
+            elsewhere_count: 1,
             archived_count: 1,
             archived_points: 3,
             goal: None,
@@ -1138,6 +1146,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(contents.contains("Close sprint"));
+        assert!(contents.contains("1 of them are taken back from other machines"));
     }
 
     #[test]

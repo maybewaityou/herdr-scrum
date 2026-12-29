@@ -579,9 +579,7 @@ fn a_worktree_that_cannot_be_prepared_waits_for_the_human() {
 fn a_late_report_changes_nothing_and_its_commits_are_kept() {
     let mut machines = Machines::new(1, "");
     let commit = machines.commit(1, "work");
-    for status in ["cancelled", "backlog", "ready"] {
-        machines.mac.ok(&["item", "move", "S-1", status]);
-    }
+    machines.mac.ok(&["item", "take-back", "S-1"]);
     machines.dispatch(1);
     // It still belongs to the first dispatch.
     succeeded(machines.report(1));

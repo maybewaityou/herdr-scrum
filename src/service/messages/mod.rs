@@ -18,6 +18,7 @@ pub(super) mod files;
 mod handlers;
 mod report;
 mod start;
+pub(super) mod stop;
 #[cfg(test)]
 mod tests;
 

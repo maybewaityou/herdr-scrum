@@ -16,8 +16,8 @@ use crate::domain::{
     AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
     DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
     FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop, Item, ItemEvent, ItemFinalize,
-    ItemKind, ItemReview, Message, QueuedStart, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint,
-    SprintProgress, SprintSnapshot, SprintState, StartState, Status, StopCause,
+    ItemKind, ItemReview, Message, Presence, QueuedStart, ReviewState, Rework, ReworkBy,
+    ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState, StartState, Status, StopCause,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -956,6 +956,26 @@ fn dialogs(screens: &mut Screens) {
             view.hub = Some(hub);
         });
     }
+    let offline = Presence::Offline(SignedDuration::from_mins(12));
+    for status in Status::ALL {
+        for presence in [Presence::Online, offline, Presence::Unknown] {
+            for has_reported in [false, true] {
+                let name = format!("{status:?}, {presence:?}, {has_reported}");
+                screens.overlay(Modal::TakeBack, &name, |view| {
+                    let there = view.take_back.as_mut().unwrap().there.as_mut().unwrap();
+                    there.item.status = status;
+                    there.presence = presence;
+                    there.has_reported = has_reported;
+                });
+            }
+        }
+    }
+    screens.overlay(Modal::TakeBack, "not there any more", |view| {
+        view.take_back.as_mut().unwrap().there = None;
+    });
+    screens.overlay(Modal::PendingCloseSprint, "items elsewhere", |view| {
+        view.pending_close_sprint.as_mut().unwrap().elsewhere_count = 1;
+    });
     screens.overlay(Modal::PendingArchive, "many", |view| {
         let active = Status::BOARD.map(|status| ("S-1".to_string(), status));
         view.pending_archive.as_mut().unwrap().active = active.into();

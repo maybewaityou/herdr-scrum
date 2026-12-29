@@ -7,8 +7,9 @@ use super::base::{self, BASE};
 use super::commits::HAS;
 use super::report::report;
 use super::start;
+use super::stop::{let_go, stop};
 use crate::config::Config;
-use crate::domain::dispatch::START;
+use crate::domain::dispatch::{START, STOP};
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome, REPORT};
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
@@ -20,11 +21,15 @@ pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        let is_known = matches!(kind, BASE | HAS | START | REPORT | NOT_UNDERSTOOD);
+        let is_known = matches!(kind, BASE | HAS | START | STOP | REPORT | NOT_UNDERSTOOD);
         format == MESSAGE_FORMAT && is_known
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+        if message.kind == START && handling.is_being_stopped(message)? {
+            let why = "the agent of its last dispatch is still being stopped";
+            return Ok(Outcome::Later(why.to_string()));
+        }
         // The Main Machine has to hear even of one that cannot count here.
         if message.kind == START {
             return start::handle(message, handling);
@@ -40,6 +45,7 @@ impl Handler for Handlers {
         match message.kind.as_str() {
             BASE => base::handle(message, handling),
             HAS => has(message, handling),
+            STOP => stop(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
             _ => Ok(Outcome::NotUnderstood),
         }
@@ -47,6 +53,8 @@ impl Handler for Handlers {
 
     fn begin_work(&self, store: &mut Store, config: &Config) {
         begin_to_follow(store);
+        // The next step tries again.
+        let _ = let_go(store);
         received::start_waiting(store);
         arrived_reports::begin(store, config);
     }

@@ -31,6 +31,9 @@ pub const ASSIGNED: &str = "assigned to {}";
 pub const REASSIGNED: &str = "reassigned from {} to {}";
 pub const UNASSIGNED: &str = "no longer assigned to {}";
 pub const DISPATCHED_AGAIN: &str = "dispatched again by the main machine of its board";
+pub const TAKEN_BACK: &str = "taken back from {}";
+/// The same on the Machine that has had the item.
+pub const TAKEN_BACK_BY: &str = "the main machine of the board took it back";
 /// A Completion Report for an earlier Dispatch: the Machine, the commit, where that is kept,
 /// and the summary.
 pub const LATE_REPORT: &str = "{} has reported {} for an earlier dispatch; it is kept at {}: {}";
@@ -89,6 +92,7 @@ impl EventKind {
             Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
             Self::Moved => vec![DISPATCHED_AGAIN],
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
+            Self::TakenBack => vec![TAKEN_BACK, TAKEN_BACK_BY],
             Self::TabLeftOpen => vec![LEFT_OPEN],
             Self::ReportNotUsed => vec![LATE_REPORT, UNUSABLE_REPORT],
             _ => Vec::new(),
