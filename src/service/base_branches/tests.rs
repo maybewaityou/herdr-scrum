@@ -1,0 +1,604 @@
+//! Computers with a clone each of the same repository, and a stand-in for the Hub between
+//! them. `follow` is called where a process of its own does that otherwise.
+
+use super::*;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use rusqlite::Connection;
+use serde_json::Value;
+
+use super::super::follow::Reason;
+use super::super::hub::tests::Computer;
+use super::super::hub::{connect, invite};
+use super::super::joined_boards::join;
+use super::super::shared_boards::tests::{git, main_machine};
+use crate::domain::Board;
+use crate::test_hub::{Message, TestHub};
+
+/// A computer that has joined the board `demo`.
+struct Other {
+    computer: Computer,
+    name: &'static str,
+    clone: PathBuf,
+}
+
+impl Other {
+    fn new(mac: &mut Computer, demo: &Board, name: &'static str) -> Self {
+        let mut computer = Computer::new();
+        let code = invite(&mut mac.store, name).expect("invite").code;
+        connect(&mut computer.store, &code).expect("connect");
+        let clone = computer.dir.path().join("clone");
+        let mut other = Self {
+            computer,
+            name,
+            clone,
+        };
+        other.clone_again(demo);
+        other.join();
+        other
+    }
+
+    fn clone_again(&self, demo: &Board) {
+        let from = demo.repo_root.as_deref().expect("a repository");
+        let to = self.clone.display().to_string();
+        git(self.computer.dir.path(), &["clone", "-q", from, &to]);
+    }
+
+    fn join(&mut self) {
+        let store = &mut self.computer.store;
+        join(store, &self.clone, None, &Config::default()).expect("join");
+    }
+
+    fn step(&mut self) {
+        self.computer.check_in().expect("a step");
+    }
+
+    fn follow(&mut self) -> FastForward {
+        let mut followed = follow(&mut self.computer.store, None).expect("follow");
+        let (_, result) = followed.remove(0).result.expect("something has arrived");
+        result.expect("no problem")
+    }
+
+    /// What this computer does within seconds after there is a message for it.
+    fn get(&mut self) -> FastForward {
+        self.step();
+        let outcome = self.follow();
+        self.step();
+        outcome
+    }
+
+    fn at(&self, reference: &str) -> String {
+        git(&self.clone, &["rev-parse", reference])
+    }
+
+    fn here(&self) -> BaseHere {
+        let joined = self.computer.store.joined_boards().expect("list");
+        let base = base_here(&self.computer.store, &joined[0]);
+        base.expect("read").expect("something has arrived")
+    }
+
+    /// Whether the next step would have the branch follow, that long from now.
+    fn is_due(&mut self, seconds: i64) -> bool {
+        let now = Timestamp::now() + SignedDuration::from_secs(seconds);
+        let store = &mut self.computer.store;
+        let claimed = store.claim_bases_to_follow(now, SignedDuration::ZERO);
+        claimed.expect("read") == ["demo"]
+    }
+}
+
+/// `mac` shares the board `demo`, and the others have joined it.
+struct Machines {
+    hub: TestHub,
+    mac: Computer,
+    repo: PathBuf,
+    demo: Board,
+}
+
+impl Machines {
+    fn new() -> Self {
+        let hub = TestHub::start();
+        let (mac, demo) = main_machine(&hub);
+        let repo = PathBuf::from(demo.repo_root.as_deref().expect("a repository"));
+        Self {
+            hub,
+            mac,
+            repo,
+            demo,
+        }
+    }
+
+    /// The others have what is on `mac`.
+    fn with<const N: usize>(names: [&'static str; N]) -> (Self, [Other; N]) {
+        let mut machines = Self::new();
+        let mut others = names.map(|name| Other::new(&mut machines.mac, &machines.demo, name));
+        for other in &mut others {
+            other.step();
+        }
+        machines.step();
+        for other in &mut others {
+            assert_eq!(other.get(), FastForward::Unchanged);
+        }
+        machines.step();
+        (machines, others)
+    }
+
+    fn step(&mut self) {
+        self.mac.check_in().expect("a step");
+    }
+
+    /// Commit a file on `mac`, as the human or a Finalizer does. Returns the commit.
+    fn commit(&self, name: &str) -> String {
+        std::fs::write(self.repo.join(name), name).expect("write");
+        git(&self.repo, &["add", name]);
+        git(&self.repo, &["commit", "-q", "-m", name]);
+        self.head()
+    }
+
+    fn head(&self) -> String {
+        git(&self.repo, &["rev-parse", "main"])
+    }
+
+    /// The messages about the Base Branch for a Machine.
+    fn sent_to(&self, name: &str) -> Vec<Message> {
+        let to = self.hub.machine_id(name);
+        let mut messages = self.hub.messages();
+        messages.retain(|message| message.kind == "base" && message.to == to);
+        messages
+    }
+
+    /// Those of them that it has not got yet.
+    fn waiting_for(&self, name: &str) -> Vec<Message> {
+        let mut messages = self.sent_to(name);
+        messages.retain(|message| !message.is_taken && !message.is_withdrawn);
+        messages
+    }
+
+    fn places(&self) -> Vec<(String, Place)> {
+        let board = &self.mac.store.shared_boards().expect("list")[0];
+        let base = base_elsewhere(&self.mac.store, board, &Config::default());
+        let base = base.expect("read").expect("somebody has joined");
+        assert_eq!((&*base.branch, base.commit), ("main", self.head()));
+        base.machines
+    }
+
+    fn place_of(&self, name: &str) -> (PlaceState, bool) {
+        let mut places = self.places().into_iter();
+        let (_, place) = places.find(|(machine, _)| machine == name).expect("listed");
+        (place.state, place.has_arrived)
+    }
+}
+
+fn commit_in(message: &Message) -> String {
+    let payload: Value = serde_json::from_str(&message.payload).expect("json");
+    assert_eq!(
+        (&payload["format"], &payload["branch"]),
+        (&1.into(), &"main".into())
+    );
+    payload["commit"].as_str().expect("a commit").to_string()
+}
+
+#[test]
+fn what_is_new_on_the_main_machine_gets_to_all_others() {
+    let (mut machines, [mut mini, mut air]) = Machines::with(["mini", "air"]);
+    let up_to_date = (PlaceState::UpToDate, true);
+    assert_eq!(machines.place_of("mini"), up_to_date);
+
+    for round in ["one", "two"] {
+        let before = machines.head();
+        machines.commit(round);
+        let new = machines.commit(&format!("{round}, second"));
+        assert_eq!(machines.place_of("mini"), (PlaceState::Behind(2), false));
+        machines.step();
+        for other in [&mut mini, &mut air] {
+            // Only what it lacks.
+            let sent = machines.sent_to(other.name).pop().expect("sent");
+            assert_eq!(commit_in(&sent), new);
+            let bundle = machines
+                .hub
+                .file("demo", sent.file.as_deref().expect("a file"));
+            let bundle = String::from_utf8_lossy(&bundle);
+            assert!(bundle.contains(&format!("\n-{before} ")), "{bundle}");
+
+            assert_eq!(other.get(), FastForward::Advanced(2));
+            assert_eq!([other.at("main"), other.at("hub/main")], [&*new; 2]);
+            assert_eq!(git(&other.clone, &["status", "--porcelain"]), "");
+            assert_eq!(other.here().outcome, Some(FastForward::Unchanged));
+        }
+        machines.step();
+        let names: Vec<String> = machines
+            .places()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, ["air", "mini"]);
+        assert_eq!(
+            [machines.place_of("mini"), machines.place_of("air")],
+            [up_to_date; 2]
+        );
+    }
+
+    // After that, nobody has anything to say any more.
+    let messages = machines.hub.messages().len();
+    machines.step();
+    for other in [&mut mini, &mut air] {
+        assert!(!other.is_due(3600));
+        other.step();
+    }
+    assert_eq!(machines.hub.messages().len(), messages);
+}
+
+#[test]
+fn a_machine_that_was_off_gets_only_the_last_state() {
+    let (mut machines, [mut mini, mut air]) = Machines::with(["mini", "air"]);
+    let before = machines.sent_to("air").len();
+    for name in ["one", "two", "three"] {
+        let new = machines.commit(name);
+        machines.step();
+        assert_eq!(mini.get(), FastForward::Advanced(1));
+        machines.step();
+        let waiting = machines.waiting_for("air");
+        assert_eq!(waiting.iter().map(commit_in).collect::<Vec<_>>(), [new]);
+    }
+    assert_eq!(machines.sent_to("air").len(), before + 3);
+    assert_eq!(machines.place_of("air"), (PlaceState::Behind(3), false));
+
+    assert_eq!(air.get(), FastForward::Advanced(3));
+    assert_eq!(air.at("main"), machines.head());
+    machines.step();
+    assert_eq!(machines.place_of("air"), (PlaceState::UpToDate, true));
+}
+
+/// Whatever is in the way, the commits are there, and nothing else has changed.
+#[test]
+fn the_work_of_the_human_stays_as_it_is_until_they_are_done_with_it() {
+    let (mut machines, [mut mini, mut air]) = Machines::with(["mini", "air"]);
+    machines.commit("shared");
+    machines.step();
+    for other in [&mut mini, &mut air] {
+        other.get();
+    }
+    std::fs::write(mini.clone.join("shared"), "not committed").expect("write");
+    std::fs::write(air.clone.join("own"), "own").expect("write");
+    git(&air.clone, &["add", "own"]);
+    git(&air.clone, &["commit", "-q", "-m", "own"]);
+    let before = [mini.at("main"), air.at("main")];
+
+    let new = machines.commit("new");
+    machines.step();
+    let stayed = [mini.get(), air.get()];
+    machines.step();
+
+    assert_eq!([mini.at("hub/main"), air.at("hub/main")], [&*new; 2]);
+    assert_eq!([mini.at("main"), air.at("main")], before);
+    let changed = std::fs::read_to_string(mini.clone.join("shared")).expect("read");
+    assert_eq!(changed, "not committed");
+    let checkout = mini.clone.canonicalize().expect("the clone");
+    let reasons = [
+        Reason::UncommittedChanges { checkout },
+        Reason::OwnCommits(1),
+    ];
+    for ((outcome, reason), other) in stayed.into_iter().zip(reasons).zip([&mini, &air]) {
+        let expected = FastForward::Stayed { reason, behind: 1 };
+        assert_eq!(outcome, expected);
+        assert_eq!(other.here().outcome, Some(expected));
+    }
+    assert_eq!(machines.place_of("mini"), (PlaceState::Behind(1), true));
+    assert_eq!(machines.place_of("air"), (PlaceState::OwnCommits, true));
+
+    // It tries again by itself, and only says something if that has changed anything.
+    let messages = machines.hub.messages().len();
+    assert!(!mini.is_due(0) && mini.is_due(60));
+    assert!(matches!(mini.get(), FastForward::Stayed { .. }));
+    assert_eq!(machines.hub.messages().len(), messages);
+    git(&mini.clone, &["checkout", "-q", "shared"]);
+    assert_eq!(mini.here().outcome, Some(FastForward::Advanced(1)));
+    assert_eq!(mini.get(), FastForward::Advanced(1));
+    assert_eq!(mini.at("main"), new);
+    assert!(!mini.is_due(3600));
+    machines.step();
+    assert_eq!(machines.place_of("mini"), (PlaceState::UpToDate, true));
+}
+
+#[test]
+fn a_rewritten_history_moves_no_branch_of_another_machine() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    let kept = machines.head();
+    let old = machines.commit("one");
+    machines.step();
+    mini.get();
+    git(&machines.repo, &["reset", "-q", "--hard", &kept]);
+    let new = machines.commit("other");
+    machines.step();
+    let expected = FastForward::Stayed {
+        reason: Reason::Rewritten { own: 0 },
+        behind: 1,
+    };
+    assert_eq!(mini.get(), expected);
+    machines.step();
+    assert_eq!(
+        [mini.at("main"), mini.at("hub/main")],
+        [old.clone(), new.clone()]
+    );
+    assert_eq!(machines.place_of("mini"), (PlaceState::Rewritten(1), true));
+
+    // Also back to what is a part of the history there.
+    git(&machines.repo, &["reset", "-q", "--hard", &kept]);
+    machines.step();
+    mini.get();
+    machines.step();
+    assert_eq!([mini.at("main"), mini.at("hub/main")], [old, kept]);
+    assert_eq!(machines.place_of("mini"), (PlaceState::Rewritten(0), true));
+
+    // The human there goes along.
+    git(&mini.clone, &["reset", "-q", "--hard", "hub/main"]);
+    assert_eq!(mini.get(), FastForward::Unchanged);
+    machines.step();
+    assert_eq!(machines.place_of("mini"), (PlaceState::UpToDate, true));
+}
+
+/// What a Machine has said may not be true any more, for example after a new clone.
+#[test]
+fn what_builds_on_commits_that_are_not_there_is_sent_again() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    let kept = machines.commit("one");
+    machines.step();
+    mini.get();
+    machines.step();
+    git(&mini.clone, &["checkout", "-q", "-B", "main", "main~1"]);
+    git(&mini.clone, &["update-ref", "-d", "refs/remotes/hub/main"]);
+    git(&mini.clone, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&mini.clone, &["gc", "-q", "--prune=now"]);
+    let is_there = |commit: &str| rev_parse(&mini.clone, commit).is_some();
+    assert!(!is_there(&kept));
+
+    let new = machines.commit("two");
+    machines.step();
+    mini.step();
+    let mut followed = follow(&mut mini.computer.store, Some("demo")).expect("follow");
+    let (_, result) = followed.remove(0).result.expect("something has arrived");
+    let error = result.expect_err("it lacks a commit").to_string();
+    assert!(error.contains(&kept), "{error}");
+    let here = mini.here();
+    assert_eq!(here.outcome, None);
+    assert!(here.problem.expect("a problem").contains(&kept));
+
+    mini.step();
+    machines.step();
+    assert_eq!(mini.get(), FastForward::Advanced(2));
+    assert_eq!(mini.at("main"), new);
+    assert_eq!(mini.here().problem, None);
+    machines.step();
+    assert_eq!(machines.place_of("mini"), (PlaceState::UpToDate, true));
+
+    // If it lacks them again it gets them again, but not if that has not helped.
+    let joined = mini.computer.store.joined_boards().expect("list").remove(0);
+    let mut say_what_is_there = |commits: &[String]| {
+        let before = machines.sent_to("mini").len();
+        let store = &mut mini.computer.store;
+        tell(store, &joined.hub_id, &joined.main_machine_id, commits).expect("write");
+        mini.step();
+        machines.step();
+        mini.step();
+        machines.sent_to("mini").len() - before
+    };
+    assert_eq!(say_what_is_there(std::slice::from_ref(&kept)), 1);
+    assert_eq!(say_what_is_there(&[kept]), 0);
+    assert_eq!(say_what_is_there(&[new]), 0, "it has all");
+}
+
+/// The Hub drops all messages for a Machine that leaves a board, also those on their way.
+#[test]
+fn a_machine_that_comes_back_gets_what_was_lost_when_it_left() {
+    let (mut machines, [mut mini, _air]) = Machines::with(["mini", "air"]);
+    let new = machines.commit("one");
+    machines.step();
+    machines.hub.leave("demo", "mini");
+    mini.join();
+    mini.step();
+    machines.step();
+    assert_eq!(mini.get(), FastForward::Advanced(1));
+    assert_eq!(mini.at("main"), new);
+
+    // Nobody sends anything to one that has left for good.
+    machines.hub.leave("demo", "mini");
+    let sent = machines.hub.messages().len();
+    machines.commit("two");
+    machines.step();
+    assert_eq!(machines.hub.messages().len(), sent + 1, "for `air`");
+    assert_eq!(
+        machines
+            .mac
+            .store
+            .message_status()
+            .expect("status")
+            .last_problem,
+        None
+    );
+    let places = machines.places();
+    assert_eq!(places.len(), 1, "{places:?}");
+}
+
+#[test]
+fn the_hub_does_not_forget_what_waits_for_a_machine_that_is_off_for_long() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    machines.commit("one");
+    machines.step();
+    let first = machines.waiting_for("mini");
+    machines.step();
+    assert_eq!(machines.waiting_for("mini"), first);
+    let database = machines.mac.dir.path().join("scrum.db");
+    let database = Connection::open(database).expect("open");
+    let age = |days: i64| {
+        let at = Timestamp::now() - SignedDuration::from_hours(days * 24);
+        let changed = database.execute("UPDATE sent_base SET sent_at = ?1", [at.to_string()]);
+        assert_eq!(changed.expect("write"), 1);
+    };
+    age(19);
+    machines.step();
+    assert_eq!(machines.waiting_for("mini"), first);
+    age(21);
+    machines.step();
+    let second = machines.waiting_for("mini");
+    assert_eq!(second.len(), 1);
+    assert_ne!(second[0].id, first[0].id);
+
+    // One that is up to date needs none, however long ago that was.
+    mini.get();
+    machines.step();
+    age(21);
+    let sent = machines.sent_to("mini").len();
+    machines.step();
+    assert_eq!(machines.sent_to("mini").len(), sent);
+}
+
+/// The process can end at any request, before the Hub has done what it asks for or after that.
+#[test]
+fn it_arrives_wherever_the_process_of_the_main_machine_stops() {
+    let try_it = |count: usize, is_done: bool| {
+        let case = format!("after {count}, {is_done}");
+        let (mut machines, [mut mini]) = Machines::with(["mini"]);
+        let first = machines.commit("one");
+        machines.step();
+        machines.commit("two");
+        machines.hub.cut_off(Some((count, is_done)));
+        let _ = machines.mac.check_in();
+        let was_cut = machines.hub.is_cut_off();
+        machines.hub.cut_off(None);
+
+        // What the first message says is right again now.
+        git(&machines.repo, &["reset", "-q", "--hard", &first]);
+        let_a_minute_pass(&machines);
+        machines.step();
+        assert_eq!(machines.waiting_for("mini").len(), 1, "{case}");
+        mini.get();
+        let there = [mini.at("main"), mini.at("hub/main")];
+        assert_eq!(there, [&*first; 2], "{case}");
+        was_cut
+    };
+    let next = AtomicUsize::new(0);
+    let most = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let count = next.fetch_add(1, Ordering::Relaxed);
+                    let was_cut = [false, true].map(|is_done| try_it(count, is_done));
+                    if was_cut == [false; 2] {
+                        break;
+                    }
+                    most.fetch_max(count, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    // Among them are taking back the first message, and uploading and sending the second.
+    let most = most.into_inner();
+    assert!(most > 7, "{most}");
+}
+
+/// Whatever has failed can be tried again now.
+fn let_a_minute_pass(machines: &Machines) {
+    let database = Connection::open(machines.mac.dir.path().join("scrum.db")).expect("open");
+    let earlier = "2020-01-01T00:00:00Z";
+    let update = "UPDATE outgoing_message SET retry_at = ?1 WHERE retry_at IS NOT NULL";
+    database.execute(update, [earlier]).expect("write");
+}
+
+#[test]
+fn a_board_that_nobody_has_joined_costs_nothing() {
+    let mut machines = Machines::new();
+    let requests = |machines: &mut Machines| {
+        let before = machines.hub.requests().len();
+        machines.step();
+        machines.hub.requests().split_off(before)
+    };
+    let usual = requests(&mut machines);
+    machines.commit("one");
+    assert_eq!(requests(&mut machines), usual);
+    let mut watch = BaseWatch::default();
+    let no_config = || -> Config { panic!("nothing is read") };
+    assert!(!watch.has_news(&machines.mac.store, &no_config));
+    let board = &machines.mac.store.shared_boards().expect("list")[0];
+    let base = base_elsewhere(&machines.mac.store, board, &Config::default());
+    assert_eq!(base.expect("read"), None);
+
+    // One that everybody has costs no request either.
+    let (mut machines, _others) = Machines::with(["mini"]);
+    assert_eq!(requests(&mut machines), usual);
+}
+
+#[test]
+fn a_look_finds_out_that_the_branch_has_moved() {
+    let (machines, _others) = Machines::with(["mini"]);
+    let mut watch = BaseWatch::default();
+    let store = &machines.mac.store;
+    let run = |args: &[&str]| git(&machines.repo, args);
+    let main = "[worktree]\nbase_branch = \"main\"";
+    for settings in ["", main] {
+        let config = || toml::from_str::<Config>(settings).expect("a config");
+        let mut has_news = || watch.has_news(store, &config);
+        has_news();
+        assert!(!has_news(), "{settings}");
+        machines.commit(&format!("one {}", settings.len()));
+        assert!(has_news(), "{settings}");
+        assert!(!has_news(), "{settings}");
+        run(&["commit", "-q", "--allow-empty", "--amend", "-m", "other"]);
+        assert!(has_news(), "{settings}");
+        // Git moves all branches to one file, and later on back again.
+        run(&["pack-refs", "--all"]);
+        has_news();
+        run(&["update-ref", "refs/heads/main", "main~1"]);
+        assert!(has_news(), "{settings}");
+        run(&["branch", "-f", "another"]);
+        assert!(!has_news(), "{settings}: that is not the base branch");
+    }
+    // Without a setting, it is whatever the main checkout is on.
+    let config = Config::default;
+    watch.has_news(store, &config);
+    run(&["switch", "-q", "another"]);
+    assert!(watch.has_news(store, &config));
+}
+
+#[test]
+fn a_message_from_a_board_that_was_not_joined_has_no_effect() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    let joined = mini.computer.store.joined_boards().expect("list").remove(0);
+    mini.computer
+        .store
+        .leave_board(joined.board_id)
+        .expect("leave");
+    machines.commit("one");
+    machines.step();
+    mini.step();
+    let states = mini.computer.store.message_states();
+    let (_, state, why) = states.last().expect("a message");
+    assert_eq!(state, "ignored", "{why:?}");
+    assert!(
+        follow(&mut mini.computer.store, None)
+            .expect("follow")
+            .is_empty()
+    );
+    let error = follow(&mut mini.computer.store, Some("demo")).expect_err("not joined");
+    assert!(
+        error.to_string().contains("has not joined a board demo"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_clone_without_the_branch_only_gets_the_commits() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    git(&mini.clone, &["branch", "-m", "main", "mine"]);
+    let new = machines.commit("one");
+    machines.step();
+    let expected = FastForward::Stayed {
+        reason: Reason::NoBranch,
+        // There is nothing here to compare it with.
+        behind: 2,
+    };
+    assert_eq!(mini.get(), expected);
+    assert_eq!(mini.at("hub/main"), new);
+    machines.step();
+    assert!(machines.place_of("mini").1);
+}

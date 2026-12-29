@@ -339,6 +339,7 @@ const OTHERS: &[&str] = &[
     "doctor",
     "hub connect",
     "hub disconnect",
+    "hub follow",
     "hub invite",
     "hub revoke",
     "hub run",

@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 42;
+pub const SCHEMA_VERSION: i64 = 43;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -252,8 +252,13 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     }
 
     if version < 42 {
-        add_columns(conn, SCHEMA_V42_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V42)?;
         conn.pragma_update(None, "user_version", 42)?;
+    }
+
+    if version < 43 {
+        add_columns(conn, SCHEMA_V43_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 43)?;
     }
 
     Ok(())
@@ -1202,7 +1207,46 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_current_received_dispatch
 CREATE INDEX IF NOT EXISTS idx_received_dispatch_item ON received_dispatch(item_id);
 "#;
 
-/// v42 (M16) adds what the two computers of a Dispatch have said and heard about its agent. An
+/// v42 (M16) records how the Base Branch gets from the Main Machine to the others.
+///
+/// `sent_base` is about the boards that this computer shares: what it has sent last to each
+/// Machine that has joined one. `head` is the commit that `branch` was at, `message_id` is the
+/// message that says so, and `built_on` has the commits that the Machine had told of until
+/// then, as a JSON array. `unsure` says that the message may have no effect any more, so the
+/// next step finds out.
+///
+/// `received_base` is about the boards that it has joined: the newest message, which replaces
+/// the one before. The branch here is to follow it at `try_at`, which is NULL once it has.
+/// `told` has the commits that the Main Machine was told of after that, and `problem` is what
+/// went wrong the last time.
+///
+/// Like the messages, this is between the computer and the Hub, so it is not backed up or
+/// restored.
+const SCHEMA_V42: &str = r#"
+CREATE TABLE IF NOT EXISTS sent_base (
+  hub_board_id TEXT NOT NULL,
+  machine_id TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  head TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  built_on TEXT NOT NULL,
+  sent_at TEXT NOT NULL,
+  unsure INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (hub_board_id, machine_id)
+);
+CREATE TABLE IF NOT EXISTS received_base (
+  hub_board_id TEXT PRIMARY KEY,
+  branch TEXT NOT NULL,
+  head TEXT NOT NULL,
+  file TEXT,
+  message_id TEXT NOT NULL,
+  try_at TEXT,
+  told TEXT,
+  problem TEXT
+);
+"#;
+
+/// v43 (M16) adds what the two computers of a Dispatch have said and heard about its agent. An
 /// earlier version has not told anything, so there is nothing to fill in.
 ///
 /// `dispatch.agent_status` is how the agent is, as its Machine said last. That was written at
@@ -1213,7 +1257,7 @@ CREATE INDEX IF NOT EXISTS idx_received_dispatch_item ON received_dispatch(item_
 /// the agent, and `told_at` when its last message about the agent or an Impediment was written.
 ///
 /// Like the rest of the two tables, none of it is backed up or restored.
-const SCHEMA_V42_COLUMNS: &[(&str, &str, &str)] = &[
+const SCHEMA_V43_COLUMNS: &[(&str, &str, &str)] = &[
     ("dispatch", "agent_status", "TEXT"),
     ("dispatch", "agent_status_at", "TEXT"),
     ("dispatch", "impediment_at", "TEXT"),
