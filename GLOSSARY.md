@@ -93,6 +93,10 @@ _Avoid_: CI run, build, test run
 The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address. An item that is at another **Machine** goes back there; the **Dispatch** goes on.
 _Avoid_: Changes requested, retry, reopen
 
+**Earlier Work**:
+What somebody has done on an item before it is started again: the commits on its branch that the **Base Branch** lacks, and the changes that nobody has committed. The next **Developer Agent** goes on with it, also at another **Machine**. After a **Rework** it is just the work. In Chinese it is 已有的进度.
+_Avoid_: Progress, partial work, checkpoint, WIP
+
 **Your Turn**:
 When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, its **Reviewer** or **Finalizer** is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance**, the merge or a start from the **Start Queue** could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
 _Avoid_: Attention needed, alert, action required

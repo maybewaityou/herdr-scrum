@@ -645,8 +645,8 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(target_key))
     }
 
-    /// What `mark_always_worktree` does, for tests that need nothing else of a Dispatch.
-    #[cfg(test)]
+    /// What `mark_always_worktree` does, for an item that nobody dispatches: what was done on it
+    /// before is on its branch.
     pub fn set_always_worktree(
         &mut self,
         board_id: i64,

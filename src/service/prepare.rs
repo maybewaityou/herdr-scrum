@@ -159,7 +159,7 @@ fn files_to_copy(source: &Path, worktree: &Path) -> anyhow::Result<IncludedFiles
     Ok(IncludedFiles { copy, not_ignored })
 }
 
-fn split_paths(output: &[u8]) -> impl Iterator<Item = PathBuf> {
+pub(super) fn split_paths(output: &[u8]) -> impl Iterator<Item = PathBuf> {
     output
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
@@ -169,7 +169,7 @@ fn split_paths(output: &[u8]) -> impl Iterator<Item = PathBuf> {
 /// Whether `path` can be created in `root` without touching what is there.
 ///
 /// A file or link in place of one of its directories is in the way as well.
-fn is_free(root: &Path, path: &Path) -> bool {
+pub(super) fn is_free(root: &Path, path: &Path) -> bool {
     let mut current = root.to_path_buf();
     for component in path.components() {
         current.push(component);

@@ -10,8 +10,8 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
     Acceptance, Assignment, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-    EventKind, FollowUp, Item, Rework, ReworkBy, Status, event_note, reworks_since_acceptance,
-    short_commit,
+    EventKind, FollowUp, Item, Message, Rework, ReworkBy, Status, event_note,
+    reworks_since_acceptance, short_commit,
 };
 use crate::herdr::client::HerdrError;
 use crate::herdr::{Agent, Herdr};
@@ -21,8 +21,10 @@ use crate::store::{NewAgentLink, NewReview, NewRework, Store, StoreError};
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
 use super::board_pane::{close_tab, close_workspace};
 use super::boot::{Boot, close_waiting, is_waiting};
+use super::bundle::Destination;
 use super::completion::{follow_up_section, report_instructions, review_section};
 use super::dod::{PassedChecks, head};
+use super::earlier_work::EarlierWork;
 use super::finalize::own_command;
 use super::finish_steps::Finish;
 use super::moves::guard_blockers;
@@ -34,8 +36,8 @@ use super::rework::{
     review_brief_section,
 };
 use super::worktree::{
-    CREATION_LIMIT, base_branch_for_start, commit_for_start, hold_worktrees, item_worktree_path,
-    local_branch_exists, started_base_branch,
+    CREATION_LIMIT, base_branch_for_start, commit_for_start, configured_or_current_branch,
+    hold_worktrees, item_worktree_path, local_branch_exists, started_base_branch,
 };
 
 #[derive(Debug, Clone)]
@@ -56,6 +58,9 @@ pub struct StartOptions {
     /// The Base Branch on the Main Machine that has dispatched the item to this computer. Here,
     /// a branch of this name may be older or missing: the agent merges what has come from there.
     pub hub_base: Option<String>,
+    /// The Earlier Work that the Main Machine has sent with the item, once this computer has
+    /// [taken it over](EarlierWork::take_over). `None` means whatever there is here.
+    pub earlier_work: Option<EarlierWork>,
     /// How to prepare the worktree; the other modes do not use it.
     pub setup: SetupSettings,
     /// Custom task brief; `None` uses the built-in template in
@@ -81,6 +86,7 @@ impl Default for StartOptions {
             base_branch: None,
             from_commit: None,
             hub_base: None,
+            earlier_work: None,
             setup: SetupSettings::default(),
             prompt_template: None,
             language: AgentLanguage::English,
@@ -108,6 +114,7 @@ impl StartOptions {
             base_branch: config.base_branch_for(&board.slug),
             from_commit: None,
             hub_base: None,
+            earlier_work: None,
             setup: config.setup_for(&board.slug),
             prompt_template: config
                 .start_prompt_template()
@@ -150,6 +157,8 @@ pub struct StartOutcome {
     pub agent_args: Vec<String>,
     pub dry_run: bool,
     pub prompt_error: Option<String>,
+    /// What the agent goes on with, if somebody has worked on the item before.
+    pub earlier_work: Option<Message>,
     /// Non-fatal notice, for example a worktree start falling back to the
     /// default mode because the board is not a Git working tree.
     pub warning: Option<String>,
@@ -423,6 +432,17 @@ fn launch(
         Occasion::ByHand | Occasion::Turn(_) => options.workspace_mode,
     }
     .for_item(item);
+    let mut earlier_work = match (occasion, &options.earlier_work) {
+        // It goes back to where it was, and its brief has more to say than this.
+        (Occasion::Rework(_), _) => None,
+        (_, Some(taken_over)) => Some(taken_over.clone()),
+        _ => find_earlier_work(store, board, item, requested, options)?,
+    };
+    // Nowhere else would the agent find it.
+    let requested = match &earlier_work {
+        Some(_) => WorkspaceMode::Worktree,
+        None => requested,
+    };
 
     let Launch {
         repo_root,
@@ -443,6 +463,26 @@ fn launch(
     let wanted = options.from_commit.as_deref();
     let from_commit = commit_for_start(repo, item, branch.as_deref(), wanted)?;
     let steps = finish_steps(board, item, effective_mode, base_branch.as_deref(), options);
+    let what_was_done = earlier_work.as_ref().zip(base_branch.as_deref());
+    let what_was_done = what_was_done.map_or_else(String::new, |(earlier, base)| {
+        // What the agent merges in the end, see `finish_steps`.
+        let at_hub = options.hub_base.as_ref().map(|base| format!("hub/{base}"));
+        earlier.brief_section(at_hub.as_deref().unwrap_or(base), &options.language)
+    });
+    let goes_on = earlier_work
+        .as_ref()
+        .map(|earlier| earlier.message(&item.key));
+    let warning = join_warnings([
+        warning,
+        earlier_work.as_ref().and_then(|earlier| {
+            let other = earlier.other()?;
+            Some(format!(
+                "there is other work on {}, which its agent does not begin with; it is kept at \
+                 {other}",
+                item.key
+            ))
+        }),
+    ]);
     let setup = branch.as_ref().and(options.setup.command.clone());
     let herdr = Herdr::new();
 
@@ -471,11 +511,13 @@ fn launch(
                 &steps,
                 &options.language,
                 &options.dod,
-                &rework_section(store, item, rework, &options.language)?,
+                &what_was_done,
+                &rework_section(store, item, rework, options)?,
             ),
             agent_args: options.agent_args.clone(),
             dry_run: true,
             prompt_error: None,
+            earlier_work: goes_on,
             warning,
             left_open: LeftOpen::default(),
         });
@@ -498,6 +540,10 @@ fn launch(
     // stays behind, and the next start has to know what it was cut from.
     if let Some(base_branch) = &base_branch {
         store.record_base_branch(board.id, &item.key, base_branch)?;
+    }
+    if earlier_work.is_some() && options.workspace_mode.for_item(&item) != requested {
+        // Whoever reviews and merges it has to find the worktree as well.
+        store.set_always_worktree(board.id, &item.key, true)?;
     }
     let mut target = create_target(
         store,
@@ -524,7 +570,9 @@ fn launch(
     // could still get this far.
     let mut prepared = Prepared::default();
     if effective_mode == WorkspaceMode::Worktree {
-        prepared = match prepare_target(board, &item, repo, &mut target, &options.setup, report) {
+        let earlier = earlier_work.as_mut();
+        let setup = &options.setup;
+        prepared = match prepare_target(board, &item, repo, &mut target, earlier, setup, report) {
             Ok(prepared) => prepared,
             Err(error) => {
                 close_start_target(&herdr, &target);
@@ -545,7 +593,7 @@ fn launch(
         };
     }
 
-    let reworks = match rework_section(store, &item, rework, &options.language) {
+    let reworks = match rework_section(store, &item, rework, options) {
         Ok(reworks) => reworks,
         Err(error) => {
             close_start_target(&herdr, &target);
@@ -569,6 +617,7 @@ fn launch(
         &steps,
         &options.language,
         &options.dod,
+        &what_was_done,
         &reworks,
     );
 
@@ -667,9 +716,54 @@ fn launch(
         agent_args: options.agent_args.clone(),
         dry_run: false,
         prompt_error,
-        warning: warning.or(prepared.warning.take()),
+        earlier_work: goes_on,
+        warning: join_warnings([warning, prepared.warning.take()]),
         left_open,
     })
+}
+
+/// The Earlier Work on an item of this computer that is about to be started in the mode
+/// `requested`. In the others, nobody looks at the branch of the item unless it has any.
+fn find_earlier_work(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    requested: WorkspaceMode,
+    options: &StartOptions,
+) -> anyhow::Result<Option<EarlierWork>> {
+    // What is wrong with the repository is said later.
+    let Some(repo) = board.repo_root.as_deref().map(Path::new) else {
+        return Ok(None);
+    };
+    let branch = worktree_branch(board, item);
+    if !repo.is_dir() || !is_git_worktree(repo) || !local_branch_exists(repo, &branch) {
+        return Ok(None);
+    }
+    let find = || {
+        let base = match &options.hub_base {
+            Some(base) => Destination::Branch(base).reference(),
+            None => {
+                let configured = options.base_branch.as_deref();
+                let base = base_branch_for_start(repo, item, &branch, configured)?;
+                format!("refs/heads/{base}")
+            }
+        };
+        EarlierWork::find(store, board, item, repo, &base)
+    };
+    if requested == WorkspaceMode::Worktree {
+        return find();
+    }
+    // The agent works in the main checkout then, and has it there.
+    let current = configured_or_current_branch(repo, None).ok();
+    if current.as_ref() == Some(&branch) {
+        return Ok(None);
+    }
+    Ok(find().unwrap_or_default())
+}
+
+fn join_warnings<const N: usize>(warnings: [Option<String>; N]) -> Option<String> {
+    let warnings: Vec<String> = warnings.into_iter().flatten().collect();
+    (!warnings.is_empty()).then(|| warnings.join("; "))
 }
 
 /// Unlink `item` from an earlier agent, so that it can be started again. Refused if that is
@@ -711,12 +805,14 @@ pub(super) fn clear_stale_link(
     Ok((store.unlink_item(board.id, &item.key)?, left_open))
 }
 
-/// Prepare the worktree that `target` was opened for.
+/// Prepare the worktree that `target` was opened for. The Earlier Work comes first: the setup
+/// may depend on it.
 fn prepare_target(
     board: &Board,
     item: &Item,
     repo: &Path,
     target: &mut StartTarget,
+    earlier_work: Option<&mut EarlierWork>,
     setup: &SetupSettings,
     report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<Prepared> {
@@ -728,6 +824,9 @@ fn prepare_target(
         .worktree_path
         .as_deref()
         .ok_or_else(|| anyhow!("Herdr did not say where the worktree of {} is", item.key))?;
+    if let Some(earlier_work) = earlier_work {
+        earlier_work.restore(Path::new(worktree))?;
+    }
     prepare(repo, Path::new(worktree), setup, report).context("prepare the worktree")
 }
 
@@ -747,13 +846,17 @@ fn reload_startable(
 }
 
 /// What the brief says about every Rework: the recorded ones and the one that this
-/// launch is for.
+/// launch is for. If the Main Machine has sent Earlier Work, the description of the item has
+/// them already.
 fn rework_section(
     store: &Store,
     item: &Item,
     current: Option<NewRework<'_>>,
-    language: &AgentLanguage,
+    options: &StartOptions,
 ) -> anyhow::Result<String> {
+    if options.earlier_work.is_some() {
+        return Ok(String::new());
+    }
     let mut reworks = store.reworks(item.id)?;
     reworks.extend(current.map(|rework| Rework {
         at: Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
@@ -761,6 +864,7 @@ fn rework_section(
         reason: rework.reason.to_string(),
     }));
     let unmerged_base = current.and_then(|rework| rework.unmerged_base);
+    let language = &options.language;
     Ok(rework_brief_section(&reworks, unmerged_base, language))
 }
 
@@ -911,6 +1015,7 @@ pub fn request_review(
             agent_args: options.agent_args.clone(),
             dry_run: true,
             prompt_error: None,
+            earlier_work: None,
             warning,
             left_open: LeftOpen::default(),
         });
@@ -1041,6 +1146,7 @@ pub fn request_review(
         agent_args: options.agent_args.clone(),
         dry_run: false,
         prompt_error: None,
+        earlier_work: None,
         warning,
         left_open: LeftOpen::default(),
     })
@@ -2180,7 +2286,7 @@ Points: {points}\n\
 Repository: {repo_root}\n\n\
 Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
-{rework_reasons}{definition_of_done}\
+{earlier_work}{rework_reasons}{definition_of_done}\
 Instructions:\n\
 - Implement the item in this repository.\n\
 - Run the relevant tests.\n\
@@ -2196,7 +2302,7 @@ pub const DEFAULT_PROMPT_TEMPLATE_ZH: &str = "\
 仓库：{repo_root}\n\n\
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
-{rework_reasons}{definition_of_done}\
+{earlier_work}{rework_reasons}{definition_of_done}\
 要求：\n\
 - 在本仓库中实现该工作项。\n\
 - 运行相关测试。\n\
@@ -2222,6 +2328,7 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
     "description",
     "acceptance",
     "commit_instructions",
+    "earlier_work",
     "rework_reasons",
     "definition_of_done",
     "report_instructions",
@@ -2273,6 +2380,7 @@ fn build_prompt_with_dod(
     finish_steps: &[String],
     language: &AgentLanguage,
     dod: &[DodItem],
+    earlier_work: &str,
     rework_section: &str,
 ) -> String {
     let none = if language.is_chinese() {
@@ -2301,16 +2409,19 @@ fn build_prompt_with_dod(
             item.acceptance.clone().unwrap_or_else(|| none.to_string()),
         ),
         ("commit_instructions", finish_steps.concat()),
+        ("earlier_work", earlier_work.to_string()),
         ("rework_reasons", rework_section.to_string()),
         ("definition_of_done", dod_brief_section(dod, language)),
         ("report_instructions", report.clone()),
     ];
     let mut prompt = expand_prompt_template(template, &values);
-    // The reasons are what the new agent is started for, so a custom brief that
-    // omits the placeholder still carries them.
-    if !prompt.contains(rework_section.trim_end()) {
-        prompt.push_str("\n\n");
-        prompt.push_str(rework_section);
+    // An agent that does not know what is there begins from scratch, and the reasons are what a
+    // new one is started for. So a custom brief that omits these placeholders still carries them.
+    for section in [earlier_work, rework_section] {
+        if !prompt.contains(section.trim_end()) {
+            prompt.push_str("\n\n");
+            prompt.push_str(section);
+        }
     }
     // Like the commit step, the DoD is part of the contract: a custom brief
     // that omits the placeholder still carries it.
@@ -2461,7 +2572,17 @@ mod tests {
             ..StartOptions::default()
         };
         let steps = finish_steps(&board(), item, mode, None, &options);
-        build_prompt_with_dod(item, "demo", repo_root, template, &steps, language, &[], "")
+        build_prompt_with_dod(
+            item,
+            "demo",
+            repo_root,
+            template,
+            &steps,
+            language,
+            &[],
+            "",
+            "",
+        )
     }
 
     #[test]
@@ -2585,7 +2706,7 @@ mod tests {
                 let brief = |steps: &[String]| {
                     let (item, dod) = (item(), &options.dod);
                     build_prompt_with_dod(
-                        &item, "demo", "/repo", template, steps, &language, dod, "",
+                        &item, "demo", "/repo", template, steps, &language, dod, "", "",
                     )
                 };
                 let prompt = brief(&worktree);
@@ -3124,6 +3245,53 @@ mod tests {
     }
 
     #[test]
+    fn every_brief_carries_the_earlier_work_once() {
+        let brief = |template: &str, language: &AgentLanguage, section: &str| {
+            build_prompt_with_dod(
+                &item(),
+                "demo",
+                "/repo",
+                template,
+                &[],
+                language,
+                &[],
+                section,
+                "",
+            )
+        };
+        for (language, there, here) in [
+            (
+                AgentLanguage::English,
+                "Earlier work: an agent has already done a part of this item, on the machine `mini`. ",
+                "Earlier work: an agent has already done a part of this item, on this computer. ",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "已有的进度：之前的 Agent 在机器 `mini` 上已经做过一部分。",
+                "已有的进度：之前的 Agent 在这台电脑上已经做过一部分。",
+            ),
+        ] {
+            let built_in = default_prompt_template(&language);
+            for (from, opening) in [(Some("mini"), there), (None, here)] {
+                let section = EarlierWork::for_brief(from).brief_section("main", &language);
+                for template in [built_in, "Do {key}", "{earlier_work}\nDo {key}"] {
+                    let prompt = brief(template, &language, &section);
+                    for part in [opening, "`git log main..HEAD`", "`git diff HEAD`"] {
+                        assert_eq!(prompt.matches(part).count(), 1, "{part}: {prompt}");
+                    }
+                }
+            }
+            // Without any, the brief has nothing instead of it, not even an empty line.
+            let without = built_in.replace("{earlier_work}", "");
+            assert_eq!(
+                brief(built_in, &language, ""),
+                brief(&without, &language, "")
+            );
+        }
+        assert!(unknown_prompt_placeholders("{earlier_work}").is_empty());
+    }
+
+    #[test]
     fn every_brief_carries_the_rework_reasons_once() {
         let rework = |by, reason: &str| Rework {
             at: "2026-12-20T10:00:00Z".to_string(),
@@ -3143,6 +3311,7 @@ mod tests {
                 &[],
                 language,
                 &[],
+                "",
                 &rework_brief_section(reworks, None, language),
             )
         };

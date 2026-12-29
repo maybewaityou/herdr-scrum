@@ -10,12 +10,12 @@ use ring::digest;
 use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
-use crate::common::{git, git_run, list_agent, list_agents, wait_until, with_git};
+use crate::common::{git, git_run, list_agent, list_agents, wait_until, with_git, write_config};
 use crate::dispatches::{database, item};
 use crate::joined_boards::Machines;
 use crate::messages::signed;
 use crate::reports_from_machines::{
-    CHECKS, commit_of_item, keep_herdr_log, ran, review_and_merge, run_tab, tab_commands,
+    CHECKS, commit_of_item, keep_herdr_log, ran, review_and_merge, run_tab, tab, tab_commands,
 };
 use crate::test_dispatch::{TestDispatch, dispatched};
 use crate::test_hub::{Message, TestHub};
@@ -1054,6 +1054,206 @@ fn an_item_that_comes_back_to_a_machine_goes_on_with_what_is_there() {
     assert_eq!(git(&repo, &["rev-parse", BRANCH]), second);
     let commits = git(&repo, &["rev-list", BRANCH]);
     assert!(commits.contains(&first), "{commits}");
+}
+
+/// An item that somebody has begun on `mac`, in a worktree of its own there.
+impl Mini {
+    fn begun_on_mac(&self) -> PathBuf {
+        let repo = self.machines.mac.path("demo");
+        fs::write(repo.join("code"), "as it was\n").expect("write");
+        fs::write(repo.join("old"), "").expect("write");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "--quiet", "-m", "code"]);
+        let worktree = self.machines.mac.path("worktree");
+        let to = worktree.to_str().expect("UTF-8");
+        git_run(&repo, &["worktree", "add", "--quiet", "-B", BRANCH, to]);
+        fs::write(worktree.join("one"), "").expect("write");
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "--quiet", "-m", "one"]);
+        fs::write(worktree.join("code"), "half done\n").expect("write");
+        fs::write(worktree.join("new"), "new\n").expect("write");
+        fs::remove_file(worktree.join("old")).expect("remove");
+        worktree
+    }
+
+    /// Start S-1 on `mini`, up to the answer.
+    fn start_from_mac(&self) -> String {
+        let mac = &self.machines.mac;
+        mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+        self.step();
+        let said = self.run_tab();
+        self.step();
+        self.step_of_mac();
+        let status = &self.shown_on_mac()["item"]["status"];
+        assert_eq!(status, "in_progress", "{:?}", self.answer());
+        said
+    }
+
+    fn brief_of_last_agent(&self) -> String {
+        let log = fs::read_to_string(&self.log).unwrap_or_default();
+        let (_, brief) = log.rsplit_once("agent prompt ").expect("a brief");
+        brief.to_string()
+    }
+}
+
+const AS_BEGUN: &str = "M code\n D old\n?? new";
+
+fn status(worktree: &Path) -> String {
+    git(worktree, &["status", "--porcelain"])
+}
+
+fn read(worktree: &Path, name: &str) -> String {
+    fs::read_to_string(worktree.join(name)).expect("read")
+}
+
+/// Whatever was done on `mac` is there on `mini`, and `mac` can take in what becomes of it.
+#[test]
+fn work_that_was_begun_on_the_main_machine_goes_on_at_another_one() {
+    let mini = Mini::with_mac("");
+    let mac = &mini.machines.mac;
+    write_config(&mac.path("config"), "agent_language = \"zh\"\n");
+    let from = mini.begun_on_mac();
+    let repo = mac.path("demo");
+    let one = git(&from, &["rev-parse", "HEAD"]);
+    // A human has returned it before.
+    let returned = "INSERT INTO item_event (item_id, at, kind, note)
+                    SELECT id, '2026-12-28T10:00:00Z', 'rework_requested', '重试没有测试'
+                    FROM item WHERE key = 'S-1'";
+    database(mac).execute(returned, []).expect("return");
+    // `mini` has the newest commit of the Base Branch, which the work does not contain.
+    let newer = mini.commit_on_mac("newer");
+    let fetch = [
+        "fetch",
+        "--quiet",
+        repo.to_str().expect("UTF-8"),
+        "main:refs/remotes/hub/main",
+    ];
+    git_run(&mini.repo, &fetch);
+
+    let said = mini.start_from_mac();
+    assert!(said.contains("goes on with the commits"), "{said}");
+    let worktree = mini.worktree(BRANCH);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), one);
+    assert_eq!(status(&worktree), AS_BEGUN);
+    assert_eq!(read(&worktree, "code"), "half done\n");
+    assert_eq!(read(&worktree, "new"), "new\n");
+    assert_eq!(git(&mini.repo, &["rev-parse", "hub/main"]), newer);
+    assert_eq!(
+        (status(&from), read(&from, "code")),
+        (AS_BEGUN.into(), "half done\n".into())
+    );
+
+    let brief = mini.brief_of_last_agent();
+    for part in [
+        "在机器 `mac` 上已经做过一部分",
+        "`git log hub/main..HEAD`",
+        "不要从头来",
+        "已从 Review 退回 1 次",
+    ] {
+        assert!(brief.contains(part), "{part}: {brief}");
+    }
+    assert_eq!(brief.matches("重试没有测试").count(), 1, "{brief}");
+
+    // The agent commits all of it. On `mac`, the same changes are still in the worktree.
+    fs::write(worktree.join("code"), "done\n").expect("write");
+    git(&worktree, &["add", "--all"]);
+    git(&worktree, &["commit", "--quiet", "-m", "two"]);
+    let two = git(&worktree, &["rev-parse", "HEAD"]);
+    let report = ["item", "move", "S-1", "review", "--summary", "it works"];
+    succeeded(mini.at(&worktree, &report));
+    mini.step();
+    keep_herdr_log(mac);
+    mini.step_of_mac();
+    let take_in = tab_commands(mac).pop().expect("a tab");
+    let taken_in = tab(mac, &take_in).output().expect("run the tab");
+    let warned = String::from_utf8_lossy(&taken_in.stderr).into_owned();
+    succeeded(taken_in);
+    let place = "kept at refs/scrum/outgoing/s-1";
+    assert!(warned.contains(place), "{warned}");
+    assert_eq!(mini.shown_on_mac()["item"]["status"], "review");
+    assert_eq!(git(&from, &["rev-parse", "HEAD"]), two);
+    assert_eq!(
+        (status(&from), read(&from, "code")),
+        (String::new(), "done\n".into())
+    );
+    let sent = git(&repo, &["show", "refs/scrum/outgoing/s-1:code"]);
+    assert_eq!(sent, "half done");
+}
+
+/// The agent on `mini` had got further than `mac` knows, and then somebody has begun it there.
+#[test]
+fn what_only_the_other_machine_has_is_kept_when_other_work_comes() {
+    let mini = Mini::with_mac("");
+    let mac = &mini.machines.mac;
+    mini.start_from_mac();
+    let worktree = mini.worktree(BRANCH);
+    fs::write(worktree.join("own"), "").expect("write");
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "--quiet", "-m", "own"]);
+    let own = git(&worktree, &["rev-parse", "HEAD"]);
+    fs::write(worktree.join("draft"), "half\n").expect("write");
+    mac.ok(&["item", "take-back", "S-1"]);
+    mini.step_of_mac();
+    mini.step();
+    mini.agents_are("gone");
+
+    let from = mini.begun_on_mac();
+    let said = mini.start_from_mac();
+    assert_eq!(mini.worktree(BRANCH), worktree);
+    let one = git(&from, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), one);
+    assert_eq!(status(&worktree), AS_BEGUN);
+    assert!(!worktree.join("draft").exists());
+
+    let shown = mini.json_at(&worktree, &["item", "show", "S-1", "--json"]);
+    let events = shown["events"].as_array().expect("events").iter();
+    let mut kept = events.filter(|event| event["kind"] == "own_work_kept");
+    let note = kept.next().expect("it is kept")["note"].as_str();
+    assert!(kept.next().is_none());
+    let place = "what was only on this computer is kept at ";
+    let kept = note.and_then(|note| note.strip_prefix(place));
+    let kept = kept.expect("a place");
+    assert_eq!(git(&mini.repo, &["show", &format!("{kept}:draft")]), "half");
+    assert_eq!(git(&mini.repo, &["rev-parse", &format!("{kept}^")]), own);
+    assert!(said.contains(kept), "{said}");
+    let brief = mini.brief_of_last_agent();
+    assert!(brief.contains("on the machine `mini`"), "{brief}");
+    assert!(
+        brief.contains(&format!("`git diff HEAD {kept}`")),
+        "{brief}"
+    );
+}
+
+/// The hub does not get a file that nobody needs. Without the commits it is of no use.
+#[test]
+fn earlier_work_that_is_there_already_needs_no_file() {
+    let mini = Mini::with_mac("");
+    let from = mini.begun_on_mac();
+    let one = git(&from, &["rev-parse", "HEAD"]);
+    let mut start = mini.start(1, "S-1");
+    start.payload["format"] = json!(2);
+    start.payload["continue"] = json!({ "from": "mac", "commit": one, "changes": null });
+    mini.send(&start);
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    assert_eq!(mini.answers(), ["has 1"]);
+    assert_eq!(mini.agents(), [""; 0]);
+
+    let mac = mini.machines.mac.path("demo");
+    let mac = mac.to_str().expect("UTF-8");
+    let fetch = ["fetch", "--quiet", mac, &format!("{BRANCH}:refs/fetched")];
+    git_run(&mini.repo, &fetch);
+    let again = mini.start(2, "S-1");
+    start.id = again.id;
+    mini.send(&start);
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    assert_eq!(mini.answers(), ["has 1", "started 2"]);
+    let worktree = mini.worktree(BRANCH);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), one);
+    assert_eq!(status(&worktree), "");
 }
 
 /// The main machine has a message for the agent, which only this computer can find.

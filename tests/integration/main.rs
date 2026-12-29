@@ -24,6 +24,7 @@ mod dispatching;
 mod docs;
 mod doctor;
 mod dod;
+mod earlier_work;
 mod edit_config;
 mod ended_session;
 mod excluded_machines;

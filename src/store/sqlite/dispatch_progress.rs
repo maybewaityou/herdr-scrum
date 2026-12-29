@@ -14,7 +14,7 @@ use super::items::{ITEM_COLUMNS, map_item, mark_always_worktree};
 use super::messages::{Handling, time};
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
-use crate::domain::dispatch::{Dispatch, DispatchEnd};
+use crate::domain::dispatch::{Dispatch, DispatchEnd, StartPayload};
 use crate::domain::{EventKind, Item, Message, Status, event_note, short_commit};
 
 /// A Dispatch whose agent has not started yet, as far as this computer knows.
@@ -99,18 +99,28 @@ fn item_of(tx: &Transaction<'_>, dispatch: &Dispatch) -> Result<Item, StoreError
 }
 
 impl Handling<'_> {
-    /// Have the history say that a human has just dispatched an item, and remember the kind of
-    /// the `agent` that they want.
-    pub fn record_dispatch(&self, dispatch: &Dispatch, agent: &str) -> Result<(), StoreError> {
-        self.set_agent(dispatch, agent)?;
-        let note = Message::new(
-            event_note::DISPATCHED,
-            [
-                dispatch.machine.clone(),
-                dispatch.base.branch.clone(),
-                short_commit(&dispatch.base.commit).to_string(),
-            ],
-        );
+    /// Have the history say that a human has just dispatched an item, with what Earlier Work, and
+    /// remember the kind of the agent that they want.
+    pub fn record_dispatch(
+        &self,
+        dispatch: &Dispatch,
+        start: &StartPayload,
+    ) -> Result<(), StoreError> {
+        self.set_agent(dispatch, &start.agent)?;
+        let machine = dispatch.machine.clone();
+        let base = dispatch.base.branch.clone();
+        let commit = short_commit(&dispatch.base.commit).to_string();
+        let note = match &start.continues {
+            None => Message::new(event_note::DISPATCHED, [machine, base, commit]),
+            Some(work) => {
+                let template = match work.changes {
+                    Some(_) => event_note::DISPATCHED_WITH_CHANGES,
+                    None => event_note::DISPATCHED_WITH_WORK,
+                };
+                let tip = short_commit(&work.commit).to_string();
+                Message::new(template, [machine, base, commit, tip])
+            }
+        };
         record(&self.0, dispatch.item_id, EventKind::Dispatched, &note)
     }
 
@@ -239,7 +249,7 @@ mod tests {
         };
         let dispatched = store.in_one_transaction(|handling| {
             let dispatched = handling.dispatch(new)?;
-            handling.record_dispatch(&dispatched, "claude")?;
+            handling.record_dispatch(&dispatched, &start)?;
             Ok(dispatched)
         });
         dispatched.expect("dispatch")

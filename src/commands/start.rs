@@ -176,6 +176,9 @@ pub(super) fn print_dispatch(outcome: &DispatchOutcome) {
         println!("dispatched {key} to {machine}; it stays Ready until its agent has started there");
     }
     println!("agent:     {}", outcome.agent);
+    if let Some(earlier_work) = &outcome.earlier_work {
+        println!("earlier:   {earlier_work}");
+    }
     if let Some(warning) = &outcome.warning {
         println!("warning:   {warning}");
     }
