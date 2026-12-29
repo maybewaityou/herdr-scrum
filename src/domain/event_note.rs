@@ -30,6 +30,9 @@ pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
 pub const ASSIGNED: &str = "assigned to {}";
 pub const REASSIGNED: &str = "reassigned from {} to {}";
 pub const UNASSIGNED: &str = "no longer assigned to {}";
+pub const TAKEN_BACK: &str = "taken back from {}";
+/// The same on the Machine that has had the item.
+pub const TAKEN_BACK_BY: &str = "the main machine of the board took it back";
 pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
 
 impl EventKind {
@@ -83,6 +86,7 @@ impl EventKind {
             ],
             Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
+            Self::TakenBack => vec![TAKEN_BACK, TAKEN_BACK_BY],
             Self::TabLeftOpen => vec![LEFT_OPEN],
             _ => Vec::new(),
         }

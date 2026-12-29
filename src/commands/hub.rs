@@ -5,12 +5,14 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::context::as_of;
 use super::watch::ago;
-use crate::cli::{HubArgs, HubCommand, HubConnectArgs, HubNameArgs, HubStatusArgs};
+use crate::cli::{
+    HubArgs, HubCommand, HubConnectArgs, HubDisconnectArgs, HubNameArgs, HubStatusArgs,
+};
 use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{HubLink, JoinedBoard, MessageStatus, Presence, SharedBoard};
 use crate::output;
-use crate::service::hub::{self, HubStatus};
+use crate::service::hub::{self, HubStatus, NotStopped};
 use crate::service::joined_boards::JoinedStatus;
 use crate::service::live_connection::{self, End, LiveState, LiveStatus};
 use crate::service::watch::{BackgroundTimer, TimerStatus};
@@ -24,7 +26,7 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::Status(args) => status(args),
         HubCommand::Invite(args) => invite(args),
         HubCommand::Revoke(args) => revoke(args),
-        HubCommand::Disconnect => disconnect(),
+        HubCommand::Disconnect(args) => disconnect(&args),
         HubCommand::Run => stay_connected(),
     }
 }
@@ -391,8 +393,21 @@ fn revoke(args: HubNameArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn disconnect() -> anyhow::Result<()> {
+fn disconnect(args: &HubDisconnectArgs) -> anyhow::Result<()> {
     let mut store = open()?;
+    if args.force {
+        for NotStopped { key, why } in hub::give_up_items(&mut store)? {
+            eprintln!(
+                "warning: the agent of {key} may still be at work; close its pane yourself: {why}"
+            );
+        }
+    }
+    for (machine, key) in hub::tell_what_is_taken_back(&mut store, &Config::load())? {
+        eprintln!(
+            "warning: {machine} does not know yet that you have taken back {key}; stop its \
+             agent there yourself"
+        );
+    }
     let shared: Vec<String> = store
         .shared_boards()?
         .into_iter()

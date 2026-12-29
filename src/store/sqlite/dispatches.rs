@@ -60,10 +60,10 @@ pub(super) const NOT_RECEIVED: &str = "NOT EXISTS (SELECT 1 FROM received_dispat
                  WHERE received.item_id = i.id)";
 
 /// Those that are not over, with the item `i` of each.
-const OPEN: &str = "SELECT d.* FROM dispatch d JOIN item i ON i.id = d.item_id
+pub(super) const OPEN: &str = "SELECT d.* FROM dispatch d JOIN item i ON i.id = d.item_id
                     WHERE d.ended_at IS NULL";
 
-fn map_dispatch(row: &Row<'_>) -> rusqlite::Result<Dispatch> {
+pub(super) fn map_dispatch(row: &Row<'_>) -> rusqlite::Result<Dispatch> {
     Ok(Dispatch {
         id: row.get("id")?,
         item_id: row.get("item_id")?,
@@ -79,7 +79,7 @@ fn map_dispatch(row: &Row<'_>) -> rusqlite::Result<Dispatch> {
     })
 }
 
-fn map_received(row: &Row<'_>) -> Result<ReceivedDispatch, StoreError> {
+pub(super) fn map_received(row: &Row<'_>) -> Result<ReceivedDispatch, StoreError> {
     let payload: String = row.get("payload")?;
     let step: String = row.get("step")?;
     let reason: Option<String> = row.get("stop_reason")?;
@@ -107,7 +107,10 @@ fn map_received(row: &Row<'_>) -> Result<ReceivedDispatch, StoreError> {
     })
 }
 
-fn open_dispatch(conn: &Connection, item_id: i64) -> Result<Option<Dispatch>, StoreError> {
+pub(super) fn open_dispatch(
+    conn: &Connection,
+    item_id: i64,
+) -> Result<Option<Dispatch>, StoreError> {
     let mut stmt = conn.prepare_cached(&format!("{OPEN} AND d.item_id = ?1"))?;
     Ok(stmt.query_row([item_id], map_dispatch).optional()?)
 }
@@ -141,7 +144,11 @@ fn was_open(changed: usize, id: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn end_dispatch(tx: &Transaction<'_>, id: &str, end: &DispatchEnd) -> Result<(), StoreError> {
+pub(super) fn end_dispatch(
+    tx: &Transaction<'_>,
+    id: &str,
+    end: &DispatchEnd,
+) -> Result<(), StoreError> {
     let reason = match end {
         DispatchEnd::NotStarted(reason) => Some(reason),
         DispatchEnd::Withdrawn | DispatchEnd::Replaced | DispatchEnd::Stopped(_) => None,

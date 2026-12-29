@@ -19,6 +19,9 @@ use super::item::ItemKind;
 /// the Dispatch, which all later messages about it carry.
 pub const START: &str = "start";
 
+/// The kind of the message that a Dispatch ends with, if the Main Machine ends it.
+pub const STOP: &str = "stop";
+
 /// What a [`START`] message contains: all that the other Machine needs to know to start an agent
 /// on the item. The Main Machine writes one, and the other Machine reads it.
 ///
@@ -178,6 +181,16 @@ impl StopReason {
             Self::TakenBack => "taken_back",
         }
     }
+}
+
+/// What a [`STOP`] message contains.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopPayload {
+    /// [`super::MESSAGE_FORMAT`].
+    pub format: u64,
+    pub key: String,
+    pub dispatch: String,
+    pub reason: StopReason,
 }
 
 /// An item that the Main Machine of its board has given to this computer.

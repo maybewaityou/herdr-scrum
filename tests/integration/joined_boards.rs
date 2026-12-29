@@ -2,6 +2,7 @@
 //! hub.
 
 use std::fs;
+use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
@@ -12,12 +13,13 @@ use crate::screen::Screen;
 use crate::test_hub::TestHub;
 use crate::watch::Home;
 
-/// `hub run`, for as long as the test needs it.
-struct LiveConnection(Child);
+/// `hub run`, for as long as the test needs it. Its Herdr writes to [`herdr_log`].
+pub struct LiveConnection(Child);
 
 impl LiveConnection {
-    fn of(home: &Home) -> Self {
+    pub fn of(home: &Home) -> Self {
         let mut command = home.command(&["hub", "run"]);
+        command.env("FAKE_HERDR_LOG", herdr_log(home));
         let command = command.stdout(Stdio::null()).stderr(Stdio::null());
         let process = Self(command.spawn().expect("start"));
         wait_until("connected", || {
@@ -25,6 +27,11 @@ impl LiveConnection {
         });
         process
     }
+}
+
+/// What the stand-in for Herdr on this computer was asked for.
+pub fn herdr_log(home: &Home) -> PathBuf {
+    home.path("herdr.log")
 }
 
 impl Drop for LiveConnection {
@@ -36,10 +43,10 @@ impl Drop for LiveConnection {
 
 /// The board `demo` of the computer `mac`, and the computer `mini` with a clone of its
 /// repository.
-struct Machines {
-    hub: TestHub,
-    mac: Home,
-    mini: Home,
+pub struct Machines {
+    pub hub: TestHub,
+    pub mac: Home,
+    pub mini: Home,
 }
 
 impl Machines {
@@ -62,15 +69,20 @@ impl Machines {
     }
 
     fn clone_with(&self, options: &[&str]) {
+        self.clone_for(&self.mini, options);
+    }
+
+    /// Give another computer a clone of the repository of `mac`.
+    pub fn clone_for(&self, home: &Home, options: &[&str]) {
         let from = format!("file://{}", self.mac.path("demo").display());
         let mut args = vec!["clone", "--quiet"];
         args.extend(options);
         args.extend([from.as_str(), "."]);
-        git_run(&self.mini.path("demo"), &args);
+        git_run(&home.path("demo"), &args);
     }
 
     /// Both are connected, and `mini` shows the board.
-    fn joined() -> (Self, [LiveConnection; 2]) {
+    pub fn joined() -> (Self, [LiveConnection; 2]) {
         let machines = Self::new();
         machines.clone_with(&[]);
         let live = [&machines.mac, &machines.mini].map(LiveConnection::of);
@@ -80,18 +92,18 @@ impl Machines {
     }
 }
 
-fn json_of(home: &Home, args: &[&str]) -> Value {
+pub fn json_of(home: &Home, args: &[&str]) -> Value {
     serde_json::from_str(&home.ok(args)).expect("json")
 }
 
-fn refused(home: &Home, args: &[&str]) -> String {
+pub fn refused(home: &Home, args: &[&str]) -> String {
     let output = home.run(args);
     assert!(!output.status.success(), "{args:?}: {output:?}");
     String::from_utf8(output.stderr).expect("utf-8")
 }
 
 /// The board as the human of this computer has it open.
-fn open_board(home: &Home) -> Screen {
+pub fn open_board(home: &Home) -> Screen {
     let mut board = home.command(&["board"]);
     board.env("TERM", "xterm-256color");
     Screen::show(board, home.temp.path())
@@ -250,6 +262,7 @@ const CHANGES: &[&str] = &[
     "item move S-1 ready",
     "item start S-1",
     "item start S-1 --dry-run",
+    "item take-back S-1",
     "item unqueue S-1",
     "item review start S-1",
     "item review start S-1 --dry-run",

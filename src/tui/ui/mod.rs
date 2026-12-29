@@ -78,7 +78,7 @@ use self::forms::{
 };
 use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
-use self::machines::draw_machines;
+use self::machines::{draw_machines, draw_take_back};
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
 use self::theme::{accent, on_accent, selection_bg, text, yellow};
@@ -287,6 +287,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                         .is_some_and(|round| round.state == CheckState::Running),
                 };
                 return draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
+            }
+        }
+        Modal::TakeBack => {
+            if let Some(dialog) = &view.take_back {
+                draw_take_back(frame, dialog, area);
             }
         }
         Modal::Round => {

@@ -167,6 +167,13 @@ pub enum ItemCommand {
     Link(ItemLinkArgs),
     /// Clear an item's workspace/pane/agent link
     Unlink(ItemUnlinkArgs),
+    /// Take items back from the machines that work on them; they are Ready then
+    #[command(
+        after_help = "It works while the other machine is offline as well: that one stops \
+                            its agent once it hears of it. Commits that it has not sent back \
+                            stay there, on the branch of the item."
+    )]
+    TakeBack(ItemTakeBackArgs),
     /// Edit item fields, or open $EDITOR when no flags are given
     Edit(ItemEditArgs),
     /// Mark an item blocked
@@ -794,6 +801,16 @@ pub struct ItemUnlinkArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct ItemTakeBackArgs {
+    /// Item keys, for example S-12 S-13; if one cannot be taken back, none is
+    #[arg(required = true, value_name = "KEY")]
+    pub keys: Vec<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct ItemEditArgs {
     /// Item key, for example S-12
     pub key: String,
@@ -1388,7 +1405,7 @@ pub enum HubCommand {
     /// Have the hub accept nothing any more from another machine
     Revoke(HubNameArgs),
     /// Forget the hub, with the token and the key of this computer
-    Disconnect,
+    Disconnect(HubDisconnectArgs),
     /// Stay connected to the hub; launchd or systemd runs this
     Run,
 }
@@ -1399,6 +1416,14 @@ pub struct HubConnectArgs {
     /// The connection code, or `-` to read it from stdin, which keeps it out of the shell
     /// history
     pub code: String,
+}
+
+#[derive(Debug, Args)]
+pub struct HubDisconnectArgs {
+    /// Give up the items that this computer has from other machines: stop their agents and
+    /// keep their branches. For when their main machine or the hub is gone for good
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Debug, Args)]
