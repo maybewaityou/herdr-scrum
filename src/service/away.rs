@@ -2,7 +2,7 @@
 //!
 //! By default nothing happens to it: an item stays where it is, however long its Machine is
 //! Offline. That changes only because of what the human says, in one of two ways. They send the
-//! Machine away ([`send_away`]), or its settings say after how many minutes the others go on
+//! Machine away ([`send_away`], or [`super::leaving`] over there), or its settings say after how many minutes the others go on
 //! (`[machines.NAME] hand_over_after_mins`). Then this computer, the Main Machine, takes the items
 //! back and puts them into the Start Queue, which chooses other Machines for them.
 //!
@@ -49,7 +49,7 @@ impl ItemThere {
     }
 }
 
-fn name_of(board: Option<&str>, key: &str) -> String {
+pub(super) fn name_of(board: Option<&str>, key: &str) -> String {
     match board {
         Some(board) => format!("{board} {key}"),
         None => key.to_string(),
@@ -225,8 +225,9 @@ fn known(store: &Store, name: &str) -> anyhow::Result<HubLink> {
 fn other<'a>(link: &'a HubLink, name: &str) -> anyhow::Result<&'a Machine> {
     if link.is_this(name) {
         bail!(
-            "{name} is this computer: only another machine can be sent away, from the main \
-             machine of its items"
+            "{name} is this computer: only another machine can be sent away from here. If it has \
+             joined a board of another one, `herdr-scrum hub away` without a name says that it \
+             leaves"
         );
     }
     link.machine(name)

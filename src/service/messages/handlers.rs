@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use super::away::away;
 use super::base::{self, BASE};
 use super::commits::HAS;
 use super::not_started::{not_started, start_not_understood};
@@ -16,11 +17,13 @@ use crate::domain::dispatch::{
     NOT_STARTED, PROGRESS, REWORK, START, START_WITH_CONTINUE, STARTED, STOP,
 };
 use crate::domain::{
-    Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, NewMessage, Outcome, PROMPT, REPORT,
+    AWAY, Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, NewMessage, Outcome, PROMPT,
+    REPORT,
 };
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
 use crate::service::finished_elsewhere;
+use crate::service::leaving;
 use crate::service::progress_back;
 use crate::service::received;
 use crate::service::received_rework;
@@ -42,6 +45,7 @@ impl Handler for Handlers {
             STOP,
             REPORT,
             PROGRESS,
+            AWAY,
             NOT_UNDERSTOOD,
             PROMPT,
             NOT_DELIVERED,
@@ -80,6 +84,7 @@ impl Handler for Handlers {
             NOT_STARTED => not_started(message, handling),
             STOP => stop(message, handling),
             REWORK => rework(message, handling),
+            AWAY => away(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
             PROMPT => prompts::received(message, handling),
             NOT_DELIVERED => prompts::not_delivered(message, handling),
@@ -129,6 +134,7 @@ impl Handler for Handlers {
         progress_back::begin(store);
         saved_progress::begin(store);
         prompts::begin_work(store, config);
+        leaving::tell_too_old(store, config);
     }
 }
 
@@ -162,8 +168,10 @@ fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreErro
 fn not_understood(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
     start_not_understood(message, handling)?;
     prompts::not_understood(message, handling)?;
+    let mut is_about_away = false;
     if let Some(id) = message.payload["message"].as_str() {
         handling.progress_is_not_understood(id)?;
+        is_about_away = handling.away_is_not_understood(id)?;
     }
     let from = handling.machine_name(&message.from)?;
     let from = from.unwrap_or_else(|| "an unknown machine".to_string());
@@ -171,6 +179,11 @@ fn not_understood(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome
         Value::String(version) => format!(" (herdr-scrum {version})"),
         _ => String::new(),
     };
+    if is_about_away {
+        return Ok(Outcome::Problem(format!(
+            "{from}{version} does not know that a machine can be away; update herdr-scrum there"
+        )));
+    }
     let about = message.key().map(|key| format!(" about {key}"));
     Ok(Outcome::Problem(format!(
         "{from}{version} does not understand a message from here{about}; update herdr-scrum on \

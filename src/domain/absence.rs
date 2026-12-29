@@ -7,6 +7,7 @@
 //! Machine, so it only counts once neither can be the reason.
 
 use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
 
 use super::facilitator::OFFLINE_SEEN_FOR;
 use super::machine::Machine;
@@ -14,6 +15,22 @@ use super::machine::Machine;
 /// A Machine that is online again has to be so for this long without a break before it counts as
 /// back.
 const BACK_AFTER: SignedDuration = SignedDuration::from_mins(5);
+
+/// The kind of the message with which a Machine says that it leaves for a while, or that it is
+/// back. The human has told it so, instead of its Main Machine.
+pub const AWAY: &str = "away";
+
+/// What an [`AWAY`] message contains.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwayPayload {
+    /// [`super::MESSAGE_FORMAT`].
+    pub format: u64,
+    /// Whether it leaves. Otherwise it is back.
+    pub away: bool,
+    /// See [`Away::keep`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
+}
 
 /// The human has said that a Machine is not there for a while, so it gets nothing new.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

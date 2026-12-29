@@ -13,6 +13,7 @@
 //! [`Handler`]. Files go in chunks, and between two of them everything else is passed on.
 
 mod agents;
+mod away;
 pub(super) mod base;
 pub(super) mod commits;
 pub(super) mod files;

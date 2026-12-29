@@ -63,6 +63,8 @@ pub struct HubStatus {
     pub joined: Vec<JoinedStatus>,
     /// Why there is no answer now.
     pub problem: Option<HubError>,
+    /// Since when this computer has told a Main Machine that it is away, and not that it is back.
+    pub said_away: Option<Timestamp>,
     /// By how much the clock of this computer is ahead, if that is too much.
     pub clock_ahead: Option<SignedDuration>,
     pub live: LiveStatus,
@@ -539,12 +541,14 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
         }
     };
     let joined = joined_boards::statuses(store, &credentials)?;
+    let said_away = store.said_away()?.into_iter().filter(|said| said.away);
     Ok(Some(HubStatus {
         url: credentials.url,
         link: store.hub()?,
         shared: store.shared_boards()?,
         joined,
         problem,
+        said_away: said_away.map(|said| said.at).min(),
         clock_ahead: clock_ahead.filter(|ahead| ahead.abs() > MAX_CLOCK_DIFFERENCE),
         live: live_connection::status(store),
         messages: store.message_status()?,
