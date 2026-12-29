@@ -685,13 +685,26 @@ A backup of a board does not contain the connection either.
 The hub needs an `https` address with a certificate that browsers accept. `http` only works
 for a hub on the same computer, because the token would cross the network unencrypted.
 
+## Behind a proxy
+
+In a terminal, herdr-scrum uses the proxy that your shell names in `ALL_PROXY`, `HTTPS_PROXY`
+or `HTTP_PROXY`, also a SOCKS one. It connects directly to what `NO_PROXY` lists. A proxy may
+not be able to reach a hub in a network of your own, such as Tailscale. Then add the hub there:
+
+```bash
+export NO_PROXY="$NO_PROXY,.ts.net"
+```
+
+The background timer and the live connection connect directly, because launchd or systemd
+starts them without the variables of your shell.
+
 ## When something is wrong
 
 `herdr-scrum doctor` and `herdr-scrum hub status` ask the hub and say what is wrong:
 
 | What they say | What to do |
 |---|---|
-| The hub cannot be reached, or did not answer in time | Check the network, and whether the hub runs. This computer tries again by itself, at least every minute. |
+| The hub cannot be reached, or did not answer in time | Check the network, and whether the hub runs. If your shell uses a [proxy](#behind-a-proxy), check that it runs and reaches the hub. This computer tries again by itself, at least every minute. |
 | The certificate of the hub is not valid | Renew it, or correct the clock of this computer. |
 | The hub does not accept this computer any more | It was revoked. Get a new code and run `hub connect` again. |
 | herdr-scrum or the hub is too old | Update the one that is named, then run `hub status`. |

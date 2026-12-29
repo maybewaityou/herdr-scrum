@@ -2,17 +2,20 @@
 //! make of that.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 use crate::common::write_script;
-use crate::test_hub::{Fault, TestHub, contents};
+use crate::test_hub::{Fault, TestHub, code, contents};
 use crate::watch::Home;
 
 /// The code from the web page of the hub, for the first machine.
@@ -270,6 +273,44 @@ fn the_token_and_the_key_are_in_one_file_only() {
             assert!(!is_there, "{secret} is in {place}");
         }
     }
+}
+
+fn read(from: &mut impl Read, count: u8) -> Vec<u8> {
+    let mut bytes = vec![0; count.into()];
+    from.read_exact(&mut bytes).expect("read");
+    bytes
+}
+
+/// Programs that provide a proxy tell people to set `ALL_PROXY` to a SOCKS one.
+#[test]
+fn a_hub_on_another_computer_is_reached_through_the_proxy_of_the_shell() {
+    let proxy = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = proxy.local_addr().expect("an address");
+    let (tell, asked_for) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut client, _) = proxy.accept().expect("accept");
+        // The version, and how many ways to log in follow.
+        let ways = read(&mut client, 2)[1];
+        read(&mut client, ways);
+        client.write_all(&[5, 0]).expect("no login");
+        // The version, connect, nothing, that a name follows, and its length.
+        let length = read(&mut client, 5)[4];
+        tell.send(read(&mut client, length)).expect("send");
+    });
+
+    let mac = Home::new();
+    let token = TestHub::start().first_token("mac");
+    let elsewhere = json!({ "url": "https://hub.example.com", "name": "mac", "token": token });
+    let output = mac
+        .command(&["hub", "connect", &code(&elsewhere)])
+        .env("ALL_PROXY", format!("socks5h://{address}"))
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .output()
+        .expect("run herdr-scrum");
+    assert!(!output.status.success(), "{output:?}");
+    let name = asked_for.recv_timeout(Duration::from_secs(5));
+    assert_eq!(name.as_deref(), Ok(&b"hub.example.com"[..]), "{output:?}");
 }
 
 /// The boards come first, and what the hub does not say has to wait for the next minute.
