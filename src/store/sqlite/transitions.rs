@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::agents::clear_link;
 use super::checks::{end_checks, end_finished_checks};
+use super::dispatch_progress::guard_not_starting_elsewhere;
 use super::dispatches::{end_with_item, guard_not_dispatched};
 use super::error::StoreError;
 use super::items::query_item;
@@ -28,6 +29,9 @@ pub(super) fn move_in_tx(
     if matches!(to, Status::Backlog | Status::Ready) {
         // Its agent would go on, and nobody could start another one.
         guard_not_dispatched(tx, &item)?;
+    } else if item.status == Status::Ready && !is_terminal(to) {
+        // Only its Machine knows when it is In Progress.
+        guard_not_starting_elsewhere(tx, &item)?;
     }
 
     let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);

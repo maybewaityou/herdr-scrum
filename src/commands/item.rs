@@ -10,18 +10,18 @@ use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCheckArgs, ItemCommand, ItemDependArgs,
     ItemEditArgs, ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs,
     ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs,
-    ItemStartArgs, ItemTakeBackArgs, ItemTakeInArgs, ItemTransferArgs, ItemUnblockArgs,
-    ItemUnlinkArgs, SprintArg,
+    ItemTakeBackArgs, ItemTakeInArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
-    Ctx, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board, open_board,
-    resolve_board, resolve_board_of,
+    Ctx, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board, resolve_board,
+    resolve_board_of,
 };
 use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::hub::presence_text;
-use crate::commands::refusal::{with_advice, with_start_advice};
-use crate::commands::start_queue;
+use crate::commands::refusal::with_advice;
 use crate::commands::sync::print_notices;
+use crate::commands::{start, start_queue};
+use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
     Acceptance, AcceptancePart, Board, Completion, Item, ItemEvent, ItemFinalize, ItemKind,
@@ -36,10 +36,10 @@ use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
-    LeftOpen, MoveOptions, StartOptions, StartOutcome, StartUpdate, TakenIn, Undelivered, announce,
+    LeftOpen, MoveOptions, StartOptions, StartOutcome, TakenIn, Undelivered, announce,
     arrived_reports, edit_item_interactive, focus_item, move_many, move_one, planner_cwd,
     prompt_item, refresh_item_badges, refresh_workspace_summary, release_items, report_completion,
-    rework_item, start_items, startable_items, take_in_arrived, take_in_by_hand, unblock_item,
+    rework_item, take_in_arrived, take_in_by_hand, unblock_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -50,7 +50,7 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Show(args) => show_item(args, ctx),
         ItemCommand::Move(args) => move_item(args, ctx),
         ItemCommand::Start(args) if args.queue => start_queue::queue(args, ctx),
-        ItemCommand::Start(args) => start(args, ctx),
+        ItemCommand::Start(args) => start::start(args, ctx),
         ItemCommand::Unqueue(args) => start_queue::unqueue(args, ctx),
         ItemCommand::StartQueued(args) => start_queue::start_queued(args, ctx),
         ItemCommand::TakeIn(args) => take_in(args, ctx),
@@ -335,13 +335,17 @@ pub(super) struct Listed<'a> {
     item: &'a Item,
     /// Its place in the Start Queue, as in `item show --json`.
     queued_start: Option<&'a QueuedStart>,
+    /// The other Machine that it is at, or on its way to. Few items have one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dispatch: Option<&'a Dispatch>,
 }
 
 impl<'a> Listed<'a> {
-    pub(super) fn all(items: &'a [Item], queue: &'a StartQueue) -> Vec<Self> {
+    pub(super) fn all(items: &'a [Item], starts: &'a Starts) -> Vec<Self> {
         let listed = items.iter().map(|item| Self {
             item,
-            queued_start: queue.get(&item.id),
+            queued_start: starts.queue.get(&item.id),
+            dispatch: starts.dispatches.get(&item.id),
         });
         listed.collect()
     }
@@ -351,17 +355,26 @@ impl<'a> Listed<'a> {
         match self.queued_start {
             Some(queued) if queued.is_starting() => "starting",
             Some(_) => "queued",
+            None if self.dispatch.is_some_and(Dispatch::is_starting) => "starting",
             None => "",
         }
     }
 }
 
-/// The Start Queue of a board, by the id of the item.
-pub(super) type StartQueue = HashMap<i64, QueuedStart>;
+/// What a board has going on around starting its items, by the id of the item.
+pub(super) struct Starts {
+    queue: HashMap<i64, QueuedStart>,
+    dispatches: HashMap<i64, Dispatch>,
+}
 
-pub(super) fn start_queue_of(store: &Store, board: &Board) -> anyhow::Result<StartQueue> {
-    let queue = store.start_queue(board.id)?.into_iter();
-    Ok(queue.map(|(_, queued)| (queued.item_id, queued)).collect())
+impl Starts {
+    pub(super) fn of(store: &Store, board: &Board) -> anyhow::Result<Self> {
+        let queue = store.start_queue(board.id)?.into_iter();
+        Ok(Self {
+            queue: queue.map(|(_, queued)| (queued.item_id, queued)).collect(),
+            dispatches: store.open_dispatches(board.id)?,
+        })
+    }
 }
 
 fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -376,11 +389,13 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         };
         store.list_items(board.id, filter)?
     };
-    let queue = start_queue_of(&store, &board)?;
+    let starts = Starts::of(&store, &board)?;
     let hub = store.hub()?;
     if args.ready {
-        // A human has already decided who works on those in the queue.
-        items.retain(|item| !queue.contains_key(&item.id));
+        // A human has already decided who works on those in the queue, or on another machine.
+        items.retain(|item| {
+            !starts.queue.contains_key(&item.id) && !starts.dispatches.contains_key(&item.id)
+        });
         // Nobody can start those of another machine here.
         if args.machine.is_none() {
             let is_here = |name: &String| hub.as_ref().is_some_and(|hub| hub.is_this(name));
@@ -446,7 +461,7 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         items.truncate(limit);
     }
 
-    let listed = Listed::all(&items, &queue);
+    let listed = Listed::all(&items, &starts);
     if args.json {
         println!("{}", serde_json::to_string_pretty(&listed)?);
         return Ok(());
@@ -513,6 +528,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let auto_review = auto_review::current(&store, config, &board)?.remove(&item.id);
     let finalize = store.current_finalize(item.id)?;
     let queued_start = store.queued_start(&item)?;
+    let dispatch = store.open_dispatch(item.id)?;
     let completion = store.completion(&item)?;
     let review = store.current_review(item.id)?;
     let follow_ups = store.follow_ups_of_item(item.id)?;
@@ -541,6 +557,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "automatic_acceptance": automatic_acceptance(&events),
             "finalize": finalize,
             "queued_start": queued_start,
+            "dispatch": dispatch,
             "follow_ups": follow_ups,
             "follow_up_of": origin,
             "dor": dor,
@@ -592,6 +609,14 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(queued) = &queued_start {
         println!("  start:       {} ({})", queued.standing(), queued.agent);
+    }
+    if let Some(dispatch) = dispatch.filter(Dispatch::is_starting) {
+        let lasted = Timestamp::now().duration_since(dispatch.dispatched_at);
+        println!(
+            "  start:       dispatched to {} {} ago; its agent has not started yet",
+            dispatch.machine,
+            format_lasted(lasted)
+        );
     }
     if let Some(base) = &item.base_branch {
         println!("  base branch: {base}");
@@ -1050,73 +1075,6 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
          `item rework {key} REASON` returns it to its agent",
         results.len()
     ))
-}
-
-fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (store, board) = open_board(ctx, args.dry_run)?;
-    let items =
-        startable_items(&store, &board, &args.keys, args.force).map_err(with_start_advice)?;
-    let mut options = StartOptions::from_config(ctx.config, &board, args.agent)?;
-    options.dry_run = args.dry_run;
-    options.force = args.force;
-    if !args.agent_args.is_empty() {
-        options.agent_args = args.agent_args;
-    }
-
-    let mut results = HashMap::new();
-    start_items(&board, &items, &options, |key, update| match update {
-        // A setup can take minutes. stdout is for the result.
-        StartUpdate::Preparing(step) => eprintln!("{key}: {step}"),
-        StartUpdate::Finished(result) => {
-            results.insert(key.to_string(), result.map(|outcome| *outcome));
-        }
-    });
-    let mut started = Vec::new();
-    let mut failed = Vec::new();
-    for item in &items {
-        match results.remove(&item.key) {
-            Some(Ok(outcome)) => started.push(outcome),
-            Some(Err(error)) => failed.push((&item.key, with_advice(error))),
-            None => {}
-        }
-    }
-
-    for outcome in &started {
-        warn_left_open(&outcome.left_open);
-    }
-
-    // One key keeps the error and the JSON of a single start.
-    let single = args.keys.len() == 1;
-    if single && let Some((_, error)) = failed.pop() {
-        return Err(error);
-    }
-    if args.json {
-        let json = if single {
-            serde_json::to_string_pretty(&started[0])?
-        } else {
-            serde_json::to_string_pretty(&started)?
-        };
-        println!("{json}");
-    } else {
-        for (index, outcome) in started.iter().enumerate() {
-            if index > 0 {
-                println!();
-            }
-            print_start(outcome);
-        }
-    }
-    for (key, error) in &failed {
-        eprintln!("{key}: {error:#}");
-    }
-    if failed.is_empty() {
-        Ok(())
-    } else {
-        Err(anyhow!(
-            "{} of {} items did not start",
-            failed.len(),
-            items.len()
-        ))
-    }
 }
 
 pub(super) fn print_start(outcome: &StartOutcome) {

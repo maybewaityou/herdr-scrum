@@ -261,6 +261,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 43)?;
     }
 
+    if version < 44 {
+        add_columns(conn, SCHEMA_V44_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 44)?;
+    }
+
     if version < 46 {
         conn.execute_batch(SCHEMA_V46)?;
         conn.pragma_update(None, "user_version", 46)?;
@@ -1263,6 +1268,15 @@ CREATE TABLE IF NOT EXISTS received_base (
 /// then is another one, and its items must not share the branches of this one.
 const SCHEMA_V43_COLUMNS: &[(&str, &str, &str)] = &[("item", "branch", "TEXT")];
 
+/// v44 (M16) records what a Dispatch waits for until its agent has started: `sent_at` is when the
+/// Hub got the `start` message, from which on the Machine has some time to pick it up, and
+/// `lacks_commits` says that the Machine has answered that its Bundle was not enough. `agent` is
+/// the kind that was asked for, because the item is dispatched once more then.
+const SCHEMA_V44_COLUMNS: &[(&str, &str, &str)] = &[
+    ("dispatch", "sent_at", "TEXT"),
+    ("dispatch", "lacks_commits", "INTEGER NOT NULL DEFAULT 0"),
+    ("dispatch", "agent", "TEXT"),
+];
 /// v46 (M16) records the attempts of the Main Machine to take in a Completion Report from
 /// another one. The report itself is an `incoming_message`, which waits until an attempt has
 /// succeeded.

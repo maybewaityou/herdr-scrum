@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
-use crate::common::git;
+use crate::common::{end_session, git};
 use crate::test_hub::TestHub;
 
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
@@ -825,7 +825,7 @@ fn an_item_starts_in_the_herdr_session_that_it_was_queued_in() {
     in_session(&queue, &work, queue.board.tab());
 
     // A session that has ended cannot start S-4 any more.
-    drop(playing);
+    end_session(playing);
     run(&work, &["item", "move", "S-3", "review"]);
     assert_eq!(queue.turns(), ["S-2", "S-3", "S-4"]);
     in_session(&queue, &work, queue.board.tab());

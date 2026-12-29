@@ -89,6 +89,8 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::StartQueued => "排队等待启动",
         EventKind::StartUnqueued => "取消排队",
         EventKind::QueuedStartFailed => "排队启动失败",
+        EventKind::Dispatched => "派发",
+        EventKind::DispatchFailed => "派发失败",
         EventKind::Linked => "关联",
         EventKind::Unlinked => "解除关联",
         EventKind::Ranked => "排序",
@@ -1497,6 +1499,52 @@ translations! {
         "{} is linked to {} on this computer; unlink it first ({})" => {
             "{} 在这台电脑上关联了 {}；请先解除关联（按 {}）"
         }
+        // Dispatching items to other Machines.
+        "dispatching" => "派发中",
+        "Dispatch" => "派发",
+        "dispatches: {}" => "派发：{}",
+        "dispatching {} to {}…" => "正在把 {} 派发给 {}…",
+        "dispatched to {}: {}" => "已派发给 {}：{}",
+        "starts now on {}" => "马上在 {} 上启动",
+        "starts now on {}, on branch {} from {} at {}" => {
+            "马上在 {} 上启动，分支 {}，从 {} 的 {} 开始"
+        }
+        "starting on {} · {}" => "正在 {} 上启动 · 已 {}",
+        "{} is starting on {} already; it goes to In Progress once its agent works" => {
+            "{} 已经在 {} 上启动；Agent 开始工作后进入「进行中」"
+        }
+        "{} cannot be started on {}, which has been offline for {}" => {
+            "{} 不能在 {} 上启动：这台机器已离线 {}"
+        }
+        "{} cannot be started on {}: nobody has used its connection code yet" => {
+            "{} 不能在 {} 上启动：它的连接码还没有人用过"
+        }
+        "{} cannot be started on {}, which has not joined this board; \
+         run `herdr-scrum boards join` there" => {
+            "{} 不能在 {} 上启动：它还没有加入这块看板；请在那台机器上运行 `herdr-scrum boards join`"
+        }
+        "{} is assigned to the machine {}, and the start queue is only for this computer so far" => {
+            "{} 已分配给机器 {}，而启动队列目前只用于这台电脑"
+        }
+        "{} is assigned to the machine {}, but its board is not shared; \
+         run `herdr-scrum boards share` first, or press {} to cancel the assignment" => {
+            "{} 已分配给机器 {}，但看板还没有共享；\
+             请先运行 `herdr-scrum boards share`，或按 {} 取消分配"
+        }
+        // Their notes in the history.
+        "to {} from {} at {}" => "派发给 {}，从 {} 的 {} 开始",
+        "to {} once more, with the commits that it lacked" => "补上缺的提交，再次派发给 {}",
+        "{} on {}" => "{}，在 {} 上",
+        "on {}: {}" => "在 {} 上：{}",
+        "{} did not pick it up within two minutes" => "{} 两分钟内没有取走",
+        "it could not be sent to {} in time" => "没能及时发给 {}",
+        "{} has left the board" => "{} 已退出这块看板",
+        "{} still lacks commits after it got them once more" => "补发之后，{} 仍然缺提交",
+        "the commits that {} lacks could not be packed: {}" => "{} 缺的提交没能打包：{}",
+        "{} does not understand it; update `herdr-scrum` there" => {
+            "{} 不认识这条派发；请更新那台机器上的 `herdr-scrum`"
+        }
+        // Taking them back.
         "{} has been dispatched to {}; take it back first (select it and press {})" => {
             "{} 已派发给机器 {}；请先收回（选中它并按 {}）"
         }

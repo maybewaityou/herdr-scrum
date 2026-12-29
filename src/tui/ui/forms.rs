@@ -210,7 +210,8 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
 pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartForm, area: Rect) {
     const FIELDS: u16 = 4;
     // What the items wait for needs more room than the fields.
-    let margin = if form.plan.len() > 1 || form.only_queues() {
+    let is_elsewhere = form.plan.iter().any(|planned| planned.is_elsewhere());
+    let margin = if form.plan.len() > 1 || form.only_queues() || is_elsewhere {
         4
     } else {
         40
@@ -293,10 +294,11 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
 }
 
 /// Which items start now and what the others wait for, in at most `room` lines. A single
-/// item that just starts needs no explanation.
+/// item that just starts on this computer needs no explanation.
 fn start_plan_lines(form: &StartForm, width: usize, room: usize) -> Vec<Line<'static>> {
     if let [only] = &form.plan[..]
         && only.starts_now()
+        && !only.is_elsewhere()
     {
         return Vec::new();
     }

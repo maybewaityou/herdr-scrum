@@ -30,11 +30,23 @@ pub const WAITS_FOR_ROOM: &str = "waits until In Progress has room";
 /// has room.
 pub const WAITS_FOR_MACHINE: &str = "waits until {} is online";
 pub const QUEUED_FOR: &str = "for {}";
-/// Why the Start Queue cannot dispatch an item to its Machine any more.
+/// Why an item cannot be dispatched to its Machine any more.
 pub const HAS_LEFT: &str = "{} has left the board";
 pub const NOT_REGISTERED: &str = "the hub does not know {} any more";
 pub const NOT_SHARED: &str = "the board is not shared with {} any more";
 pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
+/// The Machine, and the Base Branch with the commit that it is at.
+pub const DISPATCHED: &str = "to {} from {} at {}";
+pub const DISPATCHED_ONCE_MORE: &str = "to {} once more, with the commits that it lacked";
+/// The agent, and the Machine that it works on.
+pub const STARTED_ON: &str = "{} on {}";
+/// Why no agent has started at a Machine. The second value is what that has said.
+pub const NOT_STARTED: &str = "on {}: {}";
+pub const NOT_PICKED_UP: &str = "{} did not pick it up within two minutes";
+pub const NOT_SENT: &str = "it could not be sent to {} in time";
+pub const STILL_LACKS_COMMITS: &str = "{} still lacks commits after it got them once more";
+pub const NOT_PACKED: &str = "the commits that {} lacks could not be packed: {}";
+pub const NOT_UNDERSTOOD: &str = "{} does not understand it; update `herdr-scrum` there";
 pub const ASSIGNED: &str = "assigned to {}";
 pub const REASSIGNED: &str = "reassigned from {} to {}";
 pub const UNASSIGNED: &str = "no longer assigned to {}";
@@ -86,6 +98,17 @@ impl EventKind {
                 HAS_LEFT,
                 NOT_REGISTERED,
                 NOT_SHARED,
+            ],
+            Self::Started => vec![STARTED_ON],
+            Self::Dispatched => vec![DISPATCHED, DISPATCHED_ONCE_MORE],
+            Self::DispatchFailed => vec![
+                NOT_STARTED,
+                NOT_PACKED,
+                NOT_PICKED_UP,
+                NOT_SENT,
+                HAS_LEFT,
+                STILL_LACKS_COMMITS,
+                NOT_UNDERSTOOD,
             ],
             Self::FinalizeQueued => vec![QUEUED],
             Self::FinalizeStopped => vec![ItemFinalize::STOPPED],
