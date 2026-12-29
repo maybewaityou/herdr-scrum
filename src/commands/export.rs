@@ -4,7 +4,7 @@ use anyhow::Context;
 
 use crate::cli::{ExportArgs, ExportFormat};
 use crate::commands::context::{Ctx, look_up_board};
-use crate::domain::{Board, Item, Sprint, Status};
+use crate::domain::{Board, Difficulty, Item, Sprint, Status};
 use crate::store::{ItemFilter, SprintFilter};
 
 pub fn run(args: ExportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -83,8 +83,15 @@ fn render_csv(items: &[Item], sprints: &[Sprint]) -> String {
         .collect();
 
     let mut out = String::from(
-        "key,kind,title,status,priority,points,sprint,labels,external_ref,parent,due_on,estimate_minutes,spent_minutes\n",
+        "key,kind,title,status,priority,points,sprint,labels,external_ref,parent,due_on,estimate_minutes,spent_minutes",
     );
+    // At the end, so that no other column moves.
+    let has_difficulty = has_difficulty(items);
+    out.push_str(if has_difficulty {
+        ",difficulty\n"
+    } else {
+        "\n"
+    });
     for item in items {
         let parent = item
             .parent_id
@@ -114,15 +121,22 @@ fn render_csv(items: &[Item], sprints: &[Sprint]) -> String {
                 .map(|minutes| minutes.to_string())
                 .unwrap_or_default(),
         ];
-        out.push_str(
-            &row.iter()
-                .map(|value| csv_field(value))
-                .collect::<Vec<_>>()
-                .join(","),
-        );
+        let difficulty = has_difficulty.then(|| difficulty_name(item));
+        let row = row.into_iter().chain(difficulty).map(csv_field);
+        out.push_str(&row.collect::<Vec<_>>().join(","));
         out.push('\n');
     }
     out
+}
+
+/// Whether an export has anything to say about how hard the items are. If not, it is as it was
+/// before items had a difficulty.
+fn has_difficulty(items: &[Item]) -> bool {
+    items.iter().any(|item| item.difficulty.is_some())
+}
+
+fn difficulty_name(item: &Item) -> &'static str {
+    item.difficulty.map_or("", Difficulty::as_str)
 }
 
 fn csv_field(value: &str) -> String {
@@ -147,19 +161,26 @@ fn render_html(board: &Board, items: &[Item], sprints: &[Sprint]) -> String {
          th{background:#f3f4f6;}</style></head><body>",
     );
     out.push_str(&format!("<h1>{}</h1>", html_field(&board.name)));
-    out.push_str(
+    let has_difficulty = has_difficulty(items);
+    let heading = if has_difficulty {
+        "<th>Difficulty</th>"
+    } else {
+        ""
+    };
+    out.push_str(&format!(
         "<table><thead><tr><th>Key</th><th>Kind</th><th>Title</th><th>Status</th>\
-         <th>Priority</th><th>Points</th><th>Sprint</th><th>Labels</th>\
+         <th>Priority</th><th>Points</th>{heading}<th>Sprint</th><th>Labels</th>\
          <th>External</th><th>Parent</th><th>Due</th></tr></thead><tbody>\n",
-    );
+    ));
     for item in items {
         let parent = item
             .parent_id
             .and_then(|id| parent_keys.get(&id).copied())
             .unwrap_or("");
+        let difficulty = has_difficulty.then(|| format!("<td>{}</td>", difficulty_name(item)));
         out.push_str(&format!(
             "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>\
-             <td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+             <td>{}</td>{}<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
             html_field(&item.key),
             html_field(item.kind.as_str()),
             html_field(&item.title),
@@ -168,6 +189,7 @@ fn render_html(board: &Board, items: &[Item], sprints: &[Sprint]) -> String {
             item.points
                 .map(|points| points.to_string())
                 .unwrap_or_default(),
+            difficulty.unwrap_or_default(),
             html_field(&sprint_name(item.sprint_id, sprints)),
             html_field(&item.labels.join(", ")),
             html_field(item.external_ref.as_deref().unwrap_or("")),
@@ -223,14 +245,18 @@ fn render_markdown(board: &Board, sprint: Option<&Sprint>, items: &[Item]) -> St
                 .points
                 .map(|points| format!(" · {points}pt"))
                 .unwrap_or_default();
+            let difficulty = item
+                .difficulty
+                .map(|difficulty| format!(" · {difficulty}"))
+                .unwrap_or_default();
             let agent = item
                 .agent_name
                 .as_ref()
                 .map(|agent| format!(" · {agent}"))
                 .unwrap_or_default();
             out.push_str(&format!(
-                "- **{}** {} — P{}{}{}\n",
-                item.key, item.title, item.priority, points, agent
+                "- **{}** {} — P{}{}{}{}\n",
+                item.key, item.title, item.priority, points, difficulty, agent
             ));
         }
         out.push('\n');

@@ -637,6 +637,7 @@ mod tests {
                 acceptance: None,
                 priority: 3,
                 points: None,
+                difficulty: None,
                 labels: vec![],
                 external_ref: None,
                 workspace_id: None,

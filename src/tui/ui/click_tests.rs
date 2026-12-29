@@ -383,6 +383,7 @@ const FORMS: [(Modal, &[(&str, Twice)]); 6] = [
             ("Priority", Enter),
             ("Sprint", Enter),
             ("Points", Nothing),
+            ("Difficulty", Enter),
             ("Labels", Nothing),
             ("Description", Enter),
             ("Acceptance", Enter),

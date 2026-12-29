@@ -8,7 +8,7 @@ use super::items::{query_item, validate_due_on};
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::sprint_close::record_scope_event;
 use super::{Store, now_rfc3339};
-use crate::domain::{EventKind, Item, NewItem, Sprint, Status, is_valid_sprint_length};
+use crate::domain::{Difficulty, EventKind, Item, NewItem, Sprint, Status, is_valid_sprint_length};
 
 /// An item that a plan takes from the board instead of creating one.
 #[derive(Debug, Clone)]
@@ -16,6 +16,8 @@ pub struct ReusedItem {
     pub key: String,
     /// The Machine to assign it to. Without one, its assignment stays as it is.
     pub machine: Option<String>,
+    /// `None` keeps the current value; `Some(None)` clears it.
+    pub difficulty: Option<Option<Difficulty>>,
 }
 
 pub(super) fn insert_plan_items(
@@ -54,11 +56,11 @@ pub(super) fn insert_plan_items(
                (board_id, key, kind, title, description, acceptance, status, priority, points,
                 sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
                 external_ref, created_at, updated_at, completed_at,
-                due_on, estimate_minutes, spent_minutes, goal_item, machine)
+                due_on, estimate_minutes, spent_minutes, goal_item, machine, difficulty)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, NULL, ?14,
-                ?15, ?16, ?16, NULL, ?17, ?18, ?19, ?20, ?21)",
+                ?15, ?16, ?16, NULL, ?17, ?18, ?19, ?20, ?21, ?22)",
             params![
                 board_id,
                 key,
@@ -81,6 +83,7 @@ pub(super) fn insert_plan_items(
                 new.spent_minutes,
                 new.goal_item,
                 new.machine.as_deref(),
+                new.difficulty.map(Difficulty::as_str),
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -99,6 +102,25 @@ pub(super) fn insert_plan_items(
     Ok(keys)
 }
 
+/// What [`Store::update_item`] does, for one field.
+fn set_difficulty(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+    difficulty: Option<Difficulty>,
+    now: &str,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE item SET difficulty = ?1, updated_at = ?2 WHERE id = ?3",
+        params![difficulty.map(Difficulty::as_str), now, item.id],
+    )?;
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
+         VALUES (?1, ?2, 'edited', ?3, ?3, 'fields updated')",
+        params![item.id, now, item.status.as_str()],
+    )?;
+    Ok(())
+}
+
 fn assign_reused_items(
     tx: &rusqlite::Transaction<'_>,
     board_id: i64,
@@ -107,7 +129,12 @@ fn assign_reused_items(
     reused: &[ReusedItem],
     now: &str,
 ) -> Result<(), StoreError> {
-    for ReusedItem { key, machine } in reused {
+    for ReusedItem {
+        key,
+        machine,
+        difficulty,
+    } in reused
+    {
         let key = key.trim();
         if key.is_empty() {
             return Err(StoreError::ItemNotFound(key.to_string()));
@@ -119,6 +146,11 @@ fn assign_reused_items(
         }
         if let Some(machine) = machine {
             assign_in_tx(tx, &item, Some(machine), now)?;
+        }
+        if let Some(difficulty) = *difficulty
+            && difficulty != item.difficulty
+        {
+            set_difficulty(tx, &item, difficulty, now)?;
         }
         if item.sprint_id == Some(sprint_id) {
             continue;
@@ -298,6 +330,7 @@ mod tests {
         [ReusedItem {
             key: key.to_string(),
             machine: None,
+            difficulty: None,
         }]
     }
 

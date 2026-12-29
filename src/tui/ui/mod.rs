@@ -13,7 +13,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState};
 
-use crate::domain::{CheckState, ReviewState};
+use crate::domain::{CheckState, Difficulty, ReviewState};
 use crate::service::PreparationStep;
 use crate::tui::app::{BoardView, Modal, PendingOperation, Target};
 
@@ -373,6 +373,25 @@ pub fn padded(text: &str, width: usize) -> String {
 fn points_label(points: Option<u32>) -> String {
     let points = points.map(|points| fill("{}pt", &[points.to_string()]));
     points.unwrap_or_else(|| "-".to_string())
+}
+
+/// What a card has for an item that is easy or hard. Neither one of medium difficulty nor one
+/// without any stands out.
+fn difficulty_mark(difficulty: Option<Difficulty>) -> Option<&'static str> {
+    match difficulty? {
+        Difficulty::Easy => Some("▽"),
+        Difficulty::Medium => None,
+        Difficulty::Hard => Some("▲"),
+    }
+}
+
+/// Such as `▲ hard`, for where there is room to say what the mark of a card means.
+fn difficulty_label(difficulty: Difficulty) -> String {
+    let name = tr(difficulty.as_str());
+    match difficulty_mark(Some(difficulty)) {
+        Some(mark) => format!("{mark} {name}"),
+        None => name.to_string(),
+    }
 }
 
 /// `name (count)` in at most `width` terminal columns. Only the name is cut.

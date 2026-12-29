@@ -449,6 +449,7 @@ mod tests {
             status: Status::Blocked,
             priority: 2,
             points: None,
+            difficulty: None,
             sprint_id: None,
             workspace_id: None,
             pane_id: None,

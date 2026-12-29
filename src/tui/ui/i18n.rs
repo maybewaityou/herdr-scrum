@@ -756,6 +756,7 @@ translations! {
         "Priority" => "优先级",
         "Sprint" => "冲刺",
         "Points" => "点数",
+        "Difficulty" => "难度",
         "Labels" => "标签",
         "Description" => "描述",
         "Acceptance" => "验收标准",
@@ -775,6 +776,12 @@ translations! {
         "  ({} lines)" => "  （{} 行）",
         "Start {}" => "启动 {}",
         "Review {}" => "审核 {}",
+        // Difficulties
+        "easy" => "简单",
+        "medium" => "中等",
+        "hard" => "困难",
+        "not set" => "未标明",
+        "no difficulty" => "不标难度",
         // Kinds
         "story" => "故事",
         "task" => "任务",

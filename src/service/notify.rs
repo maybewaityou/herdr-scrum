@@ -192,6 +192,7 @@ mod tests {
             acceptance: None,
             priority: 2,
             points: None,
+            difficulty: None,
             labels: vec![],
             external_ref: None,
             workspace_id: None,

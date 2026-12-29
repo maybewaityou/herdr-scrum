@@ -2533,6 +2533,7 @@ mod tests {
             status: Status::Ready,
             priority: 2,
             points: Some(3),
+            difficulty: None,
             sprint_id: None,
             workspace_id: None,
             pane_id: None,

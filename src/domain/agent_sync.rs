@@ -216,6 +216,7 @@ pub(super) mod tests {
             status,
             priority: 2,
             points: None,
+            difficulty: None,
             sprint_id: None,
             workspace_id: None,
             pane_id: Some("p1".to_string()),

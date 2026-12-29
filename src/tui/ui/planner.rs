@@ -11,7 +11,8 @@ use super::machines::{MACHINE_MARK, machine_color};
 use super::theme::{accent, green, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
 use super::{
-    centered_rect, clear_popup, discard_question, keep_in_range, max_scroll, points_label,
+    centered_rect, clear_popup, difficulty_label, discard_question, keep_in_range, max_scroll,
+    points_label,
 };
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
@@ -147,6 +148,11 @@ pub(super) fn draw_planner_preview(
     lines.push(Line::from(""));
     for (index, item) in preview.plan.items.iter().enumerate() {
         let points = points_label(item.points);
+        let difficulty = match item.difficulty {
+            Some(Some(difficulty)) => format!("{}  ", difficulty_label(difficulty)),
+            Some(None) => format!("{}  ", tr("no difficulty")),
+            None => String::new(),
+        };
         let reuse = item
             .existing_key
             .as_deref()
@@ -168,7 +174,7 @@ pub(super) fn draw_planner_preview(
                 Style::default().fg(accent()),
             ),
             Span::styled(
-                format!("P{} {points}  ", item.priority),
+                format!("P{} {points}  {difficulty}", item.priority),
                 Style::default().fg(muted_text()),
             ),
             Span::styled(reuse, Style::default().fg(yellow())),
@@ -293,5 +299,31 @@ mod tests {
         assert!(contents.contains("ship login"));
         assert!(contents.contains("Build the form"));
         assert!(contents.contains("y/⏎ Create sprint"));
+    }
+
+    #[test]
+    fn the_sprint_plan_preview_says_how_hard_the_items_are() {
+        let mut view = sample_view();
+        view.planner_open = true;
+        view.planner_preview = Some(PlannerPreview {
+            plan: crate::service::parse_plan(
+                r#"{"items":[{"title":"One","priority":1,"points":3,"difficulty":"hard"},
+                    {"title":"Two","priority":1,"points":3},
+                    {"title":"Three","priority":1,"points":3,"difficulty":"none",
+                     "existing_key":"S-1"}]}"#,
+                14,
+            )
+            .expect("plan"),
+            scroll: Default::default(),
+        });
+        let cells = screen_cells(120, 40, |frame| draw(frame, &view));
+        let screen = cells.concat().concat();
+        for text in [
+            "P1 3pt  ▲ hard  One",
+            "P1 3pt  Two",
+            "P1 3pt  no difficulty  reuse S-1  Three",
+        ] {
+            assert!(screen.contains(text), "{text} in {screen}");
+        }
     }
 }

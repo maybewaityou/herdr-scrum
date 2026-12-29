@@ -66,7 +66,7 @@ S-5 ◎ 5点·P1·12分钟   编号、标记、点数、优先级和时长
 
 选中的卡片在编号前有 `▸`,整张卡片有背景色,和列一样宽。浮层的列表里,选中的条目也是这样,背景色和浮层一样宽。
 
-标记有三种:`✓` 是已标记的工作项,`⛓` 是还在等其他工作项完成的,`◎` 是服务于冲刺目标的。
+标记有五种:`✓` 是已标记的工作项,`⛓` 是还在等其他工作项完成的,`◎` 是服务于冲刺目标的,`▽` 是简单的,`▲` 是困难的。[难度](commands.zh-CN.md#难度)是中等或没有标明时,卡片上不显示;标明的难度在详情里都写出来。
 
 [分配给一台机器](commands.zh-CN.md#机器)的工作项,标题下面显示机器的名称,Done 列里也有。每台机器有自己的颜色;看板上的机器不变,颜色就不变,从第七台起才会有重复。红、黄、绿表示状态,所以机器不用这三种颜色。连接了[同步服务](machines.zh-CN.md#分配工作项)时,没有登记过的机器会在卡片上注明`没有登记`;工作项[正在一台离线的机器上进行](machines.zh-CN.md#机器离线时)时,卡片显示它离线了多久。`▣ mini · 启动中`是[正在那台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项)的 Ready 工作项。详情里始终显示机器是否在线。
 
@@ -225,9 +225,9 @@ TUI 默认启用鼠标。设置 `[ui] mouse = false` 可恢复终端的文本选
 
 ## 表单
 
-TUI 的 `n` 键打开完整的新建工作项表单:Title、Kind、Priority、Sprint、Points、Labels、Description、Acceptance 以及 Create 按钮。Tab / Shift-Tab 在字段之间移动。
+TUI 的 `n` 键打开完整的新建工作项表单:Title、Kind、Priority、Sprint、Points、Difficulty、Labels、Description、Acceptance 以及 Create 按钮。Tab / Shift-Tab 在字段之间移动。
 
-Kind / Priority / Sprint 是下拉框:Enter 或 Space 打开列表,↑/↓ 选择,Enter 确认(←/→ 也可快速循环)。Description 和 Acceptance 会打开 `$EDITOR` 编辑多行文本,并在表单中显示预览。在 Create 上按 Enter 提交,Esc 取消。新工作项遵循 Sprint 字段:`auto` 加入活跃冲刺,`current` 要求存在活跃冲刺,`backlog` 则让工作项保持未分配。
+Kind / Priority / Sprint / Difficulty 是下拉框:Enter 或 Space 打开列表,↑/↓ 选择,Enter 确认(←/→ 也可快速循环)。Description 和 Acceptance 会打开 `$EDITOR` 编辑多行文本,并在表单中显示预览。在 Create 上按 Enter 提交,Esc 取消。新工作项遵循 Sprint 字段:`auto` 加入活跃冲刺,`current` 要求存在活跃冲刺,`backlog` 则让工作项保持未分配。[难度](commands.zh-CN.md#难度)可以留在“未标明”;以后要修改或清除,用 `e` 编辑工作项,难度在单独的一行。
 
 ### 在表单里按 Esc
 

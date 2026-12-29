@@ -494,6 +494,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `assign = false`, no item can be assigned to that machine or started on it, and what waits for it
   in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, is only
   shown so far. `hub status`, `doctor` and the list of `M` show both.
+- An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
+  in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
+  list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
+  database moves to schema v51.
 
 ### Changed
 

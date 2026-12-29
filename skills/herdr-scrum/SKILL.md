@@ -42,8 +42,8 @@ herdr-scrum item show S-12 --json
 ```
 
 - `item list --json` returns every item with `key`, `title`, `status`,
-  `priority`, `points`, `sprint_id`, `machine`, `queued_start` and link fields, and a
-  `dispatch` if it is at another machine.
+  `priority`, `points`, `sprint_id`, `machine`, `queued_start` and link fields, a
+  `difficulty` if somebody has set it, and a `dispatch` if it is at another machine.
 - `item show --json` returns `{ "item": ..., "events": [...] }`; events carry
   block/unblock notes and the full status history.
 - `sprint current --json` returns `{ "sprint": ..., "items": [...],
@@ -219,7 +219,7 @@ Pass at least one field flag to `item edit`.
 
 ```bash
 herdr-scrum item new "Fix login timeout" \
-  --kind bug --priority 1 --points 3 \
+  --kind bug --priority 1 --points 3 --difficulty medium \
   --desc "Repro: login after 30s idle fails" \
   --accept "Login succeeds after 30s idle" \
   --label auth --json
@@ -227,6 +227,7 @@ herdr-scrum item new "Fix login timeout" \
 
 - `--kind`: `story`, `task` (default), `bug`, `spike`.
 - `--priority`: 1 (highest) to 5 (lowest).
+- `--difficulty`: `easy`, `medium` or `hard`, see [below](#judge-the-difficulty).
 - `--desc` / `--accept` also accept `--description` / `--acceptance`. Both can
   have several lines and start with `-`.
 - By default a new item joins the active sprint when one exists and otherwise
@@ -240,6 +241,21 @@ its own list item (`- ...`), because a reviewer judges every list item separatel
 herdr-scrum item new "Retry failed uploads" --json --accept "- a failed upload is retried 3 times
 - the user sees when all retries failed"
 ```
+
+### Judge the difficulty
+
+Give every item that you write a difficulty, in a plan as well as with `item new`. It says how
+hard the item is to get right, while the points say how much work it is: a long but obvious
+change is easy, and a short one in concurrent code can be hard.
+
+| `difficulty` | When |
+|---|---|
+| `easy` | one look tells how to change it |
+| `medium` | the way to do it is clear, and it takes code and tests |
+| `hard` | it has to be designed first, spans several modules, or involves concurrency, migrations or protocols |
+
+An item without one counts as `medium`. It has no effect on points, capacity,
+velocity or the order of the items.
 
 ### Create a sprint from a requirements document
 
@@ -266,7 +282,8 @@ create the sprint atomically.
    ```
 
 3. Write a JSON plan to a file. Keep it to the work items one sprint can
-   deliver:
+   deliver, and [judge how hard](#judge-the-difficulty) each of them is. A reused item
+   keeps its `difficulty` if you leave it out:
 
    ```json
    {
@@ -278,6 +295,7 @@ create the sprint atomically.
          "kind": "story",
          "priority": 1,
          "points": 3,
+         "difficulty": "medium",
          "labels": ["area"],
          "description": "what to do",
          "acceptance": "- how to verify it\n- one list item per criterion"
@@ -294,8 +312,8 @@ create the sprint atomically.
      --dry-run --json
    ```
 
-5. Show the user the sprint goal, timebox, items and total points. Nothing has
-   been written yet.
+5. Show the user the sprint goal, timebox, items with their points and difficulty, and the
+   total points. Nothing has been written yet.
 6. Only after the user explicitly approves, run the same command without
    `--dry-run`:
 
@@ -369,6 +387,7 @@ the board, it can only be changed on its main machine: ask the user to go on the
      criteria that say how.
    - Each description is complete. The agent gets the item, not your conversation, so
      write down what was decided and what must not change.
+   - Each item has a [difficulty](#judge-the-difficulty).
    - Items that are at work at the same time change different places, as far as possible.
      Otherwise the one that is merged later runs into conflicts.
    - An item depends on another only if it really needs its result, because it waits until
@@ -387,8 +406,8 @@ the board, it can only be changed on its main machine: ask the user to go on the
    with `--dry-run`, and with `--mode append` if a sprint is active. Leave out `--doc`, which
    saves a document in the repository, unless the user wants that.
 
-3. Show the user one table with every item: what it is, its points, its acceptance criteria,
-   what it depends on, its machine, and when it starts. Below the table, say
+3. Show the user one table with every item: what it is, its points, its difficulty, its
+   acceptance criteria, what it depends on, its machine, and when it starts. Below the table, say
 
    - which sprint the items join and its goal, or the goal and the length of the new one;
    - what you have decided for them in the descriptions, such as a file format;
@@ -423,12 +442,12 @@ their orders as CSV, and get them by e-mail every month if they want that." The 
 `sprint-2` is active, nothing is in progress, and the limit is 2. A finalizer and the
 background timer are set up, and the user accepts the items. You show:
 
-| # | Item | Points | Done when | Depends on | Machine | Starts |
-|---|---|---|---|---|---|---|
-| 1 | Write orders as CSV | 2 | one line per order below a header; commas and quotes in names survive | – | `mac` | at once |
-| 2 | Setting for the monthly e-mail | 1 | it is off by default; a change is still there after a reload | – | `mini` | at once |
-| 3 | Download button on the orders page | 1 | the file has exactly the orders that the page shows | 1 | `mac` | after 1 |
-| 4 | Send the CSV every month | 3 | it goes out on the 1st, only with the setting on; a failed one is sent again | 1, 2 | `mini` | after 1 and 2 |
+| # | Item | Points | Difficulty | Done when | Depends on | Machine | Starts |
+|---|---|---|---|---|---|---|---|
+| 1 | Write orders as CSV | 2 | medium | one line per order below a header; commas and quotes in names survive | – | `mac` | at once |
+| 2 | Setting for the monthly e-mail | 1 | easy | it is off by default; a change is still there after a reload | – | `mini` | at once |
+| 3 | Download button on the orders page | 1 | easy | the file has exactly the orders that the page shows | 1 | `mac` | after 1 |
+| 4 | Send the CSV every month | 3 | hard | it goes out on the 1st, only with the setting on; a failed one is sent again | 1, 2 | `mini` | after 1 and 2 |
 
 > The four items join `sprint-2`, whose goal is "Orders leave the shop". The CSV has number,
 > date, name and total. If you confirm, 1 and 2 start at once, 3 as soon as you have accepted
@@ -441,22 +460,22 @@ This is the plan, `/tmp/orders-csv.json`, which `plan --dry-run` has accepted be
 {
   "items": [
     {
-      "title": "Write orders as CSV", "points": 2, "machine": "mac",
+      "title": "Write orders as CSV", "points": 2, "difficulty": "medium", "machine": "mac",
       "description": "A function that turns a list of orders into CSV: number, date, name, total. The orders page and a monthly e-mail will use it. No new library.",
       "acceptance": "- one line per order below a header\n- commas and quotes in names survive"
     },
     {
-      "title": "Setting for the monthly e-mail", "points": 1, "machine": "mini",
+      "title": "Setting for the monthly e-mail", "points": 1, "difficulty": "easy", "machine": "mini",
       "description": "A switch in the account settings: get my orders by e-mail every month. Only the setting, nothing is sent yet.",
       "acceptance": "- it is off by default\n- a change is still there after a reload"
     },
     {
-      "title": "Download button on the orders page", "points": 1, "machine": "mac",
+      "title": "Download button on the orders page", "points": 1, "difficulty": "easy", "machine": "mac",
       "description": "Use the function that writes orders as CSV. The filter of the page applies.",
       "acceptance": "- the file has exactly the orders that the page shows"
     },
     {
-      "title": "Send the CSV every month", "points": 3, "machine": "mini",
+      "title": "Send the CSV every month", "points": 3, "difficulty": "hard", "machine": "mini",
       "description": "Send the orders of the last month as CSV, with the function and the setting that exist for it.",
       "acceptance": "- it goes out on the 1st, only with the setting on\n- a failed one is sent again"
     }
@@ -821,7 +840,7 @@ machine-readable view.
 | Active sprint + its items | `sprint current --json` |
 | All items | `item list --json` |
 | One item + history | `item show S-12 --json` |
-| Create | `item new "title" --kind task --points 3 --json` |
+| Create | `item new "title" --kind task --points 3 --difficulty medium --json` |
 | Preview a sprint plan | `plan --from plan.json --dry-run --json` |
 | Which machines there are | `hub status --json` |
 | Start confirmed items, now or as soon as they can | `item start S-1 S-2 --queue --json` |
