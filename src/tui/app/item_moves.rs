@@ -187,7 +187,9 @@ impl App {
                     ui::status_label(target)
                 );
                 if !outcome.warnings.is_empty() {
-                    message.push(StatusText::verbatim(outcome.warnings.join("; ")));
+                    let warnings = outcome.warnings.iter().map(StatusText::from);
+                    let warnings: Vec<StatusText> = warnings.collect();
+                    message.push(StatusText::joined(&warnings, "; "));
                 }
                 message.push_left_open(&outcome.left_open);
                 for notice in &outcome.review_notices {

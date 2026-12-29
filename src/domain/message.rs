@@ -20,6 +20,11 @@ impl Message {
         }
     }
 
+    /// A text from elsewhere, which stays as it is in every language.
+    pub fn verbatim(text: impl Into<String>) -> Self {
+        Self::new("{}", [text.into()])
+    }
+
     /// Several of them in English.
     pub fn join(messages: &[Self], separator: &str) -> String {
         let texts: Vec<String> = messages.iter().map(Self::to_string).collect();

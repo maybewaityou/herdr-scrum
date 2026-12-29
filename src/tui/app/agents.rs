@@ -115,8 +115,8 @@ pub(super) fn accepted(
         // Without a Finalizer, the item is Done by now.
         Ok(moved) => {
             let left_open = moved.left_open.messages();
-            let left_open = left_open.iter().map(ui::translate);
-            let warnings = moved.warnings.into_iter().chain(left_open).collect();
+            let warnings = moved.warnings.iter().chain(&left_open);
+            let warnings = warnings.map(ui::translate).collect();
             if let Some(queued) = moved.merge_queued {
                 let standing = queued.standing();
                 return WorkerUpdate::Queued {

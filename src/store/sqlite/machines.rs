@@ -1,6 +1,6 @@
 //! Which Machine the items of a board are assigned to.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rusqlite::{Connection, params};
 
@@ -138,6 +138,30 @@ impl Store {
             }
         }
         guard_new_items(&self.conn, names.iter().map(Option::as_deref))
+    }
+
+    /// How many items of the board are In Progress on each Machine, without archived ones.
+    /// `None` stands for this computer, where also those are that nobody has assigned.
+    pub fn in_progress_by_machine(
+        &self,
+        board_id: i64,
+    ) -> Result<BTreeMap<Option<String>, u32>, StoreError> {
+        let hub = self.hub()?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT machine, COUNT(*) FROM item
+             WHERE board_id = ?1 AND status = 'in_progress' AND archived_at IS NULL
+             GROUP BY machine",
+        )?;
+        let rows = stmt.query_map([board_id], |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, u32>(1)?))
+        })?;
+        let mut counts = BTreeMap::new();
+        for row in rows {
+            let (machine, count) = row?;
+            let is_elsewhere = |name: &String| !hub.as_ref().is_some_and(|hub| hub.is_this(name));
+            *counts.entry(machine.filter(is_elsewhere)).or_default() += count;
+        }
+        Ok(counts)
     }
 
     /// The Machines that items of the board are assigned to, archived items included.

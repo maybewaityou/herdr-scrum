@@ -19,9 +19,10 @@ use crate::service::moves;
 use crate::service::queue;
 use crate::service::retro::RetroDraft;
 use crate::service::{
-    PreparationStep, PromptOutcome, ReworkOutcome, RunningBuild, StartOutcome, Undelivered,
-    agent_statuses, announce, cleanup_finished_rounds, refresh_changed_badges,
-    refresh_workspace_summary, release_items, sync_agents, unsaved_items, your_turns,
+    ExceededLimit, PreparationStep, PromptOutcome, ReworkOutcome, RunningBuild, StartOutcome,
+    Undelivered, agent_statuses, announce, cleanup_finished_rounds, exceeded_limits,
+    refresh_changed_badges, refresh_workspace_summary, release_items, sync_agents, unsaved_items,
+    your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -398,21 +399,24 @@ impl App {
         Ok(())
     }
 
-    /// The columns with more items than their WIP limit, if any.
+    /// The columns with more items than their WIP limit, if any, and the other Machines on
+    /// which that is so.
     fn wip_notice(&self) -> StatusText {
-        let mut over = Vec::new();
-        for status in [Status::InProgress, Status::Review] {
-            if let Some(limit) = self.config.wip_limits.limit_for(status)
-                && let Ok(count) = self.store.count_items_in_status(self.board.id, status)
-                && count > limit
-            {
-                over.push(format!("{} {count}/{limit}", ui::status_label(status)));
-            }
-        }
-        if over.is_empty() {
+        let exceeded = exceeded_limits(&self.store, &self.board, &self.config);
+        let exceeded = exceeded.unwrap_or_default();
+        if exceeded.is_empty() {
             return StatusText::default();
         }
-        status_text!("WIP over: {}", over.join(", "))
+        let describe = |over: &ExceededLimit| {
+            let column = ui::status_label(over.status);
+            let place = match &over.machine {
+                Some(machine) => format!("{column} {machine}"),
+                None => column.to_string(),
+            };
+            format!("{place} {}/{}", over.count, over.limit)
+        };
+        let exceeded: Vec<String> = exceeded.iter().map(describe).collect();
+        status_text!("WIP over: {}", exceeded.join(", "))
     }
 
     pub fn reload(&mut self) {

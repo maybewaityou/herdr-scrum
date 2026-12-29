@@ -9,10 +9,12 @@ use super::items::query_item;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{Item, Message, QueuedStart, StartState, Status, event_note};
 
-/// SQL: how many agents of the board `?1` are at work or about to be: the items that are
-/// In Progress, and those of the queue whose agent is being started.
+/// SQL: how many agents of the board `?1` are at work on this computer or about to be: the
+/// items that are In Progress, and those of the queue whose agent is being started. Those
+/// of other Machines, see [`Store::is_this_machine`], take up no room here.
 const AT_WORK: &str = "(SELECT COUNT(*) FROM item i
                         WHERE i.board_id = ?1 AND i.archived_at IS NULL
+                          AND (i.machine IS NULL OR i.machine = (SELECT name FROM hub))
                           AND (i.status = 'in_progress'
                                OR EXISTS (SELECT 1 FROM queued_start s
                                           WHERE s.item_id = i.id AND s.state = 'queued'
@@ -169,7 +171,7 @@ pub struct NewQueuedStart<'a> {
     pub agent: &'a str,
     /// `None` for those in the settings.
     pub agent_args: Option<&'a [String]>,
-    /// How many items may be In Progress; `None` for any number.
+    /// How many items may be In Progress on this computer; `None` for any number.
     pub limit: Option<u32>,
 }
 
@@ -357,8 +359,8 @@ impl Store {
         guard_not_queued(&self.conn, item)
     }
 
-    /// Whether one more item may be started if `limit` may be In Progress. `reserved` of
-    /// the free places are for others.
+    /// Whether one more item may be started here if `limit` may be In Progress on this
+    /// computer. `reserved` of the free places are for others.
     pub fn has_room(
         &self,
         board_id: i64,
@@ -625,6 +627,53 @@ mod tests {
             queue(&store, &board)[0],
             "S-2 queued to start · next once In Progress has room"
         );
+    }
+
+    /// This computer is `mini`, once it is connected to the Hub.
+    #[test]
+    fn what_other_machines_work_on_takes_up_no_room_here() {
+        let mut store = store();
+        let board = board(&mut store);
+        let keys: [String; 5] = ready_items(&mut store, &board);
+        for (key, machine) in keys.iter().zip(["air", "air", "mini"]) {
+            let one = std::slice::from_ref(key);
+            store.assign_items(board.id, one, Some(machine)).unwrap();
+            store.move_item(board.id, key, Status::InProgress).unwrap();
+        }
+        let has_room = |store: &Store, limit| store.has_room(board.id, Some(limit), 0).unwrap();
+        let elsewhere = |name: &str, count| (Some(name.to_string()), count);
+
+        // Without a name of its own, nothing is assigned to this computer.
+        let counts = store.in_progress_by_machine(board.id).unwrap();
+        assert_eq!(
+            Vec::from_iter(counts),
+            [elsewhere("air", 2), elsewhere("mini", 1)]
+        );
+        assert!(has_room(&store, 1));
+
+        connect_to_sample_hub(&mut store);
+        let counts = store.in_progress_by_machine(board.id).unwrap();
+        assert_eq!(Vec::from_iter(counts), [(None, 1), elsewhere("air", 2)]);
+        assert!(!has_room(&store, 1) && has_room(&store, 2));
+
+        store
+            .queue_starts(board.id, &keys[3..], limit(2))
+            .expect("queue");
+        assert_eq!(
+            queue(&store, &board),
+            [
+                "S-4 starting its agent",
+                "S-5 queued to start · next once In Progress has room",
+            ]
+        );
+        let last = entry(&store, &board, "S-5").unwrap().id;
+        // The one that is being started here has its place already.
+        assert!(!has_room(&store, 2));
+        assert!(!store.claim_start(board.id, last, Some(2), 0).unwrap());
+        store.move_item(board.id, "S-1", Status::Review).unwrap();
+        assert!(!store.claim_start(board.id, last, Some(2), 0).unwrap());
+        store.move_item(board.id, "S-3", Status::Review).unwrap();
+        assert!(store.claim_start(board.id, last, Some(2), 0).unwrap());
     }
 
     #[test]

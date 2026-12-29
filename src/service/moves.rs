@@ -28,6 +28,7 @@ use super::refusal::Refusal;
 use super::release::{LeftOpen, release_managed_tab};
 use super::start::StartOutcome;
 use super::sync::HandBack;
+use super::wip_limits::{ExceededLimit, exceeded_by_move};
 use super::worktree::uncommitted_review_warning;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -51,7 +52,7 @@ pub struct MoveOutcome {
     pub items: Vec<Item>,
     /// Non-fatal notices: WIP limits, uncommitted work, DoD failures in
     /// `warn` mode, a forced bypass.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
     /// Set when Review -> Done started a finalizer instead of moving. The
     /// one-time token has already been stripped from its prompt.
     pub finalize_started: Option<StartOutcome>,
@@ -65,6 +66,14 @@ pub struct MoveOutcome {
     pub review_notices: Vec<Notice>,
     /// What the items had in another Herdr session.
     pub left_open: LeftOpen,
+}
+
+impl MoveOutcome {
+    /// Add warnings that others put into words, which stay in English on the board.
+    pub(super) fn warn(&mut self, warnings: impl IntoIterator<Item = String>) {
+        let warnings = warnings.into_iter().map(Message::verbatim);
+        self.warnings.extend(warnings);
+    }
 }
 
 /// Move one item, running every guard and side effect.
@@ -133,7 +142,7 @@ pub fn move_one(
     };
     if let Some(hand_back) = hand_back {
         let warnings = hand_back.finish(store, slice::from_mut(&mut after));
-        outcome.warnings.extend(warnings);
+        outcome.warn(warnings);
     }
     if target == Status::Review {
         request_auto_review(store, board, config, &after, &mut outcome);
@@ -177,14 +186,14 @@ pub(super) fn merge_next(
 ) {
     let next = queue::advance(store, &Herdr::new(), board, config);
     outcome.review_notices.extend(next.notices);
-    outcome.warnings.extend(next.warnings);
+    outcome.warn(next.warnings);
 }
 
 /// Automatic Review may have stopped at once. An agent usually runs this, and its
 /// sandbox may not let it notify anybody.
 fn announce_news(store: &Store, board: &Board, config: &Config, outcome: &mut MoveOutcome) {
     let warnings = announce(store, board, config, Undelivered::LeaveToSync);
-    outcome.warnings.extend(warnings);
+    outcome.warn(warnings);
 }
 
 /// A move to In Progress hands the items back to their agents, if they have any.
@@ -217,11 +226,10 @@ pub fn unblock_item(
     let mode = config.workspace_mode_for(&board.slug);
     refresh_item_badges(&herdr, store, &after, mode);
     refresh_workspace_summary(&herdr, store, board, mode);
-    Ok(MoveOutcome {
-        items: vec![after],
-        warnings,
-        ..MoveOutcome::default()
-    })
+    let mut outcome = MoveOutcome::default();
+    outcome.warn(warnings);
+    outcome.items.push(after);
+    Ok(outcome)
 }
 
 /// Move one item to Review with its agent's Completion Report.
@@ -272,10 +280,10 @@ fn request_auto_review(
 ) {
     match auto_review::request(store, board, config, item) {
         Ok(stopped) => outcome.review_notices.extend(stopped),
-        Err(error) => outcome.warnings.push(format!(
+        Err(error) => outcome.warn([format!(
             "{}: Automatic Review did not start: {error:#}",
             item.key
-        )),
+        )]),
     }
 }
 
@@ -293,11 +301,9 @@ fn start_auto_review(
     match auto_review::start_requested(store, &Herdr::new(), board, config, &keys) {
         Ok(progress) => {
             outcome.review_notices.extend(progress.notices);
-            outcome.warnings.extend(progress.warnings);
+            outcome.warn(progress.warnings);
         }
-        Err(error) => outcome
-            .warnings
-            .push(format!("Automatic Review: {error:#}")),
+        Err(error) => outcome.warn([format!("Automatic Review: {error:#}")]),
     }
 }
 
@@ -375,7 +381,7 @@ pub fn move_many(
     let hand_back = begin_hand_back(store, &before, target, options);
     let mut moved = store.move_items(board.id, &unique, target)?;
     if let Some(hand_back) = hand_back {
-        outcome.warnings.extend(hand_back.finish(store, &mut moved));
+        outcome.warn(hand_back.finish(store, &mut moved));
     }
     if target == Status::Review {
         for item in &moved {
@@ -457,15 +463,15 @@ fn dor_gate(
     };
     if force {
         store.record_item_event(board.id, &item.key, EventKind::DorBypassed, Some(&note))?;
-        outcome.warnings.push(format!(
+        outcome.warn([format!(
             "{refusal} (Definition of Ready bypassed with --force)"
-        ));
+        )]);
         return Ok(());
     }
     match config.dor_for(&board.slug).enforce {
         Enforce::Block => Err(refusal.into()),
         Enforce::Warn | Enforce::Off => {
-            outcome.warnings.push(refusal.to_string());
+            outcome.warn([refusal.to_string()]);
             Ok(())
         }
     }
@@ -522,10 +528,10 @@ fn dod_gate(
             EventKind::DodBypassed,
             Some("moved to Done with --force; Definition of Done not checked"),
         )?;
-        outcome.warnings.push(format!(
+        outcome.warn([format!(
             "{}: Definition of Done gate bypassed with --force (recorded)",
             item.key
-        ));
+        )]);
         return Ok(());
     }
 
@@ -569,10 +575,10 @@ fn dod_gate(
                 }
                 outcome.dod_checks.push((item.key.clone(), results));
             }
-            None => outcome.warnings.push(format!(
+            None => outcome.warn([format!(
                 "{}: Definition of Done checks skipped; the board has no repository checkout",
                 item.key
-            )),
+            )]),
         }
     }
 
@@ -591,7 +597,7 @@ fn dod_gate(
     match dod.enforce {
         Enforce::Block => Err(refusal.into()),
         Enforce::Warn | Enforce::Off => {
-            outcome.warnings.push(refusal.to_string());
+            outcome.warn([refusal.to_string()]);
             Ok(())
         }
     }
@@ -656,20 +662,13 @@ pub(super) fn push_flow_warnings(
     target: Status,
     outcome: &mut MoveOutcome,
 ) {
-    if let Some(limit) = config.wip_limits.limit_for(target)
-        && let Ok(count) = store.count_items_in_status(board.id, target)
-        && count > limit
-    {
-        outcome.warnings.push(format!(
-            "{} has {count} item(s); the WIP limit is {limit}",
-            target.label()
-        ));
+    if let Ok(exceeded) = exceeded_by_move(store, board, config, before, target) {
+        let warnings = exceeded.iter().map(ExceededLimit::warning);
+        outcome.warnings.extend(warnings);
     }
     let mode = config.workspace_mode_for(&board.slug);
     for item in before {
-        if let Some(warning) = uncommitted_review_warning(board, item, target, mode) {
-            outcome.warnings.push(warning);
-        }
+        outcome.warn(uncommitted_review_warning(board, item, target, mode));
     }
 }
 
@@ -736,6 +735,10 @@ pub(super) mod tests {
         }
     }
 
+    fn warnings(outcome: &MoveOutcome) -> String {
+        Message::join(&outcome.warnings, "\n")
+    }
+
     const OFFLINE: MoveOptions = MoveOptions {
         force: false,
         undo: false,
@@ -785,7 +788,7 @@ pub(super) mod tests {
         )
         .expect("forced");
         assert_eq!(outcome.items[0].status, Status::Done);
-        assert!(outcome.warnings.iter().any(|w| w.contains("bypassed")));
+        assert!(warnings(&outcome).contains("bypassed"));
         let events = store.events_for_item(item.id).unwrap();
         assert!(events.iter().any(|event| event.is(EventKind::DodBypassed)));
     }
@@ -805,7 +808,7 @@ pub(super) mod tests {
         )
         .expect("move");
         assert_eq!(outcome.items[0].status, Status::Done);
-        assert!(outcome.warnings.iter().any(|w| w.contains("tests pass")));
+        assert!(warnings(&outcome).contains("tests pass"));
         let status =
             super::super::dod::dod_status(&store, config.dod_for("demo"), &outcome.items[0])
                 .expect("status");

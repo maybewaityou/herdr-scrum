@@ -54,8 +54,9 @@ waits for, and confirming it queues those. Nothing is ever started that you have
 ([ADR 0004](adr/0004-queued-items-start-by-themselves.md)).
 
 - An item starts when everything it [depends on](commands.md#dependencies) is Done and fewer
-  items are In Progress than [`[wip_limits] in_progress`](sprints.md#capacity-and-wip-limits)
-  allows. Without that limit only the dependencies count. In `worktree` mode the item's
+  items are In Progress on this computer than [`[wip_limits]
+  in_progress`](sprints.md#capacity-and-wip-limits) allows. Items of other machines take up
+  no room here. Without that limit only the dependencies count. In `worktree` mode the item's
   worktree has the work it depends on, which is merged by then. To start an item past the
   limit, run `item start` without `--queue`.
 - The first in the queue starts first: in the order of the command, or on the board from top
