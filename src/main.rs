@@ -13,6 +13,8 @@ mod process;
 mod service;
 mod store;
 #[cfg(test)]
+mod test_dispatch;
+#[cfg(test)]
 mod test_hub;
 #[cfg(test)]
 mod test_script;

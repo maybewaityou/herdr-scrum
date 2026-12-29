@@ -4,10 +4,14 @@
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
+use super::dispatch::START;
 use super::failure::Failure;
 
 /// The version of the payloads that are written and understood here.
 pub const MESSAGE_FORMAT: u64 = 1;
+
+/// The kind of the answer to a message that a Machine does not know.
+pub const NOT_UNDERSTOOD: &str = "not_understood";
 
 /// The longest payload that the Hub takes, in bytes.
 pub const LARGEST_PAYLOAD: usize = 256 * 1024;
@@ -98,8 +102,11 @@ impl Incoming {
         self.payload["key"].as_str()
     }
 
-    /// The Dispatch that it belongs to.
+    /// The Dispatch that it belongs to. One begins with a `start` message and is called like it.
     pub fn dispatch(&self) -> Option<&str> {
+        if self.kind == START {
+            return Some(&self.id);
+        }
         self.payload["dispatch"].as_str()
     }
 

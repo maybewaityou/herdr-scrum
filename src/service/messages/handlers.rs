@@ -2,9 +2,9 @@
 
 use serde_json::Value;
 
+use super::Handler;
 use super::commits::HAS;
-use super::{Handler, NOT_UNDERSTOOD};
-use crate::domain::{Incoming, MESSAGE_FORMAT, Outcome};
+use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome};
 use crate::store::{Handling, StoreError};
 
 /// Those that this build knows.

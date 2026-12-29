@@ -1481,6 +1481,10 @@ translations! {
         "{} is linked to {} on this computer; unlink it first ({})" => {
             "{} 在这台电脑上关联了 {}；请先解除关联（按 {}）"
         }
+        "{} has been dispatched to {}" => "{} 已派发给机器 {}",
+        "{} came from the main machine of its board, which accepts and merges it" => {
+            "{} 是主机派发到这台电脑的，由主机接受并合并"
+        }
         "no machine named {} is registered with the hub; there are: {}" => {
             "同步服务上没有登记名为 {} 的机器；已登记的有：{}"
         }
