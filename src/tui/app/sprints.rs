@@ -7,9 +7,10 @@ use super::view::{SprintHistory, SprintView};
 use super::{App, clean_option};
 use crate::domain::{GoalProgress, Sprint, Status};
 use crate::herdr::Herdr;
+use crate::service::flow::{EndedSprint, close_sprint};
 use crate::service::{
-    ScopeChange, ScopeSkip, apply_scope_change, live_connection, refresh_workspace_summary,
-    release_items, scope_change,
+    ScopeChange, ScopeSkip, apply_scope_change, refresh_workspace_summary, release_items,
+    scope_change,
 };
 use crate::store::SprintEdit;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -213,12 +214,8 @@ impl App {
             .pending_close_sprint
             .as_ref()
             .and_then(|preview| preview.goal_met);
-        match self
-            .store
-            .close_sprint_with_goal(self.board.id, goal_met, None)
-        {
-            Ok(summary) => {
-                live_connection::wake(&self.store);
+        match close_sprint(&mut self.store, &self.board, goal_met, None) {
+            Ok(EndedSprint { summary, saved }) => {
                 let herdr = Herdr::new();
                 let mode = self.workspace_mode();
                 let left_open = release_items(&herdr, &self.store, &summary.carryover, mode);
@@ -234,6 +231,9 @@ impl App {
                     summary.archived_count
                 );
                 message.push_left_open(&left_open);
+                for (key, note) in &saved {
+                    message.push(status_text!("{}: {}", key, StatusText::from(note)));
+                }
                 match crate::service::increment::tag_increment(
                     &self.config,
                     &self.board,

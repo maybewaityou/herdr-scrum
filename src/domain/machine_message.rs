@@ -4,7 +4,7 @@
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
-use super::dispatch::START;
+use super::dispatch::{PROGRESS, START};
 use super::failure::Failure;
 
 /// The version of the payloads that are written and understood here.
@@ -69,32 +69,37 @@ pub struct Incoming {
 
 /// What a message is about: an item, or else the board as the other Machine sees it.
 /// Messages about the same take effect in the order in which they were written.
+///
+/// How far the work on an item has come is something of its own. Its file can be large, and
+/// nothing else about the item is to wait for that.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Topic {
     board: String,
     key: Option<String>,
     machine: Option<String>,
+    is_progress: bool,
 }
 
 impl Topic {
-    fn new(board: &str, key: Option<&str>, machine: &str) -> Self {
+    fn new(board: &str, key: Option<&str>, machine: &str, kind: &str) -> Self {
         Self {
             board: board.to_string(),
             key: key.map(str::to_string),
             machine: key.is_none().then(|| machine.to_string()),
+            is_progress: kind == PROGRESS,
         }
     }
 }
 
 impl Outgoing {
     pub fn topic(&self) -> Topic {
-        Topic::new(&self.board, self.key.as_deref(), &self.to)
+        Topic::new(&self.board, self.key.as_deref(), &self.to, &self.kind)
     }
 }
 
 impl Incoming {
     pub fn topic(&self) -> Topic {
-        Topic::new(&self.board, self.key(), &self.from)
+        Topic::new(&self.board, self.key(), &self.from, &self.kind)
     }
 
     /// The item that it is about.
@@ -177,6 +182,10 @@ mod tests {
         let of_none = topic("m_mini", json!({ "commits": [] }));
         assert_eq!(of_none, topic("m_mini", Value::Null));
         assert_ne!(of_none, topic("m_air", Value::Null));
+
+        let mut progress = incoming("m_mini", "", json!({ "key": "S-1" }));
+        progress.kind = PROGRESS.to_string();
+        assert_ne!(of_item, progress.topic(), "nothing else waits for it");
     }
 
     #[test]

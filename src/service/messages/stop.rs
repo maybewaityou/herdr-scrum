@@ -4,9 +4,11 @@
 //! The Dispatch is over as soon as that has arrived, so what the agent still reports goes nowhere.
 //! The agent itself is stopped by the same step, and by every later one until that has worked:
 //! Herdr may not answer, or the agent may just be starting. The item is let go of only then.
-//! If it is Done or cancelled, its worktree and its branch go as well, see [`clean_up`].
+//! If it is Done or cancelled, its worktree and its branch go as well, see [`clean_up`]. If it was
+//! taken back, the Main Machine can want to know how far the work has come by then, see [`tell`].
 //!
 //! [`clean_up`]: crate::service::finished_elsewhere::clean_up
+//! [`tell`]: crate::service::progress_back::tell
 //!
 //! No message comes any more once the board is not shared with this computer, or once the Hub
 //! has revoked it. The Main Machine cannot wait for a report then, so that ends the Dispatch as
@@ -15,7 +17,7 @@
 use anyhow::Context;
 
 use crate::config::WorkspaceMode;
-use crate::domain::dispatch::{ReceivedStep, StopPayload};
+use crate::domain::dispatch::{ReceivedStep, StopPayload, StopReason};
 use crate::domain::{Incoming, Item, Outcome};
 use crate::herdr::{Herdr, HerdrError};
 use crate::hub::Hub;
@@ -26,13 +28,17 @@ use crate::store::{Handling, Store, StoreError};
 
 /// The Main Machine ends a Dispatch.
 pub(super) fn stop(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
-    let Ok(StopPayload { reason, .. }) = serde_json::from_value(message.payload.clone()) else {
+    let stop = serde_json::from_value(message.payload.clone());
+    let Ok(StopPayload { reason, save, .. }) = stop else {
         return Ok(Outcome::NotUnderstood);
     };
     let Some(received) = handling.current_received(message)? else {
         let why = "this computer is the main machine of the board";
         return Ok(Outcome::Ignored(why.to_string()));
     };
+    if save && reason == StopReason::TakenBack {
+        handling.last_progress_is_wanted(&received)?;
+    }
     handling.set_received_step(&received.id, ReceivedStep::Ended(reason))?;
     Ok(Outcome::Done)
 }
