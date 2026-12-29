@@ -17,10 +17,10 @@ use crate::test_hub::{Fault, TestHub};
 use crate::watch::Home;
 
 /// A process that is stopped at the end of the test, however that ends.
-struct Process(Child);
+pub struct Process(Child);
 
 impl Process {
-    fn start(mut command: Command) -> Self {
+    pub fn start(mut command: Command) -> Self {
         let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
         Self(command.spawn().expect("start"))
     }

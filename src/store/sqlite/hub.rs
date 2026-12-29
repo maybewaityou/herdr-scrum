@@ -5,6 +5,7 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
+use super::messages::forget_messages;
 use super::{Store, now_rfc3339, parse_rfc3339};
 use crate::domain::{HubLink, HubStop, Machine};
 
@@ -42,6 +43,11 @@ pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError>
     })?;
     link.machines = machines.collect::<rusqlite::Result<_>>()?;
     Ok(Some(link))
+}
+
+pub(super) fn machine_name(conn: &Connection, id: &str) -> Result<Option<String>, StoreError> {
+    let mut stmt = conn.prepare_cached("SELECT name FROM machine WHERE id = ?1")?;
+    Ok(stmt.query_row([id], |row| row.get(0)).optional()?)
 }
 
 fn time(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<Timestamp>> {
@@ -96,7 +102,9 @@ impl Store {
         Ok(self.hub()?.is_some_and(|hub| hub.is_this(name)))
     }
 
-    /// Record that this computer is now connected as that Machine, instead of any before.
+    /// Record that this computer is now connected as that Machine, instead of any before. The
+    /// Hub has thrown away all messages of a Machine that is gone, so those that still wait
+    /// here go as well.
     pub fn connect_hub(
         &mut self,
         machine_id: &str,
@@ -105,6 +113,9 @@ impl Store {
         machines: &[Machine],
     ) -> Result<(), StoreError> {
         let tx = self.write_tx()?;
+        if hub_link(&tx)?.is_some_and(|before| before.machine_id != machine_id) {
+            forget_messages(&tx, None)?;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO hub (id, machine_id, name, can_invite, listed_at)
              VALUES (1, ?1, ?2, ?3, ?4)",
@@ -161,13 +172,22 @@ impl Store {
         Ok(())
     }
 
-    /// Forget the connection, all Machines and which boards were shared through it. `false`
-    /// if there was none.
+    /// The name of the Machine with this id, if the Hub knows it.
+    pub fn machine_name(&self, id: &str) -> Result<Option<String>, StoreError> {
+        machine_name(&self.conn, id)
+    }
+
+    /// Forget the connection, all Machines, which boards were shared through it, and the
+    /// messages about them. `false` if there was none.
+    ///
+    /// The ids of the messages that were handled stay: with the same connection code, the
+    /// Hub could send one of them again.
     pub fn forget_hub(&mut self) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
         let forgotten = tx.execute("DELETE FROM hub", [])? > 0;
         tx.execute("DELETE FROM machine", [])?;
         tx.execute("DELETE FROM shared_board", [])?;
+        forget_messages(&tx, None)?;
         tx.commit()?;
         Ok(forgotten)
     }

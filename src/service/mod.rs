@@ -25,6 +25,7 @@ mod incoming;
 pub mod increment;
 pub mod live_connection;
 pub mod merge_queue;
+mod messages;
 pub mod moves;
 pub mod notify;
 mod overview;

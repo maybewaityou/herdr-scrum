@@ -54,6 +54,14 @@ pub enum StoreError {
     #[error("board {0} is shared: your other machines can see it, and the hub has a copy")]
     BoardShared(String),
 
+    /// The Hub would refuse it, so the change that it tells of is not made either.
+    #[error(
+        "this is too long to be sent to another machine: {size} KB, and at most {} KB are \
+         possible; shorten it",
+        crate::domain::LARGEST_PAYLOAD / 1024
+    )]
+    MessageTooLong { size: usize },
+
     #[error(
         "the board already has an active Product Goal ({0}); mark it achieved or abandoned first"
     )]

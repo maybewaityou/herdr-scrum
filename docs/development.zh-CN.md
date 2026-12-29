@@ -35,7 +35,7 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 - `src/store/` — SQLite schema、迁移与仓储层
 - `src/service/` — 启动、编辑和元数据徽章工作流
 - `src/herdr/` — Herdr CLI 的类型化客户端
-- `src/hub/` — 同步服务的 HTTP 客户端和事件流、连接码、保存令牌的文件、签名和文件上传
+- `src/hub/` — 同步服务的 HTTP 客户端和事件流、连接码、保存令牌的文件、签名、消息和文件
 - `src/tui/` — ratatui 看板
 - `src/commands/` — CLI 子命令
 - `docs/` — 这些页面(中英文各一份),以及设计的依据:[决策记录](adr)(英文)、[路线图](roadmap.md)和 [Scrum 指南 2020](scrum-guide-2020.zh-CN.md)。术语见 [`GLOSSARY.md`](../GLOSSARY.md)

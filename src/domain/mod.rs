@@ -9,10 +9,12 @@ pub mod dod;
 pub mod event;
 pub mod event_note;
 pub mod facilitator;
+pub mod failure;
 pub mod finalize;
 pub mod follow_up;
 pub mod item;
 pub mod machine;
+pub mod machine_message;
 pub mod message;
 pub mod product_goal;
 pub mod review;
@@ -38,15 +40,19 @@ pub use dod::{
     CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, Enforce, parse_dod_verdicts,
 };
 pub use event::{EventKind, ItemEvent};
+pub use failure::Failure;
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use machine::{HubLink, HubStop, Machine, Presence, machine_name};
+pub use machine_message::{
+    Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NewMessage, Outcome, Outgoing, Topic,
+};
 pub use message::{Message, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
 pub use rework::{Rework, ReworkBy, automatic_reworks, reworks_since_acceptance};
-pub use shared_board::{COPY_INTERVAL, CopyProblem, SharedBoard};
+pub use shared_board::{COPY_INTERVAL, SharedBoard};
 pub use sprint::{
     CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, ScrumEvent, Sprint, SprintProgress,
     SprintSnapshot, SprintState, is_valid_sprint_length,

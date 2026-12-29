@@ -1,0 +1,64 @@
+//! Which commits the other Machines have, so that they are sent only what they lack.
+
+use rusqlite::params;
+
+use super::error::StoreError;
+use super::messages::Handling;
+use super::{Store, now_rfc3339};
+
+impl Handling<'_> {
+    /// Whether this computer is the Main Machine of the board that the Hub calls this.
+    pub fn is_main_machine(&self, hub_board_id: &str) -> Result<bool, StoreError> {
+        let mut stmt = self
+            .0
+            .prepare_cached("SELECT 1 FROM shared_board WHERE hub_board_id = ?1")?;
+        Ok(stmt.exists([hub_board_id])?)
+    }
+
+    /// Record which commits a Machine has of a board, instead of what it has said before.
+    pub fn record_commits(
+        &self,
+        hub_board_id: &str,
+        machine_id: &str,
+        commits: &[String],
+    ) -> Result<(), StoreError> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO machine_commits (hub_board_id, machine_id, commits, at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                hub_board_id,
+                machine_id,
+                serde_json::to_string(commits)?,
+                now_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+impl Store {
+    /// The commits that a Machine has of a board, as far as it has said so: first the one that
+    /// its Base Branch is at. Empty if it has not said anything.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "S-113 is the first item that sends commits to another Machine"
+        )
+    )]
+    pub fn commits_of_machine(
+        &self,
+        hub_board_id: &str,
+        machine_id: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT commits FROM machine_commits WHERE hub_board_id = ?1 AND machine_id = ?2",
+        )?;
+        let mut rows = stmt.query([hub_board_id, machine_id])?;
+        let Some(row) = rows.next()? else {
+            return Ok(Vec::new());
+        };
+        let commits: String = row.get(0)?;
+        Ok(serde_json::from_str(&commits)?)
+    }
+}

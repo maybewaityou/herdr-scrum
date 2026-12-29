@@ -38,7 +38,7 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 - `src/service/` — start, edit and metadata-badge workflows
 - `src/herdr/` — typed client for the Herdr CLI
 - `src/hub/` — HTTP client for the hub and its event stream, connection codes, the file with
-  the token, signatures and the upload of files
+  the token, signatures, messages and files
 - `src/tui/` — ratatui board
 - `src/commands/` — CLI subcommands
 - `docs/` — these pages, each in English and Chinese, and what is behind the design: the

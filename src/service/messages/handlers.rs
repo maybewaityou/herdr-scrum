@@ -1,0 +1,62 @@
+//! What each kind of message does here.
+
+use serde_json::Value;
+
+use super::commits::HAS;
+use super::{Handler, NOT_UNDERSTOOD};
+use crate::domain::{Incoming, MESSAGE_FORMAT, Outcome};
+use crate::store::{Handling, StoreError};
+
+/// Those that this build knows.
+pub struct Handlers;
+
+impl Handler for Handlers {
+    fn knows(&self, kind: &str, format: u64) -> bool {
+        format == MESSAGE_FORMAT && matches!(kind, HAS | NOT_UNDERSTOOD)
+    }
+
+    fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+        if !handling.is_current(message)? {
+            let why = "it belongs to an earlier dispatch";
+            return Ok(Outcome::Ignored(why.to_string()));
+        }
+        match message.kind.as_str() {
+            HAS => has(message, handling),
+            NOT_UNDERSTOOD => not_understood(message, handling),
+            _ => Ok(Outcome::NotUnderstood),
+        }
+    }
+}
+
+/// Another Machine says which commits it has.
+fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+    let commits: Option<Vec<String>> = message.payload["commits"].as_array().and_then(|ids| {
+        let ids = ids.iter().map(|id| id.as_str().map(str::to_string));
+        ids.collect()
+    });
+    let Some(commits) = commits else {
+        return Ok(Outcome::NotUnderstood);
+    };
+    if !handling.is_main_machine(&message.board)? {
+        let why = "this computer is not the main machine of the board";
+        return Ok(Outcome::Ignored(why.to_string()));
+    }
+    handling.record_commits(&message.board, &message.from, &commits)?;
+    Ok(Outcome::Done)
+}
+
+/// Another Machine does not know what a message from here means.
+fn not_understood(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+    let from = handling.machine_name(&message.from)?;
+    let from = from.unwrap_or_else(|| "an unknown machine".to_string());
+    let version = match &message.payload["program_version"] {
+        Value::String(version) => format!(" (herdr-scrum {version})"),
+        _ => String::new(),
+    };
+    let about = message.key().map(|key| format!(" about {key}"));
+    Ok(Outcome::Problem(format!(
+        "{from}{version} does not understand a message from here{about}; update herdr-scrum on \
+         both computers",
+        about = about.unwrap_or_default(),
+    )))
+}

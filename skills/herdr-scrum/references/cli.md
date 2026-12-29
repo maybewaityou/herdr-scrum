@@ -1157,6 +1157,9 @@ and returns:
 - `listed_at`: when the list of the machines was received.
 - `live_connection`: `state` (`connected`, `disconnected`, or `off` if the process does not
   run), `since`, and `last_problem` (`null`, or `at` and `message`), which may be over.
+- `messages`: what this computer and the others tell each other: `unsent` (how many messages
+  the hub does not have yet), `oldest_unsent_at` (or `null`) and `last_problem` (`null`, or
+  `at` and `message`), which may be over. They are sent again by themselves.
 - `clock_ahead_seconds`: how far the clock of this computer is ahead, only if the difference
   is more than 5 minutes; otherwise `null`.
 - `shared_boards`: the boards that this computer shares, each with `board` (its slug),

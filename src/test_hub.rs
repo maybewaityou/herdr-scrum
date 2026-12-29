@@ -24,6 +24,9 @@ const WANTED_FOR: SignedDuration = SignedDuration::from_secs(150);
 const LARGEST_REQUEST: usize = 1024 * 1024;
 const LARGEST_FILE: usize = 64 * 1024 * 1024;
 const CHUNK: usize = 512 * 1024;
+const LARGEST_PAYLOAD: usize = 256 * 1024;
+/// As many messages can be got or acknowledged at once.
+const MESSAGES_AT_ONCE: usize = 100;
 const PING_EVERY: Duration = Duration::from_secs(20);
 const STREAMS_AT_ONCE: usize = 3;
 /// The procedure that answers with events for as long as it is connected.
@@ -62,12 +65,19 @@ struct State {
     boards: Vec<Board>,
     /// How many there have been, unshared ones included.
     shared: usize,
+    /// Those that are void are gone, and those that are done with stay.
+    messages: Vec<Message>,
+    /// How many there have been.
+    sent: u64,
     /// If it is not the one of the protocol.
     chunk_size: Option<usize>,
     fault: Option<Fault>,
     faults: VecDeque<Fault>,
     /// For the next requests for one procedure, after that many others.
     later: BTreeMap<String, (usize, Fault)>,
+    /// After how many more requests nothing works any more, and whether the next one is still
+    /// done.
+    cut: Option<(usize, bool)>,
     /// Only for the event stream.
     stream_fault: Option<Fault>,
     streams: Vec<EventStream>,
@@ -75,6 +85,8 @@ struct State {
     opened: usize,
     /// Do what the next request for this procedure asks for, but do not answer.
     lost: Option<String>,
+    /// How long each request for a procedure is on its way.
+    slow: BTreeMap<String, Duration>,
     clock_ahead: SignedDuration,
     requests: Vec<String>,
     /// When each of them came.
@@ -131,6 +143,28 @@ pub struct Copy {
     pub signature: String,
 }
 
+/// A message, as the machine has sent it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub seq: u64,
+    pub id: String,
+    /// The id of the board.
+    pub board: String,
+    /// The ids of the machines.
+    pub from: String,
+    pub to: String,
+    pub kind: String,
+    pub sent_at: String,
+    pub file: Option<String>,
+    pub payload: String,
+    pub signature: String,
+    /// Whether the other machine has got it at least once.
+    pub is_taken: bool,
+    /// Whether the other machine has acknowledged it.
+    pub is_done: bool,
+    pub is_withdrawn: bool,
+}
+
 struct File {
     size: usize,
     chunk_size: usize,
@@ -159,6 +193,8 @@ impl State {
         let revoked = self.machines.extract_if(.., |machine| is_meant(machine));
         let revoked: Vec<_> = revoked.map(|machine| machine.id).collect();
         self.boards.retain(|board| !revoked.contains(&board.main));
+        self.messages
+            .retain(|it| !revoked.contains(&it.from) && !revoked.contains(&it.to));
         for board in &mut self.boards {
             board.joined.retain(|id| !revoked.contains(id));
         }
@@ -312,6 +348,18 @@ impl TestHub {
         }
     }
 
+    /// Act as if the computer that asks were switched off after `count` more requests: all others
+    /// fail at once. If `is_done`, the first of them is still done, and only its answer is lost.
+    /// `None` ends that.
+    pub fn cut_off(&self, after: Option<(usize, bool)>) {
+        self.state().cut = after;
+    }
+
+    /// Whether [`Self::cut_off`] has had an effect on any request.
+    pub fn is_cut_off(&self) -> bool {
+        self.state().cut == Some((0, false))
+    }
+
     /// Have files in smaller chunks than the protocol says, for one that is small.
     pub fn set_chunk_size(&self, bytes: usize) {
         self.state().chunk_size = Some(bytes);
@@ -359,6 +407,70 @@ impl TestHub {
         let mut state = self.state();
         let board = state.boards.iter_mut().find(|board| board.slug == slug);
         look(board.expect("a shared board"))
+    }
+
+    /// The id of the machine with this name.
+    pub fn machine_id(&self, name: &str) -> String {
+        let state = self.state();
+        let machine = state.machines.iter().find(|machine| machine.name == name);
+        machine.expect("a machine").id.clone()
+    }
+
+    /// Have a machine join a board, as if it had asked for that. Returns the id of the board.
+    pub fn join(&self, slug: &str, name: &str) -> String {
+        let machine = self.machine_id(name);
+        self.with_board(slug, |board| {
+            board.joined.push(machine);
+            board.id.clone()
+        })
+    }
+
+    /// Have a machine leave a board. Its messages about it are void then.
+    pub fn leave(&self, slug: &str, name: &str) {
+        let machine = self.machine_id(name);
+        let id = self.with_board(slug, |board| {
+            board.joined.retain(|joined| *joined != machine);
+            board.id.clone()
+        });
+        let is_void = |it: &Message| it.board == id && (it.from == machine || it.to == machine);
+        self.state().messages.retain(|it| !is_void(it));
+    }
+
+    /// All messages that the Hub has got, in this order, also those that are done with.
+    pub fn messages(&self) -> Vec<Message> {
+        self.state().messages.clone()
+    }
+
+    /// Give the Hub a message as nobody could send it, and tell the machine that it is for.
+    pub fn put_message(&self, message: Message) {
+        self.state().put_message(message);
+    }
+
+    /// Do something to the messages that a Hub must not do.
+    pub fn change_messages(&self, change: impl FnMut(&mut Message)) {
+        self.state().messages.iter_mut().for_each(change);
+    }
+
+    /// Have the file with this SHA-256 be something else, or gone.
+    pub fn set_file(&self, slug: &str, sha256: &str, contents: Option<&[u8]>) {
+        self.with_board(slug, |board| match contents {
+            Some(contents) => {
+                let file = File {
+                    size: contents.len(),
+                    chunk_size: contents.len(),
+                    chunks: vec![Some(contents.to_vec())],
+                };
+                board.files.insert(sha256.to_string(), file);
+            }
+            None => {
+                board.files.remove(sha256);
+            }
+        });
+    }
+
+    /// Have each request for `procedure` be on its way for so long. Others do not wait for it.
+    pub fn set_slow(&self, procedure: &str, by: Duration) {
+        self.state().slow.insert(procedure.to_string(), by);
     }
 
     /// Fail like this whenever somebody wants the event stream, and nothing else.
@@ -484,6 +596,11 @@ struct Refusal(u16, &'static str, Value);
 fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
     let request = read(&stream)?;
     let mut shared = state.lock().expect("the state");
+    if let Some(slow) = shared.slow.get(&request.procedure).copied() {
+        drop(shared);
+        thread::sleep(slow);
+        shared = state.lock().expect("the state");
+    }
     shared.requests.push(request.procedure.clone());
     shared.asked_at.push(Instant::now());
     let later = match shared.later.get_mut(&request.procedure) {
@@ -494,6 +611,22 @@ fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
         }
         None => None,
     };
+    match &mut shared.cut {
+        Some((0, is_done)) => {
+            if std::mem::take(is_done) {
+                let _ = answer(&mut shared, &request);
+            }
+            // Unlike after an error that is temporary, nobody asks again soon.
+            let text = "switched off";
+            return write!(
+                stream,
+                "HTTP/1.1 404 Status\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                text.len()
+            );
+        }
+        Some((count, _)) => *count -= 1,
+        None => {}
+    }
     // What was asked for one by one comes first, and what is for all requests last.
     let mut fault = shared.faults.pop_front().or(later);
     fault = fault.or_else(|| shared.fault.clone());
@@ -768,6 +901,10 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
             let caller = state.machines[caller].id.clone();
             answer_about_boards(state, request, &input, &caller)
         }
+        (_, procedure) if procedure.starts_with("messages.") => {
+            let caller = state.machines[caller].id.clone();
+            answer_about_messages(state, request, &input, &caller)
+        }
         (_, procedure) if procedure.starts_with("blobs.") => {
             let caller = state.machines[caller].id.clone();
             answer_about_files(state, request, &input, &caller)
@@ -862,6 +999,7 @@ fn answer_about_boards(
     match request.procedure.as_str() {
         "boards.unshare" if is_main || is_first => {
             state.boards.remove(index);
+            state.messages.retain(|message| message.board != id);
             Ok(Value::Null)
         }
         "boards.unshare" => refused(403, "NOT_MAIN_MACHINE"),
@@ -874,6 +1012,8 @@ fn answer_about_boards(
         }
         "boards.leave" => {
             board.joined.retain(|joined| joined != caller);
+            let is_void = |it: &Message| it.board == id && (it.from == caller || it.to == caller);
+            state.messages.retain(|it| !is_void(it));
             Ok(Value::Null)
         }
         "boards.getCopy" => {
@@ -909,6 +1049,159 @@ fn answer_about_boards(
             Ok(Value::Null)
         }
         _ => refused(404, "NOT_FOUND"),
+    }
+}
+
+fn answer_about_messages(
+    state: &mut State,
+    request: &Request,
+    input: &Value,
+    caller: &str,
+) -> Result<Value, Refusal> {
+    let refused = |status, code| Err(Refusal(status, code, Value::Null));
+    let bad = || Refusal(400, "BAD_REQUEST", Value::Null);
+    let text = |name: &str| input[name].as_str().map(str::to_string).ok_or_else(bad);
+    match (request.method.as_str(), request.procedure.as_str()) {
+        ("POST", "messages.send") => {
+            let message = Message {
+                seq: 0,
+                id: text("id")?,
+                board: text("boardId")?,
+                from: caller.to_string(),
+                to: text("to")?,
+                kind: text("kind")?,
+                sent_at: text("sentAt")?,
+                file: match input.get("file") {
+                    Some(Value::Null) => None,
+                    _ => Some(text("file")?),
+                },
+                payload: text("payload")?,
+                signature: text("signature")?,
+                is_taken: false,
+                is_done: false,
+                is_withdrawn: false,
+            };
+            state.send_message(message)
+        }
+        ("GET", "messages.pending") => {
+            let limit = input["limit"]
+                .as_u64()
+                .and_then(|it| usize::try_from(it).ok());
+            let limit = limit.filter(|limit| (1..=MESSAGES_AT_ONCE).contains(limit));
+            let limit = limit.ok_or_else(bad)?;
+            let waits = |it: &&mut Message| it.to == caller && !it.is_done && !it.is_withdrawn;
+            let messages = state.messages.iter_mut().filter(waits).take(limit);
+            let messages = messages.map(|message| {
+                message.is_taken = true;
+                json!({
+                    "seq": message.seq,
+                    "id": message.id,
+                    "boardId": message.board,
+                    "from": message.from,
+                    "kind": message.kind,
+                    "sentAt": message.sent_at,
+                    "file": message.file,
+                    "payload": message.payload,
+                    "signature": message.signature,
+                })
+            });
+            Ok(messages.collect())
+        }
+        ("POST", "messages.ack") => {
+            let ids = input["ids"].as_array().ok_or_else(bad)?;
+            if ids.len() > MESSAGES_AT_ONCE {
+                return Err(bad());
+            }
+            for message in &mut state.messages {
+                let is_meant = ids.iter().any(|id| *id == message.id);
+                message.is_done |= is_meant && message.to == caller && message.is_taken;
+            }
+            state.remove_files();
+            Ok(Value::Null)
+        }
+        ("POST", "messages.withdraw") => {
+            let id = text("id")?;
+            let mut messages = state.messages.iter_mut();
+            let message = messages.find(|it| it.id == id && it.from == caller);
+            let message = message.ok_or(Refusal(404, "NOT_FOUND", Value::Null))?;
+            message.is_withdrawn |= !message.is_taken;
+            Ok(json!({ "withdrawn": message.is_withdrawn }))
+        }
+        _ => refused(404, "NOT_FOUND"),
+    }
+}
+
+impl State {
+    /// Remove the files of messages that are done with. A real Hub may keep them for a day.
+    fn remove_files(&mut self) {
+        for board in &mut self.boards {
+            let of_board = |it: &&Message| it.board == board.id;
+            let (done, others): (Vec<_>, Vec<_>) = (self.messages.iter())
+                .filter(of_board)
+                .partition(|message| message.is_done || message.is_withdrawn);
+            board.files.retain(|name, _| {
+                let is_of = |it: &&Message| it.file.as_ref() == Some(name);
+                !done.iter().any(is_of) || others.iter().any(is_of)
+            });
+        }
+    }
+
+    fn send_message(&mut self, message: Message) -> Result<Value, Refusal> {
+        let refused = |status, code| Err(Refusal(status, code, Value::Null));
+        let is_uuid = message.id.len() == 36
+            && message.id.char_indices().all(|(index, it)| match index {
+                8 | 13 | 18 | 23 => it == '-',
+                _ => it.is_ascii_hexdigit(),
+            });
+        let is_kind = (1..=64).contains(&message.kind.len())
+            && (message.kind.chars())
+                .all(|it| it.is_ascii_lowercase() || it.is_ascii_digit() || it == '_');
+        if !is_uuid
+            || !is_kind
+            || message.sent_at.len() > 64
+            || message.payload.len() > LARGEST_PAYLOAD
+        {
+            return refused(400, "BAD_REQUEST");
+        }
+        if let Some(known) = self.messages.iter().find(|it| it.id == message.id) {
+            let same = Message {
+                seq: known.seq,
+                is_taken: known.is_taken,
+                is_done: known.is_done,
+                is_withdrawn: known.is_withdrawn,
+                ..message
+            };
+            return match same == *known {
+                true => Ok(Value::Null),
+                false => refused(409, "CONFLICT"),
+            };
+        }
+        let board = self.boards.iter().find(|board| board.id == message.board);
+        let has = |board: &Board, id: &String| board.main == *id || board.joined.contains(id);
+        let is_in = |it: &&Board| has(it, &message.from) && has(it, &message.to);
+        let Some(board) = board.filter(is_in) else {
+            return refused(403, "NOT_JOINED");
+        };
+        // One of the two has to be the Main Machine, and it does not write to itself.
+        if (board.main == message.from) == (board.main == message.to) {
+            return refused(400, "BAD_REQUEST");
+        }
+        if let Some(file) = &message.file {
+            let file = board.files.get(file);
+            if file.is_none_or(|file| !file.missing().is_empty()) {
+                return refused(412, "FILE_INCOMPLETE");
+            }
+        }
+        self.put_message(message);
+        Ok(Value::Null)
+    }
+
+    fn put_message(&mut self, mut message: Message) {
+        self.sent += 1;
+        message.seq = self.sent;
+        let to = message.to.clone();
+        self.messages.push(message);
+        self.send(&json!({ "type": "message" }), |id| id == to);
     }
 }
 
