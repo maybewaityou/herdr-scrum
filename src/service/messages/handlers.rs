@@ -6,9 +6,12 @@ use super::Handler;
 use super::agents;
 use super::base::{self, BASE};
 use super::commits::HAS;
+use super::start;
 use crate::config::Config;
+use crate::domain::dispatch::START;
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome};
 use crate::service::base_branches::begin_to_follow;
+use crate::service::received;
 use crate::store::{Handling, Store, StoreError};
 
 /// Those that this build knows.
@@ -17,10 +20,14 @@ pub struct Handlers;
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
         format == MESSAGE_FORMAT
-            && (matches!(kind, BASE | HAS | NOT_UNDERSTOOD) || agents::is_known(kind))
+            && (matches!(kind, BASE | HAS | START | NOT_UNDERSTOOD) || agents::is_known(kind))
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+        // The Main Machine has to hear even of one that cannot count here.
+        if message.kind == START {
+            return start::handle(message, handling);
+        }
         if !handling.is_current(message)? {
             let why = "it belongs to an earlier dispatch";
             return Ok(Outcome::Ignored(why.to_string()));
@@ -36,6 +43,7 @@ impl Handler for Handlers {
 
     fn begin_work(&self, store: &mut Store, _config: &Config) {
         begin_to_follow(store);
+        received::start_waiting(store);
     }
 }
 

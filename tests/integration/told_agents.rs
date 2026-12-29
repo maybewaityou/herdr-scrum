@@ -1,6 +1,6 @@
 //! What the agent of a dispatched item does at the other machine, as the board of the Main
 //! Machine shows it. Each of the two computers has a directory of its own, and a stand-in for
-//! the hub is between them.
+//! the hub is between them. `received` has the same with an agent that was started by a message.
 
 use std::time::{Duration, Instant};
 
@@ -252,71 +252,4 @@ fn messages_in_any_order_and_twice_lead_to_the_latest_state() {
     wait_until_all_is_handled(&machines);
     assert_eq!(status(mac), "in_progress");
     assert_eq!(events(mac), before + 1);
-}
-
-/// As it is in reality: `mini` shows the board of `mac` in the place of its own, which has only
-/// what was dispatched to it.
-#[test]
-fn an_agent_on_a_joined_board_is_followed_and_the_rest_is_left_to_the_main_machine() {
-    let machines = at_mini();
-    let Machines { mac, mini, .. } = &machines;
-    let join = "INSERT INTO joined_board
-                  (board_id, hub_board_id, slug, main_machine_id, main_machine, is_new)
-                SELECT i.board_id, r.hub_board_id, 'demo', r.main_machine, 'mac', 0
-                FROM received_dispatch r JOIN item i ON i.id = r.item_id";
-    let own = database(mini);
-    assert_eq!(own.execute(join, []).expect("join"), 1);
-    let old = "UPDATE sprint SET starts_on = '2020-01-01', ends_on = '2020-01-08'";
-    own.execute(old, []).expect("an old sprint");
-    mini.configure(&format!(
-        "enabled = true\n[facilitator]\nenabled = true\nstandup_at = \"00:00\"\n\
-         [sprint]\nauto_close = true\n[review]\nauto = true\n[backup]\ndir = {:?}",
-        mini.path("backups")
-    ));
-    let event = serde_json::json!({
-        "event": "pane_agent_status_changed",
-        "data": {
-            "type": "pane_agent_status_changed", "pane_id": PANE, "workspace_id": "w1",
-            "agent_status": "working", "agent": "claude",
-        },
-    });
-    let run = |args: &[&str], agent: Option<&str>| {
-        let agent = agent.map(|status| (AGENT, PANE, status));
-        list_agents(&mini.path("herdr.log"), agent.as_slice());
-        let mut command = mini.command(args);
-        command.env("FAKE_HERDR_LOG", mini.path("herdr.log"));
-        command.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
-        let output = command.output().expect("run herdr-scrum");
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        String::from_utf8(output.stdout).expect("utf-8")
-    };
-    // Without a live connection, the timers of both pass the messages on.
-    let on_mac = || {
-        run(&["watch", "run"], Some("working"));
-        mac.ok(&["watch", "run"]);
-        status(mac)
-    };
-
-    let said = run(&["watch", "run"], Some("blocked"));
-    assert_eq!(said, "[demo] S-1: In Progress -> Blocked (agent blocked)\n");
-    mac.ok(&["watch", "run"]);
-    assert_eq!(status(mac), "blocked");
-    let said = run(&["agent-event"], Some("working"));
-    assert_eq!(said, "[demo] S-1: Blocked -> In Progress (agent working)\n");
-    assert_eq!(on_mac(), "in_progress");
-    age(mini);
-    let said = run(&["sync", "--all-boards"], None);
-    let change = "[demo] S-1: In Progress -> Review (agent gone)";
-    assert!(said.starts_with(change), "{said}");
-    run(&["watch", "run"], None);
-    mac.ok(&["watch", "run"]);
-    assert_eq!(status(mac), "review");
-
-    // `mac` does all of this for its board.
-    assert_eq!(mini.notifications(), "");
-    assert!(!mini.path("backups").exists());
-    let count = |sql: &str| own.query_row(sql, [], |row| row.get::<_, i64>(0));
-    assert_eq!(count("SELECT count(*) FROM auto_review").expect("read"), 0);
-    let closed = "SELECT count(*) FROM sprint WHERE state <> 'active'";
-    assert_eq!(count(closed).expect("read"), 0);
 }

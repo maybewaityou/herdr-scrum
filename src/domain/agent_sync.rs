@@ -238,6 +238,7 @@ pub(super) mod tests {
             base_branch: None,
             machine: None,
             always_worktree: false,
+            branch: None,
         }
     }
 

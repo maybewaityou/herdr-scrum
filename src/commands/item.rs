@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::slice;
 
@@ -12,7 +13,8 @@ use crate::cli::{
     ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
-    Ctx, board_named, guard_own, look_up_board, look_up_own_board, open_board, resolve_board,
+    Ctx, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board, open_board,
+    resolve_board, resolve_board_of,
 };
 use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::hub::presence_text;
@@ -493,17 +495,17 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (store, board) = look_up_board(ctx)?;
+    let (store, board, config) = look_up_board_of(ctx, &args.key)?;
+    let config = config.as_ref();
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let events = store.events_for_item(item.id)?;
     let (blocked_by, blocks) = store.dependencies_for_item(board.id, &args.key)?;
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
-    let config = ctx.config;
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
     let check_round = store.current_check(item.id)?;
-    let auto_review = auto_review::current(&store, ctx.config, &board)?.remove(&item.id);
+    let auto_review = auto_review::current(&store, config, &board)?.remove(&item.id);
     let finalize = store.current_finalize(item.id)?;
     let queued_start = store.queued_start(&item)?;
     let completion = store.completion(&item)?;
@@ -787,8 +789,15 @@ fn completion_summary(args: &ItemMoveArgs) -> anyhow::Result<Option<String>> {
 fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let summary = completion_summary(&args)?;
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
-    let config = ctx.config;
+    // Reporting completion is up to the agent, wherever it is.
+    let (board, config) = match (&args.key, args.status.map(Status::from)) {
+        (Some(key), Some(Status::Review)) => resolve_board_of(&mut store, ctx, key)?,
+        _ => (
+            resolve_board(&mut store, ctx)?.board,
+            Cow::Borrowed(ctx.config),
+        ),
+    };
+    let config = config.as_ref();
     let options = MoveOptions {
         force: args.force,
         ..MoveOptions::default()
@@ -894,7 +903,8 @@ pub(super) fn warn_left_open(left_open: &LeftOpen) {
 
 fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (board, config) = resolve_board_of(&mut store, ctx, &args.key)?;
+    let config = config.as_ref();
     let key = &args.key;
     let mut out = if args.json {
         output::stderr()
@@ -905,7 +915,7 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let run = check_item(
         &mut store,
         &board,
-        ctx.config,
+        config,
         key,
         args.round,
         caller.as_deref(),
@@ -915,7 +925,7 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         (Err(error), Some(_)) => {
             // Automatic Review stops then, and tells the human.
             eprintln!("error: {error:#}");
-            return auto_review::after_checks(&mut store, &board, ctx.config, key, &mut out);
+            return auto_review::after_checks(&mut store, &board, config, key, &mut out);
         }
         (run, _) => run?,
     };
@@ -950,15 +960,15 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         );
     }
     if args.round.is_some() {
-        auto_review::after_checks(&mut store, &board, ctx.config, key, &mut out)?;
+        auto_review::after_checks(&mut store, &board, config, key, &mut out)?;
         drop(alive);
         return Ok(());
     }
     drop(alive);
     let herdr = Herdr::new();
-    let progress = auto_review::after_checks_by_hand(&mut store, &herdr, &board, ctx.config, key);
+    let progress = auto_review::after_checks_by_hand(&mut store, &herdr, &board, config, key);
     print_notices(&progress.notices, None, args.json);
-    let undelivered = announce(&store, &board, ctx.config, Undelivered::LeaveToSync);
+    let undelivered = announce(&store, &board, config, Undelivered::LeaveToSync);
     for warning in progress.warnings.iter().chain(&undelivered) {
         eprintln!("warning: {warning}");
     }
@@ -1435,19 +1445,20 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
 fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (board, config) = resolve_board_of(&mut store, ctx, &args.key)?;
+    let config = config.as_ref();
     let item = block_item(
         &mut store,
         &board,
-        ctx.config,
+        config,
         &args.key,
         args.reason.as_deref(),
         own_pane_id().as_deref(),
     )?;
     // It makes room for another one.
-    start_queue::go_on(&mut store, &board, ctx.config, args.json);
+    start_queue::go_on(&mut store, &board, config, args.json);
     let herdr = Herdr::new();
-    let mode = ctx.config.workspace_mode_for(&board.slug);
+    let mode = config.workspace_mode_for(&board.slug);
     refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
@@ -1603,11 +1614,12 @@ fn depend(args: ItemDependArgs, ctx: Ctx<'_>, add: bool) -> anyhow::Result<()> {
 
 fn unblock(args: ItemUnblockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    let (board, config) = resolve_board_of(&mut store, ctx, &args.key)?;
+    let config = config.as_ref();
     let outcome = unblock_item(
         &mut store,
         &board,
-        ctx.config,
+        config,
         &args.key,
         args.note.as_deref(),
         own_pane_id().as_deref(),

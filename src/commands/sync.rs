@@ -122,8 +122,7 @@ impl Target {
     /// at any time; for a single one, that is the error [`BoardDeleted`].
     ///
     /// Those with the board of another Machine in their place are left out, unless that has
-    /// dispatched items to this computer: only here can anybody see how their agents are. The
-    /// rest is up to that Machine, see [`finish_sync`].
+    /// dispatched items to this computer, see [`finish_received`].
     fn boards(&self, store: &Store) -> anyhow::Result<Vec<Board>> {
         let mut boards = match self {
             Target::Board(board) if !store.has_board(board)? => {
@@ -133,7 +132,7 @@ impl Target {
             Target::AllBoards => store.list_boards()?,
         };
         for joined in store.joined_boards()? {
-            if !store.has_agents_to_tell_of(joined.board_id)? {
+            if !store.has_items(joined.board_id)? {
                 boards.retain(|board| board.id != joined.board_id);
             }
         }
@@ -168,12 +167,10 @@ fn prefix(label: Option<&str>) -> String {
     label.map(|label| format!("[{label}] ")).unwrap_or_default()
 }
 
-#[derive(Default)]
 struct SyncOutcome {
-    changes: AgentChanges,
-    /// The board of another Machine is in the place of this one. That Machine sends the
-    /// reminders and makes the backups.
+    /// The board belongs to another Machine, and only agents that work for that are here.
     is_joined: bool,
+    changes: AgentChanges,
     badged: usize,
     /// What Automatic Review and the Merge Queue did on the board.
     review_notices: Vec<Notice>,
@@ -183,9 +180,7 @@ struct SyncOutcome {
     timebox: Option<TimeboxOutcome>,
 }
 
-/// Everything a sync does for a board besides applying the agent states. If the board of
-/// another Machine is in its place, that Machine has the items reviewed and merged, closes the
-/// sprint and tells the human, and only what concerns the agents here is left.
+/// Everything a sync does for a board besides applying the agent states.
 fn finish_sync(
     store: &mut Store,
     board: &Board,
@@ -193,18 +188,12 @@ fn finish_sync(
     changes: AgentChanges,
     agents: &[AgentStateUpdate],
 ) -> anyhow::Result<SyncOutcome> {
+    if store.joined_board(board.id)?.is_some() {
+        return finish_received(store, board, config, changes);
+    }
     let herdr = Herdr::new();
     let mode = config.workspace_mode_for(&board.slug);
     let mut warnings = review_warnings(store, board, &changes.items, mode);
-    if store.joined_board(board.id)?.is_some() {
-        return Ok(SyncOutcome {
-            badged: refresh_board_badges(store, board, mode)?,
-            changes,
-            is_joined: true,
-            warnings,
-            ..SyncOutcome::default()
-        });
-    }
     // Release tabs of rounds that just reached a terminal state. Done before
     // badge refresh so an emptied shared workspace is not written to again.
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
@@ -230,12 +219,37 @@ fn finish_sync(
     }
     let badged = refresh_board_badges(store, board, mode)?;
     Ok(SyncOutcome {
-        changes,
         is_joined: false,
+        changes,
         badged,
         review_notices: progress.notices,
         warnings,
         timebox,
+    })
+}
+
+/// The same for a joined board, where nothing is of interest but the agents of the items that
+/// came from its Main Machine. That Machine reviews and merges them, closes the sprint, sends
+/// the reminders and makes the backups.
+fn finish_received(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    changes: AgentChanges,
+) -> anyhow::Result<SyncOutcome> {
+    let mode = config.workspace_mode_for(&board.slug);
+    let mut warnings = review_warnings(store, board, &changes.items, mode);
+    if let Err(error) = cleanup_finished_rounds(store, &Herdr::new(), board) {
+        warnings.push(format!("round cleanup: {error:#}"));
+    }
+    let badged = refresh_board_badges(store, board, mode)?;
+    Ok(SyncOutcome {
+        is_joined: true,
+        changes,
+        badged,
+        review_notices: Vec::new(),
+        warnings,
+        timebox: None,
     })
 }
 

@@ -1,0 +1,707 @@
+//! What another machine has dispatched to this computer: how its agents get started, and what
+//! they do there. The hub is a stand-in, and so is what the main machine sends.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+
+use ring::digest;
+use serde_json::{Value, json};
+
+use crate::auto_review::succeeded;
+use crate::common::{git, git_run, list_agent, list_agents, wait_until, with_git};
+use crate::dispatches::{database, item};
+use crate::joined_boards::Machines;
+use crate::messages::signed;
+use crate::test_dispatch::{TestDispatch, dispatched};
+use crate::test_hub::{Message, TestHub};
+use crate::watch::Home;
+
+/// The computer `mini`, which has joined the board `demo` of `mac` and only does something when
+/// a test says so.
+struct Mini {
+    machines: Machines,
+    /// Its clone.
+    repo: PathBuf,
+    log: PathBuf,
+}
+
+/// A `start` message that has yet to be sent.
+struct Start {
+    id: String,
+    payload: Value,
+    /// The commits that the Bundle leaves out, or `None` for a message without one.
+    without: Option<String>,
+}
+
+impl Mini {
+    fn new(config: &str) -> Self {
+        Self::with_clone_in("demo", config)
+    }
+
+    fn with_clone_in(dir: &str, config: &str) -> Self {
+        let machines = Machines::new();
+        let mini = &machines.mini;
+        let repo = mini.path(dir);
+        fs::create_dir_all(&repo).expect("a directory");
+        drop(machines.join_in(&repo));
+        mini.configure(config);
+        mini.ok(&["watch", "install"]);
+        let log = mini.path("herdr.log");
+        let this = Self {
+            machines,
+            repo,
+            log,
+        };
+        fs::create_dir_all(this.herdr().join("checkouts")).expect("a directory");
+        this
+    }
+
+    fn hub(&self) -> &TestHub {
+        &self.machines.hub
+    }
+
+    fn home(&self) -> &Home {
+        &self.machines.mini
+    }
+
+    /// What the fake `herdr` knows.
+    fn herdr(&self) -> PathBuf {
+        PathBuf::from(format!("{}.state", self.log.display()))
+    }
+
+    /// Commit a file with this name on the Base Branch of the main machine.
+    fn commit_on_mac(&self, file: &str) -> String {
+        let repo = self.machines.mac.path("demo");
+        fs::write(repo.join(file), "").expect("write");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "--quiet", "-m", file]);
+        git(&repo, &["rev-parse", "HEAD"])
+    }
+
+    /// Dispatch number `number`, of the item `key`, from where the main machine is now.
+    fn start(&self, number: usize, key: &str) -> Start {
+        let dispatch = TestDispatch {
+            id: format!("0b0e5c1a-0000-4000-8000-{number:012}"),
+            key: key.to_string(),
+            ..TestDispatch::default()
+        };
+        let mut payload = dispatch.start();
+        let head = git(&self.machines.mac.path("demo"), &["rev-parse", "HEAD"]);
+        payload["base"]["commit"] = json!(head);
+        Start {
+            id: dispatch.id,
+            payload,
+            without: None,
+        }
+    }
+
+    fn send(&self, start: &Start) {
+        let file = start.without.as_ref().map(|without| {
+            let mac = self.machines.mac.path("demo");
+            let bundle = self.machines.mac.path("bundle");
+            let to = bundle.to_str().expect("UTF-8");
+            git_run(&mac, &["bundle", "create", "--quiet", to, "main", without]);
+            let bundle = fs::read(&bundle).expect("the bundle");
+            let name = digest::digest(&digest::SHA256, &bundle);
+            let name = name.as_ref().iter().map(|byte| format!("{byte:02x}"));
+            let name: String = name.collect();
+            self.hub().set_file("demo", &name, Some(&bundle));
+            name
+        });
+        self.hub().put_message(signed(
+            self.hub(),
+            &self.machines.mac,
+            ("mac", "mini"),
+            &start.id,
+            "start",
+            &start.payload,
+            file.as_deref(),
+        ));
+    }
+
+    /// What the background timer does once a minute.
+    fn step(&self) {
+        succeeded(self.job().output().expect("run the job"));
+        self.has_no_problem();
+    }
+
+    fn job(&self) -> Command {
+        let mut job = self.home().start(&self.home().job());
+        job.env("FAKE_HERDR_LOG", &self.log);
+        job
+    }
+
+    /// Every message has been handled and sent.
+    fn has_no_problem(&self) {
+        let status = self.home().ok(&["hub", "status", "--json"]);
+        let status: Value = serde_json::from_str(&status).expect("json");
+        assert_eq!(status["messages"]["last_problem"], Value::Null, "{status}");
+    }
+
+    /// What `mini` has said so far, except for how the agents are that it has started.
+    fn said(&self) -> impl Iterator<Item = Message> {
+        let own = self.hub().machine_id("mini");
+        let messages = self.hub().messages().into_iter();
+        messages.filter(move |message| message.from == own && message.kind != "agent")
+    }
+
+    /// That about the Dispatches, as `kind number`.
+    fn answers(&self) -> Vec<String> {
+        let answers = self.said().filter_map(|message| {
+            let payload: Value = serde_json::from_str(&message.payload).expect("json");
+            let number = payload["dispatch"].as_str()?.rsplit('-').next()?;
+            Some(format!(
+                "{} {}",
+                message.kind,
+                number.trim_start_matches('0')
+            ))
+        });
+        answers.collect()
+    }
+
+    /// What the last message of `mini` contains.
+    fn answer(&self) -> Value {
+        let last = self.said().last().expect("a message");
+        serde_json::from_str(&last.payload).expect("json")
+    }
+
+    fn calls(&self, start: &str) -> Vec<String> {
+        let log = fs::read_to_string(&self.log).unwrap_or_default();
+        let calls = log.lines().filter_map(|line| line.strip_prefix(start));
+        calls.map(str::to_string).collect()
+    }
+
+    /// The commands of all tabs so far that start an agent.
+    fn tabs(&self) -> Vec<String> {
+        let commands = self.calls("pane run ").into_iter();
+        let commands = commands.map(|call| call.split_once(' ').expect("a command").1.to_string());
+        commands.collect()
+    }
+
+    /// The shell of such a tab, which does not know where the board is.
+    fn shell(&self, command: &str) -> Command {
+        let mut shell = with_git("sh");
+        let path = std::env::var("PATH").unwrap_or_default();
+        let bin = self.home().path("bin");
+        shell
+            .args(["-c", &format!("exec {command}")])
+            .current_dir(&self.repo)
+            .env("HOME", self.home().temp.path())
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .env("HERDR_SOCKET_PATH", "/sessions/work/herdr.sock")
+            .env("HERDR_BIN_PATH", bin.join("herdr"))
+            .env("FAKE_HERDR_LOG", &self.log)
+            .env_remove("HERDR_PLUGIN_STATE_DIR")
+            .env_remove("HERDR_PLUGIN_CONFIG_DIR")
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .env_remove("HERDR_PANE_ID")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        shell
+    }
+
+    /// Have the newest tab start its agent.
+    fn run_tab(&self) -> String {
+        let command = self.tabs().pop().expect("a tab");
+        let said = succeeded(self.shell(&command).output().expect("run the tab"));
+        self.agents_are("working");
+        said
+    }
+
+    /// Have Herdr know the agents that are linked to an item, with this status.
+    fn agents_are(&self, status: &str) {
+        let database = rusqlite::Connection::open(self.home().path("state/scrum.db"));
+        let database = database.expect("open");
+        let mut linked = database
+            .prepare("SELECT agent_name, pane_id FROM item WHERE agent_name IS NOT NULL")
+            .expect("prepare");
+        let linked = linked.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+        let linked: Vec<(String, String)> = linked
+            .and_then(Iterator::collect)
+            .expect("the linked agents");
+        let agents: Vec<_> = linked
+            .iter()
+            .map(|(name, pane)| (name.as_str(), pane.as_str(), status))
+            .collect();
+        list_agents(&self.log, &agents);
+    }
+
+    /// The names of the agents that were started so far.
+    fn agents(&self) -> Vec<String> {
+        let started = self.calls("agent start ").into_iter();
+        let names = started.map(|call| call.split(' ').next().unwrap_or_default().to_string());
+        names.collect()
+    }
+
+    /// What the agent with this name was told.
+    fn brief(&self, name: &str) -> String {
+        let log = fs::read_to_string(&self.log).unwrap_or_default();
+        let start = format!("agent prompt {name} ");
+        let (_, brief) = log.split_once(&start).expect("a brief");
+        brief.to_string()
+    }
+
+    /// Where the branch of an item is checked out.
+    fn worktree(&self, branch: &str) -> PathBuf {
+        let list = git(&self.repo, &["worktree", "list", "--porcelain"]);
+        let branch = format!("branch refs/heads/{branch}");
+        let found = list
+            .split("\n\n")
+            .find(|it| it.trim_end().ends_with(&branch));
+        let found = found.unwrap_or_else(|| panic!("{branch}: {list}"));
+        let path = found.lines().next().expect("a line");
+        PathBuf::from(path.strip_prefix("worktree ").expect("a path"))
+    }
+
+    /// Run a command as an agent does that works in `dir`.
+    fn at(&self, dir: &Path, args: &[&str]) -> Output {
+        let mut command = self.home().command(args);
+        command.current_dir(dir).env("FAKE_HERDR_LOG", &self.log);
+        command.output().expect("run herdr-scrum")
+    }
+
+    fn json_at(&self, dir: &Path, args: &[&str]) -> Value {
+        let output = succeeded(self.at(dir, args));
+        serde_json::from_str(&output).expect("json")
+    }
+
+    /// The item as the database of `mini` has it.
+    fn own(&self, key: &str, column: &str) -> Value {
+        let database = self.home().path("state/scrum.db");
+        let database = rusqlite::Connection::open(database).expect("open");
+        let select = format!("SELECT json_array({column}) FROM item WHERE key = ?1");
+        let found = database.query_row(&select, [key], |row| row.get::<_, String>(0));
+        let found: Value = serde_json::from_str(&found.expect("the item")).expect("json");
+        found[0].clone()
+    }
+}
+
+const BRANCH: &str = "scrum/demo/s-1";
+
+/// `mini` has a board `demo` of its own, so this one is `demo-2` there.
+#[test]
+fn an_agent_starts_where_the_main_machine_says_and_works_with_the_data_of_this_computer() {
+    let mini = Mini::with_clone_in(
+        "clone",
+        "[agent_args]\nclaude = [\"--yes\"]\n[worktree]\nsetup = \"touch setup-of-mini\"\n\
+         [dod]\nitems = [{ text = \"only here\" }]\n",
+    );
+    let repo = &mini.repo;
+    let old = git(repo, &["rev-parse", "main"]);
+    let new = mini.commit_on_mac("new");
+
+    let mut start = mini.start(1, "S-1");
+    let ran = mini.home().path("ran");
+    let check = format!("pwd -P >> {}; test -f new", ran.display());
+    let extra = json!({
+        "language": "zh",
+        "setup": "touch setup-of-mac",
+        "definition_of_done": [{ "text": "it is new", "check": check }],
+    });
+    for (name, value) in extra.as_object().expect("an object") {
+        start.payload[name] = value.clone();
+    }
+    start.payload["item"]["description"] = json!("the text of the main machine");
+    start.without = Some(format!("^{old}"));
+    mini.send(&start);
+    mini.step();
+    assert_eq!(mini.answers(), [""; 0], "the agent has yet to be started");
+    let said = mini.run_tab();
+    assert!(said.contains(" works on S-1"), "{said}");
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1"]);
+    let agent = mini.agents().pop().expect("an agent");
+    assert_eq!(mini.answer()["agent_name"], agent);
+    assert_eq!(mini.answer()["key"], "S-1");
+
+    let worktree = mini.worktree(BRANCH);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), new);
+    assert_eq!(git(repo, &["rev-parse", "main"]), old);
+    assert_eq!(git(repo, &["rev-parse", "hub/main"]), new);
+    assert!(worktree.join("setup-of-mac").exists());
+    assert!(!worktree.join("setup-of-mini").exists());
+    let started = mini.calls("agent start ").pop().expect("an agent");
+    assert!(
+        started.contains("--kind claude") && started.ends_with("-- --yes"),
+        "{started}"
+    );
+    let brief = mini.brief(&agent);
+    for part in [
+        "完成定义",
+        "it is new",
+        "git merge hub/main",
+        "the text of the main machine",
+    ] {
+        assert!(brief.contains(part), "{part}: {brief}");
+    }
+    assert!(!brief.contains("only here"), "{brief}");
+
+    // The agent has all of it from here, and everybody else sees the board of `mac`.
+    let show = ["item", "show", "S-1", "--json"];
+    let shown = mini.json_at(&worktree, &show);
+    assert_eq!(shown["item"]["description"], "the text of the main machine");
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["item"]["agent_name"], agent);
+    assert_eq!(shown["dod"]["entries"][0]["text"], "it is new", "{shown}");
+    let by_others = mini.json_at(repo, &show);
+    assert_eq!(by_others["item"]["title"], "first on mac");
+    assert_eq!(by_others["item"]["status"], "backlog");
+    let pane = shown["item"]["pane_id"].as_str().expect("a pane");
+    let mut elsewhere = mini.home().command(&show);
+    elsewhere.current_dir(repo).env("HERDR_PANE_ID", pane);
+    let elsewhere = elsewhere.output();
+    let elsewhere = succeeded(elsewhere.expect("run"));
+    assert!(
+        elsewhere.contains("the text of the main machine"),
+        "{elsewhere}"
+    );
+
+    let before = mini.machines.mac.ok(&["export"]);
+    succeeded(mini.at(
+        &worktree,
+        &["item", "block", "S-1", "--reason", "which one?"],
+    ));
+    assert_eq!(mini.own("S-1", "status"), "blocked");
+    succeeded(mini.at(&worktree, &["item", "unblock", "S-1"]));
+    assert_eq!(mini.own("S-1", "status"), "in_progress");
+    let checked = mini.json_at(&worktree, &["item", "check", "S-1", "--json"]);
+    assert_eq!(checked["passed"], true, "{checked}");
+    let real = fs::canonicalize(&worktree).expect("a directory");
+    let ran = fs::read_to_string(ran).expect("it ran");
+    assert_eq!(ran.trim_end(), real.to_str().expect("UTF-8"));
+    let elsewhere = mini.at(&worktree, &["item", "move", "S-1", "done"]);
+    let refused = String::from_utf8(elsewhere.stderr).expect("UTF-8");
+    assert!(refused.contains("on its main machine mac"), "{refused}");
+    let report = ["item", "move", "S-1", "review", "--summary", "it works"];
+    succeeded(mini.at(&worktree, &report));
+    assert_eq!(mini.own("S-1", "status"), "review");
+    let shown = mini.json_at(&worktree, &show);
+    assert_eq!(shown["completion_report"]["summary"], "it works", "{shown}");
+    assert_eq!(mini.machines.mac.ok(&["export"]), before);
+}
+
+/// The setup of S-1 takes long, and that of S-2 fails.
+#[test]
+fn items_that_come_together_are_started_together_and_do_not_wait_for_each_other() {
+    let mini = Mini::new("");
+    let goes_on = mini.home().path("goes-on");
+    let slow = format!("until [ -e {} ]; do sleep 0.05; done", goes_on.display());
+    for (at, setup) in [slow.as_str(), "echo no disk; exit 3", "", ""]
+        .iter()
+        .enumerate()
+    {
+        let mut start = mini.start(at + 1, &format!("S-{}", at + 1));
+        start.payload["branch"] = json!(format!("scrum/demo/s-{}", at + 1));
+        start.payload["setup"] = json!(Some(setup).filter(|it| !it.is_empty()));
+        mini.send(&start);
+    }
+    mini.step();
+    let tabs = mini.tabs();
+    assert_eq!(tabs.len(), 4, "{tabs:?}");
+    let run = |command: &String| mini.shell(command).spawn().expect("run the tab");
+    let mut running: Vec<Child> = tabs.iter().map(run).collect();
+    for tab in running.drain(1..) {
+        succeeded(tab.wait_with_output().expect("wait"));
+    }
+    mini.agents_are("working");
+    mini.step();
+    let mut answers = mini.answers();
+    answers.sort_unstable();
+    assert_eq!(answers, ["not_started 2", "started 3", "started 4"]);
+    let failed = mini.hub().messages().into_iter();
+    let failed = failed.filter(|message| message.kind == "not_started");
+    let failed: Vec<String> = failed.map(|message| message.payload).collect();
+    assert!(failed[0].contains("no disk"), "{failed:?}");
+    assert_eq!(mini.own("S-1", "status"), "ready");
+    // Its process is alive, so nobody takes it for interrupted.
+    fs::write(&goes_on, "").expect("write");
+    for tab in running {
+        succeeded(tab.wait_with_output().expect("wait"));
+    }
+    mini.agents_are("working");
+    mini.step();
+    assert_eq!(mini.answers().pop().as_deref(), Some("started 1"));
+
+    let mut agents = mini.agents();
+    agents.sort_unstable();
+    assert_eq!(
+        agents,
+        ["scrum-demo-s-1", "scrum-demo-s-3", "scrum-demo-s-4"]
+    );
+    let worktrees = [1, 3, 4].map(|at| mini.worktree(&format!("scrum/demo/s-{at}")));
+    assert!(worktrees[0] != worktrees[1] && worktrees[1] != worktrees[2]);
+    // No tab stays open that has done its work.
+    let closed = fs::read_to_string(mini.herdr().join("closed")).expect("closed tabs");
+    assert!(closed.lines().count() >= 4, "{closed}");
+    mini.step();
+    assert_eq!((mini.tabs().len(), mini.answers().len()), (4, 4));
+}
+
+#[test]
+fn without_a_herdr_session_the_main_machine_hears_that_at_once() {
+    let mini = Mini::new("");
+    mini.send(&mini.start(1, "S-1"));
+    let mut job = mini.job();
+    job.env("HERDR_BIN_PATH", "/nonexistent/herdr");
+    let failed = String::from_utf8(job.output().expect("run the job").stderr);
+    let failed = failed.expect("UTF-8");
+    assert!(failed.contains("read herdr agents"), "{failed}");
+    mini.has_no_problem();
+    assert_eq!(mini.answers(), ["not_started 1"]);
+    let reason = mini.answer()["reason"].to_string();
+    assert!(
+        reason.contains("cannot open a tab in the Herdr session work"),
+        "{reason}"
+    );
+
+    // It is dispatched again, once Herdr is open.
+    mini.send(&mini.start(2, "S-1"));
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    assert_eq!(mini.answers(), ["not_started 1", "started 2"]);
+}
+
+#[test]
+fn missing_commits_are_asked_for_and_the_next_dispatch_brings_them() {
+    let mini = Mini::new("");
+    let old = git(&mini.repo, &["rev-parse", "main"]);
+    let unknown = mini.commit_on_mac("one");
+    let new = mini.commit_on_mac("two");
+    let mut start = mini.start(1, "S-1");
+    start.without = Some(format!("^{unknown}"));
+    mini.send(&start);
+    mini.step();
+    let said = mini.run_tab();
+    assert!(said.contains(&unknown), "{said}");
+    mini.step();
+    assert_eq!(mini.answers(), ["has 1"]);
+    assert_eq!(mini.answer()["commits"], json!([old]));
+    assert_eq!(mini.agents(), [""; 0]);
+
+    let mut start = mini.start(2, "S-1");
+    start.without = Some(format!("^{old}"));
+    mini.send(&start);
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    assert_eq!(mini.answers(), ["has 1", "started 2"]);
+    let worktree = mini.worktree(BRANCH);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), new);
+}
+
+/// The second one comes while the first one is still being prepared.
+#[test]
+fn a_dispatch_starts_one_agent_and_a_new_one_takes_its_place() {
+    let mini = Mini::new("");
+    let goes_on = mini.home().path("goes-on");
+    let mut start = mini.start(1, "S-1");
+    let slow = format!("until [ -e {} ]; do sleep 0.05; done", goes_on.display());
+    start.payload["setup"] = json!(slow);
+    mini.send(&start);
+    mini.send(&start);
+    mini.step();
+    mini.send(&start);
+    mini.step();
+    let tabs = mini.tabs();
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    let first = mini.shell(&tabs[0]).spawn().expect("run the tab");
+    wait_until("a worktree", || !mini.calls("worktree create").is_empty());
+
+    mini.send(&mini.start(2, "S-1"));
+    mini.step();
+    assert_eq!(
+        mini.tabs().len(),
+        1,
+        "the first one is still in the worktree"
+    );
+    fs::write(&goes_on, "").expect("write");
+    let said = succeeded(first.wait_with_output().expect("wait"));
+    assert!(said.contains("was cancelled"), "{said}");
+    mini.step();
+    assert_eq!(mini.tabs().len(), 2);
+    mini.run_tab();
+    mini.step();
+    assert_eq!(mini.answers(), ["started 2"]);
+    assert_eq!(mini.agents(), ["scrum-demo-s-1"]);
+
+    // The agent of an earlier Dispatch does not go on next to a new one.
+    let pane = mini.own("S-1", "pane_id");
+    let pane = pane.as_str().expect("a pane");
+    crate::common::add_pane(&mini.log, pane, "w11:t1", "");
+    fs::write(mini.worktree(BRANCH).join("draft"), "").expect("write");
+    mini.send(&mini.start(3, "S-1"));
+    mini.step();
+    mini.run_tab();
+    assert_eq!(mini.calls("pane close "), [pane]);
+    mini.step();
+    assert_eq!(mini.answers(), ["started 2", "started 3"]);
+    assert!(mini.worktree(BRANCH).join("draft").exists());
+}
+
+/// The Main Machine hears of its agent, and does everything else.
+#[test]
+fn a_sync_follows_the_agent_of_an_item_that_came_from_another_machine() {
+    let mini = Mini::new(
+        "[facilitator]\nenabled = true\napproval_after_mins = 0\n[review]\nauto = true\n\
+         [[boards.demo.dod.items]]\ntext = \"never\"\ncheck = \"false\"\n",
+    );
+    mini.send(&mini.start(1, "S-1"));
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    let has = |status: &str| assert_eq!(mini.own("S-1", "status"), status);
+    has("in_progress");
+    mini.agents_are("blocked");
+    mini.step();
+    has("blocked");
+    mini.agents_are("working");
+    let mut sync = mini.home().command(&["sync", "--all-boards"]);
+    let synced = succeeded(sync.env("FAKE_HERDR_LOG", &mini.log).output().expect("run"));
+    assert!(
+        synced.starts_with("[demo] S-1: Blocked -> In Progress"),
+        "{synced}"
+    );
+    has("in_progress");
+
+    let worktree = mini.worktree(BRANCH);
+    let report = ["item", "move", "S-1", "review", "--summary", "it works"];
+    succeeded(mini.at(&worktree, &report));
+    mini.agents_are("idle");
+    let tabs = mini.tabs();
+    mini.step();
+    has("review");
+    assert_eq!(mini.tabs(), tabs, "nobody reviews it here");
+    assert_eq!(mini.home().notifications(), "");
+    assert!(!mini.home().path("state/backups").exists());
+}
+
+/// From the `start` message to the board of the main machine, with only the timers of both.
+#[test]
+fn the_main_machine_hears_how_an_agent_is_that_was_started_here() {
+    let mini = Mini::new("");
+    let mac = &mini.machines.mac;
+    let own = database(mini.home());
+    let old = "UPDATE sprint SET starts_on = '2020-01-01', ends_on = '2020-01-08'";
+    own.execute(old, []).expect("an old sprint");
+    let backups = mini.home().path("backups");
+    mini.home().configure(&format!(
+        "[sprint]\nauto_close = true\n[backup]\ndir = {backups:?}"
+    ));
+    mac.configure("enabled = true");
+    mac.ok(&["item", "move", "S-1", "ready"]);
+    let there = dispatched(&database(mac), "S-1", "mini");
+    let start = mini.start(1, "S-1");
+    assert_eq!(start.id, there.id);
+    mini.send(&start);
+    // Without what `step` checks: this `mac` does not know the message `started` yet.
+    let step = || succeeded(mini.job().output().expect("run the job"));
+    let on_mac = || {
+        step();
+        mac.ok(&["watch", "run"]);
+        item(mac, "S-1")
+    };
+    step();
+    mini.run_tab();
+    assert_eq!(on_mac()["status"], "in_progress");
+    let standup = mac.ok(&["standup"]);
+    assert!(standup.contains("scrum-demo-s-1:working"), "{standup}");
+
+    mini.agents_are("blocked");
+    let shown = on_mac();
+    assert_eq!(
+        [&shown["status"], &shown["blocked_by"]],
+        ["blocked", "agent"]
+    );
+    let told = mac.notifications();
+    let waits = "S-1 needs you: its agent on mini is Waiting for Approval";
+    assert!(told.contains(waits), "{told}");
+
+    // The event hook is there before the timer.
+    mini.agents_are("working");
+    let event = json!({
+        "event": "pane_agent_status_changed",
+        "data": {
+            "type": "pane_agent_status_changed", "pane_id": mini.own("S-1", "pane_id"),
+            "workspace_id": "w1", "agent_status": "working", "agent": "claude",
+        },
+    });
+    let mut hook = mini.home().command(&["agent-event"]);
+    hook.env("FAKE_HERDR_LOG", &mini.log);
+    hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+    let said = succeeded(hook.output().expect("run the hook"));
+    assert!(said.contains("S-1: Blocked -> In Progress"), "{said}");
+    assert_eq!(on_mac()["status"], "in_progress");
+
+    let worktree = mini.worktree(BRANCH);
+    let block = ["item", "block", "S-1", "--reason", "which one?"];
+    succeeded(mini.at(&worktree, &block));
+    let shown = on_mac();
+    assert_eq!(
+        [&shown["status"], &shown["blocked_by"]],
+        ["blocked", "human"]
+    );
+    let told = mac.notifications();
+    assert!(
+        told.contains("S-1 needs you: blocked · which one?"),
+        "{told}"
+    );
+    succeeded(mini.at(&worktree, &["item", "unblock", "S-1"]));
+    assert_eq!(on_mac()["status"], "in_progress");
+
+    // It exits. In the first seconds that could only seem so.
+    let age = "UPDATE item SET updated_at = '2026-12-01T00:00:00Z'";
+    own.execute(age, []).expect("age");
+    list_agents(&mini.log, &[]);
+    assert_eq!(on_mac()["status"], "review");
+
+    // `mac` does everything else for its board.
+    assert!(!mini.home().notifications().contains("S-1 needs you"));
+    assert!(!backups.exists());
+    let closed = "SELECT count(*) FROM sprint WHERE state <> 'active'";
+    let closed = own.query_row(closed, [], |row| row.get::<_, i64>(0));
+    assert_eq!(closed.expect("read"), 0);
+}
+
+/// Whoever starts an agent is killed: while it prepares the worktree, and right after the agent
+/// has started.
+#[test]
+fn an_interrupted_start_is_told_and_leaves_no_agent_behind() {
+    let mini = Mini::new("");
+    let mut start = mini.start(1, "S-1");
+    start.payload["setup"] = json!("touch began; exec sleep 600");
+    mini.send(&start);
+    mini.step();
+    let mut tab = mini.shell(&mini.tabs()[0]).spawn().expect("run the tab");
+    wait_until("the setup", || mini.herdr().join("wt/1/began").exists());
+    tab.kill().expect("kill");
+    tab.wait().expect("wait");
+    mini.step();
+    assert_eq!(mini.answers(), ["not_started 1"]);
+    let reason = mini.answer()["reason"].clone();
+    assert_eq!(reason, "starting its agent was interrupted");
+
+    mini.send(&mini.start(2, "S-1"));
+    mini.step();
+    let slow = mini.herdr().join("prompt_slow");
+    fs::write(&slow, "").expect("write");
+    let mut tab = mini.shell(&mini.tabs()[1]).spawn().expect("run the tab");
+    wait_until("a brief", || !mini.calls("agent prompt ").is_empty());
+    tab.kill().expect("kill");
+    tab.wait().expect("wait");
+    fs::remove_file(&slow).expect("remove");
+    list_agent(&mini.log, "scrum-demo-s-1", "w11:p1", "idle");
+    crate::common::add_pane(&mini.log, "w11:p1", "w11:t1", "");
+    mini.step();
+    assert_eq!(mini.answers(), ["not_started 1", "not_started 2"]);
+    assert_eq!(mini.calls("pane close "), ["w11:p1"]);
+    assert_eq!(mini.own("S-1", "agent_name"), Value::Null);
+
+    fs::remove_file(mini.herdr().join("agents.json")).expect("remove");
+    mini.send(&mini.start(3, "S-1"));
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    assert_eq!(mini.answers().pop().as_deref(), Some("started 3"));
+}

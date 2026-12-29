@@ -46,19 +46,28 @@ pub fn tell(
     main_machine: &str,
     commits: &[String],
 ) -> anyhow::Result<()> {
-    let message = NewMessage {
+    send(store, &has((hub_board_id, main_machine), commits, None))?;
+    Ok(())
+}
+
+/// What is said to a Main Machine about the `commits` that are here. `dispatch` is the one whose
+/// Bundle builds on others.
+pub fn has<'a>(
+    (hub_board_id, main_machine): (&'a str, &'a str),
+    commits: &[String],
+    dispatch: Option<&str>,
+) -> NewMessage<'a> {
+    NewMessage {
         board: hub_board_id,
         to: main_machine,
         kind: HAS,
         payload: json!({
             "format": MESSAGE_FORMAT,
             "commits": commits,
-            "dispatch": null,
+            "dispatch": dispatch,
         }),
         file: None,
-    };
-    send(store, &message)?;
-    Ok(())
+    }
 }
 
 /// Commits that are here: first the one that the branch is at, then the one that was last

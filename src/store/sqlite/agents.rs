@@ -11,6 +11,7 @@ use super::boards::{BOARD_COLUMNS, map_board};
 use super::dispatches::{NOT_DISPATCHED, guard_not_dispatched};
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
+use super::received::is_started;
 use super::rework::NewAgentLink;
 use super::start_queue::end_queued_start;
 use super::transitions::{apply_transition, await_linked_agent};
@@ -411,6 +412,7 @@ impl Store {
                 link_payload()
             ],
         )?;
+        is_started(&tx, &item, agent_name)?;
 
         tx.commit()?;
         self.get_item(board_id, key)?

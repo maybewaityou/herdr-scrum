@@ -131,9 +131,10 @@ that have it on. If this computer is connected to a [hub](machines.md), it then 
 the computer is online, asks for the others, exchanges messages with them and sends the
 copies of [shared boards](machines.md#share-a-board) that somebody is looking at. It leaves
 the boards of [other machines](machines.md#open-a-board-on-another-machine) alone, except that
-it gets their copies while they are open here, and tells those machines [how the agents
-are](machines.md#while-an-agent-works-on-another-machine) that work for them on this computer.
-It reads the configuration each time, so changes apply at once.
+it gets their copies while they are open here, starts and follows the agents that [work for
+them](machines.md#have-agents-work-on-another-machine) on this computer, and tells them [how
+these agents are](machines.md#while-an-agent-works-on-another-machine). It reads the
+configuration each time, so changes apply at once.
 
 - You install it once. Plugin updates move it to the new version.
 - `watch status` shows whether it works, when it last ran and where its output is:
@@ -142,8 +143,8 @@ It reads the configuration each time, so changes apply at once.
 - While Herdr is not running, it leaves the boards alone. A standup digest that became due in
   the meantime follows later the same day.
 - It asks one Herdr session, the one you install it from, or the default session if
-  you do so outside Herdr without `HERDR_SESSION`. The Facilitator looks at the items
-  of all sessions.
+  you do so outside Herdr without `HERDR_SESSION`. The agents that work for other machines
+  start in this session. The Facilitator looks at the items of all sessions.
 - It finds `herdr`, `git` and your notifier with the `PATH` of the shell that you
   install it from. If one of them moves elsewhere, run `watch install` again.
 - On Linux, user timers only run while you are logged in, unless you enable

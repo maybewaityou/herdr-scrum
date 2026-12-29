@@ -110,11 +110,6 @@ pub(super) fn tell_impediment(
 }
 
 impl Store {
-    /// Whether the Main Machine of a board wants to hear of an agent here.
-    pub fn has_agents_to_tell_of(&self, board_id: i64) -> Result<bool, StoreError> {
-        Ok(!told_before(&self.conn, board_id)?.is_empty())
-    }
-
     /// Tell the Main Machine how the agents of this Herdr session are that work on the items it
     /// has dispatched to this computer, as far as that has changed. Returns whether there was
     /// anything to tell. Whoever gets `true` has to call `live_connection::wake`.
