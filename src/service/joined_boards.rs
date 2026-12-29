@@ -1332,9 +1332,11 @@ pub(crate) mod tests {
         both.check_in();
         add_item(&mut both.mac.store, &both.demo, "one");
         let_a_minute_pass(&both.mac);
-        both.mac.check_in().expect("check in");
+        // The Hub decides on it when the file is uploaded.
         both.hub.set_chunk_size(500);
+        both.mac.check_in().expect("check in");
         both.hub.set_slow("blobs.get", Duration::from_millis(250));
+        let before = both.hub.times("blobs.get").len();
         let database = both.mini.dir.path().join("scrum.db");
         let main = both.joined.main_machine_id.clone();
         thread::scope(|scope| {
@@ -1346,7 +1348,7 @@ pub(crate) mod tests {
                     thread::sleep(Duration::from_millis(5));
                 }
             };
-            wait_until(&|| !hub.times("blobs.get").is_empty());
+            wait_until(&|| hub.times("blobs.get").len() > before);
             let message = NewMessage {
                 board: &joined.hub_id,
                 to: &main,
@@ -1357,6 +1359,8 @@ pub(crate) mod tests {
             let mut another = Store::open(&database).expect("open");
             another.send_message(&message).expect("write");
             wait_until(&|| hub.messages().iter().any(|it| it.kind == "news"));
+            // The rest of the copy need not take that long.
+            hub.set_slow("blobs.get", Duration::ZERO);
         });
         assert_eq!(both.titles().expect("a copy"), ["one"]);
     }
