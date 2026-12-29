@@ -22,6 +22,7 @@ mod completion;
 mod copy;
 mod delete_board;
 mod dispatch_progress;
+mod dispatch_queue;
 mod dispatches;
 mod error;
 mod events;
@@ -271,6 +272,8 @@ mod tests {
             include_str!("copy.rs"),
             include_str!("delete_board.rs"),
             include_str!("dispatches.rs"),
+            include_str!("dispatch_progress.rs"),
+            include_str!("dispatch_queue.rs"),
             include_str!("error.rs"),
             include_str!("events.rs"),
             include_str!("finalize.rs"),

@@ -82,15 +82,16 @@ pub(super) fn machine_on_card(view: &BoardView, item: &Item, name: &str) -> Stri
 }
 
 /// The Machines that have been Offline for so long that the Facilitator tells the human,
-/// with the items there. The board says so for as long as that is the case.
+/// with the items there and those that wait for it. The board says so for as long as that is the case.
 pub(super) fn offline_machines(view: &BoardView) -> String {
     let Some(hub) = &view.hub else {
         return String::new();
     };
-    let offline = offline_work(&view.work_by_machine, hub, view.now);
+    let (work, waiting) = (&view.work_by_machine, &view.queued_by_machine);
+    let offline = offline_work(work, waiting, hub, view.now);
     let offline = offline.filter(OfflineWork::is_too_long).map(|offline| {
         let lasted = lasted_label(Lasted::of(offline.lasted));
-        let keys = offline.keys.join(", ");
+        let keys = [offline.keys, offline.waiting].concat().join(", ");
         fill("{} offline {}: {}", &[offline.machine, &lasted, &keys])
     });
     offline.collect::<Vec<_>>().join(" · ")

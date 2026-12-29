@@ -7,7 +7,7 @@ An item that depends on another one could only be started once that was Done, an
 These rules belong to it:
 
 - **Queueing is the human's decision, and the only way in.** An item that nobody has queued is never started, whatever its rank and however much room there is.
-- **Two things hold an item back**: open dependencies, and `[wip_limits] in_progress` items in progress already. Without that limit only the dependencies count. The first in the queue starts first, but one that waits for a dependency lets later ones pass, because it could not use the place.
+- **Two things hold an item back**: open dependencies, and `[wip_limits] in_progress` items in progress already. Without that limit only the dependencies count. The first in the queue starts first, but one that waits for a dependency lets later ones pass, because it could not use the place. [ADR 0005](0005-machines-share-a-board-through-a-hub.md) says what holds back an item that another **Machine** is to work on.
 - **Only Ready items wait.** An item that changes its status, is archived or is taken out by a human leaves the queue. The decision was about the item as it was.
 - **Nothing is tried twice.** If the **Preparation** fails, if the agent does not start, or if it is **Waiting for Approval** before it takes its brief, the item stays Ready, leaves the queue and becomes **Your Turn**. The human is told once and why. The items behind it go on.
 - **A cancelled dependency is no finished one.** What waited for it leaves the queue in the same way. It was queued on the assumption that the other item's work would be there. That differs from a plain start, for which Done and Cancelled are alike: there a human looks at the item at that moment.
@@ -32,6 +32,6 @@ The price is that agents begin while nobody watches. They use up tokens, and an 
 - `[wip_limits] in_progress` stays a warning for a move and a plain start. Only the queue keeps to it, and items that were started past it count for the queue as well.
 - An item is claimed before its worktree is prepared, which can take minutes. It counts as in progress from then on, so the limit holds although its status is still Ready.
 - What an item depends on has been merged by the time it is Done. The worktree is created after that, so the work is in it.
-- An agent starts in the Herdr session in which its item was queued. While that session exists but does not sync, the item's place is kept for two minutes and then goes to the next one. If the session has ended, another one starts the item.
+- An agent on this computer starts in the Herdr session in which its item was queued. While that session exists but does not sync, the item's place is kept for two minutes and then goes to the next one. If the session has ended, another one starts the item.
 - A process that is killed while it starts an agent leaves an item that says so and is **Your Turn**, as after any other failure.
 - Backups do not contain the queue. It belongs to a computer and its Herdr sessions.

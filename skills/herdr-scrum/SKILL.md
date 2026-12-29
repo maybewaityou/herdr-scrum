@@ -347,7 +347,8 @@ the board, it can only be changed on its main machine: ask the user to go on the
    - **Room.** `[wip_limits]` in `config.toml` says how many items may be In Progress on a
      machine: `in_progress`, or its own number in `[wip_limits.machines]`. Without a limit,
      everything that waits for no other item starts at once. Count the items in
-     `in_progress` by their `machine`, where `null` is this computer. Items that have a
+     `in_progress` by their `machine`, where `null` is this computer, and those in `ready`
+     that have a `dispatch`: they are on their way to its `machine`. Items that have a
      `queued_start` already come before yours.
    - **Acceptance and merge.** An item only starts once everything it depends on is Done.
      Without `[review] auto_done` that takes the user, who has to accept each of those items.
@@ -474,8 +475,9 @@ herdr-scrum item start S-20 S-21 S-22 S-23 --queue --json
 | Question | Where |
 |---|---|
 | How far is it? | `sprint current --json`: `status` and `machine` of each item |
-| What does an item wait for? | its `queued_start`: `waits_for` are the items, `ahead` those before it in the queue |
-| Why has an item not started? | `item show KEY --json`: the last `queued_start_failed` or `start_failed` in `events` |
+| What does an item wait for? | its `queued_start`: `waits_for` are the items, `ahead` those before it in the queue; `waits_until_online` says that its `machine` is offline |
+| Is its agent about to start on another machine? | its `dispatch`, while `started_at` is `null` |
+| Why has an item not started? | `item show KEY --json`: the last `queued_start_failed`, `dispatch_failed` or `start_failed` in `events` |
 | Is a machine there? | `hub status --json` |
 | Does something wait for the user? | `your_turn` in `boards --json` is how many; `y` on the board goes to each |
 

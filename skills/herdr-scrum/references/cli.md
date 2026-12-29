@@ -169,25 +169,35 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
 
 - Every key has to be Ready and not queued already, or nothing happens. `--queue` and
   `--force` exclude each other. `--agent` and `--agent-arg` are kept for the start.
+- Items of [other machines](#start-on-another-machine) can be queued as well, and `--on NAME`
+  assigns all of them to that machine first. They count for the limit of their machine, which
+  `[wip_limits.machines]` can set, from the moment they are dispatched, and wait while it is
+  offline. A machine that is full or offline does not hold up items for others. The machine must
+  have joined the board, or nothing is queued. The queue never chooses or changes a machine.
 - It prints `<key>: queued to start · waits for S-1` (or `· waits for room, 2 ahead`, `· next
-  once In Progress has room`) for what waits. With `--json`, an item that started has the
-  object of a plain start, and one that waits is `{"key", "queued_start"}`; several keys give
-  an array in the order of the command. The command waits for the starts that begin at once
+  once In Progress has room`) for what waits; for another machine `queued to start on mini ·
+  waits for S-1` (or `· waits until it is online`, `· waits for room there, 2 ahead`, `· next once
+  it has room`). With `--json`, an item that started has the object of a plain start, one that
+  was dispatched that of [`--on`](#start-on-another-machine), and one that waits is `{"key",
+  "queued_start"}`; several keys give an array in the order of the command. The command waits for the starts that begin at once
   and exits with an error if one of them fails.
 - `queued_start` in `item show --json`, and of every item in `item list --json` and
   `sprint current --json`, is `null` or has `agent`, `agent_args`, `herdr_socket`,
   `queued_at`, `starting_since` (`null` until its agent is being started), `waits_for` (keys
-  that are not Done) and `ahead` (the items before it that could take the next place).
+  that are not Done) and `ahead` (the items before it that could take the next place). For
+  another machine it also has `machine` and `waits_until_online`, and `ahead` counts the items
+  before it that wait for the same machine. Once dispatched, the item has `dispatch` instead.
 - With `--dry-run` nothing is started or queued.
-- `item unqueue` leaves the item in Ready; `--json` prints `[{"key", "was_starting"}]`. The
+- `item unqueue` leaves the item in Ready and assigned, also if it was dispatched and its agent
+  is not at work yet; `--json` prints `[{"key", "was_starting"}]`. The
   item also leaves the queue when it leaves Ready, is archived, or is started without
   `--queue`.
-- Items that are assigned to another machine are refused: the queue is only for this computer.
 - A start that fails is not tried again: the item stays in Ready, leaves the queue and waits
   for the human. That is also so if an item it waits for is cancelled, archived or
-  transferred.
+  transferred, or if its machine is revoked or leaves the board.
 - The history has `start_queued`, then `started`, `start_unqueued` or
-  `queued_start_failed` with the reason. A command that makes room prints `<key>: its turn to
+  `queued_start_failed` with the reason; for another machine `dispatched`, `started` and
+  `dispatch_failed`. A command that makes room prints `<key>: its turn to
   be started; starting it from tab ...`, with `--json` on stderr. Do not wait for it and do
   not start the item yourself.
 
@@ -201,7 +211,8 @@ the main machine of a [shared board](#hub) that the other one has joined.
   commits that it lacks, and the Definition of Done, `setup` and language of this computer.
 - The conditions are those of a start here. It is also refused if the machine is offline, has
   not joined the board, or if the item is on its way already (`S-1 has been dispatched to mini;
-  take it back first`). Nothing is started then. `--queue` and `--agent-arg` are only for this computer.
+  take it back first`). Nothing is started then. With [`--queue`](#start-queue) an offline machine is
+  no obstacle: the item waits. `--agent-arg` is only for this computer.
 - The command does not wait for the agent. It prints `dispatched S-1 to mini; ...`, and with
   `--json` an object with `key`, `machine`, `dispatch`, `agent`, `branch`, `base_branch`,
   `base_commit`, `setup`, `dry_run` and `warning`.
@@ -346,8 +357,9 @@ machine](#start-on-another-machine).
   the listed items has a machine.
 - An item of another machine never starts here, also not with `--force`. Without a hub or on a
   board that is not shared, `item start` fails: `S-1 is assigned to the machine mini, so it
-  cannot be started here`. It cannot be put into the [start queue](#start-queue) either. An item
-  that is in the start queue or linked to an agent here cannot be assigned to another machine.
+  cannot be started here`. The same goes for the [start queue](#start-queue). An item
+  that is in the start queue or linked to an agent here cannot be assigned to another machine,
+  and one that is queued for another machine keeps it until `item unqueue`.
 - If this computer is connected to a [hub](#hub), only the machines there are accepted, also
   in a plan: `no machine named new is registered with the hub; there are: mac, mini`. Items
   of this computer can be started here. An item with a name that is not registered keeps it;

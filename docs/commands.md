@@ -332,7 +332,8 @@ agent there.
   [takes the item back](machines.md#take-an-item-back).
 - An item that waits in the [start
   queue](working-with-agents.md#items-that-start-by-themselves) or is linked to an agent
-  here cannot be assigned to another machine. Moving it by hand is still possible.
+  here cannot be assigned to another machine. Moving it by hand is still possible. One that
+  waits there for another machine keeps that machine until you take it out of the queue.
 - A [plan](sprints.md#plan-a-sprint-from-a-file) can assign items as well, and an item keeps
   its machine in a backup and on [another board](#move-an-item-to-another-board).
 

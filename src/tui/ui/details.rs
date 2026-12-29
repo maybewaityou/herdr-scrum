@@ -1128,11 +1128,34 @@ mod tests {
     fn what_a_queued_item_waits_for_is_in_both_detail_views() {
         let mut view = sample_view();
         view.selected_col = 1; // Ready column, where the sample item lives
-        view.queued_starts.insert(1, queued_start(1, &["S-2"], 0));
-        for (locale, text) in [
-            (Locale::En, "queued to start · waits for S-2 · codex"),
-            (Locale::Zh, "排队等待启动 · 等 S-2 · codex"),
+        let here = queued_start(1, &["S-2"], 0);
+        let there = |is_online, waits_for: &[&str], ahead| {
+            queued_on("mini", is_online, queued_start(1, waits_for, ahead))
+        };
+        for (queued, locale, text) in [
+            (
+                here.clone(),
+                Locale::En,
+                "queued to start · waits for S-2 · codex",
+            ),
+            (here, Locale::Zh, "排队等待启动 · 等 S-2 · codex"),
+            (
+                there(false, &["S-2"], 0),
+                Locale::En,
+                "queued to start on mini · waits for S-2 · codex",
+            ),
+            (
+                there(false, &[], 0),
+                Locale::Zh,
+                "排队等待在 mini 上启动 · 等它上线 · codex",
+            ),
+            (
+                there(true, &[], 2),
+                Locale::Zh,
+                "排队等待在 mini 上启动 · 等那里有空位，前面 2 项 · codex",
+            ),
         ] {
+            view.queued_starts.insert(1, queued);
             TEST_LOCALE.set(Some(locale));
             view.item_detail = None;
             let rows = panel(&view);

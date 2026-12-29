@@ -25,6 +25,15 @@ impl StartState {
     }
 }
 
+/// The other Machine that an item in the Start Queue is dispatched to when its turn comes
+/// (ADR 0005). It has room of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Destination {
+    pub machine: String,
+    /// Whether it is Offline, or nobody here knows how it is: nothing is dispatched to it now.
+    pub waits_until_online: bool,
+}
+
 /// A Ready item in the Start Queue: a human wants it started, and that happens once its
 /// dependencies are Done and In Progress has room for it (ADR 0004).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -40,18 +49,24 @@ pub struct QueuedStart {
     /// The arguments they gave it, instead of those in the settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_args: Option<Vec<String>>,
-    /// The Herdr session it was queued in, where its agent is to work.
+    /// The Herdr session it was queued in, where its agent is to work unless it has a
+    /// [`Destination`].
     pub herdr_socket: String,
     pub queued_at: String,
-    /// When some process set out to start the agent: it is the item's turn.
+    /// When some process set out to start the agent: it is the item's turn. One that is
+    /// dispatched leaves the queue in that moment, so it only has this in a preview.
     pub starting_since: Option<String>,
     /// Since when it could have been the item's turn, had its Herdr session looked.
     #[serde(skip)]
     pub due_at: Option<String>,
     /// The items that have to be Done first.
     pub waits_for: Vec<String>,
-    /// How many items are before it that wait for nothing but room either.
+    /// How many items for the same Machine are before it that wait for nothing but room
+    /// there either.
     pub ahead: u32,
+    /// `None` if its agent starts on this computer.
+    #[serde(flatten)]
+    pub destination: Option<Destination>,
 }
 
 impl QueuedStart {
@@ -79,28 +94,48 @@ impl QueuedStart {
         !self.waits_for.is_empty()
     }
 
+    /// The other Machine that it is for.
+    pub fn machine(&self) -> Option<&str> {
+        let destination = self.destination.as_ref();
+        destination.map(|destination| destination.machine.as_str())
+    }
+
+    /// Whether it cannot be dispatched now, however much room its Machine has.
+    pub fn waits_until_online(&self) -> bool {
+        let destination = self.destination.as_ref();
+        destination.is_some_and(|destination| destination.waits_until_online)
+    }
+
+    /// Whether it waits for nothing but room.
+    pub fn waits_for_room(&self) -> bool {
+        !self.is_starting() && !self.has_open_dependencies() && !self.waits_until_online()
+    }
+
     /// What the item waits for, or what became of it.
     pub fn standing(&self) -> Message {
         match self.state {
             StartState::Queued => {}
-            StartState::Started => return Message::new("its agent was started", []),
+            StartState::Started => {
+                return match self.machine() {
+                    Some(machine) => Message::new("dispatched to {}", [machine.to_string()]),
+                    None => Message::new("its agent was started", []),
+                };
+            }
             StartState::Failed => return Message::new("its agent was not started", []),
             StartState::Cancelled => return Message::new("taken out of the start queue", []),
         }
         if self.is_starting() {
             return Message::new("starting its agent", []);
         }
-        if self.has_open_dependencies() {
-            let keys = self.waits_for.join(", ");
-            return Message::new("queued to start · waits for {}", [keys]);
-        }
-        match self.ahead {
-            0 => Message::new("queued to start · next once In Progress has room", []),
-            ahead => {
-                let ahead = ahead.to_string();
-                Message::new("queued to start · waits for room, {} ahead", [ahead])
-            }
-        }
+        self.waiting(&Waits {
+            for_items: "queued to start · waits for {}",
+            for_room: "queued to start · next once In Progress has room",
+            for_room_behind: "queued to start · waits for room, {} ahead",
+            there_for_items: "queued to start on {} · waits for {}",
+            until_online: "queued to start on {} · waits until it is online",
+            for_room_there: "queued to start on {} · next once it has room",
+            for_room_there_behind: "queued to start on {} · waits for room there, {} ahead",
+        })
     }
 
     /// The same for a human who wants the item started, although it is in the queue already.
@@ -108,34 +143,69 @@ impl QueuedStart {
         if self.is_starting() {
             return Message::new("starting already", []);
         }
-        if self.has_open_dependencies() {
-            return Message::new("already queued · waits for {}", [self.waits_for.join(", ")]);
-        }
-        match self.ahead {
-            0 => Message::new("already queued · next once In Progress has room", []),
-            ahead => {
-                let ahead = ahead.to_string();
-                Message::new("already queued · waits for room, {} ahead", [ahead])
-            }
-        }
+        self.waiting(&Waits {
+            for_items: "already queued · waits for {}",
+            for_room: "already queued · next once In Progress has room",
+            for_room_behind: "already queued · waits for room, {} ahead",
+            there_for_items: "already queued for {} · waits for {}",
+            until_online: "already queued for {} · waits until it is online",
+            for_room_there: "already queued for {} · next once it has room",
+            for_room_there_behind: "already queued for {} · waits for room there, {} ahead",
+        })
     }
 
     /// What will become of an item that is about to be queued.
     pub fn outlook(&self) -> Message {
         if self.is_starting() {
-            return Message::new("starts now", []);
+            return match self.machine() {
+                Some(machine) => Message::new("starts now on {}", [machine.to_string()]),
+                None => Message::new("starts now", []),
+            };
         }
+        self.waiting(&Waits {
+            for_items: "waits for {}",
+            for_room: "waits until In Progress has room",
+            for_room_behind: "waits until In Progress has room, {} ahead",
+            there_for_items: "for {}, waits for {}",
+            until_online: "waits until {} is online",
+            for_room_there: "waits until {} has room",
+            for_room_there_behind: "waits until {} has room, {} ahead",
+        })
+    }
+
+    fn waiting(&self, says: &Waits) -> Message {
+        let (items, ahead) = (self.waits_for.join(", "), self.ahead.to_string());
+        let Some(machine) = self.machine().map(str::to_string) else {
+            return if self.has_open_dependencies() {
+                Message::new(says.for_items, [items])
+            } else if self.ahead == 0 {
+                Message::new(says.for_room, [])
+            } else {
+                Message::new(says.for_room_behind, [ahead])
+            };
+        };
         if self.has_open_dependencies() {
-            return Message::new("waits for {}", [self.waits_for.join(", ")]);
-        }
-        match self.ahead {
-            0 => Message::new("waits until In Progress has room", []),
-            ahead => {
-                let ahead = ahead.to_string();
-                Message::new("waits until In Progress has room, {} ahead", [ahead])
-            }
+            Message::new(says.there_for_items, [machine, items])
+        } else if self.waits_until_online() {
+            Message::new(says.until_online, [machine])
+        } else if self.ahead == 0 {
+            Message::new(says.for_room_there, [machine])
+        } else {
+            Message::new(says.for_room_there_behind, [machine, ahead])
         }
     }
+}
+
+/// How to say what an item waits for: other items, or room, which can have others before it.
+/// `there` is for one that has a [`Destination`], whose name comes first.
+struct Waits {
+    for_items: &'static str,
+    for_room: &'static str,
+    for_room_behind: &'static str,
+    there_for_items: &'static str,
+    until_online: &'static str,
+    for_room_there: &'static str,
+    for_room_there_behind: &'static str,
 }
 
 #[cfg(test)]
@@ -156,6 +226,7 @@ mod tests {
             due_at: None,
             waits_for: vec!["S-1".to_string(), "S-2".to_string()],
             ahead: 2,
+            destination: None,
         };
         let mut says = |change: fn(&mut QueuedStart)| {
             change(&mut queued);
@@ -195,5 +266,112 @@ mod tests {
             says(|queued| queued.state = StartState::Started)[0],
             "its agent was started"
         );
+    }
+
+    #[test]
+    fn it_says_which_machine_an_item_waits_for() {
+        let mut queued = QueuedStart {
+            id: 1,
+            item_id: 1,
+            state: StartState::Queued,
+            agent: "claude".to_string(),
+            agent_args: None,
+            herdr_socket: String::new(),
+            queued_at: String::new(),
+            starting_since: None,
+            due_at: None,
+            waits_for: vec!["S-20".to_string()],
+            ahead: 1,
+            destination: Some(Destination {
+                machine: "mini".to_string(),
+                waits_until_online: true,
+            }),
+        };
+        let mut says = |change: fn(&mut QueuedStart)| {
+            change(&mut queued);
+            [queued.standing(), queued.already(), queued.outlook()]
+                .map(|message| message.to_string())
+        };
+        // The Machine only matters once the items are Done.
+        assert_eq!(
+            says(|_| ()),
+            [
+                "queued to start on mini · waits for S-20",
+                "already queued for mini · waits for S-20",
+                "for mini, waits for S-20"
+            ]
+        );
+        assert_eq!(
+            says(|queued| queued.waits_for.clear()),
+            [
+                "queued to start on mini · waits until it is online",
+                "already queued for mini · waits until it is online",
+                "waits until mini is online"
+            ]
+        );
+        let is_online = |queued: &mut QueuedStart| {
+            let there = queued.destination.as_mut().expect("a machine");
+            there.waits_until_online = false;
+        };
+        assert_eq!(
+            says(is_online),
+            [
+                "queued to start on mini · waits for room there, 1 ahead",
+                "already queued for mini · waits for room there, 1 ahead",
+                "waits until mini has room, 1 ahead"
+            ]
+        );
+        assert_eq!(
+            says(|queued| queued.ahead = 0),
+            [
+                "queued to start on mini · next once it has room",
+                "already queued for mini · next once it has room",
+                "waits until mini has room"
+            ]
+        );
+        assert_eq!(
+            says(|queued| queued.starting_since = Some(String::new()))[2],
+            "starts now on mini"
+        );
+        assert_eq!(
+            says(|queued| queued.state = StartState::Started)[0],
+            "dispatched to mini"
+        );
+    }
+
+    /// Programs that read it know nothing of Machines on most boards.
+    #[test]
+    fn only_an_item_for_another_machine_names_one_in_json() {
+        let mut queued = QueuedStart {
+            id: 1,
+            item_id: 1,
+            state: StartState::Queued,
+            agent: "claude".to_string(),
+            agent_args: None,
+            herdr_socket: "/tmp/herdr.sock".to_string(),
+            queued_at: "2026-12-29T08:00:00Z".to_string(),
+            starting_since: None,
+            due_at: None,
+            waits_for: Vec::new(),
+            ahead: 0,
+            destination: None,
+        };
+        let mut expected = serde_json::json!({
+            "agent": "claude",
+            "herdr_socket": "/tmp/herdr.sock",
+            "queued_at": "2026-12-29T08:00:00Z",
+            "starting_since": null,
+            "waits_for": [],
+            "ahead": 0,
+        });
+        let json = |queued: &QueuedStart| serde_json::to_value(queued).expect("json");
+        assert_eq!(json(&queued), expected);
+        queued.destination = Some(Destination {
+            machine: "mini".to_string(),
+            waits_until_online: false,
+        });
+        expected["machine"] = "mini".into();
+        expected["waits_until_online"] = false.into();
+        assert_eq!(json(&queued), expected);
     }
 }

@@ -63,7 +63,7 @@ pub struct DispatchedItem {
 }
 
 /// Where the work begins: the Base Branch, and the commit that it is at.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Base {
     pub branch: String,
     pub commit: String,

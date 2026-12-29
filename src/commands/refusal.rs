@@ -159,11 +159,10 @@ fn explained(error: &anyhow::Error) -> Option<String> {
             "; `boards share` shares it, and `item edit {key} --clear-machine` cancels the \
              assignment"
         ),
-        Refusal::QueueElsewhere { key, .. } => {
-            format!("; `item start {key}` without --queue starts it there now")
-        }
         Refusal::MachineOffline { .. } => {
-            "; start it again once that is back, or on another machine (`--on NAME`)".to_string()
+            "; `item start --queue` waits until it is back, and `--on NAME` starts it on another \
+             machine"
+                .to_string()
         }
         Refusal::MachineNeverConnected { machine, .. } => {
             format!("; `hub invite {machine}` has printed it, and `hub connect CODE` there uses it")

@@ -109,12 +109,14 @@ impl Store {
         Ok(machines.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Forget all other Machines than these for a board: they have left it.
+    /// Record that these are the other Machines that have joined a board, and forget what is known
+    /// about the commits of any that has left it.
     pub fn keep_machines(
         &mut self,
         hub_board_id: &str,
         machine_ids: &[String],
     ) -> Result<(), StoreError> {
+        self.record_joined(hub_board_id, machine_ids)?;
         let known = self.commits_of_machines(hub_board_id)?;
         if known.iter().all(|(id, _)| machine_ids.contains(id)) {
             return Ok(());

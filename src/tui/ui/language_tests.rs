@@ -12,6 +12,7 @@ use super::draw;
 use super::i18n::{Locale, TEST_LOCALE, tr};
 use super::modal_hints::tests::{MODALS, open};
 use super::test_support::*;
+use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
     DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
@@ -283,6 +284,34 @@ fn waiting_to_start() -> [QueuedStart; 4] {
         queued_start(1, &[], 2),
         queued_start(1, &[], 0),
         starting(1),
+    ]
+}
+
+/// The same for another Machine, which can also be Offline.
+fn waiting_for_another_machine() -> [QueuedStart; 5] {
+    [
+        queued_on("甲", true, queued_start(1, &["S-2"], 0)),
+        queued_on("甲", false, queued_start(1, &[], 0)),
+        queued_on("甲", true, queued_start(1, &[], 2)),
+        queued_on("甲", true, queued_start(1, &[], 0)),
+        queued_on("甲", true, starting(1)),
+    ]
+}
+
+/// An item whose agent another Machine is to start: on its way, at work, and called off.
+fn starting_elsewhere() -> [Round; 3] {
+    let round = |started_at, is_open| Round::Dispatch {
+        dispatch: Dispatch {
+            started_at,
+            ..dispatch_to("甲")
+        },
+        is_open,
+    };
+    let now = jiff::Timestamp::now();
+    [
+        round(None, true),
+        round(Some(now), false),
+        round(None, false),
     ]
 }
 
@@ -596,7 +625,10 @@ fn items(screens: &mut Screens) {
         };
         view.unsaved.insert(1, kept);
     });
-    for queued in waiting_to_start() {
+    for queued in waiting_to_start()
+        .into_iter()
+        .chain(waiting_for_another_machine())
+    {
         screens.item(queued.standing().to_string(), |view| {
             view.queued_starts.insert(1, queued);
         });
@@ -903,6 +935,18 @@ fn forms(screens: &mut Screens) {
         let [queued, ..] = waiting_to_start();
         form.plan = vec![planned("S-1", queued)];
     });
+    screens.overlay(Modal::StartForm, "another machine", |view| {
+        let form = view.start_form.as_mut().unwrap();
+        form.plan = waiting_for_another_machine()
+            .map(|queued| planned("S-1", queued))
+            .into();
+    });
+    screens.overlay(Modal::StartForm, "queued for another machine", |view| {
+        let form = view.start_form.as_mut().unwrap();
+        form.plan = waiting_for_another_machine()
+            .map(|queued| kept("S-2", queued))
+            .into();
+    });
     screens.overlay(Modal::StartForm, "some are queued already", |view| {
         let form = view.start_form.as_mut().unwrap();
         form.plan = waiting_to_start().map(|queued| kept("S-2", queued)).into();
@@ -1031,6 +1075,8 @@ fn dialogs(screens: &mut Screens) {
     for confirms in [false, true] {
         let [queued, _, starting_merge] = in_the_queue();
         let [waits, .., starts] = waiting_to_start();
+        let [waits_there, ..] = waiting_for_another_machine();
+        let [on_its_way, ..] = starting_elsewhere();
         for (name, round) in [
             ("a review", Round::Review(review(ReviewState::Pending))),
             ("a merge", Round::Merge(finalize(FinalizeState::Pending))),
@@ -1038,6 +1084,8 @@ fn dialogs(screens: &mut Screens) {
             ("a start", Round::Merge(starting_merge)),
             ("a wait to start", Round::Start(waits)),
             ("the start of an agent", Round::Start(starts)),
+            ("a wait for another machine", Round::Start(waits_there)),
+            ("a start on another machine", on_its_way),
         ] {
             let name = format!("{name} that goes on, asks: {confirms}");
             screens.overlay(Modal::Round, &name, |view| {
@@ -1072,7 +1120,9 @@ fn dialogs(screens: &mut Screens) {
             ..starting(1)
         })
     });
-    for round in reviews.into_iter().chain(merges).chain(starts) {
+    let [_, ended @ ..] = starting_elsewhere();
+    let rounds = reviews.into_iter().chain(merges).chain(starts);
+    for round in rounds.chain(ended) {
         let name = format!("over: {}", round.standing());
         screens.overlay(Modal::Round, &name, |view| {
             view.round_dialog.as_mut().unwrap().round = round;

@@ -6,6 +6,9 @@
 //! [`queue`](super::queue). A tab then starts the agent, by `item start-queued`
 //! ([`run_turn`]).
 //!
+//! Those that are assigned to another Machine wait for room over there. They are never
+//! claimed, but dispatched, see [`queued`].
+//!
 //! Nothing is tried twice. An item whose agent does not start leaves the queue, and the
 //! human hears why.
 
@@ -15,18 +18,19 @@ use std::path::Path;
 use super::PreparationStep;
 use super::auto_review::tab::{self, Alive};
 use super::auto_review::{Notice, Progress};
+use super::dispatch::queued;
+use super::live_connection;
 use super::notify::{Undelivered, announce};
 use super::queue::{self, is_awaited, is_gone};
 use super::received;
 use super::refusal::{Refusal, is_cancelled_start};
 use super::sessions::has_ended;
 use super::start::{
-    StartOptions, StartOutcome, StartUpdate, create_side_tab, default_agent_kind, guard_start,
-    item_label, load_items, start_each, start_queued,
+    StartOptions, StartOutcome, StartUpdate, create_side_tab, default_agent_kind, item_label,
+    start_each, start_queued,
 };
 use super::wip_limits::limit_here;
 use crate::config::{self, Config};
-use crate::domain::dispatch::Dispatch;
 use crate::domain::{Board, Item, QueuedStart};
 use crate::herdr::Herdr;
 use crate::store::{NewQueuedStart, NewStarts, Store, StoreError};
@@ -72,26 +76,50 @@ pub fn queue_starts(
     keys: &[String],
     agent: &QueuedAgent,
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
-    guard_queueable(store, board, keys)?;
+    queued::guard_queueable(store, board, keys, None)?;
     let request = request(store, config, agent)?;
     Ok(store.queue_starts(board.id, keys, request)?)
 }
 
-/// What [`queue_starts`] would do at the moment, without doing it.
+/// The same for items that are assigned to the Machine `on` first, which may be this one.
+pub fn queue_starts_on(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+    on: &str,
+    agent: &QueuedAgent,
+) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
+    queued::guard_queueable(store, board, keys, Some(on))?;
+    let request = request(store, config, agent)?;
+    Ok(store.queue_starts_on(board.id, keys, on, request)?)
+}
+
+/// What [`queue_starts`] or, if there is an `on`, [`queue_starts_on`] would do at the moment,
+/// without doing it. Those that would be dispatched at once are starting as well.
 pub fn preview_starts(
     store: &mut Store,
     board: &Board,
     config: &Config,
     keys: &[String],
+    on: Option<&str>,
     agent: &QueuedAgent,
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
-    guard_queueable(store, board, keys)?;
+    queued::guard_queueable(store, board, keys, on)?;
     let request = request(store, config, agent)?;
-    Ok(store.preview_starts(board.id, keys, request)?)
+    let mut items = match on {
+        Some(on) => store.preview_starts_on(board.id, keys, on, request)?,
+        None => store.preview_starts(board.id, keys, request)?,
+    };
+    queued::preview(store, board, config, &mut items)?;
+    Ok(items)
 }
 
 /// Like [`queue_starts`], but items that are in the queue already stay there as they are,
 /// and do not keep the others out. Only what was `queued` goes to [`start_claimed`].
+///
+/// As in a preview, the items that can be dispatched at once are starting. The caller has to go
+/// on with [`dispatch_queued`](queued::dispatch_queued).
 pub fn queue_new_starts(
     store: &mut Store,
     board: &Board,
@@ -101,7 +129,9 @@ pub fn queue_new_starts(
 ) -> anyhow::Result<NewStarts> {
     guard_new(store, board, keys)?;
     let request = request(store, config, agent)?;
-    Ok(store.queue_new_starts(board.id, keys, request)?)
+    let mut starts = store.queue_new_starts(board.id, keys, request)?;
+    queued::preview(store, board, config, &mut starts.queued)?;
+    Ok(starts)
 }
 
 /// What [`queue_new_starts`] would do at the moment, without doing it.
@@ -114,7 +144,9 @@ pub fn preview_new_starts(
 ) -> anyhow::Result<NewStarts> {
     guard_new(store, board, keys)?;
     let request = request(store, config, agent)?;
-    Ok(store.preview_new_starts(board.id, keys, request)?)
+    let mut starts = store.preview_new_starts(board.id, keys, request)?;
+    queued::preview(store, board, config, &mut starts.queued)?;
+    Ok(starts)
 }
 
 /// The queue waits while as many items are In Progress on this computer as may be here.
@@ -130,39 +162,20 @@ fn request<'a>(
     })
 }
 
-fn guard_queueable(store: &Store, board: &Board, keys: &[String]) -> anyhow::Result<()> {
-    let is_connected = store.hub()?.is_some();
-    load_items(store, board, keys, |item| {
-        if let Some(open) = store.open_dispatch(item.id)?.filter(Dispatch::is_starting) {
-            let (key, machine) = (item.key.clone(), open.machine);
-            return Err(StoreError::Dispatched { key, machine }.into());
-        }
-        // Waiting for the dependencies is what the queue is for.
-        guard_start(store, board, item, true).map_err(|error| match error.downcast_ref() {
-            // It can be started there, only not from the queue.
-            Some(Refusal::AssignedToMachine { key, machine }) if is_connected => {
-                let (key, machine) = (key.clone(), machine.clone());
-                Refusal::QueueElsewhere { key, machine }.into()
-            }
-            _ => error,
-        })?;
-        Ok(store.guard_start_not_queued(item)?)
-    })?;
-    Ok(())
-}
-
 fn guard_new(store: &Store, board: &Board, keys: &[String]) -> anyhow::Result<()> {
-    load_items(store, board, keys, |item| {
-        if store.queued_start(item)?.is_some() {
-            return Ok(());
+    let mut new = Vec::with_capacity(keys.len());
+    for key in keys {
+        let item = store.get_item(board.id, key)?;
+        let queued = item.map(|item| store.queued_start(&item)).transpose()?;
+        if queued.flatten().is_none() {
+            new.push(key.clone());
         }
-        guard_start(store, board, item, true)
-    })?;
-    Ok(())
+    }
+    queued::guard_queueable(store, board, &new, None)
 }
 
-/// Start the agents of those `items` whose turn it is, which this process has just queued,
-/// all at the same time. `report` works as with [`start_items`](super::start_items).
+/// Start the agents of those `items` on this computer whose turn it is, which this process has
+/// just queued, all at the same time. `report` works as with [`start_items`](super::start_items).
 pub fn start_claimed(
     board: &Board,
     config: &Config,
@@ -171,7 +184,7 @@ pub fn start_claimed(
 ) {
     let turns: Vec<(&str, &(Item, QueuedStart))> = items
         .iter()
-        .filter(|(_, queued)| queued.is_starting())
+        .filter(|(_, queued)| queued.is_starting() && queued.destination.is_none())
         .map(|turn| (turn.0.key.as_str(), turn))
         .collect();
     let start = |store: &mut Store,
@@ -210,6 +223,13 @@ fn try_advance(
     if store.joined_board(board.id)?.is_some() {
         return Ok(());
     }
+    // Neither room nor a Herdr session of this computer holds up those.
+    let elsewhere = queued::advance(store, board, config, None);
+    if !elsewhere.notices.is_empty() {
+        live_connection::wake(store);
+    }
+    progress.append(elsewhere);
+
     for (_, queued) in store.start_queue(board.id)? {
         end_interrupted(store, board, &queued)?;
     }
@@ -217,7 +237,8 @@ fn try_advance(
     // Places for items that another Herdr session is about to start.
     let mut reserved = 0;
     for (key, queued) in store.start_queue(board.id)? {
-        if queued.is_starting() || queued.has_open_dependencies() {
+        let is_elsewhere = queued.destination.is_some();
+        if is_elsewhere || queued.is_starting() || queued.has_open_dependencies() {
             continue;
         }
         if !store.has_room(board.id, limit, reserved)? {

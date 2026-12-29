@@ -684,6 +684,13 @@ fn start_label(queued: &QueuedStart) -> String {
     if queued.has_open_dependencies() {
         return fill("starts after {}", &[queued.waits_for.join(", ")]);
     }
+    if let Some(machine) = queued.machine() {
+        return match queued.ahead {
+            _ if queued.waits_until_online() => fill("once {} is online", &[machine]),
+            0 => fill("next on {}", &[machine]),
+            ahead => fill("on {} · {} ahead", &[machine, &ahead.to_string()]),
+        };
+    }
     match queued.ahead {
         0 => tr("start queue · next").to_string(),
         ahead => fill("start queue · {} ahead", &[ahead.to_string()]),
@@ -1627,6 +1634,26 @@ pub(super) mod tests {
                 "排队启动 · 下一项",
             ),
             (starting(1), "starting its agent", "正在启动 Agent"),
+            (
+                queued_on("mini", false, queued_start(1, &["S-2"], 0)),
+                "starts after S-2",
+                "排队启动 · 等 S-2",
+            ),
+            (
+                queued_on("mini", false, queued_start(1, &[], 1)),
+                "once mini is online",
+                "等 mini 上线",
+            ),
+            (
+                queued_on("mini", true, queued_start(1, &[], 1)),
+                "on mini · 1 ahead",
+                "排在 mini 上 · 前面 1 项",
+            ),
+            (
+                queued_on("mini", true, queued_start(1, &[], 0)),
+                "next on mini",
+                "mini 有空位就启动",
+            ),
         ] {
             view.queued_starts.insert(1, queued);
             assert_eq!(states(&view), [format!("    {english}")]);
@@ -1697,6 +1724,8 @@ pub(super) mod tests {
                 queued_start(1, &[], 0),
                 queued_start(1, &[], 12),
                 starting(1),
+                queued_on("mini", false, queued_start(1, &[], 0)),
+                queued_on("mini", true, queued_start(1, &[], 0)),
             ] {
                 ready.queued_starts.insert(1, queued);
                 let rows = column_rows(&ready, WINDOW, 1);

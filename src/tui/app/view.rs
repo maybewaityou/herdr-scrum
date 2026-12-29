@@ -525,6 +525,8 @@ pub struct BoardView {
     pub hub: Option<HubLink>,
     /// The keys of the items that are being worked on on each Machine, in this view or not.
     pub work_by_machine: BTreeMap<String, Vec<String>>,
+    /// The same for those in the Start Queue that wait for nothing but their Machine.
+    pub queued_by_machine: BTreeMap<String, Vec<String>>,
     /// Set if the board is shared with those.
     pub shared: Option<SharedBoard>,
     pub filter: String,
@@ -1471,6 +1473,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "unblocked"
             | "agent_sync"
             | "machine_changed"
+            | "queued_start_failed"
             | "dispatched"
             | "dispatch_failed"
             | "taken_back"

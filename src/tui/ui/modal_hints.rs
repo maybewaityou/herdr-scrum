@@ -200,7 +200,7 @@ fn round_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
         Round::Merge(_) if is_queued => "Leave the queue",
         Round::Merge(_) => "Cancel the merge",
         Round::Start(_) if is_queued => "Leave the queue",
-        Round::Start(_) => "Cancel the start",
+        Round::Start(_) | Round::Dispatch { .. } => "Cancel the start",
     };
     if dialog.confirms {
         return (vec![("y", cancel)], ("n/Esc", "Back"));
@@ -876,6 +876,10 @@ pub(super) mod tests {
         };
         let review = |state| Round::Review(finished_review(state));
         let merge = || Round::Merge(pending_finalize(1));
+        let dispatch = |is_open| Round::Dispatch {
+            dispatch: dispatch_to("mini"),
+            is_open,
+        };
         for (round, expected) in [
             (
                 round(review(ReviewState::Pending), true),
@@ -896,6 +900,15 @@ pub(super) mod tests {
                 round(Round::Start(starting(1)), false),
                 "c Cancel the start  • Esc Close",
             ),
+            (
+                round(dispatch(true), false),
+                "c Cancel the start  • Esc Close",
+            ),
+            (
+                round(dispatch(true), true),
+                "y Cancel the start  • n/Esc Back",
+            ),
+            (round(dispatch(false), false), "Esc Close"),
         ] {
             check(Modal::Round, &round, expected);
         }

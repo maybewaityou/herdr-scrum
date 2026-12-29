@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 47;
+pub const SCHEMA_VERSION: i64 = 49;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -279,6 +279,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 47 {
         conn.execute_batch(SCHEMA_V47)?;
         conn.pragma_update(None, "user_version", 47)?;
+    }
+
+    if version < 49 {
+        add_columns(conn, SCHEMA_V49_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 49)?;
     }
 
     Ok(())
@@ -1340,3 +1345,7 @@ CREATE TABLE IF NOT EXISTS received_prompt (
 );
 CREATE INDEX IF NOT EXISTS idx_received_prompt_item ON received_prompt(item_id);
 "#;
+
+/// v49 (M16) records which Machines had joined a Shared Board when the Hub last said so: a JSON
+/// array of their ids, NULL until then. The Start Queue dispatches nothing to one that has left.
+const SCHEMA_V49_COLUMNS: &[(&str, &str, &str)] = &[("shared_board", "machine_ids", "TEXT")];

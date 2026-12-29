@@ -12,7 +12,7 @@ use crate::cli::ItemStartArgs;
 use crate::domain::short_commit;
 use crate::service::{
     DispatchOptions, DispatchOutcome, StartOptions, StartOutcome, StartUpdate, dispatch_planned,
-    plan_starts, split_by_place, start_items,
+    plan_starts, start_items,
 };
 
 /// One item in the output of `item start --json`.
@@ -29,25 +29,14 @@ pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let plan = match plan_starts(&store, &board, &args.keys, on, args.force) {
         Ok(plan) => plan,
         Err(error) => {
-            // The Start Queue does not take those.
-            let (_, elsewhere) = split_by_place(&store, &board, &args.keys, on)?;
-            return Err(if elsewhere.is_empty() {
-                with_start_advice(error)
-            } else {
-                with_advice(error)
-            });
+            return Err(with_start_advice(error));
         }
     };
     let mut elsewhere = plan
         .places()
         .filter_map(|(key, machine)| Some((key, machine?)));
-    if !args.agent_args.is_empty()
-        && let Some((key, machine)) = elsewhere.next()
-    {
-        bail!(
-            "--agent-arg is only for agents on this computer, and {key} is started on {machine}; \
-             the arguments there are up to `[agent_args]` in its own config.toml"
-        );
+    if let Some((key, machine)) = elsewhere.next() {
+        guard_agent_args(&args.agent_args, key, machine)?;
     }
     let mut options = StartOptions::from_config(ctx.config, &board, args.agent.clone())?;
     options.dry_run = args.dry_run;
@@ -142,7 +131,22 @@ pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 }
 
-fn print_dispatch(outcome: &DispatchOutcome) {
+/// The arguments of an agent are up to the computer that it runs on.
+pub(super) fn guard_agent_args(
+    agent_args: &[String],
+    key: &str,
+    machine: &str,
+) -> anyhow::Result<()> {
+    if agent_args.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "--agent-arg is only for agents on this computer, and {key} is started on {machine}; \
+         the arguments there are up to `[agent_args]` in its own config.toml"
+    )
+}
+
+pub(super) fn print_dispatch(outcome: &DispatchOutcome) {
     let (key, machine) = (&outcome.key, &outcome.machine);
     if outcome.dry_run {
         println!("dry run for {key} (no changes)");

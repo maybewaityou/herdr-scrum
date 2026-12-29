@@ -145,7 +145,8 @@ pub enum ItemCommand {
     Move(ItemMoveArgs),
     /// Start a Ready item as a Herdr tab/workspace + agent
     Start(ItemStartArgs),
-    /// Take items out of the start queue (`item start --queue`)
+    /// Take items out of the start queue (`item start --queue`), also while the agent
+    /// is being started. They stay Ready, and assigned to their machine
     Unqueue(ItemUnqueueArgs),
     /// Start an item whose turn it is in the start queue; run by the tab opened for it
     #[command(hide = true)]
@@ -421,7 +422,7 @@ pub struct ItemStartArgs {
 
     /// Assign the items to this machine and start them there, through the hub.
     /// Without it, each item starts on the machine that it is assigned to
-    #[arg(long, value_name = "NAME", value_parser = machine_name, conflicts_with = "queue")]
+    #[arg(long, value_name = "NAME", value_parser = machine_name)]
     pub on: Option<String>,
 
     /// Herdr agent kind (default: config, then claude)
@@ -442,7 +443,8 @@ pub struct ItemStartArgs {
     pub force: bool,
 
     /// Start what can start now, and each of the others by itself once its
-    /// blockers are Done and In Progress has room (`[wip_limits] in_progress`)
+    /// blockers are Done and In Progress has room on its machine
+    /// (`[wip_limits] in_progress`). A machine that is offline is waited for
     #[arg(long, conflicts_with = "force")]
     pub queue: bool,
 

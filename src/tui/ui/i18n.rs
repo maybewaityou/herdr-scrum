@@ -1004,6 +1004,7 @@ translations! {
         }
         "Cancel the start?" => "确定取消启动？",
         "Queue" => "队列",
+        "Machine" => "机器",
         "Waiting for" => "已等待",
         "The board merges one item at a time. This one follows by itself when it is its turn." => {
             "看板一次只合并一项。轮到这一项时会自动开始。"
@@ -1511,9 +1512,49 @@ translations! {
             "马上在 {} 上启动，分支 {}，从 {} 的 {} 开始"
         }
         "starting on {} · {}" => "正在 {} 上启动 · 已 {}",
-        "{} is starting on {} already; it goes to In Progress once its agent works" => {
-            "{} 已经在 {} 上启动；Agent 开始工作后进入「进行中」"
+        // Those that wait in the Start Queue for their Machine.
+        "queued to start on {} · waits for {}" => "排队等待在 {} 上启动 · 等 {}",
+        "queued to start on {} · waits until it is online" => "排队等待在 {} 上启动 · 等它上线",
+        "queued to start on {} · next once it has room" => {
+            "排队等待在 {} 上启动 · 有空位就轮到它"
         }
+        "queued to start on {} · waits for room there, {} ahead" => {
+            "排队等待在 {} 上启动 · 等那里有空位，前面 {} 项"
+        }
+        "already queued for {} · waits for {}" => "已经在排队，去 {} · 等 {}",
+        "already queued for {} · waits until it is online" => "已经在排队，去 {} · 等它上线",
+        "already queued for {} · next once it has room" => {
+            "已经在排队，去 {} · 有空位就轮到它"
+        }
+        "already queued for {} · waits for room there, {} ahead" => {
+            "已经在排队，去 {} · 等那里有空位，前面 {} 项"
+        }
+        "for {}, waits for {}" => "去 {}，等 {}",
+        "waits until {} is online" => "等 {} 上线",
+        "waits until {} has room" => "等 {} 有空位",
+        "waits until {} has room, {} ahead" => "等 {} 有空位，前面 {} 项",
+        "dispatched to {}" => "已派发给 {}",
+        "once {} is online" => "等 {} 上线",
+        "next on {}" => "{} 有空位就启动",
+        "on {} · {} ahead" => "排在 {} 上 · 前面 {} 项",
+        "Starting on another machine" => "正在另一台机器上启动",
+        "The start is over" => "启动已经结束",
+        "its agent works on {}" => "Agent 已在 {} 上工作",
+        "starting on {}" => "正在 {} 上启动",
+        "not on its way to {} any more" => "不再派发给 {}",
+        "Its agent starts by itself once every dependency is Done, and {} is online and has room." => {
+            "所有依赖完成，并且 {} 在线、有空位以后，Agent 会自动启动。"
+        }
+        "If you cancel it, the item stays Ready and assigned to {}. You can start or queue it again." => {
+            "取消后，工作项留在“就绪”，仍然分配给 {}。你可以再次启动或排队。"
+        }
+        "{}: start cancelled; it stays Ready and assigned to {}" => {
+            "已取消 {} 的启动；它留在“就绪”，仍然分配给 {}"
+        }
+        "{}: nothing was cancelled ({})" => "{} 没有可以取消的（{}）",
+        "for {}" => "去 {}",
+        "the hub does not know {} any more" => "同步服务上已经没有 {}",
+        "the board is not shared with {} any more" => "这块看板已经不再和 {} 共享",
         "{} cannot be started on {}, which has been offline for {}" => {
             "{} 不能在 {} 上启动：这台机器已离线 {}"
         }
@@ -1523,9 +1564,6 @@ translations! {
         "{} cannot be started on {}, which has not joined this board; \
          run `herdr-scrum boards join` there" => {
             "{} 不能在 {} 上启动：它还没有加入这块看板；请在那台机器上运行 `herdr-scrum boards join`"
-        }
-        "{} is assigned to the machine {}, and the start queue is only for this computer so far" => {
-            "{} 已分配给机器 {}，而启动队列目前只用于这台电脑"
         }
         "{} is assigned to the machine {}, but its board is not shared; \
          run `herdr-scrum boards share` first, or press {} to cancel the assignment" => {
