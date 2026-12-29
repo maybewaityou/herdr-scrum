@@ -454,6 +454,11 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             key,
             repo
         ),
+        Refusal::WorktreeGone { key, reopen } => status_text!(
+            "{} cannot be checked: its branch has no worktree here; open it again with `{}`",
+            key,
+            reopen
+        ),
         Refusal::NoWorktree { key } => status_text!(
             "{} has no worktree on this machine, so there is nothing to check or to report here",
             key
@@ -537,6 +542,8 @@ pub(super) fn joined(messages: &[Message], separator: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::SignedDuration;
+
     use crate::domain::{Assignment, event_note};
     use crate::tui::ui::in_chinese;
 
@@ -725,6 +732,16 @@ mod tests {
                 "S-1 必须有自己的 worktree；这里不是 Git 仓库：/demo",
             ),
             (
+                Refusal::WorktreeGone {
+                    key: key(),
+                    reopen: "herdr worktree create --cwd '/demo'".to_string(),
+                },
+                "S-1 cannot be checked: its branch has no worktree here; open it again with \
+                 `herdr worktree create --cwd '/demo'`",
+                "无法校验 S-1：它的分支在这里没有 worktree；用这条命令开回来：\
+                 `herdr worktree create --cwd '/demo'`",
+            ),
+            (
                 Refusal::NoWorktree { key: key() },
                 "S-1 has no worktree on this machine, so there is nothing to check or to report \
                  here",
@@ -886,6 +903,35 @@ mod tests {
                 StoreError::ItemNotFound(key()),
                 "item not found: S-1",
                 "找不到工作项 S-1",
+            ),
+        ];
+        check(cases.map(|(refusal, english, chinese)| (refusal.into(), english, chinese)));
+    }
+
+    #[test]
+    fn a_machine_that_is_away() {
+        let lasted = SignedDuration::from_hours(3);
+        let machine = || "mini".to_string();
+        let cases = [
+            (
+                Refusal::MachineAway {
+                    machine: machine(),
+                    lasted,
+                },
+                "mini has been away for 3h and gets no new items; press Ctrl-O on it to say that it \
+                 is back",
+                "mini 已离开 3小时，不给它分配新的工作项；在它上面按 Ctrl-O 表示它回来了",
+            ),
+            (
+                Refusal::StartAway {
+                    key: "S-1".to_string(),
+                    machine: machine(),
+                    lasted,
+                },
+                "S-1 cannot be started on mini, which has been away for 3h; press M to choose \
+                 another machine, or Ctrl-O there to say that it is back",
+                "S-1 不能在 mini 上启动：这台机器已离开 3小时；按 M 可以换一台机器，在那里按 Ctrl-O \
+                 表示它回来了",
             ),
         ];
         check(cases.map(|(refusal, english, chinese)| (refusal.into(), english, chinese)));

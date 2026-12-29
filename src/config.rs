@@ -2811,7 +2811,7 @@ mod tests {
             ),
             (
                 "[machines.vps]\nasign = false\n".to_string(),
-                "unknown field `asign`, expected `priority` or `assign`".to_string(),
+                "unknown field `asign`, expected one of `priority`, `assign`, `hand_over_after_mins`".to_string(),
             ),
         ] {
             let toml = format!("[machines.air]\npriority = 5\n{toml}");

@@ -540,6 +540,48 @@ mod tests {
         assert!(at_work_here(&store.conn, board.id).unwrap() <= 1);
     }
 
+    #[test]
+    fn a_machine_that_is_away_is_not_chosen_and_one_that_is_just_back_not_yet() {
+        let mut store = store();
+        let (board, keys) = main_machine(&mut store, 1);
+        let mut rules = rules([("air", 1, 1)]);
+        queue_all(&mut store, &board, &keys, &rules);
+        let goes = "S-1 queued to start · goes to air next (chosen by the queue, now air)";
+        assert_eq!(says(&store, &board, &rules), [goes]);
+        // Whether it finishes what it has makes no difference.
+        for keep in [false, true] {
+            store.send_away("m_air", keep, "claude").expect("away");
+            let nobody = "S-1 queued to start · no machine gets new items (chosen by the queue)";
+            assert_eq!(says(&store, &board, &rules), [nobody]);
+            let turn = turn(&store, &board, "S-1");
+            assert!(!dispatch(&mut store, &board, ("S-1", turn), "air", &rules));
+        }
+        assert!(store.is_back("m_air").expect("back"));
+        assert_eq!(says(&store, &board, &rules), [goes]);
+
+        rules.unsettled = ["air".to_string()].into();
+        let waits = "S-1 queued to start · waits until a machine is online (chosen by the queue)";
+        assert_eq!(says(&store, &board, &rules), [waits]);
+    }
+
+    /// An item that waits for its Machine to come back is no reason to give it up.
+    #[test]
+    fn an_item_for_a_machine_that_is_away_waits_until_it_is_back() {
+        let mut store = store();
+        let (board, keys) = main_machine(&mut store, 1);
+        store
+            .assign_items(board.id, &keys, Some("air"))
+            .expect("assign");
+        let rules = rules([("air", 1, 1), ("mini", 2, 1)]);
+        store.send_away("m_air", false, "claude").expect("away");
+        queue_all(&mut store, &board, &keys, &rules);
+        let waits = "S-1 queued to start on air · waits until it is back";
+        assert_eq!(says(&store, &board, &rules), [waits]);
+        store.is_back("m_air").expect("back");
+        let next = "S-1 queued to start on air · next once it has room";
+        assert_eq!(says(&store, &board, &rules), [next]);
+    }
+
     /// Another computer that shows the board does not know the settings of this one.
     #[test]
     fn a_copy_only_says_that_the_queue_chooses() {

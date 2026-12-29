@@ -90,7 +90,7 @@ One run of the commands in the Definition of Done for an item, started by its **
 _Avoid_: CI run, build, test run
 
 **Rework**:
-The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address. An item that is at another **Machine** goes back there; the **Dispatch** goes on.
+The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address. An item that is at another **Machine** goes back there, and the **Dispatch** goes on. If that Machine is **Away**, the item goes on at another one.
 _Avoid_: Changes requested, retry, reopen
 
 **Earlier Work**:
@@ -112,12 +112,20 @@ How early a **Machine** is to be considered when somebody chooses one for an ite
 _Avoid_: Weight, rank, order
 
 **Queue's Choice**:
-The **Machine** that the **Start Queue** finds for an item which the human has not given to one: by **Machine Priority**, among those that get new items, have joined the board, are Online and have room. It is made when the item is dispatched or started, and then stays. Until then the interface shows which one it would be now. The human asks for it in the settings or when they queue the item; otherwise the item starts on the **Main Machine**. In Chinese it is 由队列选机器.
+The **Machine** that the **Start Queue** finds for an item which the human has not given to one: by **Machine Priority**, among those that get new items, are not **Away**, have joined the board, are Online and have room. It is made when the item is dispatched or started, and then stays. Until then the interface shows which one it would be now. The human asks for it in the settings or when they queue the item; otherwise the item starts on the **Main Machine**. In Chinese it is 由队列选机器.
 _Avoid_: Load balancing, scheduling, auto-assignment
 
 **Excluded Machine**:
 A **Machine** that gets no new items, because the human has said so in the settings of the **Main Machine** (`assign = false`). No item can be assigned to it or started on it, and it is never the **Queue's Choice**. What is at work there goes on until it is Done or taken back. The interface says that it gets no new items. In Chinese it is 不分配的机器.
 _Avoid_: Disabled machine, paused machine, drained, blocked
+
+**Away**:
+What a **Machine** is that the human has sent away for a while, for example to take it along: it gets no new items until they say that it is back. What is not finished there is handed over, unless the human wants it to be finished there. Unlike **Offline**, it is what the human has said and not what the **Hub** has seen, and unlike an **Excluded Machine** it is no setting. In Chinese it is 离开.
+_Avoid_: Out, on leave, in maintenance, drained
+
+**Hand-over**:
+Taking an item from a **Machine** that is **Away**, or **Offline** for longer than the human wants to wait, so that another one goes on with it. It is a **Take Back**, after which the item goes before all others in the **Start Queue** and waits for the last **Saved Progress** for two minutes at most. By itself this only happens to a **Queue's Choice**, and only at a Machine for which the human has set it. In Chinese it is 转交.
+_Avoid_: Failover, migration, reassignment, transfer
 
 **Main Machine**:
 The one **Machine** on which a **Shared Board** can change, and on which its items are reviewed, accepted and merged. In Chinese it is 主机.

@@ -10,6 +10,7 @@ use jiff::SignedDuration;
 use rusqlite::Connection;
 use serde_json::Value;
 
+use crate::common::wait_until;
 use crate::joined_boards::{LiveConnection, Machines, json_of, open_board};
 use crate::test_dispatch::{PANE, TestDispatch, received};
 use crate::test_hub::{Fault, TestHub};
@@ -118,13 +119,15 @@ fn a_command_says_why_there_may_be_newer_changes_and_does_not_wait() {
     drop(live);
     let list = &["item", "list"][..];
     let json = mini.ok(&["item", "list", "--json"]);
-    // Runs a command, which asks only once, and returns what it says.
+    // Runs two commands. Each asks only once and says `why`. Returns how many requests they made.
     let run = |why: &str| {
         forget_the_last_question(&machines);
         let before = hub.requests().len();
         for command in [list, &["boards"]] {
             let asked = questions(hub);
             let [shown, says] = texts(mini.run(command));
+            // A question that is never answered may get there after the command has given up.
+            wait_until("a question", || questions(hub) > asked);
             assert_eq!(questions(hub), asked + 1, "{command:?}: {says}");
             if command == ["boards"] {
                 assert!(shown.contains(" · on mac, only as of "), "{shown}");
@@ -151,12 +154,21 @@ fn a_command_says_why_there_may_be_newer_changes_and_does_not_wait() {
     let status = json_of(mini, &["hub", "status", "--json"]);
     assert_eq!(status["joined_boards"][0]["problem"], Value::Null);
 
+    let too_late = "the hub did not answer in time";
     hub.fail(Some(Fault::Silence));
     let begun = Instant::now();
-    run("the hub did not answer in time");
-    let took = begun.elapsed() / 2;
-    let limit = Duration::from_secs(3)..Duration::from_secs(6);
-    assert!(limit.contains(&took), "{took:?}");
+    assert_eq!(run(too_late), 2);
+    // It does give the hub its three seconds.
+    assert!(begun.elapsed() >= 2 * Duration::from_secs(3));
+
+    // It waits for less than six, so an answer after that is too late, however fast the computer
+    // is. How long the command takes would also say how busy that is.
+    hub.fail(None);
+    hub.set_slow("boards.getCopy", Duration::from_secs(6));
+    for command in [list, &["boards"]] {
+        let [_, says] = texts(mini.run(command));
+        assert!(says.contains(too_late), "{command:?}: {says}");
+    }
 }
 
 #[test]

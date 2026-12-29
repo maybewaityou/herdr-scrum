@@ -110,6 +110,7 @@ hub: https://hub.example.com
   that nothing keeps it connected (`off`). The line below it has the last problem, which may
   be over.
 - `messages` says whether the hub has all [messages](#messages-between-machines) from here.
+- `away since` stands below a machine that you have [sent away](#take-a-machine-with-you).
 - `--json` has the same for programs. Neither shows the token or the key.
 
 ## Assign items
@@ -140,8 +141,8 @@ priority = 1      # 1 is the first and 5 the last; 3 if it is not set
 assign = false    # nothing new is started on this machine
 ```
 
-**`assign = false`** keeps new items away from a machine, for example while you need it for
-yourself:
+**`assign = false`** keeps new items away from a machine for good. If it is only gone for a while,
+[send it away](#take-a-machine-with-you) instead.
 
 - No item can be assigned to it, in the CLI, on the board or in a plan, and none can be started
   there. The refusal names the setting. An item that was assigned to it before stays so until you
@@ -160,8 +161,10 @@ chooses](#let-the-queue-choose-the-machine) one. As soon as one machine has a `p
 `priority = 3`, it does so for every item that you queue without a machine.
 
 `hub status`, `doctor` and the list of `M` show what differs from the defaults, such as `priority 1`
-or `no new items` (on the board `P1`). `doctor` also warns about a name that the hub does not know.
-How many items may be In Progress on a machine is a setting of its own, [`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
+or `no new items` (on the board `P1`). `hub status` and `doctor` also say after how long a machine
+[hands its items over](#when-a-machine-is-offline-for-too-long). `doctor` warns about a name that
+the hub does not know. How many items may be In Progress on a machine is a setting of its own,
+[`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
 
 ### While a machine is offline
 
@@ -175,6 +178,9 @@ board stops saying so within seconds after the machine is back.
 - Nothing else changes. The items keep their status and their machine, they count for its
   [limit](sprints.md#capacity-and-wip-limits) as before, and it is not your turn because of
   that.
+- To have other machines go on with these items, [send the machine
+  away](#take-a-machine-with-you). That can also happen [by
+  itself](#when-a-machine-is-offline-for-too-long) after some time.
 - While this computer does not reach the hub itself, it does not know which machines are
   offline. After two and a half minutes it shows and reports none.
 
@@ -534,7 +540,8 @@ least one machine or `assign = false` for this computer. That counts for `s` on 
 one. Otherwise, and always without `--queue`, items without a machine start on this computer.
 
 - **Which one.** Once everything the item depends on is Done, it goes to a machine that has
-  joined the board, is online, has room, and is not excluded with `assign = false`. The one with
+  joined the board, is online, has room, is not [away](#take-a-machine-with-you), and is not
+  excluded with `assign = false`. The one with
   the first `priority` gets it; among several, the one with the fewest items at work, then this
   computer, then the first by name. This computer always counts as online, but is passed over
   while no Herdr session on it can be reached.
@@ -724,6 +731,8 @@ S-12 is In Progress again; mini gets the reason and goes on with it
   base branch into it, go along. The branch there moves to them before the agent goes on. If the
   agent has something that would be lost by that, because it has not committed or not reported
   it, nothing moves: the agent is told to merge them itself, from `refs/scrum/incoming/s-12`.
+- If you have [sent that machine away](#take-a-machine-with-you), another one does the Rework. The
+  item is Ready again and first in the start queue, and its next agent gets the reason.
 - The next report is taken in like the first one. If the agent has rewritten its commits, the
   branch on the main machine follows. If the worktree there has changes that are not committed,
   the report has to wait, as above, and nothing of them is lost.
@@ -810,8 +819,9 @@ here](#unfinished-work-is-saved-here) and where the rest stays.
   here has commits that are not part of that work, it stays as it is, and the history of the item
   says where the work is.
 - **A machine that is online sends the rest** as soon as its agent is stopped, also what is not
-  committed, and the same happens with that. Nothing waits for it. If you start the item before
-  it is here, it has no effect any more. A machine that is offline is not asked for it later.
+  committed, and the same happens with that. Nothing waits for it, unless you [send the machine
+  away](#take-a-machine-with-you). If you start the item before it is here, it has no effect any
+  more. A machine that is offline is not asked for it later.
 - **The next agent [goes on with all of that](working-with-agents.md#earlier-work)**, here or on
   [any machine](#earlier-work-on-another-machine). If nothing was saved or reported, the item
   starts as the settings of the board say.
@@ -831,6 +841,67 @@ remove count.
 If the main machine or the hub is gone for good, nobody can take the items back. Then run
 `herdr-scrum hub disconnect --force` on the other machine: it stops the agents of these items and
 keeps their branches.
+
+## Take a machine with you
+
+Before you take a computer along, or need it for something else, say so on the main machine:
+
+```bash
+herdr-scrum hub away macbook-pro
+```
+
+The command first lists the items that go on elsewhere, and how much of each is saved here. Then it
+asks. Without a terminal it needs `--yes`.
+
+- **What is In Progress, Blocked or about to start there** is [taken
+  back](#take-an-item-back) and goes before all others in the start queue, which [chooses the
+  machine](#let-the-queue-choose-the-machine), whatever your settings say. The agent there is
+  stopped. The next one, of the same kind, goes on from the [saved
+  progress](#unfinished-work-is-saved-here), including what was not committed. If the machine is
+  online, the item first waits for the last of that, for two minutes at most. If nothing was
+  saved, the work begins anew.
+- **What is in Review** stays, because its commits are here. If it is returned for Rework while the
+  machine is away, another machine does that and gets the reason.
+- **What you assigned to it and is still in the start queue** waits until it is back. The command
+  lists these items. Assign them to another machine if you do not want to wait.
+- **Nothing new gets there.** The queue passes it over, and you cannot assign an item to it.
+
+`hub away macbook-pro --keep` only does the last of these: what the machine is at work on is
+finished there, and also comes back there for Rework.
+
+When it is back:
+
+```bash
+herdr-scrum hub back macbook-pro
+```
+
+What was handed over stays where it is now. On the board, select the machine in the list of `M` and
+press `Ctrl-O` for both. `Ctrl-O` also works in the question that `M` asks about an item at another
+machine. The list, `hub status` and its `--json` say since when a machine is away.
+
+The history of each item says from which machine to which it went, and from when the work is that it
+goes on with. With `[notifications] enabled` you are told once. If uncommitted changes were too
+large to send, both say that these are only on the first machine. That machine keeps its worktrees
+and branches in any case, and what its agents report later has no effect.
+
+### When a machine is offline for too long
+
+By default the items of a machine that is offline [wait for it](#while-a-machine-is-offline). For a
+laptop that you may close at any time, set after how many minutes offline the others go on:
+
+```toml
+[machines.macbook-pro]
+hand_over_after_mins = 20
+```
+
+- This only moves items for which the queue chose that machine. An item that you assigned to it
+  yourself stays, and the notification names it. `hub away` hands those over as well.
+- A closed laptop that wakes up for a moment is not back. The minutes go on, and the queue does not
+  choose it, until it has been online for five minutes without a break.
+- After the hub or this computer was down, all machines seem to have been offline for long. So
+  nothing is handed over until this computer has seen for two minutes that the machine is gone.
+- If no other machine can take the items, they stay where they are.
+- A machine that you sent away with `--keep` keeps its items.
 
 ## Remove a machine
 

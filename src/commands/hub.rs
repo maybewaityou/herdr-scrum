@@ -367,7 +367,7 @@ fn print_machines(link: &HubLink, config: &Config) {
                 .unwrap_or_default(),
         );
         if let Some(away) = machine.away {
-            println!("    {:<name$}  {}", "", away_text(away));
+            println!("    {:<name$}  {}", "", away_text(&machine.name, away));
         }
         if let Some(late) = late_text(link, &machine.name, now) {
             println!("    {:<name$}  {late}", "");
@@ -380,17 +380,21 @@ pub(super) fn settings_text(settings: &MachineConfig) -> Option<String> {
     let priority = settings.own_priority();
     let priority = priority.map(|priority| format!("priority {priority}"));
     let excluded = (!settings.assign).then(|| "no new items".to_string());
-    let texts: Vec<String> = priority.into_iter().chain(excluded).collect();
+    let hand_over = settings.hand_over_after();
+    let hand_over = hand_over.map(|after| format!("hands over after {}", format_lasted(after)));
+    let texts = priority.into_iter().chain(excluded).chain(hand_over);
+    let texts: Vec<String> = texts.collect();
     (!texts.is_empty()).then(|| texts.join(", "))
 }
 
 /// Since when a Machine is away, and what that means for the items that it has.
-fn away_text(away: Away) -> String {
+fn away_text(name: &str, away: Away) -> String {
     let since = as_of(away.since);
+    let back = format!("`herdr-scrum hub back {name}`");
     if away.keep {
-        format!("away since {since}: it finishes what it has and gets no new items")
+        format!("away since {since}: it finishes what it has and gets no new items until {back}")
     } else {
-        format!("away since {since}: it gets no items until `herdr-scrum hub back`")
+        format!("away since {since}: it gets no items until {back}")
     }
 }
 

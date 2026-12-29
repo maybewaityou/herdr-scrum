@@ -21,7 +21,7 @@ use crate::store::{NewRework, Store, StoreError};
 use super::away;
 use super::badges::item_workspace_mode;
 use super::completion::report_instructions;
-use super::dod::{check_dir, head};
+use super::dod::work_commit;
 use super::finalize::own_command;
 use super::moves::{
     MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
@@ -158,8 +158,7 @@ pub fn rework_item(
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-    let here = check_dir(board, &before, options.workspace_mode.for_item(&before));
-    let here = here.ok().flatten().and_then(|dir| head(&dir));
+    let here = work_commit(board, &before, options.workspace_mode.for_item(&before));
     let rework = NewRework {
         reason,
         commit: rework.commit.or(here.as_deref()),
