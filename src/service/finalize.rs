@@ -865,7 +865,7 @@ fn checkout_on(repo: &Path, branch: &str) -> anyhow::Result<Option<PathBuf>> {
         .find(|path| path.is_dir()))
 }
 
-fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<String> {
+pub(super) fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<String> {
     let output = process::output(
         Command::new("git")
             .arg("-C")
