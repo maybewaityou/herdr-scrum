@@ -256,6 +256,7 @@ const CHANGES: &[&str] = &[
     "item review finish S-1 --verdict approved --token 0",
     "item review cancel S-1",
     "item check S-1",
+    "item take-in S-1",
     "item finalize start S-1",
     "item finalize start S-1 --dry-run",
     "item finalize finish S-1 --token 0",

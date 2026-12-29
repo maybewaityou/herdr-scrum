@@ -765,6 +765,7 @@ pub(super) mod tests {
     use super::*;
     use crate::config::{DodConfig, NotificationsConfig, ReviewConfig};
     use crate::domain::{ChosenAgent, DodItem, ItemKind, NewItem};
+    use crate::service::bundle::tests::{commit, git, identify, path};
     use crate::service::notify;
     use crate::store::{dispatched_to_mini, received_from_mac};
     use crate::test_script::write_script;
@@ -791,8 +792,23 @@ pub(super) mod tests {
         }
     }
 
+    /// Make `repo` a repository in which the item `key` has a worktree with one commit.
+    fn work_on(repo: &std::path::Path, key: &str) {
+        let git = |args: &[&str]| git(repo, args);
+        git(&["init", "-q", "-b", "main"]);
+        identify(repo);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        let worktree = repo.join("../worktree");
+        let branch = format!("scrum/demo/{}", key.to_lowercase());
+        git(&["worktree", "add", "-q", "-b", &branch, path(&worktree)]);
+        commit(&worktree, "work");
+    }
+
     fn setup(repo: &std::path::Path) -> (Store, Board, Item) {
-        let mut store = Store::open_in_memory().expect("store");
+        setup_in(Store::open_in_memory().expect("store"), repo)
+    }
+
+    fn setup_in(mut store: Store, repo: &std::path::Path) -> (Store, Board, Item) {
         let board = store
             .get_or_create_board("demo", "Demo", Some(repo))
             .expect("board");
@@ -865,8 +881,13 @@ pub(super) mod tests {
     #[test]
     fn an_item_from_another_machine_is_not_judged_accepted_or_announced_here() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let (mut store, board, own) = setup(dir.path());
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).expect("mkdir");
+        // The report takes its commits along in a file next to the database.
+        let store = Store::open(&dir.path().join("scrum.db")).expect("store");
+        let (mut store, board, own) = setup_in(store, &repo);
         let received = received_from_mac(&mut store, &board).key;
+        work_on(&repo, &received);
         let log = dir.path().join("notified");
         let notifier = dir.path().join("notifier");
         let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", log.display());
@@ -961,10 +982,13 @@ pub(super) mod tests {
     #[test]
     fn an_item_at_another_machine_is_judged_and_accepted_here() {
         let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).expect("mkdir");
         let mut store = Store::open_in_memory().expect("store");
-        let board = store.get_or_create_board("demo", "Demo", Some(dir.path()));
+        let board = store.get_or_create_board("demo", "Demo", Some(&repo));
         let board = board.expect("board");
         let key = dispatched_to_mini(&mut store, &board).key;
+        work_on(&repo, &key);
         let config = Config {
             review: ReviewConfig {
                 auto: Some(true),
