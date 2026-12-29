@@ -43,7 +43,8 @@ pub(super) fn advance(
 ) -> Progress {
     let mut progress = Progress::default();
     if let Err(error) = try_advance(store, herdr, board, config, &mut progress) {
-        progress.warnings.push(format!("Merge Queue: {error:#}"));
+        let warning = super::warnings::merge_queue_failed(&format!("{error:#}"));
+        progress.warnings.push(warning);
     }
     progress
 }

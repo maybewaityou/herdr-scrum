@@ -9,7 +9,7 @@ use std::fs::File;
 use anyhow::Context;
 
 use crate::config::WorkspaceMode;
-use crate::domain::{Board, Item, ItemFinalize, Status};
+use crate::domain::{Board, Item, ItemFinalize, Message, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::live_connection;
 use crate::service::refresh_item_badges;
@@ -141,7 +141,7 @@ impl HandBack {
     ///
     /// Every other item is left alone, even if its agent has stopped: a sync
     /// reports what it moves.
-    pub(super) fn finish(self, store: &mut Store, items: &mut [Item]) -> Vec<String> {
+    pub(super) fn finish(self, store: &mut Store, items: &mut [Item]) -> Vec<Message> {
         let waiting: Vec<&str> = items
             .iter()
             .filter(|item| item.awaiting_agent_work)
@@ -166,11 +166,11 @@ impl HandBack {
         }
         let warnings = match changes {
             Ok(changes) => changes.iter().filter_map(back_again).collect(),
-            Err(error) => vec![format!(
-                "cannot tell whether the agent of {} is working: {error:#}; \
-                 if it is, run `sync` before it stops, or the board will miss that",
-                waiting.join(", ")
-            )],
+            Err(error) => {
+                let warning =
+                    super::warnings::hand_back_unknown(&waiting.join(", "), &format!("{error:#}"));
+                vec![warning]
+            }
         };
         for item in items {
             if let Ok(Some(current)) = store.get_item(item.board_id, &item.key) {
@@ -182,21 +182,11 @@ impl HandBack {
 }
 
 /// Why an item did not stay In Progress. That its agent goes on is no news.
-fn back_again(change: &AgentSyncChange) -> Option<String> {
-    let on = change
-        .machine
-        .as_ref()
-        .map(|machine| format!(" on {machine}"));
-    let on = on.unwrap_or_default();
+fn back_again(change: &AgentSyncChange) -> Option<Message> {
+    let machine = change.machine.as_deref();
     match change.to {
-        Status::Blocked => Some(format!(
-            "{} is Blocked: its agent{on} is Waiting for Approval",
-            change.key
-        )),
-        Status::Review => Some(format!(
-            "{} is in Review again: its agent{on} has exited",
-            change.key
-        )),
+        Status::Blocked => Some(super::warnings::handed_back_blocked(&change.key, machine)),
+        Status::Review => Some(super::warnings::handed_back_exited(&change.key, machine)),
         _ => None,
     }
 }

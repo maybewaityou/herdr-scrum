@@ -50,6 +50,8 @@ mod selection_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
+mod warnings_tests;
+#[cfg(test)]
 mod wheel_tests;
 
 pub use self::board::{BoardPart, part_at, sprint_view_label};

@@ -5,7 +5,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::error::StoreError;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    DodCheckResult, DomainError, Message, ProductGoal, ProductGoalState, event_note, short_commit,
+    DodCheckResult, DomainError, Message, ProductGoal, ProductGoalState, Value, event_note,
+    short_commit,
 };
 
 fn map_product_goal(row: &Row<'_>) -> rusqlite::Result<ProductGoal> {
@@ -46,7 +47,8 @@ pub(super) fn insert_dod_check(
     let mut values = vec![passed.to_string(), results.len().to_string()];
     values.extend(commit.map(|commit| short_commit(commit).to_string()));
     values.extend((!failed.is_empty()).then(|| failed.join(", ")));
-    let note = Message { template, values }.to_string();
+    let values = values.into_iter().map(Value::Text).collect();
+    let note = Message::parts(template, values).to_string();
     conn.execute(
         "INSERT INTO item_event (item_id, at, kind, note, payload_json)
          VALUES (?1, ?2, 'dod_checked', ?3, ?4)",

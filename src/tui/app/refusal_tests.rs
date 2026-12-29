@@ -98,6 +98,25 @@ fn accept(app: &mut App) {
 }
 
 #[test]
+fn an_acceptance_warning_is_in_chinese() {
+    let dod = "[dod]\nenforce = \"warn\"\nitems = [{ text = \"tests pass\", check = \"true\" }]\n";
+    let run = || {
+        let mut app = board(dod, &[Status::Review]);
+        accept(&mut app);
+        app.view.status.to_string()
+    };
+    assert_eq!(
+        run(),
+        "S-1 accepted as Done · S-1: Definition of Done checks skipped; the board has no \
+         repository checkout"
+    );
+    assert_eq!(
+        ui::in_chinese(run),
+        "已接受 S-1，并移到“完成” · S-1：已跳过完成定义校验；看板没有仓库检出目录"
+    );
+}
+
+#[test]
 fn open_dependencies() {
     let mut app = board("", &[Status::Ready, Status::Ready]);
     app.store

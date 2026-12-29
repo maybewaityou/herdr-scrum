@@ -591,7 +591,8 @@ impl App {
                 // The cards show what goes well.
                 let notices = progress.notices.iter().filter(|it| it.is_problem());
                 problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
-                problems.extend(progress.warnings.into_iter().map(StatusText::verbatim));
+                let warnings = progress.warnings.iter().map(StatusText::from);
+                problems.extend(warnings);
                 sync.agents
             }
             Err(error) => {
@@ -600,7 +601,8 @@ impl App {
             }
         };
         let undelivered = announce(&self.store, &self.board, &self.config, Undelivered::Drop);
-        problems.extend(undelivered.into_iter().map(StatusText::verbatim));
+        let undelivered = undelivered.iter().map(StatusText::from);
+        problems.extend(undelivered);
 
         match crate::service::flow::enforce_timebox(
             &mut self.store,
@@ -1244,6 +1246,18 @@ mod tests {
 
     fn press(app: &mut App, key: char) {
         app.handle_key(KeyCode::Char(key), KeyModifiers::NONE);
+    }
+
+    #[test]
+    fn a_warning_after_a_move_is_in_chinese() {
+        let status = crate::tui::ui::in_chinese(|| {
+            let app = app_with_a_warning();
+            app.view.status.to_string()
+        });
+        assert_eq!(
+            status,
+            "S-2 已移到“进行中” · “进行中”有 2 个工作项；WIP 上限是 1"
+        );
     }
 
     #[test]

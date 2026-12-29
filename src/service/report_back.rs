@@ -50,7 +50,7 @@ pub(super) fn report_back(
     let worktree = branch_worktree(repo, &start.branch);
     let worktree = worktree.ok_or_else(|| Refusal::NoWorktree { key: key() })?;
     if let Some(warning) = worktree.uncommitted(&item.key)? {
-        return Err(anyhow!(warning));
+        return Err(anyhow!("{warning}"));
     }
 
     // Everything since the work began, however often it was reported before: the Main Machine

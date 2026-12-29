@@ -171,7 +171,7 @@ pub fn rework_item(
         Recipient::New => {
             let mut started = start_rework(store, board, &before, rework, options, report)?;
             let mut outcome = MoveOutcome::default();
-            outcome.warn(started.warning.take());
+            outcome.warn(started.warning.take().map(Message::verbatim));
             push_flow_warnings(
                 store,
                 board,

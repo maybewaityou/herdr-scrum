@@ -23,7 +23,7 @@ use super::{
 };
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
-    ItemFinalize, ItemReview, ReviewState, Status, automatic_acceptance,
+    ItemFinalize, ItemReview, ReviewState, Status, Value, automatic_acceptance,
 };
 use crate::tui::app::{BoardView, ItemDetailView, KeyAction, Lasted, SpawnKind};
 
@@ -690,8 +690,12 @@ fn note_text(event: &ItemEvent, note: &str) -> String {
     if event.is(EventKind::AutoReviewStopped) {
         // Its value can be such a note as well: why the item could not be accepted.
         for value in &mut message.values {
-            if let Some(cause) = EventKind::AutoDoneFailed.read_note(value) {
-                *value = translate(&cause);
+            let text = match value {
+                Value::Text(text) => text.as_str(),
+                _ => continue,
+            };
+            if let Some(cause) = EventKind::AutoDoneFailed.read_note(text) {
+                *value = Value::Message(cause);
             }
         }
     }

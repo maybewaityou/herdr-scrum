@@ -77,9 +77,8 @@ pub(super) fn return_item(
     if let Some(link) = &link
         && let Presence::Offline(_) = link.presence(machine, Timestamp::now())
     {
-        let template = "{} is offline; it gets the reason once it is back";
-        let warning = Message::new(template, [machine.to_string()]);
-        outcome.warnings.push(warning);
+        let warning = super::warnings::rework_offline(machine);
+        outcome.warn([warning]);
     }
     let agent = after.agent_name.clone();
     let options = MoveOptions::default();

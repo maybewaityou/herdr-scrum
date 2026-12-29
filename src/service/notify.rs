@@ -2,8 +2,9 @@ use std::collections::HashSet;
 use std::process::Command;
 
 use super::arrived_reports;
+use super::warnings as own_warnings;
 use crate::config::{Config, NotificationsConfig};
-use crate::domain::{Automation, Board};
+use crate::domain::{Automation, Board, Message};
 use crate::process;
 use crate::store::{Store, StoreError};
 
@@ -31,12 +32,13 @@ pub fn announce(
     board: &Board,
     config: &Config,
     undelivered: Undelivered,
-) -> Vec<String> {
+) -> Vec<Message> {
     let mut warnings = Vec::new();
     if config.notifications.enabled
         && let Err(error) = try_announce(store, board, config, undelivered, &mut warnings)
     {
-        warnings.push(format!("notifications: {error:#}"));
+        let error = format!("{error:#}");
+        warnings.push(own_warnings::notifications_failed(&error));
     }
     warnings
 }
@@ -67,7 +69,7 @@ fn try_announce(
     board: &Board,
     config: &Config,
     undelivered: Undelivered,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Message>,
 ) -> anyhow::Result<()> {
     let by = automation(board, config);
     let title = notification_title(Some(&board.slug));
@@ -80,7 +82,7 @@ fn try_announce(
         }
         let body = format!("{} needs you: {reason}", event.key);
         if let Err(error) = notify(&config.notifications, &title, &body) {
-            warnings.push(format!("notification: {error}"));
+            warnings.push(own_warnings::notification_failed(&error));
             if undelivered == Undelivered::LeaveToSync {
                 store.release_announcement(event.id)?;
                 // The others would fail as well.
@@ -94,7 +96,7 @@ fn try_announce(
         }
         let body = format!("{}: {}", prompt.key, prompt.note);
         if let Err(error) = notify(&config.notifications, &title, &body) {
-            warnings.push(format!("notification: {error}"));
+            warnings.push(own_warnings::notification_failed(&error));
             if undelivered == Undelivered::LeaveToSync {
                 store.release_announcement(prompt.event_id)?;
                 break;
@@ -252,6 +254,7 @@ mod tests {
         let fails = |undelivered| {
             let warnings = announce(&store, &board, &config, undelivered);
             if let Some(warning) = warnings.first() {
+                let warning = warning.to_string();
                 assert!(warning.contains("exited with"), "{warning}");
                 assert!(warning.contains("boom"), "{warning}");
             }

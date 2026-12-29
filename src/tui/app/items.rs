@@ -802,6 +802,42 @@ mod tests {
     }
 
     #[test]
+    fn an_unblock_warning_is_in_chinese() {
+        let temp = tempfile::tempdir().unwrap();
+        let run = || {
+            let _herdr = herdr_listing(temp.path(), "w9:p1", "blocked");
+            let mut app = test_app();
+            let key = app
+                .store
+                .create_item(app.board.id, &sample_new_item("work"), None)
+                .unwrap()
+                .key;
+            app.store
+                .move_item(app.board.id, &key, Status::Ready)
+                .unwrap();
+            app.store
+                .start_item_link(app.board.id, &key, "w9", "w9:p1", None, "dev")
+                .unwrap();
+            app.store
+                .block_item(app.board.id, &key, Some("which key?"), None)
+                .unwrap();
+            app.load_items().unwrap();
+            app.select_item(&key);
+            app.open_note_form(NoteAction::Unblock);
+            app.submit_note();
+            app.view.status.to_string()
+        };
+        assert_eq!(
+            run(),
+            "S-1 unblocked · S-1 is Blocked: its agent is Waiting for Approval"
+        );
+        assert_eq!(
+            ui::in_chinese(run),
+            "已解除 S-1 的阻塞 · S-1 已阻塞：它的 Agent 正在等待你确认"
+        );
+    }
+
+    #[test]
     fn block_rejects_statuses_that_cannot_be_blocked() {
         let mut app = test_app();
         let item = app

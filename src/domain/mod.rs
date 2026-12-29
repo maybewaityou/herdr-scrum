@@ -57,7 +57,7 @@ pub use machine_message::{
     Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NOT_UNDERSTOOD, NewMessage, Outcome,
     Outgoing, Topic,
 };
-pub use message::{Message, Wording};
+pub use message::{Message, Value, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};
 pub use prompt::{NOT_DELIVERED, NotDeliveredPayload, PROMPT, PromptPayload, Undeliverable};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};

@@ -222,7 +222,8 @@ impl Store {
         })?;
         let notes = notes.collect::<rusqlite::Result<HashSet<_>>>()?;
         let notes = notes.iter().filter_map(|note| kind.read_note(note));
-        names.extend(notes.flat_map(|note| note.values));
+        let values = notes.flat_map(|note| note.values);
+        names.extend(values.map(|value| value.to_string()));
         Ok(names)
     }
 }

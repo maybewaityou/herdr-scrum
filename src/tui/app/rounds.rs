@@ -192,7 +192,7 @@ impl App {
             }
         };
         for warning in done.warnings {
-            status.push(StatusText::verbatim(warning));
+            status.push(StatusText::from(&warning));
         }
         self.view.info(status);
     }

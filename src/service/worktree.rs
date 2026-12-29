@@ -13,7 +13,7 @@ use super::file_lock::FileLock;
 use super::finalize::{git, rev_parse};
 use super::refusal::Refusal;
 use crate::config::WorkspaceMode;
-use crate::domain::{Board, Item, Status};
+use crate::domain::{Board, Item, Message, Status};
 use crate::process;
 
 /// How long to wait for the worktrees that others create. Several may be before this one,
@@ -63,7 +63,7 @@ pub fn uncommitted_review_warning(
     item: &Item,
     target: Status,
     mode: WorkspaceMode,
-) -> Option<String> {
+) -> Option<Message> {
     if mode != WorkspaceMode::Worktree || target != Status::Review {
         return None;
     }
@@ -87,14 +87,9 @@ pub(super) fn branch_worktree(repo: &Path, branch: &str) -> Option<BranchWorktre
 impl BranchWorktree {
     /// What to tell whoever reports the item `key` while this holds more than commits. `None`
     /// if it does not.
-    pub fn uncommitted(&self, key: &str) -> anyhow::Result<Option<String>> {
+    pub fn uncommitted(&self, key: &str) -> anyhow::Result<Option<Message>> {
         let Self(path) = self;
-        Ok((!is_clean(path)?).then(|| {
-            format!(
-                "{key} worktree has uncommitted changes ({}); commit them before Review so the reviewer diff and finalize merge include them",
-                path.display()
-            )
-        }))
+        Ok((!is_clean(path)?).then(|| super::warnings::uncommitted_review(key, path)))
     }
 }
 
@@ -383,6 +378,7 @@ detached
             .uncommitted("S-12")
             .expect("status")
             .expect("a warning");
+        let warning = warning.to_string();
         assert!(warning.starts_with("S-12 worktree has uncommitted changes ("));
         assert!(
             branch_worktree(&repo, "main").is_none(),

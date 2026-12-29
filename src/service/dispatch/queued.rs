@@ -219,14 +219,17 @@ pub(in crate::service) fn advance(
     let mut done = Dispatched::default();
     let mut progress = Progress::default();
     if let Err(error) = dispatch_due(store, board, config, exchange, &mut done) {
-        progress.warnings.push(format!("Start Queue: {error:#}"));
+        let warning = super::super::warnings::start_queue_failed(&format!("{error:#}"));
+        progress.warnings.push(warning);
     }
     for (key, result) in done.results {
         // The human hears of a failure as they do of every item whose turn it was.
         let Ok(outcome) = result else {
             continue;
         };
-        let warning = outcome.warning.map(|warning| format!("{key}: {warning}"));
+        let warning = outcome
+            .warning
+            .map(|warning| Message::verbatim(format!("{key}: {warning}")));
         progress.warnings.extend(warning);
         let machine = outcome.machine;
         progress.notices.push(Notice::Dispatched { key, machine });

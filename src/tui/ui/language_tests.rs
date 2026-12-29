@@ -19,6 +19,7 @@ use crate::domain::{
     FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop, Item, ItemEvent, ItemFinalize,
     ItemKind, ItemReview, Message, Presence, QueuedStart, ReviewState, Rework, ReworkBy,
     ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState, StartState, Status, StopCause,
+    Value,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -652,9 +653,9 @@ fn items(screens: &mut Screens) {
             "{} open dependency",
             "{} open dependencies",
         ];
-        let problems = problems.map(|template| Message {
-            template,
-            values: vec!["1".to_string(), "2".to_string()],
+        let problems = problems.map(|template| {
+            let values = ["1", "2"].map(|value| Value::Text(value.to_string()));
+            Message::parts(template, values.to_vec())
         });
         view.not_ready.insert(1, problems.into());
     });

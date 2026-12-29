@@ -32,6 +32,7 @@ use super::release::{LeftOpen, release_managed_tab};
 use super::report_back::report_back;
 use super::start::StartOutcome;
 use super::sync::HandBack;
+use super::warnings as own_warnings;
 use super::wip_limits::{ExceededLimit, exceeded_by_move};
 use super::worktree::uncommitted_review_warning;
 
@@ -76,10 +77,14 @@ pub struct MoveOutcome {
 }
 
 impl MoveOutcome {
-    /// Add warnings that others put into words, which stay in English on the board.
-    pub(super) fn warn(&mut self, warnings: impl IntoIterator<Item = String>) {
-        let warnings = warnings.into_iter().map(Message::verbatim);
-        self.warnings.extend(warnings);
+    /// Add warnings that carry their English text and, where it is our own, a
+    /// template that the TUI translates.
+    pub(super) fn warn(&mut self, warnings: impl IntoIterator<Item = Message>) {
+        for warning in warnings {
+            #[cfg(test)]
+            own_warnings::assert_known(&warning);
+            self.warnings.push(warning);
+        }
     }
 }
 
@@ -371,10 +376,10 @@ fn request_auto_review(
 ) {
     match auto_review::request(store, board, config, item) {
         Ok(stopped) => outcome.review_notices.extend(stopped),
-        Err(error) => outcome.warn([format!(
-            "{}: Automatic Review did not start: {error:#}",
-            item.key
-        )]),
+        Err(error) => {
+            let warning = own_warnings::auto_review_did_not_start(&item.key, &format!("{error:#}"));
+            outcome.warn([warning]);
+        }
     }
 }
 
@@ -394,7 +399,10 @@ fn start_auto_review(
             outcome.review_notices.extend(progress.notices);
             outcome.warn(progress.warnings);
         }
-        Err(error) => outcome.warn([format!("Automatic Review: {error:#}")]),
+        Err(error) => {
+            let warning = own_warnings::auto_review_failed(&format!("{error:#}"));
+            outcome.warn([warning]);
+        }
     }
 }
 
@@ -577,21 +585,19 @@ fn dor_gate(
         "moved to Ready with --force; {}",
         Message::join(&problems, ", ")
     );
-    let refusal = Refusal::NotReady {
-        key: item.key.clone(),
-        problems,
-    };
     if force {
         store.record_item_event(board.id, &item.key, EventKind::DorBypassed, Some(&note))?;
-        outcome.warn([format!(
-            "{refusal} (Definition of Ready bypassed with --force)"
-        )]);
+        outcome.warn([own_warnings::not_ready_bypassed(&item.key, &problems)]);
         return Ok(());
     }
     match config.dor_for(&board.slug).enforce {
-        Enforce::Block => Err(refusal.into()),
+        Enforce::Block => Err(Refusal::NotReady {
+            key: item.key.clone(),
+            problems,
+        }
+        .into()),
         Enforce::Warn | Enforce::Off => {
-            outcome.warn([refusal.to_string()]);
+            outcome.warn([own_warnings::not_ready(&item.key, &problems)]);
             Ok(())
         }
     }
@@ -648,10 +654,7 @@ fn dod_gate(
             EventKind::DodBypassed,
             Some("moved to Done with --force; Definition of Done not checked"),
         )?;
-        outcome.warn([format!(
-            "{}: Definition of Done gate bypassed with --force (recorded)",
-            item.key
-        )]);
+        outcome.warn([own_warnings::dod_bypassed(&item.key)]);
         return Ok(());
     }
 
@@ -668,19 +671,20 @@ fn dod_gate(
     let mut failures: Vec<Message> = Vec::new();
     if let Some(review) = store.current_review(item.id)? {
         for verdict in review.dod.iter().filter(|verdict| !verdict.met) {
-            failures.push(match &verdict.note {
-                Some(note) => {
-                    Message::new("{} (reviewer: {})", [verdict.text.clone(), note.clone()])
-                }
-                None => Message::new("{} (reviewer marked it unmet)", [verdict.text.clone()]),
-            });
+            failures.push(own_warnings::reviewer_failure(
+                &verdict.text,
+                verdict.note.as_deref(),
+            ));
         }
     }
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
         match super::dod::check_dir(board, item, config.workspace_mode_of(board, item)) {
             Err(refusal) if dod.enforce == Enforce::Block => return Err(refusal.into()),
-            Err(refusal) => outcome.warn([refusal.to_string()]),
+            Err(Refusal::NoWorktree { key }) if dod.enforce != Enforce::Block => {
+                outcome.warn([own_warnings::dod_no_worktree(&key)]);
+            }
+            Err(refusal) => return Err(refusal.into()),
             Ok(Some(dir)) => {
                 let checks = Checks::plan(store, dod, item, dir)?;
                 // A human may take over while the checks of Automatic Review run.
@@ -693,14 +697,11 @@ fn dod_gate(
                     .ok_or_else(|| StoreError::AutoReviewOver(item.key.clone()))?;
                 store.record_dod_check(board.id, &item.key, &results)?;
                 for result in results.iter().filter(|result| !result.passed) {
-                    failures.push(describe_failure(result));
+                    failures.push(own_warnings::dod_check_failure(result));
                 }
                 outcome.dod_checks.push((item.key.clone(), results));
             }
-            Ok(None) => outcome.warn([format!(
-                "{}: Definition of Done checks skipped; the board has no repository checkout",
-                item.key
-            )]),
+            Ok(None) => outcome.warn([own_warnings::dod_skipped_no_checkout(&item.key)]),
         }
     }
 
@@ -712,40 +713,16 @@ fn dod_gate(
         let failures = Message::join(&failures, "; ");
         return Err(anyhow!(AutoReview::DOD_UNMET.replace("{}", &failures)));
     }
-    let refusal = Refusal::DodUnmet {
-        key: item.key.clone(),
-        failures,
-    };
     match dod.enforce {
-        Enforce::Block => Err(refusal.into()),
+        Enforce::Block => Err(Refusal::DodUnmet {
+            key: item.key.clone(),
+            failures,
+        }
+        .into()),
         Enforce::Warn | Enforce::Off => {
-            outcome.warn([refusal.to_string()]);
+            outcome.warn([own_warnings::dod_not_met(&item.key, &failures)]);
             Ok(())
         }
-    }
-}
-
-fn describe_failure(result: &DodCheckResult) -> Message {
-    let detail: Vec<&str> = result
-        .output
-        .lines()
-        .rev()
-        .filter(|line| !line.trim().is_empty())
-        .take(3)
-        .collect();
-    let detail = if detail.is_empty() {
-        String::new()
-    } else {
-        let lines: Vec<&str> = detail.into_iter().rev().collect();
-        format!(": {}", lines.join(" | "))
-    };
-    let (text, command) = (result.text.clone(), result.command.clone());
-    match result.exit_code {
-        Some(code) => Message::new(
-            "{} (`{}` exit {}){}",
-            [text, command, code.to_string(), detail],
-        ),
-        None => Message::new("{} (`{}` did not finish){}", [text, command, detail]),
     }
 }
 
@@ -786,7 +763,7 @@ pub(super) fn push_flow_warnings(
 ) {
     if let Ok(exceeded) = exceeded_by_move(store, board, config, before, target) {
         let warnings = exceeded.iter().map(ExceededLimit::warning);
-        outcome.warnings.extend(warnings);
+        outcome.warn(warnings);
     }
     for item in before {
         let mode = config.workspace_mode_of(board, item);
@@ -1064,6 +1041,7 @@ pub(super) mod tests {
             let moved = store.move_item(board.id, &key, Status::InProgress);
             let mut after = moved.expect("move");
             let warnings = hand_back.finish(store, slice::from_mut(&mut after));
+            let warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
             (after.status, warnings)
         };
 
