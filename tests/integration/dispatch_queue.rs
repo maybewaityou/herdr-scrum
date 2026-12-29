@@ -14,7 +14,7 @@ use crate::common::{git, git_run, list_agents, token_from_log, wait_until};
 use crate::dispatching::{AGENT, Machines, key, payload};
 use crate::joined_boards;
 use crate::live_connection::Process;
-use crate::reports_from_machines::{remember_calls, run_tab, tab_commands};
+use crate::reports_from_machines::{keep_herdr_log, run_tab, tab_commands};
 use crate::screen::Screen;
 use crate::test_hub::Message;
 use crate::watch::Home;
@@ -554,10 +554,7 @@ impl Team {
         machines.mac.configure(config);
         mini.configure("enabled = true");
         for home in [&machines.mac, mini] {
-            remember_calls(home);
-            let repo = home.path("demo");
-            git_run(&repo, &["config", "user.name", "Test"]);
-            git_run(&repo, &["config", "user.email", "test@example.com"]);
+            keep_herdr_log(home);
             home.ok(&["watch", "install"]);
         }
         let ran = BTreeMap::new();
