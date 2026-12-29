@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use anyhow::{Context, anyhow, bail};
@@ -10,7 +11,7 @@ use crate::domain::{Board, JoinedBoard};
 use crate::herdr::PluginContext;
 use crate::service::{
     Refusal, RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo,
-    joined_boards, repo_root, unsaved_repo_board,
+    joined_boards, received, repo_root, unsaved_repo_board,
 };
 use crate::store::Store;
 
@@ -38,6 +39,40 @@ pub fn resolve_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoar
     Ok(found)
 }
 
+/// Like [`resolve_board`], for what an agent does with the item `key`, and with the settings
+/// that count for that. An item that was dispatched to this computer is on its own board, also
+/// while the board of the Main Machine is shown in the place of that.
+pub fn resolve_board_of<'a>(
+    store: &mut Store,
+    ctx: Ctx<'a>,
+    key: &str,
+) -> anyhow::Result<(Board, Cow<'a, Config>)> {
+    let board = resolve_own_board(store, ctx)?;
+    if let Some(config) = received::config_of(store, ctx.config, &board, key)? {
+        return Ok((board, Cow::Owned(config)));
+    }
+    guard_own(store, &board)?;
+    Ok((board, Cow::Borrowed(ctx.config)))
+}
+
+/// Like [`look_up_board`], for a command about the item `key`. If that was dispatched to this
+/// computer, whoever works on it gets what they change with [`resolve_board_of`]. For everybody
+/// else, the copy says more: where the item is on the board, and what came before.
+pub fn look_up_board_of<'a>(
+    ctx: Ctx<'a>,
+    key: &str,
+) -> anyhow::Result<(Store, Board, Cow<'a, Config>)> {
+    let (store, board) = look_up_place(ctx)?;
+    if let Some(item) = store.get_item(board.id, key)?
+        && let Some(config) = received::config_of(&store, ctx.config, &board, key)?
+        && received::is_worked_on_by_caller(&board, &item)
+    {
+        return Ok((store, board, Cow::Owned(config)));
+    }
+    let (store, board) = shown_at(store, board)?;
+    Ok((store, board, Cow::Borrowed(ctx.config)))
+}
+
 /// The board for a command that only reads, and the store to read it from. It looks
 /// the same where there is none yet, and leaves neither a board nor a database behind.
 ///
@@ -45,6 +80,11 @@ pub fn resolve_board(store: &mut Store, ctx: Ctx<'_>) -> anyhow::Result<RepoBoar
 /// error how old that is.
 pub fn look_up_board(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board)> {
     let (store, board) = look_up_place(ctx)?;
+    shown_at(store, board)
+}
+
+/// What this computer shows in the place of its own `board`.
+fn shown_at(store: Store, board: Board) -> anyhow::Result<(Store, Board)> {
     match store.joined_board(board.id)? {
         Some(joined) => read_copy(&store, &joined),
         None => Ok((store, board)),

@@ -25,6 +25,7 @@ use super::finalize::{FinalizeOptions, Merge, request_finalize};
 use super::messages::name_of;
 use super::notify::{Undelivered, announce};
 use super::queue;
+use super::received;
 use super::refusal::Refusal;
 use super::release::{LeftOpen, release_managed_tab};
 use super::report_back::report_back;
@@ -403,12 +404,12 @@ fn guard_reported(store: &Store, item: &Item, target: Status) -> anyhow::Result<
     if target != Status::Review || item.status == Status::Review {
         return Ok(());
     }
-    match store.received_dispatch(item.id)? {
-        Some(received) if !received.step.is_over() => {
+    match received::current(store, item)? {
+        Some(_) => {
             let key = item.key.clone();
             Err(Refusal::NeedsReport { key }.into())
         }
-        _ => Ok(()),
+        None => Ok(()),
     }
 }
 

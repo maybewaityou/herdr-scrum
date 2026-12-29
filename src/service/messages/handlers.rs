@@ -6,10 +6,13 @@ use super::Handler;
 use super::base::{self, BASE};
 use super::commits::HAS;
 use super::report::report;
+use super::start;
 use crate::config::Config;
+use crate::domain::dispatch::START;
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome, REPORT};
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
+use crate::service::received;
 use crate::store::{Handling, Store, StoreError};
 
 /// Those that this build knows.
@@ -17,10 +20,15 @@ pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        format == MESSAGE_FORMAT && matches!(kind, BASE | HAS | NOT_UNDERSTOOD | REPORT)
+        let is_known = matches!(kind, BASE | HAS | START | REPORT | NOT_UNDERSTOOD);
+        format == MESSAGE_FORMAT && is_known
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+        // The Main Machine has to hear even of one that cannot count here.
+        if message.kind == START {
+            return start::handle(message, handling);
+        }
         // A late one has commits that somebody may want to have.
         if message.kind == REPORT {
             return report(message, handling);
@@ -39,6 +47,7 @@ impl Handler for Handlers {
 
     fn begin_work(&self, store: &mut Store, config: &Config) {
         begin_to_follow(store);
+        received::start_waiting(store);
         arrived_reports::begin(store, config);
     }
 }

@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 43;
+pub const SCHEMA_VERSION: i64 = 46;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -257,8 +257,13 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     }
 
     if version < 43 {
-        conn.execute_batch(SCHEMA_V43)?;
+        add_columns(conn, SCHEMA_V43_COLUMNS)?;
         conn.pragma_update(None, "user_version", 43)?;
+    }
+
+    if version < 46 {
+        conn.execute_batch(SCHEMA_V46)?;
+        conn.pragma_update(None, "user_version", 46)?;
     }
 
     Ok(())
@@ -1246,13 +1251,20 @@ CREATE TABLE IF NOT EXISTS received_base (
 );
 "#;
 
-/// v43 (M16) records the attempts of the Main Machine to take in a Completion Report from
+/// v43 (M16) adds the branch of an item that another Machine has dispatched to this computer.
+/// The Main Machine names it after its own board, which can be called something else here.
+///
+/// A restored item does without it, as it does without its Dispatch: the board that it is on
+/// then is another one, and its items must not share the branches of this one.
+const SCHEMA_V43_COLUMNS: &[(&str, &str, &str)] = &[("item", "branch", "TEXT")];
+
+/// v46 (M16) records the attempts of the Main Machine to take in a Completion Report from
 /// another one. The report itself is an `incoming_message`, which waits until an attempt has
 /// succeeded.
 ///
 /// Neither a backup nor the copy of a board for other Machines has them: they are about
 /// processes and tabs of this computer, and the messages are not in there either.
-const SCHEMA_V43: &str = r#"
+const SCHEMA_V46: &str = r#"
 CREATE TABLE IF NOT EXISTS report_attempt (
   id INTEGER PRIMARY KEY,
   item_id INTEGER NOT NULL REFERENCES item(id),

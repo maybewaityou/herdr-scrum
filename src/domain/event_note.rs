@@ -30,6 +30,7 @@ pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
 pub const ASSIGNED: &str = "assigned to {}";
 pub const REASSIGNED: &str = "reassigned from {} to {}";
 pub const UNASSIGNED: &str = "no longer assigned to {}";
+pub const DISPATCHED_AGAIN: &str = "dispatched again by the main machine of its board";
 /// A Completion Report for an earlier Dispatch: the Machine, the commit, where that is kept,
 /// and the summary.
 pub const LATE_REPORT: &str = "{} has reported {} for an earlier dispatch; it is kept at {}: {}";
@@ -86,6 +87,7 @@ impl EventKind {
                 CHECKED,
             ],
             Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
+            Self::Moved => vec![DISPATCHED_AGAIN],
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
             Self::TabLeftOpen => vec![LEFT_OPEN],
             Self::ReportNotUsed => vec![LATE_REPORT, UNUSABLE_REPORT],

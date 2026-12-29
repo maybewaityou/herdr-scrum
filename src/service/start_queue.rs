@@ -17,6 +17,7 @@ use super::auto_review::tab::{self, Alive};
 use super::auto_review::{Notice, Progress};
 use super::notify::{Undelivered, announce};
 use super::queue::{self, is_awaited, is_gone};
+use super::received;
 use super::refusal::{Refusal, is_cancelled_start};
 use super::sessions::has_ended;
 use super::start::{
@@ -191,6 +192,11 @@ fn try_advance(
     config: &Config,
     progress: &mut Progress,
 ) -> anyhow::Result<()> {
+    // Of a joined board, only what was dispatched to this computer is in the queue. That does
+    // not wait for anything, see `received`.
+    if store.joined_board(board.id)?.is_some() {
+        return Ok(());
+    }
     for (_, queued) in store.start_queue(board.id)? {
         end_interrupted(store, board, &queued)?;
     }
@@ -224,17 +230,26 @@ fn try_advance(
     Ok(())
 }
 
-/// Leave an item to the human if the process that was starting its agent is gone.
-fn end_interrupted(store: &mut Store, board: &Board, queued: &QueuedStart) -> anyhow::Result<()> {
+/// Whether the process that was starting the agent of an entry is gone.
+pub(super) fn is_interrupted(store: &Store, queued: &QueuedStart) -> bool {
     let lock = lock_name(queued.id);
-    if !queued.is_starting() || !is_gone(store, &lock, queued.starting_since.as_deref()) {
+    queued.is_starting() && is_gone(store, &lock, queued.starting_since.as_deref())
+}
+
+/// Leave an item to the human if the process that was starting its agent is gone.
+pub(super) fn end_interrupted(
+    store: &mut Store,
+    board: &Board,
+    queued: &QueuedStart,
+) -> anyhow::Result<()> {
+    if !is_interrupted(store, queued) {
         return Ok(());
     }
     // It may have ended just now, and well: the entry is over then.
     let queue = store.start_queue(board.id)?;
     let is_open = |(_, now): &(String, QueuedStart)| now.id == queued.id && now.is_starting();
     if queue.iter().any(is_open) {
-        Alive::forget(store, &lock);
+        Alive::forget(store, &lock_name(queued.id));
         store.fail_queued_start(queued.id, QueuedStart::INTERRUPTED)?;
     }
     Ok(())
@@ -282,7 +297,8 @@ pub(super) fn repository(board: &Board) -> Result<&Path, Refusal> {
     Ok(path)
 }
 
-fn open_tab(
+/// Have a new tab start the agent of an item that this process has claimed. Returns the tab.
+pub(super) fn open_tab(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
@@ -309,13 +325,14 @@ pub fn run_turn(
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
     // To the end: once it is released, the next sync closes this tab.
-    let _alive = Alive::hold_in_turn(store, &lock_name(id))?
+    let alive = Alive::hold_in_turn(store, &lock_name(id))?
         .ok_or_else(|| StoreError::BeingStarted(key.to_string()))?;
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     let queued = store.queued_start(&item)?;
     let queued = queued.filter(|queued| queued.id == id && queued.is_starting());
+    let dispatch = received::current(store, &item)?;
     // What goes wrong is in the history; the transcript is for whoever watches.
     match queued {
         Some(queued) => {
@@ -323,7 +340,13 @@ pub fn run_turn(
             let mut report = |step| {
                 let _ = writeln!(out, "{key}: {step}");
             };
-            match take_turn(store, board, config, &item, &queued, &mut report) {
+            let started = match &dispatch {
+                Some(it) => {
+                    received::take_turn(store, board, config, &item, &queued, it, &mut report)
+                }
+                None => take_turn(store, board, config, &item, &queued, &mut report),
+            };
+            match started {
                 Ok(started) => {
                     let _ = writeln!(out, "{} works on {key}", started.agent_name);
                     let left_open = started.left_open.messages();
@@ -340,6 +363,12 @@ pub fn run_turn(
         None => {
             let _ = writeln!(out, "{key} is not to be started any more");
         }
+    }
+    if store.is_received(item.id)? {
+        // The background job closes this tab, and has the news for the Main Machine.
+        drop(alive);
+        received::is_done(store);
+        return Ok(());
     }
     let next = queue::advance(store, &Herdr::new(), board, config);
     for notice in &next.notices {

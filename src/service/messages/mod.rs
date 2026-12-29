@@ -17,6 +17,7 @@ pub(super) mod commits;
 pub(super) mod files;
 mod handlers;
 mod report;
+mod start;
 #[cfg(test)]
 mod tests;
 
