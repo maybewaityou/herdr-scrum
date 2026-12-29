@@ -222,6 +222,7 @@ pub(super) fn queued_start(item_id: i64, waits_for: &[&str], ahead: u32) -> Queu
         due_at: None,
         waits_for: waits_for.iter().map(|key| key.to_string()).collect(),
         ahead,
+        destination: None,
     }
 }
 

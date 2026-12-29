@@ -58,6 +58,10 @@ pub(super) fn assign_in_tx(
         guard_registered(hub.as_ref(), name)?;
     }
     let is_elsewhere = |name: &String| !hub.as_ref().is_some_and(|hub| hub.is_this(name));
+    if item.machine.as_ref().is_some_and(is_elsewhere) {
+        // The human has queued it to be done there.
+        guard_not_queued(tx, item)?;
+    }
     if machine.as_ref().is_some_and(is_elsewhere) {
         // The board would name a Machine on which nobody works on the item.
         guard_not_queued(tx, item)?;

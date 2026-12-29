@@ -70,6 +70,7 @@ impl Store {
                copied_at = CASE WHEN hub_board_id = ?2 THEN copied_at END,
                copied_sha256 = CASE WHEN hub_board_id = ?2 THEN copied_sha256 END,
                next_copy_at = CASE WHEN hub_board_id = ?2 THEN next_copy_at END,
+               machine_ids = CASE WHEN hub_board_id = ?2 THEN machine_ids END,
                hub_board_id = ?2, problem = NULL, failed_at = NULL, retry_at = NULL",
             params![board_id, hub_id],
         )?;

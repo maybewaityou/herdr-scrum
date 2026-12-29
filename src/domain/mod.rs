@@ -63,7 +63,7 @@ pub use sprint::{
     CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, ScrumEvent, Sprint, SprintProgress,
     SprintSnapshot, SprintState, is_valid_sprint_length,
 };
-pub use start_queue::{QueuedStart, StartState};
+pub use start_queue::{Destination, QueuedStart, StartState};
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;
 pub use turn::{Automation, TurnEvent};
