@@ -108,17 +108,18 @@ impl TurnEvent {
             Some(note) => format!("{what} · {note}"),
             None => what.to_string(),
         };
+        // Everything else is dealt with on the Main Machine, or its note says where.
+        let at_its_agent = |what: &str| match &self.machine {
+            Some(machine) => format!("{what} (on {machine})"),
+            None => what.to_string(),
+        };
         let judged = by.review && self.automatic;
         match self.kind {
             EventKind::CompletionReported => Some(with_note("reported as finished")),
             EventKind::AgentSync => match self.to {
-                Some(Status::Review) => {
-                    let what = note.unwrap_or("its agent stopped without a report");
-                    Some(match &self.machine {
-                        Some(machine) => format!("{what} (on {machine})"),
-                        None => what.to_string(),
-                    })
-                }
+                Some(Status::Review) => Some(at_its_agent(
+                    note.unwrap_or("its agent stopped without a report"),
+                )),
                 Some(Status::Blocked) if !by.facilitator => Some(match &self.machine {
                     Some(machine) => format!("its agent on {machine} is Waiting for Approval"),
                     None => "its agent is Waiting for Approval".to_string(),
@@ -131,7 +132,8 @@ impl TurnEvent {
             EventKind::QueuedStartFailed | EventKind::DispatchFailed => {
                 Some(with_note("it was not started"))
             }
-            EventKind::Blocked => Some(with_note("blocked")),
+            // The reason can be long, so the Machine comes before it.
+            EventKind::Blocked => Some(with_note(&at_its_agent("blocked"))),
             // It is accepted next, or an event says why not. The settings do not
             // tell: they may have changed since the approval.
             EventKind::ReviewApproved if !self.accepting => {
@@ -243,6 +245,34 @@ mod tests {
             reason(Status::Review).as_deref(),
             Some("agent stopped (on mini)")
         );
+        for (note, reason) in [
+            (Some("which key?"), "blocked (on mini) · which key?"),
+            (None, "blocked (on mini)"),
+        ] {
+            let blocked = TurnEvent {
+                machine: Some("mini".to_string()),
+                ..event(EventKind::Blocked, note)
+            };
+            assert_eq!(blocked.reason(ALONE).as_deref(), Some(reason));
+        }
+    }
+
+    /// Nobody has to go to another computer for the rest. If one has to do with it, the note
+    /// says so.
+    #[test]
+    fn what_is_dealt_with_on_the_main_machine_names_no_other() {
+        let at_the_agent = [EventKind::AgentSync, EventKind::Blocked];
+        for kind in ALONE.decisive() {
+            let elsewhere = TurnEvent {
+                machine: Some("mini".to_string()),
+                ..event(kind, Some("note"))
+            };
+            let reason = elsewhere.reason(ALONE).unwrap_or_default();
+            assert!(
+                at_the_agent.contains(&kind) || !reason.contains("mini"),
+                "{kind}: {reason}"
+            );
+        }
     }
 
     #[test]

@@ -33,6 +33,7 @@ standup_at = "off"
   (Agent 恢复后重新计时)。它可以是 Developer Agent(工作项这时是 Blocked),也可以是审核者或
   Finalizer(工作项一直在 Review)。Impediment(`item block --reason`)满 4 小时升级,此后每 24 小时
   最多一次。每次升级记为 `escalated` 工作项事件,`report impediments` 与 `retro write` 会统计。
+  Developer Agent 在另一台机器上时,提醒会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时)。
 - **机器离线**:一台[机器](machines.zh-CN.md#机器离线时)离线满 30 分钟,而看板上有工作项正在它上面进行
   (In Progress)、阻塞(Blocked),或[排队等着在那里启动](machines.zh-CN.md#给其他机器的工作项排队)时,发一条通知,列出所有这些工作项。机器恢复后再次离线时重新计时,
   在那之前不重复提醒。同步服务自己没有运行时,收不到任何机器的消息,所以同步刚发现一台机器离线时,
@@ -78,6 +79,7 @@ standup_at = "off"
 - 两个开关默认都关闭。`[facilitator]` 可以按看板设置,并且需要[有东西定期同步](#facilitator推动者)。
 - 看板没有开启 Facilitator 时,Developer Agent 一进入 Waiting for Approval,`[notifications] enabled` 就会通知你;审核者和 Finalizer 的则没有人通知。
 - 同一件事只通知一次,不管最先发现它的是事件钩子、后台定时任务、TUI 还是 `sync`,也不管在哪个 Herdr 会话里。Agent 的沙箱不让它的命令发通知时,由下一次同步发出。
+- 需要你到另一台机器上处理时,通知会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时)。
 - `sync --notify` 相当于只对这一次 `sync` 设置 `[notifications] enabled = true`。
 - 超过一天的事不再通知。
 - 通知标题为 `herdr-scrum · <看板>`,用 `[notifications] command` 发送;没有设置时,macOS 使用 `osascript`,Linux 使用 `notify-send`。发送失败时只有一条警告,其他事情照常进行。
