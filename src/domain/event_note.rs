@@ -30,6 +30,8 @@ pub const WAITS_FOR_ROOM: &str = "waits until In Progress has room";
 /// has room.
 pub const WAITS_FOR_MACHINE: &str = "waits until {} is online";
 pub const QUEUED_FOR: &str = "for {}";
+/// An item in the Start Queue that this chooses a Machine for, unless it also waits for others.
+pub const QUEUED_FOR_ANY: &str = "for a machine that the queue chooses";
 /// Why an item cannot be dispatched to its Machine any more.
 pub const HAS_LEFT: &str = "{} has left the board";
 pub const NOT_REGISTERED: &str = "the hub does not know {} any more";
@@ -59,6 +61,8 @@ pub const NOT_UNDERSTOOD: &str = "{} does not understand it; update `herdr-scrum
 pub const ASSIGNED: &str = "assigned to {}";
 pub const REASSIGNED: &str = "reassigned from {} to {}";
 pub const UNASSIGNED: &str = "no longer assigned to {}";
+/// The item is assigned to it with that, unless it is the Main Machine itself.
+pub const CHOSEN: &str = "the start queue chose {}";
 pub const DISPATCHED_AGAIN: &str = "dispatched again by the main machine of its board";
 pub const TAKEN_BACK: &str = "taken back from {}";
 /// The same on the Machine that has had the item.
@@ -110,6 +114,7 @@ impl EventKind {
                 WAITS_FOR_ITEMS,
                 WAITS_FOR_ROOM,
                 WAITS_FOR_MACHINE,
+                QUEUED_FOR_ANY,
                 QUEUED_FOR,
             ],
             Self::StartUnqueued => vec![STARTED_BY_HUMAN],
@@ -165,7 +170,7 @@ impl EventKind {
                 CheckRound::WORKTREE_GONE,
             ],
             Self::Moved => vec![DISPATCHED_AGAIN, ENDED_BUT_KEPT, ENDED_BY],
-            Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
+            Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED, CHOSEN],
             Self::TakenBack => vec![TAKEN_BACK, TAKEN_BACK_BY],
             Self::ProgressSaved => vec![
                 PROGRESS_WITH_CHANGES,

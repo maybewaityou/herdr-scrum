@@ -21,6 +21,7 @@ use crate::commands::hub::presence_text;
 use crate::commands::refusal::with_advice;
 use crate::commands::sync::print_notices;
 use crate::commands::{start, start_queue};
+use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
@@ -38,10 +39,10 @@ use crate::service::saved_progress;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
     LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn, Undelivered,
-    announce, arrived_reports, block_item, edit_item_interactive, focus_item, guard_assignable,
-    move_many, move_one, planner_cwd, refresh_item_badges, refresh_workspace_summary,
-    release_items, report_completion, rework_item, send_prompt, take_in_arrived, take_in_by_hand,
-    unblock_item, update_item,
+    announce, arrived_reports, block_item, chosen_queue, edit_item_interactive, focus_item,
+    guard_assignable, move_many, move_one, planner_cwd, refresh_item_badges,
+    refresh_workspace_summary, release_items, report_completion, rework_item, send_prompt,
+    take_in_arrived, take_in_by_hand, unblock_item, update_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -379,8 +380,8 @@ pub(super) struct Starts {
 }
 
 impl Starts {
-    pub(super) fn of(store: &Store, board: &Board) -> anyhow::Result<Self> {
-        let queue = store.start_queue(board.id)?.into_iter();
+    pub(super) fn of(store: &Store, board: &Board, config: &Config) -> anyhow::Result<Self> {
+        let queue = chosen_queue(store, board, config)?.into_iter();
         Ok(Self {
             queue: queue.map(|(_, queued)| (queued.item_id, queued)).collect(),
             dispatches: store.open_dispatches(board.id)?,
@@ -400,7 +401,7 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         };
         store.list_items(board.id, filter)?
     };
-    let starts = Starts::of(&store, &board)?;
+    let starts = Starts::of(&store, &board, ctx.config)?;
     let hub = store.hub()?;
     if args.ready {
         // A human has already decided who works on those in the queue, or on another machine.
@@ -550,7 +551,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let check_round = store.current_check(item.id)?;
     let auto_review = auto_review::current(&store, config, &board)?.remove(&item.id);
     let finalize = store.current_finalize(item.id)?;
-    let queued_start = store.queued_start(&item)?;
+    let queue = chosen_queue(&store, &board, config)?.into_iter();
+    let mut queue = queue.map(|(_, queued)| queued);
+    let queued_start = queue.find(|queued| queued.item_id == item.id);
     let dispatch = store.open_dispatch(item.id)?;
     let elsewhere = store.progress_elsewhere_of(item.id)?;
     let completion = store.completion(&item)?;
@@ -621,6 +624,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             .map(|hub| hub.presence(machine, Timestamp::now()));
         let presence = presence.map(|presence| format!(" ({})", presence_text(presence)));
         println!("  machine:     {machine}{}", presence.unwrap_or_default());
+    }
+    if let Some(chosen) = queued_start.as_ref().and_then(QueuedStart::chosen) {
+        println!("  machine:     {chosen}");
     }
     if let Some(agent) = &item.agent_name {
         println!("  agent:       {agent}");
@@ -1108,9 +1114,13 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     ))
 }
 
-pub(super) fn print_start(outcome: &StartOutcome) {
+/// `chosen` is what there is to say about the Machine if the queue chose this computer.
+pub(super) fn print_start(outcome: &StartOutcome, chosen: Option<&Message>) {
     if outcome.dry_run {
         println!("dry run for {} (no changes)", outcome.key);
+        if let Some(chosen) = chosen {
+            println!("machine: {chosen}");
+        }
         println!("agent: {}", outcome.agent_name);
         if !outcome.agent_args.is_empty() {
             println!("agent args: {}", outcome.agent_args.join(" "));
@@ -1138,6 +1148,9 @@ pub(super) fn print_start(outcome: &StartOutcome) {
     }
 
     println!("started {} as {}", outcome.key, outcome.agent_name);
+    if let Some(chosen) = chosen {
+        println!("machine:   {chosen}");
+    }
     if !outcome.agent_args.is_empty() {
         println!("agent args: {}", outcome.agent_args.join(" "));
     }

@@ -34,6 +34,7 @@ mod goals;
 mod hub;
 mod items;
 mod joined_boards;
+mod machine_choice;
 mod machine_commits;
 mod machines;
 mod merge_queue;
@@ -87,7 +88,7 @@ pub use self::sent_progress::{DueProgress, KnownProgress};
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprint_plan::ReusedItem;
 pub use self::sprints::{SprintEdit, SprintFilter};
-pub use self::start_queue::{NewQueuedStart, NewStarts};
+pub use self::start_queue::{NewQueuedStart, NewStarts, StartAt};
 pub use self::take_back::ItemElsewhere;
 #[cfg(test)]
 pub use self::test_support::{

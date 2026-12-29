@@ -45,7 +45,7 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 
 现在就能启动的马上启动,其余的进入启动队列。在看板上,标记几项后按 `s`:对话框写明哪些马上启动、其余各在等什么,确认后就会排队。你没有选的工作项从不自动启动([ADR 0004](adr/0004-queued-items-start-by-themselves.md))。
 
-- 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且这台电脑上 In Progress 的数量少于 [`[wip_limits] in_progress`](sprints.zh-CN.md#容量与-wip-上限) 时启动。其他机器上的工作项不占这里的名额,它们等的是[那里的空位](machines.zh-CN.md#给其他机器的工作项排队)。没有设置这个上限时只等依赖。在 `worktree` 模式下,所依赖的改动这时已经合并,工作项的 worktree 里有它们。要超出上限启动,运行不加 `--queue` 的 `item start`;超出那台机器的上限时它会提醒一句。
+- 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且这台电脑上 In Progress 的数量少于 [`[wip_limits] in_progress`](sprints.zh-CN.md#容量与-wip-上限) 时启动。其他机器上的工作项不占这里的名额,它们等的是[那里的空位](machines.zh-CN.md#给其他机器的工作项排队)。有几台机器时,也可以[由队列选](machines.zh-CN.md#由队列选机器)在哪台上启动。没有设置这个上限时只等依赖。在 `worktree` 模式下,所依赖的改动这时已经合并,工作项的 worktree 里有它们。要超出上限启动,运行不加 `--queue` 的 `item start`;超出那台机器的上限时它会提醒一句。
 - 先排队的先启动:在命令行按 key 的顺序,在看板上从上到下。还在等依赖的工作项不挡住后面的。
 - 详情和 `item show` 显示「排队等待启动 · 等 S-1」、「排队等待启动 · 等空位,前面 2 项」或「排队等待启动 · “进行中”有空位时是下一项」(命令行里是 `queued to start · waits for S-1` 等)。卡片上地方小,显示「排队启动 · 等 S-1」、「排队启动 · 前面 2 项」或「排队启动 · 下一项」。`item show --json` 里是 `queued_start`。工作项留在 Ready,不算[轮到你](board.zh-CN.md#轮到你)。
 - 标记的工作项里有已经在队列里的,不影响其他项:对话框列出它们各在等什么,确认后它们的位置和 Agent 都不变。`item start --queue` 则会全部拒绝,并列出这些项。
@@ -61,7 +61,7 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 
 确认以后,Agent 建好这些工作项并全部排队,之后就可以关掉它。每一项都由看板按[上面](#排队启动)的规则启动。
 
-- 由哪台机器做由你决定,Agent 只提出建议。
+- 由哪台机器做由你决定,Agent 只提出建议;你[写明了哪些机器优先](machines.zh-CN.md#由队列选机器)时,它就留给队列去选。
 - 接受工作项(除非看板开启了[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance))、增加新的工作项和推送,也仍然由你决定。
 - [技能](../skills/herdr-scrum/SKILL.md#split-requirements-and-queue-all-the-work)里写明了 Agent 怎样做,并有一个用两台机器的例子。
 

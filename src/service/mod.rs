@@ -32,6 +32,7 @@ mod incoming;
 pub mod increment;
 pub mod joined_boards;
 pub mod live_connection;
+mod machine_choice;
 pub mod merge_queue;
 mod messages;
 pub mod moves;
@@ -95,12 +96,13 @@ pub use delete_board::{Backups, delete_board, guard_unused};
 pub use diff::show_diff;
 pub use dispatch::queued::{GivenUp, dispatch_queued, look_around, preview_dispatches};
 pub use dispatch::{
-    DispatchOptions, DispatchOutcome, dispatch_planned, plan_starts, split_by_place,
+    DispatchOptions, DispatchOutcome, dispatch_planned, first_elsewhere, plan_starts,
 };
 pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
 pub use focus::{FocusError, focus_item};
 pub use follow_up::file_follow_up;
+pub use machine_choice::chosen_queue;
 pub use messages::prompts::{PassedOn, deliver_prompts};
 pub use moves::{
     MoveOptions, MoveOutcome, block_item, move_many, move_one, report_completion, request_merge,
@@ -138,8 +140,8 @@ pub use start::{
     start_items, unknown_prompt_placeholders,
 };
 pub use start_queue::{
-    QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts,
-    queue_starts_on, start_claimed,
+    QueueFor, QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts,
+    start_claimed,
 };
 pub use sync::{
     AgentChanges, AgentSync, agent_statuses, boards_of_agent, refresh_changed_badges, sync_agents,

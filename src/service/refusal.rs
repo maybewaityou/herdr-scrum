@@ -96,6 +96,13 @@ pub enum Refusal {
     )]
     StartExcluded { key: String, machine: String },
 
+    /// The queue is to choose, and would wait for as long as the settings are like this.
+    #[error(
+        "{key} cannot be queued: no machine gets new items that has joined the board, see \
+         `[machines.NAME] assign` in config.toml"
+    )]
+    NoMachineToChoose { key: String },
+
     /// Whoever dispatches an item wants it done now, and nobody would pick it up.
     #[error(
         "{} cannot be started on {machine}, which has been offline for {}",

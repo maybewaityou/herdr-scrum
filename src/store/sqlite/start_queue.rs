@@ -12,11 +12,14 @@ use super::dispatches::guard_not_dispatched;
 use super::error::StoreError;
 use super::hub::hub_link;
 use super::items::query_item;
+use super::machine_choice::{chosen_queue, claim_chosen};
 use super::machines::assign_in_tx;
 use super::received::is_not_started;
 use super::{Store, clean_text, now_rfc3339};
+use crate::domain::machine_choice::count_ahead;
 use crate::domain::{
-    Destination, Item, Message, Presence, QueuedStart, StartState, Status, event_note,
+    Destination, Item, MachineRules, Message, Presence, QueueChoice, QueuedStart, StartState,
+    Status, event_note,
 };
 
 /// SQL: how many agents of the board `?1` are at work on this computer or about to be: the
@@ -29,6 +32,11 @@ const AT_WORK: &str = "(SELECT COUNT(*) FROM item i
                                OR EXISTS (SELECT 1 FROM queued_start s
                                           WHERE s.item_id = i.id AND s.state = 'queued'
                                             AND s.opened_at IS NOT NULL)))";
+
+pub(super) fn at_work_here(conn: &Connection, board_id: i64) -> Result<u32, StoreError> {
+    let mut stmt = conn.prepare_cached(&format!("SELECT {AT_WORK}"))?;
+    Ok(stmt.query_row([board_id], |row| row.get(0))?)
+}
 
 fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
     let from_json = |column: &str, json: &str| {
@@ -63,15 +71,19 @@ fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
             machine,
             waits_until_online: true,
         }),
+        choice: row.get::<_, bool>("is_chosen")?.then(QueueChoice::default),
     };
     Ok((row.get("key")?, queued))
 }
 
-/// SQL: entries of the queue with the keys of their items and of what those depend on, and
-/// the other Machine that they are for.
+/// SQL: entries of the queue with the keys of their items and of what those depend on, the
+/// other Machine that they are for, and whether the queue is to choose one. That is over as soon
+/// as a human has assigned the item.
 const ENTRIES: &str = "SELECT i.key, q.*,
                               CASE WHEN i.machine IS NOT (SELECT name FROM hub)
                                    THEN i.machine END AS elsewhere,
+                              q.anywhere AND i.machine IS NULL
+                                AND q.state = 'queued' AS is_chosen,
                               (SELECT json_group_array(b.key ORDER BY b.id)
                                FROM item_dependency d JOIN item b ON b.id = d.blocker_id
                                WHERE d.blocked_id = i.id AND b.board_id = i.board_id
@@ -90,15 +102,7 @@ pub(super) fn start_queue(
     let rows = stmt.query_map([board_id], map_queued)?;
     let mut queue = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     find_absent(conn, queue.iter_mut().map(|(_, queued)| queued))?;
-    // Every Machine has room of its own.
-    let mut ahead: HashMap<Option<String>, u32> = HashMap::new();
-    for (_, queued) in &mut queue {
-        let ahead = ahead
-            .entry(queued.machine().map(str::to_string))
-            .or_default();
-        queued.ahead = *ahead;
-        *ahead += u32::from(queued.waits_for_room());
-    }
+    count_ahead(&mut queue, None);
     Ok(queue)
 }
 
@@ -242,10 +246,23 @@ pub struct NewQueuedStart<'a> {
     pub limit: Option<u32>,
 }
 
+/// Where the agents of the items are to start that a human puts into the Start Queue.
+#[derive(Debug, Clone, Copy)]
+pub enum StartAt<'a> {
+    /// Each at the Machine that it is assigned to, and the others on this computer.
+    Assigned,
+    /// The same, but the queue chooses a Machine for the others.
+    AssignedOrChosen,
+    /// All at this Machine, which they are assigned to first. It may be this computer.
+    Machine(&'a str),
+    /// All at those that the queue chooses. None stays assigned to one.
+    Chosen,
+}
+
 /// What becomes of items of which some may be in the Start Queue already.
 #[derive(Debug, Clone)]
 pub struct NewStarts {
-    /// Those that were not, as [`Store::queue_starts`] returns them.
+    /// Those that were not, as [`Store::queue_starts_at`] returns them.
     pub queued: Vec<(Item, QueuedStart)>,
     /// Those that were, with their keys and in the order of the queue. They stay as they
     /// are, and whoever started them goes on with that.
@@ -257,22 +274,25 @@ fn queue_new_in_tx(
     tx: &Transaction<'_>,
     board_id: i64,
     keys: &[String],
+    at: StartAt<'_>,
+    rules: &MachineRules,
     request: NewQueuedStart<'_>,
 ) -> Result<NewStarts, StoreError> {
-    let mut kept = start_queue(tx, board_id)?;
+    let mut kept = chosen_queue(tx, board_id, rules)?;
     kept.retain(|(key, _)| keys.contains(key));
     let is_new = |key: &&String| !kept.iter().any(|(queued, _)| queued == *key);
     let new: Vec<String> = keys.iter().filter(is_new).cloned().collect();
-    let queued = queue_in_tx(tx, board_id, &new, None, request)?;
+    let queued = queue_in_tx(tx, board_id, &new, at, rules, request)?;
     Ok(NewStarts { queued, kept })
 }
 
-/// See [`Store::queue_starts`] and, if there is an `on`, [`Store::queue_starts_on`].
+/// See [`Store::queue_starts_at`].
 fn queue_in_tx(
     tx: &Transaction<'_>,
     board_id: i64,
     keys: &[String],
-    on: Option<&str>,
+    at: StartAt<'_>,
+    rules: &MachineRules,
     request: NewQueuedStart<'_>,
 ) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
     let now = now_rfc3339();
@@ -290,34 +310,53 @@ fn queue_in_tx(
         }
         guard_not_queued(tx, &item)?;
         guard_not_dispatched(tx, &item)?;
-        if on.is_some() {
-            assign_in_tx(tx, &item, on, &now)?;
-            item.machine = on.map(str::to_string);
-        }
+        let machine = match at {
+            StartAt::Assigned | StartAt::AssignedOrChosen => item.machine.clone(),
+            StartAt::Machine(name) => Some(name.to_string()),
+            StartAt::Chosen => None,
+        };
+        assign_in_tx(tx, &item, machine.as_deref(), &now)?;
+        item.machine = machine;
+        let is_chosen = matches!(at, StartAt::AssignedOrChosen | StartAt::Chosen);
         tx.execute(
-            "INSERT INTO queued_start (item_id, agent_kind, agent_args, herdr_socket, queued_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![item.id, request.agent, args, this_server(), now],
+            "INSERT INTO queued_start
+               (item_id, agent_kind, agent_args, herdr_socket, queued_at, anywhere)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                item.id,
+                request.agent,
+                args,
+                this_server(),
+                now,
+                is_chosen && item.machine.is_none(),
+            ],
         )?;
         items.push(item);
     }
 
-    let mut at_work: u32 =
-        tx.query_row(&format!("SELECT {AT_WORK}"), [board_id], |row| row.get(0))?;
-    for (_, queued) in start_queue(tx, board_id)? {
+    let here = hub_link(tx)?.map(|link| link.name);
+    let mut at_work = at_work_here(tx, board_id)?;
+    for (_, queued) in chosen_queue(tx, board_id, rules)? {
         // Those for other Machines need no room here, and leave the queue when they are
         // dispatched.
         let has_room = request.limit.is_none_or(|limit| at_work < limit);
-        let is_turn = has_room && queued.destination.is_none() && queued.waits_for_room();
+        let is_for_here = match queued.choice {
+            Some(_) => here.is_some() && queued.next_machine() == here.as_deref(),
+            None => queued.destination.is_none() && queued.waits_for_room(),
+        };
+        let is_turn = has_room && is_for_here;
         at_work += u32::from(is_turn);
         if !items.iter().any(|item| item.id == queued.item_id) {
             continue;
         }
         if is_turn {
-            tx.execute(
-                "UPDATE queued_start SET opened_at = ?1 WHERE id = ?2",
-                params![now, queued.id],
-            )?;
+            match here.as_deref().filter(|_| queued.choice.is_some()) {
+                Some(here) => claim_chosen(tx, queued.id, here, &now)?,
+                None => {
+                    let claim = "UPDATE queued_start SET opened_at = ?1 WHERE id = ?2";
+                    tx.execute(claim, params![now, queued.id])?;
+                }
+            }
             continue;
         }
         let note = match queued.machine() {
@@ -328,6 +367,7 @@ fn queue_in_tx(
             Some(machine) if queued.waits_until_online() => {
                 Message::new(event_note::WAITS_FOR_MACHINE, [machine.to_string()])
             }
+            _ if queued.choice.is_some() => Message::new(event_note::QUEUED_FOR_ANY, []),
             // It may be dispatched in the next moment.
             Some(machine) => Message::new(event_note::QUEUED_FOR, [machine.to_string()]),
             None => Message::new(event_note::WAITS_FOR_ROOM, []),
@@ -339,13 +379,14 @@ fn queue_in_tx(
         )?;
     }
 
-    let mut queued = Vec::with_capacity(items.len());
-    for item in items {
-        if let Some(entry) = queued_start(tx, &item)? {
-            queued.push((item, entry));
-        }
-    }
-    Ok(queued)
+    let queue = chosen_queue(tx, board_id, rules)?.into_iter();
+    let mut queue: HashMap<i64, QueuedStart> =
+        queue.map(|(_, queued)| (queued.item_id, queued)).collect();
+    let queued = items.into_iter().filter_map(|item| {
+        let entry = queue.remove(&item.id)?;
+        Some((item, entry))
+    });
+    Ok(queued.collect())
 }
 
 impl Store {
@@ -356,71 +397,49 @@ impl Store {
     /// cannot both get the last place in In Progress. Those that have been in the queue
     /// longer come first, even if nobody has noticed yet that it is their turn.
     ///
-    /// Those with a [`Destination`] never are. The caller has to see to it that they are
-    /// dispatched.
-    pub fn queue_starts(
+    /// Those with a [`Destination`] never are, nor those that the queue chooses another Machine
+    /// for by the `rules`. The caller has to see to it that they are dispatched.
+    pub fn queue_starts_at(
         &mut self,
         board_id: i64,
         keys: &[String],
+        at: StartAt<'_>,
+        rules: &MachineRules,
         request: NewQueuedStart<'_>,
     ) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
         let tx = self.write_tx()?;
-        let queued = queue_in_tx(&tx, board_id, keys, None, request)?;
+        let queued = queue_in_tx(&tx, board_id, keys, at, rules, request)?;
         tx.commit()?;
         Ok(queued)
     }
 
-    /// The same for items that are assigned to the Machine `on` first, which may be this one.
-    pub fn queue_starts_on(
+    /// What [`Self::queue_starts_at`] would return at the moment. Nothing is changed.
+    pub fn preview_starts_at(
         &mut self,
         board_id: i64,
         keys: &[String],
-        on: &str,
+        at: StartAt<'_>,
+        rules: &MachineRules,
         request: NewQueuedStart<'_>,
     ) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
         let tx = self.write_tx()?;
-        let queued = queue_in_tx(&tx, board_id, keys, Some(on), request)?;
-        tx.commit()?;
-        Ok(queued)
-    }
-
-    /// What [`Self::queue_starts_on`] would return at the moment. Nothing is changed.
-    pub fn preview_starts_on(
-        &mut self,
-        board_id: i64,
-        keys: &[String],
-        on: &str,
-        request: NewQueuedStart<'_>,
-    ) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
-        let tx = self.write_tx()?;
-        let queued = queue_in_tx(&tx, board_id, keys, Some(on), request)?;
+        let queued = queue_in_tx(&tx, board_id, keys, at, rules, request)?;
         tx.rollback()?;
         Ok(queued)
     }
 
-    /// What [`Self::queue_starts`] would return at the moment. Nothing is changed.
-    pub fn preview_starts(
-        &mut self,
-        board_id: i64,
-        keys: &[String],
-        request: NewQueuedStart<'_>,
-    ) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
-        let tx = self.write_tx()?;
-        let queued = queue_in_tx(&tx, board_id, keys, None, request)?;
-        tx.rollback()?;
-        Ok(queued)
-    }
-
-    /// Like [`Self::queue_starts`], but the items that are in the queue already do not stand
+    /// Like [`Self::queue_starts_at`], but the items that are in the queue already do not stand
     /// in the way of the others.
     pub fn queue_new_starts(
         &mut self,
         board_id: i64,
         keys: &[String],
+        at: StartAt<'_>,
+        rules: &MachineRules,
         request: NewQueuedStart<'_>,
     ) -> Result<NewStarts, StoreError> {
         let tx = self.write_tx()?;
-        let starts = queue_new_in_tx(&tx, board_id, keys, request)?;
+        let starts = queue_new_in_tx(&tx, board_id, keys, at, rules, request)?;
         tx.commit()?;
         Ok(starts)
     }
@@ -430,10 +449,12 @@ impl Store {
         &mut self,
         board_id: i64,
         keys: &[String],
+        at: StartAt<'_>,
+        rules: &MachineRules,
         request: NewQueuedStart<'_>,
     ) -> Result<NewStarts, StoreError> {
         let tx = self.write_tx()?;
-        let starts = queue_new_in_tx(&tx, board_id, keys, request)?;
+        let starts = queue_new_in_tx(&tx, board_id, keys, at, rules, request)?;
         tx.rollback()?;
         Ok(starts)
     }
@@ -449,8 +470,13 @@ impl Store {
         queued_start(&self.conn, item)
     }
 
-    /// The entry `id` as it is now, also once the item has left the queue.
-    pub fn queued_start_by_id(&self, id: i64) -> Result<Option<QueuedStart>, StoreError> {
+    /// The entry `id` as it is now, also once the item has left the queue. The `rules` are for
+    /// one that the queue chooses a Machine for.
+    pub fn queued_start_by_id(
+        &self,
+        id: i64,
+        rules: &MachineRules,
+    ) -> Result<Option<QueuedStart>, StoreError> {
         let query = format!("{ENTRIES} WHERE q.id = ?1");
         let found = self.conn.query_row(&query, [id], map_queued).optional()?;
         let Some((_, over)) = found else {
@@ -461,7 +487,7 @@ impl Store {
             .conn
             .query_row(board_id, [over.item_id], |row| row.get(0))?;
         // Only the queue as a whole says how many are ahead, and which Machines are Online.
-        let queue = self.start_queue(board_id)?.into_iter();
+        let queue = self.chosen_queue(board_id, rules)?.into_iter();
         let mut queue = queue.map(|(_, queued)| queued);
         Ok(Some(queue.find(|queued| queued.id == id).unwrap_or(over)))
     }
@@ -611,6 +637,31 @@ impl Store {
             [id],
         )?;
         Ok(())
+    }
+}
+
+/// For tests in which the queue chooses no Machines.
+#[cfg(test)]
+impl Store {
+    pub fn queue_starts(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        request: NewQueuedStart<'_>,
+    ) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
+        let rules = MachineRules::default();
+        self.queue_starts_at(board_id, keys, StartAt::Assigned, &rules, request)
+    }
+
+    pub fn queue_starts_on(
+        &mut self,
+        board_id: i64,
+        keys: &[String],
+        on: &str,
+        request: NewQueuedStart<'_>,
+    ) -> Result<Vec<(Item, QueuedStart)>, StoreError> {
+        let rules = MachineRules::default();
+        self.queue_starts_at(board_id, keys, StartAt::Machine(on), &rules, request)
     }
 }
 
@@ -862,11 +913,14 @@ mod tests {
         ];
 
         let shuffled = ["S-3", "S-2", "S-1", "S-4"].map(str::to_string);
+        let (at, rules) = (StartAt::Assigned, MachineRules::default());
         let preview = store
-            .preview_new_starts(board.id, &shuffled, codex)
+            .preview_new_starts(board.id, &shuffled, at, &rules, codex)
             .unwrap();
         assert_eq!(store.start_queue(board.id).unwrap(), before, "a preview");
-        let starts = store.queue_new_starts(board.id, &shuffled, codex).unwrap();
+        let starts = store
+            .queue_new_starts(board.id, &shuffled, at, &rules, codex)
+            .unwrap();
         assert_eq!(short(&preview), short(&starts));
         assert_eq!(short(&starts), expected);
         let after = store.start_queue(board.id).unwrap();
@@ -875,14 +929,16 @@ mod tests {
         assert_eq!(keys, ["S-1", "S-3", "S-2", "S-4"]);
 
         // Nobody has to start anything a second time.
-        let again = store.queue_new_starts(board.id, &shuffled, codex).unwrap();
+        let again = store
+            .queue_new_starts(board.id, &shuffled, at, &rules, codex)
+            .unwrap();
         assert!(again.queued.is_empty() && again.kept.len() == 4);
         assert_eq!(store.start_queue(board.id).unwrap(), after);
 
         // Another item that cannot be started still stops everything.
         store.unqueue_start(after[2].1.id, None).unwrap();
         store.move_item(board.id, "S-4", Status::Backlog).unwrap();
-        let error = store.queue_new_starts(board.id, &shuffled, codex);
+        let error = store.queue_new_starts(board.id, &shuffled, at, &rules, codex);
         assert!(matches!(error, Err(StoreError::ItemNotReady(_))));
         assert_eq!(store.start_queue(board.id).unwrap().len(), 2);
     }
@@ -983,7 +1039,10 @@ mod tests {
         assert!(!store.fail_queued_start(turn, "too late").unwrap());
 
         // Also if it is queued anew: that is another start.
-        let over = store.queued_start_by_id(turn).unwrap().expect("known");
+        let over = store
+            .queued_start_by_id(turn, &MachineRules::default())
+            .unwrap()
+            .expect("known");
         assert_eq!(over.state, StartState::Cancelled);
         store.queue_starts(board.id, &keys, CLAUDE).unwrap();
         let late = store.start_queued_item(board.id, "S-1", AGENT, turn);
