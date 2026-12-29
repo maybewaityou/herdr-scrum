@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::fd::BorrowedFd;
 use std::os::unix::fs::{OpenOptionsExt, symlink};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, ExitStatus, Output, Stdio};
@@ -826,6 +827,18 @@ pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "waited in vain: {what}");
         sleep(Duration::from_millis(10));
     }
+}
+
+/// End the Herdr session that `server` stands for. Its socket stays, but nobody answers.
+///
+/// On macOS, a program that another test starts while the socket is being made inherits it,
+/// and keeps it open for as long as it runs. The session would still seem to be there.
+#[track_caller]
+pub fn end_session(server: UnixListener) {
+    let address = server.local_addr().expect("the address of the session");
+    let socket = address.as_pathname().expect("its socket").to_path_buf();
+    drop(server);
+    wait_until("the session ends", || UnixStream::connect(&socket).is_err());
 }
 
 /// Whether the process runs whose id a script has written to `pid_file`.
