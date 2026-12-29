@@ -158,6 +158,11 @@ impl Item {
         let link = link.or(self.pane_id.as_deref()).or(self.tab_id.as_deref());
         link.or(self.workspace_id.as_deref())
     }
+
+    /// Whether somebody is working on the item, or was until it got Blocked.
+    pub fn is_being_worked_on(&self) -> bool {
+        self.archived_at.is_none() && matches!(self.status, Status::InProgress | Status::Blocked)
+    }
 }
 
 #[derive(Debug, Clone)]

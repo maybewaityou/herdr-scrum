@@ -202,8 +202,11 @@ impl App {
 mod tests {
     use super::*;
 
+    use jiff::{SignedDuration, Timestamp};
+
+    use crate::config::Config;
     use crate::domain::{EventKind, Status};
-    use crate::store::connect_to_sample_hub;
+    use crate::store::{Store, connect_to_sample_hub};
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{Modal, SprintView};
     use crate::tui::ui;
@@ -458,6 +461,46 @@ mod tests {
             assert_eq!(app.view.status, text);
             assert_eq!(machines(&app), named(&[""]));
         }
+    }
+
+    /// The Live Connection writes what it hears into the database, next to the open board.
+    #[test]
+    fn a_card_changes_as_soon_as_its_machine_is_back_or_gone() {
+        let dir = tempfile::tempdir().expect("dir");
+        herdr_running(dir.path(), r#"echo '{"result":{"agents":[]}}'"#);
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        connect_to_sample_hub(&mut store);
+        let mut new = sample_new_item("work");
+        new.machine = Some("studio".to_string());
+        store.create_item(board.id, &new, None).expect("item");
+        for status in [Status::Ready, Status::InProgress] {
+            store.move_item(board.id, "S-1", status).expect("move");
+        }
+
+        let mut app = App::for_board(Store::open(&path).expect("store"), board, Config::default());
+        app.reload();
+        app.view.now = Timestamp::now();
+        assert!(shown(&app).contains("▣ studio · offline 12m"));
+        for (minutes, card) in [(0, None), (40, Some("▣ studio · offline 40m"))] {
+            let mut link = store.hub().expect("hub").expect("a connection");
+            let studio = &mut link.machines[2];
+            studio.online = minutes == 0;
+            studio.last_seen_at = Some(Timestamp::now() - SignedDuration::from_mins(minutes));
+            store
+                .record_hub_contact(&link.machine_id, &link.name, true, &link.machines)
+                .expect("record");
+            assert!(app.reload_if_changed());
+            app.view.now = Timestamp::now();
+            let screen = shown(&app);
+            assert!(screen.contains("▣ studio"), "{screen}");
+            assert_eq!(screen.contains("offline"), card.is_some(), "{screen}");
+            assert!(card.is_none_or(|card| screen.contains(card)), "{screen}");
+            let line = "studio offline 40m: S-1";
+            assert_eq!(screen.contains(line), card.is_some(), "{screen}");
+        }
+        assert!(app.view.turns().next().is_none());
     }
 
     #[test]

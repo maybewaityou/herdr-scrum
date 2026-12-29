@@ -13,7 +13,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use super::boards::work_elsewhere;
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
-use super::machines::{MACHINE_MARK, machine_color, machine_on_card};
+use super::machines::{MACHINE_MARK, machine_color, machine_on_card, offline_machines};
 use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
 use super::wrap::{clamped, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
@@ -377,6 +377,7 @@ fn status_line(view: &BoardView) -> Line<'static> {
     }
     parts.push((operations(&view.pending), Style::default().fg(yellow())));
     parts.push((view.notice.to_string(), style(view.notice_is_error)));
+    parts.push((offline_machines(view), Style::default().fg(yellow())));
     parts.push((work_elsewhere(view), Style::default().fg(yellow())));
     parts.push((item_count(view), style(false)));
 
@@ -462,7 +463,7 @@ fn card_lines(
     let machine = item.machine.as_ref();
     let machine = machine.map(|name| {
         let color = machine_color(view, name);
-        (MACHINE_MARK, machine_on_card(view, name), color)
+        (MACHINE_MARK, machine_on_card(view, item, name), color)
     });
     for (mark, text, color) in machine.into_iter().chain(card_states(view, item)) {
         let style = style.fg(color);
@@ -928,11 +929,11 @@ pub(super) mod tests {
 
     use std::time::Instant;
 
-    use jiff::Timestamp;
+    use jiff::{SignedDuration, Timestamp};
 
     use crate::domain::{
-        Assignment, AutoReviewStep, ItemFinalize, Message, ReviewState, Sprint, SprintState,
-        Status, StopCause, Waiting,
+        Assignment, AutoReviewStep, HubLink, ItemFinalize, Message, ReviewState, Sprint,
+        SprintState, Status, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -1915,6 +1916,89 @@ pub(super) mod tests {
         // Without one, a card is as it always was.
         view.items[0].machine = None;
         assert!(card(&view).iter().all(|line| !line.contains('▣')));
+    }
+
+    /// Work on `studio`, which was last heard from so many minutes ago, and on `air`, which
+    /// is online.
+    fn work_elsewhere_since(minutes: i64) -> BoardView {
+        let mut view = assigned_cards(["studio", "air"]);
+        view.now = Timestamp::now();
+        let mut hub = HubLink::sample(view.now);
+        hub.machines[2].last_seen_at = Some(view.now - SignedDuration::from_mins(minutes));
+        view.hub = Some(hub);
+        let work = [("studio", "S-5"), ("air", "S-45")];
+        let work = work.map(|(name, key)| (name.to_string(), vec![key.to_string()]));
+        view.work_by_machine = work.into();
+        view
+    }
+
+    #[test]
+    fn a_card_says_for_how_long_the_machine_at_work_on_it_is_offline() {
+        let mut view = work_elsewhere_since(5);
+        for (locale, offline) in [(Locale::En, "offline 5m"), (Locale::Zh, "离线 5分钟")] {
+            TEST_LOCALE.set(Some(locale));
+            let rows = column_rows(&view, 200, 2);
+            assert_eq!(rows[2], format!("    ▣ studio · {offline}"), "{rows:?}");
+            assert!(rows.contains(&"    ▣ air".to_string()), "{rows:?}");
+        }
+        TEST_LOCALE.set(Some(Locale::En));
+
+        view.show_cancelled = true;
+        for status in Status::ALL {
+            view.items[0].status = status;
+            let is_at_work = matches!(status, Status::InProgress | Status::Blocked);
+            let expected = if is_at_work {
+                "    ▣ studio · offline 5m"
+            } else {
+                "    ▣ studio"
+            };
+            assert_eq!(states(&view)[0], expected, "{status}");
+        }
+        view.items[0].status = Status::Blocked;
+        // Time goes on, although nobody has written anything.
+        assert!(view.advance_to(view.now + SignedDuration::from_mins(2)));
+        assert_eq!(states(&view)[0], "    ▣ studio · offline 7m");
+        // Then the list is too old: this computer does not reach the Hub itself.
+        assert!(view.advance_to(view.now + SignedDuration::from_mins(1)));
+        assert_eq!(states(&view)[0], "    ▣ studio");
+        view.hub = None;
+        assert_eq!(states(&view)[0], "    ▣ studio");
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_status_line_names_a_machine_that_is_offline_for_half_an_hour() {
+        let mut view = work_elsewhere_since(29);
+        view.status = StatusText::default();
+        view.notice = StatusText::verbatim("WIP over: Review 3/2");
+        let line = |view: &BoardView| {
+            let cells = screen_cells(120, 40, |frame| draw(frame, view));
+            cells[1].concat().trim_matches(['│', ' ']).to_string()
+        };
+        let quiet = "WIP over: Review 3/2  ·  2 items";
+        assert_eq!(line(&view), quiet);
+        assert!(view.advance_to(view.now + SignedDuration::from_mins(1)));
+        view.work_by_machine.insert(
+            "studio".to_string(),
+            ["S-5", "S-7"].map(String::from).into(),
+        );
+        let offline = "WIP over: Review 3/2  ·  studio offline 30m: S-5, S-7  ·  2 items";
+        assert_eq!(line(&view), offline);
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let chinese = line(&view);
+        TEST_LOCALE.set(None);
+        assert!(
+            chinese.contains("studio 离线 30分钟：S-5, S-7"),
+            "{chinese}"
+        );
+
+        // Nobody works there any more.
+        let work = view.work_by_machine.remove("studio").expect("work");
+        assert_eq!(line(&view), quiet);
+        view.work_by_machine.insert("studio".to_string(), work);
+        // This computer does not reach the Hub itself.
+        view.advance_to(view.now + SignedDuration::from_mins(2));
+        assert_eq!(line(&view), quiet);
     }
 
     #[test]

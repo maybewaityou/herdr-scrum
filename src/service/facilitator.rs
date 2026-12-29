@@ -12,8 +12,9 @@ use serde::Serialize;
 
 use crate::config::FacilitatorSettings;
 use crate::domain::facilitator::{
-    CadenceInput, Escalation, EscalationKind, EscalationThresholds, Reminder, STANDUP_MARK,
-    approval_escalation_due, cadence_due, date_key, escalation_due, format_lasted, standup_due,
+    CadenceInput, Escalation, EscalationKind, EscalationThresholds, OfflineStep, OfflineWork,
+    Reminder, STANDUP_MARK, approval_escalation_due, cadence_due, date_key, escalation_due,
+    format_lasted, offline_work, standup_due,
 };
 use crate::domain::{Board, EventKind, Item, Sprint, Status};
 use crate::herdr::Agent;
@@ -69,6 +70,7 @@ pub fn facilitate(
     let _lock = super::sync::lock(store, "facilitator").context("lock the Facilitator")?;
     let mut notices = Vec::new();
     escalate(store, board, settings, now, &mut notices)?;
+    report_offline_machines(store, board, now, &mut notices)?;
 
     let local = now.to_zoned_datetime(tz.clone());
     let active = store.current_sprint(board.id)?;
@@ -169,6 +171,45 @@ fn escalate(
         notices.push(notice(board, NoticeKind::Escalation, text));
     }
     Ok(())
+}
+
+/// Tell the human of the Machines that have been Offline for too long while items of the
+/// board are being worked on there. The items stay as they are, and so does their history.
+fn report_offline_machines(
+    store: &mut Store,
+    board: &Board,
+    now: Timestamp,
+    notices: &mut Vec<Notice>,
+) -> anyhow::Result<()> {
+    let Some(hub) = store.hub()? else {
+        return Ok(());
+    };
+    let work = store.work_by_machine(board.id)?;
+    let marks = store.facilitator_marks(board.id)?;
+    for offline in offline_work(&work, &hub, now) {
+        let key = offline.mark_key();
+        let mark = marks.get(&key).map(String::as_str);
+        match offline.step(mark, now) {
+            Some(OfflineStep::Note(mark)) => {
+                store.set_facilitator_mark(board.id, &key, &mark)?;
+            }
+            Some(OfflineStep::Tell(mark)) => {
+                store.set_facilitator_mark(board.id, &key, &mark)?;
+                notices.push(notice(board, NoticeKind::Reminder, offline_text(&offline)));
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+fn offline_text(offline: &OfflineWork<'_>) -> String {
+    format!(
+        "{}, which works on {}, has been offline for {}; check whether it is on and connected",
+        offline.machine,
+        offline.keys.join(", "),
+        format_lasted(offline.lasted)
+    )
 }
 
 /// Says how long it has lasted and what the human can do.
@@ -324,7 +365,10 @@ fn notice(board: &Board, kind: NoticeKind, body: String) -> Notice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{ItemKind, NewItem};
+    use crate::config::Config;
+    use crate::domain::{HubLink, ItemKind, NewItem};
+    use crate::service::notify::your_turns;
+    use crate::service::wip_limits::exceeded_limits;
     use jiff::SignedDuration;
 
     fn settings() -> FacilitatorSettings {
@@ -500,5 +544,192 @@ mod tests {
             "only the no-sprint reminder is left: {bodies:?}"
         );
         assert!(bodies[0].starts_with("no sprint is active"));
+    }
+
+    /// Record that this computer, `mini`, has just heard from the Hub when the others were
+    /// there last: `air` and `studio`, so many minutes ago.
+    fn hear_from_hub(store: &mut Store, air: i64, studio: i64) {
+        let now = Timestamp::now();
+        let mut link = HubLink::sample(now);
+        for (row, minutes) in [(0, air), (2, studio)] {
+            link.machines[row].last_seen_at = Some(now - SignedDuration::from_mins(minutes));
+            link.machines[row].online = minutes < 3;
+        }
+        store
+            .connect_hub(&link.machine_id, &link.name, true, &link.machines)
+            .expect("connect");
+    }
+
+    const IN_PROGRESS: &[Status] = &[Status::Ready, Status::InProgress];
+
+    /// Items for these Machines, each moved to the statuses next to it.
+    fn assign(store: &mut Store, board: &Board, items: &[(&str, &[Status])]) {
+        for (machine, statuses) in items {
+            let mut new = new_item("work");
+            new.machine = Some(machine.to_string());
+            let key = store.create_item(board.id, &new, None).expect("item").key;
+            for status in *statuses {
+                store.move_item(board.id, &key, *status).expect("move");
+            }
+        }
+    }
+
+    /// What the human is told about Machines by a sync now and by one two minutes later. Only
+    /// the second one can be sure that a Machine does not just come back.
+    fn told_of_machines(store: &mut Store, board: &Board) -> Vec<String> {
+        let now = Timestamp::now();
+        let mut told = Vec::new();
+        for now in [now, now + SignedDuration::from_mins(2)] {
+            let bodies = run(store, board, now).into_iter().map(|notice| notice.body);
+            told.extend(bodies.filter(|body| body.contains("offline")));
+        }
+        told
+    }
+
+    #[test]
+    fn a_machine_that_is_offline_for_too_long_is_reported_once_with_all_its_work() {
+        use Status::{Blocked, InProgress, Ready, Review};
+
+        let (mut store, board) = fixture();
+        assign(
+            &mut store,
+            &board,
+            &[
+                ("studio", IN_PROGRESS),
+                ("studio", &[Ready, InProgress, Blocked]),
+                ("air", IN_PROGRESS),
+                ("studio", &[Ready, InProgress, Review]),
+                ("studio", &[Ready]),
+                ("vps", IN_PROGRESS),
+                ("mini", IN_PROGRESS),
+                ("studio", &[]),
+            ],
+        );
+        // Without a connection to the Hub nobody knows, as before.
+        assert_eq!(told_of_machines(&mut store, &board), [""; 0]);
+        hear_from_hub(&mut store, 0, 20);
+        assert_eq!(told_of_machines(&mut store, &board), [""; 0]);
+
+        hear_from_hub(&mut store, 0, 29);
+        let told = told_of_machines(&mut store, &board);
+        let expected = "studio, which works on S-1, S-2, has been offline for 31m; \
+                        check whether it is on and connected";
+        assert_eq!(told, [expected]);
+
+        // It was back in between, and so the time begins again.
+        hear_from_hub(&mut store, 0, 0);
+        assert_eq!(told_of_machines(&mut store, &board), [""; 0]);
+        hear_from_hub(&mut store, 45, 10);
+        let told = told_of_machines(&mut store, &board);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("air, which works on S-3, "), "{told:?}");
+        hear_from_hub(&mut store, 0, 40);
+        assert_eq!(told_of_machines(&mut store, &board).len(), 1);
+    }
+
+    #[test]
+    fn a_machine_is_reported_once_however_often_the_board_is_synced() {
+        let (mut store, board) = fixture();
+        assign(&mut store, &board, &[("studio", IN_PROGRESS)]);
+        hear_from_hub(&mut store, 0, 45);
+        assert_eq!(told_of_machines(&mut store, &board).len(), 1);
+        let marks = store.facilitator_marks(board.id).expect("marks");
+        assert_eq!(told_of_machines(&mut store, &board), [""; 0]);
+        // Work that comes there later is no news about the Machine.
+        assign(&mut store, &board, &[("studio", IN_PROGRESS)]);
+        assert_eq!(told_of_machines(&mut store, &board), [""; 0]);
+        assert_eq!(store.facilitator_marks(board.id).expect("marks"), marks);
+    }
+
+    #[test]
+    fn processes_that_sync_at_the_same_time_report_a_machine_once() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let work = [("studio", IN_PROGRESS), ("studio", IN_PROGRESS)];
+        assign(&mut store, &board, &work);
+        hear_from_hub(&mut store, 0, 45);
+        let now = Timestamp::now();
+        let sync = |now| {
+            let mut store = Store::open(&path).expect("store");
+            let notices = run(&mut store, &board, now).into_iter();
+            notices.filter(|it| it.body.contains("offline")).count()
+        };
+        assert_eq!(sync(now), 0);
+        let later = now + SignedDuration::from_mins(2);
+        let told: usize = std::thread::scope(|scope| {
+            let syncs: Vec<_> = (0..6).map(|_| scope.spawn(|| sync(later))).collect();
+            let told = syncs.into_iter().map(|sync| sync.join().expect("sync"));
+            told.sum()
+        });
+        assert_eq!(told, 1);
+    }
+
+    /// This computer cannot tell then who else is.
+    #[test]
+    fn nobody_is_reported_while_this_computer_does_not_reach_the_hub() {
+        let (mut store, board) = fixture();
+        assign(&mut store, &board, &[("studio", IN_PROGRESS)]);
+        hear_from_hub(&mut store, 0, 25);
+        assert_eq!(told_of_machines(&mut store, &board), [""; 0]);
+        for minutes in [3, 30, 600] {
+            let later = Timestamp::now() + SignedDuration::from_mins(minutes);
+            let notices = run(&mut store, &board, later);
+            let told = notices.iter().any(|it| it.body.contains("offline"));
+            assert!(!told, "{minutes}: {notices:?}");
+        }
+    }
+
+    #[test]
+    fn an_offline_machine_changes_nothing_about_its_items() {
+        let (mut store, board) = fixture();
+        let work = [
+            ("studio", IN_PROGRESS),
+            ("studio", IN_PROGRESS),
+            ("studio", &IN_PROGRESS[..1]),
+        ];
+        assign(&mut store, &board, &work);
+        let config: Config = toml::from_str("[wip_limits]\nin_progress = 1").expect("config");
+        let look = |store: &Store| {
+            let filter = ItemFilter {
+                status: None,
+                sprint: SprintFilter::All,
+                include_archived: true,
+            };
+            (
+                format!("{:?}", store.list_items(board.id, filter).expect("items")),
+                store.last_event_id().expect("events"),
+                exceeded_limits(store, &board, &config).expect("limits"),
+            )
+        };
+        hear_from_hub(&mut store, 0, 0);
+        let online = look(&store);
+        assert_eq!(online.2.len(), 1);
+        hear_from_hub(&mut store, 0, 45);
+        assert_eq!(told_of_machines(&mut store, &board).len(), 1);
+        assert_eq!(look(&store), online);
+        for facilitator in [false, true] {
+            let config = format!("[facilitator]\nenabled = {facilitator}");
+            let config = toml::from_str(&config).expect("config");
+            let turns = your_turns(&store, &board, &config).expect("turns");
+            assert!(turns.is_empty(), "{turns:?}");
+        }
+    }
+
+    /// Only its Main Machine tells the human about a Shared Board.
+    #[test]
+    fn a_copy_of_the_board_reports_no_machine() {
+        let (mut store, board) = fixture();
+        assign(&mut store, &board, &[("studio", IN_PROGRESS)]);
+        hear_from_hub(&mut store, 0, 45);
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("copy.db");
+        let copy = store.copy_of_board(board.id).expect("copy");
+        std::fs::write(&path, copy.database).expect("write");
+        let mut copy = Store::open(&path).expect("open the copy");
+        assert_eq!(copy.work_by_machine(board.id).expect("work").len(), 1);
+        assert_eq!(told_of_machines(&mut copy, &board), [""; 0]);
+        assert_eq!(told_of_machines(&mut store, &board).len(), 1);
     }
 }
