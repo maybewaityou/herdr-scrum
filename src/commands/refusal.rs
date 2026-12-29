@@ -31,8 +31,8 @@ pub fn with_start_advice(error: anyhow::Error) -> anyhow::Error {
 }
 
 /// Add the way out to a [`Refusal`] that does not say it itself, to an item that somebody
-/// is reviewing or merging, to a board with such items or that is shared, or to an item that
-/// is [`Unsaved`].
+/// is reviewing or merging, to a board with such items or that is shared or joined, to a
+/// repository where none can be joined, or to an item that is [`Unsaved`].
 /// Other errors stay as they are.
 pub fn with_advice(error: anyhow::Error) -> anyhow::Error {
     match explained(&error) {
@@ -92,6 +92,21 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Some(shared @ StoreError::BoardShared(slug)) => {
             return Some(format!("{shared}; run `boards unshare {slug}` first"));
         }
+        Some(joined @ StoreError::BoardJoined(slug)) => {
+            return Some(format!("{joined}; run `boards leave {slug}` first"));
+        }
+        Some(elsewhere @ StoreError::JoinedElsewhere { .. }) => {
+            return Some(format!("{elsewhere}; run `boards leave` there first"));
+        }
+        Some(busy @ StoreError::BoardHasItems { board, .. }) => {
+            return Some(format!(
+                "{busy}, and a shared board can only be joined where there are none. Make room \
+                 with one of these:\n  \
+                 `boards archive {board}` keeps the board, but hides it\n  \
+                 `boards delete {board}` deletes it, after a last backup\n  \
+                 `item transfer KEY --to-board BOARD` moves an item to another board"
+            ));
+        }
         _ => {}
     }
     let refusal: &Refusal = error.downcast_ref()?;
@@ -132,7 +147,8 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::AlreadyLinked { key, .. } => {
             format!("; unlink it first (`item unlink {key}`)")
         }
-        Refusal::StartArchived { .. }
+        Refusal::OnMainMachine { .. }
+        | Refusal::StartArchived { .. }
         | Refusal::ReviewArchived { .. }
         | Refusal::StartOutsideReady { .. }
         | Refusal::ReviewOutsideReview { .. }

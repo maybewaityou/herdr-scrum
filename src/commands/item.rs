@@ -11,7 +11,9 @@ use crate::cli::{
     ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs,
     ItemStartArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
-use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
+use crate::commands::context::{
+    Ctx, board_named, guard_own, look_up_board, look_up_own_board, open_board, resolve_board,
+};
 use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::hub::presence_text;
 use crate::commands::refusal::{with_advice, with_start_advice};
@@ -1221,7 +1223,7 @@ pub(super) fn read_text_file(path: &str) -> anyhow::Result<String> {
 }
 
 fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (store, board) = look_up_board(ctx)?;
+    let (store, board) = look_up_own_board(ctx)?;
     let focused = focus_item(&store, &Herdr::new(), &board, &args.key)?;
 
     if args.json {
@@ -1462,9 +1464,8 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn transfer(args: ItemTransferArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let source_board = resolve_board(&mut store, ctx)?.board;
-    let target = store
-        .board_by_slug_or_id(&args.to_board)?
-        .ok_or_else(|| anyhow!("board not found: {}", args.to_board))?;
+    let target = board_named(&store, &args.to_board)?;
+    guard_own(&store, &target)?;
     let source_item = store
         .get_item(source_board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;

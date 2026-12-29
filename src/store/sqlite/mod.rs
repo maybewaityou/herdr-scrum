@@ -28,6 +28,7 @@ mod follow_ups;
 mod goals;
 mod hub;
 mod items;
+mod joined_boards;
 mod machines;
 mod merge_queue;
 mod metrics;
@@ -55,6 +56,7 @@ pub use self::completion::NewReport;
 pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
+pub use self::joined_boards::NewJoin;
 pub use self::merge_queue::NewMerge;
 pub use self::metrics::ItemTiming;
 pub use self::relations::ItemDependency;
@@ -260,6 +262,7 @@ mod tests {
             include_str!("goals.rs"),
             include_str!("hub.rs"),
             include_str!("items.rs"),
+            include_str!("joined_boards.rs"),
             include_str!("machines.rs"),
             include_str!("metrics.rs"),
             include_str!("relations.rs"),

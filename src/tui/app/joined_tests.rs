@@ -1,0 +1,611 @@
+//! The board of another Machine on this screen: it is shown from its copy, and nothing that
+//! the human or a reload does here changes anything.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyModifiers};
+use jiff::Timestamp;
+
+use super::test_support::*;
+use super::view::{Modal, SprintView};
+use super::{App, KeyAction, Keymap};
+use crate::config::Config;
+use crate::domain::Status;
+use crate::service::joined_boards::CopyTrouble;
+use crate::service::joined_boards::tests::{Joining, facts};
+use crate::service::live_connection::LiveState;
+use crate::store::migrations::SCHEMA_VERSION;
+use crate::store::{NewReport, ReorderTarget, Store};
+use crate::test_script::write_script;
+use crate::tui::ui;
+
+/// Every key that a terminal can send, more or less.
+fn all_keys() -> Vec<(KeyCode, KeyModifiers)> {
+    let characters = (' '..='~').map(KeyCode::Char);
+    let special = [
+        KeyCode::Enter,
+        KeyCode::Esc,
+        KeyCode::Tab,
+        KeyCode::BackTab,
+        KeyCode::Backspace,
+        KeyCode::Delete,
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Home,
+        KeyCode::End,
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+        KeyCode::F(5),
+    ];
+    let plain = characters.clone().chain(special);
+    let plain = plain.map(|code| (code, KeyModifiers::NONE));
+    let with = |modifier| ('a'..='z').map(move |it| (KeyCode::Char(it), modifier));
+    let control = with(KeyModifiers::CONTROL).chain(with(KeyModifiers::ALT));
+    plain.chain(control).collect()
+}
+
+/// A board on `mac` where every key would have something to do, and which this computer has
+/// joined. Its sprint is over, and Herdr can be asked about its agents here as well.
+struct Busy {
+    both: Joining,
+    dir: tempfile::TempDir,
+}
+
+impl Busy {
+    fn new() -> Self {
+        let mut both = Joining::new();
+        let board = both.demo.id;
+        let store = &mut both.mac.store;
+        store.start_sprint(board, "s1", 5, None).expect("sprint");
+        let sprint = store.current_sprint(board).expect("sprint").map(|it| it.id);
+        for (title, path) in [
+            ("later", &[][..]),
+            ("next", &[Status::Ready]),
+            ("now", &[Status::Ready, Status::InProgress]),
+            ("read", &[Status::Ready, Status::InProgress, Status::Review]),
+            (
+                "over",
+                &[
+                    Status::Ready,
+                    Status::InProgress,
+                    Status::Review,
+                    Status::Done,
+                ],
+            ),
+        ] {
+            let item = store.create_item(board, &sample_new_item(title), sprint);
+            let key = item.expect("an item").key;
+            for status in path {
+                if *status == Status::InProgress {
+                    let pane = format!("w1:{key}");
+                    let started =
+                        store.start_item_link(board, &key, "w1", &pane, Some("w1:t1"), "dev");
+                    started.expect("start");
+                } else {
+                    store.move_item(board, &key, *status).expect("move");
+                }
+            }
+            if title == "read" {
+                let report = NewReport {
+                    summary: "done",
+                    follow_ups: &["a limit".to_string()],
+                };
+                store
+                    .report_completion(board, &key, report, Some("w1:S-4"))
+                    .expect("report");
+            }
+        }
+        let path = both.mac.dir.path().join("scrum.db");
+        let database = rusqlite::Connection::open(path).expect("open");
+        database
+            .execute_batch("UPDATE sprint SET starts_on = '2026-01-01', ends_on = '2026-01-05'")
+            .expect("let the sprint be over");
+        drop(database);
+        both.check_in();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let busy = Self { both, dir };
+        busy.answer_as_herdr();
+        busy
+    }
+
+    /// Herdr knows an agent in the pane of S-3 here, which waits for the human.
+    fn answer_as_herdr(&self) {
+        let list = serde_json::json!({ "result": { "agents": [{
+            "agent": "claude", "name": "dev", "pane_id": "w1:S-3", "agent_status": "blocked",
+        }]}});
+        let log = self.dir.path().join("calls").display().to_string();
+        herdr_running(
+            self.dir.path(),
+            &format!("echo \"$*\" >> '{log}'\necho '{list}'"),
+        );
+    }
+
+    /// What Herdr was asked for or told, without its version.
+    fn calls(&self) -> Vec<String> {
+        let calls = fs::read_to_string(self.dir.path().join("calls")).unwrap_or_default();
+        let calls = calls.lines().filter(|call| *call != "--version");
+        calls.map(str::to_string).collect()
+    }
+
+    /// A config with which a board does all by itself that it can.
+    fn config(&self) -> Config {
+        let sent = self.dir.path().join("sent");
+        let notifier = self.dir.path().join("notify.sh");
+        let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", sent.display());
+        write_script(&notifier, script);
+        let mut config = Config::default();
+        config.sprint.auto_close = true;
+        config.notifications.enabled = true;
+        config.notifications.command = Some(notifier.display().to_string());
+        config
+    }
+
+    fn clone(&self) -> PathBuf {
+        self.both.mini.dir.path().join("clone")
+    }
+
+    /// All that is in the clone but the repository itself.
+    fn files(&self) -> Vec<String> {
+        let files = fs::read_dir(self.clone()).expect("list");
+        let names = files.map(|file| file.expect("a file").file_name());
+        names.map(|it| it.to_string_lossy().into_owned()).collect()
+    }
+}
+
+/// Open the board in the clone on `mini`, as the shortcut does.
+fn open_here(both: &Joining, config: Config) -> App {
+    let path = both.mini.dir.path().join("scrum.db");
+    let store = Store::open(&path).expect("open");
+    let own = store.board_by_id(both.joined.board_id).expect("look up");
+    let mut app = App::for_board(store, own.expect("the own board"), config);
+    app.reload();
+    app
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    app.handle_key(code, KeyModifiers::NONE);
+}
+
+fn titles(app: &App) -> Vec<&str> {
+    let mut titles: Vec<&str> = app.view.items.iter().map(|it| &*it.title).collect();
+    titles.sort_unstable();
+    titles
+}
+
+/// Close everything, as if the board had just been opened.
+fn back_to_the_board(app: &mut App) {
+    app.view.filter_mode = false;
+    for _ in 0..5 {
+        if app.view.active_modal().is_none() {
+            break;
+        }
+        press(app, KeyCode::Esc);
+    }
+    assert_eq!(app.view.active_modal(), None);
+    app.view.clear_filter();
+    app.view.marked.clear();
+    app.view.clear_status();
+    (app.should_quit, app.reload_requested) = (false, false);
+}
+
+/// Everything that the board has said, in the status line and in the overlay on top.
+fn said(app: &App) -> String {
+    let view = &app.view;
+    let messages = [
+        view.standup.as_ref().and_then(|it| it.message.as_ref()),
+        view.sprint_review
+            .as_ref()
+            .and_then(|it| it.message.as_ref()),
+        view.retro.as_ref().and_then(|it| it.message.as_ref()),
+        view.follow_up_list
+            .as_ref()
+            .and_then(|it| it.message.as_ref()),
+    ];
+    let messages = messages.into_iter().flatten().map(ToString::to_string);
+    let status = view.status.to_string();
+    messages.chain([status]).collect::<Vec<_>>().join("\n")
+}
+
+/// Panics if the last key has begun anything that changes the board, or a file.
+fn assert_only_shown(app: &App, what: &str) {
+    const OVERLAYS: [Modal; 11] = [
+        Modal::Help,
+        Modal::Burndown,
+        Modal::Cfd,
+        Modal::Swimlane,
+        Modal::SprintReview,
+        Modal::Retro,
+        Modal::FollowUps,
+        Modal::Standup,
+        Modal::ItemDetail,
+        Modal::SprintHistory,
+        Modal::Boards,
+    ];
+    for modal in app.view.open_modals() {
+        assert!(OVERLAYS.contains(&modal), "{what} opens {modal:?}");
+    }
+    let review = app.view.sprint_review.as_ref();
+    assert!(review.is_none_or(|it| it.feedback_input.is_none() && it.existing.is_none()));
+    let retro = app.view.retro.as_ref();
+    assert!(
+        retro.is_none_or(|it| !it.work.drafting && !it.work.changed && it.existing.is_none()),
+        "{what}"
+    );
+    assert!(app.edit_requested.is_none(), "{what}");
+    assert!(app.long_text_request.is_none(), "{what}");
+    assert!(app.starting.is_empty() && app.view.pending.is_empty());
+    // The copy refuses a write by itself, but nothing should come that far.
+    let said = said(app);
+    assert!(!said.contains("readonly"), "{what}: {said}");
+    assert!(!said.contains("read-only database"), "{what}: {said}");
+}
+
+const REFUSED: [&str; 2] = ["main machine mac", "主机 mac 上"];
+
+/// A new action does not compile until somebody has decided in [`KeyAction::only_shows`]
+/// what it does here, and is pressed by this. So is every other key, in every overlay.
+#[test]
+fn no_key_changes_the_board_of_another_machine() {
+    let busy = Busy::new();
+    let mut app = open_here(&busy.both, Config::default());
+    assert_eq!(titles(&app), ["later", "next", "now", "over", "read"]);
+    let files = busy.files();
+    let local = Store::open(&busy.both.mini.dir.path().join("scrum.db")).expect("open");
+    let version = local.data_version().expect("version");
+
+    let keys: Vec<String> = app.view.items.iter().map(|it| it.key.clone()).collect();
+    for key in &keys {
+        for is_marked in [false, true] {
+            for (_, action) in Keymap::configurable() {
+                let what = format!("{action:?} on {key}, marked: {is_marked}");
+                back_to_the_board(&mut app);
+                app.select_item(key);
+                if is_marked {
+                    app.view.marked.insert(key.clone());
+                }
+                let code = KeyCode::Char(app.view.keymap.get(*action));
+                press(&mut app, code);
+                assert_only_shown(&app, &what);
+                let said = app.view.status.to_string();
+                let is_refused = app.view.status_is_error && said.contains(REFUSED[0]);
+                assert_eq!(is_refused, !action.only_shows(), "{what}: {said}");
+                if !action.only_shows() {
+                    assert_eq!(app.view.active_modal(), None, "{what}");
+                    assert!(!app.reload_requested, "{what}");
+                }
+            }
+            for (code, modifiers) in all_keys() {
+                back_to_the_board(&mut app);
+                app.select_item(key);
+                if is_marked {
+                    app.view.marked.insert(key.clone());
+                }
+                app.handle_key(code, modifiers);
+                assert_only_shown(&app, &format!("{code:?} on {key}"));
+            }
+        }
+    }
+    back_to_the_board(&mut app);
+    app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+    assert!(said(&app).contains(REFUSED[0]), "{}", said(&app));
+
+    let mut opened = Vec::new();
+    let openers = Keymap::configurable().iter().map(|(_, action)| *action);
+    let openers = openers.filter(|action| action.only_shows());
+    let openers = openers.map(|action| KeyCode::Char(app.view.keymap.get(action)));
+    let openers: Vec<KeyCode> = openers.chain([KeyCode::Enter]).collect();
+    for opener in openers {
+        back_to_the_board(&mut app);
+        app.select_item("S-4");
+        press(&mut app, opener);
+        let Some(modal) = app.view.active_modal() else {
+            continue;
+        };
+        opened.push(modal);
+        for (code, modifiers) in all_keys() {
+            if app.view.active_modal() != Some(modal) {
+                back_to_the_board(&mut app);
+                app.select_item("S-4");
+                press(&mut app, opener);
+            }
+            assert_eq!(app.view.active_modal(), Some(modal));
+            app.handle_key(code, modifiers);
+            assert_only_shown(&app, &format!("{code:?} in {modal:?}"));
+        }
+    }
+    assert_eq!(
+        opened.len(),
+        11,
+        "every overlay that only shows: {opened:?}"
+    );
+
+    // In these, the refusal stands where the overlay says everything else.
+    let refuses = [
+        (KeyAction::Standup, "w"),
+        (KeyAction::SprintReview, "aw"),
+        (KeyAction::Retro, " dew"),
+        (KeyAction::FollowUps, "nx"),
+    ];
+    for (action, keys) in refuses {
+        for key in keys.chars() {
+            let press = |app: &mut App| {
+                back_to_the_board(app);
+                press(app, KeyCode::Char(app.view.keymap.get(action)));
+                press(app, KeyCode::Char(key));
+                assert_eq!(app.view.status.to_string(), "", "{action:?} {key}");
+                said(app)
+            };
+            let says = [press(&mut app), ui::in_chinese(|| press(&mut app))];
+            for (says, expected) in says.iter().zip(REFUSED) {
+                assert!(says.contains(expected), "{action:?} {key}: {says}");
+            }
+        }
+    }
+
+    assert_eq!(busy.calls(), [""; 0], "Herdr has nothing to do with it");
+    assert_eq!(busy.files(), files);
+    assert_eq!(local.data_version().expect("version"), version);
+    assert!(app.view.joined.is_some());
+}
+
+#[test]
+fn a_reload_does_nothing_for_the_board_of_another_machine() {
+    let mut busy = Busy::new();
+    let sent = busy.dir.path().join("sent");
+    let mut app = open_here(&busy.both, busy.config());
+    for _ in 0..3 {
+        app.reload();
+    }
+    let sprint = app.view.sprint.as_ref().expect("it is still open");
+    assert_eq!(sprint.name, "s1");
+    let agent = app
+        .view
+        .items
+        .iter()
+        .find(|it| it.key == "S-3")
+        .expect("S-3");
+    assert_eq!(agent.status, Status::InProgress);
+    assert!(
+        app.view.agent_status.is_empty(),
+        "the panes there are others"
+    );
+    assert_eq!(app.view.event_prompt.as_ref().map(|it| it.event), None);
+    assert_eq!(app.view.notice.to_string(), "");
+    assert_eq!(busy.calls(), [""; 0]);
+    assert!(!sent.exists());
+    assert!(
+        busy.both
+            .mac
+            .store
+            .current_sprint(busy.both.demo.id)
+            .unwrap()
+            .is_some()
+    );
+
+    // The same board where it belongs, with the same config.
+    let path = busy.both.mac.dir.path().join("scrum.db");
+    let config = busy.config();
+    let mut there = App::for_board(
+        Store::open(&path).expect("open"),
+        busy.both.demo.clone(),
+        config,
+    );
+    there.reload();
+    assert!(there.view.sprint.is_none(), "it was over");
+    assert!(there.view.event_prompt.is_some());
+    assert!(!busy.calls().is_empty());
+    assert!(fs::read_to_string(&sent).expect("sent").contains("S-3"));
+
+    // It is the Main Machine that has closed it, so that is where the human is asked.
+    busy.both.demo = there.board.clone();
+    busy.both.check_in();
+    assert!(app.reload_if_changed());
+    assert!(app.view.sprint.is_none());
+    assert!(app.view.event_prompt.is_none());
+}
+
+#[test]
+fn a_new_copy_leaves_the_selection_and_the_details_where_they_are() {
+    let mut busy = Busy::new();
+    let mut app = open_here(&busy.both, Config::default());
+    app.select_item("S-3");
+    app.view.show_sprint_view(SprintView::All);
+    app.reload();
+    app.select_item("S-3");
+    press(&mut app, KeyCode::Enter);
+    app.view.item_detail.as_ref().expect("open").scroll.set(4);
+    let made_at = |app: &App| app.view.joined.as_ref().and_then(|it| it.made_at);
+    let before = made_at(&app).expect("a copy");
+    assert!(!app.reload_if_changed(), "nothing is new");
+
+    let board = busy.both.demo.id;
+    let store = &mut busy.both.mac.store;
+    for title in ["new one", "new two"] {
+        let new = sample_new_item(title);
+        let key = store.create_item(board, &new, None).expect("item").key;
+        for status in [Status::Ready, Status::InProgress] {
+            store.move_item(board, &key, status).expect("move");
+        }
+        store
+            .reorder_item(board, &key, ReorderTarget::Top)
+            .expect("to the top");
+    }
+    busy.both.check_in();
+    assert!(app.reload_if_changed());
+    assert_eq!(titles(&app).len(), 7);
+    assert!(made_at(&app).expect("a copy") > before);
+    assert_eq!(app.view.selected_item().expect("selected").key, "S-3");
+    assert_eq!(app.view.sprint_view, SprintView::All);
+    let detail = app.view.item_detail.as_ref().expect("still open");
+    assert_eq!((&*detail.item.key, detail.scroll.get()), ("S-3", 4));
+    assert!(!app.reload_if_changed());
+}
+
+#[test]
+fn the_board_goes_on_with_the_last_good_copy_and_says_what_is_wrong() {
+    let mut busy = Busy::new();
+    let mut app = open_here(&busy.both, Config::default());
+    let shown = titles(&app).len();
+    let good = busy.both.database();
+    let soon = Timestamp::now() + Duration::from_secs(60);
+    let facts = |schema| facts(soon, schema);
+    let wrong_key = "cd".repeat(32);
+    let key = busy.both.mac.key();
+    for (key, schema, expected) in [
+        (&wrong_key, SCHEMA_VERSION, CopyTrouble::WrongSignature),
+        (
+            &key,
+            SCHEMA_VERSION + 1,
+            CopyTrouble::Newer {
+                program: "9.8.7".to_string(),
+                schema: SCHEMA_VERSION + 1,
+            },
+        ),
+    ] {
+        busy.both.hand_over(&good, facts(schema), key);
+        busy.both.mini.check_in().expect("check in");
+        assert!(app.reload_if_changed());
+        assert_eq!(titles(&app).len(), shown);
+        let joined = app.view.joined.as_ref().expect("joined");
+        assert_eq!(joined.trouble, Some(expected));
+        assert!(joined.made_at.is_some());
+        // Another window that is opened now is no worse off.
+        assert_eq!(
+            titles(&open_here(&busy.both, Config::default())).len(),
+            shown
+        );
+    }
+}
+
+#[test]
+fn a_window_follows_when_its_repository_joins_a_board_and_leaves_it() {
+    let mut busy = Busy::new();
+    let path = busy.both.mini.dir.path().join("scrum.db");
+    let mut local = Store::open(&path).expect("open");
+    crate::service::joined_boards::leave(&mut local, &busy.both.joined).expect("leave");
+    let own = local.get_or_create_board("mine", "Mine", Some(&busy.clone()));
+    let own = own.expect("a board");
+    let store = Store::open(&path).expect("open");
+    let mut app = App::for_board(store, own.clone(), Config::default());
+    app.reload();
+    assert_eq!((app.view.joined.is_none(), titles(&app).len()), (true, 0));
+
+    let config = Config::default();
+    let join = |local: &mut Store| {
+        crate::service::joined_boards::join(local, &busy.clone(), None, &config).expect("join")
+    };
+    let joined = join(&mut local);
+    assert!(app.reload_if_changed());
+    assert_eq!(app.view.active_modal(), None);
+    let view = app.view.joined.as_ref().expect("joined");
+    assert_eq!((view.made_at, view.live.state), (None, LiveState::Off));
+    // The window says that it waits for the copy, so it comes.
+    busy.both.joined = joined.joined.clone();
+    busy.both.check_in();
+    assert!(app.reload_if_changed());
+    assert_eq!(
+        (app.view.board_name.as_str(), titles(&app).len()),
+        ("demo", 5)
+    );
+    assert!(app.own_board().is_same(&own));
+
+    crate::service::joined_boards::leave(&mut local, &joined.joined).expect("leave");
+    assert!(app.reload_if_changed());
+    assert!(app.view.joined.is_none());
+    assert_eq!(
+        (app.view.board_name.as_str(), titles(&app).len()),
+        ("Mine", 0)
+    );
+    press(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+}
+
+#[test]
+fn a_board_that_was_only_there_for_the_copy_is_gone_once_it_is_left() {
+    let busy = Busy::new();
+    let mut app = open_here(&busy.both, Config::default());
+    let mut local = Store::open(&busy.both.mini.dir.path().join("scrum.db")).expect("open");
+    crate::service::joined_boards::leave(&mut local, &busy.both.joined).expect("leave");
+    assert!(app.notice_deleted_boards());
+    assert_eq!(app.view.active_modal(), Some(Modal::Deleted));
+    assert!(app.view.was_joined);
+    let shown = shown(&app);
+    assert!(
+        shown.contains("Board left") && !shown.contains("with all its items"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn the_list_of_boards_has_the_numbers_of_the_copy_and_goes_there_and_back() {
+    let mut busy = Busy::new();
+    let path = busy.both.mini.dir.path().join("scrum.db");
+    let mut local = Store::open(&path).expect("open");
+    let other = local
+        .get_or_create_board("other", "Other", None)
+        .expect("a board");
+    let store = Store::open(&path).expect("open");
+    let mut app = App::for_board(store, other, Config::default());
+    app.reload();
+    let numbers = |app: &App| {
+        let demo = app.view.boards.iter().find(|board| board.label == "demo");
+        let demo = demo.expect("listed");
+        assert!(
+            demo.overview
+                .joined
+                .as_ref()
+                .expect("joined")
+                .made_at
+                .is_some()
+        );
+        (demo.overview.in_progress, demo.turns(), demo.is_open)
+    };
+    assert_eq!(numbers(&app), (1, 1, false));
+    assert_eq!(app.view.turns_elsewhere(), 0, "that may be long done");
+
+    let go = |app: &mut App, label: &str| {
+        press(app, KeyCode::Char('o'));
+        while app.view.selected_board().expect("a board").label != label {
+            press(app, KeyCode::Char('j'));
+        }
+        press(app, KeyCode::Enter);
+        assert_eq!(app.view.active_modal(), None);
+        assert!(app.take_arrival());
+        assert!(said(app).contains("switched to"), "{}", said(app));
+    };
+    go(&mut app, "demo");
+    assert_eq!(titles(&app).len(), 5);
+    assert_eq!(numbers(&app), (1, 1, true));
+    assert_eq!(app.own_board().id, busy.both.joined.board_id);
+    press(&mut app, KeyCode::Char('n'));
+    assert!(said(&app).contains(REFUSED[0]));
+
+    go(&mut app, "Other");
+    assert!(app.view.joined.is_none());
+    press(&mut app, KeyCode::Char('n'));
+    assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+    press(&mut app, KeyCode::Esc);
+
+    // Only `busy` itself still has it open. The list follows all the same.
+    let board = busy.both.demo.id;
+    let store = &mut busy.both.mac.store;
+    store
+        .move_item(board, "S-2", Status::InProgress)
+        .expect("move");
+    busy.both.check_in();
+    app.reload();
+    assert_eq!(numbers(&app), (2, 1, false));
+    go(&mut app, "demo");
+    assert_eq!(numbers(&app), (2, 1, true));
+    let started = app
+        .view
+        .items
+        .iter()
+        .find(|it| it.key == "S-2")
+        .expect("S-2");
+    assert_eq!(started.status, Status::InProgress);
+}

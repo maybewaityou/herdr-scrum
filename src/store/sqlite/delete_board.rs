@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use super::Store;
 use super::boards::is_there;
 use super::error::StoreError;
+use super::joined_boards::guard_not_joined;
 use super::shared_boards::shared_board;
 use crate::domain::Board;
 
@@ -35,11 +36,12 @@ pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("facilitator_mark", ON_THE_BOARD),
     ("board_workspace", ON_THE_BOARD),
     ("shared_board", ON_THE_BOARD),
+    ("joined_board", ON_THE_BOARD),
     ("board", "id = ?1"),
 ];
 
-/// Refuse to delete a board while somebody works on its items, while other Machines see it,
-/// or if it is gone.
+/// Refuse to delete a board while somebody works on its items, while other Machines see it or
+/// it shows the board of one, or if it is gone.
 fn guard_unused(conn: &Connection, board: &Board) -> Result<(), StoreError> {
     if !is_there(conn, board)? {
         return Err(StoreError::BoardNotFound(board.slug.clone()));
@@ -48,6 +50,7 @@ fn guard_unused(conn: &Connection, board: &Board) -> Result<(), StoreError> {
     if shared_board(conn, board.id)?.is_some() {
         return Err(StoreError::BoardShared(board.slug.clone()));
     }
+    guard_not_joined(conn, board.id)?;
     // A step of Automatic Review is named only if no round says more about it.
     let mut stmt = conn.prepare(
         "WITH open_round (item_id, what) AS (
@@ -115,13 +118,19 @@ impl Store {
             return Ok(false);
         }
         guard_unused(&tx, board)?;
-        for (table, condition) in ROWS_OF_A_BOARD {
-            let delete = format!("DELETE FROM {table} WHERE {condition}");
-            tx.execute(&delete, [board.id])?;
-        }
+        delete_rows(&tx, board.id)?;
         tx.commit()?;
         Ok(true)
     }
+}
+
+/// Delete all that belongs to the board alone, and the board itself.
+pub(super) fn delete_rows(conn: &Connection, board_id: i64) -> rusqlite::Result<()> {
+    for (table, condition) in ROWS_OF_A_BOARD {
+        let delete = format!("DELETE FROM {table} WHERE {condition}");
+        conn.execute(&delete, [board_id])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -177,6 +186,7 @@ pub(super) mod tests {
                  INSERT INTO facilitator_mark VALUES ({id}, 'standup', 'today', '');
                  INSERT INTO board_workspace VALUES ({id}, 'socket', 'w9');
                  INSERT INTO shared_board (board_id, hub_board_id) VALUES ({id}, 'b_{slug}');
+                 INSERT INTO joined_board VALUES ({id}, 'j_{slug}', 'there', 'm_mac', 'mac', 0);
                  DROP TABLE new_sprint;
                  DROP TABLE new_item;"
             ))
@@ -212,6 +222,7 @@ pub(super) mod tests {
 
     fn delete(store: &mut Store, board: &Board) -> Result<bool, StoreError> {
         store.unshare_board(board.id)?;
+        store.leave_board(board.id)?;
         let version = store.data_version()?;
         store.delete_board(board, version)
     }

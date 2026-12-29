@@ -23,9 +23,11 @@ use crate::domain::{
     Presence, QueuedStart, ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress,
     SprintSnapshot, Status,
 };
+use crate::service::joined_boards::CopyTrouble;
+use crate::service::live_connection::LiveStatus;
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{BoardOverview, KeptText, SprintPlan, StandupReport};
-use crate::tui::ui::{StatusText, status_text};
+use crate::tui::ui::{StatusText, joined_label, status_text};
 
 /// Which slice of items the board is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -382,11 +384,13 @@ impl BoardColumn {
     }
 }
 
-/// Why there is no card on the board, if the human can do something about it.
+/// Why there is no card on the board, if there is something to say about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoCards {
     /// The board is new.
     NoItems,
+    /// It is that of another Machine, and there is no copy of it here yet.
+    NoCopy,
     /// The filter hides all that the columns have.
     Filtered,
 }
@@ -425,12 +429,30 @@ impl Lasted {
     }
 }
 
+/// What the header says about the copy that a board of another Machine is shown from.
+#[derive(Debug, Clone)]
+pub struct JoinedView {
+    pub main_machine: String,
+    /// When the copy on the screen was made. `None` if there is none yet.
+    pub made_at: Option<Timestamp>,
+    /// Why there is no newer one, or none.
+    pub trouble: Option<CopyTrouble>,
+    /// How the Live Connection is that gets them.
+    pub live: LiveStatus,
+    /// The connection of this computer. [`BoardView::hub`] is that of the Main Machine.
+    pub hub: Option<HubLink>,
+}
+
 #[derive(Debug, Default)]
 pub struct BoardView {
     pub board_name: String,
     /// The board has been deleted while it was open here. Nothing of it is left in this
     /// view, and nothing is read or written for it any more.
     pub is_deleted: bool,
+    /// It was that of another Machine, and this computer had none of its own there.
+    pub was_joined: bool,
+    /// Set if this is the board of another Machine, which can only be looked at here.
+    pub joined: Option<JoinedView>,
     /// Active Product Goal text, shown in the header.
     pub product_goal: Option<String>,
     pub sprint: Option<Sprint>,
@@ -820,8 +842,12 @@ impl BoardView {
                 .is_some_and(|sprint| item.sprint_id == Some(sprint.id))
     }
 
-    /// A closed sprint is shown read-only so history cannot be rewritten.
+    /// The board of another Machine can only be looked at. So can a closed sprint, whose
+    /// history cannot be rewritten.
     pub fn read_only(&self) -> bool {
+        if self.joined.is_some() {
+            return true;
+        }
         match self.sprint_view {
             SprintView::Sprint(_) => self
                 .viewed_sprint()
@@ -902,6 +928,10 @@ impl BoardView {
         let before = std::mem::replace(&mut self.now, now);
         // A step of the Preparation shows its seconds.
         self.pending.values().any(|pending| pending.step.is_some())
+            || self
+                .joined
+                .as_ref()
+                .is_some_and(|joined| joined_label(joined, before) != joined_label(joined, now))
             || self.hub.as_ref().is_some_and(|hub| {
                 let shown = |at| {
                     let machines = hub.machines.iter();
@@ -930,7 +960,10 @@ impl BoardView {
 
     /// How many items wait for the human on the other boards.
     pub fn turns_elsewhere(&self) -> usize {
+        // The copies of joined boards are only kept up to date while they are open, so
+        // what waited there may be long done.
         let others = self.boards.iter().filter(|board| !board.is_open);
+        let others = others.filter(|board| board.overview.joined.is_none());
         others.map(ListedBoard::turns).sum()
     }
 
@@ -1133,6 +1166,9 @@ impl BoardView {
 
     /// `None` if there are cards, or if the columns of this view have nothing to show.
     pub fn no_cards(&self) -> Option<NoCards> {
+        if self.joined.as_ref().is_some_and(|it| it.made_at.is_none()) {
+            return Some(NoCards::NoCopy);
+        }
         if self.no_items {
             return Some(NoCards::NoItems);
         }

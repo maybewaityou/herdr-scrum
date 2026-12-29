@@ -189,7 +189,7 @@ pub(super) fn status_at(database: &Path) -> LiveStatus {
     }
 }
 
-pub(super) fn status(store: &Store) -> LiveStatus {
+pub fn status(store: &Store) -> LiveStatus {
     // Only a database in memory has no path, and that is never connected.
     status_at(store.path().unwrap_or(Path::new("")))
 }
@@ -209,13 +209,6 @@ pub(super) fn forget(store: &Store) {
 /// This does not wait for the step, and cannot fail. If the process does not run, nothing
 /// happens: it begins with a step when it starts, and until then the Background Timer does
 /// one every minute.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "S-110 and S-111 are the first items that have something new to do"
-    )
-)]
 pub fn wake(store: &Store) {
     if let Some(database) = store.path()
         && runs(database)

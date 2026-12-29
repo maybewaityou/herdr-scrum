@@ -18,12 +18,30 @@ pub fn sha256(bytes: &[u8]) -> String {
     to_hex(digest::digest(&digest::SHA256, bytes).as_ref())
 }
 
+/// What has arrived of a file. A download that was interrupted goes on after it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Arrived {
+    pub chunks: usize,
+    pub bytes: Vec<u8>,
+}
+
 impl Hub {
     /// Give the Hub a file that belongs to the board. It only takes the chunks that the Hub
     /// lacks, so after an interruption the same call goes on where the last one stopped.
     ///
-    /// Nothing is tried again here: with a large file, that would take all the time there is.
+    /// What is temporary is not tried again here: with a large file, that would take all the
+    /// time there is. Only a file that has arrived damaged is sent once more.
     pub fn upload(&self, board_id: &str, sha256: &str, file: &[u8]) -> Result<(), HubError> {
+        match self.upload_once(board_id, sha256, file) {
+            // Not if it has another name here as well: that would only repeat the same.
+            Err(HubError::FileMismatch) if self::sha256(file) == sha256 => {
+                self.upload_once(board_id, sha256, file)
+            }
+            result => result,
+        }
+    }
+
+    fn upload_once(&self, board_id: &str, sha256: &str, file: &[u8]) -> Result<(), HubError> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Begun {
@@ -60,11 +78,19 @@ impl Hub {
     }
 
     /// Get a file of the board. It is the one that was asked for, whatever the Hub sends.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "S-110 is the first item that gets a file")
-    )]
+    #[cfg(test)]
     pub fn download(&self, board_id: &str, sha256: &str) -> Result<Vec<u8>, HubError> {
+        self.go_on_with_download(board_id, sha256, &mut Arrived::default())
+    }
+
+    /// The same if a part of the file has already arrived. After an error, `arrived` has what
+    /// there is of it by then, for another attempt.
+    pub fn go_on_with_download(
+        &self,
+        board_id: &str,
+        sha256: &str,
+        arrived: &mut Arrived,
+    ) -> Result<Vec<u8>, HubError> {
         #[derive(Deserialize)]
         struct Chunk {
             data: String,
@@ -72,18 +98,27 @@ impl Hub {
             size: usize,
         }
 
-        let mut file = Vec::new();
-        for index in 0.. {
+        loop {
+            let index = arrived.chunks;
             let input = json!({ "boardId": board_id, "sha256": sha256, "index": index });
-            let chunk: Chunk = self.ask("blobs.get", &Request::Query(input))?;
-            file.extend(STANDARD.decode(&chunk.data).map_err(not_understood)?);
-            if file.len() > chunk.size.min(LARGEST) {
+            let chunk = self.ask("blobs.get", &Request::Query(input));
+            let chunk: Chunk = chunk.map_err(|error| match error {
+                HubError::Refused { code, .. } if code == "NOT_FOUND" => HubError::FileGone,
+                error => error,
+            })?;
+            let data = STANDARD.decode(&chunk.data).map_err(not_understood)?;
+            arrived.bytes.extend(data);
+            arrived.chunks += 1;
+            if arrived.bytes.len() > chunk.size.min(LARGEST) {
+                *arrived = Arrived::default();
                 return Err(HubError::DamagedFile);
             }
-            if index + 1 >= chunk.chunks {
+            if arrived.chunks >= chunk.chunks {
                 break;
             }
         }
+        // Whatever is wrong with it, nothing of it is of any use.
+        let file = std::mem::take(arrived).bytes;
         if self::sha256(&file) != sha256 {
             return Err(HubError::DamagedFile);
         }
@@ -161,7 +196,8 @@ mod tests {
         let (main, id) = shared(&hub);
         let wrong = sha256(b"another");
         let error = main.upload(&id, &wrong, b"file").expect_err("not its name");
-        assert!(matches!(error, HubError::Refused { .. }), "{error}");
+        assert_eq!(error, HubError::FileMismatch);
+        assert_eq!(puts(&hub), 1, "it would be the same again");
 
         let name = sha256(b"file");
         main.upload(&id, &name, b"file").expect("upload");
@@ -173,6 +209,63 @@ mod tests {
             assert_eq!(error, HubError::DamagedFile, "{data}");
         }
         assert_eq!(main.download(&id, &name).expect("download"), b"file");
+    }
+
+    #[test]
+    fn a_file_that_arrives_damaged_is_sent_once_more() {
+        let hub = TestHub::start();
+        hub.set_chunk_size(3);
+        let (main, id) = shared(&hub);
+        let name = sha256(b"a file");
+        hub.damage_uploads(1);
+        main.upload(&id, &name, b"a file").expect("upload");
+        assert_eq!(hub.file("demo", &name), b"a file");
+        assert_eq!(puts(&hub), 2 + 2, "all of it again");
+
+        let name = sha256(b"another");
+        hub.damage_uploads(9);
+        let error = main.upload(&id, &name, b"another").expect_err("damaged");
+        assert_eq!(error, HubError::FileMismatch);
+        assert_eq!(puts(&hub), 4 + 3 + 3);
+    }
+
+    #[test]
+    fn a_download_goes_on_after_what_has_arrived() {
+        let hub = TestHub::start();
+        hub.set_chunk_size(10);
+        let (main, id) = shared(&hub);
+        let file: Vec<u8> = (0..45).collect();
+        let name = sha256(&file);
+        main.upload(&id, &name, &file).expect("upload");
+        let gets = || {
+            let requests = hub.requests();
+            requests.iter().filter(|name| *name == "blobs.get").count()
+        };
+
+        hub.fail_after(3, "blobs.get", Some(Fault::Silence));
+        let hurried = main.within(Duration::from_secs(2));
+        let mut arrived = Arrived::default();
+        let error = hurried.go_on_with_download(&id, &name, &mut arrived);
+        assert_eq!(error, Err(HubError::TimedOut));
+        assert_eq!((arrived.chunks, &*arrived.bytes), (3, &file[..30]));
+        assert_eq!(gets(), 4);
+
+        hub.fail_after(0, "blobs.get", None);
+        let result = main.go_on_with_download(&id, &name, &mut arrived);
+        assert_eq!(result.expect("the rest"), file);
+        assert_eq!((gets(), arrived), (4 + 2, Arrived::default()));
+
+        // What had arrived was not the beginning of this one.
+        let mut wrong = Arrived {
+            chunks: 1,
+            bytes: vec![9; 10],
+        };
+        let error = main.go_on_with_download(&id, &name, &mut wrong);
+        assert_eq!(error, Err(HubError::DamagedFile));
+        assert_eq!(wrong, Arrived::default(), "the next attempt begins anew");
+
+        let gone = main.download(&id, &sha256(b"gone"));
+        assert_eq!(gone, Err(HubError::FileGone));
     }
 
     /// It would take the same chunk again and again.

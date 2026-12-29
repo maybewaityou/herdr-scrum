@@ -1,6 +1,6 @@
 //! The list of all boards, and what the header says about those that are not open.
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
 use super::board::{operations, progress_label, sprint_days};
 use super::i18n::{fill, status_label, tr};
+use super::joined::clock;
 use super::theme::{gray, yellow};
 use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup, draw_popup_list, fit_line};
@@ -46,13 +47,21 @@ pub(super) fn draw_boards(frame: &mut Frame, view: &BoardView, area: Rect) {
 /// In place of the board that was open here until somebody deleted it.
 pub(super) fn draw_deleted(frame: &mut Frame, view: &BoardView, area: Rect) {
     let name = std::slice::from_ref(&view.board_name);
+    let (title, what) = if view.was_joined {
+        (
+            "Board left",
+            "{} is not shown on this computer any more. It is still on its main machine.",
+        )
+    } else {
+        ("Board deleted", "{} has been deleted, with all its items.")
+    };
     let next = if view.boards.is_empty() {
         "There is no other board."
     } else {
         "You can go on with another board."
     };
     let mut lines = vec![
-        Line::from(fill("{} has been deleted, with all its items.", name)),
+        Line::from(fill(what, name)),
         Line::from(tr(
             "This window does not show or change anything for it any more.",
         )),
@@ -72,7 +81,7 @@ pub(super) fn draw_deleted(frame: &mut Frame, view: &BoardView, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" {} ", tr("Board deleted")));
+        .title(format!(" {} ", tr(title)));
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
@@ -119,6 +128,20 @@ fn numbers(board: &ListedBoard, width: usize) -> Line<'static> {
     facts.extend(overview.shared.as_ref().map(|shared| match shared.problem {
         None => Span::styled(tr("shared"), gray),
         Some(_) => Span::styled(tr("copy failed"), warning()),
+    }));
+    // Only the one that is open is kept up to date, so it matters how old the others are.
+    facts.extend(overview.joined.as_ref().map(|joined| {
+        let machine = &joined.joined.main_machine;
+        let text = match joined.made_at {
+            Some(at) => fill("on {}, as of {}", &[machine, &clock(at, Timestamp::now())]),
+            None => fill("on {}, no copy yet", &[machine]),
+        };
+        let style = if joined.trouble.is_some() {
+            warning()
+        } else {
+            gray
+        };
+        Span::styled(text, style)
     }));
     let taken: usize = facts.iter().map(|fact| DOT.len() - 1 + fact.width()).sum();
     let room = width.saturating_sub(INDENT.len() + taken);
@@ -275,6 +298,37 @@ mod tests {
             let rows = rows(&view, 80, 24);
             for (row, end) in [&rows[1], &rows[3], &rows[5]].into_iter().zip(expected) {
                 assert!(row.ends_with(end), "{rows:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_says_where_a_joined_board_is_and_how_old_its_copy_is() {
+        let now = Timestamp::now();
+        let mut boards: Vec<_> = (1..=3).map(|id| listed_board(id, "api")).collect();
+        let troubles = [None, Some("the copy is damaged".to_string()), None];
+        for (board, trouble) in boards.iter_mut().zip(troubles) {
+            board.overview.joined = Some(joined_overview("mac", Some(now), trouble));
+        }
+        boards[2].overview.joined.as_mut().unwrap().made_at = None;
+        let view = view(boards, 3);
+        let time = clock(now, now);
+        for (locale, copy, none) in [
+            (
+                Locale::En,
+                format!("Blocked 1 · on mac, as of {time}"),
+                "Blocked 1 · on mac, no copy yet",
+            ),
+            (
+                Locale::Zh,
+                format!("阻塞 1 · 在主机 mac 上，内容截至 {time}"),
+                "阻塞 1 · 在主机 mac 上，还没有副本",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let rows = rows(&view, 100, 24);
+            for (row, end) in [(1, copy.as_str()), (3, &copy), (5, none)] {
+                assert!(rows[row].ends_with(end), "{rows:?}");
             }
         }
     }

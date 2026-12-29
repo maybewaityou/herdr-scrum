@@ -54,6 +54,22 @@ pub enum StoreError {
     #[error("board {0} is shared: your other machines can see it, and the hub has a copy")]
     BoardShared(String),
 
+    /// The CLI adds how to end that.
+    #[error("board {0} is joined: a board of another machine is shown in its place")]
+    BoardJoined(String),
+
+    /// The items of the board would be out of sight, and nobody would notice.
+    #[error("board {board} already has {items} item(s) here")]
+    BoardHasItems { board: String, items: i64 },
+
+    /// Work that comes from there could not tell where it belongs.
+    #[error("the board is already joined here, in {repo}")]
+    JoinedElsewhere { repo: String },
+
+    /// Its version of the database.
+    #[error("the copy is from a newer version of herdr-scrum (database version {0})")]
+    NewerCopy(i64),
+
     #[error(
         "the board already has an active Product Goal ({0}); mark it achieved or abandoned first"
     )]

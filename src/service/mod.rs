@@ -21,6 +21,7 @@ pub mod focus;
 mod follow_up;
 pub mod hub;
 pub mod increment;
+pub mod joined_boards;
 pub mod live_connection;
 pub mod merge_queue;
 pub mod moves;
@@ -72,7 +73,7 @@ pub use moves::{
     MoveOptions, MoveOutcome, move_many, move_one, report_completion, request_merge, unblock_item,
 };
 pub use notify::{Undelivered, announce, your_turns};
-pub use overview::{BoardOverview, board_overview};
+pub use overview::{BoardOverview, JoinedOverview, board_overview, joined_overview};
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, planner_cwd, requirements_dir, requirements_doc_path,
     run_turn, save_requirements_doc, validate_requirements_document,

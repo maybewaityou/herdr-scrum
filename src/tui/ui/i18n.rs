@@ -427,6 +427,58 @@ translations! {
         "shared" => "已共享",
         "copy failed" => "副本没有送到",
         "shared, copy failed" => "已共享，副本没有送到",
+        // The board of another machine
+        "main machine {}" => "主机 {}",
+        "main machine {} offline {}" => "主机 {} 离线 {}",
+        "{} offline {}" => "{} 离线 {}",
+        "as of {}" => "内容截至 {}",
+        "no copy yet" => "还没有副本",
+        "{}s ago" => "{} 秒前",
+        "{} ago" => "{}前",
+        "hub out of reach" => "连不上同步服务",
+        "hub out of reach for {}" => "连不上同步服务 {}",
+        "not updated" => "内容不会更新",
+        "on {}, as of {}" => "在主机 {} 上，内容截至 {}",
+        "on {}, no copy yet" => "在主机 {} 上，还没有副本",
+        " No copy yet " => " 还没有副本 ",
+        "The board appears here once {} has sent its first copy" => {
+            "主机 {} 送来第一份副本之后，看板就会出现在这里"
+        }
+        "this board is read-only here; change it on its main machine {}" => {
+            "这里只能查看，请在主机 {} 上修改"
+        }
+        "the agents of this board and their changes are on its main machine {}" => {
+            "这块看板的 Agent 和它们的改动都在主机 {} 上"
+        }
+        "this board will not be updated: {}" => "这块看板不会更新：{}",
+        "the hub does not accept this computer any more; run `herdr-scrum hub connect` \
+         with a new connection code" => {
+            "同步服务不再接受这台机器；请用新的连接码运行 `herdr-scrum hub connect`"
+        }
+        "the hub does not know this version of herdr-scrum; `herdr-scrum hub status` \
+         says more" => {
+            "同步服务不认识这里的插件版本；`herdr-scrum hub status` 有详细说明"
+        }
+        "{} has herdr-scrum {} (database version {}), which is newer than {} here ({}); \
+         update the plugin on this computer" => {
+            "主机 {} 上的插件是 {}（数据库版本 {}），比这里的 {}（{}）新；请更新这台机器上的插件"
+        }
+        "the hub does not show this board here any more; `herdr-scrum boards join` joins it \
+         again if it is still shared, `herdr-scrum boards leave` ends it here" => {
+            "同步服务不再让这台机器看这块看板；如果它还在共享，用 `herdr-scrum boards join` 重新加入，\
+             否则用 `herdr-scrum boards leave` 退出"
+        }
+        "a new copy was not accepted: its signature is wrong, so it is not from {}" => {
+            "没有采用新的副本：签名不对，它不是主机 {} 发来的"
+        }
+        "a new copy was not accepted: it is damaged" => "没有采用新的副本：它的内容已损坏",
+        "a copy was not accepted: it is older than the one here" => {
+            "没有采用收到的副本：它比这里的更旧"
+        }
+        "no new copy: {}" => "取不到新的副本：{}",
+        "run `herdr-scrum watch install` to have this board updated: `hub run` does not run here" => {
+            "运行 `herdr-scrum watch install` 才会更新：这台机器上没有运行 `hub run`"
+        }
         "New version · press {} and reopen the board" => "有新版本 · 按 {} 退出后重新打开看板",
         "New version: {}, then reopen" => "有新版本：按 {} 后重新打开",
         "New: {}, then reopen" => "新版：按 {} 后重开",
@@ -986,6 +1038,10 @@ translations! {
         "switched to {}" => "已切换到 {}",
         "switch to {}: {}" => "切换到 {}：{}",
         "Board deleted" => "看板已删除",
+        "Board left" => "已退出看板",
+        "{} is not shown on this computer any more. It is still on its main machine." => {
+            "这台机器不再显示 {}。它还在主机上。"
+        }
         "{} has been deleted, with all its items." => "{} 已被删除，工作项也一起删除了。",
         "This window does not show or change anything for it any more." => {
             "这个窗口不再显示或修改它的内容。"

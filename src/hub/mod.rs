@@ -14,12 +14,12 @@ mod files;
 mod secret;
 mod signature;
 
-pub use boards::{COPY_FORMAT, ListedBoard};
+pub use boards::{COPY_FORMAT, ListedBoard, OfferedCopy};
 pub use client::{CheckedIn, Hub, PROTOCOL};
 pub use code::{ConnectionCode, HubUrl};
 pub use credentials::Credentials;
 pub use error::HubError;
 pub use events::{Listener, ListenerEnded, Pace, Signal};
-pub use files::sha256;
+pub use files::{Arrived, sha256};
 pub use secret::Secret;
 pub use signature::Signed;

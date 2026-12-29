@@ -5,6 +5,7 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
+use super::joined_boards::leave_all;
 use super::{Store, now_rfc3339, parse_rfc3339};
 use crate::domain::{HubLink, HubStop, Machine};
 
@@ -115,6 +116,24 @@ impl Store {
         Ok(())
     }
 
+    /// For a copy, which is told all of this by the computer that shows it.
+    pub(super) fn replace_hub(&mut self, link: &HubLink) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO hub (id, machine_id, name, can_invite, listed_at)
+             VALUES (1, ?1, ?2, ?3, ?4)",
+            params![
+                link.machine_id,
+                link.name,
+                link.can_invite,
+                link.listed_at.map(|at| at.to_string())
+            ],
+        )?;
+        write_machines(&tx, &link.machines)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Record what the Hub has said to the Machine `machine_id`, which this computer is.
     /// Whatever kept it from asking is over with that.
     ///
@@ -161,10 +180,11 @@ impl Store {
         Ok(())
     }
 
-    /// Forget the connection, all Machines and which boards were shared through it. `false`
-    /// if there was none.
+    /// Forget the connection, all Machines, and which boards were shared or joined through it.
+    /// `false` if there was none.
     pub fn forget_hub(&mut self) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
+        leave_all(&tx)?;
         let forgotten = tx.execute("DELETE FROM hub", [])? > 0;
         tx.execute("DELETE FROM machine", [])?;
         tx.execute("DELETE FROM shared_board", [])?;

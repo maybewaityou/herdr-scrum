@@ -316,6 +316,9 @@ impl App {
     }
 
     pub(super) fn undo_last_move(&mut self) {
+        if self.guard_on_main_machine() {
+            return;
+        }
         let Some(undo) = self.last_move.clone() else {
             self.view.info(status_text!("nothing to undo"));
             return;

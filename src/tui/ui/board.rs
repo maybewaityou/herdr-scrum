@@ -13,6 +13,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use super::boards::work_elsewhere;
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
+use super::joined::{joined_label, joined_problem};
 use super::machines::{MACHINE_MARK, machine_color, machine_on_card};
 use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
 use super::wrap::{clamped, hanging, wrapped};
@@ -159,6 +160,9 @@ fn shared_label(shared: &SharedBoard) -> (&'static str, bool) {
 /// key that closes an overdue sprint, the names of the sprint and the board, whether the
 /// board is shared, the Product Goal, and the dates.
 ///
+/// That a board can only be looked at, and how old its copy is, matters more than all of
+/// these.
+///
 /// Where the human can change to other boards, the name of this one matters more than
 /// that of its sprint, and more than a view that is the usual one.
 fn title_line(view: &BoardView, width: usize) -> Line<'static> {
@@ -221,6 +225,18 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
     title.push_span(turns_elsewhere(view, left, wanted));
     title.push_span(GAP);
     let mut room = Room(width.saturating_sub(title.width() + taken));
+    let joined = view.joined.as_ref().and_then(|joined| {
+        let label = joined_label(joined, view.now);
+        let least = name.min(LEAST) + dot;
+        let mut texts = label.texts.iter();
+        let text = texts.find(|text| Span::raw(*text).width() + least <= room.0)?;
+        let style = if label.is_warning {
+            bold.fg(yellow())
+        } else {
+            bold
+        };
+        Some(Span::styled(room.take_whole(text, dot)?, style))
+    });
 
     let mut board = None;
     let mut before = 0;
@@ -236,7 +252,8 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
         room.0 = room.0.saturating_sub(before + shown.width());
         shown
     };
-    let close = overdue.and_then(|_| room.take_whole(tr("X to close"), dot));
+    let close = overdue.filter(|_| view.joined.is_none());
+    let close = close.and_then(|_| room.take_whole(tr("X to close"), dot));
     // The view of a sprint names it already.
     let named = sprint.filter(|_| !matches!(view.sprint_view, SprintView::Sprint(_)));
     let name = named.and_then(|sprint| room.take(&sprint.name, dot, LEAST));
@@ -251,16 +268,13 @@ fn title_line(view: &BoardView, width: usize) -> Line<'static> {
         };
         Some(Span::styled(room.take_whole(label, dot)?, style))
     });
-    if let Some(board) = board {
+    let board = board.map(Span::raw).into_iter();
+    let named = board.chain(joined).chain(shared);
+    let mut named: Vec<Span> = named.flat_map(|name| [Span::raw(DOT), name]).collect();
+    if !named.is_empty() {
         let separator = if shown.width() > 0 { SEPARATOR } else { "" };
-        let mut named = vec![Span::raw(board)];
-        named.extend(
-            shared
-                .into_iter()
-                .flat_map(|shared| [Span::raw(DOT), shared]),
-        );
         named.push(Span::raw(separator));
-        shown.spans.splice(0..0, named);
+        shown.spans.splice(0..0, named.into_iter().skip(1));
     }
     let goal = view.product_goal.as_ref().and_then(|goal| {
         let goal = fit_line(Line::from(format!("◆ {goal}")), LONGEST_GOAL);
@@ -376,6 +390,8 @@ fn status_line(view: &BoardView) -> Line<'static> {
         parts.push((fill("{} marked", &[count]), Style::default().fg(green())));
     }
     parts.push((operations(&view.pending), Style::default().fg(yellow())));
+    let problem = view.joined.as_ref().and_then(joined_problem);
+    parts.push((problem.unwrap_or_default().to_string(), style(true)));
     parts.push((view.notice.to_string(), style(view.notice_is_error)));
     parts.push((work_elsewhere(view), Style::default().fg(yellow())));
     parts.push((item_count(view), style(false)));

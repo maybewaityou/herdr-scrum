@@ -21,12 +21,12 @@ use crate::config::Config;
 use crate::domain::{Board, COPY_INTERVAL, SharedBoard};
 use crate::hub::{COPY_FORMAT, Credentials, Hub, HubError, ListedBoard, Signed, sha256};
 use crate::process;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 
 /// How long all copies of one step may take. A Hub far away needs longer for a whole file
-/// than for a question, but neither the rest of the step nor another process that wants to do
-/// it must wait for minutes. A copy that is not through by then goes on with the next step.
-const COPY_LIMIT: Duration = Duration::from_secs(20);
+/// than for a question, but the others must not take this Machine for Offline meanwhile. A
+/// copy that is not through by then goes on with the next step, unless the board has changed.
+const COPY_LIMIT: Duration = Duration::from_secs(60);
 
 /// Higher ones take several times as long for a few percent.
 const COMPRESSION: u8 = 6;
@@ -35,6 +35,9 @@ const COMPRESSION: u8 = 6;
 /// this repairs what the Hub does not know any more.
 pub fn share(store: &mut Store, board: &Board, config: &Config) -> anyhow::Result<()> {
     let (credentials, link) = connection(store)?;
+    if store.joined_board(board.id)?.is_some() {
+        return Err(StoreError::BoardJoined(board.slug.clone()).into());
+    }
     if missing_repo(board).is_some() {
         bail!(
             "board {} cannot be shared: there is no directory at its repository {} any more",
@@ -81,7 +84,7 @@ pub fn unshare(store: &mut Store, board: &Board) -> anyhow::Result<bool> {
 
 /// The first commit of a repository, by which another Machine knows its own clone of it. If
 /// there are several, it is the last one that Git names, as the protocol wants it.
-fn root_commit(repo: &Path, base: Option<&str>) -> anyhow::Result<String> {
+pub(super) fn root_commit(repo: &Path, base: Option<&str>) -> anyhow::Result<String> {
     let git = |args: &[&str]| -> anyhow::Result<String> {
         let output = process::output(Command::new("git").arg("-C").arg(repo).args(args))
             .context("run git")?;
@@ -200,7 +203,6 @@ fn hand_over_copy(
             store.record_copy_problem(board, None)?;
         }
     } else {
-        hub.upload(&board.hub_id, &name, &file)?;
         let payload = json!({
             "format": COPY_FORMAT,
             "made_at": at.to_string(),
@@ -217,15 +219,23 @@ fn hand_over_copy(
             ..Signed::default()
         };
         let signature = signed.sign(&credentials.key)?;
-        hub.set_copy(&board.hub_id, &name, &payload, &signature)?;
-        store.record_copy(board, at, &name)?;
+        hub.upload(&board.hub_id, &name, &file)?;
+        match hub.set_copy(&board.hub_id, &name, &payload, &signature) {
+            // The Hub has cleaned up in between.
+            Err(HubError::FileIncomplete) => {
+                hub.upload(&board.hub_id, &name, &file)?;
+                hub.set_copy(&board.hub_id, &name, &payload, &signature)?;
+            }
+            result => result?,
+        }
+        store.record_copy(board, at, &name, board.stays(at, file.len()))?;
     }
     store.remember_copy(board.board_id, version);
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     use std::sync::Barrier;
@@ -243,7 +253,7 @@ mod tests {
     use crate::service::live_connection;
     use crate::test_hub::{Copy, Fault, TestHub};
 
-    fn git(repo: &Path, args: &[&str]) -> String {
+    pub fn git(repo: &Path, args: &[&str]) -> String {
         let mut git = Command::new("git");
         git.arg("-C").arg(repo).args(args);
         for (role, name) in [("AUTHOR", "a"), ("COMMITTER", "c")] {
@@ -257,7 +267,7 @@ mod tests {
     }
 
     /// A board for a new repository with one commit, whose id is returned as well.
-    fn board(computer: &mut Computer, slug: &str) -> (Board, String) {
+    pub fn board(computer: &mut Computer, slug: &str) -> (Board, String) {
         let repo = computer.dir.path().join(slug);
         std::fs::create_dir(&repo).expect("a directory");
         git(&repo, &["init", "-q", "-b", "main"]);
@@ -266,7 +276,7 @@ mod tests {
         (board.expect("a board"), git(&repo, &["rev-parse", "HEAD"]))
     }
 
-    fn add_item(store: &mut Store, board: &Board, title: &str) {
+    pub fn add_item(store: &mut Store, board: &Board, title: &str) {
         let item = NewItem {
             kind: ItemKind::Task,
             title: title.to_string(),
@@ -290,7 +300,7 @@ mod tests {
     }
 
     /// A computer that shares the board `demo`.
-    fn main_machine(hub: &TestHub) -> (Computer, Board) {
+    pub fn main_machine(hub: &TestHub) -> (Computer, Board) {
         let mut mac = Computer::first(hub, "mac");
         let (demo, _) = board(&mut mac, "demo");
         share(&mut mac.store, &demo, &Config::default()).expect("share");
@@ -319,14 +329,14 @@ mod tests {
     }
 
     /// Act as if the last copy and the last attempt had been a minute earlier.
-    fn let_a_minute_pass(computer: &Computer) {
+    pub fn let_a_minute_pass(computer: &Computer) {
         let path = computer.dir.path().join("scrum.db");
         let mut store = Store::open(&path).expect("open");
         let minute = SignedDuration::from_mins(1);
         for board in store.shared_boards().expect("list") {
             if let (Some(at), Some(sha256)) = (board.copied_at, &board.copied_sha256) {
                 store
-                    .record_copy(&board, at - minute, sha256)
+                    .record_copy(&board, at - minute, sha256, COPY_INTERVAL)
                     .expect("record");
             }
             if let Some(mut problem) = board.problem.clone() {
@@ -586,6 +596,33 @@ mod tests {
         let requests = hub.requests().split_off(before);
         let puts = requests.iter().filter(|name| *name == "blobs.put").count();
         assert_eq!(puts, size.div_ceil(1000) - 2);
+    }
+
+    #[test]
+    fn a_file_that_the_hub_has_cleaned_up_or_damaged_is_sent_again() {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        hub.watch("demo", true);
+        hub.clean_up_before_copy();
+        assert_eq!(mac.check_in().expect("check in"), SOON);
+        assert_eq!(problem(&mac), None);
+        assert_eq!(titles(&hub, "demo"), [""; 0]);
+
+        let_a_minute_pass(&mac);
+        add_item(&mut mac.store, &demo, "one");
+        hub.damage_uploads(1);
+        assert_eq!(mac.check_in().expect("check in"), SOON);
+        assert_eq!(problem(&mac), None);
+        assert_eq!(titles(&hub, "demo"), ["one"]);
+
+        // Something is wrong for good, so the user learns of it.
+        let_a_minute_pass(&mac);
+        add_item(&mut mac.store, &demo, "two");
+        hub.damage_uploads(2);
+        mac.check_in().expect("check in");
+        let says = problem(&mac).expect("a problem");
+        assert!(says.contains("arrived damaged"), "{says}");
+        assert_eq!(titles(&hub, "demo"), ["one"], "the last one stays");
     }
 
     #[test]
