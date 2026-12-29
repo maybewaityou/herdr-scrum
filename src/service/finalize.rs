@@ -716,12 +716,12 @@ fn guard_reviewed(
     }
 }
 
-/// Wait until no other finalizer merges in this repository, and keep the next one
-/// waiting until the returned file is dropped.
+/// Wait until nobody else moves a branch of this repository to what was merged, and keep
+/// the next one waiting until the returned file is dropped.
 ///
 /// Git releases the index of a checkout before it moves the branch. Two
 /// fast-forwards at once could end with the branch of one and the files of both.
-fn take_turn(repo: &Path) -> anyhow::Result<File> {
+pub(super) fn take_turn(repo: &Path) -> anyhow::Result<File> {
     let directory = git(repo, &["rev-parse", "--git-common-dir"])?;
     let directory = repo.join(String::from_utf8_lossy(&directory).trim());
     File::open(&directory)

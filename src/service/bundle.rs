@@ -22,6 +22,7 @@ use std::process::{Command, Output, Stdio};
 
 use anyhow::{Context, anyhow};
 use ring::digest;
+use tempfile::TempDir;
 
 use super::finalize::{branch_is_merged, rev_parse};
 use crate::process;
@@ -157,8 +158,7 @@ pub fn receive(
     };
     // This also fails if `repo` is not a repository. After that, a commit that Git cannot
     // read is one that is missing.
-    let objects = git(repo, &["rev-parse", "--git-path", "objects"])?;
-    let objects = std::path::absolute(repo.join(line_of(&objects))).context("find the objects")?;
+    let objects = objects_of(repo)?;
 
     if !has(repo, commit)? {
         let Some((bundle, header)) = header else {
@@ -250,14 +250,10 @@ impl Header {
 /// is there.
 ///
 /// Git would leave its temporary files among the objects if it failed, also with `git fetch`.
-/// So it unpacks into a directory of its own first, as it does itself for a push. If this
-/// process is killed, `git gc` removes that directory later, because of its name.
+/// So it unpacks into a directory of its own first, as it does itself for a push.
 fn unpack(repo: &Path, objects: &Path, file: &Path, commit: &str) -> anyhow::Result<()> {
     let context = || format!("unpack a Bundle in {}", objects.display());
-    let own = tempfile::Builder::new()
-        .prefix("tmp_objdir-scrum-")
-        .tempdir_in(objects)
-        .with_context(context)?;
+    let own = directory_in(objects)?;
     fs::create_dir(own.path().join("info")).with_context(context)?;
     // Where the objects are that the Bundle builds on, relative to `own`.
     fs::write(own.path().join("info/alternates"), "..\n").with_context(context)?;
@@ -289,6 +285,21 @@ fn unpack(repo: &Path, objects: &Path, file: &Path, commit: &str) -> anyhow::Res
     Ok(())
 }
 
+/// Where the repository keeps its objects, as an absolute path.
+pub(super) fn objects_of(repo: &Path) -> anyhow::Result<PathBuf> {
+    let objects = git(repo, &["rev-parse", "--git-path", "objects"])?;
+    std::path::absolute(repo.join(line_of(&objects))).context("find the objects")
+}
+
+/// A temporary directory next to the `objects`. If this process is killed, `git gc` removes
+/// it later, because of its name.
+pub(super) fn directory_in(objects: &Path) -> anyhow::Result<TempDir> {
+    tempfile::Builder::new()
+        .prefix("tmp_objdir-scrum-")
+        .tempdir_in(objects)
+        .with_context(|| format!("create a directory in {}", objects.display()))
+}
+
 /// Whether the commit is here, with everything that it consists of and its whole history.
 fn has(repo: &Path, commit: &str) -> anyhow::Result<bool> {
     if !is_commit_id(commit) {
@@ -312,9 +323,22 @@ fn point(repo: &Path, reference: &str, commit: &str) -> anyhow::Result<Change> {
         Some(before) => Change::Rewritten { before },
     };
 
-    // A hook of the user could refuse this. Those that are defined in the settings, which
-    // Git 2.54 introduced, can only be turned off one by one.
+    let settings = without_hooks(repo);
+    let mut args: Vec<&str> = settings.iter().map(String::as_str).collect();
+    // Not through a symbolic reference, which could lead to a branch. The log tells later
+    // which commits have come from the other Machine, and the user may have turned it off.
+    args.extend(["update-ref", "--no-deref", "--create-reflog"]);
+    args.extend(["-m", "received through the hub", reference, commit]);
+    git(repo, &args)?;
+    Ok(change)
+}
+
+/// The arguments that keep Git from running the hooks of the user, one of which could refuse
+/// what it is asked to do. They come before the command.
+pub(super) fn without_hooks(repo: &Path) -> Vec<String> {
     let mut settings = vec!["core.hooksPath=/dev/null".to_string()];
+    // Those that are defined in the settings, which Git 2.54 introduced, can only be turned
+    // off one by one.
     let hooks = ["config", "--null", "--name-only", "--get-regexp"];
     // It also fails if there are none.
     let hooks = git(repo, &[&hooks[..], &[r"^hook\..*\.event$"]].concat()).unwrap_or_default();
@@ -323,12 +347,8 @@ fn point(repo: &Path, reference: &str, commit: &str) -> anyhow::Result<Change> {
             .split('\0')
             .filter_map(|name| Some(format!("{}.enabled=false", name.strip_suffix(".event")?))),
     );
-    let mut args: Vec<&str> = settings.iter().flat_map(|it| ["-c", it]).collect();
-    // Not through a symbolic reference, which could lead to a branch.
-    args.extend(["update-ref", "--no-deref", "-m", "received through the hub"]);
-    args.extend([reference, commit]);
-    git(repo, &args)?;
-    Ok(change)
+    let with_option = |setting| ["-c".to_string(), setting];
+    settings.into_iter().flat_map(with_option).collect()
 }
 
 fn sha256_of(file: &Path) -> io::Result<String> {
@@ -351,27 +371,27 @@ fn is_commit_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(is_digit)
 }
 
-fn line_of(output: &[u8]) -> String {
+pub(super) fn line_of(output: &[u8]) -> String {
     String::from_utf8_lossy(output)
         .trim_end_matches('\n')
         .to_string()
 }
 
 /// Git, without the replacements of commits that only this repository knows.
-fn command(repo: &Path, args: &[&str]) -> Command {
+pub(super) fn command(repo: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command.arg("--no-replace-objects").arg("-C").arg(repo);
     command.args(args);
     command
 }
 
-fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+pub(super) fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
     let mut command = command(repo, args);
     let output = process::output(&mut command);
     finished(&command, output)
 }
 
-fn finished(command: &Command, output: io::Result<Output>) -> anyhow::Result<Vec<u8>> {
+pub(super) fn finished(command: &Command, output: io::Result<Output>) -> anyhow::Result<Vec<u8>> {
     let name = || {
         let args = command.get_args().map(|arg| arg.to_string_lossy());
         format!("git {}", args.collect::<Vec<_>>().join(" "))
@@ -385,7 +405,7 @@ fn finished(command: &Command, output: io::Result<Output>) -> anyhow::Result<Vec
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     use std::collections::BTreeMap;
@@ -484,12 +504,12 @@ mod tests {
         pack(repo, branch, &theirs, to).expect("pack")
     }
 
-    fn path(path: &Path) -> &str {
+    pub(in crate::service) fn path(path: &Path) -> &str {
         path.to_str().expect("utf8")
     }
 
     /// Shadows the function that the module uses, which tests are not to depend on.
-    fn git(repo: &Path, args: &[&str]) -> String {
+    pub(in crate::service) fn git(repo: &Path, args: &[&str]) -> String {
         let output = process::output(Command::new("git").arg("-C").arg(repo).args(args));
         let output = output.expect("run git");
         let error = String::from_utf8_lossy(&output.stderr);
@@ -497,14 +517,14 @@ mod tests {
         line_of(&output.stdout)
     }
 
-    fn identify(repo: &Path) {
+    pub(in crate::service) fn identify(repo: &Path) {
         git(repo, &["config", "user.email", "test@example.com"]);
         git(repo, &["config", "user.name", "Test"]);
         git(repo, &["config", "commit.gpgSign", "false"]);
     }
 
     /// Commit a new file called `name`.
-    fn commit(repo: &Path, name: &str) -> String {
+    pub(in crate::service) fn commit(repo: &Path, name: &str) -> String {
         fs::write(repo.join(name), name.repeat(100)).expect("write");
         git(repo, &["add", name]);
         git(repo, &["commit", "-q", "-m", name]);
@@ -516,7 +536,7 @@ mod tests {
     }
 
     /// Every file in `dir`, also those of Git, with its content.
-    fn everything_in(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    pub(in crate::service) fn everything_in(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         let mut files = BTreeMap::new();
         let mut directories = vec![dir.to_path_buf()];
         while let Some(directory) = directories.pop() {
