@@ -205,7 +205,21 @@ mod tests {
             payload: "{}".to_string(),
             signature: "ab".to_string(),
         };
-        assert_eq!(other.copy(&id), Ok(Some(offered)));
+        assert_eq!(other.copy(&id), Ok(Some(offered.clone())));
+        let [longest, signature] = [256 * 1024, 256].map(|size| "x".repeat(size));
+        for (payload, signature) in [
+            (&*format!("{longest}x"), &*signature),
+            (&longest, &format!("{signature}x")),
+            ("", "ab"),
+            ("{}", ""),
+            ("{}\0", "ab"),
+        ] {
+            let error = main.set_copy(&id, &offered.file, payload, signature);
+            assert!(matches!(error, Err(HubError::Refused { .. })), "{error:?}");
+        }
+        assert_eq!(other.copy(&id), Ok(Some(offered.clone())), "as before");
+        main.set_copy(&id, &offered.file, &longest, &signature)
+            .expect("not too long");
 
         for _ in 0..2 {
             other.leave_board(&id).expect("the second time as well");
