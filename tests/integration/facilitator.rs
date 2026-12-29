@@ -303,7 +303,7 @@ fn an_overdue_sprint_is_announced_once_a_day_until_it_is_over() {
     let command = notifier(temp.path(), &notifications);
     let settings = format!(
         "[notifications]\ncommand = \"{command}\"\n\
-         [facilitator]\nenabled = true\nstandup_at = \"\"\n"
+         [facilitator]\nenabled = true\nstandup_at = \"off\"\n"
     );
     write_config(&config, &settings);
     let start = |name: &str| {
