@@ -171,6 +171,14 @@ _Avoid_: Checkpoint, snapshot, draft, partial report
 The commits of a branch that another **Machine** lacks, in one file on its way there through the **Hub**. What arrives is checked and kept apart from the branches, so receiving it changes the work of nobody. In Chinese it is 提交包.
 _Avoid_: Patch, archive, package
 
+**Received Commits**:
+The commits on the **Base Branch** of a **Machine** that have come from the **Main Machine**. The program remembers which they are, so that after the history was rewritten there it can tell them from the human's own. In Chinese they are 来自主机的提交.
+_Avoid_: Synced commits, upstream commits, foreign commits
+
+**Hidden Change**:
+A change to a file that `git status` does not show, because the human has told Git so with `--skip-worktree` or `--assume-unchanged`. It counts as an uncommitted change if the **Main Machine** has changed the file too. In Chinese it is 藏起来的改动.
+_Avoid_: Ignored change, local override, invisible file
+
 **Offline**:
 The state of a **Machine** that the **Hub** has not heard from for two and a half minutes. It says nothing about the agents there, which may be at work. In Chinese it is 离线.
 _Avoid_: Gone, dead, down

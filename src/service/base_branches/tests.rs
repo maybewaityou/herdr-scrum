@@ -276,7 +276,10 @@ fn the_work_of_the_human_stays_as_it_is_until_they_are_done_with_it() {
     assert_eq!(changed, "not committed");
     let checkout = mini.clone.canonicalize().expect("the clone");
     let reasons = [
-        Reason::UncommittedChanges { checkout },
+        Reason::UncommittedChanges {
+            checkout,
+            hidden: Vec::new(),
+        },
         Reason::OwnCommits(1),
     ];
     for ((outcome, reason), other) in stayed.into_iter().zip(reasons).zip([&mini, &air]) {

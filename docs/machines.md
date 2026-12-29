@@ -374,7 +374,8 @@ GitHub or pushed to it.
 
 **Nothing of yours is overwritten.** The branch of the other machine stays as it is while
 
-- a checkout that is on it has uncommitted changes, or untracked files where new ones belong;
+- a checkout that is on it has uncommitted changes, or untracked files where new ones belong.
+  This includes [changes that `git status` does not show](#hidden-changes);
 - a merge, rebase or cherry-pick on it is not finished;
 - it has commits that the main machine does not have;
 - it has commits that are not on the branch of the main machine any more, because the history
@@ -391,7 +392,24 @@ herdr-scrum hub follow            # or name the board: hub follow demo
 
 After a rewritten history it is up to you what to keep. `git log hub/main..main` lists what is
 only on this machine. If you need none of it, run `git reset --keep hub/main` with `main`
-checked out.
+checked out. How many of these commits are your own, `hub status` says also months later, when Git
+has forgotten where `hub/main` was before.
+
+<a id="hidden-changes"></a>**Changes that `git status` does not show.** If you have hidden a file
+with `git update-index --skip-worktree` or `--assume-unchanged`, your change to it stays, and the
+branch follows as long as the main machine does not change that file. Once it does, the branch
+stays, and the reason names the file. `git ls-files -v` marks such files with an `S` or a small
+letter. To let the branch follow, show the file again and then commit, stash or undo your change:
+
+```bash
+git update-index --no-skip-worktree config.local
+git update-index --no-assume-unchanged config.local
+```
+
+**If writing the files fails in the middle,** for example because the disk is full or Git LFS has
+lost its connection, everything is put back as it was, and it is tried again a minute later. What
+you have changed in the meantime is not touched. If a file cannot be put back either, the reason
+says that it is not a change of yours, and gives the command that puts it aside with `git stash`.
 
 **How far each machine is.** `hub status` on the main machine says it for all that have joined
 the board, as far as they have told:
