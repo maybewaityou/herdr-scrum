@@ -21,8 +21,8 @@ use crate::service::retro::RetroDraft;
 use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
     RunningBuild, StartOutcome, Undelivered, agent_statuses, announce, arrived_reports,
-    cleanup_finished_rounds, exceeded_limits, refresh_changed_badges, refresh_workspace_summary,
-    release_items, sync_agents, unsaved_items, your_turns,
+    chosen_queue, cleanup_finished_rounds, exceeded_limits, refresh_changed_badges,
+    refresh_workspace_summary, release_items, sync_agents, unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -30,6 +30,7 @@ use crate::tui::ui::{self, StatusText, status_text};
 mod agents;
 #[cfg(test)]
 mod another_session_tests;
+mod away;
 mod boards;
 mod dependencies;
 #[cfg(test)]
@@ -76,6 +77,7 @@ pub use self::forms::{
     SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
 };
 // Only the UI tests name these directly.
+pub use self::away::AwayDialog;
 #[cfg(test)]
 pub use self::forms::{DropdownTarget, PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
@@ -752,7 +754,7 @@ impl App {
             Ok(finalizes) => self.view.finalizes = finalizes,
             Err(error) => problems.push(status_text!("finalizes: {}", error)),
         }
-        match self.store.start_queue(self.board.id) {
+        match chosen_queue(&self.store, &self.board, &self.config) {
             Ok(queue) => {
                 let queue = queue
                     .into_iter()
@@ -778,6 +780,7 @@ impl App {
         }
         problems.extend(self.refresh_round_dialog());
         problems.extend(self.refresh_take_back());
+        problems.extend(self.refresh_away());
         self.refresh_start_form();
         match self.store.current_checks(self.board.id) {
             Ok(checks) => self.view.checks = checks,

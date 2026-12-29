@@ -31,9 +31,11 @@ mod finalize;
 mod finished_elsewhere;
 mod follow_ups;
 mod goals;
+mod hand_over;
 mod hub;
 mod items;
 mod joined_boards;
+mod machine_choice;
 mod machine_commits;
 mod machines;
 mod merge_queue;
@@ -71,6 +73,7 @@ pub use self::completion::{IncomingReport, NewReport, RecordedReport};
 pub use self::dispatch_progress::Starting;
 pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
+pub use self::hand_over::{HandOver, NotThere, WentOn, WorkGoesOn};
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
 pub use self::joined_boards::NewJoin;
 pub use self::merge_queue::NewMerge;
@@ -87,7 +90,7 @@ pub use self::sent_progress::{DueProgress, KnownProgress};
 pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprint_plan::ReusedItem;
 pub use self::sprints::{SprintEdit, SprintFilter};
-pub use self::start_queue::{NewQueuedStart, NewStarts};
+pub use self::start_queue::{NewQueuedStart, NewStarts, StartAt};
 pub use self::take_back::ItemElsewhere;
 #[cfg(test)]
 pub use self::test_support::{

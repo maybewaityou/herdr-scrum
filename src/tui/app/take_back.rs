@@ -1,9 +1,10 @@
 //! Taking an item back from the Machine that it is at, after the board has said what follows
 //! from that.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::App;
+use super::away::is_away_key;
 use crate::domain::Item;
 use crate::service::take_back::{TakeBack, take_back};
 use crate::store::StoreError;
@@ -54,10 +55,17 @@ impl App {
         }
     }
 
-    pub(super) fn key_take_back(&mut self, code: KeyCode) {
+    pub(super) fn key_take_back(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         let Some(dialog) = &self.view.take_back else {
             return;
         };
+        if let Some(there) = &dialog.there
+            && is_away_key(code, modifiers)
+        {
+            let machine = there.machine.clone();
+            self.send_away_or_call_back(&machine);
+            return;
+        }
         let is_there = dialog.there.is_some();
         let key = dialog.item_key.clone();
         match code {
@@ -107,8 +115,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use crossterm::event::KeyModifiers;
 
     use crate::domain::Status;
     use crate::store::dispatched_to_mini;

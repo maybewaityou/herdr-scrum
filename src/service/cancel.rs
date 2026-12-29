@@ -3,6 +3,7 @@
 
 use super::auto_review::{self, Progress};
 use super::live_connection;
+use super::machine_choice::machine_rules;
 use super::notify::{Undelivered, announce};
 use super::queue;
 use super::refusal::Refusal;
@@ -255,7 +256,12 @@ impl Round {
 
     /// The same round as it is now, which others may have ended. Once an item is dispatched from
     /// the queue, its start goes on at the other Machine.
-    pub fn reload(&mut self, store: &Store) -> Result<(), StoreError> {
+    pub fn reload(
+        &mut self,
+        store: &Store,
+        board: &Board,
+        config: &Config,
+    ) -> Result<(), StoreError> {
         match self {
             Self::Review(review) => {
                 if let Some(now) = store.review_by_id(review.id)? {
@@ -268,7 +274,8 @@ impl Round {
                 }
             }
             Self::Start(queued) => {
-                if let Some(now) = store.queued_start_by_id(queued.id)? {
+                let rules = machine_rules(store, board, config)?;
+                if let Some(now) = store.queued_start_by_id(queued.id, &rules)? {
                     *queued = now;
                 }
                 let dispatch = match queued.state {
@@ -329,8 +336,9 @@ pub fn cancel_round(
         }
         Round::Start(queued) => {
             // It may have been dispatched in this moment. That is what they did not want.
+            let may_be_gone = queued.machine().is_some() || queued.choice.is_some();
             let cancelled = store.unqueue_start(queued.id, None)?
-                || queued.machine().is_some() && cancel_dispatch_of(store, board, key)?;
+                || may_be_gone && cancel_dispatch_of(store, board, key)?;
             let next = queue::advance(store, &Herdr::new(), board, config);
             warnings = next.warnings;
             cancelled
@@ -342,7 +350,7 @@ pub fn cancel_round(
             cancelled
         }
     };
-    round.reload(store)?;
+    round.reload(store, board, config)?;
     Ok(CancelledRound {
         round,
         cancelled,

@@ -1144,8 +1144,16 @@ impl<'a> Conductor<'a> {
         match returned {
             Ok(outcome) => {
                 let status = outcome.item.status.label();
-                let who = outcome.machine.as_ref().unwrap_or(&outcome.agent);
-                let _ = writeln!(out, "{key} is {status} again, with {who}");
+                let _ = match &outcome.handed_over_from {
+                    Some(from) => writeln!(
+                        out,
+                        "{key} is {status} again, for another machine than {from}, which is away"
+                    ),
+                    None => {
+                        let who = outcome.machine.as_ref().unwrap_or(&outcome.agent);
+                        writeln!(out, "{key} is {status} again, with {who}")
+                    }
+                };
                 for warning in &outcome.warnings {
                     let _ = writeln!(out, "warning: {warning}");
                 }

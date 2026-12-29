@@ -1,5 +1,5 @@
 //! Which Machines get new items: the human can exclude one in the settings of the Main Machine
-//! (`[machines.NAME] assign = false`).
+//! (`[machines.NAME] assign = false`), or [send it away](super::away) for a while.
 //!
 //! The store does not know the settings. So whoever assigns an item, or starts one, asks here
 //! first. What is at work on an Excluded Machine already goes on: it is reported, returned for
@@ -7,26 +7,42 @@
 
 use std::collections::BTreeSet;
 
+use jiff::{SignedDuration, Timestamp};
+
 use super::planner::SprintPlan;
 use super::refusal::Refusal;
 use crate::config::Config;
-use crate::domain::{Board, Item};
+use crate::domain::{Board, HubLink, Item};
 use crate::store::{ItemEdit, Store, StoreError};
 
-/// Refuse to assign an item, which is assigned to `from`, to an Excluded Machine. If it is
-/// assigned to that already, nothing changes.
+/// Refuse to assign an item, which is assigned to `from`, to an Excluded Machine, or to one that
+/// is away. If it is assigned to that already, nothing changes.
 pub fn guard_assignable(
+    store: &Store,
     config: &Config,
     from: Option<&str>,
     to: Option<&str>,
-) -> Result<(), Refusal> {
-    match to.map(str::trim) {
-        Some(machine) if from != Some(machine) && !config.machine(machine).assign => {
-            let machine = machine.to_string();
-            Err(Refusal::MachineExcluded { machine })
-        }
-        _ => Ok(()),
+) -> anyhow::Result<()> {
+    let to = to.map(str::trim);
+    let Some(machine) = to.filter(|machine| from != Some(machine)) else {
+        return Ok(());
+    };
+    if !config.machine(machine).assign {
+        let machine = machine.to_string();
+        return Err(Refusal::MachineExcluded { machine }.into());
     }
+    if let Some(lasted) = away_for(store.hub()?.as_ref(), machine) {
+        let machine = machine.to_string();
+        return Err(Refusal::MachineAway { machine, lasted }.into());
+    }
+    Ok(())
+}
+
+/// For how long the Machine has been away, if it is.
+fn away_for(link: Option<&HubLink>, machine: &str) -> Option<SignedDuration> {
+    let away = link?.away(machine)?;
+    // The clock may have been set back.
+    Some(Timestamp::now().duration_since(away.since)).map(|lasted| lasted.max(SignedDuration::ZERO))
 }
 
 /// Assign the items to `machine`, or to none: all of them, or none if one is refused.
@@ -40,7 +56,7 @@ pub fn assign_items(
     for key in keys {
         let item = store.get_item(board.id, key)?;
         let from = item.as_ref().and_then(|item| item.machine.as_deref());
-        guard_assignable(config, from, machine)?;
+        guard_assignable(store, config, from, machine)?;
     }
     Ok(store.assign_items(board.id, keys, machine)?)
 }
@@ -56,7 +72,7 @@ pub fn update_item(
     if let Some(to) = &edit.machine {
         let item = store.get_item(board.id, key)?;
         let from = item.as_ref().and_then(|item| item.machine.as_deref());
-        guard_assignable(config, from, to.as_deref())?;
+        guard_assignable(store, config, from, to.as_deref())?;
     }
     Ok(store.update_item(board.id, key, edit)?)
 }
@@ -72,24 +88,27 @@ pub fn guard_plan_machines(
     let (new, reused) = (plan.new_items(), plan.reused_items());
     store.guard_plan_machines(board.id, &new, &reused)?;
     for item in &new {
-        guard_assignable(config, None, item.machine.as_deref())?;
+        guard_assignable(store, config, None, item.machine.as_deref())?;
     }
     for reused in &reused {
         let item = store.get_item(board.id, &reused.key)?;
         let from = item.as_ref().and_then(|item| item.machine.as_deref());
-        guard_assignable(config, from, reused.machine.as_deref())?;
+        guard_assignable(store, config, from, reused.machine.as_deref())?;
     }
     Ok(())
 }
 
-/// The Machines that a plan can name: those that the board knows, without the excluded ones.
+/// The Machines that a plan can name: those that the board knows, without the excluded ones and
+/// those that are away.
 pub fn assignable_machines(
     store: &Store,
     board: &Board,
     config: &Config,
 ) -> Result<BTreeSet<String>, StoreError> {
     let mut machines = store.known_machines(board.id)?;
-    machines.retain(|name| config.machine(name).assign);
+    let link = store.hub()?;
+    let is_away = |name: &str| away_for(link.as_ref(), name).is_some();
+    machines.retain(|name| config.machine(name).assign && !is_away(name));
     Ok(machines)
 }
 
@@ -100,6 +119,20 @@ pub(super) fn guard_start_on(config: &Config, key: &str, machine: &str) -> Resul
     }
     let (key, machine) = (key.to_string(), machine.to_string());
     Err(Refusal::StartExcluded { key, machine })
+}
+
+/// Refuse to start the item `key` on `machine` while that is away. One that waits for it in the
+/// Start Queue goes on waiting.
+pub(super) fn guard_not_away(link: &HubLink, key: &str, machine: &str) -> Result<(), Refusal> {
+    let Some(lasted) = away_for(Some(link), machine) else {
+        return Ok(());
+    };
+    let (key, machine) = (key.to_string(), machine.to_string());
+    Err(Refusal::StartAway {
+        key,
+        machine,
+        lasted,
+    })
 }
 
 /// The name of this computer if it is excluded itself. Without a connection to the Hub it has

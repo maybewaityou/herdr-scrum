@@ -18,7 +18,7 @@ use anyhow::{Context, bail, ensure};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use super::assign::guard_start_on;
+use super::assign::{guard_not_away, guard_start_on};
 use super::bundle::{self, Packed};
 use super::earlier_work::EarlierWork;
 use super::finalize::rev_parse;
@@ -31,16 +31,17 @@ use super::start::{
     clear_stale_link, default_agent_kind, guard_start_anywhere, is_git_worktree, load_items,
     worktree_branch,
 };
+use super::start_queue::QueueFor;
 use super::watch;
 use super::worktree::base_branch_for_start;
 use crate::config::Config;
 use crate::domain::dispatch::{
     Base, Continue, DispatchedItem, NewDispatch, START_WITH_CONTINUE, StartPayload,
 };
-use crate::domain::{Board, HubLink, Item, MESSAGE_FORMAT, Message, Presence};
+use crate::domain::{Board, HubLink, Item, MESSAGE_FORMAT, MachineRules, Message, Presence};
 use crate::herdr::Herdr;
 use crate::hub::{LARGEST_FILE, ListedBoard};
-use crate::store::{Store, StoreError};
+use crate::store::{StartAt, Store, StoreError};
 
 pub(super) mod queued;
 pub(super) mod starting;
@@ -89,33 +90,28 @@ impl StartPlan {
     }
 }
 
-/// Which of the items are not assigned to another Machine, and which are, each in the order of
-/// the `keys`. All of them count as assigned to `on` if that is given. For a front end that has
-/// a way of its own to start those here.
-pub fn split_by_place(
+/// The first of the items whose agent may start on another Machine once it is queued: its key, and
+/// the name of the Machine, unless the queue chooses that.
+pub fn first_elsewhere(
     store: &Store,
     board: &Board,
+    config: &Config,
     keys: &[String],
-    on: Option<&str>,
-) -> Result<(Vec<String>, Vec<String>), StoreError> {
+    queue_for: QueueFor<'_>,
+) -> Result<Option<(String, Option<String>)>, StoreError> {
     let link = store.hub()?;
-    let (mut here, mut elsewhere) = (Vec::new(), Vec::new());
+    let at = queue_for.start_at(store, board, config)?;
     for key in keys {
-        let machine = match on {
-            Some(name) => Some(name.to_string()),
-            None => store.get_item(board.id, key)?.and_then(|item| item.machine),
+        let Some(item) = store.get_item(board.id, key)? else {
+            continue;
         };
-        let is_elsewhere = machine
-            .zip(link.as_ref())
-            .is_some_and(|(machine, link)| !link.is_this(&machine));
-        let keys = if is_elsewhere {
-            &mut elsewhere
-        } else {
-            &mut here
-        };
-        keys.push(key.clone());
+        match place_of(at, link.as_ref(), &item) {
+            Place::There(machine) => return Ok(Some((item.key, Some(machine)))),
+            Place::Chosen => return Ok(Some((item.key, None))),
+            Place::Here => {}
+        }
     }
-    Ok((here, elsewhere))
+    Ok(None)
 }
 
 /// Find out where each of the items is to be started: `on` the Machine with this name, or else
@@ -131,47 +127,74 @@ pub fn plan_starts(
     on: Option<&str>,
     force: bool,
 ) -> anyhow::Result<StartPlan> {
-    plan_with(store, board, config, keys, on, force, |_| Ok(()))
+    let at = on.map_or(StartAt::Assigned, StartAt::Machine);
+    plan_with(store, board, config, keys, at, force, |_| Ok(()))
 }
 
-/// The same for whoever has an `also` that an item has to pass.
+/// Where one item is to be started.
+enum Place {
+    Here,
+    /// At the other Machine with this name.
+    There(String),
+    /// Where the Start Queue chooses.
+    Chosen,
+}
+
+fn place_of(at: StartAt<'_>, link: Option<&HubLink>, item: &Item) -> Place {
+    let machine = match at {
+        StartAt::Assigned | StartAt::AssignedOrChosen => item.machine.as_deref(),
+        StartAt::Machine(name) => Some(name),
+        StartAt::Chosen => None,
+    };
+    match machine {
+        Some(name) if link.is_some_and(|link| link.is_this(name)) => Place::Here,
+        Some(name) => Place::There(name.to_string()),
+        None if matches!(at, StartAt::Assigned) => Place::Here,
+        None => Place::Chosen,
+    }
+}
+
+/// The same for whoever has an `also` that an item has to pass. Those that the queue chooses for
+/// count as started here.
 fn plan_with(
     store: &Store,
     board: &Board,
     config: &Config,
     keys: &[String],
-    on: Option<&str>,
+    at: StartAt<'_>,
     force: bool,
     also: impl Fn(&Item) -> anyhow::Result<()>,
 ) -> anyhow::Result<StartPlan> {
     let link = store.hub()?;
-    if let Some(name) = on {
+    if let StartAt::Machine(name) = at {
         guard_known(link.as_ref(), name)?;
     }
-    let place = |item: &Item| {
-        let machine = on.or(item.machine.as_deref())?;
-        let is_here = link.as_ref().is_some_and(|link| link.is_this(machine));
-        (!is_here).then(|| machine.to_string())
-    };
+    let place = |item: &Item| place_of(at, link.as_ref(), item);
     let items = load_items(store, board, keys, |item| {
         match place(item) {
-            Some(machine) => {
+            Place::There(machine) => {
                 guard_elsewhere(store, board, config, link.as_ref(), item, &machine, force)?;
             }
-            None => {
+            Place::Here => {
                 guard_start_anywhere(store, board, item, force)?;
                 if let Some(link) = &link {
                     guard_start_on(config, &item.key, &link.name)?;
                 }
             }
+            Place::Chosen => guard_start_anywhere(store, board, item, force)?,
         }
         also(item)
     })?;
     let items = items.into_iter().map(|mut item| {
-        let machine = place(&item);
-        if on.is_some() && machine.is_none() {
+        let machine = match place(&item) {
+            Place::There(machine) => Some(machine),
+            Place::Here | Place::Chosen => None,
+        };
+        if let StartAt::Machine(name) = at
+            && machine.is_none()
+        {
             // The caller assigns it before it starts.
-            item.machine = on.map(str::to_string);
+            item.machine = Some(name.to_string());
         }
         (item, machine)
     });
@@ -182,13 +205,14 @@ fn plan_with(
 
 /// Refuse the name of a Machine that a human has given and that nobody knows here.
 fn guard_known(link: Option<&HubLink>, name: &str) -> anyhow::Result<()> {
-    let Some(link) = link else {
-        bail!(
-            "this computer is not connected to a hub, so it knows no other machine; \
-             `herdr-scrum hub connect CODE` connects it"
-        );
-    };
-    Ok(guard_registered(link, name)?)
+    Ok(guard_registered(guard_connected(link)?, name)?)
+}
+
+fn guard_connected(link: Option<&HubLink>) -> anyhow::Result<&HubLink> {
+    link.context(
+        "this computer is not connected to a hub, so it knows no other machine; \
+         `herdr-scrum hub connect CODE` connects it",
+    )
 }
 
 fn guard_registered(link: &HubLink, machine: &str) -> Result<(), StoreError> {
@@ -227,7 +251,8 @@ fn guard_elsewhere(
         });
     }
     guard_registered(link, machine)?;
-    Ok(guard_start_on(config, &item.key, machine)?)
+    guard_start_on(config, &item.key, machine)?;
+    Ok(guard_not_away(link, &item.key, machine)?)
 }
 
 /// Refuse items for a Machine that is known to be Offline, without asking the Hub. For a dry run,
@@ -417,15 +442,17 @@ struct Order<'a> {
     key: &'a str,
     machine: &'a str,
     /// `None` if a human wants it there now, whatever is at work over there.
-    turn: Option<Turn>,
+    turn: Option<Turn<'a>>,
 }
 
 /// The entry of the Start Queue that an item is dispatched for.
 #[derive(Debug, Clone, Copy)]
-struct Turn {
+struct Turn<'a> {
     id: i64,
     /// How many items may be In Progress at the Machine.
     limit: Option<u32>,
+    /// If the queue has chosen the Machine, what it did that by.
+    chosen_by: Option<&'a MachineRules>,
 }
 
 /// The item has to wait again, or somebody else was faster.
@@ -707,9 +734,14 @@ fn try_dispatch(
         turn: turn.map(|turn| turn.id),
     };
     let dispatched = store.in_one_transaction(|handling| {
-        if let Some(Turn { id, limit }) = turn
-            && !handling.is_turn_to_dispatch(board.id, id, limit)?
-        {
+        let is_turn = match turn {
+            Some(turn) => match turn.chosen_by {
+                Some(rules) => handling.is_chosen(board.id, turn.id, machine, rules)?,
+                None => handling.is_turn_to_dispatch(board.id, turn.id, turn.limit)?,
+            },
+            None => true,
+        };
+        if !is_turn {
             return Ok(None);
         }
         let dispatched = handling.dispatch(new)?;
@@ -809,14 +841,12 @@ fn start_payload(
     let done = config.dod_for(&board.slug);
     let language = config.agent_language();
     let mut description = item.description.clone();
-    if parcel.continues.is_some() {
-        // The agent that goes on with the work has to know what is wrong with it, and the message
-        // has no other place for that.
-        let reworks = rework::brief_section(&store.reworks(item.id)?, None, &language);
-        if !reworks.is_empty() {
-            let own = description.map(|own| format!("{}\n\n", own.trim_end()));
-            description = Some(format!("{}{}", own.unwrap_or_default(), reworks.trim_end()));
-        }
+    // The agent that goes on with the work has to know what is wrong with it, and the message has no
+    // other place for that. The same goes for one that begins anew, if nothing of the work is left.
+    let reworks = rework::brief_section(&store.reworks(item.id)?, None, &language);
+    if !reworks.is_empty() {
+        let own = description.map(|own| format!("{}\n\n", own.trim_end()));
+        description = Some(format!("{}{}", own.unwrap_or_default(), reworks.trim_end()));
     }
     Ok(StartPayload {
         format: match parcel.continues {
@@ -869,7 +899,7 @@ fn send_dispatched(store: &mut Store, config: &Config) -> Vec<String> {
 }
 
 /// Whether anything on this computer goes on with what is dispatched once this process is gone.
-fn somebody_listens(store: &Store) -> bool {
+pub(super) fn somebody_listens(store: &Store) -> bool {
     store.path().is_some_and(live_connection::runs) || watch::has_run_lately(store)
 }
 

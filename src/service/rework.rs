@@ -18,6 +18,7 @@ use crate::domain::{
 use crate::herdr::Herdr;
 use crate::store::{NewRework, Store, StoreError};
 
+use super::away;
 use super::badges::item_workspace_mode;
 use super::completion::report_instructions;
 use super::dod::{check_dir, head};
@@ -42,6 +43,9 @@ pub enum Recipient {
     /// The Machine with this name, where the item is. It finds out by itself which of the two
     /// it is over there.
     Elsewhere(String),
+    /// Another one than the Machine with this name, where the item is: the human has sent that
+    /// away. The Start Queue chooses it.
+    InsteadOf(String),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -52,6 +56,10 @@ pub struct ReworkOutcome {
     pub agent: String,
     /// The other machine that the reason goes to.
     pub machine: Option<String>,
+    /// The machine that had the item and is away. The item waits in the start queue for another
+    /// one, whose agent gets the reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handed_over_from: Option<String>,
     /// Set when a new agent had to be started.
     pub started: Option<StartOutcome>,
     /// Non-fatal notices, such as an exceeded WIP limit.
@@ -82,7 +90,12 @@ pub fn rework_recipient(
     guard_rework(store, board, item, force)?;
     // Its agent is not here, even if one here has the same name.
     if let Some(dispatch) = store.open_dispatch(item.id)? {
-        return Ok(Recipient::Elsewhere(dispatch.machine));
+        let machine = dispatch.machine;
+        return Ok(if away::is_done_elsewhere(store, &machine)? {
+            Recipient::InsteadOf(machine)
+        } else {
+            Recipient::Elsewhere(machine)
+        });
     }
     let new = || guard_assignment(store, item).map(|()| Recipient::New);
     if item.pane_id.is_none() && item.agent_name.is_none() {
@@ -160,10 +173,14 @@ pub fn rework_item(
         ReworkBy::AutomaticReview => store.guard_returning(&before)?,
     }
     match recipient {
-        Recipient::Elsewhere(_) => {
+        Recipient::Elsewhere(_) | Recipient::InsteadOf(_) => {
             let dispatch = store.open_dispatch(before.id)?;
             let dispatch = dispatch.ok_or_else(|| StoreError::NotDispatched(key.to_string()))?;
-            rework_elsewhere::return_item(store, board, config, before, &dispatch, rework)
+            let return_item = match recipient {
+                Recipient::InsteadOf(_) => rework_elsewhere::return_to_another,
+                _ => rework_elsewhere::return_item,
+            };
+            return_item(store, board, config, before, &dispatch, rework)
         }
         Recipient::Linked(agent) => {
             tell_linked_agent(store, board, config, before, agent, rework, options)
@@ -188,6 +205,7 @@ pub fn rework_item(
                 item,
                 agent: started.agent_name.clone(),
                 machine: None,
+                handed_over_from: None,
                 started: Some(started),
                 warnings: outcome.warnings,
             })
@@ -251,6 +269,7 @@ fn tell_linked_agent(
         item: after,
         agent,
         machine: None,
+        handed_over_from: None,
         started: None,
         warnings: outcome.warnings,
     })

@@ -27,13 +27,14 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::error::StoreError;
+use super::hand_over::goes_on_at;
 use super::hub::hub_link;
 use super::items::{mark_always_worktree, query_item};
-use super::machines::assign_in_tx;
+use super::machines::{assign_chosen, assign_in_tx};
 use super::messages::{Handling, send_in_tx, time};
 use super::saved_progress::progress_is_over;
 use super::shared_boards::shared_board;
-use super::start_queue::{end_queued_start, leave_start_queue};
+use super::start_queue::{end_queued_start, leave_start_queue, queued_start};
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::{
     Base, Dispatch, DispatchEnd, NewDispatch, ReceivedDispatch, ReceivedStep, START, STOP,
@@ -310,9 +311,18 @@ impl Handling<'_> {
             (None, Some(old)) => return Err(StoreError::DispatchOver(old.to_string())),
             (Some(_), _) => guard_not_dispatched(tx, &item)?,
         }
+        let is_chosen = match new.turn {
+            Some(_) => queued_start(tx, &item)?.is_some_and(|queued| queued.choice.is_some()),
+            None => false,
+        };
         end_queued_start(tx, &item, new.turn)?;
+        goes_on_at(tx, item.id, &machine.name)?;
         let now = now_rfc3339();
-        assign_in_tx(tx, &item, Some(&machine.name), &now)?;
+        if is_chosen {
+            assign_chosen(tx, &item, &machine.name, &now)?;
+        } else {
+            assign_in_tx(tx, &item, Some(&machine.name), &now)?;
+        }
         mark_always_worktree(tx, new.board_id, &item.key, true)?;
         let base = &start.base;
         tx.execute(
@@ -329,8 +339,10 @@ impl Handling<'_> {
         let id = send_in_tx(tx, &message)?;
         tx.execute(
             "INSERT INTO dispatch
-               (id, item_id, machine_id, machine, base_branch, base_commit, dispatched_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+               (id, item_id, machine_id, machine, base_branch, base_commit, dispatched_at,
+                is_chosen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                     ?8 OR EXISTS (SELECT 1 FROM dispatch WHERE id = ?9 AND is_chosen))",
             params![
                 id,
                 item.id,
@@ -338,7 +350,9 @@ impl Handling<'_> {
                 machine.name,
                 base.branch,
                 base.commit,
-                now
+                now,
+                is_chosen,
+                new.replaces
             ],
         )?;
         open_dispatch(tx, item.id)?.ok_or(StoreError::DispatchOver(id))

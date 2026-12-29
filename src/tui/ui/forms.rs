@@ -217,8 +217,8 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
 pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartForm, area: Rect) {
     const FIELDS: u16 = 4;
     // What the items wait for needs more room than the fields.
-    let is_elsewhere = form.plan.iter().any(|planned| planned.is_elsewhere());
-    let margin = if form.plan.len() > 1 || form.only_queues() || is_elsewhere {
+    let has_machine = form.plan.iter().any(|planned| planned.has_machine());
+    let margin = if form.plan.len() > 1 || form.only_queues() || has_machine {
         4
     } else {
         40
@@ -305,7 +305,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
 fn start_plan_lines(form: &StartForm, width: usize, room: usize) -> Vec<Line<'static>> {
     if let [only] = &form.plan[..]
         && only.starts_now()
-        && !only.is_elsewhere()
+        && !only.has_machine()
     {
         return Vec::new();
     }
@@ -318,7 +318,11 @@ fn start_plan_lines(form: &StartForm, width: usize, room: usize) -> Vec<Line<'st
         } else {
             gray()
         };
-        let outlook = Span::styled(translate(&planned.outlook()), Style::default().fg(color));
+        let mut outlook = translate(&planned.outlook());
+        if let Some(chosen) = planned.chosen() {
+            outlook = format!("{outlook} · {}", translate(&chosen));
+        }
+        let outlook = Span::styled(outlook, Style::default().fg(color));
         let line = Line::from(vec![Span::raw(format!("{key}  ")), outlook]);
         lines.push(fit_line(line, width));
     }
@@ -556,6 +560,10 @@ pub(super) fn draw_rework_form(
         Recipient::Linked(agent) => fill("To: {} (still running)", &[agent]),
         Recipient::New => tr("To: a new agent, with all earlier reasons").to_string(),
         Recipient::Elsewhere(machine) => fill("To: the agent on {}", &[machine]),
+        Recipient::InsteadOf(machine) => fill(
+            "To: a new agent on another machine, because {} is away",
+            &[machine],
+        ),
     };
     frame.render_widget(Paragraph::new(recipient), chunks[0]);
 
@@ -725,6 +733,7 @@ pub(super) fn draw_sprint_edit_form(
 
 #[cfg(test)]
 mod tests {
+    use crate::domain::machine_choice::Lack;
     use crate::service::Recipient;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -846,6 +855,33 @@ mod tests {
                 "{elsewhere:#?}"
             );
         }
+
+        // The queue chooses for these, also if it starts one here.
+        let chosen = screen(
+            vec![
+                planned("S-1", queued_anywhere("mac", starting(1))),
+                planned(
+                    "S-2",
+                    queued_anywhere("air", queued_on("air", true, starting(2))),
+                ),
+                planned("S-3", queued_anywhere("air", queued_start(3, &["S-1"], 0))),
+                planned("S-4", queued_without(Lack::Room, queued_start(4, &[], 12))),
+                kept("S-5", queued_without(Lack::Online, queued_start(5, &[], 0))),
+            ],
+            40,
+        );
+        for says in [
+            "S-1  starts now · mac, chosen by the queue",
+            "S-2  starts now on air · chosen by the queue",
+            "S-3  waits for S-1 · chosen by the queue, now air",
+            "S-4  waits until a machine has room, 12 ahead · chosen by the queue ",
+            "S-5  already queued · waits until a machine is online · chosen by t",
+        ] {
+            assert!(chosen.iter().any(|row| row.contains(says)), "{chosen:#?}");
+        }
+        let single = vec![planned("S-1", queued_anywhere("mac", starting(1)))];
+        let single = screen(single, 40).concat();
+        assert!(single.contains("mac, chosen by the queue"), "{single}");
 
         // More than fit leave the form usable.
         let many = (1..=30).map(|id| planned(&format!("S-{id}"), queued_start(id, &["S-99"], 0)));

@@ -1,3 +1,4 @@
+use jiff::SignedDuration;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -822,38 +823,67 @@ fn by_machine<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MachineConfig {
-    /// From 1, the first, to 5, the last, as for items.
-    pub priority: i64,
+    /// From 1, the first, to 5, the last, as for items. `None` if nothing is written, which
+    /// [`Self::rank`] knows what to make of.
+    pub priority: Option<i64>,
     /// Whether it gets new items. What is at work there goes on either way.
     pub assign: bool,
+    /// After how many minutes without it the others go on with what the Start Queue has given to
+    /// it. `None` to wait for it, however long that takes. Read it through
+    /// [`Self::hand_over_after`].
+    pub hand_over_after_mins: Option<u32>,
 }
 
 impl Default for MachineConfig {
     fn default() -> Self {
         Self {
-            priority: 3,
+            priority: None,
             assign: true,
+            hand_over_after_mins: None,
         }
     }
 }
 
 impl MachineConfig {
+    /// The priority of a Machine without one of its own.
+    const USUAL_PRIORITY: i64 = 3;
+
+    /// Its place among the Machines: those with a lower one get new items first.
+    pub fn rank(&self) -> i64 {
+        self.priority.unwrap_or(Self::USUAL_PRIORITY)
+    }
+
     /// The priority if the human has chosen another one than every Machine has.
     pub fn own_priority(&self) -> Option<i64> {
-        (self.priority != Self::default().priority).then_some(self.priority)
+        self.priority
+            .filter(|priority| *priority != Self::USUAL_PRIORITY)
+    }
+
+    /// For how long it may be Offline before the others go on with its work. `None` for as long
+    /// as it takes.
+    pub fn hand_over_after(&self) -> Option<SignedDuration> {
+        let minutes = self.hand_over_after_mins?;
+        Some(SignedDuration::from_mins(minutes.into()))
     }
 }
 
-/// [`by_machine`] for `[machines]`. The error names the Machine, which the line that a priority
-/// is in does not.
+/// [`by_machine`] for `[machines]`. The error names the Machine, which the line that a wrong
+/// number is in does not.
 fn machine_settings<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, MachineConfig>, D::Error> {
     let settings: BTreeMap<String, MachineConfig> = by_machine(deserializer)?;
-    for (name, MachineConfig { priority, .. }) in &settings {
-        if !(1..=5).contains(priority) {
+    for (name, machine) in &settings {
+        let priority = machine.priority;
+        if let Some(priority) = priority.filter(|priority| !(1..=5).contains(priority)) {
             return Err(D::Error::custom(format!(
                 "[machines.{name}] priority must be 1 to 5, not {priority}"
+            )));
+        }
+        if machine.hand_over_after_mins == Some(0) {
+            return Err(D::Error::custom(format!(
+                "[machines.{name}] hand_over_after_mins must be at least 1; leave it out to wait \
+                 for the machine"
             )));
         }
     }
@@ -1336,6 +1366,12 @@ impl Config {
     /// What the human wants of the Machine `name`.
     pub fn machine(&self, name: &str) -> MachineConfig {
         self.machines.get(name).cloned().unwrap_or_default()
+    }
+
+    /// Whether the human has written down a priority for any Machine, also the usual one.
+    pub fn ranks_machines(&self) -> bool {
+        let mut machines = self.machines.values();
+        machines.any(|machine| machine.priority.is_some())
     }
 
     pub fn agent_args_for(&self, kind: &str) -> Vec<String> {
@@ -2730,12 +2766,28 @@ mod tests {
     fn a_machine_has_a_priority_and_can_be_excluded() {
         let toml = "[machines.studio]\npriority = 1\n[machines.vps]\nassign = false\n";
         let config: Config = toml::from_str(toml).expect("config");
-        for (name, priority, assign) in [("studio", 1, true), ("vps", 3, false), ("air", 3, true)] {
-            assert_eq!(config.machine(name), MachineConfig { priority, assign });
+        for (name, rank, assign) in [("studio", 1, true), ("vps", 3, false), ("air", 3, true)] {
+            let machine = config.machine(name);
+            assert_eq!((machine.rank(), machine.assign), (rank, assign), "{name}");
         }
         assert_eq!(config.machine("studio").own_priority(), Some(1));
         assert_eq!(config.machine("vps").own_priority(), None);
         assert!(Config::default().machines.is_empty());
+    }
+
+    /// Whoever writes `priority = 3` wants the queue to choose, although that is what every
+    /// Machine has.
+    #[test]
+    fn the_usual_priority_counts_as_well_once_it_is_written_down() {
+        let ranks = |toml: &str| {
+            let config: Config = toml::from_str(toml).expect("config");
+            assert_eq!(config.machine("air").rank(), 3);
+            assert_eq!(config.machine("air").own_priority(), None);
+            config.ranks_machines()
+        };
+        assert!(ranks("[machines.air]\npriority = 3\n"));
+        assert!(!ranks("[machines.air]\nassign = false\n"));
+        assert!(!ranks(""));
     }
 
     #[test]

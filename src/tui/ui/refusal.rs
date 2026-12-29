@@ -304,6 +304,24 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             machine,
             machine
         ),
+        Refusal::MachineAway { machine, lasted } => status_text!(
+            "{} has been away for {} and gets no new items; press Ctrl-O on it to say that it is \
+             back",
+            machine,
+            lasted_label(Lasted::of(*lasted))
+        ),
+        Refusal::StartAway {
+            key,
+            machine,
+            lasted,
+        } => status_text!(
+            "{} cannot be started on {}, which has been away for {}; press {} to choose another \
+             machine, or Ctrl-O there to say that it is back",
+            key,
+            machine,
+            lasted_label(Lasted::of(*lasted)),
+            keymap.label(KeyAction::Assign)
+        ),
         Refusal::StartExcluded { key, machine } => status_text!(
             "{} cannot be started on {}, which gets no new items: \
              `[machines.{}] assign = false` in config.toml; press {} to choose another machine",
@@ -311,6 +329,11 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             machine,
             machine,
             keymap.label(KeyAction::Assign)
+        ),
+        Refusal::NoMachineToChoose { key } => status_text!(
+            "{} cannot be queued: no machine gets new items that has joined the board, see \
+             `[machines.NAME] assign` in config.toml",
+            key
         ),
         Refusal::MachineOffline {
             keys,

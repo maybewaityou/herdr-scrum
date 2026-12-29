@@ -151,10 +151,13 @@ yourself:
 - What was sent there before goes on: its agent can finish and report it, you can [return it for
   Rework](#return-an-item-for-rework), and you can [take it back](#take-an-item-back).
 - With the name of this computer, it is about what you start here, also items that are assigned to
-  no machine. What another main machine sends to this computer still starts: that is up to the
-  settings over there.
+  no machine. If you queue those, [another machine gets them](#let-the-queue-choose-the-machine).
+  What another main machine sends to this computer still starts: that is up to the settings over
+  there.
 
-**`priority`** has no effect yet: it is only shown.
+**`priority`** says which machine comes first when [the queue
+chooses](#let-the-queue-choose-the-machine) one. As soon as one machine has a `priority`, also
+`priority = 3`, it does so for every item that you queue without a machine.
 
 `hub status`, `doctor` and the list of `M` show what differs from the defaults, such as `priority 1`
 or `no new items` (on the board `P1`). `doctor` also warns about a name that the hub does not know.
@@ -500,9 +503,59 @@ has the merged work it depends on, wherever that was done.
   any more, because you have revoked or [excluded](#which-machines-get-new-items) its machine or
   ended the sharing, or because the machine has left the board.
 
-The queue never chooses a machine and never changes one. Nothing has to be open for it: the
-background timer sends what is due once a minute, and the [live
+The queue never gives an item to another machine than the one that you have assigned it to.
+Nothing has to be open for it: the background timer sends what is due once a minute, and the [live
 connection](facilitator-and-notifications.md#live-connection) within seconds.
+
+### Let the queue choose the machine
+
+You need not assign each item. Say which machines come first, and the queue hands out the rest:
+
+```toml
+[machines.next-m6]
+priority = 1
+
+[machines.mini]
+priority = 2
+
+[wip_limits]
+in_progress = 2
+```
+
+```bash
+herdr-scrum item start S-20 S-21 S-22 --queue             # those without a machine go to any
+herdr-scrum item start S-20 S-21 --queue --anywhere       # these do, whatever the settings say
+```
+
+The queue chooses for the items that are not assigned to a machine, if the board is shared and
+the `config.toml` of the main machine has a [`priority`](#which-machines-get-new-items) for at
+least one machine or `assign = false` for this computer. That counts for `s` on the board as well.
+`--anywhere` asks for it without such a setting, and cancels the assignment of items that have
+one. Otherwise, and always without `--queue`, items without a machine start on this computer.
+
+- **Which one.** Once everything the item depends on is Done, it goes to a machine that has
+  joined the board, is online, has room, and is not excluded with `assign = false`. The one with
+  the first `priority` gets it; among several, the one with the fewest items at work, then this
+  computer, then the first by name. This computer always counts as online, but is passed over
+  while no Herdr session on it can be reached.
+- **If there is none**, the item waits, and goes to the first machine that comes online or gets
+  room. The first in the queue chooses first. An item that is assigned to a machine waits only for
+  that one, and does not hold up the others.
+- **Without `[wip_limits]`** every machine always has room, so all items go to those with the first
+  `priority` for as long as one of them is online.
+- **What you see.** The card says `▣ any → next-m6` for the machine that it would be now, or `▣ any
+  machine` while there is none. The details, `item show`, the dialog of `s` and `--dry-run` say
+  `chosen by the queue, now next-m6`, and what the item waits for, such as `waits until a machine
+  is online`. That can change until the item starts.
+- **Once it is chosen**, the item is assigned to that machine and stays with it, and its history
+  says `the start queue chose next-m6`. If it is this computer, the item starts here as always
+  and stays without an assignment.
+- **If it cannot start there**, it leaves the queue and is your turn. It is not tried on another
+  machine. If the machine goes offline or gets full just before the item is sent, nothing has
+  failed, and the queue chooses again.
+- What was in the queue before you changed the settings keeps to what was decided then. To have
+  the queue choose for it, take it out and queue it again. If you end the sharing, what the
+  queue was to choose for starts on this computer.
 
 ### How an item starts there
 

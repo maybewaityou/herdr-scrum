@@ -7,15 +7,19 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
-use super::dialogs::selected_text;
+use super::dialogs::{scroll_position, selected_text};
 use super::i18n::{fill, lasted_label, tr, translate};
 use super::joined::clock;
-use super::theme::{machine_colors, muted_text, red, yellow};
+use super::theme::{gray, machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
-use super::{centered_rect_fixed, clear_popup, discard_question, draw_popup_list};
+use super::{
+    centered_rect_fixed, clear_popup, discard_question, draw_popup_list, keep_in_range, max_scroll,
+};
 use crate::domain::facilitator::{OfflineWork, offline_work};
-use crate::domain::{HubLink, Item, Presence};
-use crate::tui::app::{BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog};
+use crate::domain::{HubLink, Item, Presence, QueuedStart};
+use crate::tui::app::{
+    AwayDialog, BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog,
+};
 
 /// Stands before the name of a Machine.
 pub(super) const MACHINE_MARK: &str = "▣ ";
@@ -83,6 +87,23 @@ pub(super) fn machine_on_card(view: &BoardView, item: &Item, name: &str) -> Stri
     }
 }
 
+/// The same for one that waits in the Start Queue, which chooses its Machine: the one that it
+/// would choose now, or has chosen. `None` if that is not up to the queue.
+pub(super) fn chosen_on_card(view: &BoardView, queued: &QueuedStart) -> Option<(String, Color)> {
+    let choice = queued.choice.as_ref()?;
+    Some(match &choice.now {
+        Some(name) => {
+            let text = if queued.is_starting() {
+                name.clone()
+            } else {
+                fill("any → {}", &[name])
+            };
+            (text, machine_color(view, name))
+        }
+        None => (tr("any machine").to_string(), gray()),
+    })
+}
+
 /// The Machines that have been Offline for so long that the Facilitator tells the human,
 /// with the items there and those that wait for it. The board says so for as long as that is the case.
 pub(super) fn offline_machines(view: &BoardView) -> String {
@@ -131,6 +152,18 @@ fn settings_label(picker: &MachinePicker, name: &str) -> Option<String> {
     let excluded = (!settings.assign).then(|| tr("no new items").to_string());
     let labels: Vec<String> = priority.into_iter().chain(excluded).collect();
     (!labels.is_empty()).then(|| labels.join(" · "))
+}
+
+/// Since when the Machine is away, and whether it finishes what it has.
+fn away_label(view: &BoardView, name: &str) -> Option<String> {
+    let away = view.hub.as_ref()?.away(name)?;
+    let since = clock(away.since, view.now);
+    let text = if away.keep {
+        "away since {}, finishes its items"
+    } else {
+        "away since {}"
+    };
+    Some(fill(text, &[since]))
 }
 
 /// What there is to say below the names, and in which colour.
@@ -218,6 +251,9 @@ pub(super) fn draw_machines(
                     let settings = format!("  {settings}");
                     line.push_span(Span::styled(settings, style.fg(yellow())));
                 }
+                if let Some(away) = away_label(view, name) {
+                    line.push_span(Span::styled(format!("  {away}"), style.fg(yellow())));
+                }
                 if picker.current.contains(*name) {
                     let now = format!("  {}", tr("(now)"));
                     line.push_span(Span::styled(now, style.fg(muted_text())));
@@ -279,6 +315,41 @@ pub(super) fn draw_take_back(frame: &mut Frame, dialog: &TakeBackDialog, area: R
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr("Take back")));
     frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+/// Ask whether a Machine is to be sent away, and list the items that this is about. Returns
+/// whether there is more text than room.
+pub(super) fn draw_away(frame: &mut Frame, dialog: &AwayDialog, area: Rect) -> bool {
+    let width = area.width.saturating_sub(4).min(72);
+    let inner_width = usize::from(width.saturating_sub(2));
+    let plan = &dialog.plan;
+    let question = fill("Send {} away?", &[&plan.machine]);
+    let bold = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
+    let mut lines = vec![Line::styled(question, bold)];
+    if let Some(text) = plan.becomes(false) {
+        lines.extend([Line::from(""), Line::from(translate(&text))]);
+        let items = plan.items(|at| clock(at, Timestamp::now()));
+        let items = items.iter().map(translate);
+        lines.extend(items.map(|item| Line::from(format!("- {item}"))));
+    }
+    for text in plan.rest(false) {
+        lines.extend([Line::from(""), Line::from(translate(&text))]);
+    }
+    let lines = wrapped(lines, inner_width);
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let popup = centered_rect_fixed(width, height.min(area.height), area);
+    clear_popup(frame, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded);
+    let inner = block.inner(popup);
+    let max_scroll = max_scroll(&lines, inner.height);
+    let offset = keep_in_range(&dialog.scroll, max_scroll);
+    let position = scroll_position(offset, max_scroll);
+    let block = block.title(format!(" {}{position} ", tr("Take a machine out")));
+    frame.render_widget(block, popup);
+    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
+    max_scroll > 0
 }
 
 #[cfg(test)]

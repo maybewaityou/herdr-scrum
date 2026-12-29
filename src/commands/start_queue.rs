@@ -12,13 +12,13 @@ use super::start::{guard_agent_args, print_dispatch};
 use super::sync::print_notices;
 use crate::cli::{ItemStartArgs, ItemStartQueuedArgs, ItemUnqueueArgs};
 use crate::config::Config;
-use crate::domain::{Board, Item, QueuedStart};
+use crate::domain::{Board, Item, Message, QueueChoice, QueuedStart};
 use crate::output;
 use crate::service::auto_review::Progress;
 use crate::service::{
-    DispatchOutcome, QueuedAgent, StartOptions, StartOutcome, StartUpdate, cancel_start,
-    dispatch_queued, look_around, preview_dispatches, preview_starts, queue, queue_starts,
-    queue_starts_on, split_by_place, start_claimed, start_items, start_queue,
+    DispatchOutcome, QueueFor, QueuedAgent, StartOptions, StartOutcome, StartUpdate, cancel_start,
+    chosen_queue, dispatch_queued, first_elsewhere, look_around, preview_dispatches,
+    preview_starts, queue, queue_starts, start_claimed, start_items, start_queue,
 };
 use crate::store::Store;
 
@@ -26,24 +26,45 @@ use crate::store::Store;
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Queued<'a> {
-    Started(Box<StartOutcome>),
-    Dispatched(Box<DispatchOutcome>),
+    Started(Chosen<StartOutcome>),
+    Dispatched(Chosen<DispatchOutcome>),
     Waits {
         key: &'a str,
         queued_start: Box<QueuedStart>,
     },
 }
 
+/// What has become of an item, and that the queue chose the Machine for it, if it did.
+#[derive(Serialize)]
+struct Chosen<T> {
+    #[serde(flatten)]
+    outcome: Box<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine_choice: Option<QueueChoice>,
+}
+
+impl<T> Chosen<T> {
+    /// The choice comes later, from the entry of the queue.
+    fn new(outcome: T) -> Self {
+        Self {
+            outcome: Box::new(outcome),
+            machine_choice: None,
+        }
+    }
+}
+
 /// Start the items that can start now, and have the others start by themselves.
 pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let config = ctx.config;
     let (mut store, board) = open_board(ctx, args.dry_run)?;
-    let on = args.on.as_deref();
-    let (_, elsewhere) = split_by_place(&store, &board, &args.keys, on)?;
-    if let Some(key) = elsewhere.first() {
-        let item = store.get_item(board.id, key)?;
-        let machine = item.and_then(|item| item.machine).unwrap_or_default();
-        guard_agent_args(&args.agent_args, key, on.unwrap_or(&machine))?;
+    let queue_for = match args.on.as_deref() {
+        Some(name) => QueueFor::Machine(name),
+        None if args.anywhere => QueueFor::Any,
+        None => QueueFor::Usual,
+    };
+    let keys = &args.keys;
+    if let Some((key, machine)) = first_elsewhere(&store, &board, config, keys, queue_for)? {
+        guard_agent_args(&args.agent_args, &key, machine.as_deref())?;
         if !args.dry_run {
             look_around(&mut store, &board);
         }
@@ -51,11 +72,10 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut agent = QueuedAgent::from_config(config, args.agent);
     agent.args = (!args.agent_args.is_empty()).then_some(args.agent_args);
 
-    let keys = &args.keys;
-    let queued = match on {
-        _ if args.dry_run => preview_starts(&mut store, &board, config, keys, on, &agent),
-        Some(on) => queue_starts_on(&mut store, &board, config, keys, on, &agent),
-        None => queue_starts(&mut store, &board, config, keys, &agent),
+    let queued = if args.dry_run {
+        preview_starts(&mut store, &board, config, keys, queue_for, &agent)
+    } else {
+        queue_starts(&mut store, &board, config, keys, queue_for, &agent)
     };
     let queued = queued.map_err(with_advice)?;
 
@@ -63,7 +83,7 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut warnings = Vec::new();
     if queued
         .iter()
-        .any(|(_, queued)| queued.destination.is_some())
+        .any(|(_, queued)| queued.may_start_elsewhere())
     {
         // First, because it only takes seconds, and preparing a worktree can take minutes.
         let dispatched = if args.dry_run {
@@ -74,7 +94,7 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             dispatched.results
         };
         for (key, result) in dispatched {
-            let result = result.map(|outcome| Queued::Dispatched(Box::new(outcome)));
+            let result = result.map(|outcome| Queued::Dispatched(Chosen::new(outcome)));
             results.insert(key, result);
         }
     }
@@ -82,7 +102,8 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         // As with a plain start, stdout is for the result.
         StartUpdate::Preparing(step) => eprintln!("{key}: {step}"),
         StartUpdate::Finished(result) => {
-            results.insert(key.to_string(), result.map(Queued::Started));
+            let result = result.map(|outcome| Queued::Started(Chosen::new(*outcome)));
+            results.insert(key.to_string(), result);
         }
     };
     if args.dry_run {
@@ -98,26 +119,44 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         start_claimed(&board, config, &queued, &mut report);
     }
 
+    // Others were dispatched since, and are not ahead of those that wait any more.
+    let mut queue: HashMap<i64, QueuedStart> = HashMap::new();
+    if !args.dry_run {
+        let now = chosen_queue(&store, &board, config)?.into_iter();
+        queue.extend(now.map(|(_, queued)| (queued.id, queued)));
+    }
     let mut lines = Vec::new();
     let mut failed = Vec::new();
     for (item, queued) in &queued {
         match results.remove(&item.key) {
-            Some(Ok(line)) => {
-                if let Queued::Started(outcome) = &line {
-                    warn_left_open(&outcome.left_open);
+            Some(Ok(mut line)) => {
+                // It may be another one than when the item was queued.
+                let chosen = |machine| {
+                    queued.choice.as_ref().map(|_| QueueChoice {
+                        now: machine,
+                        waits_for: None,
+                    })
+                };
+                match &mut line {
+                    Queued::Started(started) => {
+                        warn_left_open(&started.outcome.left_open);
+                        started.machine_choice = queued.choice.clone();
+                    }
+                    Queued::Dispatched(dispatched) => {
+                        let machine = dispatched.outcome.machine.clone();
+                        dispatched.machine_choice = chosen(Some(machine));
+                    }
+                    Queued::Waits { .. } => {}
                 }
                 lines.push(line);
             }
             Some(Err(error)) => failed.push((&item.key, with_advice(error))),
             None => lines.push(Queued::Waits {
                 key: &item.key,
-                queued_start: match queued.destination {
-                    // Others were dispatched since, and are not ahead of it any more.
-                    Some(_) if !args.dry_run => store.queued_start_by_id(queued.id)?,
-                    _ => None,
-                }
-                .unwrap_or_else(|| queued.clone())
-                .into(),
+                queued_start: match queue.remove(&queued.id) {
+                    Some(now) if queued.may_start_elsewhere() => now.into(),
+                    _ => queued.clone().into(),
+                },
             }),
         }
     }
@@ -167,8 +206,15 @@ fn print_lines(lines: &[Queued<'_>]) {
         }
         is_first = false;
         match line {
-            Queued::Started(outcome) => print_start(outcome),
-            Queued::Dispatched(outcome) => print_dispatch(outcome),
+            Queued::Started(started) => {
+                let choice = started.machine_choice.as_ref();
+                let here = choice.and_then(|choice| choice.now.clone());
+                let chosen = here.map(|here| Message::new("{}, chosen by the queue", [here]));
+                print_start(&started.outcome, chosen.as_ref());
+            }
+            Queued::Dispatched(dispatched) => {
+                print_dispatch(&dispatched.outcome, dispatched.machine_choice.is_some());
+            }
             Queued::Waits { .. } => {}
         }
     }
@@ -179,7 +225,10 @@ fn print_lines(lines: &[Queued<'_>]) {
                 println!();
             }
             waits = true;
-            println!("{key}: {}", queued_start.standing());
+            let chosen = queued_start.chosen_as_well();
+            let chosen = chosen.map(|chosen| format!(" · {chosen}"));
+            let standing = queued_start.standing();
+            println!("{key}: {standing}{}", chosen.unwrap_or_default());
         }
     }
     if waits {

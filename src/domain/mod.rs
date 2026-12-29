@@ -1,3 +1,4 @@
+pub mod absence;
 pub mod acceptance;
 pub mod agent_message;
 pub mod agent_sync;
@@ -19,6 +20,7 @@ pub mod follow_up;
 pub mod item;
 pub mod joined_board;
 pub mod machine;
+pub mod machine_choice;
 pub mod machine_message;
 pub mod message;
 pub mod product_goal;
@@ -33,6 +35,7 @@ pub mod status;
 pub mod turn;
 pub mod verdict;
 
+pub use absence::{Absence, Away};
 pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, agent_settles_in,
@@ -55,6 +58,7 @@ pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use joined_board::JoinedBoard;
 pub use machine::{HubLink, HubStop, Machine, Presence, machine_name};
+pub use machine_choice::{MachineRule, MachineRules, QueueChoice};
 pub use machine_message::{
     Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NOT_UNDERSTOOD, NewMessage, Outcome,
     Outgoing, Topic,

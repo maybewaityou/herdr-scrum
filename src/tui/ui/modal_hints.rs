@@ -75,12 +75,29 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             let choices = view.machine_picker.as_ref().map(MachinePicker::choices);
             let has_choices = choices.is_some_and(|choices| !choices.is_empty());
             let assign = has_choices.then_some([CHOOSE, ("⏎", "Assign")]);
-            (assign.into_iter().flatten().collect(), CANCEL)
+            let selected = view.machine_picker.as_ref().and_then(MachinePicker::known);
+            let away = selected.and_then(|name| away_key(view, name));
+            (assign.into_iter().flatten().chain(away).collect(), CANCEL)
         }
         Modal::TakeBack => match &view.take_back {
-            Some(TakeBackDialog { there: Some(_), .. }) => (vec![("y", "Take back")], NO),
+            Some(TakeBackDialog {
+                there: Some(there), ..
+            }) => {
+                let away = away_key(view, &there.machine);
+                ([("y", "Take back")].into_iter().chain(away).collect(), NO)
+            }
             _ => (Vec::new(), CLOSE),
         },
+        Modal::Away => {
+            let plan = view.away.as_ref().map(|dialog| &dialog.plan);
+            let has_items = plan.is_some_and(|plan| !plan.unfinished.is_empty());
+            let keys = if has_items {
+                vec![("y", "Hand over"), ("k", "Keep them there"), SCROLL]
+            } else {
+                vec![("y", "Send away"), SCROLL]
+            };
+            (keys, NO)
+        }
         Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], CANCEL),
         Modal::StartForm => {
             let form = view.start_form.as_ref();
@@ -177,6 +194,18 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
     let hint = |(key, description): Key| (key.to_string(), description);
     let keys = keys.into_iter().filter(|key| scrolls || *key != SCROLL);
     (keys.map(hint).collect(), hint(close))
+}
+
+/// What the key for it does with the Machine `name`. This computer cannot go away, and without a
+/// Hub there is nobody that it could give items to.
+fn away_key(view: &BoardView, name: &str) -> Option<Key<'static>> {
+    let hub = view.hub.as_ref()?;
+    let machine = hub.machine(name).filter(|_| !hub.is_this(name))?;
+    let does = match machine.away {
+        Some(_) => "It is back",
+        None => "Take it out",
+    };
+    Some(("Ctrl-O", does))
 }
 
 /// The keys to go through a form. `enter` is what Enter does in the present field,
@@ -276,28 +305,35 @@ fn follow_up_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    use std::cell::Cell;
+
+    use jiff::Timestamp;
+
     use crate::domain::{
-        CfdPoint, GoalProgress, ItemReview, Presence, ReviewState, Sprint, SprintSnapshot, Status,
+        Away, CfdPoint, GoalProgress, HubLink, ItemReview, Presence, ReviewState, Sprint,
+        SprintSnapshot, Status,
     };
     use crate::service::Recipient;
+    use crate::service::away::SendAway;
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
     use crate::service::take_back::TakeBack;
     use crate::service::{ScopeChange, StandupReport};
     use crate::tui::app::{
-        BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole, CloseSprintPreview,
-        DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkForm, MachinePicker,
-        MovePicker, NewItemForm, NoteForm, PendingArchive, PendingUnplan, PlannerPreview,
-        PromptForm, PromptPreview, RenameForm, ReworkForm, RoundDialog, SprintEditForm,
-        SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView, StandupView,
-        StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        AwayDialog, BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole,
+        CloseSprintPreview, DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkForm,
+        MachinePicker, MovePicker, NewItemForm, NoteForm, PendingArchive, PendingUnplan,
+        PlannerPreview, PromptForm, PromptPreview, RenameForm, ReworkForm, RoundDialog,
+        SprintEditForm, SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView,
+        StandupView, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 37] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 38] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -318,6 +354,7 @@ pub(super) mod tests {
         Modal::BatchMove,
         Modal::MovePicker,
         Modal::Dependencies,
+        Modal::Away,
         Modal::Machines,
         Modal::TakeBack,
         Modal::Dropdown,
@@ -539,6 +576,14 @@ pub(super) mod tests {
                     }),
                 });
                 "y Take back  • n/Esc Cancel"
+            }
+            Modal::Away => {
+                let item = view.items[0].clone();
+                view.away = Some(AwayDialog {
+                    plan: SendAway::sample("主机", item, dispatch_to("主机")),
+                    scroll: Cell::default(),
+                });
+                "y Hand over  • k Keep them there  • n/Esc Cancel"
             }
             Modal::Dropdown => {
                 // Over the form that it belongs to.
@@ -867,6 +912,42 @@ pub(super) mod tests {
                 picker.input = "Mini".to_string();
             },
             "Esc Esc Discard",
+        );
+        let with_hub = |view: &mut BoardView, away: Option<Away>| {
+            let mut hub = HubLink::sample(Timestamp::now());
+            hub.machines[0].away = away;
+            view.hub = Some(hub);
+        };
+        let selected = |name: &'static str, away| {
+            move |view: &mut BoardView| {
+                with_hub(view, away);
+                view.machine_picker.as_mut().unwrap().known = vec![name.to_string()];
+            }
+        };
+        let away = Away {
+            since: Timestamp::now(),
+            keep: false,
+        };
+        let take_out = "↑/↓ Choose  • ⏎ Assign  • Ctrl-O Take it out  • Esc Cancel";
+        check(Modal::Machines, &selected("air", None), take_out);
+        let is_back = "↑/↓ Choose  • ⏎ Assign  • Ctrl-O It is back  • Esc Cancel";
+        check(Modal::Machines, &selected("air", Some(away)), is_back);
+        // This computer gives the items to the others.
+        let here = "↑/↓ Choose  • ⏎ Assign  • Esc Cancel";
+        check(Modal::Machines, &selected("mini", None), here);
+        check(
+            Modal::TakeBack,
+            &|view| {
+                with_hub(view, None);
+                let there = view.take_back.as_mut().unwrap().there.as_mut().unwrap();
+                there.machine = "air".to_string();
+            },
+            "y Take back  • Ctrl-O Take it out  • n/Esc Cancel",
+        );
+        check(
+            Modal::Away,
+            &|view| view.away.as_mut().unwrap().plan.unfinished.clear(),
+            "y Send away  • n/Esc Cancel",
         );
         check(Modal::Deleted, &|view| view.boards.clear(), "q/Esc Quit");
         let round = |round: Round, confirms| {

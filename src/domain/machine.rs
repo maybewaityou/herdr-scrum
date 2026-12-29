@@ -2,6 +2,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 
+use super::absence::{Absence, Away};
 use super::item::DomainError;
 
 const LONGEST: usize = 32;
@@ -41,6 +42,10 @@ pub struct Machine {
     /// Since when it has been online without a Live Connection, as far as this computer has
     /// heard. `None` also if the Hub does not say whether it has one.
     pub without_live_since: Option<Timestamp>,
+    /// That the human has said that it is not there. The Hub knows nothing of it.
+    pub away: Option<Away>,
+    /// That it is not there or was not a moment ago, as far as this computer has heard.
+    pub absence: Option<Absence>,
 }
 
 /// The connection of this computer to the Hub, without what is secret about it.
@@ -100,8 +105,8 @@ impl HubLink {
 
     /// Whether the Hub, which is asked `now`, has nothing to say that is worth recording: it
     /// said the same a moment ago, except for when it last heard from a Machine that is
-    /// online, and since when one is without a Live Connection, which [`Self::go_on`] knows
-    /// better. All open boards load everything again whenever something is recorded.
+    /// online, and what only [`Self::go_on`] knows. All open boards load everything again
+    /// whenever something is recorded.
     pub fn is_the_same(
         &self,
         name: &str,
@@ -112,6 +117,8 @@ impl HubLink {
         let without_time = |machine: &Machine| Machine {
             last_seen_at: machine.last_seen_at.filter(|_| !machine.online),
             without_live_since: machine.without_live_since.map(|_| Timestamp::UNIX_EPOCH),
+            away: None,
+            absence: None,
             ..machine.clone()
         };
         let is_recent =
@@ -127,27 +134,46 @@ impl HubLink {
     }
 
     /// The Machines as the Hub has listed them `now`, after this list: one that was without a
-    /// Live Connection then as well has been so since that time.
+    /// Live Connection then as well has been so since that time, and so it is with one that was
+    /// [not there](Absence::after).
     ///
     /// If the list before is old, nobody knows what was in between, and the time starts anew.
     pub fn go_on(&self, machines: &[Machine], now: Timestamp) -> Vec<Machine> {
-        let known = if self.is_current(now) {
-            self.machines.as_slice()
-        } else {
-            &[]
-        };
-        let earlier = |machine: &Machine| {
-            let before = known.iter().find(|before| before.id == machine.id)?;
-            // The clock may have been set back.
-            before.without_live_since.filter(|since| *since <= now)
-        };
+        let known_at = self.listed_at.filter(|_| self.is_current(now));
         let mut machines = machines.to_vec();
         for machine in &mut machines {
+            let before = self.machines.iter().find(|it| it.id == machine.id);
             if machine.without_live_since.is_some() {
-                machine.without_live_since = earlier(machine).or(machine.without_live_since);
+                let earlier = before.filter(|_| known_at.is_some());
+                let earlier = earlier.and_then(|before| before.without_live_since);
+                // The clock may have been set back.
+                let earlier = earlier.filter(|since| *since <= now);
+                machine.without_live_since = earlier.or(machine.without_live_since);
             }
+            machine.absence = Absence::after(before, known_at, machine, now);
         }
         machines
+    }
+
+    /// That the human has said that another Machine is not there.
+    pub fn away(&self, name: &str) -> Option<Away> {
+        self.machine(name)?.away
+    }
+
+    /// Since when another Machine has not been there, also if it is online again just now: that
+    /// can be a laptop which wakes up for a moment. `None` as long as this may be a mistake, see
+    /// [`Absence`].
+    pub fn absent_since(&self, name: &str) -> Option<Timestamp> {
+        let absence = self.machine(name)?.absence?;
+        absence.is_certain(self.listed_at?).then_some(absence.since)
+    }
+
+    /// Whether another Machine has not been there for `long` by `now`, and is not at the moment.
+    pub fn has_been_absent_for(&self, name: &str, long: SignedDuration, now: Timestamp) -> bool {
+        matches!(self.presence(name, now), Presence::Offline(_))
+            && self
+                .absent_since(name)
+                .is_some_and(|since| now.duration_since(since) >= long)
     }
 
     /// Since when another Machine that is online has been without a Live Connection, if that is

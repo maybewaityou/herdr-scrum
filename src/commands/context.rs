@@ -3,13 +3,13 @@ use std::path::PathBuf;
 use std::slice;
 
 use anyhow::{Context, anyhow, bail};
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::Timestamp;
 
 use super::watch::ago;
 use crate::config::Config;
 use crate::domain::{Board, JoinedBoard};
 use crate::herdr::PluginContext;
+pub use crate::service::as_of;
 use crate::service::joined_boards::CopyDoubt;
 use crate::service::{
     Refusal, RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo,
@@ -144,14 +144,6 @@ fn read_copy(store: &mut Store, joined: &JoinedBoard) -> anyhow::Result<(Store, 
         }
     }
     Ok((copy.store, copy.board))
-}
-
-/// The local time, with the day unless it is today.
-pub fn as_of(at: Timestamp) -> String {
-    let at = at.to_zoned_datetime(TimeZone::system());
-    let is_today = at.date() == ZonedDateTime::now().date();
-    let format = if is_today { "%H:%M" } else { "%Y-%m-%d %H:%M" };
-    at.strftime(format).to_string()
 }
 
 /// The board of this computer, also if that of another Machine is shown in its place.

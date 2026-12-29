@@ -112,8 +112,10 @@ of them is red, yellow or green, because these colours stand for states. With a
 [hub](machines.md#assign-items), the card adds `not registered` if there is no such machine,
 and for how long it has been offline [while the item is being worked on
 there](machines.md#while-a-machine-is-offline). `▣ mini · starting` is a Ready item [whose agent
-is being started there](machines.md#start-an-item-on-another-machine). The details always say
-whether the machine is online.
+is being started there](machines.md#start-an-item-on-another-machine). `▣ any → mini` is an item
+in the start queue whose machine [the queue
+chooses](machines.md#let-the-queue-choose-the-machine), and `mini` the one that it would be now.
+The details always say whether the machine is online.
 
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.
@@ -241,6 +243,7 @@ TUI item actions mirror the CLI:
 | `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item start --on NAME` | `M` to assign it, then `s` |
 | `item start --queue` | `s` as well: the dialog says [what starts now and what waits](working-with-agents.md#items-that-start-by-themselves) |
+| `item start --queue --anywhere` | — (`s` lets [the queue choose](machines.md#let-the-queue-choose-the-machine) only if the settings say so) |
 | `item unqueue` | `s` while the item is queued or its agent is being started, then `c` |
 | `item review start` | `v` on a Review item (same agent/dry-run form); Automatic Review starts it too |
 | `item review cancel` | `v` while the review goes on, then `c` |

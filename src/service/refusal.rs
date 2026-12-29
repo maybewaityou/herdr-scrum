@@ -89,12 +89,37 @@ pub enum Refusal {
     #[error("{}", Self::excluded(.machine))]
     MachineExcluded { machine: String },
 
+    /// The human has sent it away, see [`away`](super::away).
+    #[error("{machine} has been away for {} and gets no new items", format_lasted(*.lasted))]
+    MachineAway {
+        machine: String,
+        lasted: SignedDuration,
+    },
+
+    /// The item was assigned to it before that.
+    #[error(
+        "{key} cannot be started on {machine}, which has been away for {}",
+        format_lasted(*.lasted)
+    )]
+    StartAway {
+        key: String,
+        machine: String,
+        lasted: SignedDuration,
+    },
+
     /// The item was assigned to it before that, or it is this computer.
     #[error(
         "{key} cannot be started on {machine}, which gets no new items: \
          `[machines.{machine}] assign = false` in config.toml"
     )]
     StartExcluded { key: String, machine: String },
+
+    /// The queue is to choose, and would wait for as long as the settings are like this.
+    #[error(
+        "{key} cannot be queued: no machine gets new items that has joined the board, see \
+         `[machines.NAME] assign` in config.toml"
+    )]
+    NoMachineToChoose { key: String },
 
     /// Whoever dispatches an item wants it done now, and nobody would pick it up.
     #[error(

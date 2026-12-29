@@ -6,9 +6,10 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
 use super::joined_boards::leave_all;
+use super::machine_choice::stay_here;
 use super::messages::forget_messages;
 use super::{Store, parse_rfc3339, rfc3339};
-use crate::domain::{HubLink, HubStop, Machine};
+use crate::domain::{Absence, Away, HubLink, HubStop, Machine};
 
 /// The connection as it was last recorded. `None` if there is none.
 pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError> {
@@ -29,8 +30,9 @@ pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError>
         return Ok(None);
     };
     let mut stmt = conn.prepare_cached(
-        "SELECT id, name, platform, program_version, last_seen_at, online, without_live_since
-         FROM machine ORDER BY name, id",
+        "SELECT machine.*, away_machine.since AS away_since, away_machine.keep
+         FROM machine LEFT JOIN away_machine ON away_machine.machine_id = machine.id
+         ORDER BY name, id",
     )?;
     let machines = stmt.query_map([], |row| {
         Ok(Machine {
@@ -41,6 +43,14 @@ pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError>
             last_seen_at: time(row, "last_seen_at")?,
             online: row.get("online")?,
             without_live_since: time(row, "without_live_since")?,
+            away: match time(row, "away_since")? {
+                Some(since) => Some(Away {
+                    since,
+                    keep: row.get("keep")?,
+                }),
+                None => None,
+            },
+            absence: absence(row)?,
         })
     })?;
     link.machines = machines.collect::<rusqlite::Result<_>>()?;
@@ -55,6 +65,16 @@ pub(super) fn machine_name(conn: &Connection, id: &str) -> Result<Option<String>
 fn time(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<Timestamp>> {
     let text: Option<String> = row.get(column)?;
     Ok(text.as_deref().and_then(parse_rfc3339))
+}
+
+fn absence(row: &Row<'_>) -> rusqlite::Result<Option<Absence>> {
+    let since = time(row, "absent_since")?.zip(time(row, "absence_noticed_at")?);
+    let back_since = time(row, "back_since")?;
+    Ok(since.map(|(since, noticed_at)| Absence {
+        since,
+        noticed_at,
+        back_since,
+    }))
 }
 
 fn stop(row: &Row<'_>) -> rusqlite::Result<Option<HubStop>> {
@@ -74,14 +94,16 @@ fn stop(row: &Row<'_>) -> rusqlite::Result<Option<HubStop>> {
     })
 }
 
-/// Replace the list of the Machines by the one that the Hub has just sent.
+/// Replace the list of the Machines by the one that the Hub has just sent. Which of them the human
+/// has sent away stays as it is.
 fn write_machines(tx: &rusqlite::Transaction<'_>, machines: &[Machine]) -> Result<(), StoreError> {
     tx.execute("DELETE FROM machine", [])?;
     for machine in machines {
+        let absence = machine.absence;
         tx.execute(
             "INSERT INTO machine (id, name, platform, program_version, last_seen_at, online,
-                                  without_live_since)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                                  without_live_since, absent_since, absence_noticed_at, back_since)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 machine.id,
                 machine.name,
@@ -90,9 +112,16 @@ fn write_machines(tx: &rusqlite::Transaction<'_>, machines: &[Machine]) -> Resul
                 machine.last_seen_at.map(|at| at.to_string()),
                 machine.online,
                 machine.without_live_since.map(|at| at.to_string()),
+                absence.map(|absence| absence.since.to_string()),
+                absence.map(|absence| absence.noticed_at.to_string()),
+                absence.and_then(|absence| Some(absence.back_since?.to_string())),
             ],
         )?;
     }
+    tx.execute(
+        "DELETE FROM away_machine WHERE machine_id NOT IN (SELECT id FROM machine)",
+        [],
+    )?;
     Ok(())
 }
 
@@ -159,8 +188,8 @@ impl Store {
     ///
     /// Nothing is written if that is [the same](HubLink::is_the_same) as a moment ago.
     ///
-    /// The Hub only says who is without a Live Connection now. Since when that is so comes from
-    /// [the list before](HubLink::go_on).
+    /// The Hub only says who is without a Live Connection now, and who is Offline. Since when that
+    /// is so comes from [the list before](HubLink::go_on).
     ///
     /// Somebody may have ended the connection while the Hub was asked. Then this does
     /// nothing and returns `false`.
@@ -220,8 +249,10 @@ impl Store {
         leave_all(&tx)?;
         let forgotten = tx.execute("DELETE FROM hub", [])? > 0;
         tx.execute("DELETE FROM machine", [])?;
+        tx.execute("DELETE FROM away_machine", [])?;
         tx.execute("DELETE FROM shared_board", [])?;
         forget_messages(&tx, None)?;
+        stay_here(&tx, None)?;
         tx.commit()?;
         Ok(forgotten)
     }

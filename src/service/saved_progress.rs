@@ -27,6 +27,7 @@ use super::bundle::{
 };
 use super::finalize::{branch_is_merged, rev_parse};
 use super::incoming::move_branch;
+use super::live_connection;
 use super::messages::files::Files;
 use super::start::worktree_branch;
 use super::start_queue::repository;
@@ -120,8 +121,13 @@ pub fn keep(store: &mut Store) -> anyhow::Result<()> {
         seen.insert(id(&next));
         save(store, &next)?;
     }
-    for (item, progress) in store.unsettled_progress()? {
-        settle(store, &item, &progress)?;
+    let unsettled = store.unsettled_progress()?;
+    for (item, progress) in &unsettled {
+        settle(store, item, progress)?;
+    }
+    if !unsettled.is_empty() {
+        // An item that was handed over may have waited for this.
+        live_connection::wake(store);
     }
     remove_refs(store)
 }

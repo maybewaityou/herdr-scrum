@@ -7,7 +7,8 @@
 //! ([`run_turn`]).
 //!
 //! Those that are assigned to another Machine wait for room over there. They are never
-//! claimed, but dispatched, see [`queued`].
+//! claimed, but dispatched, see [`queued`]. The queue may also be the one that chooses the
+//! Machine, see [`machine_choice`]: then it is either.
 //!
 //! Nothing is tried twice. An item whose agent does not start leaves the queue, and the
 //! human hears why.
@@ -21,6 +22,7 @@ use super::auto_review::tab::{self, Alive};
 use super::auto_review::{Notice, Progress};
 use super::dispatch::queued;
 use super::live_connection;
+use super::machine_choice::{self, machine_rules};
 use super::notify::{Undelivered, announce};
 use super::queue::{self, is_awaited, is_gone};
 use super::received;
@@ -34,7 +36,7 @@ use super::wip_limits::limit_here;
 use crate::config::{self, Config};
 use crate::domain::{Board, Item, QueuedStart};
 use crate::herdr::Herdr;
-use crate::store::{NewQueuedStart, NewStarts, Store, StoreError};
+use crate::store::{NewQueuedStart, NewStarts, StartAt, Store, StoreError};
 
 /// Name of the lock that shows that some process starts the agent of an entry.
 fn lock_name(id: i64) -> String {
@@ -64,54 +66,74 @@ impl QueuedAgent {
     }
 }
 
+/// What a human says about the Machines of the items that they queue.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum QueueFor<'a> {
+    /// Nothing. Each goes where it is assigned to. The others start on this computer, or the queue
+    /// chooses for them if the settings say so.
+    #[default]
+    Usual,
+    /// All are assigned to this one, which may be this computer.
+    Machine(&'a str),
+    /// The queue is to choose for all of them, also for those that are assigned.
+    Any,
+}
+
+impl<'a> QueueFor<'a> {
+    pub(super) fn start_at(
+        self,
+        store: &Store,
+        board: &Board,
+        config: &Config,
+    ) -> Result<StartAt<'a>, StoreError> {
+        Ok(match self {
+            Self::Usual if machine_choice::is_usual(store, board, config)? => {
+                StartAt::AssignedOrChosen
+            }
+            Self::Usual => StartAt::Assigned,
+            Self::Machine(name) => StartAt::Machine(name),
+            Self::Any => StartAt::Chosen,
+        })
+    }
+}
+
 /// Put Ready items into the Start Queue, in the order of the `keys`: all of them, or none
 /// if one may not be started at all. The error is [`NotStartable`](super::NotStartable)
 /// then, with every such item.
 ///
 /// Those that [are starting](QueuedStart::is_starting) do not have to wait. The caller has
-/// to go on with [`start_claimed`].
+/// to go on with [`start_claimed`], and with [`dispatch_queued`](queued::dispatch_queued) for those
+/// that [may start elsewhere](QueuedStart::may_start_elsewhere).
 pub fn queue_starts(
     store: &mut Store,
     board: &Board,
     config: &Config,
     keys: &[String],
+    queue_for: QueueFor<'_>,
     agent: &QueuedAgent,
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
-    queued::guard_queueable(store, board, config, keys, None)?;
+    let at = queue_for.start_at(store, board, config)?;
+    queued::guard_queueable(store, board, config, keys, at)?;
+    let rules = machine_rules(store, board, config)?;
     let request = request(store, config, agent)?;
-    Ok(store.queue_starts(board.id, keys, request)?)
+    Ok(store.queue_starts_at(board.id, keys, at, &rules, request)?)
 }
 
-/// The same for items that are assigned to the Machine `on` first, which may be this one.
-pub fn queue_starts_on(
-    store: &mut Store,
-    board: &Board,
-    config: &Config,
-    keys: &[String],
-    on: &str,
-    agent: &QueuedAgent,
-) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
-    queued::guard_queueable(store, board, config, keys, Some(on))?;
-    let request = request(store, config, agent)?;
-    Ok(store.queue_starts_on(board.id, keys, on, request)?)
-}
-
-/// What [`queue_starts`] or, if there is an `on`, [`queue_starts_on`] would do at the moment,
-/// without doing it. Those that would be dispatched at once are starting as well.
+/// What [`queue_starts`] would do at the moment, without doing it. Those that would be
+/// dispatched at once are starting as well.
 pub fn preview_starts(
     store: &mut Store,
     board: &Board,
     config: &Config,
     keys: &[String],
-    on: Option<&str>,
+    queue_for: QueueFor<'_>,
     agent: &QueuedAgent,
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
-    queued::guard_queueable(store, board, config, keys, on)?;
+    let at = queue_for.start_at(store, board, config)?;
+    queued::guard_queueable(store, board, config, keys, at)?;
+    let rules = machine_rules(store, board, config)?;
     let request = request(store, config, agent)?;
-    let mut items = match on {
-        Some(on) => store.preview_starts_on(board.id, keys, on, request)?,
-        None => store.preview_starts(board.id, keys, request)?,
-    };
+    let mut items = store.preview_starts_at(board.id, keys, at, &rules, request)?;
     queued::preview(store, board, config, &mut items)?;
     Ok(items)
 }
@@ -128,9 +150,10 @@ pub fn queue_new_starts(
     keys: &[String],
     agent: &QueuedAgent,
 ) -> anyhow::Result<NewStarts> {
-    guard_new(store, board, config, keys)?;
+    let at = guard_new(store, board, config, keys)?;
+    let rules = machine_rules(store, board, config)?;
     let request = request(store, config, agent)?;
-    let mut starts = store.queue_new_starts(board.id, keys, request)?;
+    let mut starts = store.queue_new_starts(board.id, keys, at, &rules, request)?;
     queued::preview(store, board, config, &mut starts.queued)?;
     Ok(starts)
 }
@@ -143,9 +166,10 @@ pub fn preview_new_starts(
     keys: &[String],
     agent: &QueuedAgent,
 ) -> anyhow::Result<NewStarts> {
-    guard_new(store, board, config, keys)?;
+    let at = guard_new(store, board, config, keys)?;
+    let rules = machine_rules(store, board, config)?;
     let request = request(store, config, agent)?;
-    let mut starts = store.preview_new_starts(board.id, keys, request)?;
+    let mut starts = store.preview_new_starts(board.id, keys, at, &rules, request)?;
     queued::preview(store, board, config, &mut starts.queued)?;
     Ok(starts)
 }
@@ -163,7 +187,13 @@ fn request<'a>(
     })
 }
 
-fn guard_new(store: &Store, board: &Board, config: &Config, keys: &[String]) -> anyhow::Result<()> {
+/// Returns where they are to start.
+fn guard_new(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+) -> anyhow::Result<StartAt<'static>> {
     let mut new = Vec::with_capacity(keys.len());
     for key in keys {
         let item = store.get_item(board.id, key)?;
@@ -172,7 +202,9 @@ fn guard_new(store: &Store, board: &Board, config: &Config, keys: &[String]) -> 
             new.push(key.clone());
         }
     }
-    queued::guard_queueable(store, board, config, &new, None)
+    let at = QueueFor::Usual.start_at(store, board, config)?;
+    queued::guard_queueable(store, board, config, &new, at)?;
+    Ok(at)
 }
 
 /// Start the agents of those `items` on this computer whose turn it is, which this process has
@@ -239,10 +271,21 @@ fn try_advance(
         return give_up_here(store, board, &machine);
     }
     let limit = limit_here(store, config)?;
+    let here = store.hub()?.map(|hub| hub.name);
+    let rules = machine_rules(store, board, config)?;
     // Places for items that another Herdr session is about to start.
     let mut reserved = 0;
-    for (key, queued) in store.start_queue(board.id)? {
-        let is_elsewhere = queued.destination.is_some();
+    for (key, queued) in store.chosen_queue(board.id, &rules)? {
+        let is_elsewhere = match queued.choice {
+            Some(_) => queued.next_machine() != here.as_deref(),
+            None => queued.destination.is_some(),
+        };
+        if queued.awaits_work() && !queued.has_open_dependencies() {
+            // It gets its place in a moment. The queue has kept that for one that it chooses for.
+            let is_for_here = queued.choice.is_none() && queued.destination.is_none();
+            reserved += u32::from(is_for_here);
+            continue;
+        }
         if is_elsewhere || queued.is_starting() || queued.has_open_dependencies() {
             continue;
         }
@@ -259,7 +302,11 @@ fn try_advance(
         let Some(item) = store.get_item(board.id, &key)? else {
             continue;
         };
-        if !store.claim_start(board.id, queued.id, limit, reserved)? {
+        let is_claimed = match queued.choice {
+            Some(_) => store.claim_chosen(board.id, queued.id, &rules)?,
+            None => store.claim_start(board.id, queued.id, limit, reserved)?,
+        };
+        if !is_claimed {
             continue;
         }
         progress
@@ -270,11 +317,13 @@ fn try_advance(
 }
 
 /// Leave the items to the human that wait for room on this computer, which its settings exclude
-/// as `machine`. One whose agent is being started goes on.
+/// as `machine`. One whose agent is being started goes on, and one that the queue chooses for
+/// waits for another Machine.
 fn give_up_here(store: &mut Store, board: &Board, machine: &str) -> anyhow::Result<()> {
     let why = Refusal::excluded(machine).to_string();
     for (_, queued) in store.start_queue(board.id)? {
-        if queued.destination.is_none() && !queued.is_starting() {
+        let has_to_start_here = queued.destination.is_none() && queued.choice.is_none();
+        if has_to_start_here && !queued.is_starting() {
             store.fail_queued_start(queued.id, &why)?;
         }
     }
