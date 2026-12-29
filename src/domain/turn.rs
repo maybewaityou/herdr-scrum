@@ -81,6 +81,8 @@ pub struct TurnEvent {
     pub kind: EventKind,
     pub to: Option<Status>,
     pub note: Option<String>,
+    /// The other Machine on which the agent is that this is about.
+    pub machine: Option<String>,
     /// Whether it was the human who did this.
     pub by_human: bool,
     /// Whether the latest review round is that of the current Automatic Review,
@@ -108,13 +110,17 @@ impl TurnEvent {
         match self.kind {
             EventKind::CompletionReported => Some(with_note("reported as finished")),
             EventKind::AgentSync => match self.to {
-                Some(Status::Review) => Some(
-                    note.unwrap_or("its agent stopped without a report")
-                        .to_string(),
-                ),
-                Some(Status::Blocked) if !by.facilitator => {
-                    Some("its agent is Waiting for Approval".to_string())
+                Some(Status::Review) => {
+                    let what = note.unwrap_or("its agent stopped without a report");
+                    Some(match &self.machine {
+                        Some(machine) => format!("{what} (on {machine})"),
+                        None => what.to_string(),
+                    })
                 }
+                Some(Status::Blocked) if !by.facilitator => Some(match &self.machine {
+                    Some(machine) => format!("its agent on {machine} is Waiting for Approval"),
+                    None => "its agent is Waiting for Approval".to_string(),
+                }),
                 _ => None,
             },
             EventKind::QueuedStartFailed => Some(with_note("it was not started")),
@@ -172,6 +178,7 @@ mod tests {
             kind,
             to: None,
             note: note.map(str::to_string),
+            machine: None,
             by_human: false,
             automatic: false,
             accepting: false,
@@ -210,6 +217,24 @@ mod tests {
         assert_eq!(
             blocked.reason(facilitator).as_deref(),
             Some("blocked · which key?")
+        );
+    }
+
+    /// The human has to know in front of which computer to sit down.
+    #[test]
+    fn an_agent_at_another_machine_is_named_with_that() {
+        let at_mini = |to| TurnEvent {
+            machine: Some("mini".to_string()),
+            ..synced(to)
+        };
+        let reason = |to| at_mini(to).reason(ALONE);
+        assert_eq!(
+            reason(Status::Blocked).as_deref(),
+            Some("its agent on mini is Waiting for Approval")
+        );
+        assert_eq!(
+            reason(Status::Review).as_deref(),
+            Some("agent stopped (on mini)")
         );
     }
 

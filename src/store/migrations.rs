@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 43;
+pub const SCHEMA_VERSION: i64 = 45;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -259,6 +259,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 43 {
         add_columns(conn, SCHEMA_V43_COLUMNS)?;
         conn.pragma_update(None, "user_version", 43)?;
+    }
+
+    if version < 45 {
+        add_columns(conn, SCHEMA_V45_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 45)?;
     }
 
     Ok(())
@@ -1252,3 +1257,22 @@ CREATE TABLE IF NOT EXISTS received_base (
 /// A restored item does without it, as it does without its Dispatch: the board that it is on
 /// then is another one, and its items must not share the branches of this one.
 const SCHEMA_V43_COLUMNS: &[(&str, &str, &str)] = &[("item", "branch", "TEXT")];
+
+/// v45 (M16) adds what the two computers of a Dispatch have said and heard about its agent. An
+/// earlier version has not told anything, so there is nothing to fill in.
+///
+/// `dispatch.agent_status` is how the agent is, as its Machine said last. That was written at
+/// `agent_status_at`, and the last message about an Impediment there at `impediment_at`. What
+/// was written before has no effect if it comes later.
+///
+/// `received_dispatch.told_status` is what this computer has told the Main Machine last about
+/// the agent, and `told_at` when its last message about the agent or an Impediment was written.
+///
+/// Like the rest of the two tables, none of it is backed up or restored.
+const SCHEMA_V45_COLUMNS: &[(&str, &str, &str)] = &[
+    ("dispatch", "agent_status", "TEXT"),
+    ("dispatch", "agent_status_at", "TEXT"),
+    ("dispatch", "impediment_at", "TEXT"),
+    ("received_dispatch", "told_status", "TEXT"),
+    ("received_dispatch", "told_at", "TEXT"),
+];

@@ -521,7 +521,8 @@ fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]
         return;
     }
     let herdr = Herdr::new();
-    for change in changes {
+    // The output of an agent at another Machine cannot be read here.
+    for change in changes.iter().filter(|change| change.machine.is_none()) {
         let Ok(Some(item)) = store.get_item(board.id, &change.key) else {
             continue;
         };
@@ -555,12 +556,14 @@ fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]
 pub(super) fn print_changes(changes: &AgentChanges, label: Option<&str>) {
     let prefix = prefix(label);
     for change in &changes.items {
+        let machine = change.machine.as_ref().map(|it| format!(" on {it}"));
         println!(
-            "{prefix}{}: {} -> {} (agent {}){}",
+            "{prefix}{}: {} -> {} (agent {}{}){}",
             change.key,
             change.from.label(),
             change.to.label(),
             change.agent_status,
+            machine.unwrap_or_default(),
             no_report_suffix(change)
         );
     }
