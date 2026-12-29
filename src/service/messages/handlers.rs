@@ -2,17 +2,18 @@
 
 use serde_json::Value;
 
-use super::Handler;
 use super::commits::HAS;
-use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome};
-use crate::store::{Handling, StoreError};
+use super::{Handler, prompts};
+use crate::config::Config;
+use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT};
+use crate::store::{Handling, Store, StoreError};
 
 /// Those that this build knows.
 pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        format == MESSAGE_FORMAT && matches!(kind, HAS | NOT_UNDERSTOOD)
+        format == MESSAGE_FORMAT && matches!(kind, HAS | NOT_UNDERSTOOD | PROMPT | NOT_DELIVERED)
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
@@ -23,8 +24,14 @@ impl Handler for Handlers {
         match message.kind.as_str() {
             HAS => has(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
+            PROMPT => prompts::received(message, handling),
+            NOT_DELIVERED => prompts::not_delivered(message, handling),
             _ => Ok(Outcome::NotUnderstood),
         }
+    }
+
+    fn begin_work(&self, store: &mut Store, config: &Config) {
+        prompts::begin_work(store, config);
     }
 }
 
@@ -47,6 +54,7 @@ fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreErro
 
 /// Another Machine does not know what a message from here means.
 fn not_understood(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+    prompts::not_understood(message, handling)?;
     let from = handling.machine_name(&message.from)?;
     let from = from.unwrap_or_else(|| "an unknown machine".to_string());
     let version = match &message.payload["program_version"] {

@@ -10,6 +10,7 @@ use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{HubLink, JoinedBoard, MessageStatus, Presence, SharedBoard};
 use crate::output;
+use crate::service::deliver_prompts;
 use crate::service::hub::{self, HubStatus};
 use crate::service::joined_boards::JoinedStatus;
 use crate::service::live_connection::{self, End, LiveState, LiveStatus};
@@ -26,6 +27,7 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::Revoke(args) => revoke(args),
         HubCommand::Disconnect => disconnect(),
         HubCommand::Run => stay_connected(),
+        HubCommand::Deliver(args) => deliver_prompts(&mut open()?, args.item),
     }
 }
 

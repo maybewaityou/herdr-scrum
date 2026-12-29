@@ -8,7 +8,8 @@ use super::{App, KeyAction, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
 use crate::service::{
-    EditedText, FocusError, Unsaved, focus_item, refresh_item_badges, show_diff, unblock_item,
+    EditedText, FocusError, Refusal, Unsaved, focus_item, refresh_item_badges, show_diff,
+    unblock_item,
 };
 use crate::tui::ui::{self, StatusText, status_text};
 
@@ -473,6 +474,11 @@ impl App {
             Ok(()) => self
                 .view
                 .info(status_text!("{}: diff opened in a pane", item.key)),
+            // It has not failed: there is nothing to show yet.
+            Err(error) if matches!(error.downcast_ref(), Some(Refusal::CodeElsewhere { .. })) => {
+                let why = self.explain(&error);
+                self.view.error(StatusText::verbatim(why));
+            }
             Err(error) => self
                 .view
                 .error(status_text!("diff: {}", format_args!("{error:#}"))),

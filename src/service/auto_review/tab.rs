@@ -5,7 +5,8 @@
 
 use std::fs::{self, File, TryLockError};
 use std::io;
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -81,6 +82,16 @@ pub struct Alive {
     lock: Option<(PathBuf, File)>,
 }
 
+/// What came of an attempt to lock a file.
+#[derive(Debug)]
+enum Tried {
+    Held(Alive),
+    Taken,
+    /// The process that had it before has removed the file since it was opened. Another one
+    /// would make a new file and lock that, so this lock keeps nobody away.
+    Gone,
+}
+
 impl Alive {
     fn path(store: &Store, name: &str) -> Option<PathBuf> {
         Some(store.path()?.with_extension(format!("{name}.lock")))
@@ -91,15 +102,32 @@ impl Alive {
         let Some(path) = Self::path(store, name) else {
             return Ok(Some(Self { lock: None }));
         };
-        let file = File::create(&path)?;
-        match file.try_lock() {
-            Ok(()) => {
-                let lock = Some((path, file));
-                Ok(Some(Self { lock }))
+        loop {
+            match Self::lock(&path, File::create(&path)?)? {
+                Tried::Held(alive) => return Ok(Some(alive)),
+                Tried::Taken => return Ok(None),
+                Tried::Gone => {}
             }
-            Err(TryLockError::WouldBlock) => Ok(None),
+        }
+    }
+
+    fn lock(path: &Path, file: File) -> io::Result<Tried> {
+        match file.try_lock() {
+            Ok(()) if !is_at(&file, path)? => Ok(Tried::Gone),
+            Ok(()) => {
+                let lock = Some((path.to_path_buf(), file));
+                Ok(Tried::Held(Self { lock }))
+            }
+            Err(TryLockError::WouldBlock) => Ok(Tried::Taken),
             Err(TryLockError::Error(error)) => Err(error),
         }
+    }
+
+    /// The locked file, for another process that may go on when this one is killed. As long as
+    /// it has the file open, the lock stays.
+    pub(in crate::service) fn file(&self) -> io::Result<Option<File>> {
+        let file = self.lock.as_ref().map(|(_, file)| file.try_clone());
+        file.transpose()
     }
 
     /// The same, but let a process that is about to end do so.
@@ -138,10 +166,59 @@ impl Alive {
     }
 }
 
+/// Whether `path` still leads to `file`.
+fn is_at(file: &File, path: &Path) -> io::Result<bool> {
+    let ours = file.metadata()?;
+    match fs::metadata(path) {
+        Ok(there) => Ok((there.dev(), there.ino()) == (ours.dev(), ours.ino())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 impl Drop for Alive {
     fn drop(&mut self) {
         if let Some((path, _)) = &self.lock {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever ends removes the file, and others may have just opened it.
+    #[test]
+    fn the_lock_of_a_file_that_was_removed_meanwhile_does_not_count() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("lock");
+        let open = || File::create(&path).expect("create");
+        let opened = open();
+        fs::remove_file(&path).expect("remove");
+        let tried = Alive::lock(&path, opened.try_clone().expect("clone"));
+        assert!(matches!(tried, Ok(Tried::Gone)), "{tried:?}");
+        let held = Alive::lock(&path, open());
+        assert!(matches!(held, Ok(Tried::Held(_))), "{held:?}");
+        let tried = Alive::lock(&path, opened);
+        assert!(matches!(tried, Ok(Tried::Gone)), "{tried:?}");
+        let tried = Alive::lock(&path, open());
+        assert!(matches!(tried, Ok(Tried::Taken)), "{tried:?}");
+    }
+
+    /// Another process that has the file open goes on with what the killed one has begun.
+    #[test]
+    fn the_lock_stays_with_whoever_still_has_the_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::open(&dir.path().join("scrum.db")).expect("store");
+        let mut killed = Alive::hold(&store, "work").expect("lock").expect("free");
+        let other = killed.file().expect("clone").expect("a file");
+        // A killed process does not remove it.
+        drop(killed.lock.take());
+        assert!(Alive::is_held(&store, "work"));
+        assert!(Alive::hold(&store, "work").expect("lock").is_none());
+        drop(other);
+        assert!(!Alive::is_held(&store, "work"));
+        assert!(Alive::hold(&store, "work").expect("lock").is_some());
     }
 }

@@ -135,8 +135,11 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         StoreError::LeftMergeQueue(_) => return None,
         // `Refusal::StartCancelled` says it.
         StoreError::LeftStartQueue(_) => return None,
-        // Only a message or a dispatch does, which no key begins yet.
-        StoreError::BoardNotShared(_) | StoreError::DispatchOver(_) => return None,
+        StoreError::BoardNotShared(key) => {
+            status_text!("the board of {} is not shared with other machines", key)
+        }
+        // Only a dispatch does, which no key begins yet.
+        StoreError::DispatchOver(_) => return None,
         // The verdict of a Reviewer or the result of a Finalizer.
         StoreError::ReviewNotFound(_)
         | StoreError::ReviewTokenMismatch(_)
@@ -281,6 +284,21 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             key,
             machine,
             keymap.label(KeyAction::Assign)
+        ),
+        Refusal::DispatchStarting { key, machine } => status_text!(
+            "{} has been dispatched to {}, where its agent has not started yet",
+            key,
+            machine
+        ),
+        Refusal::DispatchEnded { key, machine } => status_text!(
+            "{} is not worked on at {} any more: its dispatch is over",
+            key,
+            machine
+        ),
+        Refusal::CodeElsewhere { key, machine } => status_text!(
+            "the code of {} is still on {}; its commits come here with the Completion Report",
+            key,
+            machine
         ),
         Refusal::ReviewOutsideReview { key, status } => status_text!(
             "{} is {}; only Review items can be reviewed",

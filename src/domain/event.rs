@@ -77,6 +77,9 @@ pub enum EventKind {
     /// A Developer Agent's Completion Report; the note is its summary.
     CompletionReported,
     Prompted,
+    /// The agent is on another Machine and did not get what the human has written; the note
+    /// says why, and what that was.
+    PromptNotDelivered,
     ReviewRequested,
     ReviewApproved,
     ReviewRejected,
@@ -153,6 +156,7 @@ impl EventKind {
         EventKind::AgentOutput,
         EventKind::CompletionReported,
         EventKind::Prompted,
+        EventKind::PromptNotDelivered,
         EventKind::ReviewRequested,
         EventKind::ReviewApproved,
         EventKind::ReviewRejected,
@@ -212,6 +216,7 @@ impl EventKind {
             EventKind::AgentOutput => "agent_output",
             EventKind::CompletionReported => "completion_reported",
             EventKind::Prompted => "prompted",
+            EventKind::PromptNotDelivered => "prompt_not_delivered",
             EventKind::ReviewRequested => "review_requested",
             EventKind::ReviewApproved => "review_approved",
             EventKind::ReviewRejected => "review_rejected",

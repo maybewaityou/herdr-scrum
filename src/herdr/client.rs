@@ -75,6 +75,18 @@ impl Herdr {
         }
     }
 
+    pub(super) fn bin(&self) -> &str {
+        &self.bin
+    }
+
+    #[cfg(test)]
+    pub(super) fn at(bin: &str) -> Self {
+        Self {
+            bin: bin.to_string(),
+            read_timeout: read_timeout(),
+        }
+    }
+
     pub fn version(&self) -> Result<String, HerdrError> {
         let output = self.run_output(&["--version"], self.read_timeout)?;
 
@@ -580,7 +592,7 @@ impl Herdr {
     }
 }
 
-fn error_message(stdout: &[u8], stderr: &[u8]) -> String {
+pub(super) fn error_message(stdout: &[u8], stderr: &[u8]) -> String {
     for raw in [stderr, stdout] {
         let text = String::from_utf8_lossy(raw);
         let text = text.trim();
