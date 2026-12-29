@@ -616,6 +616,7 @@ dependencies = [
  "crossterm",
  "jiff",
  "ratatui",
+ "ring",
  "rusqlite",
  "rustix",
  "rustls",
