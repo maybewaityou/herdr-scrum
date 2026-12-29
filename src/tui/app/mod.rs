@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use jiff::ZonedDateTime;
 
 use crate::config::{Config, WorkspaceMode, unsaved_dir};
-use crate::domain::{Board, Message, Status};
+use crate::domain::{Board, Item, Message, Status};
 use crate::herdr::Herdr;
 use crate::service::auto_review::{self, Progress};
 use crate::service::moves;
@@ -385,6 +385,11 @@ impl App {
     /// The workspace mode configured for this board.
     pub(super) fn workspace_mode(&self) -> WorkspaceMode {
         self.config.workspace_mode_for(&self.board.slug)
+    }
+
+    /// The workspace mode of an item of this board.
+    pub(super) fn workspace_mode_of(&self, item: &Item) -> WorkspaceMode {
+        self.config.workspace_mode_of(&self.board, item)
     }
 
     /// Load the selected item's events into the per-item cache when they are

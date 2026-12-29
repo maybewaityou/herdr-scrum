@@ -293,7 +293,7 @@ fn has_open(pid: u32, file: &Path) -> bool {
 }
 
 /// The arguments of the hook in the plugin manifest.
-fn hook_args() -> Vec<String> {
+pub fn hook_args() -> Vec<String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("herdr-plugin.toml");
     let manifest: toml::Table = fs::read_to_string(path)
         .expect("read manifest")

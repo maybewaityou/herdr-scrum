@@ -236,6 +236,7 @@ pub fn boards_of_agent(store: &Store, herdr: &Herdr, pane_id: &str) -> anyhow::R
     }
 }
 
+/// `mode` is that of the board.
 pub fn refresh_changed_badges(
     herdr: &Herdr,
     store: &Store,
@@ -245,7 +246,7 @@ pub fn refresh_changed_badges(
 ) {
     for change in changes {
         if let Ok(Some(item)) = store.get_item(board.id, &change.key) {
-            refresh_item_badges(herdr, store, &item, mode);
+            refresh_item_badges(herdr, store, &item, mode.for_item(&item));
         }
     }
 }

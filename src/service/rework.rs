@@ -134,7 +134,8 @@ pub fn rework_item(
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-    let here = check_dir(board, &before, options.workspace_mode).and_then(|dir| head(&dir));
+    let here = check_dir(board, &before, options.workspace_mode.for_item(&before))
+        .and_then(|dir| head(&dir));
     let rework = NewRework {
         reason,
         commit: rework.commit.or(here.as_deref()),
@@ -152,11 +153,7 @@ pub fn rework_item(
             tell_linked_agent(store, board, config, before, agent, rework, options)
         }
         Recipient::New => {
-            let options = StartOptions {
-                workspace_mode: mode_of_the_work(store, board, &before, options.workspace_mode),
-                ..options.clone()
-            };
-            let mut started = start_rework(store, board, &before, rework, &options, report)?;
+            let mut started = start_rework(store, board, &before, rework, options, report)?;
             let mut outcome = MoveOutcome::default();
             outcome.warn(started.warning.take());
             push_flow_warnings(
@@ -242,8 +239,8 @@ fn tell_linked_agent(
 }
 
 /// The workspace mode that leads to the work already done on `item`, which is
-/// not always the `configured` one: that may have changed since.
-fn mode_of_the_work(
+/// not always the `configured` one of the board: that may have changed since.
+pub(super) fn mode_of_the_work(
     store: &Store,
     board: &Board,
     item: &Item,
@@ -252,7 +249,7 @@ fn mode_of_the_work(
     if item_worktree_path(board, item).is_some() {
         return WorkspaceMode::Worktree;
     }
-    item_workspace_mode(store, item, configured)
+    item_workspace_mode(store, item, configured.for_item(item))
 }
 
 /// What speaks against accepting `item`, as a draft for the reason: the opinion
@@ -709,6 +706,20 @@ mod tests {
             note: note.map(str::to_string),
             checked_commit: None,
         }
+    }
+
+    /// Otherwise its agent would not be told to commit.
+    #[test]
+    fn an_item_that_always_has_a_worktree_is_worked_on_in_one_before_it_exists() {
+        let mut demo = Demo::in_review();
+        let mode = |demo: &Demo| {
+            let shared = WorkspaceMode::Shared;
+            mode_of_the_work(&demo.store, &demo.board, &demo.item, shared)
+        };
+        assert_eq!(mode(&demo), WorkspaceMode::Shared);
+        let marked = demo.store.set_always_worktree(demo.board.id, "S-1", true);
+        demo.item = marked.expect("mark");
+        assert_eq!(mode(&demo), WorkspaceMode::Worktree);
     }
 
     #[test]

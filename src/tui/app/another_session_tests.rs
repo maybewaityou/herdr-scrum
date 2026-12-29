@@ -8,13 +8,14 @@ use std::path::Path;
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::agents::accepted;
+use super::forms::NoteAction;
 use super::item_moves::UndoMove;
 use super::test_support::*;
 use super::{App, SpawnKind, StartResult, WorkerUpdate};
 use crate::config::Config;
 use crate::domain::Status;
 use crate::herdr::Herdr;
-use crate::service::{MoveOptions, StartOutcome, move_one, release_items};
+use crate::service::{MoveOptions, MoveOutcome, StartOutcome, move_one, release_items};
 use crate::store::link_in_session;
 use crate::tui::ui;
 
@@ -75,6 +76,13 @@ fn board(socket: Option<&str>) -> App {
 /// What the board says after `act`, in English and in Chinese, and whether Herdr was
 /// told to close the tab of S-1 or to change its badges.
 fn said(session: Session, act: impl Fn(&mut App)) -> ([String; 2], [bool; 2]) {
+    let (texts, calls) = said_and_called(session, act);
+    let is_called = ["tab close w7:t3", "report-metadata w7"].map(|call| calls.contains(call));
+    (texts, is_called)
+}
+
+/// The same with everything that Herdr was told.
+fn said_and_called(session: Session, act: impl Fn(&mut App)) -> ([String; 2], String) {
     let dir = tempfile::tempdir().expect("dir");
     let (socket, _listener) = session.open(dir.path());
     let log = dir.path().join("log");
@@ -88,9 +96,7 @@ fn said(session: Session, act: impl Fn(&mut App)) -> ([String; 2], [bool; 2]) {
         app.view.status.to_string()
     };
     let texts = [say(), ui::in_chinese(say)];
-    let calls = fs::read_to_string(&log).unwrap_or_default();
-    let is_called = ["tab close w7:t3", "report-metadata w7"].map(|call| calls.contains(call));
-    (texts, is_called)
+    (texts, fs::read_to_string(&log).unwrap_or_default())
 }
 
 fn press(app: &mut App, codes: &[KeyCode]) {
@@ -176,6 +182,76 @@ fn what_ends_the_work_says_where_the_tab_stays_open() {
                 assert!(!text.is_empty() && !text.contains(hint), "{name}: {text}");
             }
             assert_eq!(is_called, [closes, closes], "{name} {session:?}");
+        }
+    }
+}
+
+fn mark(app: &mut App) {
+    let marked = app.store.set_always_worktree(app.board.id, "S-1", true);
+    marked.expect("mark");
+    load_all_items(app);
+}
+
+/// Its workspace belongs to its worktree, which the human may want to keep.
+#[test]
+fn an_item_that_always_has_a_worktree_keeps_its_tab_on_a_shared_board() {
+    use KeyCode::Char;
+    let ways: [(&str, Keys); 6] = [
+        ("move", &move_to_ready),
+        ("batch move", &|app| {
+            app.submit_batch_move(vec!["S-1".to_string()], Status::Ready);
+        }),
+        ("unlink", &|app| press(app, &[Char('U'), Char('y')])),
+        ("archive", &|app| {
+            press(app, &[Char(' '), Char('A'), Char('y')]);
+        }),
+        ("close the sprint", &|app| app.confirm_close_sprint()),
+        ("reload", &reload_overdue),
+    ];
+    for (name, act) in ways {
+        let (_, [is_closed, _]) = said(Session::This, act);
+        assert!(is_closed, "{name}: as the board says");
+        let (_, is_called) = said(Session::This, |app| {
+            mark(app);
+            act(app);
+        });
+        assert_eq!(is_called, [false, true], "{name}");
+    }
+}
+
+/// The workspace of another item on a shared board only has the summary.
+#[test]
+fn an_item_that_always_has_a_worktree_shows_on_its_workspace() {
+    let ways: [(&str, Keys); 3] = [
+        ("link", &|app| {
+            app.select_item("S-1");
+            app.open_link_form();
+            app.submit_link();
+        }),
+        ("block", &|app| {
+            app.select_item("S-1");
+            app.open_note_form(NoteAction::Block);
+            app.submit_note();
+        }),
+        // Only what the board does once the worker has accepted it.
+        ("accept", &|app| {
+            let moved = Ok(MoveOutcome::default());
+            let update = accepted("S-1".to_string(), moved, &app.view.keymap);
+            app.start_tx.send(update).expect("send");
+            app.poll_start_results();
+        }),
+    ];
+    for (name, act) in ways {
+        for is_marked in [false, true] {
+            let (texts, calls) = said_and_called(Session::This, |app| {
+                if is_marked {
+                    mark(app);
+                }
+                act(app);
+            });
+            assert!(calls.contains("pane report-metadata w7:p3 "), "{texts:?}");
+            let shows = calls.contains("workspace report-metadata w7 ");
+            assert_eq!(shows, is_marked, "{name}: {calls}");
         }
     }
 }

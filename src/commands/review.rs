@@ -183,7 +183,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .context("record review verdict")?;
 
     let herdr = Herdr::new();
-    let mode = ctx.config.workspace_mode_for(&board.slug);
+    let mode = ctx.config.workspace_mode_of(&board, &outcome.item);
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
     let progress = auto_review::after_review(
         &mut store,

@@ -35,6 +35,7 @@ mod merge_queue;
 mod mouse;
 mod notifications;
 mod own_checks;
+mod own_worktree;
 mod passed_checks;
 mod paste;
 mod planning;

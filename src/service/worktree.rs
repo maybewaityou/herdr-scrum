@@ -6,9 +6,11 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+use anyhow::anyhow;
+
 use super::dod::is_clean;
 use super::file_lock::FileLock;
-use super::finalize::git;
+use super::finalize::{git, rev_parse};
 use super::refusal::Refusal;
 use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, Status};
@@ -121,6 +123,33 @@ pub(super) fn base_branch_for_start(
         return Err(Refusal::BaseBranchMissing { base, repo }.into());
     }
     Ok(base)
+}
+
+/// The commit that the worktree branch of an item about to start is cut from, if somebody
+/// `wanted` one instead of the tip of the Base Branch.
+///
+/// Without a `branch` the agent would work on whatever is checked out. A branch that exists
+/// is continued, so then it does not matter whether the repository has the commit.
+pub(super) fn commit_for_start(
+    repo: &Path,
+    item: &Item,
+    branch: Option<&str>,
+    wanted: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let Some(wanted) = wanted else {
+        return Ok(None);
+    };
+    let key = &item.key;
+    let branch = branch
+        .ok_or_else(|| anyhow!("{key} has no worktree that could start from commit {wanted}"))?;
+    let commit = rev_parse(repo, wanted);
+    if commit.is_none() && !local_branch_exists(repo, branch) {
+        let repo = repo.display();
+        return Err(anyhow!(
+            "{key} cannot start from commit {wanted}: {repo} does not have it"
+        ));
+    }
+    Ok(commit)
 }
 
 /// The Base Branch of an item whose work already is on its worktree branch.
