@@ -318,7 +318,7 @@ impl TestHub {
         format!("http://{}", self.address)
     }
 
-    /// Register the first machine, as a human does on the web page of the Hub. There is
+    /// Register the first machine, as a human does with a command of the Hub. There is
     /// only one at a time, so this revokes the one before.
     pub fn first_token(&self, name: &str) -> String {
         let mut state = self.state();
@@ -326,7 +326,7 @@ impl TestHub {
         state.register(name, true).token.clone()
     }
 
-    /// The same, as the connection code that the web page shows. It has no key.
+    /// The same, as the connection code that the command prints. It has no key.
     pub fn first_code(&self, name: &str) -> String {
         let token = self.first_token(name);
         code(&json!({ "url": self.url(), "name": name, "token": token }))
