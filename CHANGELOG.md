@@ -469,6 +469,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and `c` on the board, also calls off an item that was sent but has no agent yet; it stays
   assigned. The queue never chooses a machine. The database moves to schema v49.
 - The history in the details of an item says why a queued start has failed.
+- An item that is started again goes on with what somebody has already done on it, on every
+  machine: the commits on its branch, and the changes that are not committed. Before, an agent
+  here was not told of them, and one on another machine began from scratch. `item start --on` now
+  sends them along, still uncommitted, and leaves the worktree here as it is. The brief says on
+  which machine that was, where to look first, and why the item was returned if it was; a custom
+  one can place this with `{earlier_work}`. Nothing is overwritten: what only the other machine has
+  is kept there at `refs/scrum/kept/`, and the history says where. A machine with an older version
+  does not start such an item, and you are told to update it. `item start --json` has the new
+  field `earlier_work`.
 
 ### Changed
 

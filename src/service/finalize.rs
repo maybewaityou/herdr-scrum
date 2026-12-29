@@ -16,6 +16,7 @@ use crate::service::auto_review::{self, tab::Alive};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
 use crate::service::dod::{PassedChecks, changes};
+use crate::service::earlier_work;
 use crate::service::merge_queue;
 use crate::service::moves::tell_its_machine;
 use crate::service::refusal::Refusal;
@@ -345,6 +346,7 @@ impl Plan {
             agent_args: options.agent_args.clone(),
             dry_run: options.dry_run,
             prompt_error: None,
+            earlier_work: None,
             warning: None,
             left_open: LeftOpen::default(),
         }
@@ -563,10 +565,11 @@ pub fn finish_finalize(
         .finish_finalize(board.id, &item.key, token, note, commit)
         .context("complete finalize")?;
     tell_its_machine(store, &outcome.item);
-    if let Some((repo, branch, merged)) = &merge
-        && let Err(error) = delete_branch(repo, branch, &merged.tested)
-    {
-        warnings.push(format!("branch {branch} was not deleted: {error:#}"));
+    if let Some((repo, branch, merged)) = &merge {
+        if let Err(error) = delete_branch(repo, branch, &merged.tested) {
+            warnings.push(format!("branch {branch} was not deleted: {error:#}"));
+        }
+        earlier_work::forget(repo, &item.key);
     }
     if elsewhere.is_some() {
         // The ids of the item are those of somebody else here.

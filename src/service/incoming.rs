@@ -16,6 +16,7 @@ use anyhow::{Context, anyhow};
 
 use super::auto_review::tab::Alive;
 use super::dod::{changes, head, is_clean};
+use super::earlier_work;
 use super::finalize::{branch_is_merged, git, git_once_unlocked, rev_parse};
 use super::moves::{self, MoveOutcome};
 use super::prepare::prepare;
@@ -197,8 +198,9 @@ pub(super) fn move_branch(
     if before.as_deref() == Some(commit) {
         return Ok(None);
     }
+    let mut warning = None;
     match item_worktree_path(board, item).filter(|path| path.is_dir()) {
-        Some(worktree) => move_worktree(item, &worktree, commit)?,
+        Some(worktree) => warning = move_worktree(item, &worktree, commit)?,
         None => {
             // Git looks into all worktrees, whether one of them is on the branch.
             let _alone = hold_worktrees(repo, CREATION_LIMIT)?;
@@ -208,16 +210,20 @@ pub(super) fn move_branch(
     let Some(before) = before else {
         return Ok(None);
     };
-    Ok((!branch_is_merged(repo, &before, commit)?).then(|| {
+    let is_left_behind = !branch_is_merged(repo, &before, commit)?;
+    let left_behind = is_left_behind.then(|| {
         format!(
             "{branch} was at {}, which is not part of the work that has arrived",
             short_commit(&before)
         )
-    }))
+    });
+    let warnings: Vec<String> = warning.into_iter().chain(left_behind).collect();
+    Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
 }
 
-/// Move the branch that is checked out in `worktree`, and the files there with it.
-fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<()> {
+/// Move the branch that is checked out in `worktree`, and the files there with it. Returns what
+/// the human has to know about that.
+fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<Option<String>> {
     if is_clean(worktree)? {
         // Git takes a file for changed that was only written again, until it has looked.
         git_once_unlocked(worktree, &["update-index", "-q", "--refresh"])?;
@@ -225,6 +231,14 @@ fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<(
         git_once_unlocked(worktree, &["reset", "--quiet", "--keep", commit])?;
     } else if is_half_moved(worktree, commit)? {
         git_once_unlocked(worktree, &["reset", "--quiet", "--hard", commit])?;
+    } else if let Some((sent, kept_at)) = earlier_work::sent_elsewhere(worktree, &item.key)? {
+        // What has arrived goes on from that. Without this, it could never be taken in.
+        earlier_work::replace(worktree, &sent, commit)?;
+        return Ok(Some(format!(
+            "the uncommitted changes in {} had gone to the other machine, so what has come back \
+             takes their place; they are kept at {kept_at}",
+            worktree.display()
+        )));
     } else {
         return Err(Refusal::UncommittedChanges {
             key: item.key.clone(),
@@ -232,7 +246,7 @@ fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<(
         }
         .into());
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Whether every file in `worktree` is as in its own commit or as in `commit`, and the index as

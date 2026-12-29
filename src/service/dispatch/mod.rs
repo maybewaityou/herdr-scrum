@@ -14,25 +14,29 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use jiff::Timestamp;
 use serde::Serialize;
 
 use super::bundle::{self, Packed};
-use super::finalize::{branch_is_merged, rev_parse};
+use super::earlier_work::EarlierWork;
+use super::finalize::rev_parse;
 use super::hub::{self, SOON, connection};
 use super::live_connection;
 use super::messages::{Exchange, Files};
 use super::refusal::{NotStartable, Refusal};
+use super::rework;
 use super::start::{
     clear_stale_link, default_agent_kind, guard_start_anywhere, is_git_worktree, load_items,
     worktree_branch,
 };
 use super::watch;
-use super::worktree::{base_branch_for_start, local_branch_exists};
+use super::worktree::base_branch_for_start;
 use crate::config::Config;
-use crate::domain::dispatch::{Base, DispatchedItem, NewDispatch, StartPayload};
-use crate::domain::{Board, HubLink, Item, MESSAGE_FORMAT, Presence};
+use crate::domain::dispatch::{
+    Base, Continue, DispatchedItem, NewDispatch, START_WITH_CONTINUE, StartPayload,
+};
+use crate::domain::{Board, HubLink, Item, MESSAGE_FORMAT, Message, Presence};
 use crate::herdr::Herdr;
 use crate::hub::{LARGEST_FILE, ListedBoard};
 use crate::store::{Store, StoreError};
@@ -338,6 +342,8 @@ pub struct DispatchOutcome {
     pub base_commit: String,
     pub setup: Option<String>,
     pub dry_run: bool,
+    /// What goes along, if somebody has worked on the item before.
+    pub earlier_work: Option<Message>,
     /// Non-fatal notice, for example that work on this computer stays here.
     pub warning: Option<String>,
 }
@@ -471,8 +477,7 @@ impl Parcels<'_, '_> {
     }
 }
 
-/// Pack what `machine` lacks of `branch`. That can take a while in a large repository, and
-/// nothing else in the step that the `exchange` belongs to may wait for that long.
+/// Pack what `machine` lacks of `branch`.
 fn pack_missing(
     store: &mut Store,
     exchange: Option<&mut Exchange<'_>>,
@@ -481,10 +486,25 @@ fn pack_missing(
     branch: &str,
     machine: &str,
 ) -> anyhow::Result<Packed> {
+    pack_meanwhile(store, exchange, board, machine, |files, theirs| {
+        pack(files, repo, branch, theirs, machine)
+    })
+}
+
+/// Have `pack` write what `machine` lacks, which gets the commits that are there. That can take a
+/// while in a large repository, and nothing else in the step that the `exchange` belongs to may
+/// wait for that long.
+fn pack_meanwhile<T: Send>(
+    store: &mut Store,
+    exchange: Option<&mut Exchange<'_>>,
+    board: &Board,
+    machine: &str,
+    pack: impl FnOnce(&Files, &[String]) -> anyhow::Result<T> + Send,
+) -> anyhow::Result<T> {
     let link = store.hub()?;
     let theirs = commits_there(store, board, link.as_ref(), machine)?;
     let files = Files::of(store)?;
-    let pack = || pack(&files, repo, branch, &theirs, machine);
+    let pack = || pack(&files, &theirs);
     let Some(exchange) = exchange else {
         return pack();
     };
@@ -495,6 +515,54 @@ fn pack_missing(
             thread::sleep(PACKING);
         }
         packing.join().unwrap_or_else(|panic| resume_unwind(panic))
+    })
+}
+
+/// What an item is dispatched with.
+struct Parcel {
+    base: Base,
+    continues: Option<Continue>,
+    /// The SHA-256 of the Bundle, unless the Machine has the commits already.
+    file: Option<String>,
+}
+
+/// Pack the Earlier Work on an item for `machine`, and all that it lacks of what this builds on.
+fn pack_earlier_work(
+    store: &mut Store,
+    exchange: Option<&mut Exchange<'_>>,
+    board: &Board,
+    item: &Item,
+    earlier_work: &EarlierWork,
+    base: Base,
+    machine: &str,
+) -> anyhow::Result<Parcel> {
+    let (repo, key) = (repository(board, item)?, item.key.as_str());
+    let here = store.hub()?.map(|link| link.name).unwrap_or_default();
+    let base = earlier_work.base(repo, base)?;
+    let (packed, continues) = pack_meanwhile(store, exchange, board, machine, |files, theirs| {
+        let (continues, reference) = earlier_work.hand_over(repo, key, &here)?;
+        let too_large = |size, limit| {
+            format!(
+                "the earlier work on {key} and the commits of {} that {machine} lacks are \
+                     {size} MB, and the hub takes {limit} MB at most; update the clone over there \
+                     and run `herdr-scrum boards join` in it again, or start {key} here",
+                base.branch
+            )
+        };
+        let packed = keep_bundle(files, too_large, |path| {
+            bundle::pack_reference(repo, &reference, theirs, path)
+        })?;
+        // Two processes may dispatch it at once.
+        ensure!(
+            packed.commit == continues.newest(),
+            "the work on it has just changed"
+        );
+        Ok((packed, continues))
+    })?;
+    Ok(Parcel {
+        base,
+        continues: Some(continues),
+        file: packed.sha256,
     })
 }
 
@@ -541,17 +609,35 @@ fn try_dispatch(
     let base_branch = base_branch_for_start(repo, &before, &branch, configured.as_deref())?;
     let commit = rev_parse(repo, &format!("refs/heads/{base_branch}"));
     let commit = commit.with_context(|| format!("look up the branch {base_branch}"))?;
-    let packed = if options.dry_run {
-        Packed {
-            commit,
-            sha256: None,
+    let base = Base {
+        branch: base_branch,
+        commit,
+    };
+    let earlier_work = EarlierWork::find(store, board, &before, repo, &base.commit)?;
+    let parcel = match &earlier_work {
+        _ if options.dry_run => Parcel {
+            base: match &earlier_work {
+                Some(earlier_work) => earlier_work.base(repo, base)?,
+                None => base,
+            },
+            continues: None,
+            file: None,
+        },
+        Some(earlier_work) => {
+            let exchange = parcels.exchange.as_deref_mut();
+            pack_earlier_work(store, exchange, board, &before, earlier_work, base, machine)?
         }
-    } else {
-        let base = Base {
-            branch: base_branch.clone(),
-            commit,
-        };
-        parcels.get(store, board, repo, &base, machine)?
+        None => {
+            let packed = parcels.get(store, board, repo, &base, machine)?;
+            Parcel {
+                base: Base {
+                    commit: packed.commit,
+                    ..base
+                },
+                continues: None,
+                file: packed.sha256,
+            }
+        }
     };
 
     let mut item = item(store)?;
@@ -560,12 +646,18 @@ fn try_dispatch(
         machine: machine.to_string(),
         dispatch: None,
         agent: default_agent_kind(config, options.agent.clone()),
-        base_commit: packed.commit.clone(),
+        base_commit: parcel.base.commit.clone(),
         setup: config.setup_for(&board.slug).command,
         dry_run: options.dry_run,
-        warning: work_here(repo, &branch, &base_branch, machine),
+        earlier_work: earlier_work.as_ref().map(|work| work.message(key)),
+        warning: earlier_work.as_ref().and_then(|work| {
+            let other = work.other()?;
+            Some(format!(
+                "there is other work on {key}, which stays on this computer; it is kept at {other}"
+            ))
+        }),
         branch,
-        base_branch,
+        base_branch: parcel.base.branch.clone(),
     };
     if options.dry_run {
         return Ok(outcome);
@@ -584,16 +676,13 @@ fn try_dispatch(
         .collect();
     outcome.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
 
-    let base = Base {
-        branch: outcome.base_branch.clone(),
-        commit: packed.commit,
-    };
-    let start = start_payload(board, config, &item, base, &outcome.agent);
+    let file = parcel.file.clone();
+    let start = start_payload(store, board, config, &item, parcel, &outcome.agent)?;
     let new = NewDispatch {
         board_id: board.id,
         machine,
         start: &start,
-        file: packed.sha256.as_deref(),
+        file: file.as_deref(),
         replaces: None,
         turn: turn.map(|turn| turn.id),
     };
@@ -604,7 +693,7 @@ fn try_dispatch(
             return Ok(None);
         }
         let dispatched = handling.dispatch(new)?;
-        handling.record_dispatch(&dispatched, &start.agent)?;
+        handling.record_dispatch(&dispatched, &start)?;
         Ok(Some(dispatched))
     })?;
     let dispatched = dispatched.ok_or_else(|| NotItsTurn(key.to_string()))?;
@@ -627,19 +716,6 @@ pub(super) fn repository<'a>(board: &'a Board, item: &Item) -> Result<&'a Path, 
         return Err(Refusal::NeedsWorktree { key, repo });
     }
     Ok(path)
-}
-
-/// What to say about commits that somebody has made for the item on this computer. The other
-/// Machine only gets those of the Base Branch.
-fn work_here(repo: &Path, branch: &str, base: &str, machine: &str) -> Option<String> {
-    let is_left_behind =
-        local_branch_exists(repo, branch) && !branch_is_merged(repo, branch, base).ok()?;
-    is_left_behind.then(|| {
-        format!(
-            "{branch} has commits here that are not in {base}; the agent on {machine} begins \
-             without them"
-        )
-    })
 }
 
 /// The commits that a Machine has of the board, as far as it has said so.
@@ -666,19 +742,33 @@ pub(super) fn pack(
     theirs: &[String],
     machine: &str,
 ) -> anyhow::Result<Packed> {
+    let too_large = |size, limit| {
+        format!(
+            "the commits of {branch} that {machine} lacks are {size} MB, and the hub takes \
+             {limit} MB at most; update the clone over there and run `herdr-scrum boards join` in \
+             it again"
+        )
+    };
+    keep_bundle(files, too_large, |path| {
+        bundle::pack(repo, branch, theirs, path)
+    })
+}
+
+/// Keep the Bundle that `pack` writes, unless the Hub would not take it. `too_large` says so, with
+/// its size and the limit in megabytes.
+fn keep_bundle(
+    files: &Files,
+    too_large: impl Fn(u64, u64) -> String,
+    pack: impl FnOnce(&Path) -> anyhow::Result<Packed>,
+) -> anyhow::Result<Packed> {
     let (packed, _) = files.keep(|path| {
-        let packed = bundle::pack(repo, branch, theirs, path)?;
+        let packed = pack(path)?;
         if packed.sha256.is_some() {
             let size = fs::metadata(path).context("look at the bundle")?.len();
             let megabytes = |bytes: u64| bytes.div_ceil(1024 * 1024);
-            if size > LARGEST_FILE as u64 {
-                bail!(
-                    "the commits of {branch} that {machine} lacks are {} MB, and the hub takes \
-                     {} MB at most; update the clone over there and run `herdr-scrum boards \
-                     join` in it again",
-                    megabytes(size),
-                    megabytes(LARGEST_FILE as u64),
-                );
+            let limit = LARGEST_FILE as u64;
+            if size > limit {
+                bail!(too_large(megabytes(size), megabytes(limit)));
             }
         }
         let sha256 = packed.sha256.clone();
@@ -689,15 +779,30 @@ pub(super) fn pack(
 
 /// All that the other Machine has to know, with the settings of this computer for the board.
 fn start_payload(
+    store: &Store,
     board: &Board,
     config: &Config,
     item: &Item,
-    base: Base,
+    parcel: Parcel,
     agent: &str,
-) -> StartPayload {
+) -> Result<StartPayload, StoreError> {
     let done = config.dod_for(&board.slug);
-    StartPayload {
-        format: MESSAGE_FORMAT,
+    let language = config.agent_language();
+    let mut description = item.description.clone();
+    if parcel.continues.is_some() {
+        // The agent that goes on with the work has to know what is wrong with it, and the message
+        // has no other place for that.
+        let reworks = rework::brief_section(&store.reworks(item.id)?, None, &language);
+        if !reworks.is_empty() {
+            let own = description.map(|own| format!("{}\n\n", own.trim_end()));
+            description = Some(format!("{}{}", own.unwrap_or_default(), reworks.trim_end()));
+        }
+    }
+    Ok(StartPayload {
+        format: match parcel.continues {
+            Some(_) => START_WITH_CONTINUE,
+            None => MESSAGE_FORMAT,
+        },
         key: item.key.clone(),
         item: DispatchedItem {
             title: item.title.clone(),
@@ -705,17 +810,18 @@ fn start_payload(
             points: item.points,
             priority: item.priority,
             labels: item.labels.clone(),
-            description: item.description.clone(),
+            description,
             acceptance: item.acceptance.clone(),
         },
         branch: worktree_branch(board, item),
-        base,
+        base: parcel.base,
+        continues: parcel.continues,
         agent: agent.to_string(),
-        language: config.agent_language().label().to_string(),
+        language: language.label().to_string(),
         setup: config.setup_for(&board.slug).command,
         definition_of_done: done.items.clone(),
         check_timeout_secs: done.timeout().as_secs(),
-    }
+    })
 }
 
 /// Have what was just dispatched sent to the Hub: by the Live Connection if that runs, or else

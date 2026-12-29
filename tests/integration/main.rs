@@ -23,6 +23,7 @@ mod dispatching;
 mod docs;
 mod doctor;
 mod dod;
+mod earlier_work;
 mod ended_session;
 mod facilitator;
 mod finalize;
