@@ -26,6 +26,7 @@ mod error;
 mod events;
 mod facilitator;
 mod finalize;
+mod finished_elsewhere;
 mod follow_ups;
 mod goals;
 mod hub;

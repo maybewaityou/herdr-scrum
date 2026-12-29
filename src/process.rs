@@ -3,6 +3,7 @@
 //! The rest of the code starts every process through this module; [`spawn`] says why.
 
 use std::io::{self, Read};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Mutex, PoisonError};
@@ -39,6 +40,21 @@ pub fn output(command: &mut Command) -> io::Result<Output> {
 /// Run `command` to its end, like [`Command::status`].
 pub fn status(command: &mut Command) -> io::Result<ExitStatus> {
     spawn(command)?.wait()
+}
+
+/// Have this program run with `args`, in a process of its own that may outlive this one.
+/// Nobody waits for it, or sees what it prints.
+pub fn begin_apart(args: &[&str]) -> io::Result<()> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    let mut child = spawn(&mut command)?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// A child process that can be waited for with a limit, which [`Child`] cannot do.

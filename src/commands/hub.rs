@@ -13,6 +13,7 @@ use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{HubLink, JoinedBoard, MessageStatus, Presence, SharedBoard};
 use crate::output;
+use crate::service::finished_elsewhere::{self, CleanedUp, Kept};
 use crate::service::hub::{self, HubStatus, NotStopped};
 use crate::service::joined_boards::JoinedStatus;
 use crate::service::live_connection::{self, End, LiveState, LiveStatus};
@@ -29,6 +30,7 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::Revoke(args) => revoke(args),
         HubCommand::Disconnect(args) => disconnect(&args),
         HubCommand::Follow(args) => base_branches::run(args),
+        HubCommand::CleanUp => clean_up(),
         HubCommand::Run => stay_connected(),
     }
 }
@@ -420,6 +422,19 @@ fn revoke(args: HubNameArgs) -> anyhow::Result<()> {
          until you change them",
         args.name
     );
+    Ok(())
+}
+
+/// Nobody waits for this or reads it, unless a human wants to know why something is still there.
+fn clean_up() -> anyhow::Result<()> {
+    let cleaned_up = finished_elsewhere::clean_up(&mut open()?, &Config::load())?;
+    for (key, outcome) in cleaned_up {
+        match outcome {
+            CleanedUp::Removed => println!("{key}: removed"),
+            CleanedUp::Kept(Kept { what, why }) => println!("{key}: {what} stays here: {why}"),
+            CleanedUp::NotYet(why) => eprintln!("{key}: its agent could not be stopped: {why}"),
+        }
+    }
     Ok(())
 }
 

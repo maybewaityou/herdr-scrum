@@ -18,6 +18,7 @@ pub mod facilitator;
 mod file_lock;
 pub mod finalize;
 mod finish_steps;
+pub mod finished_elsewhere;
 pub mod flow;
 pub mod focus;
 pub mod follow;

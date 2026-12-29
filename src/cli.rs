@@ -1424,6 +1424,10 @@ pub enum HubCommand {
     /// Have the base branches here follow those of the main machines now; this computer does it
     /// by itself as well
     Follow(HubFollowArgs),
+    /// Remove what finished items of other machines have left here; this computer does it by
+    /// itself
+    #[command(hide = true)]
+    CleanUp,
     /// Stay connected to the hub; launchd or systemd runs this
     Run,
 }

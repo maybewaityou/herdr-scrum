@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 46;
+pub const SCHEMA_VERSION: i64 = 48;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -264,6 +264,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 46 {
         conn.execute_batch(SCHEMA_V46)?;
         conn.pragma_update(None, "user_version", 46)?;
+    }
+
+    if version < 48 {
+        add_columns(conn, SCHEMA_V48_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 48)?;
     }
 
     Ok(())
@@ -1278,3 +1283,12 @@ CREATE TABLE IF NOT EXISTS report_attempt (
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_report_attempt
   ON report_attempt(item_id) WHERE ended_at IS NULL;
 "#;
+
+/// v48 (M16) adds what the two Machines have to remember about an item that was reported.
+///
+/// `received_dispatch.reported_commit` is the commit of the last Completion Report. Everything
+/// up to there is at the Main Machine, so its branch can go once the item is finished.
+///
+/// As for both tables, a backup leaves it out.
+const SCHEMA_V48_COLUMNS: &[(&str, &str, &str)] =
+    &[("received_dispatch", "reported_commit", "TEXT")];

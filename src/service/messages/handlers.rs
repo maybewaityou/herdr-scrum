@@ -13,6 +13,7 @@ use crate::domain::dispatch::{START, STOP};
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome, REPORT};
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
+use crate::service::finished_elsewhere;
 use crate::service::received;
 use crate::store::{Handling, Store, StoreError};
 
@@ -55,6 +56,7 @@ impl Handler for Handlers {
         begin_to_follow(store);
         // The next step tries again.
         let _ = let_go(store);
+        finished_elsewhere::begin(store);
         received::start_waiting(store);
         arrived_reports::begin(store, config);
     }

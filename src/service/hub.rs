@@ -15,6 +15,7 @@ use anyhow::{Context, anyhow, bail};
 use jiff::SignedDuration;
 
 use super::file_lock::FileLock;
+use super::finished_elsewhere;
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
 use super::messages::base::send_base_branches;
@@ -413,6 +414,7 @@ pub(super) fn check_in_with(
             // Until all agents have stopped. Without any, this costs two questions to the
             // database.
             give_up_all(store)?;
+            finished_elsewhere::begin(store);
             return Ok(None);
         }
         Standing::Stopped(_) | Standing::NotConnected => return Ok(None),

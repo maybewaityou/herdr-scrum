@@ -212,6 +212,8 @@ pub struct ReceivedDispatch {
     /// item has it from the one before.
     pub item_id: Option<i64>,
     pub step: ReceivedStep,
+    /// The commit of the last Completion Report, which the Main Machine has or is about to get.
+    pub reported: Option<String>,
     pub received_at: Timestamp,
 }
 

@@ -10,10 +10,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File, TryLockError};
 use std::os::unix::fs::MetadataExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, bail};
@@ -80,27 +77,12 @@ pub(super) fn begin_to_follow(store: &mut Store) {
     // If the database is busy, the next step is another chance.
     let boards = store.claim_bases_to_follow(Timestamp::now(), AGAIN_AFTER);
     for slug in boards.unwrap_or_default() {
-        // The next attempt is planned already.
-        let _ = start_to_follow(&slug);
+        // In a unit test, this is not the program. The tests call `follow` themselves.
+        if !cfg!(test) {
+            // The next attempt is planned already.
+            let _ = process::begin_apart(&["hub", "follow", "--", &slug]);
+        }
     }
-}
-
-fn start_to_follow(slug: &str) -> std::io::Result<()> {
-    // In a unit test, this is not the program. The tests call `follow` themselves.
-    if cfg!(test) {
-        return Ok(());
-    }
-    let mut command = Command::new(std::env::current_exe()?);
-    command
-        .args(["hub", "follow", "--", slug])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // It may outlive the process that starts it.
-        .process_group(0);
-    let mut child = process::spawn(&mut command)?;
-    thread::spawn(move || child.wait());
-    Ok(())
 }
 
 /// What has become of the Base Branch of a joined board here.

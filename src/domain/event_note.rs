@@ -34,6 +34,10 @@ pub const DISPATCHED_AGAIN: &str = "dispatched again by the main machine of its 
 pub const TAKEN_BACK: &str = "taken back from {}";
 /// The same on the Machine that has had the item.
 pub const TAKEN_BACK_BY: &str = "the main machine of the board took it back";
+/// Why an item is Done or cancelled on the Machine that has had it.
+pub const ENDED_BY: &str = "the main machine of the board says so";
+/// The same if something of it stays there: what, and why.
+pub const ENDED_BUT_KEPT: &str = "the main machine of the board says so; {} stays here: {}";
 /// A Completion Report for an earlier Dispatch: the Machine, the commit, where that is kept,
 /// and the summary.
 pub const LATE_REPORT: &str = "{} has reported {} for an earlier dispatch; it is kept at {}: {}";
@@ -90,7 +94,7 @@ impl EventKind {
                 CHECKED,
             ],
             Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
-            Self::Moved => vec![DISPATCHED_AGAIN],
+            Self::Moved => vec![DISPATCHED_AGAIN, ENDED_BUT_KEPT, ENDED_BY],
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
             Self::TakenBack => vec![TAKEN_BACK, TAKEN_BACK_BY],
             Self::TabLeftOpen => vec![LEFT_OPEN],
