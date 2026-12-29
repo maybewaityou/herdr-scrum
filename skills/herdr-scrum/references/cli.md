@@ -88,7 +88,7 @@ Consequences for agents:
 | `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize, or take the item out of the [merge queue](#merge-queue) |
 | `item finalize show <key> [--json]` | Finalize rounds, place in the merge queue, merge refs, worktree and notes |
 | `item rework <key> <reason\|--from-file FILE> [--agent KIND] [--agent-arg ARG] [--force] [--json]` | **Human-only**: return a Review item to In Progress and tell its agent why |
-| `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a message to the linked agent |
+| `item prompt <key> <message\|--from-file FILE> [--capture [LINES]] [--json]` | Send a message to the linked agent, also if it works [on another machine](#agents-on-another-machine) |
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
@@ -244,6 +244,26 @@ reads stdin; passing both a message and `--from-file` is an error.
 - Intended for the human. An agent should only prompt another agent when the
   user explicitly asks it to.
 
+#### Agents on another machine
+
+If the item is dispatched to another machine and its agent has started there, `item prompt` on
+the main machine sends the message there: `sent to mini, where the agent of S-1 works`. If that
+machine is offline, it says for how long; the message arrives once it is back.
+
+- Exit status 0 means that the message is on its way, not that the agent has it. Do not send it
+  again because nothing seems to happen: it is delivered once, in the order of sending.
+- If the agent cannot get it, because it waits for an approval, has exited or its Herdr session
+  is not open, the item gets a `prompt_not_delivered` event some time later. Its note has the
+  reason and how the text begins: `not delivered by mini, the agent has exited: commit first`.
+  `maybe not delivered` means that the agent may have it after all. Nothing is sent again by
+  itself; leave that to the user.
+- `--json` has `key`, `agent`, `machine`, `online` (`null` if this computer has not heard from
+  the hub lately), `chars`, `preview` and `event`.
+- `--capture` only gives a warning, because the output stays on the other machine.
+- It fails and sends nothing if the agent has not started there yet (`S-1 has been dispatched to
+  mini, where its agent has not started yet`) or the dispatch is over (`S-1 is not worked on at
+  mini any more: its dispatch is over`).
+
 ### `item focus`
 
 `item focus` moves the user's Herdr focus to the Finalizer while a finalize is
@@ -259,6 +279,9 @@ if needed.
   started, its worktree is gone after the merge, everything is closed, or it is worked on
   in another Herdr session. If that session has ended, only the item's worktree is left to
   go to.
+- If the agent works on another machine, it also exits with status 1, and says on which one and
+  what to run there: ``the agent of S-1 is on mini; run `herdr agent focus scrum-demo-s-1`
+  there``.
 - It changes nothing on the board.
 
 ### Cross-board transfer
