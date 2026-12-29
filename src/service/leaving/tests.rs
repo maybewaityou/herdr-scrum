@@ -23,7 +23,7 @@ const PATIENT: Pace = Pace {
     main_machines: LONG,
     sending: LONG,
     hub: LONG,
-    step: Duration::from_millis(5),
+    step: Duration::from_millis(50),
 };
 
 /// It does not wait for the Main Machine.
@@ -32,7 +32,17 @@ const HASTY: Pace = Pace {
     ..PATIENT
 };
 
-/// `mac` gives the item to another machine, and there is none.
+/// Besides the two there is `air`, which could go on with the item, but is Offline.
+fn pair() -> Pair {
+    let mut pair = Pair::new();
+    hub::invite(&mut pair.mac.store, "air").expect("invite");
+    pair.hub.join("demo", "air");
+    pair.hub.last_seen("air", SignedDuration::from_hours(1));
+    pair.mac.check_in().expect("hear of it");
+    pair
+}
+
+/// `mac` does not go on with the item itself.
 fn config_of_mac() -> Config {
     toml::from_str("[machines.mac]\nassign = false\n").expect("config")
 }
@@ -80,7 +90,7 @@ fn payload(pair: &Pair) -> Value {
 
 #[test]
 fn it_waits_until_the_main_machine_has_taken_everything_and_the_hub_has_the_rest() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     pair.write("draft", "half");
     assert_eq!(pair.tell(), 1);
     pair.pass_on();
@@ -93,7 +103,7 @@ fn it_waits_until_the_main_machine_has_taken_everything_and_the_hub_has_the_rest
         scope.spawn(|| {
             while !is_over.load(Ordering::Relaxed) {
                 hub::check_in(&mut mac.store, &config_of_mac()).expect("the step of mac");
-                thread::sleep(Duration::from_millis(5));
+                thread::sleep(Duration::from_millis(50));
             }
         });
         let mut said = Vec::new();
@@ -137,7 +147,7 @@ fn it_waits_until_the_main_machine_has_taken_everything_and_the_hub_has_the_rest
 
 #[test]
 fn a_main_machine_that_is_offline_gets_the_newest_state_and_goes_on_later() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     pair.write("draft", "half");
     pair.tell();
     pair.pass_on();
@@ -166,7 +176,7 @@ fn a_main_machine_that_is_offline_gets_the_newest_state_and_goes_on_later() {
 
 #[test]
 fn a_hub_that_does_not_answer_is_not_waited_for_for_long() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     pair.write("draft", "half");
     pair.tell();
     pair.pass_on();
@@ -218,7 +228,7 @@ fn a_hub_that_does_not_answer_is_not_waited_for_for_long() {
 
 #[test]
 fn when_the_time_is_up_it_says_how_much_is_saved() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     let (left, _) = leave_with(&mut pair, HASTY);
     assert_eq!(only(&left).why, Why::TimeIsUp);
 
@@ -251,6 +261,19 @@ fn when_the_time_is_up_it_says_how_much_is_saved() {
     );
 }
 
+#[test]
+fn an_item_that_no_other_machine_takes_stays_and_counts_as_not_handed_over() {
+    let mut pair = Pair::new();
+    let (left, _) = leave_with(&mut pair, HASTY);
+    assert_eq!(only(&left).why, Why::TimeIsUp);
+    hub::check_in(&mut pair.mac.store, &config_of_mac()).expect("receive");
+    assert!(is_away(&pair));
+    assert_eq!(pair.item().status, Status::InProgress);
+    let (left, _) = leave_with(&mut pair, HASTY);
+    let item = only(&left);
+    assert_eq!((&item.why, &item.told), (&Why::TimeIsUp, &Told::Sent));
+}
+
 /// The program on `mac` before there was `away`.
 struct Older;
 
@@ -266,7 +289,7 @@ impl Handler for Older {
 
 #[test]
 fn a_main_machine_that_is_too_old_is_not_waited_for() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     let is_over = AtomicBool::new(false);
     let Pair { mac, mini, .. } = &mut pair;
     let left = thread::scope(|scope| {
@@ -274,7 +297,7 @@ fn a_main_machine_that_is_too_old_is_not_waited_for() {
             while !is_over.load(Ordering::Relaxed) {
                 let step = check_in_with(&mut mac.store, &Config::default(), &Older);
                 step.expect("the step of mac");
-                thread::sleep(Duration::from_millis(5));
+                thread::sleep(Duration::from_millis(50));
             }
         });
         let left = leave_at(&mut mini.store, &Config::default(), false, PATIENT, |_| {});
@@ -296,7 +319,7 @@ fn a_main_machine_that_is_too_old_is_not_waited_for() {
 
 #[test]
 fn an_agent_that_cannot_be_stopped_keeps_the_last_of_its_work_here() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     pair.write("draft", "half");
     pair.tell();
     pair.pass_on();
@@ -328,7 +351,7 @@ fn an_agent_that_cannot_be_stopped_keeps_the_last_of_its_work_here() {
 
 #[test]
 fn with_keep_everything_stays_and_nobody_is_waited_for() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     let left = leave_at(
         &mut pair.mini.store,
         &Config::default(),
@@ -350,7 +373,7 @@ fn with_keep_everything_stays_and_nobody_is_waited_for() {
 
 #[test]
 fn what_is_in_review_is_not_waited_for_but_its_report_is() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     let report = "UPDATE received_dispatch SET step = 'reported'";
     database(&pair.mini).execute(report, []).expect("a report");
     let plan = Leaving::of(&pair.mini.store).expect("a plan");
@@ -380,7 +403,7 @@ fn what_is_in_review_is_not_waited_for_but_its_report_is() {
 
 #[test]
 fn it_is_not_ready_before_the_hub_has_the_last_of_the_work() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     pair.write("draft", "half");
     pair.tell();
     pair.pass_on();
@@ -417,7 +440,7 @@ fn it_is_not_ready_before_the_hub_has_the_last_of_the_work() {
 
 #[test]
 fn a_computer_that_no_other_one_gives_items_to_says_nothing() {
-    let mut pair = Pair::new();
+    let mut pair = pair();
     let mac = &mut pair.mac.store;
     let why = leave(mac, &Config::default(), false, |_| {}).expect_err("refused");
     let expected = "mac is the main machine of demo, and has joined no board of another one.";

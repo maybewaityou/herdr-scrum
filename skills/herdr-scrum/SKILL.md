@@ -163,7 +163,10 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 17. **The connection to the hub is up to the human.** `hub status --json` says which machines
     there are, which are online and which one this computer is; use it to propose machines.
     Run `hub away NAME`, which hands the unfinished items of a machine over to others, and `hub back
-    NAME` only when the user says that the machine leaves or is back.
+    NAME` only when the user says that the machine leaves or is back. For the computer that you
+    are on, leave out the name if it has joined the board of another one. `hub away` then waits for
+    two minutes at most: tell the user whether it `can be disconnected now`, and if not, which
+    items are not handed over and what the command says about each.
     Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks
     (they are refused while items are at another machine: report which, and take none back),
     and never `hub run`, which launchd or systemd runs. Run `boards share`, `boards unshare`,

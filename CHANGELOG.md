@@ -519,6 +519,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `[machines.NAME] hand_over_after_mins`, that also happens by itself to items that the queue gave
   to a machine, once it has been offline for that long. Without it, items wait as before. The
   database moves to schema v54.
+- `hub away` without a name says on the computer itself that it leaves, for example before you take
+  a laptop along. The main machine hands its items over as for `hub away NAME`, and the command
+  says that you can disconnect only once the hub has the last of the work. It waits for two minutes
+  at most, and otherwise says what was not handed over, how much of it is saved, and what
+  disconnecting comes to. `hub back` without a name says that it is back. Update the main machine
+  first: an older version does not know the message. The database moves to schema v55.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
