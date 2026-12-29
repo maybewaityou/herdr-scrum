@@ -1,6 +1,5 @@
 //! `item take-back`: an item returns from another machine, which may be offline, against a
-//! stand-in for the hub. No command dispatches one yet, so the databases get what is there
-//! once the agent has started.
+//! stand-in for the hub. The databases get what is there once the agent has started.
 
 use std::fs;
 

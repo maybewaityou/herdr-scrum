@@ -1,5 +1,5 @@
 //! An item that another machine works on, as the board of each of the two machines treats it.
-//! No command dispatches one yet, so these tests begin with what the databases then have.
+//! These tests begin with what the two databases have once its agent has started there.
 
 use rusqlite::Connection;
 use serde_json::Value;

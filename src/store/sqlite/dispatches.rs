@@ -22,14 +22,6 @@
 //!   leave the records as they are. Its open Dispatches can still be ended here, and no message
 //!   about them can come any more. Agents that were still to be started here are not, though.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "S-121 is the first item that receives one, and S-115 to S-117 end them"
-    )
-)]
-
 use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -525,20 +517,6 @@ impl Store {
         received_dispatch(&self.conn, item_id)
     }
 
-    /// Those whose agent has to be started, in the order in which they came.
-    pub fn received_to_start(&self) -> Result<Vec<ReceivedDispatch>, StoreError> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT * FROM received_dispatch
-             WHERE step = 'waiting' AND superseded_at IS NULL ORDER BY seq",
-        )?;
-        let mut rows = stmt.query([])?;
-        let mut waiting = Vec::new();
-        while let Some(row) = rows.next()? {
-            waiting.push(map_received(row)?);
-        }
-        Ok(waiting)
-    }
-
     /// Whether the Main Machine of its board has dispatched an item to this computer. That
     /// Machine reviews, accepts and merges it, and notifies the human, also once the Dispatch is
     /// over.
@@ -652,6 +630,15 @@ mod tests {
     fn is_current(store: &mut Store, message: &Incoming) -> bool {
         let is_current = store.in_one_transaction(|handling| handling.is_current(message));
         is_current.expect("look up")
+    }
+
+    /// The Dispatches whose agent has to be started here, in the order in which they came.
+    fn waiting(store: &Store) -> Vec<String> {
+        let waiting = "SELECT id FROM received_dispatch
+                       WHERE step = 'waiting' AND superseded_at IS NULL ORDER BY seq";
+        let mut waiting = store.conn.prepare(waiting).expect("prepare");
+        let waiting = waiting.query_map([], |row| row.get(0)).expect("query");
+        waiting.collect::<rusqlite::Result<_>>().expect("ids")
     }
 
     #[test]
@@ -1035,7 +1022,7 @@ mod tests {
             store.received_dispatch(local).expect("look up"),
             Some(started)
         );
-        assert_eq!(store.received_to_start().expect("list"), []);
+        assert!(waiting(&store).is_empty());
 
         // Another item, and the same one of another board, have nothing to do with it.
         receive(&mut store, &start_message("other", "S-9"));
@@ -1053,9 +1040,7 @@ mod tests {
             store.received_dispatch(local).expect("look up"),
             Some(second)
         );
-        let waiting = store.received_to_start().expect("list").into_iter();
-        let waiting: Vec<String> = waiting.map(|received| received.id).collect();
-        assert_eq!(waiting, ["other", "elsewhere", "second"]);
+        assert_eq!(waiting(&store), ["other", "elsewhere", "second"]);
 
         // The first one is void, also if it comes once more.
         assert!(receive(&mut store, &first).is_some());
