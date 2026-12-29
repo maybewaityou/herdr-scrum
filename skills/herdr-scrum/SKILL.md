@@ -520,7 +520,9 @@ or a new agent gets a brief with every reason so far. Continue from the existing
 address each point, and report completion again with
 `item move S-12 review --summary "..."`. If the message says that the merge into the
 Base Branch failed, first merge that branch into the item's branch as it tells you, then
-solve the problem in the merged code and test it. All reasons stay in the history:
+solve the problem in the merged code and test it. If you work on another machine than the
+board's main one, the message may first tell you to run `git merge refs/scrum/incoming/s-12`:
+commit what you have, then do that. All reasons stay in the history:
 
 ```bash
 herdr-scrum item show S-12 --json \
@@ -537,6 +539,11 @@ herdr-scrum item rework S-12 --from-file - --json < reasons.md
 
 It starts a new agent if the old one is gone. If it says the agent is Waiting for
 Approval, tell the user: only they can answer it. Do not start another agent.
+
+An item that was done on another machine goes back there. The command does not wait for that
+(`machine` in `--json` names it). If no agent goes on there, the item comes back to Review
+with a `dispatch_failed` event that says why: report that, and do not return it again by
+yourself.
 
 ### Finalize an item (finalizer role)
 

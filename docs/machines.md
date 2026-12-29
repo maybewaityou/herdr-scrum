@@ -418,7 +418,8 @@ once](facilitator-and-notifications.md#notifications) why, if
 - `mini` cannot start the agent: the Herdr session is not open, the setup has failed, with the end
   of its output, or the start was interrupted, for example because the computer was switched off.
   An agent that was only half started is closed there;
-- the hub refuses it, or the commits cannot be sent.
+- the hub refuses it, or the commits cannot be sent;
+- the hub has lost the commits before `mini` got them, which it only keeps for a limited time.
 
 Nothing is tried again by itself, neither here nor there. Start the item once more when you have
 seen to the cause, or start it on another machine with `--on`. Only if the clone at `mini` turns
@@ -470,6 +471,38 @@ it out again meanwhile, the report changes nothing. It is in the history of the 
 place of its commits, such as `refs/scrum/incoming/s-12-0b0e5c1a`. `git log` and `git merge` take
 that like the name of a branch.
 
+### Return an item for Rework
+
+An item in Review goes back to the machine that has worked on it, whoever [returns
+it](review-and-merge.md#rework): you with `item rework` or `w`, [Automatic
+Review](review-and-merge.md#automatic-review), or a [merge that has
+failed](review-and-merge.md#unmerged).
+
+```console
+$ herdr-scrum item rework S-12 "The retry has no test."
+S-12 is In Progress again; mini gets the reason and goes on with it
+```
+
+- The command does not wait for the other machine. If that is offline, the command says so, and
+  the reason gets there once it is back.
+- If the agent there still runs, it gets the reason as a message. If not, a new one of the same
+  kind starts in the same worktree, and its brief has all the reasons so far. `--agent` and
+  `--agent-arg` have no effect.
+- Commits that only the main machine has on the branch, for example because you have merged the
+  base branch into it, go along. The branch there moves to them before the agent goes on. If the
+  agent has something that would be lost by that, because it has not committed or not reported
+  it, nothing moves: the agent is told to merge them itself, from `refs/scrum/incoming/s-12`.
+- The next report is taken in like the first one. If the agent has rewritten its commits, the
+  branch on the main machine follows. If the worktree there has changes that are not committed,
+  the report has to wait, as above, and nothing of them is lost.
+
+**If nobody goes on there**, the item is in Review again, it is [your
+turn](board.md#your-turn), and you are [told once](facilitator-and-notifications.md#notifications)
+why: the agent is Waiting for Approval, for example, the setup has failed, the computer was
+switched off in the middle of it, or the hub has lost the commits. Return the item once more when
+you have seen to that. Only if the other machine lacks commits that the Rework builds on, they are
+sent once more without you.
+
 ### Write to an agent there
 
 `item prompt` and `p` on the main machine send a message to the agent, wherever it works:
@@ -509,6 +542,16 @@ middle of it. Look there before you send it again, because the agent may have it
   them](review-and-merge.md#looking-at-the-changes) as for any other item. Until then it says on
   which machine the code is.
 
+### When the item is finished
+
+Once the item is Done or cancelled on the main machine, the other one cleans up by itself, as
+soon as it hears of that: it ends the agent, removes the worktree and deletes the branch.
+
+What the main machine does not have stays there: a worktree with changes that are not committed,
+and a branch with commits that were not reported. The history of the item on that computer says
+what has stayed and why, and you are told there if
+[notifications](facilitator-and-notifications.md#notifications) are on.
+
 ## Take an item back
 
 An item that another machine works on can come back at any time, also while that machine is
@@ -531,6 +574,8 @@ online, whether the agent there is at work and where its commits stay.
 - **Commits that have not come back stay there**, on the branch of the item, such as
   `scrum/demo/s-12`, with its worktree and what is not committed in it. The command and the board
   name the branch.
+- If you start the item on the same machine again, the next agent there goes on with all of that,
+  and the commits come with its report.
 - If commits have come back before, for example with a report, the next agent goes on with them:
   it starts in a worktree on the same branch. If not, the item starts as the settings of the
   board say.

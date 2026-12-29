@@ -267,7 +267,8 @@ herdr-scrum item start S-12 S-14        # 各自在所分配的机器上启动
 
 - `mini` 两分钟内没有取走。这时会撤回,不会过了几小时又突然启动;
 - `mini` 没能启动 Agent:Herdr 会话没有打开;setup 失败,并附上它最后的输出;或者启动被中断,例如电脑关机了。只启动到一半的 Agent 会在那里被关掉;
-- 同步服务拒绝接收,或者提交没能送出。
+- 同步服务拒绝接收,或者提交没能送出;
+- `mini` 取走之前,同步服务上的提交已经不在了,它只保留一段时间。
 
 两边都不会自动重试。解决原因以后再启动一次,或者用 `--on` 换一台机器。只有 `mini` 的克隆缺少工作所依赖的提交时,才会自动补发一次。
 
@@ -299,6 +300,22 @@ herdr-scrum item take-in S-12
 
 **来得太晚时**,也就是你已经[收回了工作项](#收回工作项),或者重新派了出去,报告不会改变任何东西。它记在工作项的历史里,并写明提交保存在哪里,例如 `refs/scrum/incoming/s-12-0b0e5c1a`。在 `git log` 和 `git merge` 里,它可以像分支名一样使用。
 
+### 退回返工
+
+Review 里的工作项会回到原来那台机器,不管是谁[退回](review-and-merge.zh-CN.md#返工rework)的:你用 `item rework` 或 `w`、[自动审核](review-and-merge.zh-CN.md#自动审核automatic-review),还是[合并失败](review-and-merge.zh-CN.md#unmerged)。
+
+```console
+$ herdr-scrum item rework S-12 "重试没有测试。"
+S-12 is In Progress again; mini gets the reason and goes on with it
+```
+
+- 命令不等那台机器。它离线时命令会说明,等它恢复以后再收到原因。
+- 那里的 Agent 还在运行时,直接把原因发给它。已经退出时,在同一个 worktree 里启动同一种新的 Agent,任务简报附上历次退回原因。`--agent` 和 `--agent-arg` 不起作用。
+- 分支上只有主机才有的提交会一起送去,例如你把基础分支合并了进去。那里的分支先移到这些提交,Agent 再继续。如果这样会丢掉 Agent 没有提交或没有报告的内容,分支就不动,而是让 Agent 自己从 `refs/scrum/incoming/s-12` 合并。
+- 下一份报告和第一份一样接收。Agent 改写了自己的提交时,主机上的分支会跟上。主机的 worktree 有未提交的改动时,报告和上面说的一样先等待,改动不会丢。
+
+**那里没有人继续时**,工作项回到 Review,[轮到你](board.zh-CN.md#轮到你),并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因:例如 Agent 处于 Waiting for Approval、setup 失败、电脑中途关机,或者同步服务上的提交已经不在。解决以后再退回一次。只有那台机器缺少返工所依赖的提交时,才会自动补发一次。
+
 ### 给那里的 Agent 发消息
 
 不管 Agent 在哪台机器上工作,主机上的 `item prompt` 和 `p` 都能给它发消息:
@@ -325,6 +342,12 @@ S-12: not delivered by mini, the agent is Waiting for Approval: 先提交再继�
 - **Agent。** `item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。
 - **改动。** 提交随[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)一起回到主机。从那时起,`D` 和平时一样[显示它们](review-and-merge.zh-CN.md#查看改动)。在那之前,它会说明代码在哪台机器上。
 
+### 工作项完成以后
+
+工作项在主机上 Done 或取消以后,另一台机器得知后会自己清理:结束 Agent、移除 worktree、删除分支。
+
+主机没有的内容会留在那里:有未提交改动的 worktree,以及有提交没有报告过的分支。那台电脑上的工作项历史会写明留下了什么和原因;那里开启了[通知](facilitator-and-notifications.zh-CN.md#通知)时,你也会收到通知。
+
 ## 收回工作项
 
 另一台机器正在做的工作项随时可以收回,那台机器离线时也可以:
@@ -338,6 +361,7 @@ herdr-scrum item take-back S-12
 - **工作项立刻回到 Ready**,并取消分配,之后可以在这台电脑或别的机器上启动。在 Review 里的工作项也一样;如果结果没有问题,请改为接受它。正在审核或合并时,要先取消那一步。
 - **另一台机器得知后停下 Agent。** 有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)时只要几秒,没有它时需要一两分钟;机器离线时,等它恢复后再停。在那之前,Agent 的报告不起作用。
 - **没有送回来的提交留在那台机器上**,在工作项的分支里,例如 `scrum/demo/s-12`;worktree 和里面还没有提交的改动也都保留。命令和看板都会写明是哪个分支。
+- 再在同一台机器上启动它时,那里的下一个 Agent 会接着这些内容做,提交随它的报告送回来。
 - 以前送回来过提交时(例如随完工报告一起),下一个 Agent 会接着做:它在 worktree 里从同一个分支开始。没有送回来过时,按看板的设置启动。
 - [关闭或取消冲刺](sprints.zh-CN.md#时间盒范围与流动)时,没有完成的工作项也会收回。手动把工作项移到 Ready 或 Backlog 不会收回它,会被拒绝。
 

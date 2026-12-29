@@ -242,6 +242,7 @@ Automatic Review records `auto_rework_requested` instead. The JSON result:
 {
   "item": { "key": "S-12", "status": "in_progress" },
   "agent": "scrum-demo-s-12",
+  "machine": null,
   "started": null,
   "warnings": []
 }
@@ -250,6 +251,19 @@ Automatic Review records `auto_rework_requested` instead. The JSON result:
 `item` is complete, as in `item show`. `started` is the result of `item start`
 when a new agent was needed. Warnings, such as an exceeded WIP limit, also go to
 stderr.
+
+If the item is at another [machine](#machines) (`dispatch` in `item show --json`), whoever
+returns it, that machine goes on with it:
+
+- `machine` is its name, and `started` is `null`. The command prints `S-12 is In Progress again;
+  mini gets the reason and goes on with it` and does not wait. If the machine is offline, a
+  warning says so. `--agent` and `--agent-arg` have no effect.
+- There, the linked agent gets the reason, or a new one starts in the same worktree. The latter
+  is a `started` event (`scrum-demo-s-12 on mini`) on the main machine.
+- The branch there first gets what the main machine has added to it. If the agent has work that
+  is not committed or reported, it is told to merge that from `refs/scrum/incoming/s-12`.
+- If no agent goes on, the item is in Review again, with a `dispatch_failed` event whose note
+  says why, and waits for the human. Nothing is tried again.
 
 ### `item prompt`
 
@@ -430,6 +444,12 @@ On the main machine:
   check ran, and is missing if that was this computer. What has passed there on the commit is not run
   again. `check_failure` of a check that failed there has the `machine` as well, and
   `exit_code` is `null`.
+- After a Rework, the branch goes to the commits of the new report, also if the agent has
+  rewritten the earlier ones. While the worktree has uncommitted changes, `problem` says so and
+  nothing moves.
+- Once the item is Done or cancelled, the other machine ends the agent and removes its worktree
+  and branch there. What is not committed or was not reported stays; the note of the last `moved`
+  event there says so.
 - A report that comes after the item was taken back or dispatched again changes nothing, nor
   does one whose commits are damaged. The event `report_not_used` says so, and for a late one
   under which `refs/scrum/incoming/...` its commits are.
