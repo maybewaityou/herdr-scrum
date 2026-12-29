@@ -1090,6 +1090,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `hub status` picks the last problem, and the oldest unsent message, by their real time
   rather than by how their timestamp is written, so two problems in the same second no
   longer show the earlier one.
+- A command that reads a joined board keeps what the hub has already told it when its three
+  seconds are over in the middle of the next question. It only said then that the hub did not
+  answer in time.
 
 ## [0.3.0] - 2026-12-26
 

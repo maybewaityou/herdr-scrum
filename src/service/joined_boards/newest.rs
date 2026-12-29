@@ -308,9 +308,9 @@ impl Sought<'_> {
         Ok(())
     }
 
-    /// Decide on the copy that was just fetched, unless it is worth waiting for another one.
-    fn decide(&mut self, machines: &[Machine], me: &str, may_wait: bool) {
-        let now = Timestamp::now();
+    /// Decide on the copy that was fetched last, by what was known at `now`, unless it is worth
+    /// waiting for another one.
+    fn decide(&mut self, machines: &[Machine], me: &str, now: Timestamp, may_wait: bool) {
         let Some(asked) = self.files.asked() else {
             // It could not be written.
             self.verdict = Some(Err(CopyDoubt::NotInTime));
@@ -345,32 +345,57 @@ fn seek(store: &mut Store, boards: &mut [Sought<'_>]) -> Result<(), CopyDoubt> {
     }
 
     let hub = hub::hub(&credentials).within(LIMIT).without_retries();
+    // The Machines as the last round has found them, and when.
+    let mut known: Option<(Vec<Machine>, Timestamp)> = None;
     loop {
         let begun = Instant::now();
-        for board in boards.iter_mut().filter(|it| it.verdict.is_none()) {
-            // The Live Connection may be getting the same one.
-            let left = deadline.saturating_duration_since(Instant::now());
-            let _step = lock_step(store, left)?.ok_or(CopyDoubt::Busy)?;
-            board.fetch(&hub, &credentials.key).inspect_err(|doubt| {
-                if let CopyDoubt::Hub(error) = doubt {
-                    record_stop(store, Some(&link), error);
-                }
-            })?;
-        }
-        if boards.iter().all(|board| board.verdict.is_some()) {
-            return Ok(());
-        }
-        let machines = refresh(store, &link, &hub)?;
+        let listed = ask_once(store, boards, &hub, &credentials.key, &link, deadline);
+        let is_over = matches!(listed, Err(CopyDoubt::Hub(HubError::TimedOut)));
+        let (machines, at) = match (listed, known.take()) {
+            (Ok(Some(machines)), _) => (machines, Timestamp::now()),
+            (Ok(None), _) => return Ok(()),
+            // The time of the command is up in the middle of a round. What the one before has
+            // found out still holds, and says more than that.
+            (Err(_), Some(known)) if is_over => known,
+            (Err(doubt), _) => return Err(doubt),
+        };
         // Another round would take as long as this one.
-        let may_wait = Instant::now() + POLL + begun.elapsed() < deadline;
+        let may_wait = !is_over && Instant::now() + POLL + begun.elapsed() < deadline;
         for board in boards.iter_mut().filter(|it| it.verdict.is_none()) {
-            board.decide(&machines, &link.machine_id, may_wait);
+            board.decide(&machines, &link.machine_id, at, may_wait);
         }
         if boards.iter().all(|board| board.verdict.is_some()) {
             return Ok(());
         }
+        known = Some((machines, at));
         thread::sleep(POLL);
     }
+}
+
+/// Get the copies that are still wanted once, and then the Machines as the Hub lists them. `None`
+/// if there is a verdict on each board already.
+fn ask_once(
+    store: &mut Store,
+    boards: &mut [Sought<'_>],
+    hub: &Hub,
+    key: &Secret,
+    link: &HubLink,
+    deadline: Instant,
+) -> Result<Option<Vec<Machine>>, CopyDoubt> {
+    for board in boards.iter_mut().filter(|it| it.verdict.is_none()) {
+        // The Live Connection may be getting the same one.
+        let left = deadline.saturating_duration_since(Instant::now());
+        let _step = lock_step(store, left)?.ok_or(CopyDoubt::Busy)?;
+        board.fetch(hub, key).inspect_err(|doubt| {
+            if let CopyDoubt::Hub(error) = doubt {
+                record_stop(store, Some(link), error);
+            }
+        })?;
+    }
+    if boards.iter().all(|board| board.verdict.is_some()) {
+        return Ok(None);
+    }
+    Ok(Some(refresh(store, link, hub)?))
 }
 
 #[cfg(test)]
@@ -515,6 +540,31 @@ mod tests {
         assert_eq!(newest(&mut both), None);
         assert_eq!(questions(&both.hub), before + 1);
         assert_eq!(both.titles().expect("a copy"), ["one"]);
+    }
+
+    /// The second question is answered too late.
+    #[test]
+    fn what_was_found_out_before_the_time_was_up_still_holds() {
+        let mut both = Joining::new();
+        both.watch = None;
+        let (hub, mini, joined) = (&both.hub, &mut both.mini, &both.joined);
+        let rounds = || hub.times("machines.list").len();
+        let before = rounds();
+        let begun = Instant::now();
+        let doubt = thread::scope(|scope| {
+            scope.spawn(|| {
+                while rounds() == before {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                hub.set_slow("boards.getCopy", 2 * LIMIT);
+            });
+            get_newest(&mut mini.store, std::slice::from_ref(joined)).remove(0)
+        });
+        assert!(
+            matches!(doubt, Some(CopyDoubt::MainIsSilent { .. })),
+            "{doubt:?}"
+        );
+        assert!(begun.elapsed() < LIMIT + Duration::from_secs(1));
     }
 
     /// The first one has asked a moment ago, and the main machine is about to send a copy.
