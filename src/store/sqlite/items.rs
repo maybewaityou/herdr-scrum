@@ -205,7 +205,8 @@ fn assign_sprint(
     Ok(())
 }
 
-/// See [`Store::set_always_worktree`].
+/// Whether an item always has a worktree of its own, see [`Item::always_worktree`]. It has to be
+/// said before the item is started: work that has begun stays where it is.
 pub(super) fn mark_always_worktree(
     tx: &rusqlite::Transaction<'_>,
     board_id: i64,
@@ -637,12 +638,8 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(target_key))
     }
 
-    /// Whether an item always has a worktree of its own, see [`Item::always_worktree`].
-    /// It has to be said before the item is started: work that has begun stays where it is.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "S-121 is the first item that needs it")
-    )]
+    /// What `mark_always_worktree` does, for tests that need nothing else of a Dispatch.
+    #[cfg(test)]
     pub fn set_always_worktree(
         &mut self,
         board_id: i64,

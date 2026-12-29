@@ -1,14 +1,6 @@
 //! Dispatches: which item the Main Machine has given to which other Machine, as each of the
 //! two has it on record. The protocol of the Hub says what they tell each other about it.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "S-121 is the first item that receives one, and S-115 to S-117 end them"
-    )
-)]
-
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, Serializer};
 

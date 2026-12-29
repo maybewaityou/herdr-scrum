@@ -1,5 +1,5 @@
 //! An item that another machine works on, as the board of each of the two machines treats it.
-//! No command dispatches one yet, so these tests begin with what the databases then have.
+//! These tests begin with what the two databases have once its agent has started there.
 
 use rusqlite::Connection;
 use serde_json::Value;
@@ -12,6 +12,14 @@ use crate::watch::Home;
 
 pub fn database(home: &Home) -> Connection {
     Connection::open(home.path("state/scrum.db")).expect("open database")
+}
+
+/// Whether all messages that have arrived at this computer have taken effect. The hub hears
+/// earlier that it need not keep them.
+pub fn has_handled_all(home: &Home) -> bool {
+    let waits = "SELECT EXISTS (SELECT 1 FROM incoming_message WHERE state = 'waiting')";
+    let waits = database(home).query_row(waits, [], |row| row.get::<_, bool>(0));
+    !waits.expect("the messages")
 }
 
 /// Why a command was refused.
