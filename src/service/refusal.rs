@@ -112,6 +112,13 @@ pub enum Refusal {
     #[error("another start is preparing {worktree} at the moment")]
     BeingPrepared { worktree: String },
 
+    /// The work of another Machine would take their place.
+    #[error(
+        "the worktree of {key} has uncommitted changes, so it stays as it is; \
+         commit or remove them first: {worktree}"
+    )]
+    UncommittedChanges { key: String, worktree: String },
+
     #[error("board {board} has no repo_root; open it from a repository")]
     NoRepository { board: String },
 

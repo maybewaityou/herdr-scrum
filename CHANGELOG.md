@@ -344,6 +344,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   once. `hub status` shows how many messages the hub does not have yet, since when, and what
   went wrong last. Nothing is dispatched to other machines with this yet. The database moves to
   schema v38.
+- While a machine is offline, the cards of the items that are In Progress or Blocked on it
+  say so, as in `▣ mini · offline 5m`. After 30 minutes the status line names the machine and
+  these items, and the Facilitator sends one notification about them, once until the machine
+  was back. The items keep their status, machine and place in the WIP limit, and are not your
+  turn. While this computer does not reach the hub itself, it shows and reports nothing.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 

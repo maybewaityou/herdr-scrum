@@ -381,6 +381,7 @@ translations! {
         "this computer" => "这台电脑",
         "online" => "在线",
         "offline {}" => "离线 {}",
+        "{} offline {}: {}" => "{} 离线 {}：{}",
         "not connected yet" => "还没有连接过",
         "unknown" => "未知",
         "not registered" => "没有登记",
@@ -507,6 +508,7 @@ translations! {
         "no automatic Rework left; {}" => "自动返工次数已用完；{}",
         "{} ended without a verdict" => "{} 没有给出结论就结束了",
         "the DoD checks have no result: {}" => "完成定义的校验没有结果：{}",
+        "its worktree could not be prepared: {}" => "无法准备它的 worktree：{}",
         "DoD checks failed: {}" => "完成定义的校验未通过：{}",
         "{} rejected it: {}" => "{} 驳回：{}",
         "{} rejected it" => "{} 已驳回",
@@ -1471,6 +1473,9 @@ translations! {
         }
         "another start is preparing the worktree now: {}" => {
             "另一次启动正在准备这个 worktree：{}"
+        }
+        "the worktree of {} has uncommitted changes; commit or remove them first: {}" => {
+            "{} 的 worktree 里有未提交的改动；请先提交或删除：{}"
         }
         "board {} has no repo_root; open it from a repository" => {
             "看板 {} 没有仓库根目录（repo_root）；请在仓库里打开它"

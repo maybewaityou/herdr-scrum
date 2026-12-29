@@ -11,7 +11,8 @@ use super::i18n::{fill, lasted_label, tr};
 use super::theme::{machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup, discard_question, draw_popup_list};
-use crate::domain::Presence;
+use crate::domain::facilitator::{OfflineWork, offline_work};
+use crate::domain::{Item, Presence};
 use crate::tui::app::{BoardView, Lasted, MachineChoice, MachinePicker, Modal};
 
 /// Stands before the name of a Machine.
@@ -57,13 +58,35 @@ pub(super) fn machine_state(view: &BoardView, name: &str) -> String {
     }
 }
 
-/// What a card says about the Machine `name`: only what is wrong with the assignment.
-pub(super) fn machine_on_card(view: &BoardView, name: &str) -> String {
+/// What the card of `item` says about its Machine `name`: only what is wrong with the
+/// assignment, or that the Machine is Offline while the item is being worked on there.
+pub(super) fn machine_on_card(view: &BoardView, item: &Item, name: &str) -> String {
     let presence = view.hub.as_ref().map(|hub| hub.presence(name, view.now));
-    match presence {
-        Some(Presence::NotRegistered) => machine_state(view, name),
-        _ => name.to_string(),
+    let is_wrong = match presence {
+        Some(Presence::NotRegistered) => true,
+        Some(Presence::Offline(_)) => item.is_being_worked_on(),
+        _ => false,
+    };
+    if is_wrong {
+        machine_state(view, name)
+    } else {
+        name.to_string()
     }
+}
+
+/// The Machines that have been Offline for so long that the Facilitator tells the human,
+/// with the items there. The board says so for as long as that is the case.
+pub(super) fn offline_machines(view: &BoardView) -> String {
+    let Some(hub) = &view.hub else {
+        return String::new();
+    };
+    let offline = offline_work(&view.work_by_machine, hub, view.now);
+    let offline = offline.filter(OfflineWork::is_too_long).map(|offline| {
+        let lasted = lasted_label(Lasted::of(offline.lasted));
+        let keys = offline.keys.join(", ");
+        fill("{} offline {}: {}", &[offline.machine, &lasted, &keys])
+    });
+    offline.collect::<Vec<_>>().join(" · ")
 }
 
 fn presence_label(view: &BoardView, name: &str) -> Option<String> {
@@ -283,6 +306,7 @@ mod tests {
         );
     }
 
+    /// How it is about work that nobody has begun there, or that is over.
     #[test]
     fn a_card_only_says_that_its_machine_is_not_registered() {
         let link = Some(HubLink::sample(now()));
@@ -293,7 +317,8 @@ mod tests {
             (&None, "old", "old", "old"),
         ] {
             let view = picking(name, hub.clone());
-            assert_eq!(machine_on_card(&view, name), card);
+            assert!(!view.items[0].is_being_worked_on());
+            assert_eq!(machine_on_card(&view, &view.items[0], name), card);
             assert_eq!(machine_state(&view, name), details);
         }
         let view = picking("old", link);

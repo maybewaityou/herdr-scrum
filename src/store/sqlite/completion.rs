@@ -1,17 +1,20 @@
 //! Completion Reports, kept as `completion_reported` item events.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::agents::is_own_agent;
 use super::auto_review::accept_again;
 use super::error::StoreError;
 use super::follow_ups::record_follow_ups;
+use super::goals::insert_dod_check;
 use super::items::query_item;
 use super::merge_queue::leave_queue;
 use super::transitions::move_in_tx;
 use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
-use crate::domain::{Completion, EventKind, FollowUpSource, Item, Status, event_note};
+use crate::domain::{
+    Completion, DodCheckResult, EventKind, FollowUpSource, Item, Status, event_note,
+};
 
 /// What a Completion Report says. A summary alone is one as well.
 #[derive(Debug, Clone, Copy)]
@@ -28,6 +31,83 @@ impl<'a> From<&'a str> for NewReport<'a> {
             follow_ups: &[],
         }
     }
+}
+
+/// A Completion Report that has come from another Machine, with the checks that ran there.
+#[derive(Debug, Clone, Copy)]
+pub struct IncomingReport<'a> {
+    /// The id of the message that brought it.
+    pub message: &'a str,
+    pub report: NewReport<'a>,
+    pub checks: &'a [DodCheckResult],
+}
+
+/// What is on record about an [`IncomingReport`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedReport {
+    /// Its `completion_reported` event.
+    pub event_id: i64,
+    /// Whether the item was handed on to its review, see [`Store::settle_incoming`].
+    pub is_settled: bool,
+}
+
+/// The payload of the event names the message.
+fn recorded_report(
+    conn: &Connection,
+    item_id: i64,
+    message: &str,
+) -> Result<Option<RecordedReport>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT id, COALESCE(json_extract(payload_json, '$.settled'), 0) AS settled
+             FROM item_event
+             WHERE item_id = ?1 AND kind = ?2 AND json_extract(payload_json, '$.message') = ?3",
+            params![item_id, EventKind::CompletionReported.as_str(), message],
+            |row| {
+                Ok(RecordedReport {
+                    event_id: row.get("id")?,
+                    is_settled: row.get("settled")?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Record a Completion Report on `item` and move it to Review. Returns the id of the event.
+fn record_report(
+    tx: &Transaction<'_>,
+    item: &Item,
+    report: NewReport<'_>,
+    by_agent: bool,
+) -> Result<i64, StoreError> {
+    if item.status != Status::Review {
+        let (board_id, kind) = (item.board_id, EventKind::Moved);
+        move_in_tx(tx, board_id, &item.key, Status::Review, kind)?;
+    }
+    // Whoever accepted it did not know of this report.
+    if leave_queue(tx, item.id, event_note::REPORTED_AGAIN)? {
+        accept_again(tx, item.id)?;
+    }
+    let corrects = latest_report(tx, item.id)?.is_some();
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            item.id,
+            now_rfc3339(),
+            EventKind::CompletionReported.as_str(),
+            report.summary
+        ],
+    )?;
+    let event_id = tx.last_insert_rowid();
+    if !by_agent {
+        mark_own(tx, event_id)?;
+    } else if corrects {
+        mark_known(tx, event_id)?;
+    }
+    let agent = item.agent_name.as_deref().filter(|_| by_agent);
+    let source = FollowUpSource::Developer;
+    record_follow_ups(tx, item.id, source, agent, report.follow_ups)?;
+    Ok(event_id)
 }
 
 /// The last Completion Report on the item's current work.
@@ -70,42 +150,65 @@ impl Store {
         report: impl Into<NewReport<'a>>,
         caller_pane: Option<&str>,
     ) -> Result<Item, StoreError> {
-        let NewReport {
-            summary,
-            follow_ups,
-        } = report.into();
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        if item.status != Status::Review {
-            move_in_tx(&tx, board_id, key, Status::Review, EventKind::Moved)?;
-        }
-        // Whoever accepted it did not know of this report.
-        if leave_queue(&tx, item.id, event_note::REPORTED_AGAIN)? {
-            accept_again(&tx, item.id)?;
-        }
-        let corrects = latest_report(&tx, item.id)?.is_some();
-        tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                item.id,
-                now_rfc3339(),
-                EventKind::CompletionReported.as_str(),
-                summary
-            ],
-        )?;
         let by_agent = is_own_agent(&item, caller_pane);
-        if !by_agent {
-            mark_own(&tx, tx.last_insert_rowid())?;
-        } else if corrects {
-            mark_known(&tx, tx.last_insert_rowid())?;
-        }
-        let agent = item.agent_name.as_deref().filter(|_| by_agent);
-        let source = FollowUpSource::Developer;
-        record_follow_ups(&tx, item.id, source, agent, follow_ups)?;
+        record_report(&tx, &item, report.into(), by_agent)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// The same for a report that has come from another Machine. The human hears of it like
+    /// of one that an agent gives here, although it comes from no pane.
+    ///
+    /// Its checks are recorded first and count like a run of them here before the report.
+    /// All of that is one transaction and happens once for each message: if the report is on
+    /// record already, nothing changes.
+    pub fn report_incoming(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        incoming: IncomingReport<'_>,
+    ) -> Result<Item, StoreError> {
+        let tx = self.write_tx()?;
+        let item = query_item(&tx, board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if recorded_report(&tx, item.id, incoming.message)?.is_some() {
+            return Ok(item);
+        }
+        if !incoming.checks.is_empty() {
+            insert_dod_check(&tx, item.id, incoming.checks)?;
+        }
+        let event_id = record_report(&tx, &item, incoming.report, true)?;
+        tx.execute(
+            "UPDATE item_event SET payload_json = json_object('message', ?1) WHERE id = ?2",
+            params![incoming.message, event_id],
+        )?;
+        tx.commit()?;
+        self.get_item(board_id, key)?
+            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+    }
+
+    /// Whether the report that came with `message` is on record.
+    pub fn incoming_report(
+        &self,
+        item_id: i64,
+        message: &str,
+    ) -> Result<Option<RecordedReport>, StoreError> {
+        recorded_report(&self.conn, item_id, message)
+    }
+
+    /// Nothing is left to do for the report that came with `message`: its worktree is ready,
+    /// and the item was handed on to its review.
+    pub fn settle_incoming(&self, item_id: i64, message: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE item_event SET payload_json = json_set(payload_json, '$.settled', 1)
+             WHERE item_id = ?1 AND kind = ?2 AND json_extract(payload_json, '$.message') = ?3",
+            params![item_id, EventKind::CompletionReported.as_str(), message],
+        )?;
+        Ok(())
     }
 
     /// How the item's current work ended: with a Completion Report, or only
@@ -141,7 +244,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{AgentStatus, Board};
+    use crate::domain::{AgentStatus, Automation, Board};
     use crate::store::AgentStateUpdate;
     use crate::store::sqlite::test_support::*;
 
@@ -274,5 +377,80 @@ mod tests {
         );
         let events = store.events_for_item(item.id).unwrap();
         assert!(!events.iter().any(|e| e.is(EventKind::CompletionReported)));
+    }
+
+    #[test]
+    fn a_report_from_another_machine_is_recorded_once_for_each_message() {
+        let (mut store, board, key) = started();
+        let nobody_goes_on = Automation {
+            review: false,
+            facilitator: false,
+        };
+        let check = |passed: bool| DodCheckResult {
+            text: "Tests pass".to_string(),
+            command: "true".to_string(),
+            passed,
+            exit_code: None,
+            output: String::new(),
+            commit: Some("abc".to_string()),
+        };
+        let follow_ups = ["later".to_string()];
+        let report = |message, checks| IncomingReport {
+            message,
+            report: NewReport {
+                summary: "done",
+                follow_ups: &follow_ups,
+            },
+            checks,
+        };
+        let state = |store: &Store, item: &Item| {
+            let passed = store.passed_checks(item.id, "abc").expect("checks");
+            let follow_ups = store.follow_ups_of_item(item.id).expect("follow-ups");
+            let events = store.events_for_item(item.id).expect("events");
+            (passed.len(), follow_ups.len(), events.len())
+        };
+
+        let checks = [check(true)];
+        let first = report("m-1", &checks);
+        let item = store.report_incoming(board.id, &key, first).expect("first");
+        assert_eq!(item.status, Status::Review);
+        assert_eq!(summary(&store, &board, &key).as_deref(), Some("done"));
+        // It comes from no pane, but it is not the human who says so.
+        let turns = store.your_turns(board.id, nobody_goes_on).expect("turns");
+        assert!(turns.contains(&key));
+        let recorded = |store: &Store, message: &str| {
+            let recorded = store.incoming_report(item.id, message).expect("query");
+            recorded.map(|it| it.is_settled)
+        };
+        assert_eq!(recorded(&store, "m-1"), Some(false));
+        assert_eq!(recorded(&store, "m-2"), None);
+
+        let before = state(&store, &item);
+        assert_eq!((before.0, before.1), (1, 1));
+        store.report_incoming(board.id, &key, first).expect("again");
+        assert_eq!(state(&store, &item), before);
+
+        // Another message can say the same.
+        store.settle_incoming(item.id, "m-1").expect("settle");
+        let failed = [check(false)];
+        let second = report("m-2", &failed);
+        store
+            .report_incoming(board.id, &key, second)
+            .expect("second");
+        assert_eq!(recorded(&store, "m-1"), Some(true));
+        assert_eq!(recorded(&store, "m-2"), Some(false));
+        let after = state(&store, &item);
+        // The item has this Follow-up already, and the check has failed.
+        assert_eq!((after.0, after.1), (1, 1));
+        assert!(after.2 > before.2);
+
+        // One that cannot be recorded leaves nothing behind.
+        store.move_item(board.id, &key, Status::Done).expect("done");
+        let before = state(&store, &item);
+        let third = report("m-3", &checks);
+        store
+            .report_incoming(board.id, &key, third)
+            .expect_err("it is over");
+        assert_eq!(state(&store, &item), before);
     }
 }

@@ -856,7 +856,7 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
 - `item show --json` → `auto_review` is `null` or an object with `step` (`checking`,
   `asking` for a Reviewer, `reviewing`, `returning`, `accepting`, `approved` or
   `stopped`), and when it stopped `stop_cause` (`no_new_commit`, `rework_limit`,
-  `no_verdict`, `no_check_result`, `not_accepted` or `failed`) and `note`.
+  `no_verdict`, `no_check_result`, `not_accepted`, `not_prepared` or `failed`) and `note`.
 - `item show --json` → `check_round` is `null` or an object with `state` (`pending`,
   `running`, `passed`, `failed`, or `cancelled` when the run was interrupted),
   `commit`, `tab_id` and `note`. It belongs to the work In Progress or to one Review visit;
@@ -1098,7 +1098,9 @@ timestamped full-board backup once the interval elapses, keeping the newest
 
 The last step of every `sync` is the Facilitator, on boards that have it on: it may
 notify the human and record `escalated` events, also about a Reviewer or Finalizer that
-is waiting for approval. With `--json` its lines go to stderr.
+is waiting for approval. It also reports a [machine](#machines) that has been offline for 30
+minutes while items are In Progress or Blocked on it, once and without an event. With
+`--json` its lines go to stderr.
 A sync only judges agents of the Herdr session it runs in; items whose agent was
 started in another session stay as they are. A Reviewer or Finalizer belongs to the
 session it was started from, which can be another one than that of the item. Outside

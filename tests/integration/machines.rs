@@ -2,9 +2,12 @@
 
 use std::fs;
 
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 use crate::auto_review::Board;
+use crate::test_hub::TestHub;
+use crate::watch::Home;
 
 const RULE: &str = "the name of a machine must be 1 to 32 lowercase letters, digits or hyphens";
 
@@ -245,4 +248,55 @@ fn a_backup_and_a_transfer_keep_the_machine() {
     board.ok(&["item", "transfer", "S-1", "--to-board", "old"]);
     let there = machines(&board, &["--board", "old"]);
     assert_eq!(there, [json!(null), json!(null), json!("mini")]);
+}
+
+/// The background timer, a watcher and a `sync` by hand may all find out at once.
+#[test]
+fn a_machine_that_stays_offline_is_announced_once_with_all_its_work() {
+    let hub = TestHub::start();
+    let mac = Home::new();
+    mac.ok(&["hub", "connect", &hub.first_code("mac")]);
+    mac.ok(&["hub", "invite", "mini"]);
+    for key in ["S-1", "S-2"] {
+        mac.ok(&["item", "new", "work", "--machine", "mini"]);
+        for status in ["ready", "in-progress"] {
+            mac.ok(&["item", "move", key, status]);
+        }
+    }
+    let announced = || {
+        let sent = mac.notifications();
+        let about = sent.lines().filter(|line| line.contains("offline"));
+        about.map(str::to_string).collect::<Vec<_>>()
+    };
+    let sync_at_once = || {
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| mac.ok(&["sync"]));
+            }
+        });
+    };
+
+    let before = mac.ok(&["item", "list", "--json"]);
+    hub.last_seen("mini", SignedDuration::from_mins(45));
+    mac.ok(&["hub", "status"]);
+    sync_at_once();
+    // The hub itself may have been away. Then every machine needs a moment to report.
+    assert_eq!(announced(), [""; 0]);
+    let database = rusqlite::Connection::open(mac.path("state/scrum.db")).expect("database");
+    let earlier = SignedDuration::from_mins(2);
+    let seen_at = (jiff::Timestamp::now() - earlier).to_string();
+    let marked = database.execute(
+        "UPDATE facilitator_mark SET value = substr(value, 1, instr(value, ' ')) || ?1
+         WHERE key = 'offline:mini'",
+        [seen_at],
+    );
+    assert_eq!(marked.expect("two minutes later"), 1);
+
+    sync_at_once();
+    let expected = "herdr-scrum · demo|mini, which works on S-1, S-2, has been offline for 45m; \
+                    check whether it is on and connected";
+    assert_eq!(announced(), [expected]);
+    assert!(mac.run(&["watch", "run"]).status.success());
+    assert_eq!(announced().len(), 1);
+    assert_eq!(mac.ok(&["item", "list", "--json"]), before);
 }
