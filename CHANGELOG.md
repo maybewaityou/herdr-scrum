@@ -461,6 +461,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   cancelling a sprint takes back what is not finished. While items are at another machine, `boards
   unshare`, `hub revoke`, `hub disconnect` and `boards leave` are refused and name them. `hub
   disconnect --force` is the way out when the main machine or the hub is gone for good.
+- What an agent on another machine has not finished yet is saved on the main machine every few
+  minutes, also what is not committed, so that the work can go on elsewhere if that machine goes
+  away. The agent does not notice: its branch, its files and what it has staged stay as they are,
+  and no Git hook runs. The details, `item show` (`saved_progress`) and the question before
+  `item take-back` say from when it is and whether something was not committed. When you take the
+  item back, or close or cancel its sprint, the saved commits go on its branch, and a machine
+  that is online then sends its last state as well. Files that Git ignores are never sent, and no
+  more than 16 MB at a time; `hub status` says what was left out. Both machines need this version.
+  The database moves to schema v52.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 - `item start --queue`, and `s` on the board, take items that other machines work on, also
@@ -750,6 +759,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `doctor` say in which section it is. A setting that has ended up in a section although it
   belongs to the whole file, as after a section that was inserted at the start, is to be moved
   above the first `[...]`, and they say that too.
+- When an item is blocked whose agent is on another machine, the notification, the Facilitator's
+  reminder and its daily standup name the machine: `S-12 needs you: blocked (on mini) · which key?`.
+- An update no longer takes a key away that you have bound under `[keys]`. If you had another
+  action on `D`, `w`, `T`, `i`, `y`, `o`, `a`, `O` or `M`, it keeps that key, as with `,`, whatever
+  the entries about these keys here say. The new action has no key then, and the help (`?`) says
+  which name to set. The board and `doctor` now warn of everything under `[keys]` that has no
+  effect, and why: the name is no action, the value is not a single character, or another action
+  has the key. `default_sprint_days` under `[wip_limits.machines]` is to be moved above the first
+  `[...]`, instead of being called a wrong name of a machine.
 
 ### Removed
 

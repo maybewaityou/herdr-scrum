@@ -85,6 +85,10 @@ pub(super) fn branch_worktree(repo: &Path, branch: &str) -> Option<BranchWorktre
 }
 
 impl BranchWorktree {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
     /// What to tell whoever reports the item `key` while this holds more than commits. `None`
     /// if it does not.
     pub fn uncommitted(&self, key: &str) -> anyhow::Result<Option<Message>> {

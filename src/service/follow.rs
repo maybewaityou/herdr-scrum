@@ -643,6 +643,17 @@ fn on_branch(worktrees: Vec<Worktree>, reference: &str) -> Vec<PathBuf> {
     on_branch.map(|worktree| worktree.path).collect()
 }
 
+/// Whether a rebase of the branch `reference` is not finished in one of the checkouts, which has
+/// no branch until then.
+pub(super) fn is_being_rebased(repo: &Path, reference: &str) -> anyhow::Result<bool> {
+    for worktree in worktrees(repo)? {
+        if worktree.branch.is_none() && is_unfinished(&worktree.git_dir()?, false, reference) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Worktree {
     /// Where Git keeps what belongs to this checkout alone.
     fn git_dir(&self) -> anyhow::Result<PathBuf> {

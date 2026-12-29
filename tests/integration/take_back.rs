@@ -151,7 +151,8 @@ fn an_item_comes_back_from_a_machine_that_is_online() {
     for part in [
         "S-1 is taken back from mini\n",
         "The agent is stopped. Its worktree and its branch stay on mini.",
-        "They stay on mini, on the branch scrum/demo/s-1.",
+        "mini is asked for what is missing here when the agent is stopped.",
+        "That also stays there, on the branch scrum/demo/s-1.",
         "S-1 goes back to Ready.",
     ] {
         assert!(says.contains(part), "no {part:?} in {says}");
@@ -247,7 +248,7 @@ fn an_item_whose_commits_have_come_back_goes_on_with_its_branch() {
 
     let says = mac.ok(&["item", "take-back", "S-1"]);
     assert!(
-        says.contains("Those that were reported are on this computer too."),
+        says.contains("What was reported is on this computer. Nothing has come since."),
         "{says}"
     );
     assert_eq!(item(mac)["item"]["always_worktree"], true);

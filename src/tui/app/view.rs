@@ -29,6 +29,7 @@ use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{ArrivedReport, BoardOverview, KeptText, SprintPlan, StandupReport};
+use crate::store::ProgressElsewhere;
 use crate::tui::ui::{StatusText, joined_label, status_text};
 
 /// Which slice of items the board is showing.
@@ -489,6 +490,8 @@ pub struct BoardView {
     pub arrived_reports: HashMap<i64, ArrivedReport>,
     /// The Dispatch per item id, for those that are at another Machine or on their way there.
     pub dispatches: HashMap<i64, Dispatch>,
+    /// How far the work on these items has come at other Machines, as far as it is saved here.
+    pub elsewhere: HashMap<i64, ProgressElsewhere>,
     /// Latest check round per item id, open or finished. Only items in Review
     /// have one.
     pub checks: HashMap<i64, CheckRound>,
@@ -633,6 +636,8 @@ pub struct BoardView {
     /// their WIP limit.
     pub notice: StatusText,
     pub notice_is_error: bool,
+    /// What in `[keys]` has no effect. It is only a warning: the rest of the config counts.
+    pub ignored_keys: StatusText,
     /// The plugin was updated while this board was open, which still runs the
     /// version before.
     pub new_version: bool,
@@ -1481,6 +1486,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "dispatch_failed"
             | "own_work_kept"
             | "taken_back"
+            | "progress_saved"
             | "completion_reported"
             | "sprint_closed"
             | "review_approved"

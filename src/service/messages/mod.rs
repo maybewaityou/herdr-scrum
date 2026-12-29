@@ -18,6 +18,7 @@ pub(super) mod commits;
 pub(super) mod files;
 mod handlers;
 mod not_started;
+mod progress;
 pub(super) mod prompts;
 mod report;
 mod rework;
@@ -27,7 +28,7 @@ pub(super) mod stop;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -40,7 +41,7 @@ use super::hub::{LIMIT, SOON};
 use super::live_connection;
 use super::notify::{Undelivered, announce, notification_title, notify};
 use crate::config::Config;
-use crate::domain::dispatch::START;
+use crate::domain::dispatch::{PROGRESS, START};
 use crate::domain::{
     Failure, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Outcome, Outgoing, Topic,
 };
@@ -69,6 +70,12 @@ pub(super) trait Handler {
     ///
     /// Whoever finds out that the message has no effect must not have written anything.
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError>;
+
+    /// Whether [`Self::handle`] would find out that the message has no effect, whatever is in its
+    /// file. That need not come then.
+    fn has_no_effect(&self, _store: &Store, _message: &Incoming) -> Result<bool, StoreError> {
+        Ok(false)
+    }
 
     /// The file that has to come before `message` can take effect is gone for good, so that will
     /// never happen, `why` says which. The Main Machine may wait for an answer all the same.
@@ -137,6 +144,16 @@ impl Left {
         self.again = Some(self.again.map_or(wait, |again| again.min(wait)));
     }
 
+    /// Whether something else needs its file than how far the work on an item has come.
+    fn has_other_files(&self) -> bool {
+        let upload = self.upload.as_ref().map(|message| &message.kind);
+        let download = self.download.as_ref().map(|message| &message.kind);
+        [upload, download]
+            .into_iter()
+            .flatten()
+            .any(|kind| kind != PROGRESS)
+    }
+
     /// Whether the time has come for something that has failed because of `problem`.
     fn is_due(&mut self, problem: Option<&Failure>) -> bool {
         let wait = problem.map_or(Duration::ZERO, |problem| problem.wait(Timestamp::now()));
@@ -181,7 +198,10 @@ impl<'a> Exchange<'a> {
             if Instant::now() >= until && (left.upload.is_some() || left.download.is_some()) {
                 break Some(SOON);
             }
-            if let Some(message) = left.upload {
+            // How far the work on an item has come only goes first if nothing else has to go.
+            let has_other_files = left.has_other_files();
+            let has_turn = |kind: &str| kind != PROGRESS || !has_other_files;
+            if let Some(message) = left.upload.filter(|message| has_turn(&message.kind)) {
                 self.upload(store, &message, until)?;
             } else if let Some(message) = left.download {
                 self.download(store, &message, until)?;
@@ -253,6 +273,20 @@ impl<'a> Exchange<'a> {
                 }
             }
         }
+        self.withdraw_replaced(store)
+    }
+
+    /// Withdraw what the Hub has a newer message of, so that the Main Machine need not get both.
+    /// That it has got the earlier one already is fine as well.
+    fn withdraw_replaced(&self, store: &mut Store) -> anyhow::Result<()> {
+        for id in store.replaced_progress()? {
+            match self.hub.within(LIMIT).withdraw_message(&id) {
+                Ok(_) => store.progress_message_is_gone(&id)?,
+                Err(error) if error.stop().is_some() => return Err(error.into()),
+                // The next step tries again.
+                Err(_) => break,
+            }
+        }
         Ok(())
     }
 
@@ -312,8 +346,7 @@ impl<'a> Exchange<'a> {
         };
         let hub = self.hub.within(EXCHANGE_LIMIT + LIMIT);
         let sent = hub.upload(&message.board, name, &file, || {
-            self.pass_on_between_chunks(store);
-            Instant::now() < until
+            self.pass_on_between_chunks(store, &message.kind) && Instant::now() < until
         });
         match sent {
             Ok(true) => {
@@ -329,11 +362,15 @@ impl<'a> Exchange<'a> {
         Ok(())
     }
 
-    fn pass_on_between_chunks(&mut self, store: &mut Store) {
-        if self.is_time_to_ask() {
-            // As in `keep_up`.
-            let _ = self.pass_on(store);
+    /// Whether the file of a message of this `kind` goes on after that. One that says how far the
+    /// work on an item has come makes room for every other one, and goes on later.
+    fn pass_on_between_chunks(&mut self, store: &mut Store, kind: &str) -> bool {
+        if !self.is_time_to_ask() {
+            return true;
         }
+        // As in `keep_up`.
+        let left = self.pass_on(store).unwrap_or_default();
+        kind != PROGRESS || !left.has_other_files()
     }
 
     /// Get all messages from the Hub, and keep them here. Those that cannot be handled yet then
@@ -411,9 +448,10 @@ impl<'a> Exchange<'a> {
         Ok(())
     }
 
-    /// An item that was not dispatched after all is up to the human, who is told of that.
+    /// An item that was not dispatched after all is up to the human, who is told of that. How far
+    /// the work on one has come is told again a few minutes later.
     fn tell_unless_dispatch(&self, message: &Outgoing, text: &str) {
-        if message.kind != START {
+        if !matches!(&*message.kind, START | PROGRESS) {
             self.tell(text);
         }
     }
@@ -429,7 +467,7 @@ impl<'a> Exchange<'a> {
 
     fn handle_all(&mut self, store: &mut Store, left: &mut Left) -> anyhow::Result<()> {
         let mut waiting: HashSet<Topic> = HashSet::new();
-        for message in store.waiting_messages()? {
+        for message in without_replaced(store)? {
             let topic = message.topic();
             if !waiting.contains(&topic) && !self.handle(store, message, left)? {
                 waiting.insert(topic);
@@ -459,7 +497,7 @@ impl<'a> Exchange<'a> {
         message: Incoming,
         left: &mut Left,
     ) -> anyhow::Result<bool> {
-        if self.missing_file(&message).is_some() {
+        if self.missing_file(&message).is_some() && !self.handler.has_no_effect(store, &message)? {
             if left.download.is_none() && left.is_due(message.problem.as_ref()) {
                 left.download = Some(message);
             }
@@ -523,8 +561,7 @@ impl<'a> Exchange<'a> {
         let files = self.files.clone();
         let hub = self.hub.within(EXCHANGE_LIMIT + LIMIT);
         let got = files.get(&hub, &message.board, name, || {
-            self.pass_on_between_chunks(store);
-            Instant::now() < until
+            self.pass_on_between_chunks(store, &message.kind) && Instant::now() < until
         });
         let Err(error) = got else {
             // If it is not complete, the next step gets the rest.
@@ -544,13 +581,18 @@ impl<'a> Exchange<'a> {
                 self.handler.has_lost_its_file(message, why, handling)?;
                 Ok(Outcome::Problem(text.clone()))
             })?;
-            self.tell(&text);
+            if message.kind != PROGRESS {
+                self.tell(&text);
+            }
             return Ok(());
         }
         let is_temporary = cause.is_none_or(HubError::is_temporary);
         let text = format!("{what} from {from} has to wait for its file: {error:#}");
         let before = message.problem.as_ref();
-        if cause == Some(&HubError::DamagedFile) && before.is_none_or(|it| it.text != text) {
+        if cause == Some(&HubError::DamagedFile)
+            && message.kind != PROGRESS
+            && before.is_none_or(|it| it.text != text)
+        {
             self.tell(&text);
         }
         let problem = Failure::after(before, Timestamp::now(), text, is_temporary);
@@ -576,6 +618,32 @@ impl<'a> Exchange<'a> {
         }
         Ok(())
     }
+}
+
+/// The messages that wait here, without those that say how far the work on an item has come and
+/// after which a newer one has come. The first one stays unless something is wrong with it: its
+/// file may have come for the most part, and if every new one took its place, none would ever be
+/// complete.
+fn without_replaced(store: &mut Store) -> Result<Vec<Incoming>, StoreError> {
+    let mut newest: HashMap<Topic, String> = HashMap::new();
+    let waiting = store.waiting_messages()?;
+    for message in waiting.iter().filter(|message| message.kind == PROGRESS) {
+        newest.insert(message.topic(), message.id.clone());
+    }
+    let mut first: HashSet<Topic> = HashSet::new();
+    let mut left = Vec::new();
+    for message in waiting {
+        let is_newest = newest
+            .get(&message.topic())
+            .is_none_or(|id| *id == message.id);
+        if is_newest || (message.problem.is_none() && first.insert(message.topic())) {
+            left.push(message);
+            continue;
+        }
+        let why = "a newer one has come";
+        store.handle_message(&message.id, |_| Ok(Outcome::Ignored(why.to_string())))?;
+    }
+    Ok(left)
 }
 
 fn incoming(message: Received) -> Incoming {

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
 
-use super::bundle::{command, finished, git, line_of, without_hooks};
+use super::bundle::{Destination, command, finished, git, line_of, without_hooks};
 use super::dod::is_clean;
 use super::finalize::{branch_is_merged, rev_parse};
 use super::incoming::move_branch;
@@ -364,7 +364,7 @@ pub const GOES_ON_WITH_ALL: &str = "{} goes on with the commits and the uncommit
 
 /// Where changes of an item are that are not committed yet and have come back from another Machine.
 pub(super) fn saved_reference(key: &str) -> String {
-    format!("refs/scrum/saved/{}", key.to_ascii_lowercase())
+    Destination::Saved(key).reference()
 }
 
 /// Where that is which has gone to another Machine the last time.
@@ -542,7 +542,7 @@ fn git_path(worktree: &Path, name: &str) -> anyhow::Result<PathBuf> {
     Ok(worktree.join(OsStr::from_bytes(path)))
 }
 
-fn tree_of(repo: &Path, commit: &str) -> anyhow::Result<String> {
+pub(super) fn tree_of(repo: &Path, commit: &str) -> anyhow::Result<String> {
     let tree = git(
         repo,
         &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
