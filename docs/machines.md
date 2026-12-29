@@ -108,6 +108,20 @@ knows, in the CLI, on the board and in a plan.
   on the card, in the details, in `item show` and in `item list`. So are the items of a
   machine that you revoke.
 
+### While a machine is offline
+
+An item that is In Progress or Blocked on a machine that is offline says so on its card, and
+for how long: `▣ mini · offline 5m`. After 30 minutes the status line names the machine and
+these items too, as in `mini offline 42m: S-12, S-14`, and the
+[Facilitator](facilitator-and-notifications.md#facilitator), if it is on, tells you once. The
+board stops saying so within seconds after the machine is back.
+
+- Nothing else changes. The items keep their status and their machine, they count for its
+  [limit](sprints.md#capacity-and-wip-limits) as before, and it is not your turn because of
+  that.
+- While this computer does not reach the hub itself, it does not know which machines are
+  offline. After two and a half minutes it shows and reports none.
+
 ## Share a board
 
 ```bash

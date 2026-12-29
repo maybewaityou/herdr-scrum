@@ -1,7 +1,7 @@
 //! What the board shows: columns, selection, filters and overlay snapshots.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
@@ -492,6 +492,8 @@ pub struct BoardView {
     pub machines: BTreeSet<String>,
     /// The connection of this computer to the Hub, which knows all Machines there are.
     pub hub: Option<HubLink>,
+    /// The keys of the items that are being worked on on each Machine, in this view or not.
+    pub work_by_machine: BTreeMap<String, Vec<String>>,
     /// Set if the board is shared with those.
     pub shared: Option<SharedBoard>,
     pub filter: String,

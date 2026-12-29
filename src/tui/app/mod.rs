@@ -351,6 +351,7 @@ impl App {
         self.view.refresh_items(items);
         self.view.machines = self.store.assigned_machines(self.board.id)?;
         self.view.hub = self.store.hub()?;
+        self.view.work_by_machine = self.store.work_by_machine(self.board.id)?;
         self.view.shared = self.store.shared_board(self.board.id)?;
         self.view.unsaved = unsaved_items(&unsaved_dir(), &self.board, &self.view.items);
         let sprint = self.view.viewed_sprint();

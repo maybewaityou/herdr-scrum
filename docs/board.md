@@ -107,7 +107,8 @@ title, also in Done. Each machine has a colour of its own, which stays the same 
 as the board has the same machines; only from the seventh machine on do some share one. None
 of them is red, yellow or green, because these colours stand for states. With a
 [hub](machines.md#assign-items), the card adds `not registered` if there is no such machine,
-and the details say whether it is online.
+and for how long it has been offline [while the item is being worked on
+there](machines.md#while-a-machine-is-offline). The details always say whether it is online.
 
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.
