@@ -46,20 +46,7 @@ impl Machines {
             let repo = home.path("demo");
             git_run(&repo, &["config", "user.name", "Test"]);
             git_run(&repo, &["config", "user.email", "test@example.com"]);
-            // Whoever starts it, it remembers what it was told.
-            let bin = home.path("bin");
-            fs::rename(bin.join("herdr"), bin.join("fake-herdr")).expect("rename");
-            let log = home.path("herdr.log");
-            let script = format!(
-                "#!/bin/sh\n\
-                 if [ -e '{}' ]; then echo 'no server is running' >&2; exit 1; fi\n\
-                 FAKE_HERDR_LOG='{}' exec '{}' \"$@\"\n",
-                home.path("broken").display(),
-                log.display(),
-                bin.join("fake-herdr").display()
-            );
-            write_script(bin.join("herdr"), &script);
-            fs::create_dir_all(home.path("herdr.log.state/checkouts")).expect("dir");
+            remember_calls(home);
         }
         // The first line belongs to the notifications.
         mac.configure(&format!("enabled = true\n{config}{DOD}"));
@@ -184,6 +171,24 @@ impl Machines {
     }
 }
 
+/// Whoever starts the fake herdr of a computer, it remembers what it was told, and creates
+/// worktrees.
+pub fn remember_calls(home: &Home) {
+    let bin = home.path("bin");
+    fs::rename(bin.join("herdr"), bin.join("fake-herdr")).expect("rename");
+    let log = home.path("herdr.log");
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ -e '{}' ]; then echo 'no server is running' >&2; exit 1; fi\n\
+         FAKE_HERDR_LOG='{}' exec '{}' \"$@\"\n",
+        home.path("broken").display(),
+        log.display(),
+        bin.join("fake-herdr").display()
+    );
+    write_script(bin.join("herdr"), &script);
+    fs::create_dir_all(home.path("herdr.log.state/checkouts")).expect("dir");
+}
+
 fn key(at: usize) -> String {
     format!("S-{at}")
 }
@@ -234,7 +239,7 @@ fn refused(output: Output) -> String {
 }
 
 /// What tabs were told to run, oldest first.
-fn tab_commands(home: &Home) -> Vec<String> {
+pub fn tab_commands(home: &Home) -> Vec<String> {
     let log = fs::read_to_string(home.path("herdr.log")).unwrap_or_default();
     log.lines()
         .filter_map(|line| line.strip_prefix("pane run "))
@@ -263,7 +268,7 @@ fn tab(home: &Home, command: &str) -> Command {
     shell
 }
 
-fn run_tab(home: &Home, command: &str) -> String {
+pub fn run_tab(home: &Home, command: &str) -> String {
     succeeded(tab(home, command).output().expect("run the tab's command"))
 }
 

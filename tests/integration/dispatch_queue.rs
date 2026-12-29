@@ -1,14 +1,23 @@
 //! `item start --queue` for items that other machines work on. The hub is a stand-in, and the
-//! tests say what the other machines answer.
+//! tests say what the other machines answer. In the last one, both computers do their part.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
 
 use jiff::{SignedDuration, Timestamp};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use crate::common::{git, wait_until};
+use crate::auto_review::succeeded;
+use crate::common::{git, git_run, list_agents, token_from_log, wait_until};
 use crate::dispatching::{AGENT, Machines, key, payload};
+use crate::joined_boards;
 use crate::live_connection::Process;
+use crate::reports_from_machines::{remember_calls, run_tab, tab_commands};
 use crate::screen::Screen;
 use crate::test_hub::Message;
+use crate::watch::Home;
 
 /// The three items are assigned to `mini`, and as many may be In Progress there.
 fn with_limits(limits: &str) -> Machines {
@@ -493,4 +502,231 @@ fn the_board_queues_items_for_their_machines_and_dispatches_them() {
         hub.messages().iter().filter(|it| it.kind == "stop").count(),
         1
     );
+}
+
+/// Two computers with a clone, a state directory and a Herdr each. Agents do what the test says.
+struct Team {
+    machines: joined_boards::Machines,
+    /// How many tabs of each computer have run their command.
+    ran: BTreeMap<&'static str, usize>,
+}
+
+impl Team {
+    fn new(config: &str) -> Self {
+        let machines = joined_boards::Machines::new();
+        let mini = &machines.mini;
+        drop(machines.join_in(&mini.path("demo")));
+        machines.mac.configure(config);
+        mini.configure("enabled = true");
+        for home in [&machines.mac, mini] {
+            remember_calls(home);
+            let repo = home.path("demo");
+            git_run(&repo, &["config", "user.name", "Test"]);
+            git_run(&repo, &["config", "user.email", "test@example.com"]);
+            home.ok(&["watch", "install"]);
+        }
+        let ran = BTreeMap::new();
+        let mut team = Self { machines, ran };
+        team.go_on();
+        team
+    }
+
+    fn home(&self, name: &str) -> &Home {
+        match name {
+            "mac" => &self.machines.mac,
+            _ => &self.machines.mini,
+        }
+    }
+
+    /// Both computers do what they do every minute, until nobody has anything left to do.
+    fn go_on(&mut self) {
+        loop {
+            let before = self.machines.hub.messages().len();
+            let mut opened = 0;
+            for name in ["mac", "mini"] {
+                succeeded(self.home(name).tick());
+                let commands = tab_commands(self.home(name));
+                let ran = self.ran.insert(name, commands.len()).unwrap_or_default();
+                for command in &commands[ran..] {
+                    run_tab(self.home(name), command);
+                    self.agents_work(name);
+                    opened += 1;
+                }
+            }
+            if opened == 0 && self.machines.hub.messages().len() == before {
+                return;
+            }
+        }
+    }
+
+    /// Herdr knows all agents that are linked to an item.
+    fn agents_work(&self, name: &str) {
+        let database = Connection::open(self.home(name).path("state/scrum.db")).expect("open");
+        let mut linked = database
+            .prepare("SELECT agent_name, pane_id FROM item WHERE pane_id IS NOT NULL")
+            .expect("prepare");
+        let linked = linked.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+        let linked = linked.and_then(Iterator::collect::<Result<Vec<(String, String)>, _>>);
+        let linked = linked.expect("the linked agents");
+        let agents = linked
+            .iter()
+            .map(|(agent, pane)| (agent.as_str(), pane.as_str(), "working"));
+        list_agents(
+            &self.home(name).path("herdr.log"),
+            &agents.collect::<Vec<_>>(),
+        );
+    }
+
+    fn worktree(&self, name: &str, key: &str) -> PathBuf {
+        let list = git(
+            &self.home(name).path("demo"),
+            &["worktree", "list", "--porcelain"],
+        );
+        let branch = format!("branch refs/heads/scrum/demo/{}", key.to_lowercase());
+        let mut found = list
+            .split("\n\n")
+            .filter(|it| it.trim_end().ends_with(&branch));
+        let found = found.next().unwrap_or_else(|| panic!("{branch}: {list}"));
+        let path = found
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("worktree "));
+        PathBuf::from(path.expect("a path"))
+    }
+
+    /// The agent of the item commits a file and reports that it is done.
+    fn finish(&mut self, name: &str, key: &str, file: &str) {
+        let worktree = self.worktree(name, key);
+        fs::write(worktree.join(file), "done\n").expect("write");
+        git_run(&worktree, &["add", "."]);
+        git_run(&worktree, &["commit", "-q", "-m", file]);
+        let mut report =
+            self.home(name)
+                .command(&["item", "move", key, "review", "--summary", file]);
+        succeeded(report.current_dir(&worktree).output().expect("report"));
+        self.go_on();
+        assert_eq!(self.states()[key], "review");
+    }
+
+    /// The human accepts the item, and the finalizer merges it.
+    fn accept(&mut self, key: &str) {
+        let mac = &self.machines.mac;
+        mac.ok(&["item", "move", key, "done"]);
+        self.go_on();
+        let merge = ["merge", "--quiet", "--no-edit", "main"];
+        git_run(&self.worktree("mac", key), &merge);
+        let mac = &self.machines.mac;
+        let token = token_from_log(
+            &mac.path("herdr.log"),
+            &format!("item finalize finish {key}"),
+        );
+        mac.ok(&["item", "finalize", "finish", key, "--token", &token]);
+        assert_eq!(self.states()[key], "done");
+        self.go_on();
+    }
+
+    /// The status of each item, or what it waits for in the queue.
+    fn states(&self) -> BTreeMap<String, String> {
+        let items = json_of(&self.machines.mac.ok(&["item", "list", "--json"]));
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+        let states = items.as_array().expect("items").iter().map(|item| {
+            let state = match &item["queued_start"]["waits_for"] {
+                Value::Array(keys) => {
+                    let keys: Vec<_> = keys.iter().map(text).collect();
+                    format!("waits for {}", keys.join(", "))
+                }
+                _ => text(&item["status"]),
+            };
+            (text(&item["key"]), state)
+        });
+        states.collect()
+    }
+}
+
+/// The example of the skill: four items that depend on each other, two for each computer, from
+/// one `item start --queue` until everything is merged.
+#[test]
+fn the_items_of_two_machines_follow_each_other_until_all_are_merged() {
+    let mut team = Team::new(
+        "enabled = true\n[wip_limits]\nin_progress = 2\n\
+         [finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n\
+         [boards.demo]\nworkspace_mode = \"worktree\"\n",
+    );
+    let mac = &team.machines.mac;
+    let plan = json!({ "items": [
+        { "title": "Write orders as CSV", "points": 2, "machine": "mac" },
+        { "title": "Setting for the monthly e-mail", "points": 1, "machine": "mini" },
+        { "title": "Download button on the orders page", "points": 1, "machine": "mac" },
+        { "title": "Send the CSV every month", "points": 3, "machine": "mini" },
+    ]});
+    fs::write(mac.path("plan.json"), plan.to_string()).expect("write");
+    let from = mac.path("plan.json");
+    let from = from.to_str().expect("UTF-8");
+    let planned = json_of(&mac.ok(&["plan", "--from", from, "--mode", "append", "--json"]));
+    let keys = ["S-3", "S-4", "S-5", "S-6"];
+    let created = planned["items"].as_array().expect("items").iter();
+    assert_eq!(created.map(|it| &it["key"]).collect::<Vec<_>>(), keys);
+    for (key, on) in [("S-5", "S-3"), ("S-6", "S-3"), ("S-6", "S-4")] {
+        mac.ok(&["item", "depend", key, "--on", on, "--json"]);
+    }
+    let ready = keys.iter().flat_map(|key| ["--key", key]);
+    let ready: Vec<_> = ["item", "move", "--to", "ready"]
+        .into_iter()
+        .chain(ready)
+        .collect();
+    mac.ok(&ready);
+    let started = mac.ok(&[&["item", "start"], &keys[..], &["--queue", "--json"]].concat());
+    let started = json_of(&started);
+    assert_eq!(started[1]["machine"], "mini");
+    assert_eq!(started[1]["dry_run"], false);
+    assert_eq!(
+        started[3]["queued_start"]["waits_for"],
+        json!(["S-3", "S-4"])
+    );
+
+    team.go_on();
+    let states = |team: &Team| keys.map(|key| team.states()[key].clone());
+    let waits = [
+        "in_progress",
+        "in_progress",
+        "waits for S-3",
+        "waits for S-3, S-4",
+    ];
+    assert_eq!(states(&team), waits);
+    team.finish("mini", "S-4", "setting");
+    team.finish("mac", "S-3", "csv");
+    // Only what was accepted and merged counts.
+    assert_eq!(
+        states(&team),
+        ["review", "review", "waits for S-3", "waits for S-3, S-4"]
+    );
+    team.accept("S-3");
+    assert_eq!(
+        states(&team),
+        ["done", "review", "in_progress", "waits for S-4"]
+    );
+    assert!(team.worktree("mac", "S-5").join("csv").exists());
+    team.accept("S-4");
+    assert_eq!(
+        states(&team),
+        ["done", "done", "in_progress", "in_progress"]
+    );
+    let worktree = team.worktree("mini", "S-6");
+    assert!(worktree.join("csv").exists() && worktree.join("setting").exists());
+
+    team.finish("mini", "S-6", "mail");
+    team.accept("S-6");
+    team.finish("mac", "S-5", "button");
+    team.accept("S-5");
+    assert_eq!(states(&team), ["done"; 4]);
+    let merged = git(
+        &team.machines.mac.path("demo"),
+        &["ls-tree", "--name-only", "main"],
+    );
+    for file in ["csv", "setting", "button", "mail"] {
+        assert!(merged.lines().any(|line| line == file), "{merged}");
+    }
+    let starts = team.machines.hub.messages().into_iter();
+    let starts: Vec<_> = starts.filter(|it| it.kind == "start").collect();
+    assert_eq!(starts.iter().map(key).collect::<Vec<_>>(), ["S-4", "S-6"]);
 }
