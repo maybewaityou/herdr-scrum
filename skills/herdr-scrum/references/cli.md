@@ -856,7 +856,7 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
 - `item show --json` → `auto_review` is `null` or an object with `step` (`checking`,
   `asking` for a Reviewer, `reviewing`, `returning`, `accepting`, `approved` or
   `stopped`), and when it stopped `stop_cause` (`no_new_commit`, `rework_limit`,
-  `no_verdict`, `no_check_result`, `not_accepted` or `failed`) and `note`.
+  `no_verdict`, `no_check_result`, `not_accepted`, `not_prepared` or `failed`) and `note`.
 - `item show --json` → `check_round` is `null` or an object with `state` (`pending`,
   `running`, `passed`, `failed`, or `cancelled` when the run was interrupted),
   `commit`, `tab_id` and `note`. It belongs to the work In Progress or to one Review visit;

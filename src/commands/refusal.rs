@@ -147,6 +147,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::StartCancelled { .. }
         | Refusal::WorktreesBusy { .. }
         | Refusal::BeingPrepared { .. }
+        | Refusal::UncommittedChanges { .. }
         | Refusal::NoRepository { .. }
         | Refusal::RepositoryGone { .. }
         | Refusal::NotGit { .. }

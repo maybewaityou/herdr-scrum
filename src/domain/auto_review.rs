@@ -91,16 +91,21 @@ pub enum StopCause {
     Failed,
     /// The Reviewer approved the item, and it could not be accepted.
     NotAccepted,
+    /// The work was done on another Machine, and its worktree here is not ready. Nobody can
+    /// check or judge it there, which the human has to know wherever Automatic Review is off,
+    /// too.
+    NotPrepared,
 }
 
 impl StopCause {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::NoNewCommit,
         Self::ReworkLimit,
         Self::NoVerdict,
         Self::NoCheckResult,
         Self::Failed,
         Self::NotAccepted,
+        Self::NotPrepared,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -111,6 +116,7 @@ impl StopCause {
             Self::NoCheckResult => "no_check_result",
             Self::Failed => "failed",
             Self::NotAccepted => "not_accepted",
+            Self::NotPrepared => "not_prepared",
         }
     }
 
@@ -127,6 +133,7 @@ impl StopCause {
             Self::NoCheckResult => "the DoD checks have no result: {}",
             Self::Failed => "{}",
             Self::NotAccepted => "approved, but it could not be accepted: {}",
+            Self::NotPrepared => "its worktree could not be prepared: {}",
         }
     }
 }
