@@ -34,7 +34,7 @@ standup_at = "off"
   Finalizer(工作项一直在 Review)。Impediment(`item block --reason`)满 4 小时升级,此后每 24 小时
   最多一次。每次升级记为 `escalated` 工作项事件,`report impediments` 与 `retro write` 会统计。
 - **机器离线**:一台[机器](machines.zh-CN.md#机器离线时)离线满 30 分钟,而看板上有工作项正在它上面进行
-  (In Progress)或阻塞(Blocked)时,发一条通知,列出所有这些工作项。机器恢复后再次离线时重新计时,
+  (In Progress)、阻塞(Blocked),或[排队等着在那里启动](machines.zh-CN.md#给其他机器的工作项排队)时,发一条通知,列出所有这些工作项。机器恢复后再次离线时重新计时,
   在那之前不重复提醒。同步服务自己没有运行时,收不到任何机器的消息,所以同步刚发现一台机器离线时,
   先给它两分钟报到。共享看板只由主机提醒。
 - **每日站会**:到 `standup_at` 后发一条围绕 Sprint Goal 的摘要通知(目标项完成数、未完成目标项、
@@ -73,7 +73,7 @@ standup_at = "off"
 | 你[发给另一台机器上的 Agent](machines.zh-CN.md#给那里的-agent-发消息) 的消息没有送到 | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
-| 有工作项正在进行的机器离线满 30 分钟 | `[facilitator] enabled` |
+| 有工作项正在进行或等着启动的机器离线满 30 分钟 | `[facilitator] enabled` |
 
 - 两个开关默认都关闭。`[facilitator]` 可以按看板设置,并且需要[有东西定期同步](#facilitator推动者)。
 - 看板没有开启 Facilitator 时,Developer Agent 一进入 Waiting for Approval,`[notifications] enabled` 就会通知你;审核者和 Finalizer 的则没有人通知。
@@ -92,7 +92,7 @@ command = "my-notifier"
 
 ## 后台定时任务
 
-不由 Agent 触发的事需要定期同步:Facilitator、自动备份、所在 Herdr 会话[已经结束](working-with-agents.zh-CN.md#会话结束以后)的工作项,以及因为 Agent 悄悄消失而可以启动的排队工作项。后台定时任务每分钟做一次:
+不由 Agent 触发的事需要定期同步:Facilitator、自动备份、所在 Herdr 会话[已经结束](working-with-agents.zh-CN.md#会话结束以后)的工作项,以及因为 Agent 悄悄消失,或[它的机器](machines.zh-CN.md#给其他机器的工作项排队)恢复在线而可以启动的排队工作项。后台定时任务每分钟做一次:
 
 ```bash
 herdr-scrum watch install

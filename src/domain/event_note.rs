@@ -26,6 +26,14 @@ pub const UNQUEUED_BY_HUMAN: &str = "a human went on with it before its turn";
 pub const UNQUEUED_BY_SETTINGS: &str = "it is not accepted automatically any more";
 pub const WAITS_FOR_ITEMS: &str = "waits for {}";
 pub const WAITS_FOR_ROOM: &str = "waits until In Progress has room";
+/// An item in the Start Queue for another Machine: that is Offline, or takes it as soon as it
+/// has room.
+pub const WAITS_FOR_MACHINE: &str = "waits until {} is online";
+pub const QUEUED_FOR: &str = "for {}";
+/// Why an item cannot be dispatched to its Machine any more.
+pub const HAS_LEFT: &str = "{} has left the board";
+pub const NOT_REGISTERED: &str = "the hub does not know {} any more";
+pub const NOT_SHARED: &str = "the board is not shared with {} any more";
 pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
 /// The Machine, and the Base Branch with the commit that it is at.
 pub const DISPATCHED: &str = "to {} from {} at {}";
@@ -36,7 +44,6 @@ pub const STARTED_ON: &str = "{} on {}";
 pub const NOT_STARTED: &str = "on {}: {}";
 pub const NOT_PICKED_UP: &str = "{} did not pick it up within two minutes";
 pub const NOT_SENT: &str = "it could not be sent to {} in time";
-pub const HAS_LEFT: &str = "{} has left the board";
 pub const STILL_LACKS_COMMITS: &str = "{} still lacks commits after it got them once more";
 pub const NOT_PACKED: &str = "the commits that {} lacks could not be packed: {}";
 pub const NOT_UNDERSTOOD: &str = "{} does not understand it; update `herdr-scrum` there";
@@ -79,7 +86,12 @@ impl EventKind {
                 let causes = causes.into_iter().filter(|template| *template != "{}");
                 causes.chain(AutoReview::NOTES.iter().copied()).collect()
             }
-            Self::StartQueued => vec![WAITS_FOR_ITEMS, WAITS_FOR_ROOM],
+            Self::StartQueued => vec![
+                WAITS_FOR_ITEMS,
+                WAITS_FOR_ROOM,
+                WAITS_FOR_MACHINE,
+                QUEUED_FOR,
+            ],
             Self::StartUnqueued => vec![STARTED_BY_HUMAN],
             Self::QueuedStartFailed => vec![
                 Assignment::Start.waiting(),
@@ -87,6 +99,9 @@ impl EventKind {
                 QueuedStart::CANCELLED,
                 QueuedStart::ARCHIVED,
                 QueuedStart::TRANSFERRED,
+                HAS_LEFT,
+                NOT_REGISTERED,
+                NOT_SHARED,
             ],
             Self::Started => vec![STARTED_ON],
             Self::Dispatched => vec![DISPATCHED, DISPATCHED_ONCE_MORE],

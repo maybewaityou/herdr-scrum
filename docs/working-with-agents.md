@@ -56,7 +56,8 @@ waits for, and confirming it queues those. Nothing is ever started that you have
 - An item starts when everything it [depends on](commands.md#dependencies) is Done and fewer
   items are In Progress on this computer than [`[wip_limits]
   in_progress`](sprints.md#capacity-and-wip-limits) allows. Items of other machines take up
-  no room here. Without that limit only the dependencies count. In `worktree` mode the item's
+  no room here, and wait for [room there](machines.md#queue-items-for-other-machines) instead.
+  Without that limit only the dependencies count. In `worktree` mode the item's
   worktree has the work it depends on, which is merged by then. To start an item past the
   limit, run `item start` without `--queue`.
 - The first in the queue starts first: in the order of the command, or on the board from top
@@ -429,7 +430,8 @@ session that it belongs to, by the next sync there. If that takes longer than tw
 the items behind it go first; it keeps its place and follows once something syncs in its
 session. An item in the [start queue](#items-that-start-by-themselves) starts in the session
 in which you queued it, by the same rule. If the session has ended, neither has to wait for
-it: when it is the item's turn, the session that notices first merges or starts it.
+it: when it is the item's turn, the session that notices first merges or starts it. An item for
+[another machine](machines.md#queue-items-for-other-machines) belongs to no session here.
 
 Every session numbers its workspaces, tabs and panes from 1. What an item has in another
 session is therefore left alone: when you finish, cancel, archive, unlink or transfer the

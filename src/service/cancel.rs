@@ -2,11 +2,15 @@
 //! one that stays in Review, or the start of one that stays Ready.
 
 use super::auto_review::{self, Progress};
+use super::live_connection;
 use super::notify::{Undelivered, announce};
 use super::queue;
 use super::refusal::Refusal;
 use crate::config::Config;
-use crate::domain::{Board, ItemFinalize, ItemReview, Message, QueuedStart, ReviewState};
+use crate::domain::dispatch::Dispatch;
+use crate::domain::{
+    Board, Item, ItemFinalize, ItemReview, Message, QueuedStart, ReviewState, StartState,
+};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError, TakeOver};
 
@@ -70,26 +74,65 @@ pub fn cancel_merge(
     Ok((cancelled, next))
 }
 
-/// Take an item out of the Start Queue, also while its agent is being started. It stays
-/// Ready, and the next one gets its place.
+/// The start of an agent that a human has called off.
+#[derive(Debug)]
+pub struct CancelledStart {
+    /// Whether it was the item's turn already, and somebody was starting the agent.
+    pub was_starting: bool,
+    /// The other Machine that the item is still assigned to.
+    pub machine: Option<String>,
+}
+
+/// Take an item out of the Start Queue, also while its agent is being started. One that is on
+/// its way to another Machine has left the queue; its Dispatch is over then, and the other
+/// Machine stops whatever it has begun. The item stays Ready and assigned, and the next one gets
+/// its place.
 pub fn cancel_start(
     store: &mut Store,
     board: &Board,
     config: &Config,
     key: &str,
-) -> anyhow::Result<(QueuedStart, Progress)> {
+) -> anyhow::Result<(CancelledStart, Progress)> {
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-    let not_queued = || Refusal::NotInStartQueue {
-        key: item.key.clone(),
+    let queued = store.queued_start(&item)?;
+    let cancelled = match queued {
+        Some(queued) if store.unqueue_start(queued.id, None)? => CancelledStart {
+            was_starting: queued.is_starting(),
+            machine: queued.destination.map(|destination| destination.machine),
+        },
+        // It may have been dispatched in this moment.
+        _ => {
+            let dispatch = cancel_dispatch(store, &item)?.ok_or(Refusal::NotInStartQueue {
+                key: item.key.clone(),
+            })?;
+            CancelledStart {
+                was_starting: true,
+                machine: Some(dispatch.machine),
+            }
+        }
     };
-    let queued = store.queued_start(&item)?.ok_or_else(not_queued)?;
-    if !store.unqueue_start(queued.id, None)? {
-        return Err(not_queued().into());
-    }
     let next = queue::advance(store, &Herdr::new(), board, config);
-    Ok((queued, next))
+    Ok((cancelled, next))
+}
+
+/// [`cancel_dispatch`] by the key of the item. Returns whether there was anything to call off.
+fn cancel_dispatch_of(store: &mut Store, board: &Board, key: &str) -> Result<bool, StoreError> {
+    let item = store.get_item(board.id, key)?;
+    let item = item.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    Ok(cancel_dispatch(store, &item)?.is_some())
+}
+
+/// Call off an item that is on its way to another Machine, as long as no agent has started
+/// there. `None` if there is nothing to call off. The other Machine need not be reached: whatever
+/// it says about the Dispatch has no effect any more.
+fn cancel_dispatch(store: &mut Store, item: &Item) -> Result<Option<Dispatch>, StoreError> {
+    let cancelled = store.cancel_dispatch(item)?;
+    if cancelled.is_some() {
+        live_connection::wake(store);
+    }
+    Ok(cancelled)
 }
 
 /// What follows once a review is cancelled.
@@ -123,15 +166,32 @@ pub enum Round {
     Review(ItemReview),
     Merge(ItemFinalize),
     Start(QueuedStart),
+    /// The start of an agent on another Machine, for as long as that has not said whether it
+    /// works.
+    Dispatch {
+        dispatch: Dispatch,
+        is_open: bool,
+    },
 }
 
 impl Round {
-    /// Who does it, or will. Empty for a merge whose turn has not come.
+    /// Who does it, or will. Empty for a merge whose turn has not come, and for what goes on at
+    /// another Machine.
     pub fn agent(&self) -> &str {
         match self {
             Self::Review(review) => &review.reviewer_agent,
             Self::Merge(finalize) => &finalize.agent,
             Self::Start(queued) => &queued.agent,
+            Self::Dispatch { .. } => "",
+        }
+    }
+
+    /// The other Machine where an agent starts.
+    pub fn machine(&self) -> Option<&str> {
+        match self {
+            Self::Review(_) | Self::Merge(_) => None,
+            Self::Start(queued) => queued.machine(),
+            Self::Dispatch { dispatch, .. } => Some(&dispatch.machine),
         }
     }
 
@@ -140,15 +200,19 @@ impl Round {
         match self {
             Self::Review(_) => self.is_open(),
             Self::Merge(finalize) => finalize.is_pending(),
-            Self::Start(_) => false,
+            Self::Start(_) | Self::Dispatch { .. } => false,
         }
     }
 
-    pub fn requested_at(&self) -> &str {
+    pub fn requested_at(&self) -> String {
         match self {
-            Self::Review(review) => &review.requested_at,
-            Self::Merge(finalize) => &finalize.requested_at,
-            Self::Start(queued) => queued.starting_since.as_ref().unwrap_or(&queued.queued_at),
+            Self::Review(review) => review.requested_at.clone(),
+            Self::Merge(finalize) => finalize.requested_at.clone(),
+            Self::Start(queued) => {
+                let since = queued.starting_since.as_ref();
+                since.unwrap_or(&queued.queued_at).clone()
+            }
+            Self::Dispatch { dispatch, .. } => dispatch.dispatched_at.to_string(),
         }
     }
 
@@ -158,13 +222,14 @@ impl Round {
             Self::Review(review) => review.is_pending(),
             Self::Merge(finalize) => finalize.is_open(),
             Self::Start(queued) => queued.is_open(),
+            Self::Dispatch { is_open, .. } => *is_open,
         }
     }
 
     /// Whether it is a merge that has no Finalizer yet, or a start that waits.
     pub fn is_queued(&self) -> bool {
         match self {
-            Self::Review(_) => false,
+            Self::Review(_) | Self::Dispatch { .. } => false,
             Self::Merge(finalize) => finalize.is_queued(),
             Self::Start(queued) => queued.is_open() && !queued.is_starting(),
         }
@@ -177,10 +242,19 @@ impl Round {
             Self::Merge(finalize) if finalize.is_queued() => finalize.standing(),
             Self::Merge(finalize) => Message::new(finalize.state.label(), []),
             Self::Start(queued) => queued.standing(),
+            Self::Dispatch { dispatch, is_open } => {
+                let template = match dispatch.started_at {
+                    Some(_) => "its agent works on {}",
+                    None if *is_open => "starting on {}",
+                    None => "not on its way to {} any more",
+                };
+                Message::new(template, [dispatch.machine.clone()])
+            }
         }
     }
 
-    /// The same round as it is now, which others may have ended.
+    /// The same round as it is now, which others may have ended. Once an item is dispatched from
+    /// the queue, its start goes on at the other Machine.
     pub fn reload(&mut self, store: &Store) -> Result<(), StoreError> {
         match self {
             Self::Review(review) => {
@@ -197,6 +271,20 @@ impl Round {
                 if let Some(now) = store.queued_start_by_id(queued.id)? {
                     *queued = now;
                 }
+                let dispatch = match queued.state {
+                    StartState::Started => store.open_dispatch(queued.item_id)?,
+                    _ => None,
+                };
+                if let Some(dispatch) = dispatch.filter(Dispatch::is_starting) {
+                    let is_open = true;
+                    *self = Self::Dispatch { dispatch, is_open };
+                }
+            }
+            Self::Dispatch { dispatch, is_open } => {
+                let now = store.open_dispatch(dispatch.item_id)?;
+                let now = now.filter(|now| now.id == dispatch.id);
+                *is_open = now.as_ref().is_some_and(Dispatch::is_starting);
+                *dispatch = now.unwrap_or_else(|| dispatch.clone());
             }
         }
         Ok(())
@@ -240,7 +328,15 @@ pub fn cancel_round(
             cancelled
         }
         Round::Start(queued) => {
-            let cancelled = store.unqueue_start(queued.id, None)?;
+            // It may have been dispatched in this moment. That is what they did not want.
+            let cancelled = store.unqueue_start(queued.id, None)?
+                || queued.machine().is_some() && cancel_dispatch_of(store, board, key)?;
+            let next = queue::advance(store, &Herdr::new(), board, config);
+            warnings = next.warnings;
+            cancelled
+        }
+        Round::Dispatch { .. } => {
+            let cancelled = cancel_dispatch_of(store, board, key)?;
             let next = queue::advance(store, &Herdr::new(), board, config);
             warnings = next.warnings;
             cancelled

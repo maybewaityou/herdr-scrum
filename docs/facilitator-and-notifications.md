@@ -41,8 +41,8 @@ enabled` is set.
   escalated after 4 hours, then at most once a day. Each one is an `escalated`
   item event, counted by `report impediments` and `retro write`.
 - **Offline machines**: once a [machine](machines.md#while-a-machine-is-offline) has been
-  offline for 30 minutes while items of the board are In Progress or Blocked on it, one
-  notification names all of them. It is not repeated until the machine was back and has gone
+  offline for 30 minutes while items of the board are In Progress or Blocked on it, or [wait to
+  start there](machines.md#queue-items-for-other-machines), one notification names all of them. It is not repeated until the machine was back and has gone
   offline again. The hub hears from nobody while it does not run itself, so a machine that a
   sync has just found offline gets two minutes to report first. Only the main machine of a
   shared board tells you.
@@ -94,7 +94,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | What you [wrote to an agent on another machine](machines.md#write-to-an-agent-there) was not delivered | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
-| A machine that works on items has been offline for 30 minutes | `[facilitator] enabled` |
+| A machine that works on items, or is to start some, has been offline for 30 minutes | `[facilitator] enabled` |
 
 - Both are off by default. `[facilitator]` can differ per board; it needs
   [something that syncs regularly](#facilitator).
@@ -122,8 +122,9 @@ command = "my-notifier"
 
 What no agent triggers needs a regular sync: the Facilitator, automatic backups, items
 whose Herdr session [has ended](working-with-agents.md#when-a-session-has-ended), and
-queued items that can start because an agent disappeared unnoticed. The background timer
-does that every minute:
+queued items that can start because an agent disappeared unnoticed or because [their
+machine](machines.md#queue-items-for-other-machines) is back. The background timer does that every
+minute:
 
 ```bash
 herdr-scrum watch install

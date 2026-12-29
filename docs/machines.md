@@ -119,7 +119,8 @@ knows, in the CLI, on the board and in a plan.
 
 An item that is In Progress or Blocked on a machine that is offline says so on its card, and
 for how long: `▣ mini · offline 5m`. After 30 minutes the status line names the machine and
-these items too, as in `mini offline 42m: S-12, S-14`, and the
+these items too, as in `mini offline 42m: S-12, S-14`, also those that [wait for
+it](#queue-items-for-other-machines) in the start queue, and the
 [Facilitator](facilitator-and-notifications.md#facilitator), if it is on, tells you once. The
 board stops saying so within seconds after the machine is back.
 
@@ -403,10 +404,45 @@ details and `item show` say for how long. It cannot be started a second time mea
 by hand you can only cancel it or [take it back](#take-an-item-back): it goes to In Progress by
 itself as soon as `mini` says that the agent has started. The history has both.
 
-**What does not work yet.** The [start
-queue](working-with-agents.md#items-that-start-by-themselves) is only for the computer that it
-is on, so `--queue` refuses items of other machines. A machine that lacks more than 64 MB of
-commits cannot get them this way: update its clone, and run `boards join` there again.
+**What does not work yet.** A machine that lacks more than 64 MB of commits cannot get them this
+way: update its clone, and run `boards join` there again.
+
+### Queue items for other machines
+
+The [start queue](working-with-agents.md#items-that-start-by-themselves) also takes items that
+other machines work on. So you can hand out all the work at once, and each item goes to its
+machine as soon as it can start there:
+
+```bash
+herdr-scrum item start S-20 S-21 S-22 --queue             # each where it is assigned to
+herdr-scrum item start S-21 S-22 --on mini --queue        # assigns them to mini first
+```
+
+An item is sent once everything it depends on is Done, its machine is online, and that machine
+has room. It begins at the commit that the base branch here is at by then, so its worktree there
+has the merged work it depends on, wherever that was done.
+
+- **Room** is counted for [each machine by itself](sprints.md#capacity-and-wip-limits). An item
+  that is on its way takes up a place there from that moment on, before its agent works. A
+  machine that is full or offline only holds up its own items: those for other machines and for
+  this computer go on.
+- **While its machine is offline**, an item waits, for days if necessary. Nothing has failed, and
+  it is not your turn. It is sent by itself once the machine is back.
+- **What an item waits for** is in the details, in `item show` and in the dialog: `queued to start
+  on mini · waits for S-20`, `· waits until it is online`, `· waits for room there, 2 ahead` or
+  `· next once it has room`. The card has less room and says `starts after S-20`, `once mini is
+  online`, `on mini · 2 ahead` or `next on mini`.
+- **To call it off**, press `s` on the item, then `c` and `y`, or run `item unqueue S-22`. That
+  works until its agent is at work there, also when the item is on its way already: the other
+  machine then stops what it has begun. The item stays Ready and assigned.
+- **If it cannot start there**, for one of the reasons [below](#when-it-does-not-start), it leaves
+  the queue, and the next one gets its place. The same goes for an item that no machine can get
+  any more, because you have revoked its machine or ended the sharing, or because the machine has
+  left the board.
+
+The queue never chooses a machine and never changes one. Nothing has to be open for it: the
+background timer sends what is due once a minute, and the [live
+connection](facilitator-and-notifications.md#live-connection) within seconds.
 
 ### How an item starts there
 
@@ -435,7 +471,8 @@ commits cannot get them this way: update its clone, and run `boards join` there 
 
 The conditions are those of a start on the main machine. In addition, the other machine has to be
 online and to have joined the board; otherwise nothing is sent, and the command says so right
-away. After that, the item stays Ready, it is [your turn](board.md#your-turn), and you are [told
+away. With [`--queue`](#queue-items-for-other-machines) it only has to have joined. After that,
+the item stays Ready, it is [your turn](board.md#your-turn), and you are [told
 once](facilitator-and-notifications.md#notifications) why, if
 
 - nobody at `mini` picks it up within two minutes. It is taken back then, so that no agent

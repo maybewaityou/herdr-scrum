@@ -702,7 +702,7 @@ pub fn scrum_with_stdin(
 
 /// The token is only sent to the reviewer agent, so tests recover it from the
 /// fake herdr prompt log rather than from CLI output.
-fn token_from_log(log: &Path, needle: &str) -> String {
+pub fn token_from_log(log: &Path, needle: &str) -> String {
     let text = fs::read_to_string(log).expect("read fake herdr log");
     // Badge metadata also uses `--token`, so anchor on the agent's command.
     let command = text

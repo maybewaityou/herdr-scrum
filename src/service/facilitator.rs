@@ -178,8 +178,9 @@ fn escalate(
     Ok(())
 }
 
-/// Tell the human of the Machines that have been Offline for too long while items of the
-/// board are being worked on there. The items stay as they are, and so does their history.
+/// Tell the human of the Machines that have been Offline for too long while items of the board
+/// are being worked on there, or wait to be started there. The items stay as they are, and so
+/// does their history.
 fn report_offline_machines(
     store: &mut Store,
     board: &Board,
@@ -190,8 +191,9 @@ fn report_offline_machines(
         return Ok(());
     };
     let work = store.work_by_machine(board.id)?;
+    let waiting = store.queued_by_machine(board.id)?;
     let marks = store.facilitator_marks(board.id)?;
-    for offline in offline_work(&work, &hub, now) {
+    for offline in offline_work(&work, &waiting, &hub, now) {
         let key = offline.mark_key();
         let mark = marks.get(&key).map(String::as_str);
         match offline.step(mark, now) {
@@ -209,10 +211,15 @@ fn report_offline_machines(
 }
 
 fn offline_text(offline: &OfflineWork<'_>) -> String {
+    let (keys, waiting) = (offline.keys.join(", "), offline.waiting.join(", "));
+    let work = match (keys.is_empty(), waiting.is_empty()) {
+        (_, true) => format!("works on {keys}"),
+        (true, false) => format!("is to start {waiting}"),
+        (false, false) => format!("works on {keys} and is to start {waiting}"),
+    };
     format!(
-        "{}, which works on {}, has been offline for {}; check whether it is on and connected",
+        "{}, which {work}, has been offline for {}; check whether it is on and connected",
         offline.machine,
-        offline.keys.join(", "),
         format_lasted(offline.lasted)
     )
 }
@@ -379,7 +386,7 @@ mod tests {
     use crate::domain::{HubLink, ItemKind, NewItem};
     use crate::service::notify::your_turns;
     use crate::service::wip_limits::exceeded_limits;
-    use crate::store::{dispatched_to_mini, received_from_mac};
+    use crate::store::{NewQueuedStart, dispatched_to_mini, received_from_mac};
     use jiff::SignedDuration;
 
     fn settings() -> FacilitatorSettings {
@@ -686,6 +693,50 @@ mod tests {
         assert!(told[0].starts_with("air, which works on S-3, "), "{told:?}");
         hear_from_hub(&mut store, 0, 40);
         assert_eq!(told_of_machines(&mut store, &board).len(), 1);
+    }
+
+    #[test]
+    fn a_machine_that_items_wait_for_in_the_start_queue_is_reported_as_well() {
+        let (mut store, board) = fixture();
+        let ready = &IN_PROGRESS[..1];
+        let items: [(&str, &[Status]); 4] = [
+            ("studio", ready),
+            ("studio", ready),
+            ("studio", ready),
+            ("studio", IN_PROGRESS),
+        ];
+        assign(&mut store, &board, &items);
+        store
+            .add_dependency(board.id, "S-3", "S-4")
+            .expect("depend");
+        hear_from_hub(&mut store, 0, 29);
+        let claude = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: None,
+        };
+        // S-1 is just Ready, and S-3 does not wait for the Machine yet.
+        let keys = ["S-2", "S-3"].map(str::to_string);
+        store.queue_starts(board.id, &keys, claude).expect("queue");
+        let told = told_of_machines(&mut store, &board);
+        let expected = "studio, which works on S-4 and is to start S-2, has been offline for 31m; \
+                        check whether it is on and connected";
+        assert_eq!(told, [expected]);
+        // It waits, and nobody has to do anything about the item.
+        assert_eq!(store.start_queue(board.id).expect("queue").len(), 2);
+
+        hear_from_hub(&mut store, 0, 0);
+        for status in [Status::Review, Status::Done] {
+            store.move_item(board.id, "S-4", status).expect("move");
+        }
+        hear_from_hub(&mut store, 0, 31);
+        let told = told_of_machines(&mut store, &board);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with("studio, which is to start S-2, S-3, has"),
+            "{told:?}"
+        );
+        assert_eq!(told_of_machines(&mut store, &board), [""; 0]);
     }
 
     #[test]

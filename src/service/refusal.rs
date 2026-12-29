@@ -113,12 +113,6 @@ pub enum Refusal {
         board: String,
     },
 
-    /// It counts how many items are In Progress here, and starts them in this Herdr session.
-    #[error(
-        "{key} is assigned to the machine {machine}, and the start queue is only for this computer so far"
-    )]
-    QueueElsewhere { key: String, machine: String },
-
     /// It is on its way to the Machine, or an agent is being started there.
     #[error("{key} has been dispatched to {machine}, where its agent has not started yet")]
     DispatchStarting { key: String, machine: String },
@@ -301,17 +295,3 @@ fn in_tab(tab: Option<&str>) -> String {
 #[derive(Debug, thiserror::Error)]
 #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))]
 pub struct NotStartable(pub Vec<anyhow::Error>);
-
-impl NotStartable {
-    /// Of a batch that was checked in two parts, whatever is wrong with either.
-    pub fn join(errors: impl IntoIterator<Item = anyhow::Error>) -> Self {
-        let mut problems = Vec::new();
-        for error in errors {
-            match error.downcast::<Self>() {
-                Ok(Self(more)) => problems.extend(more),
-                Err(error) => problems.push(error),
-            }
-        }
-        Self(problems)
-    }
-}

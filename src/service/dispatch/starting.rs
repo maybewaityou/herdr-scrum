@@ -8,13 +8,12 @@
 //! [`not_started`](super::super::messages::not_started). Nothing is tried again because of a
 //! failure. As with the Start Queue (ADR 0004), the item stays Ready and the human hears why.
 
-use std::thread;
 use std::time::Duration;
 
 use anyhow::Context;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Files, NewDispatch, commits_there, pack, repository, start_payload};
+use super::{NewDispatch, pack_missing, repository, start_payload};
 use crate::config::Config;
 use crate::domain::dispatch::{Base, DispatchEnd};
 use crate::domain::{Item, Message, event_note};
@@ -31,9 +30,6 @@ const PICKED_UP_WITHIN: SignedDuration = SignedDuration::from_mins(2);
 /// How long it may take until the Hub has the file that goes with one. Only a slow connection
 /// needs that long. A message without a file has as long as the Hub may have it.
 const FILE_SENT_WITHIN: SignedDuration = SignedDuration::from_mins(15);
-
-/// How long to wait before looking again whether the packing is done.
-const PACKING: Duration = Duration::from_millis(50);
 
 /// End every Dispatch that nobody has picked up in time, or that the Hub does not take. Returns
 /// how soon the next one is due.
@@ -177,21 +173,8 @@ fn replace(
     let branch = super::worktree_branch(&board, &before);
     let configured = config.base_branch_for(&board.slug);
     let base_branch = base_branch_for_start(repo, &before, &branch, configured.as_deref())?;
-    let link = store.hub()?;
     let machine = dispatch.machine.as_str();
-    let theirs = commits_there(store, &board, link.as_ref(), machine)?;
-    let files = Files::of(store)?;
-
-    // It can take a while in a large repository, and nothing else may wait for that long.
-    let packed = thread::scope(|scope| {
-        let packing = scope.spawn(|| pack(&files, repo, &base_branch, &theirs, machine));
-        while !packing.is_finished() {
-            exchange.keep_up(store);
-            thread::sleep(PACKING);
-        }
-        packing.join()
-    });
-    let packed = packed.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+    let packed = pack_missing(store, Some(exchange), &board, repo, &base_branch, machine)?;
 
     let base = Base {
         branch: base_branch,

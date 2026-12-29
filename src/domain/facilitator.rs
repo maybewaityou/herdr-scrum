@@ -8,7 +8,7 @@
 //! decisions by notifying the human and recording its own events and marks;
 //! it never changes the board (ADR 0001).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
@@ -174,7 +174,7 @@ pub const OFFLINE_AFTER: SignedDuration = SignedDuration::from_mins(30);
 /// to have been Offline all that time, until it has reported again. That takes a minute.
 const OFFLINE_SEEN_FOR: SignedDuration = SignedDuration::from_mins(2);
 
-/// A Machine that is Offline while items are being worked on there.
+/// A Machine that is Offline while items are being worked on there, or wait for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OfflineWork<'a> {
     pub machine: &'a str,
@@ -184,26 +184,35 @@ pub struct OfflineWork<'a> {
     pub lasted: SignedDuration,
     /// The items there.
     pub keys: &'a [String],
+    /// Those in the Start Queue that wait for nothing but this Machine.
+    pub waiting: &'a [String],
 }
 
-/// The Machines among those in `work` that are Offline `now`, by name. `work` has the keys
-/// of the items that are being worked on on each Machine.
+/// The Machines among those in `work` and `waiting` that are Offline `now`, by name. `work` has
+/// the keys of the items that are being worked on on each Machine, and `waiting` those of the
+/// items that are dispatched there as soon as possible.
 ///
 /// If this computer has not heard from the Hub lately, it does not know of any.
 pub fn offline_work<'a>(
     work: &'a BTreeMap<String, Vec<String>>,
+    waiting: &'a BTreeMap<String, Vec<String>>,
     hub: &'a HubLink,
     now: Timestamp,
 ) -> impl Iterator<Item = OfflineWork<'a>> {
-    work.iter().filter_map(move |(name, keys)| {
+    let names: BTreeSet<&String> = work.keys().chain(waiting.keys()).collect();
+    names.into_iter().filter_map(move |name| {
         let Presence::Offline(lasted) = hub.presence(name, now) else {
             return None;
+        };
+        let keys = |machines: &'a BTreeMap<String, Vec<String>>| {
+            machines.get(name).map(Vec::as_slice).unwrap_or_default()
         };
         Some(OfflineWork {
             machine: name,
             since: hub.machine(name)?.last_seen_at?,
             lasted,
-            keys,
+            keys: keys(work),
+            waiting: keys(waiting),
         })
     })
 }
@@ -537,13 +546,15 @@ mod tests {
     #[test]
     fn only_a_machine_that_is_known_to_be_offline_has_work_that_is() {
         let (work, hub) = offline_studio("2026-12-28T11:31:00Z");
-        let offline = |now: &str| offline_work(&work, &hub, ts(now)).collect::<Vec<_>>();
+        let none = BTreeMap::new();
+        let offline = |now: &str| offline_work(&work, &none, &hub, ts(now)).collect::<Vec<_>>();
         // Neither this computer nor one that is online, unknown or not connected yet.
         let expected = OfflineWork {
             machine: "studio",
             since: ts("2026-12-28T11:31:00Z"),
             lasted: SignedDuration::from_mins(29),
             keys: &work["studio"],
+            waiting: &[],
         };
         assert_eq!(offline("2026-12-28T12:00:00Z"), [expected]);
         assert!(!expected.is_too_long());
@@ -562,7 +573,9 @@ mod tests {
             let (work, mut hub) = offline_studio(&at(seen));
             let now = ts(&at(now));
             hub.listed_at = Some(now);
-            let studio = offline_work(&work, &hub, now).next().expect("offline");
+            let none = BTreeMap::new();
+            let studio = offline_work(&work, &none, &hub, now).next();
+            let studio = studio.expect("offline");
             let step = studio.step(mark.as_deref(), now);
             told.push(matches!(step, Some(OfflineStep::Tell(_))));
             if let Some(OfflineStep::Note(value) | OfflineStep::Tell(value)) = step {
@@ -570,6 +583,20 @@ mod tests {
             }
         }
         told
+    }
+
+    #[test]
+    fn a_machine_that_items_wait_for_counts_as_well() {
+        let (work, hub) = offline_studio("2026-12-28T11:31:00Z");
+        let (waiting, none) = (work.clone(), BTreeMap::new());
+        let now = ts("2026-12-28T12:00:00Z");
+        let keys = |work| {
+            let offline = offline_work(work, &waiting, &hub, now);
+            let keys = offline.map(|it| (it.machine, it.keys.len(), it.waiting.len()));
+            keys.collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&work), [("studio", 2, 2)]);
+        assert_eq!(keys(&none), [("studio", 0, 2)]);
     }
 
     #[test]

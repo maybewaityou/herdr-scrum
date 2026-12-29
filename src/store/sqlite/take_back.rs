@@ -47,9 +47,17 @@ pub(super) fn take_back_in_tx(
     item: &Item,
     open: &Dispatch,
 ) -> Result<(), StoreError> {
+    call_off(tx, item, open)?;
+    let unassign = "UPDATE item SET machine = NULL WHERE id = ?1";
+    tx.execute(unassign, [item.id])?;
+    Ok(())
+}
+
+/// The same without a change to where the item is assigned.
+fn call_off(tx: &Transaction<'_>, item: &Item, open: &Dispatch) -> Result<(), StoreError> {
     stop_dispatch(tx, item, open, StopReason::TakenBack)?;
     tx.execute(
-        "UPDATE item SET machine = NULL, updated_at = ?2,
+        "UPDATE item SET updated_at = ?2,
                 always_worktree = always_worktree AND EXISTS (
                   SELECT 1 FROM dispatch d
                   WHERE d.item_id = item.id AND d.reported_at IS NOT NULL)
@@ -129,6 +137,22 @@ impl Store {
         }
         tx.commit()?;
         Ok(items)
+    }
+
+    /// Take an item back whose agent has not started yet at the Machine that it was dispatched
+    /// to. Unlike [`Self::take_back`] this leaves it assigned: only the start is called off.
+    /// `None` if the item is at no other Machine, or if its agent is at work there.
+    ///
+    /// Whoever calls this has to call `live_connection::wake` afterwards.
+    pub fn cancel_dispatch(&mut self, item: &Item) -> Result<Option<Dispatch>, StoreError> {
+        let tx = self.write_tx()?;
+        let Some(open) = open_dispatch(&tx, item.id)?.filter(Dispatch::is_starting) else {
+            return Ok(None);
+        };
+        call_off(&tx, item, &open)?;
+        record(&tx, item, &taken_back_from(&open))?;
+        tx.commit()?;
+        Ok(Some(open))
     }
 
     /// The items of all boards that are at another Machine, board by board.

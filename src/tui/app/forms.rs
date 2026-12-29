@@ -245,12 +245,10 @@ pub struct PlannedStart {
 
 #[derive(Debug, Clone)]
 pub enum PlannedOutcome {
-    /// It gets into the Start Queue of this computer, and out of it at once if it can start.
+    /// It gets into the Start Queue, and out of it at once if it can start.
     Queued(QueuedStart),
     /// It was in there before the form, which changes nothing about it.
     Kept(QueuedStart),
-    /// It is dispatched to the Machine with this name.
-    Elsewhere(String),
 }
 
 impl PlannedStart {
@@ -259,7 +257,6 @@ impl PlannedStart {
         match &self.outcome {
             PlannedOutcome::Queued(queued) => queued.is_starting(),
             PlannedOutcome::Kept(_) => false,
-            PlannedOutcome::Elsewhere(_) => true,
         }
     }
 
@@ -267,17 +264,19 @@ impl PlannedStart {
         matches!(self.outcome, PlannedOutcome::Kept(_))
     }
 
+    /// Whether that is on another Machine.
     pub fn is_elsewhere(&self) -> bool {
-        matches!(self.outcome, PlannedOutcome::Elsewhere(_))
+        match &self.outcome {
+            PlannedOutcome::Queued(queued) | PlannedOutcome::Kept(queued) => {
+                queued.destination.is_some()
+            }
+        }
     }
 
     pub fn outlook(&self) -> Message {
         match &self.outcome {
             PlannedOutcome::Queued(queued) => queued.outlook(),
             PlannedOutcome::Kept(queued) => queued.already(),
-            PlannedOutcome::Elsewhere(machine) => {
-                Message::new("starts now on {}", [machine.clone()])
-            }
         }
     }
 }

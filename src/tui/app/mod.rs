@@ -149,6 +149,8 @@ enum WorkerUpdate {
     /// Items were given to other Machines, or were not, each with the reason.
     Dispatched {
         results: Vec<(String, Result<DispatchOutcome, String>)>,
+        /// Those that have to wait in the Start Queue after all.
+        waiting: Vec<String>,
         warnings: Vec<String>,
     },
     /// An item was accepted while another one is being merged, and waits for its turn.
@@ -383,6 +385,7 @@ impl App {
         self.view.machines = self.store.assigned_machines(self.board.id)?;
         self.view.hub = self.store.hub()?;
         self.view.work_by_machine = self.store.work_by_machine(self.board.id)?;
+        self.view.queued_by_machine = self.store.queued_by_machine(self.board.id)?;
         self.view.shared = self.store.shared_board(self.board.id)?;
         // What is kept here was written about a board of this computer.
         if !self.is_joined() {

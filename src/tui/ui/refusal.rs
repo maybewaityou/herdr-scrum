@@ -317,11 +317,6 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             keys.join(", "),
             machine
         ),
-        Refusal::QueueElsewhere { key, machine } => status_text!(
-            "{} is assigned to the machine {}, and the start queue is only for this computer so far",
-            key,
-            machine
-        ),
         Refusal::DispatchStarting { key, machine } => status_text!(
             "{} has been dispatched to {}, where its agent has not started yet",
             key,

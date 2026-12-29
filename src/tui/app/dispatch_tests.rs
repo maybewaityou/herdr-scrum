@@ -9,7 +9,7 @@ use super::test_support::*;
 use crate::domain::dispatch::{DispatchEnd, NewDispatch, StartPayload};
 use crate::domain::{Message, Status, event_note};
 use crate::service::DispatchOutcome;
-use crate::store::connect_to_sample_hub;
+use crate::store::{NewQueuedStart, connect_to_sample_hub};
 use crate::test_dispatch::TestDispatch;
 use crate::tui::app::{SpawnKind, StartResult, WorkerUpdate};
 use crate::tui::ui::{self, StatusText};
@@ -59,6 +59,13 @@ fn dispatch(app: &mut App) -> String {
     app.reload();
     app.select_item("S-1");
     id
+}
+
+/// Press the button of the form.
+fn confirm(app: &mut App) {
+    press(app, KeyCode::Tab);
+    press(app, KeyCode::Tab);
+    press(app, KeyCode::Enter);
 }
 
 fn press(app: &mut App, code: KeyCode) {
@@ -118,27 +125,55 @@ fn the_form_says_on_which_machine_each_item_starts() {
     assert!(app.store.starting_dispatches().expect("look up").is_empty());
 }
 
-#[test]
-fn an_item_for_a_machine_that_is_offline_is_refused() {
-    let mut app = board();
-    assign(&mut app, &["S-2"], "studio");
-    for marked in [&[][..], &["S-1", "S-2", "S-3"]] {
-        mark(&mut app, marked);
-        app.select_item("S-2");
-        let texts = both(&mut app, |app| {
-            press(app, KeyCode::Char('s'));
-            assert!(app.view.status_is_error && app.view.start_form.is_none());
-            app.view.status.to_string()
-        });
-        assert_eq!(
-            texts,
-            [
-                "S-2 cannot be started on studio, which has been offline for 12m",
-                "S-2 不能在 studio 上启动：这台机器已离线 12分钟",
-            ]
-        );
-    }
+/// What the card of the item says about its start.
+fn start_of(app: &App, key: &str) -> String {
+    let queue = app.store.start_queue(app.board.id).expect("queue");
+    let queued = queue.into_iter().find(|(queued, _)| queued == key);
+    queued.map_or_else(String::new, |(_, queued)| queued.standing().to_string())
+}
 
+/// `studio` is Offline. That is nothing that the human has to deal with now.
+#[test]
+fn an_item_for_a_machine_that_is_offline_waits_until_it_is_back() {
+    let mut app = board();
+    app.view.show_details = true;
+    assign(&mut app, &["S-2"], "studio");
+    app.select_item("S-2");
+    press(&mut app, KeyCode::Char('s'));
+    assert_shown(&app, &["waits until studio is online", "[ Queue ]"]);
+    ui::in_chinese(|| assert_shown(&app, &["等 studio 上线", "[ 排队 ]"]));
+    confirm(&mut app);
+    assert!(app.view.start_form.is_none() && !app.view.status_is_error);
+    let status = app.view.status.to_string();
+    assert_eq!(status, "queued to start by itself: S-2");
+    app.reload();
+    app.select_item("S-2");
+    let waits = "queued to start on studio · waits until it is online";
+    assert_shown(&app, &["once studio is online", waits]);
+    assert!(!shown(&app).contains("your turn"));
+    ui::in_chinese(|| assert_shown(&app, &["排队等待在 studio 上启动 · 等它上线"]));
+
+    // It says so again, and can be taken out. It still belongs to that machine then.
+    press(&mut app, KeyCode::Char('s'));
+    let dialog = "every dependency is Done";
+    assert_shown(&app, &["Waiting to be started", "Machine", dialog]);
+    ui::in_chinese(|| {
+        let dialog = "所有依赖完成，并且 studio 在线、有空位以后";
+        assert_shown(&app, &["等待启动", dialog, "仍然分配给 studio"]);
+    });
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('y'));
+    let status = app.view.status.to_string();
+    assert_eq!(status, "S-2: taken out of the queue; it stays Ready");
+    assert_eq!(start_of(&app, "S-2"), "");
+    let item = app.store.get_item(app.board.id, "S-2").unwrap().unwrap();
+    assert_eq!(item.machine.as_deref(), Some("studio"));
+}
+
+/// Whoever is not there yet cannot get anything, and waiting may never end.
+#[test]
+fn an_item_that_no_machine_could_get_is_refused() {
+    let mut app = board();
     mark(&mut app, &[]);
     app.store.unshare_board(app.board.id).expect("unshare");
     app.select_item("S-1");
@@ -165,18 +200,13 @@ fn an_item_that_starts_elsewhere_says_so_and_cannot_be_started_again() {
     assert_shown(&app, &["▣ air · starting", "starting on air"]);
     ui::in_chinese(|| assert_shown(&app, &["▣ air · 启动中", "正在 air 上启动"]));
 
-    let texts = both(&mut app, |app| {
-        press(app, KeyCode::Char('s'));
-        assert!(app.view.start_form.is_none());
-        app.view.status.to_string()
-    });
-    assert_eq!(
-        texts,
-        [
-            "S-1 is starting on air already; it goes to In Progress once its agent works",
-            "S-1 已经在 air 上启动；Agent 开始工作后进入「进行中」",
-        ]
-    );
+    press(&mut app, KeyCode::Char('s'));
+    assert!(app.view.start_form.is_none());
+    let cancel = "the item stays Ready and assigned to air";
+    assert_shown(&app, &["Starting on another machine", "Machine", cancel]);
+    ui::in_chinese(|| assert_shown(&app, &["正在另一台机器上启动", "仍然分配给 air"]));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.view.status.to_string(), "S-1: the start goes on");
     // Only its Machine knows when it is In Progress. Whoever drops it may do so.
     let moved = app.store.move_item(app.board.id, "S-1", Status::InProgress);
     assert!(moved.is_err());
@@ -242,7 +272,11 @@ fn the_board_says_what_has_become_of_the_dispatches() {
     let mut told = |results: Vec<_>| {
         let texts = both(&mut app, |app| {
             let (results, warnings) = (results.clone(), Vec::new());
-            let update = WorkerUpdate::Dispatched { results, warnings };
+            let update = WorkerUpdate::Dispatched {
+                results,
+                waiting: Vec::new(),
+                warnings,
+            };
             app.start_tx.send(update).expect("send");
             app.poll_start_results();
             app.view.status.to_string()
@@ -297,6 +331,7 @@ fn starts_here_and_elsewhere_are_reported_together() {
         let failed = ("S-2".to_string(), Err("no such branch".to_string()));
         WorkerUpdate::Dispatched {
             results: vec![dispatched("S-1", None), failed],
+            waiting: Vec::new(),
             warnings: Vec::new(),
         }
     };
@@ -335,6 +370,7 @@ fn starts_here_and_elsewhere_are_reported_together() {
     let mut app = begin();
     let update = WorkerUpdate::Dispatched {
         results: vec![dispatched("S-1", None), dispatched("S-2", None)],
+        waiting: Vec::new(),
         warnings: Vec::new(),
     };
     let told = tell(&mut app, update);
@@ -344,15 +380,116 @@ fn starts_here_and_elsewhere_are_reported_together() {
     assert_eq!(told, ("S-3 is cancelled".to_string(), false));
 }
 
-/// The list of the Machines is a minute old at times.
 #[test]
-fn a_machine_that_has_just_connected_is_not_refused_by_the_form() {
+fn a_start_on_another_machine_can_be_called_off_until_its_agent_works() {
+    let mut app = board();
+    let id = dispatch(&mut app);
+    press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Char('c'));
+    assert_shown(&app, &["Cancel the start?"]);
+    press(&mut app, KeyCode::Char('y'));
+    let status = app.view.status.to_string();
+    let cancelled = "S-1: start cancelled; it stays Ready and assigned to air";
+    assert_eq!(status, cancelled);
+    assert!(app.store.starting_dispatches().expect("look up").is_empty());
+    app.reload();
+    app.select_item("S-1");
+    assert_shown(&app, &["▣ air"]);
+    assert!(!shown(&app).contains("starting"));
+    // It can be started once more, and that is another Dispatch.
+    let again = dispatch(&mut app);
+    assert_ne!(again, id);
+
+    // The agent starts while the dialog is open.
+    press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Char('c'));
+    let started = app
+        .store
+        .in_one_transaction(|handling| handling.dispatch_started(&again));
+    started.expect("started");
+    app.reload();
+    assert_shown(&app, &["The start is over", "its agent works on air"]);
+    press(&mut app, KeyCode::Char('y'));
+    assert!(app.view.round_dialog.is_some(), "nothing is asked any more");
+    let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+    assert!(app.store.open_dispatch(item.id).expect("look up").is_some());
+}
+
+/// S-1 is dispatched from the queue while the human looks at its place there.
+#[test]
+fn an_item_that_leaves_the_queue_for_its_machine_is_followed_there() {
+    let mut app = board();
+    let queue = |app: &mut App| {
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: None,
+        };
+        let keys = ["S-1".to_string()];
+        let queued = app.store.queue_starts(app.board.id, &keys, request);
+        let id = queued.expect("queue")[0].1.id;
+        app.reload();
+        app.select_item("S-1");
+        id
+    };
+    let send = |app: &mut App, turn: i64| {
+        let start: StartPayload = serde_json::from_value(TestDispatch::default().start()).unwrap();
+        let new = NewDispatch {
+            board_id: app.board.id,
+            machine: "air",
+            start: &start,
+            file: None,
+            replaces: None,
+            turn: Some(turn),
+        };
+        let sent = app.store.in_one_transaction(|it| it.dispatch(new));
+        sent.expect("dispatch")
+    };
+    let turn = queue(&mut app);
+    assert_shown(&app, &["next on air"]);
+    ui::in_chinese(|| assert_shown(&app, &["air 有空位就启动"]));
+    press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Char('c'));
+    send(&mut app, turn);
+    app.reload();
+    assert_shown(&app, &["Starting on another machine"]);
+    // They were asked about the queue.
+    let dialog = app.view.round_dialog.as_ref().expect("the dialog");
+    assert!(!dialog.confirms);
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('y'));
+    assert!(app.store.starting_dispatches().expect("look up").is_empty());
+
+    // The same in the moment in which they press `y`.
+    let turn = queue(&mut app);
+    press(&mut app, KeyCode::Char('s'));
+    press(&mut app, KeyCode::Char('c'));
+    send(&mut app, turn);
+    press(&mut app, KeyCode::Char('y'));
+    assert!(app.store.starting_dispatches().expect("look up").is_empty());
+    let status = app.view.status.to_string();
+    assert_eq!(status, "S-1: taken out of the queue; it stays Ready");
+}
+
+/// The list of the Machines is a minute old at times, so pressing the key again helps.
+#[test]
+fn a_machine_that_nobody_has_connected_gets_nothing() {
     let mut app = board();
     assign(&mut app, &["S-1"], "vps");
     let link = app.store.hub().expect("hub").expect("connected");
     let vps = link.presence("vps", Timestamp::now());
     assert_eq!(vps, crate::domain::Presence::NeverConnected);
     app.select_item("S-1");
-    press(&mut app, KeyCode::Char('s'));
-    assert_shown(&app, &["starts now on vps"]);
+    let texts = both(&mut app, |app| {
+        press(app, KeyCode::Char('s'));
+        assert!(app.view.status_is_error && app.view.start_form.is_none());
+        app.view.status.to_string()
+    });
+    assert_eq!(
+        texts,
+        [
+            "S-1 cannot be started on vps: nobody has used its connection code yet",
+            "S-1 不能在 vps 上启动：它的连接码还没有人用过",
+        ]
+    );
 }

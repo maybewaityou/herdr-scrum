@@ -14,7 +14,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow, bail};
 use jiff::SignedDuration;
 
-use super::dispatch::starting;
+use super::dispatch::{queued, starting};
 use super::file_lock::FileLock;
 use super::finished_elsewhere;
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
@@ -470,15 +470,24 @@ pub(super) fn check_in_with(
     }
 }
 
-/// Pass on all messages, and see to the items that were dispatched.
+/// Pass on all messages, and see to the items that were dispatched. After that it may be the turn
+/// of others in the Start Queue: this step knows how the Machines are.
 fn pass_on_messages(
     store: &mut Store,
     exchange: &mut Exchange<'_>,
     config: &Config,
 ) -> anyhow::Result<Option<Duration>> {
     let mut next = exchange.run(store)?;
-    let is_dispatched = starting::dispatch_again(store, exchange, config)?;
-    if rework_elsewhere::look_after(store, exchange)? || is_dispatched {
+    let mut is_new = starting::dispatch_again(store, exchange, config)?;
+    is_new |= rework_elsewhere::look_after(store, exchange)?;
+    for shared in store.shared_boards()? {
+        if let Some(board) = store.board_by_id(shared.board_id)? {
+            // Its warnings are for whoever watches, and the next sync has them as well.
+            let progress = queued::advance(store, &board, config, Some(&mut *exchange));
+            is_new |= !progress.notices.is_empty();
+        }
+    }
+    if is_new {
         next = exchange.run(store)?;
     }
     Ok(next)
