@@ -287,6 +287,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                     checks_running: item
                         .and_then(|item| view.checks.get(&item.id))
                         .is_some_and(|round| round.state == CheckState::Running),
+                    uncheckable: view.done_uncheckable.as_deref(),
                 };
                 return draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
             }

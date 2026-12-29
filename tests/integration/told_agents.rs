@@ -124,7 +124,7 @@ fn the_main_board_shows_within_seconds_what_the_agent_does_at_another_machine() 
     assert!(standup.contains("no key"), "{standup}");
     wait_until("the notification", || {
         mac.notifications()
-            .contains("S-1 needs you: blocked · no key")
+            .contains("S-1 needs you: blocked (on mini) · no key")
     });
     is_shown_in_time();
 

@@ -73,6 +73,10 @@ impl CheckRound {
     /// Why a round ended without a result.
     pub const STOPPED: &str = "they were stopped before the end";
     pub const NEVER_RAN: &str = "their tab never ran them";
+    /// The item, and the command that brings the worktree back. Whatever else needs that says
+    /// it in the same words.
+    pub const WORKTREE_GONE: &str =
+        "{} cannot be checked: its branch has no worktree here; open it again with `{}`";
 
     /// What there is to know besides the label, if anything: a template that
     /// the TUI translates, and the value for its `{}`.

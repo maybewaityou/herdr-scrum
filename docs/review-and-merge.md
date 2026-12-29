@@ -130,6 +130,13 @@ enforce = "block"
   prints them and still moves the item, `block` refuses the move.
   In the CLI, `--force` skips the gate and records a `dod_bypassed` event. Each run is
   stored as a `dod_checked` event with the commit it ran on.
+- <a id="gone-worktree"></a>In `worktree` mode, nothing is checked in the main checkout while
+  it lacks the work: if the item's branch exists, but has no worktree, `item check` and
+  accepting are refused and give you the command that opens the worktree again. With
+  `enforce = "warn"` the item is accepted with a warning. What has passed on the commit of
+  the branch still counts. The command does not [prepare](working-with-agents.md#prepare-a-worktree)
+  the worktree, so run your `setup` there if the checks need it. The checks do run in the
+  main checkout if that is on the item's branch, or if the item has no branch.
 - Checks find the programs that your shell finds, also from a board in Herdr; see
   [which `PATH` they use](working-with-agents.md#which-path-setup-and-checks-use).
 - A check that has passed on the commit in the checkout is not run on it again.
@@ -421,6 +428,9 @@ you`, `item show` and the top of the details say why, and with
   That cancels the old review, and a verdict that comes later changes nothing.
 - The checks were interrupted, no Reviewer could be started, or the item could not be
   returned, for example because its agent is Waiting for Approval.
+- The item's branch [has no worktree](#gone-worktree). Open it again with the command in the
+  reason. Then review, accept or return the item yourself, or report it once more to start
+  over.
 - The Reviewer
   [has a question at its start](working-with-agents.md#when-an-agent-asks-something-at-its-start).
   The card then says so instead: `⚠ codex waits for you in demo: f, then v`.

@@ -322,8 +322,11 @@ fn your_turn(view: &BoardView) -> Span<'static> {
     if count == 0 {
         return Span::default();
     }
-    let key = key_label(view, KeyAction::YourTurn);
-    let text = fill("your turn: {} ({})", &[count.to_string(), key]);
+    let count = count.to_string();
+    let text = match view.keymap.key(KeyAction::YourTurn) {
+        Some(key) => fill("your turn: {} ({})", &[count, key]),
+        None => fill("your turn: {}", &[count]),
+    };
     let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
     Span::styled(format!("  ⚠ {text}"), style)
 }
@@ -339,15 +342,22 @@ fn turns_elsewhere(view: &BoardView, room: usize, wanted: [usize; 2]) -> Span<'s
     if count == 0 {
         return Span::default();
     }
-    let key = key_label(view, KeyAction::Boards);
+    let mut values = vec![count.to_string()];
+    let [long, short, shortest] = match view.keymap.key(KeyAction::Boards) {
+        Some(key) => {
+            values.push(key);
+            ["other boards: {} ({})", "others: {} ({})", "+{} ({})"]
+        }
+        None => ["other boards: {}", "others: {}", "+{}"],
+    };
     // The number of this board, if there is one, says what the shortest is about.
     let (before, shortest) = match view.turns().next() {
-        Some(_) => (" · ", "+{} ({})"),
-        None => ("  ⚠ ", "others: {} ({})"),
+        Some(_) => (" · ", shortest),
+        None => ("  ⚠ ", short),
     };
     let style = Style::default().fg(yellow()).add_modifier(Modifier::BOLD);
-    let forms = ["other boards: {} ({})", "others: {} ({})", shortest].map(|template| {
-        let text = fill(template, &[count.to_string(), key.clone()]);
+    let forms = [long, short, shortest].map(|template| {
+        let text = fill(template, &values);
         Span::styled(format!("{before}{text}"), style)
     });
     let mut forms = forms.into_iter().zip([wanted[0], wanted[1], 0]);
@@ -400,6 +410,9 @@ fn status_line(view: &BoardView) -> Line<'static> {
     parts.push((view.notice.to_string(), style(view.notice_is_error)));
     parts.push((offline_machines(view), Style::default().fg(yellow())));
     parts.push((work_elsewhere(view), Style::default().fg(yellow())));
+    // It stays until somebody corrects the file, so it does not push out what is new.
+    let ignored_keys = view.ignored_keys.to_string();
+    parts.push((ignored_keys, Style::default().fg(yellow())));
     parts.push((item_count(view), style(false)));
 
     let mut spans = Vec::new();
@@ -1476,6 +1489,46 @@ pub(super) mod tests {
             let [_, border] = rows(&view, 24);
             assert!(border.starts_with(&format!("└ {shortest} ")), "{border}");
         }
+    }
+
+    #[test]
+    fn the_header_counts_without_a_key_that_goes_there() {
+        for (locale, texts) in [
+            (
+                Locale::En,
+                ["your turn: 1 · other boards: 1", "  ⚠ other boards: 1"],
+            ),
+            (Locale::Zh, ["轮到你：1 · 其他看板：1", "  ⚠ 其他看板：1"]),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sample_view();
+            let turns = || ["S-1".to_string()].into();
+            view.boards = vec![listed_board(1, "api"), listed_board(2, "web")];
+            view.boards[1].overview.your_turns = turns();
+            let keys = [("start", "y"), ("done", "o")];
+            let keys = keys.map(|(name, key)| (name.to_string(), key.to_string()));
+            view.keymap = Keymap::from_config(&keys.into());
+            for (text, own) in texts.into_iter().zip([turns(), Default::default()]) {
+                view.your_turns = own;
+                let [title, _] = header(&view, 120);
+                assert!(title.contains(&format!("{text}  ")), "{title}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_status_line_warns_of_keys_next_to_what_else_there_is_to_say() {
+        let mut view = sample_view();
+        view.info(StatusText::verbatim("config read again"));
+        view.notice = StatusText::verbatim("WIP over: Review 3/2");
+        view.ignored_keys = StatusText::verbatim("check config.toml: x");
+        let line = status_line(&view);
+        assert_eq!(
+            line.to_string(),
+            "config read again  ·  WIP over: Review 3/2  ·  check config.toml: x  ·  1 items"
+        );
+        let warning = line.iter().find(|span| span.content.contains("toml"));
+        assert_eq!(warning.expect("the warning").style.fg, Some(yellow()));
     }
 
     #[test]

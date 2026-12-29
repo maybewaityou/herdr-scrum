@@ -1,6 +1,6 @@
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use toml::de::{DeTable, DeValue};
@@ -45,14 +45,42 @@ fn line_of_its_own(message: Option<&Message>) -> String {
     message.map_or_else(String::new, |message| format!("{message}\n"))
 }
 
-/// What to say about `error` in the file `raw` if a name is no setting where it is: in which
-/// section that is, and where the setting belongs if there is one with this name.
-fn unknown_setting(raw: &str, error: &toml::de::Error) -> Option<Message> {
-    let unknown = unknown_field(error);
-    let entry = error.span().and_then(|span| {
-        let file = DeTable::parse(raw).ok()?;
-        entry_at(raw, file.get_ref(), &span)
+/// Where in the file `raw` the mistake is that `error` is about, and what to say if it is a
+/// name that is no setting there.
+fn mistake(raw: &str, error: &toml::de::Error) -> (Option<Range<usize>>, Option<Message>) {
+    let span = error.span();
+    let file = span.as_ref().and_then(|_| DeTable::parse(raw).ok());
+    let place = file.as_ref().zip(span.as_ref()).and_then(|(file, span)| {
+        let file = file.get_ref();
+        let limit = misnamed_limit(file, span).and_then(|name| entry_at(raw, file, &name));
+        limit.or_else(|| entry_at(raw, file, span))
     });
+    let unknown = unknown_setting(raw, unknown_field(error), place.clone());
+    let named = place.filter(|_| unknown.is_some()).map(|(_, key)| key);
+    (named.or(span), unknown)
+}
+
+/// The first name in `[wip_limits.machines]` that no Machine can have, if `span` is that whole
+/// section: [`by_machine`] cannot say where in it the name is.
+fn misnamed_limit(file: &DeTable<'_>, span: &Range<usize>) -> Option<Range<usize>> {
+    let limits = file.get("wip_limits")?.get_ref().as_table()?;
+    let (section, machines) = limits.get_key_value("machines")?;
+    if ![section.span(), machines.span()].contains(span) {
+        return None;
+    }
+    let mut names = machines.get_ref().as_table()?.keys();
+    let wrong = names.find(|name| crate::domain::machine_name(name.get_ref()).is_err())?;
+    Some(wrong.span())
+}
+
+/// What to say if the name of `entry` is no setting where it is: in which section that is, and
+/// where the setting belongs if there is one with this name. `unknown` is the name if serde has
+/// rejected it.
+fn unknown_setting(
+    raw: &str,
+    unknown: Option<&str>,
+    entry: Option<(Vec<&str>, Range<usize>)>,
+) -> Option<Message> {
     let Some((sections, key)) = entry.filter(|(sections, _)| !sections.is_empty()) else {
         return unknown.map(|name| Message::new("there is no setting `{}`", [name.to_string()]));
     };
@@ -62,18 +90,33 @@ fn unknown_setting(raw: &str, error: &toml::de::Error) -> Option<Message> {
         sections[..],
         ["agent_args" | "boards" | "keys" | "machines"] | ["wip_limits", "machines"]
     );
-    let name = &raw[key.clone()];
-    let template = if (unknown.is_some() || takes_any_name) && is_misplaced(raw, &key) {
+    let is_misplaced = (unknown.is_some() || takes_any_name) && is_misplaced(raw, &key);
+    (unknown.is_some() || is_misplaced)
+        .then(|| no_setting(&sections.join("."), &raw[key.clone()], is_misplaced))
+}
+
+/// That `section` has no setting `name`, and where to move it if it `is_misplaced` there.
+fn no_setting(section: &str, name: &str, is_misplaced: bool) -> Message {
+    let template = if is_misplaced {
         "`[{}]` has no setting `{}`; move it above the first `[...]`"
-    } else if unknown.is_some() {
-        "`[{}]` has no setting `{}`"
     } else {
-        return None;
+        "`[{}]` has no setting `{}`"
     };
-    Some(Message::new(
-        template,
-        [sections.join("."), name.to_string()],
-    ))
+    Message::new(template, [section.to_string(), name.to_string()])
+}
+
+/// The names in `[keys]` that could be a setting of the whole file in the wrong place.
+fn misplaced_keys(raw: &str) -> HashSet<String> {
+    let Ok(file) = DeTable::parse(raw) else {
+        return HashSet::new();
+    };
+    let keys = file.get_ref().get("keys");
+    let keys = keys.and_then(|keys| keys.get_ref().as_table());
+    let names = keys.into_iter().flat_map(|keys| keys.keys());
+    names
+        .filter(|name| is_misplaced(raw, &name.span()))
+        .map(|name| name.get_ref().to_string())
+        .collect()
 }
 
 /// The name that `deny_unknown_fields` has rejected, from what serde says about it.
@@ -285,8 +328,12 @@ pub struct Config {
     pub ui: UiConfig,
     /// Automatic full-board backups.
     pub backup: BackupConfig,
-    /// TUI single-character key bindings, keyed by action name.
-    pub keys: std::collections::HashMap<String, String>,
+    /// TUI single-character key bindings, keyed by action name. Any name is accepted, because
+    /// an error would make the whole file invalid; the board and `doctor` warn of the others.
+    pub keys: HashMap<String, String>,
+    /// See [`misplaced_keys`]. Some are actions, because `start` and `review` are sections too.
+    #[serde(skip)]
+    pub misplaced_keys: HashSet<String>,
     /// Definition of Done applied to every board unless overridden.
     pub dod: DodConfig,
     /// Definition of Ready applied to every board unless overridden.
@@ -1261,15 +1308,25 @@ impl Config {
                 });
             }
         };
-        toml::from_str(&raw).map_err(|source: toml::de::Error| ConfigError::Parse {
-            path: path.display().to_string(),
-            line: source.span().and_then(|span| {
-                let before = raw.as_bytes().get(..span.start)?;
-                Some(before.iter().filter(|byte| **byte == b'\n').count() + 1)
-            }),
-            unknown: unknown_setting(&raw, &source),
-            source: Box::new(source),
-        })
+        let mut config: Self = toml::from_str(&raw).map_err(|source| {
+            let (place, unknown) = mistake(&raw, &source);
+            ConfigError::Parse {
+                path: path.display().to_string(),
+                line: place.and_then(|place| {
+                    let before = raw.as_bytes().get(..place.start)?;
+                    Some(before.iter().filter(|byte| **byte == b'\n').count() + 1)
+                }),
+                unknown,
+                source: Box::new(source),
+            }
+        })?;
+        config.misplaced_keys = misplaced_keys(&raw);
+        Ok(config)
+    }
+
+    /// What to say about a name in `[keys]` that is no action of the board.
+    pub fn unknown_key(&self, name: &str) -> Message {
+        no_setting("keys", name, self.misplaced_keys.contains(name))
     }
 
     /// Resolve `sprint_days` within the supported range.
@@ -2107,6 +2164,70 @@ mod tests {
             ("[agent_args]\nclaude = \"--verbose\"\n", None),
         ] {
             assert_eq!(said(text).as_deref(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_limit_that_is_a_setting_of_the_whole_file_is_told_where_it_belongs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let said = |text: &str| {
+            std::fs::write(&path, text).expect("write");
+            let error = Config::load_from(&path).expect_err("must fail");
+            let ConfigError::Parse { line, unknown, .. } = error else {
+                panic!("{error}");
+            };
+            (line, unknown.map(|it| it.to_string()))
+        };
+        let expected = "`[wip_limits.machines]` has no setting `default_sprint_days`; move it \
+                        above the first `[...]`";
+        for (text, line) in [
+            (
+                "[wip_limits]\nreview = 2\n[wip_limits.machines]\nmini = 2\n\
+                 default_sprint_days = 7\n[ui]\n",
+                5,
+            ),
+            (
+                "[wip_limits]\nmachines = { mini = 2, default_sprint_days = 7 }\n",
+                2,
+            ),
+        ] {
+            assert_eq!(said(text), (Some(line), Some(expected.to_string())));
+        }
+
+        for text in [
+            // The error is about this name.
+            "[wip_limits.machines]\n\"Mac mini\" = 3\ndefault_sprint_days = 7\n",
+            // It is above the first `[...]`.
+            "wip_limits.machines.default_sprint_days = 7\n[ui]\n",
+        ] {
+            assert_eq!(said(text).1, None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_name_in_keys_leaves_the_file_valid() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let named = |text: &str| {
+            std::fs::write(&path, text).expect("write");
+            let config = Config::load_from(&path).expect("a valid file");
+            let names = ["workspace_mode", "strat"];
+            names.map(|name| config.unknown_key(name).to_string())
+        };
+        let misplaced = "`[keys]` has no setting `workspace_mode`; move it above the first `[...]`";
+        let wrong = "`[keys]` has no setting `workspace_mode`";
+        let typo = "`[keys]` has no setting `strat`";
+        for (text, expected) in [
+            (
+                "[keys]\nstrat = \"x\"\nworkspace_mode = \"worktree\"\n",
+                misplaced,
+            ),
+            // These are above the first `[...]` already.
+            ("keys.workspace_mode = \"worktree\"\n[ui]\n", wrong),
+            ("keys = { workspace_mode = \"worktree\" }\n[ui]\n", wrong),
+        ] {
+            assert_eq!(named(text), [expected, typo], "{text}");
         }
     }
 
