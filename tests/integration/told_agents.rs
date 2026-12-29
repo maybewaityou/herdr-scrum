@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::common::{list_agents, wait_until};
-use crate::dispatches::{database, item};
+use crate::dispatches::{database, has_handled_all, item};
 use crate::joined_boards::{LiveConnection, Machines};
 use crate::test_dispatch::{AGENT, PANE, dispatched, received};
 use crate::test_hub::Message;
@@ -82,7 +82,7 @@ fn sent(machines: &Machines) -> Vec<Message> {
 
 fn wait_until_all_is_handled(machines: &Machines) {
     wait_until("all is handled", || {
-        sent(machines).iter().all(|message| message.is_done)
+        sent(machines).iter().all(|message| message.is_done) && has_handled_all(&machines.mac)
     });
 }
 

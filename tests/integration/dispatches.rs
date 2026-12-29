@@ -14,6 +14,14 @@ pub fn database(home: &Home) -> Connection {
     Connection::open(home.path("state/scrum.db")).expect("open database")
 }
 
+/// Whether all messages that have arrived at this computer have taken effect. The hub hears
+/// earlier that it need not keep them.
+pub fn has_handled_all(home: &Home) -> bool {
+    let waits = "SELECT EXISTS (SELECT 1 FROM incoming_message WHERE state = 'waiting')";
+    let waits = database(home).query_row(waits, [], |row| row.get::<_, bool>(0));
+    !waits.expect("the messages")
+}
+
 /// Why a command was refused.
 fn refused(home: &Home, args: &[&str]) -> String {
     let output = home.run(args);

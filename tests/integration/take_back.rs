@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::common::*;
+use crate::dispatches::has_handled_all;
 use crate::joined_boards::{LiveConnection, Machines, herdr_log, json_of, open_board, refused};
 use crate::messages::send;
 use crate::test_dispatch::{AGENT, PANE, TestDispatch, dispatched, received};
@@ -73,7 +74,7 @@ impl Three {
         let id = send(&self.machines.hub, self.mac(), number, kind, &payload);
         wait_until("mac has dealt with it", || {
             let messages = self.machines.hub.messages();
-            messages.iter().any(|it| it.id == id && it.is_done)
+            messages.iter().any(|it| it.id == id && it.is_done) && has_handled_all(self.mac())
         });
     }
 
