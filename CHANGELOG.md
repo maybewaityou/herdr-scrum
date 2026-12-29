@@ -750,6 +750,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `doctor` say in which section it is. A setting that has ended up in a section although it
   belongs to the whole file, as after a section that was inserted at the start, is to be moved
   above the first `[...]`, and they say that too.
+- When an item is blocked whose agent is on another machine, the notification, the Facilitator's
+  reminder and its daily standup name the machine: `S-12 needs you: blocked (on mini) · which key?`.
 
 ### Removed
 

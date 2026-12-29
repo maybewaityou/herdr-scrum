@@ -302,11 +302,11 @@ impl Handling<'_> {
         }
         let item = item_of(tx, dispatch)?;
         let kind = EventKind::Blocked;
-        match (item.status, item.blocked_by) {
+        let event_id = match (item.status, item.blocked_by) {
             (Status::InProgress | Status::Review, _)
             | (Status::Blocked, Some(BlockedBy::Agent)) => {
                 let by = Some(BlockedBy::Human);
-                apply_transition(tx, &item, Status::Blocked, by, kind, reason)?;
+                apply_transition(tx, &item, Status::Blocked, by, kind, reason)?
             }
             // For another reason, which goes on. This one has to be dealt with as well.
             (Status::Blocked, _) => {
@@ -314,9 +314,15 @@ impl Handling<'_> {
                     "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
                     params![item.id, now_rfc3339(), kind.as_str(), reason],
                 )?;
+                tx.last_insert_rowid()
             }
             _ => return Ok(not_at_work(&item)),
-        }
+        };
+        // The human is told of the Machine as well.
+        tx.execute(
+            "UPDATE item_event SET payload_json = json_object('machine', ?1) WHERE id = ?2",
+            params![dispatch.machine, event_id],
+        )?;
         Ok(Outcome::Done)
     }
 
@@ -683,7 +689,7 @@ mod tests {
                 Agent(Gone),
                 "agent exited without a Completion Report (on mini)",
             ),
-            (Impeded("which key?"), "blocked · which key?"),
+            (Impeded("which key?"), "blocked (on mini) · which key?"),
         ] {
             let (mut store, board, id, key) = mac();
             let by = Automation::default();
@@ -698,6 +704,30 @@ mod tests {
                     .contains(&key)
             );
         }
+    }
+
+    #[test]
+    fn once_an_item_is_taken_back_the_human_hears_of_that_machine_no_more() {
+        let (mut store, board, id, key) = mac();
+        let by = Automation::default();
+        let reasons = |store: &Store| -> Vec<String> {
+            let turns = store.undecided_turns(board.id, by).expect("turns");
+            turns.iter().filter_map(|turn| turn.reason(by)).collect()
+        };
+        hear(&mut store, id, Impeded("which key?"), 1);
+        assert_eq!(reasons(&store), ["blocked (on mini) · which key?"]);
+        let keys = [key];
+        store.take_back(board.id, &keys).expect("take back");
+        assert_eq!(reasons(&store), [""; 0]);
+
+        let ([key], pane) = (&keys, "w1:p1");
+        store
+            .start_item_link(board.id, key, "w1", pane, None, "dev")
+            .expect("start here");
+        store
+            .block_item(board.id, key, Some("and where?"), Some(pane))
+            .expect("block");
+        assert_eq!(reasons(&store), ["blocked · and where?"]);
     }
 
     fn orders(of: &[(i64, Says)]) -> Vec<Vec<(i64, Says)>> {
@@ -771,7 +801,8 @@ mod tests {
         );
         hear(&mut store, id, Impeded("which key?"), 1);
         let turns = store.undecided_turns(board.id, by).expect("turns");
-        assert_eq!(turns[0].reason(by).as_deref(), Some("blocked · which key?"));
+        let reason = turns[0].reason(by);
+        assert_eq!(reason.as_deref(), Some("blocked (on mini) · which key?"));
         assert_eq!(item(&store, &board, &key).status, Status::Blocked);
     }
 
