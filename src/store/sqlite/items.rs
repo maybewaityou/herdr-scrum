@@ -18,7 +18,7 @@ use super::start_queue::{fail_dependents, leave_start_queue};
 use super::transitions::{closed_sprint_name, is_terminal, move_in_tx};
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    BlockedBy, DomainError, EventKind, Item, ItemKind, NewItem, QueuedStart, Status,
+    BlockedBy, Difficulty, DomainError, EventKind, Item, ItemKind, NewItem, QueuedStart, Status,
 };
 
 pub(super) const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
@@ -26,7 +26,7 @@ pub(super) const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, descripti
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
                             archived_at, rank, parent_id, due_on, estimate_minutes,
                             spent_minutes, awaiting_agent_work, goal_item, base_branch, machine,
-                            always_worktree, branch";
+                            always_worktree, branch, difficulty";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -40,7 +40,7 @@ pub(super) const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.ke
                                       item.parent_id, item.due_on, item.estimate_minutes, \
                                       item.spent_minutes, item.awaiting_agent_work, \
                                       item.goal_item, item.base_branch, item.machine, \
-                                      item.always_worktree, item.branch";
+                                      item.always_worktree, item.branch, item.difficulty";
 
 /// Where an item should move inside its status + priority group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +73,9 @@ pub(super) fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
     let blocked_by = row
         .get::<_, Option<String>>("blocked_by")?
         .and_then(|value| BlockedBy::parse(&value));
+    let difficulty = row
+        .get::<_, Option<String>>("difficulty")?
+        .and_then(|value| value.parse().ok());
 
     Ok(Item {
         id: row.get("id")?,
@@ -85,6 +88,7 @@ pub(super) fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         status: Status::from_str(&status).unwrap_or(Status::Backlog),
         priority: row.get::<_, i64>("priority")? as u8,
         points: row.get::<_, Option<i64>>("points")?.map(|p| p as u32),
+        difficulty,
         sprint_id: row.get("sprint_id")?,
         workspace_id: row.get("workspace_id")?,
         pane_id: row.get("pane_id")?,
@@ -131,6 +135,7 @@ pub struct ItemEdit {
     pub kind: ItemKind,
     pub priority: u8,
     pub points: Option<u32>,
+    pub difficulty: Option<Difficulty>,
     pub description: Option<String>,
     pub acceptance: Option<String>,
     pub labels: Vec<String>,
@@ -255,11 +260,11 @@ impl Store {
                (board_id, key, kind, title, description, acceptance, status, priority, points,
                 sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
                 external_ref, created_at, updated_at, completed_at,
-                due_on, estimate_minutes, spent_minutes, goal_item, machine)
+                due_on, estimate_minutes, spent_minutes, goal_item, machine, difficulty)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, NULL, ?14, ?15,
-                ?16, ?16, NULL, ?17, ?18, ?19, ?20, ?21)",
+                ?16, ?16, NULL, ?17, ?18, ?19, ?20, ?21, ?22)",
             params![
                 board_id,
                 key,
@@ -282,6 +287,7 @@ impl Store {
                 new.spent_minutes,
                 new.goal_item,
                 new.machine.as_deref(),
+                new.difficulty.map(Difficulty::as_str),
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -588,6 +594,7 @@ impl Store {
             acceptance: source.acceptance.clone(),
             priority: source.priority,
             points: source.points,
+            difficulty: source.difficulty,
             labels: source.labels.clone(),
             external_ref: source.external_ref.clone(),
             workspace_id: None,
@@ -697,8 +704,9 @@ impl Store {
              SET title = ?1, kind = ?2, priority = ?3, points = ?4,
                  description = ?5, acceptance = ?6, labels = ?7,
                  external_ref = ?8, updated_at = ?9,
-                 due_on = ?10, estimate_minutes = ?11, spent_minutes = ?12
-             WHERE id = ?13",
+                 due_on = ?10, estimate_minutes = ?11, spent_minutes = ?12,
+                 difficulty = ?13
+             WHERE id = ?14",
             params![
                 title,
                 edit.kind.as_str(),
@@ -712,6 +720,7 @@ impl Store {
                 due_on,
                 estimate_minutes,
                 spent_minutes,
+                edit.difficulty.map(Difficulty::as_str),
                 item.id
             ],
         )?;
@@ -1203,6 +1212,31 @@ mod tests {
     }
 
     #[test]
+    fn a_database_from_before_the_difficulty_gets_it_without_any() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = board(&mut store);
+        store
+            .create_item(board.id, &new_item("work", Some(2)), None)
+            .expect("item");
+        // As v50 left it.
+        store
+            .conn
+            .execute_batch("ALTER TABLE item DROP COLUMN difficulty; PRAGMA user_version = 50;")
+            .expect("v50");
+        drop(store);
+
+        let mut store = Store::open(&path).expect("upgrade");
+        let item = store.get_item(board.id, "S-1").unwrap().expect("S-1");
+        assert_eq!((item.points, item.difficulty), (Some(2), None));
+        let mut new = new_item("more", None);
+        new.difficulty = Some(Difficulty::Hard);
+        let item = store.create_item(board.id, &new, None).expect("item");
+        assert_eq!(item.difficulty, Some(Difficulty::Hard));
+    }
+
+    #[test]
     fn transfers_items_between_boards() {
         let mut store = store();
         let source_board = store
@@ -1259,6 +1293,7 @@ mod tests {
             kind: ItemKind::Bug,
             priority: 1,
             points: Some(8),
+            difficulty: None,
             description: Some("new description".to_string()),
             acceptance: Some("new acceptance".to_string()),
             labels: vec!["a".to_string(), "b".to_string()],

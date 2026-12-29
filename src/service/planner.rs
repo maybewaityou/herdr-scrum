@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use jiff::civil::Date;
 
 use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
-use crate::domain::{Board, Item, ItemKind, NewItem, Status, machine_name};
+use crate::domain::{Board, Difficulty, Item, ItemKind, NewItem, Status, machine_name};
 use crate::process::output_within;
 use crate::service::skills::SkillWorkflow;
 use crate::store::ReusedItem;
@@ -40,6 +40,8 @@ pub struct SprintPlanItem {
     pub acceptance: Option<String>,
     pub priority: u8,
     pub points: Option<u32>,
+    /// As for a [`ReusedItem`]: `Some(None)` takes away what a reused item has.
+    pub difficulty: Option<Option<Difficulty>>,
     pub labels: Vec<String>,
     /// Reuse this backlog item instead of creating a new one.
     pub existing_key: Option<String>,
@@ -49,7 +51,28 @@ pub struct SprintPlanItem {
     pub machine: Option<String>,
 }
 
+/// What a plan says instead of a difficulty to take it away from a reused item. Leaving it out,
+/// or `null`, keeps the one that the item has.
+const NO_DIFFICULTY: &str = "none";
+
+/// How to judge the difficulty of an item, for every prompt that has an agent write items. The
+/// Skill says the same.
+pub(super) const DIFFICULTY_RULES: &str = "\
+Give each item a `difficulty`. It says how hard the item is to get right, while the points say how
+much work it is: a long but obvious change is easy, and a short one in concurrent code can be hard.
+- easy: one look tells how to change it.
+- medium: the way to do it is clear, and it takes code and tests.
+- hard: it has to be designed first, spans several modules, or involves concurrency, migrations or
+  protocols.
+";
+
 impl SprintPlanItem {
+    /// What the plan says about the difficulty, in its own words.
+    pub fn difficulty_label(&self) -> Option<&'static str> {
+        let difficulty = self.difficulty?;
+        Some(difficulty.map_or(NO_DIFFICULTY, Difficulty::as_str))
+    }
+
     pub fn to_new_item(&self) -> NewItem {
         NewItem {
             kind: self.kind,
@@ -58,6 +81,7 @@ impl SprintPlanItem {
             acceptance: self.acceptance.clone(),
             priority: self.priority,
             points: self.points,
+            difficulty: self.difficulty.flatten(),
             labels: self.labels.clone(),
             external_ref: None,
             workspace_id: None,
@@ -98,6 +122,7 @@ impl SprintPlan {
             Some(ReusedItem {
                 key: item.existing_key.clone()?,
                 machine: item.machine.clone(),
+                difficulty: item.difficulty,
             })
         });
         reused.collect()
@@ -146,10 +171,13 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
 - Prefer 3-10 deliverable work items; each item must be something a coding agent can finish.
 - Use kind story/task/bug/spike/improvement, priority 1 (highest) to 5 (lowest), and Fibonacci story points.
 - Do not invent unrelated work, and do not write code.
-"#,
+
+## Difficulty
+{difficulty}"#,
         board = board.name,
         repo = repo,
         today = today,
+        difficulty = DIFFICULTY_RULES,
     );
 
     if let Some(goal) = product_goal {
@@ -175,7 +203,9 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
     } else {
         prompt.push_str(
             "Reuse an existing item by setting `existing_key` to its key instead of\n\
-             creating a duplicate. Only these keys are valid:\n",
+             creating a duplicate. It keeps its difficulty if you leave `difficulty` `null`; set\n\
+             it if the item has none (`-`) or the user wants another one. Only these keys are\n\
+             valid (key | kind | priority | points | difficulty | title):\n",
         );
         for item in backlog.iter().take(MAX_ITEMS) {
             let points = item
@@ -183,11 +213,12 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
                 .map(|points| points.to_string())
                 .unwrap_or_else(|| "-".to_string());
             prompt.push_str(&format!(
-                "- {} | {} | P{} | {} | {}\n",
+                "- {} | {} | P{} | {} | {} | {}\n",
                 item.key,
                 item.kind.as_str(),
                 item.priority,
                 points,
+                item.difficulty.map_or("-", Difficulty::as_str),
                 item.title
             ));
         }
@@ -268,6 +299,7 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
       "kind": "story|task|bug|spike|improvement",
       "priority": 1,
       "points": 3,
+      "difficulty": "easy|medium|hard",
       "labels": ["area"],
       "description": "what to do",
       "acceptance": "- how to verify it\n- one list item per criterion",
@@ -316,6 +348,8 @@ struct RawItem {
     priority: Option<u8>,
     #[serde(default)]
     points: Option<u32>,
+    #[serde(default)]
+    difficulty: Option<String>,
     #[serde(default)]
     labels: Vec<String>,
     #[serde(default)]
@@ -398,6 +432,18 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             )));
         }
 
+        let difficulty = match item.difficulty.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(name) if name.eq_ignore_ascii_case(NO_DIFFICULTY) => Some(None),
+            Some(name) => Some(Some(name.parse().map_err(|_| {
+                PlannerError::Parse(format!(
+                    "item {number} has unknown difficulty `{name}`; use one of {}, or \
+                     {NO_DIFFICULTY} to clear it",
+                    Difficulty::names()
+                ))
+            })?)),
+        };
+
         let mut labels = Vec::new();
         for label in item.labels {
             let label = label.trim();
@@ -463,6 +509,7 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             acceptance,
             priority,
             points: item.points,
+            difficulty,
             labels,
             existing_key,
             goal_item: item.goal_item,
@@ -1043,6 +1090,7 @@ mod tests {
 
     fn item(title: &str) -> RawItem {
         RawItem {
+            difficulty: None,
             title: title.to_string(),
             kind: None,
             priority: None,
@@ -1062,6 +1110,62 @@ mod tests {
             days: Some(7),
             requirements: None,
             items,
+        }
+    }
+
+    #[test]
+    fn a_plan_says_how_hard_its_items_are() {
+        let plan = |difficulty: &str| {
+            let item = format!(r#"{{"title":"work","difficulty":{difficulty}}}"#);
+            parse_plan(&format!(r#"{{"items":[{item}]}}"#), 7)
+        };
+        for (given, expected, label) in [
+            (r#""easy""#, Some(Some(Difficulty::Easy)), Some("easy")),
+            (r#"" Hard ""#, Some(Some(Difficulty::Hard)), Some("hard")),
+            (r#""none""#, Some(None), Some("none")),
+            ("\"\"", None, None),
+            ("null", None, None),
+        ] {
+            let plan = plan(given).expect(given);
+            assert_eq!(plan.items[0].difficulty, expected, "{given}");
+            assert_eq!(plan.items[0].difficulty_label(), label, "{given}");
+            let new = &plan.new_items()[0];
+            assert_eq!(new.difficulty, expected.flatten(), "{given}");
+        }
+        let error = plan(r#""tricky""#).expect_err("a name").to_string();
+        assert!(
+            error.contains(
+                "item 1 has unknown difficulty `tricky`; use one of easy, medium, hard, or none \
+                 to clear it"
+            ),
+            "{error}"
+        );
+    }
+
+    /// The board plans with this prompt, and an agent that splits requirements goes by the Skill.
+    #[test]
+    fn the_planner_and_the_skill_judge_the_difficulty_alike() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let today = jiff::civil::date(2026, 12, 29);
+        let prompt = system_prompt_with_skills(&board, today, None, &[], None);
+        let skill = include_str!("../../skills/herdr-scrum/SKILL.md");
+        let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (prompt, skill) = (one_line(&prompt), one_line(skill));
+        for rule in [
+            "one look tells how to change it",
+            "the way to do it is clear, and it takes code and tests",
+            "it has to be designed first, spans several modules, or involves concurrency, \
+             migrations or protocols",
+        ] {
+            assert!(prompt.contains(rule), "{rule} is not in the prompt");
+            assert!(skill.contains(rule), "{rule} is not in the skill");
+        }
+        for text in [&prompt, &skill] {
+            assert!(
+                text.contains("\"difficulty\": \""),
+                "no example of the plan has it"
+            );
         }
     }
 
@@ -1182,6 +1286,7 @@ mod tests {
                     acceptance: None,
                     priority: 2,
                     points: Some(3),
+                    difficulty: None,
                     labels: Vec::new(),
                     external_ref: None,
                     workspace_id: None,
@@ -1217,7 +1322,12 @@ mod tests {
         );
         assert!(prompt.contains("Existing backlog"));
         assert!(prompt.contains("## Product Goal\nBe the fastest notes app"));
-        assert!(prompt.contains("S-1 | task | P2 | 3 | Old backlog item"));
+        assert!(prompt.contains("S-1 | task | P2 | 3 | - | Old backlog item"));
+        let mut hard = backlog[0].clone();
+        hard.difficulty = Some(Difficulty::Hard);
+        let today = jiff::civil::date(2026, 12, 10);
+        let prompt = system_prompt_with_skills(&board, today, None, &[hard], None);
+        assert!(prompt.contains("S-1 | task | P2 | 3 | hard | Old backlog item"));
         assert!(prompt.contains("existing_key"));
     }
 

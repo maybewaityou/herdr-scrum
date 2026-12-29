@@ -469,7 +469,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   item back, or close or cancel its sprint, the saved commits go on its branch, and a machine
   that is online then sends its last state as well. Files that Git ignores are never sent, and no
   more than 16 MB at a time; `hub status` says what was left out. Both machines need this version.
-  The database moves to schema v51.
+  The database moves to schema v52.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 - `item start --queue`, and `s` on the board, take items that other machines work on, also
@@ -503,6 +503,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `assign = false`, no item can be assigned to that machine or started on it, and what waits for it
   in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, is only
   shown so far. `hub status`, `doctor` and the list of `M` show both.
+- An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
+  in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
+  list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
+  database moves to schema v51.
 
 ### Changed
 
@@ -751,6 +755,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   board shows the warning after `s` and `u` too, in Chinese on a Chinese board. `--queue`
   behaves as before, and an item dispatched to this computer does not warn at `item unblock`
   here, as its main machine keeps the count.
+- If the config file has a name that is no setting, the board, the warning of a command and
+  `doctor` say in which section it is. A setting that has ended up in a section although it
+  belongs to the whole file, as after a section that was inserted at the start, is to be moved
+  above the first `[...]`, and they say that too.
 
 ### Removed
 

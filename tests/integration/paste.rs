@@ -118,9 +118,9 @@ fn the_terminal_marks_pastes_only_while_the_board_is_on_the_screen() {
         "#!/bin/sh\necho EDITING\necho 'from the editor' > \"$1\"\n",
     );
 
-    // Enter on the description, the sixth field after the title, opens the editor.
+    // Enter on the description, the seventh field after the title, opens the editor.
     // Coming back, the board asks where the cursor is, which a terminal answers.
-    let output = desk.run_board("n\t\t\t\t\t\t\r\x1b[1;1R\x03");
+    let output = desk.run_board("n\t\t\t\t\t\t\t\r\x1b[1;1R\x03");
 
     let events: Vec<&str> = [PASTE_ON, PASTE_OFF, "EDITING"]
         .into_iter()

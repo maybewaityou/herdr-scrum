@@ -214,6 +214,7 @@ mod tests {
                     acceptance: None,
                     priority: 3,
                     points: Some(2),
+                    difficulty: None,
                     labels: Vec::new(),
                     external_ref: None,
                     workspace_id: None,

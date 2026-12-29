@@ -19,8 +19,8 @@ use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{
-    centered_rect_fixed, clear_popup, keep_in_range, max_scroll, padded, pending_label,
-    points_label,
+    centered_rect_fixed, clear_popup, difficulty_label, keep_in_range, max_scroll, padded,
+    pending_label, points_label,
 };
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
@@ -60,6 +60,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 ),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
+            difficulty_span(item),
         ]));
         lines.push(Line::from(item.title.clone()));
         // The panel is short, and these can be why the human has to act.
@@ -276,6 +277,16 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     frame.render_widget(text.scroll((offset, 0)), area);
 }
 
+/// What the first line says behind the points, if anybody has said how hard the item is.
+fn difficulty_span(item: &Item) -> Span<'static> {
+    let label = item.difficulty.map(difficulty_label);
+    let text = label.map(|label| format!("  ·  {label}"));
+    Span::styled(
+        text.unwrap_or_default(),
+        Style::default().add_modifier(Modifier::BOLD),
+    )
+}
+
 /// Read-only full-screen-ish popup for the selected item.
 ///
 /// It mirrors the Details panel but drops the ten-event cap, shows the
@@ -311,6 +322,7 @@ pub(super) fn draw_item_detail(
             ),
             Style::default().add_modifier(Modifier::BOLD),
         ),
+        difficulty_span(item),
     ]));
     lines.push(Line::from(Span::styled(
         item.title.clone(),

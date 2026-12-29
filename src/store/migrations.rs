@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 51;
+pub const SCHEMA_VERSION: i64 = 52;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -298,8 +298,13 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 51 {
         add_columns(conn, SCHEMA_V51_COLUMNS)?;
-        conn.execute_batch(SCHEMA_V51)?;
         conn.pragma_update(None, "user_version", 51)?;
+    }
+
+    if version < 52 {
+        add_columns(conn, SCHEMA_V52_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V52)?;
+        conn.pragma_update(None, "user_version", 52)?;
     }
 
     Ok(())
@@ -1393,7 +1398,11 @@ const SCHEMA_V49_COLUMNS: &[(&str, &str, &str)] = &[("shared_board", "machine_id
 /// restored.
 const SCHEMA_V50_COLUMNS: &[(&str, &str, &str)] = &[("machine", "without_live_since", "TEXT")];
 
-/// v51 (M16) records how far the work on an item has come at another Machine.
+/// v51 adds how hard an item is to get right, as [`crate::domain::Difficulty`] names it. NULL
+/// says that nobody has told. A backup has it with the rest of the item.
+const SCHEMA_V51_COLUMNS: &[(&str, &str, &str)] = &[("item", "difficulty", "TEXT")];
+
+/// v52 (M16) records how far the work on an item has come at another Machine.
 ///
 /// `saved_progress` is about the items that this computer has dispatched. Up to three rows
 /// belong to one, by their `state`: what has `arrived` in a message and whose commits still have
@@ -1414,10 +1423,10 @@ const SCHEMA_V50_COLUMNS: &[(&str, &str, &str)] = &[("machine", "without_live_si
 /// Like the Dispatches, neither is backed up or restored: the refs belong to one computer, and
 /// the Machine sends the next one by itself. The copies for other Machines leave them out too,
 /// because they change every few minutes although the board does not.
-const SCHEMA_V51_COLUMNS: &[(&str, &str, &str)] =
+const SCHEMA_V52_COLUMNS: &[(&str, &str, &str)] =
     &[("dispatch", "awaits_last", "INTEGER NOT NULL DEFAULT 0")];
 
-const SCHEMA_V51: &str = r#"
+const SCHEMA_V52: &str = r#"
 CREATE TABLE IF NOT EXISTS saved_progress (
   item_id INTEGER NOT NULL REFERENCES item(id),
   state TEXT NOT NULL CHECK(state IN ('arrived','saved','over')),

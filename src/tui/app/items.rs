@@ -177,6 +177,7 @@ impl App {
             acceptance: clean_option(&form.acceptance),
             priority: form.priority,
             points,
+            difficulty: form.difficulty,
             labels,
             external_ref: None,
             workspace_id: None,
@@ -495,11 +496,48 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::domain::Status;
+    use crate::domain::{Difficulty, Status};
     use crate::service::{sync_agents, your_turns};
-    use crate::tui::app::SpawnKind;
     use crate::tui::app::forms::{NoteAction, RenameForm};
     use crate::tui::app::test_support::*;
+    use crate::tui::app::{NewItemField, SpawnKind};
+
+    #[test]
+    fn the_new_item_form_sets_changes_and_clears_the_difficulty() {
+        let mut app = test_app();
+        let mut create = |keys: &[KeyCode]| {
+            app.request_new_item();
+            let form = app.view.new_item.as_mut().expect("the form");
+            form.title = "work".to_string();
+            form.field = NewItemField::Points;
+            app.key_new_item(KeyCode::Tab);
+            for key in keys {
+                if app.view.dropdown.is_some() {
+                    app.key_dropdown(*key);
+                } else {
+                    app.key_new_item(*key);
+                }
+            }
+            app.create_item_from_form();
+            let key = app.pending_select.take().expect("a new item");
+            let item = app.store.get_item(app.board.id, &key).expect("read");
+            item.expect("the item").difficulty
+        };
+        const DOWN: KeyCode = KeyCode::Down;
+        const ENTER: KeyCode = KeyCode::Enter;
+        assert_eq!(create(&[]), None);
+        // From the list, which has no difficulty on top and the hardest at the end.
+        assert_eq!(create(&[ENTER, DOWN, ENTER]), Some(Difficulty::Easy));
+        assert_eq!(
+            create(&[ENTER, DOWN, DOWN, DOWN, ENTER]),
+            Some(Difficulty::Hard)
+        );
+        // Changed again before it is created, and taken away.
+        let changed = [ENTER, DOWN, ENTER, ENTER, DOWN, ENTER];
+        assert_eq!(create(&changed), Some(Difficulty::Medium));
+        assert_eq!(create(&[KeyCode::Right, KeyCode::Left]), None);
+        assert_eq!(create(&[KeyCode::Left]), Some(Difficulty::Hard));
+    }
 
     /// The status line is all that shows at first why an item was not saved.
     #[test]

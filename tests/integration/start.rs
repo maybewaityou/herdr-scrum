@@ -289,7 +289,10 @@ fn a_broken_config_warns_instead_of_silently_changing_the_mode() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("require_commit"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("`[review]` has no setting `require_commit`\n"),
+        "stderr: {stderr}"
+    );
     assert!(stderr.contains("built-in defaults"), "stderr: {stderr}");
 
     let outcome: Value = serde_json::from_slice(&output.stdout).expect("valid json");

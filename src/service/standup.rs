@@ -417,6 +417,7 @@ mod tests {
             status,
             priority: 3,
             points: Some(2),
+            difficulty: None,
             sprint_id: None,
             workspace_id: None,
             pane_id: None,

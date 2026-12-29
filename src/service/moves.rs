@@ -798,6 +798,7 @@ pub(super) mod tests {
             acceptance: None,
             priority: 3,
             points: Some(2),
+            difficulty: None,
             labels: vec![],
             external_ref: None,
             workspace_id: None,

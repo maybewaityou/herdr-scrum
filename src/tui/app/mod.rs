@@ -427,20 +427,19 @@ impl App {
         let mut text = match error {
             ConfigError::Parse {
                 line: Some(line),
+                unknown,
                 source,
                 ..
-            } => match error.unknown_setting() {
-                Some(name) => status_text!(
-                    "config.toml, line {}: there is no setting `{}`; keeping the previous config",
-                    line,
-                    name
-                ),
-                None => status_text!(
+            } => {
+                let mistake = unknown
+                    .as_ref()
+                    .map_or_else(|| StatusText::verbatim(source.message()), StatusText::from);
+                status_text!(
                     "config.toml, line {}: {}; keeping the previous config",
                     line,
-                    source.message()
-                ),
-            },
+                    mistake
+                )
+            }
             _ => status_text!("config: {}; keeping the previous config", error),
         };
         if let Some(key) = self.view.keymap.key(KeyAction::EditConfig) {
@@ -947,10 +946,23 @@ mod tests {
         edit_config(&mut app, "workspace_mode = \"per-item\"\n");
         for (text, english, chinese) in [
             (
-                "# mine\n[ui]\ntheem = \"dark\"\n",
-                "config.toml, line 3: there is no setting `theem`; keeping the previous config \
+                "theem = \"dark\"\n",
+                "config.toml, line 1: there is no setting `theem`; keeping the previous config \
                  · press , to correct it",
-                "config.toml 第 3 行：没有 `theem` 这个设置；沿用之前的配置 · 按 , 修改",
+                "config.toml 第 1 行：没有 `theem` 这个设置；沿用之前的配置 · 按 , 修改",
+            ),
+            (
+                "# mine\n[ui]\ntheem = \"dark\"\n",
+                "config.toml, line 3: `[ui]` has no setting `theem`; keeping the previous config \
+                 · press , to correct it",
+                "config.toml 第 3 行：`[ui]` 里没有 `theem` 这个设置；沿用之前的配置 · 按 , 修改",
+            ),
+            (
+                "[machines.vps]\npriority = 1\nagent_language = \"zh\"\n",
+                "config.toml, line 3: `[machines.vps]` has no setting `agent_language`; move it \
+                 above the first `[...]`; keeping the previous config · press , to correct it",
+                "config.toml 第 3 行：`[machines.vps]` 里没有 `agent_language` 这个设置，\
+                 请把它移到第一个 `[...]` 之前；沿用之前的配置 · 按 , 修改",
             ),
             (
                 "[ui]\nmouse = 3\n",

@@ -927,6 +927,7 @@ fn forms(screens: &mut Screens) {
         NewItemField::Kind,
         NewItemField::Priority,
         NewItemField::Sprint,
+        NewItemField::Difficulty,
     ] {
         screens.overlay(Modal::Dropdown, &format!("{field:?}"), |view| {
             let form = NewItemForm {

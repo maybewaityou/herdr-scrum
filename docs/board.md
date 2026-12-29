@@ -101,8 +101,9 @@ The selected card has `▸` before its key and a background as wide as the colum
 selected entry of a list in an overlay looks the same, with a background as wide as the
 overlay.
 
-The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
-`◎` for one that serves the Sprint Goal.
+The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items, `◎` for one
+that serves the Sprint Goal, and `▽` for an easy and `▲` for a hard one. A card says nothing
+about a medium [difficulty](commands.md#difficulty) or about none; the details name each.
 
 An item that is [assigned to a machine](commands.md#machines) has the name of it below its
 title, also in Done. Each machine has a colour of its own, which stays the same for as long
@@ -388,15 +389,16 @@ Retrospective and the planner.
 ## Forms
 
 The TUI `n` key opens a full new-item form: Title, Kind, Priority, Sprint,
-Points, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab
+Points, Difficulty, Labels, Description, Acceptance and a Create button. Tab / Shift-Tab
 moves between fields.
 
-Kind / Priority / Sprint are dropdowns: Enter or Space opens the list, ↑/↓
+Kind / Priority / Sprint / Difficulty are dropdowns: Enter or Space opens the list, ↑/↓
 selects and Enter confirms (←/→ also cycles quickly). Description and
 Acceptance open `$EDITOR` for multi-line text, with a preview shown in the
 form. Enter on Create submits and Esc cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
-keeps the item unassigned.
+keeps the item unassigned. The [difficulty](commands.md#difficulty) can stay `not set`. To
+change or clear it later, edit the item with `e`, where it is a line of its own.
 
 ### Esc in a form
 

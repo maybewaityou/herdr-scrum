@@ -451,6 +451,7 @@ branch refs/heads/scrum/demo/s-12
             acceptance: None,
             priority: 3,
             points: None,
+            difficulty: None,
             labels: Vec::new(),
             external_ref: None,
             workspace_id: None,

@@ -137,7 +137,7 @@ impl Store {
         reused: &[ReusedItem],
     ) -> Result<(), StoreError> {
         let mut names: Vec<_> = new.iter().map(|item| item.machine.clone()).collect();
-        for ReusedItem { key, machine } in reused {
+        for ReusedItem { key, machine, .. } in reused {
             let item = self.get_item(board_id, key)?;
             // An assignment that stays as it is.
             if item.is_none_or(|item| item.machine != *machine) {
@@ -421,6 +421,7 @@ mod tests {
         let reuse = |key: &str, machine: Option<&str>| ReusedItem {
             key: key.to_string(),
             machine: machine.map(str::to_string),
+            difficulty: None,
         };
         let mut new = new_item("new", None);
         new.machine = Some("vps".to_string());
@@ -490,6 +491,7 @@ mod tests {
             kind: ItemKind::Task,
             priority: 2,
             points: None,
+            difficulty: None,
             description: None,
             acceptance: None,
             labels: Vec::new(),
@@ -505,6 +507,7 @@ mod tests {
         let reuse = |machine: &str| ReusedItem {
             key: "S-1".to_string(),
             machine: Some(machine.to_string()),
+            difficulty: None,
         };
         for (new, reused, name) in [
             (vec![assigned_to("new")], vec![], "new"),

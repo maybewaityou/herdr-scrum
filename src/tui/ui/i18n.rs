@@ -757,6 +757,7 @@ translations! {
         "Priority" => "优先级",
         "Sprint" => "冲刺",
         "Points" => "点数",
+        "Difficulty" => "难度",
         "Labels" => "标签",
         "Description" => "描述",
         "Acceptance" => "验收标准",
@@ -776,6 +777,12 @@ translations! {
         "  ({} lines)" => "  （{} 行）",
         "Start {}" => "启动 {}",
         "Review {}" => "审核 {}",
+        // Difficulties
+        "easy" => "简单",
+        "medium" => "中等",
+        "hard" => "困难",
+        "not set" => "未标明",
+        "no difficulty" => "不标难度",
         // Kinds
         "story" => "故事",
         "task" => "任务",
@@ -1468,8 +1475,10 @@ translations! {
         "config.toml, line {}: {}; keeping the previous config" => {
             "config.toml 第 {} 行：{}；沿用之前的配置"
         }
-        "config.toml, line {}: there is no setting `{}`; keeping the previous config" => {
-            "config.toml 第 {} 行：没有 `{}` 这个设置；沿用之前的配置"
+        "there is no setting `{}`" => "没有 `{}` 这个设置",
+        "`[{}]` has no setting `{}`" => "`[{}]` 里没有 `{}` 这个设置",
+        "`[{}]` has no setting `{}`; move it above the first `[...]`" => {
+            "`[{}]` 里没有 `{}` 这个设置，请把它移到第一个 `[...]` 之前"
         }
         "press {} to correct it" => "按 {} 修改",
         "edit the config: {}" => "修改配置：{}",

@@ -75,6 +75,45 @@ fn doctor_reports_a_broken_config_and_an_old_herdr() {
     assert!(stdout.contains("requires >= 0.9.5"), "stdout: {stdout}");
 }
 
+/// A section at the start of the file takes in the settings that were at the top of it.
+#[test]
+fn doctor_and_the_warning_of_a_command_say_where_a_misplaced_setting_belongs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    write_config(
+        &config,
+        "[machines.vps]\npriority = 1\nagent_language = \"zh\"\n",
+    );
+    let said = format!(
+        "parse {}: `[machines.vps]` has no setting `agent_language`; move it above the first \
+         `[...]`\nTOML parse error at line 3, column 1\n",
+        config.join("config.toml").display()
+    );
+    let run = |args: &[&str]| {
+        let output = herdr_scrum()
+            .args(args)
+            .current_dir(temp.path())
+            .env("HERDR_BIN_PATH", "/nonexistent/herdr")
+            .env("HERDR_PLUGIN_CONFIG_DIR", &config)
+            .env("HERDR_PLUGIN_STATE_DIR", &state)
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
+            .output()
+            .expect("run herdr-scrum");
+        assert!(output.status.success(), "{output:?}");
+        output
+    };
+
+    let doctor = run(&["doctor"]);
+    let stdout = String::from_utf8_lossy(&doctor.stdout);
+    let error = format!("config: ERROR {said}");
+    assert!(stdout.contains(&error), "stdout: {stdout}");
+
+    let command = run(&["item", "new", "first"]);
+    let stderr = String::from_utf8_lossy(&command.stderr);
+    let warning = format!("warning: {said}");
+    assert!(stderr.contains(&warning), "stderr: {stderr}");
+}
+
 #[test]
 fn doctor_names_overrides_for_boards_that_do_not_exist() {
     let temp = tempfile::tempdir().expect("tempdir");
