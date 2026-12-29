@@ -424,7 +424,8 @@ fn every_command_that_changes_the_board_names_the_main_machine_instead() {
         let args: Vec<&str> = command.split(' ').collect();
         let output = mini.run(&args);
         let says = String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() || !says.contains("note: this is board demo of mac as of ") {
+        if !output.status.success() || !says.contains("note: this is board demo of mac, up to date")
+        {
             wrong.push(format!("{command}: {output:?}"));
         }
     }

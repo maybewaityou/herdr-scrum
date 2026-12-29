@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
+use std::slice;
 
 use anyhow::{Context, anyhow, bail};
 use jiff::tz::TimeZone;
@@ -9,6 +10,7 @@ use super::watch::ago;
 use crate::config::Config;
 use crate::domain::{Board, JoinedBoard};
 use crate::herdr::PluginContext;
+use crate::service::joined_boards::CopyDoubt;
 use crate::service::{
     Refusal, RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo,
     joined_boards, received, repo_root, unsaved_repo_board,
@@ -76,17 +78,17 @@ pub fn look_up_board_of<'a>(
 /// The board for a command that only reads, and the store to read it from. It looks
 /// the same where there is none yet, and leaves neither a board nor a database behind.
 ///
-/// For the board of another Machine, that is the copy of it here. This says on the standard
-/// error how old that is.
+/// For the board of another Machine, that is a copy of it, for which this asks the Hub. It says on
+/// the standard error whether the copy is the newest.
 pub fn look_up_board(ctx: Ctx<'_>) -> anyhow::Result<(Store, Board)> {
     let (store, board) = look_up_place(ctx)?;
     shown_at(store, board)
 }
 
 /// What this computer shows in the place of its own `board`.
-fn shown_at(store: Store, board: Board) -> anyhow::Result<(Store, Board)> {
+fn shown_at(mut store: Store, board: Board) -> anyhow::Result<(Store, Board)> {
     match store.joined_board(board.id)? {
-        Some(joined) => read_copy(&store, &joined),
+        Some(joined) => read_copy(&mut store, &joined),
         None => Ok((store, board)),
     }
 }
@@ -114,33 +116,32 @@ pub fn guard_own(store: &Store, board: &Board) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read_copy(store: &Store, joined: &JoinedBoard) -> anyhow::Result<(Store, Board)> {
+fn read_copy(store: &mut Store, joined: &JoinedBoard) -> anyhow::Result<(Store, Board)> {
     let JoinedBoard {
         slug, main_machine, ..
     } = joined;
-    let trouble = joined_boards::trouble(store, joined);
+    let doubt = joined_boards::get_newest(store, slice::from_ref(joined)).pop();
+    let doubt = doubt.flatten();
     let copy = joined_boards::open_copy(store, joined)
         .with_context(|| format!("cannot open the copy of board {slug} from {main_machine}"))?;
     let Some(copy) = copy else {
-        let why = trouble.map_or_else(
-            || {
-                "one comes within seconds while the board is open (`herdr-scrum board`) and \
-                 both computers are connected to the hub"
-                    .to_string()
-            },
-            |trouble| trouble.to_string(),
-        );
+        let why = doubt.unwrap_or(CopyDoubt::NotInTime);
         bail!("there is no copy of board {slug} from {main_machine} here yet: {why}");
     };
-    let age = Timestamp::now().duration_since(copy.made_at);
-    eprintln!(
-        "note: this is board {slug} of {main_machine} as of {} ({} ago); it can only be changed \
-         there",
-        as_of(copy.made_at),
-        ago(age)
-    );
-    if let Some(trouble) = trouble {
-        eprintln!("warning: there may be a newer copy: {trouble}");
+    let at = as_of(copy.made_at);
+    let age = ago(Timestamp::now().duration_since(copy.made_at));
+    match doubt {
+        None => eprintln!(
+            "note: this is board {slug} of {main_machine}, up to date: nothing has changed there \
+             since {at} ({age} ago); it can only be changed there"
+        ),
+        Some(doubt) => {
+            eprintln!(
+                "note: this is board {slug} of {main_machine} only as of {at} ({age} ago); it can \
+                 only be changed there"
+            );
+            eprintln!("warning: there may be newer changes: {doubt}");
+        }
     }
     Ok((copy.store, copy.board))
 }

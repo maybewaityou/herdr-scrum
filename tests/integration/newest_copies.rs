@@ -1,0 +1,213 @@
+//! Commands that read the board of another machine: they get its newest copy first, and say
+//! whether there may be a newer one.
+
+use std::fs;
+use std::process::Output;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use jiff::SignedDuration;
+use rusqlite::Connection;
+use serde_json::Value;
+
+use crate::joined_boards::{LiveConnection, Machines, json_of, open_board};
+use crate::test_dispatch::{PANE, TestDispatch, received};
+use crate::test_hub::{Fault, TestHub};
+use crate::watch::Home;
+
+/// Act as if this computer had last asked for a copy long ago.
+fn forget_the_last_question(machines: &Machines) {
+    machines.hub.watch("demo", false);
+    let copies = fs::read_dir(machines.mini.path("state/copies")).expect("the copies");
+    for file in copies.map(|file| file.expect("a file").path()) {
+        if file.extension().is_some_and(|kind| kind == "asked") {
+            fs::remove_file(file).expect("remove");
+        }
+    }
+}
+
+/// How often `mini` has asked for the copy of a board.
+fn questions(hub: &TestHub) -> usize {
+    hub.times("boards.getCopy").len()
+}
+
+fn texts(output: Output) -> [String; 2] {
+    assert!(output.status.success(), "{output:?}");
+    [output.stdout, output.stderr].map(|text| String::from_utf8(text).expect("utf-8"))
+}
+
+#[test]
+fn a_command_shows_what_has_just_changed_on_the_main_machine() {
+    let (machines, [_mac_live, mini_live]) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    // Nothing on `mini` gets new copies by itself.
+    drop(mini_live);
+    let changes: [(&[&str], &[&str], &str); 3] = [
+        (&["item", "new", "third"], &["item", "list"], "third"),
+        (
+            &["item", "edit", "S-2", "--title", "renamed"],
+            &["item", "show", "S-2"],
+            "renamed",
+        ),
+        (
+            &["sprint", "edit", "--name", "another-name"],
+            &["boards"],
+            "another-name",
+        ),
+    ];
+    for (change, command, shows) in changes {
+        forget_the_last_question(&machines);
+        // Two copies are never closer together, and by then nobody is waiting for one.
+        sleep(Duration::from_millis(2_500));
+        mac.ok(change);
+        let [shown, says] = texts(mini.run(command));
+        assert!(shown.contains(shows), "{command:?}: {shown}{says}");
+        if command == ["boards"] {
+            assert!(shown.contains(" · on mac, up to date\n"), "{shown}");
+            assert_eq!(says, "");
+        } else {
+            let note = "note: this is board demo of mac, up to date: nothing has changed there \
+                        since ";
+            assert!(says.starts_with(note), "{says}");
+            assert!(!says.contains("warning"), "{says}");
+        }
+    }
+}
+
+#[test]
+fn a_command_does_not_wait_when_the_newest_copy_is_here() {
+    let (machines, _live) = Machines::joined();
+    let Machines { hub, mac, mini } = &machines;
+    let list = &["item", "list"][..];
+    // The first one may have to wait until it is clear that nothing has changed.
+    mini.ok(list);
+    for command in [list, &["boards", "--json"]] {
+        let before = questions(hub);
+        let [_, says] = texts(mini.run(command));
+        assert!(!says.contains("only as of"), "{says}");
+        assert_eq!(questions(hub), before + 1, "{command:?}");
+    }
+    assert_eq!(
+        json_of(mini, &["item", "list", "--json"]),
+        json_of(mac, &["item", "list", "--json"])
+    );
+
+    // While the board is open, the live connection gets every copy at once.
+    let mut board = open_board(mini);
+    board.wait_to_see("first on mac");
+    let is_silent = || {
+        let before = questions(hub);
+        let [_, says] = texts(mini.run(list));
+        assert!(says.contains(", up to date: "), "{says}");
+        questions(hub) == before
+    };
+    // The live connection itself asks now and then.
+    assert!((0..5).any(|_| is_silent()), "every command asks");
+    board.send("q");
+}
+
+#[test]
+fn a_command_says_why_there_may_be_newer_changes_and_does_not_wait() {
+    let (machines, live) = Machines::joined();
+    let Machines { hub, mini, .. } = &machines;
+    drop(live);
+    let list = &["item", "list"][..];
+    let json = mini.ok(&["item", "list", "--json"]);
+    // Runs a command, which asks only once, and returns what it says.
+    let run = |why: &str| {
+        forget_the_last_question(&machines);
+        let before = hub.requests().len();
+        for command in [list, &["boards"]] {
+            let asked = questions(hub);
+            let [shown, says] = texts(mini.run(command));
+            assert_eq!(questions(hub), asked + 1, "{command:?}: {says}");
+            if command == ["boards"] {
+                assert!(shown.contains(" · on mac, only as of "), "{shown}");
+                let warning = "warning: board demo of mac may have newer changes: ";
+                assert!(says.starts_with(&format!("{warning}{why}")), "{says}");
+            } else {
+                assert!(shown.contains("first on mac"), "{shown}");
+                let note = "note: this is board demo of mac only as of ";
+                assert!(says.starts_with(note), "{says}");
+                let warning = format!("\nwarning: there may be newer changes: {why}");
+                assert!(says.contains(&warning), "{says}");
+            }
+        }
+        hub.requests().len() - before
+    };
+
+    hub.last_seen("mac", SignedDuration::from_mins(5));
+    run("mac has been offline for 5m\n");
+    hub.fail(Some(Fault::Disconnect));
+    // It is not tried again, unlike by a command that needs the hub.
+    assert_eq!(run("the hub cannot be reached: "), 2);
+    assert_eq!(mini.ok(&["item", "list", "--json"]), json);
+    // That says nothing about the copy, so nobody finds it there later.
+    let status = json_of(mini, &["hub", "status", "--json"]);
+    assert_eq!(status["joined_boards"][0]["problem"], Value::Null);
+
+    hub.fail(Some(Fault::Silence));
+    let begun = Instant::now();
+    run("the hub did not answer in time");
+    let took = begun.elapsed() / 2;
+    let limit = Duration::from_secs(3)..Duration::from_secs(6);
+    assert!(limit.contains(&took), "{took:?}");
+}
+
+#[test]
+fn commands_on_an_own_board_or_on_an_item_that_is_here_ask_nobody() {
+    let machines = Machines::new();
+    let Machines { hub, mac, mini } = &machines;
+    let requests = hub.requests().len();
+    for command in [&["item", "list"][..], &["item", "show", "S-1"], &["boards"]] {
+        let [_, says] = texts(mac.run(command));
+        assert_eq!(says, "", "{command:?}");
+    }
+    assert_eq!(hub.requests().len(), requests, "the board is shared");
+
+    // S-1 came from `mac`, and its agent is at work on `mini`.
+    mini.ok(&["item", "new", "work"]);
+    mini.ok(&["item", "move", "S-1", "ready"]);
+    let [board, ..] = hub.board("demo");
+    let dispatch = TestDispatch {
+        board,
+        main_machine: hub.machine_id("mac"),
+        ..TestDispatch::default()
+    };
+    let database = Connection::open(mini.path("state/scrum.db")).expect("open");
+    received(&database, &dispatch);
+    fs::remove_dir_all(mini.path("demo")).expect("make room for a clone");
+    fs::create_dir(mini.path("demo")).expect("a directory");
+    machines.clone_for(mini, &[]);
+    let live = LiveConnection::of(mac);
+    mini.ok(&["boards", "join"]);
+    drop(live);
+    let requests = hub.requests().len();
+    for args in [
+        &["item", "show", "S-1"][..],
+        &["item", "block", "S-1", "--reason", "a question"],
+        &["item", "unblock", "S-1"],
+    ] {
+        let mut command = mini.command(args);
+        let [shown, says] = texts(command.env("HERDR_PANE_ID", PANE).output().expect("run"));
+        assert!(!says.contains("note: "), "{args:?}: {shown}{says}");
+    }
+    assert_eq!(hub.requests().len(), requests, "the agent works on its own");
+    // Anybody else sees the board of `mac`.
+    let [shown, says] = texts(mini.run(&["item", "show", "S-1"]));
+    assert!(shown.contains("first on mac"), "{shown}");
+    assert!(
+        says.starts_with("note: this is board demo of mac"),
+        "{says}"
+    );
+    assert!(hub.requests().len() > requests);
+
+    let alone = Home::new();
+    for command in [&["item", "list"][..], &["boards"]] {
+        let [_, says] = texts(alone.run(command));
+        assert_eq!(says, "", "{command:?}");
+    }
+    for file in ["state/copies", "state/scrum.hub-step.lock"] {
+        assert!(!alone.path(file).exists(), "{file}");
+    }
+}

@@ -151,8 +151,9 @@ notices if somebody has changed it, but it is not encrypted: whoever runs the hu
 it. The same goes for the commits of the [Base Branch](#the-base-branch-on-every-machine),
 which the hub gets once another machine has joined the board.
 
-**When it is sent.** Only while another machine has the board open, and only if the board
-has changed since the last copy. The [live
+**When it is sent.** Only while another machine has the board open, or has [read it with a
+command](#open-a-board-on-another-machine) in the last two and a half minutes, and only if the
+board has changed since the last copy. The [live
 connection](facilitator-and-notifications.md#live-connection) sends a change within seconds,
 with at least two seconds between two copies. Without it, the background timer does so once a
 minute. The board and the commands never wait for that.
@@ -229,7 +230,7 @@ read-only · main machine mac offline 5m · as of 14:02
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
 and charts. Each key and command that would change something is refused and says on which
 machine to do it. Commands that only read, such as `item list`, `item show`, `standup` and
-`report`, read the copy, and say on the standard error from when it is.
+`report`, get the newest copy and read that.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
 notifications, reminders and backups are up to the main machine alone. The only agents there are
@@ -242,6 +243,28 @@ change, so on a quiet board it may be hours ago although all is well. For this, 
 need the [live connection](facilitator-and-notifications.md#live-connection). With only the
 background timer, a change takes a minute or two. If this computer runs neither, the header says
 `not updated`. In both cases the status line says what to run.
+
+**How new it is for commands.** The board need not be open: a command that reads the board, and
+`boards`, ask the hub first. If nobody has looked from this computer in the last two and a half
+minutes, the main machine only makes a new copy now, and the command waits for that, for 3 seconds
+at most. After that, commands do not wait. On the standard error they say whether you see the
+latest:
+
+```text
+note: this is board demo of mac, up to date: nothing has changed there since 14:02 (3m ago); it can only be changed there
+```
+
+or only what was there at some time, and why:
+
+```text
+note: this is board demo of mac only as of 14:02 (3m ago); it can only be changed there
+warning: there may be newer changes: mac has been offline for 5m
+```
+
+Nobody waits for a main machine that is offline or a hub that is out of reach. If the network is
+slow, a command takes 3 seconds longer at most. A change that was made in the last two seconds may
+still be missing. On a main machine without a live connection it takes up to a minute, and the
+warning says so. Commands on your own boards never ask the hub.
 
 **When nothing new arrives.** The board goes on showing the last copy, and says from when it
 is. If the main machine is offline, or the hub is out of reach, it catches up by itself later. A
