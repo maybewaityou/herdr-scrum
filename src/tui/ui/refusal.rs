@@ -3,7 +3,7 @@
 use super::i18n::{lasted_label, status_label, translate};
 use super::status_text::{StatusText, status_text};
 use crate::domain::{Message, Status, TransitionError, Waiting};
-use crate::service::{NotStartable, Refusal};
+use crate::service::{GivenUp, NotStartable, Refusal};
 use crate::store::StoreError;
 use crate::tui::app::{KeyAction, Keymap, Lasted};
 
@@ -26,6 +26,9 @@ pub fn explain(error: &anyhow::Error, keymap: &Keymap) -> String {
     if let Some(waiting) = error.downcast_ref::<Waiting>() {
         let values = [waiting.agent.clone(), waiting.repo.clone()];
         return translate(&Message::new(waiting.assignment.waiting(), values));
+    }
+    if let Some(GivenUp(why)) = error.downcast_ref() {
+        return translate(why);
     }
     let by_store = error.downcast_ref::<StoreError>();
     match by_store.and_then(|error| refused_by_store(error, keymap)) {
@@ -498,7 +501,7 @@ pub(super) fn joined(messages: &[Message], separator: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::Assignment;
+    use crate::domain::{Assignment, event_note};
     use crate::tui::ui::in_chinese;
 
     /// What the board says about each error, in English and in Chinese.
@@ -850,6 +853,18 @@ mod tests {
             ),
         ];
         check(cases.map(|(refusal, english, chinese)| (refusal.into(), english, chinese)));
+    }
+
+    /// The Hub says why in its own words, which stay as they are.
+    #[test]
+    fn why_an_item_in_the_start_queue_was_given_up() {
+        let left = Message::new(event_note::HAS_LEFT, ["mini".to_string()]);
+        let by_hub = Message::verbatim("mini has left the board");
+        let cases = [
+            (left, "mini has left the board", "mini 已退出这块看板"),
+            (by_hub, "mini has left the board", "mini has left the board"),
+        ];
+        check(cases.map(|(why, english, chinese)| (GivenUp(why).into(), english, chinese)));
     }
 
     /// It is asked while it starts, whatever it is started for.

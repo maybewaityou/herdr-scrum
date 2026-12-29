@@ -82,6 +82,28 @@ fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
 }
 
+/// `mini` has just left the board, and only the hub knows. S-2 is dispatched with what was known
+/// before. The step that sends it hears that nobody can get it, and the human does right after.
+#[test]
+fn an_item_that_the_hub_does_not_take_is_up_to_the_human_at_once() {
+    let machines = with_limits("in_progress = 1");
+    let Machines { hub, mac, .. } = &machines;
+    machines.start_here(&["item", "start", "S-1", "S-2", "--queue"]);
+    assert_eq!(machines.keys(), ["S-1"]);
+    hub.leave("demo", "mini");
+    mac.configure("enabled = true\n[wip_limits]\nin_progress = 2\n");
+    mac.ok(&["sync"]);
+    assert!(machines.show("S-2")["dispatch"].is_object());
+
+    machines.tick();
+    assert_eq!(machines.show("S-2")["dispatch"], Value::Null);
+    let why = machines.history("S-2", "dispatch_failed");
+    assert_eq!(why.len(), 1);
+    assert!(why[0].contains("mini has left the board"), "{why:?}");
+    let told = mac.notifications();
+    assert!(told.contains("S-2"), "{told}");
+}
+
 /// `mini` has room for one, and `air` for any number. What was dispatched takes up room from that
 /// moment on.
 #[test]
