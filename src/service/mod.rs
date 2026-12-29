@@ -37,6 +37,8 @@ mod overview;
 pub mod planner;
 mod prepare;
 pub mod progress_back;
+#[cfg(test)]
+mod progress_tests;
 pub mod prompt;
 pub mod queue;
 pub mod received;

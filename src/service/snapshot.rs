@@ -104,8 +104,11 @@ impl Snapshot {
             return Err(NoChanges::TooLarge(size));
         }
 
+        // Even `write-tree` can run one, because it writes the index.
         let settings = without_hooks(worktree);
-        let mut add: Vec<&str> = settings.iter().map(String::as_str).collect();
+        let settings: Vec<&str> = settings.iter().map(String::as_str).collect();
+        let run = |args: &[&str]| self.run(worktree, &[&settings, args].concat());
+        let mut add = settings.clone();
         for setting in [
             // It would ask a process that watches the files for the real index.
             "core.fsmonitor=false",
@@ -131,8 +134,8 @@ impl Snapshot {
             finished(&add, Ok(output))?;
         }
 
-        let tree = self.run(worktree, &["write-tree"])?;
-        if tree == self.run(worktree, &["rev-parse", &format!("{tip}^{{tree}}")])? {
+        let tree = run(&["write-tree"])?;
+        if tree == run(&["rev-parse", &format!("{tip}^{{tree}}")])? {
             return Ok(None);
         }
         let text = format!("{about}: what was not committed at {now}");
@@ -258,5 +261,281 @@ fn copy_if_any(from: &Path, to: &Path) -> anyhow::Result<Option<SystemTime>> {
         Ok(modified) => Ok(Some(modified)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("copy {}", from.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use crate::service::bundle::tests::{commit, everything_in, identify};
+    use crate::service::bundle::{Bundle, Keep, take_out};
+    use crate::test_script::write_script;
+
+    const TIP: &str = "scrum/demo/s-1";
+
+    /// A repository, the worktree of an agent, and a clone on another computer.
+    struct Places {
+        dir: TempDir,
+        repo: PathBuf,
+        worktree: PathBuf,
+        there: PathBuf,
+        base: String,
+    }
+
+    fn run(repo: &Path, args: &[&str]) -> String {
+        let output = git(repo, args).unwrap_or_else(|error| panic!("{error:#}"));
+        line_of(&output)
+    }
+
+    fn now() -> Timestamp {
+        "2026-12-28T08:30:00Z".parse().expect("a time")
+    }
+
+    impl Places {
+        fn new() -> Self {
+            Self::with_hash("sha1")
+        }
+
+        fn with_hash(hash: &str) -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let place = |name: &str| dir.path().join(name);
+            let [repo, worktree, there] = ["repo", "worktree", "there"].map(place);
+            fs::create_dir(&repo).expect("mkdir");
+            run(
+                &repo,
+                &["init", "-q", "-b", "main", "--object-format", hash],
+            );
+            identify(&repo);
+            fs::write(repo.join(".gitignore"), "*.log\n").expect("write");
+            run(&repo, &["add", ".gitignore"]);
+            for name in ["kept", "changed", "removed"] {
+                commit(&repo, name);
+            }
+            let base = commit(&repo, "staged");
+            let clone = ["clone", "-q", text(&repo), text(&there)];
+            run(dir.path(), &clone);
+            let add = ["worktree", "add", "-q", "-b", TIP, text(&worktree)];
+            run(&repo, &add);
+            Self {
+                dir,
+                repo,
+                worktree,
+                there,
+                base,
+            }
+        }
+
+        fn write(&self, name: &str, content: &str) {
+            fs::write(self.worktree.join(name), content).expect("write");
+        }
+
+        fn tip(&self) -> String {
+            run(&self.worktree, &["rev-parse", "HEAD"])
+        }
+
+        fn changes(&self, snapshot: &Snapshot) -> Result<Option<Changes>, NoChanges> {
+            snapshot.changes(&self.worktree, &self.tip(), "S-1", now())
+        }
+
+        /// What there is to say about the worktree now.
+        fn look(&self) -> Option<Changes> {
+            let snapshot = Snapshot::new(&self.repo).expect("a repository");
+            self.changes(&snapshot).expect("look")
+        }
+
+        /// The files of `commit` in the other clone, once it has got them.
+        fn arrive(&self, snapshot: &Snapshot, commit: &str) -> BTreeMap<String, String> {
+            let file = self.dir.path().join("bundle");
+            let packed = snapshot.pack(commit, &self.base, &file).expect("pack");
+            let sha256 = packed.sha256.expect("something new");
+            let bundle = Bundle {
+                file: &file,
+                sha256: &sha256,
+            };
+            take_out(&self.there, Some(bundle), commit, Keep::AsObjects).expect("take out");
+            let list = ["ls-tree", "-r", "-z", "--name-only", commit];
+            let list = run(&self.there, &list);
+            let content = |name: &str| run(&self.there, &["show", &format!("{commit}:{name}")]);
+            let names = list.split_terminator('\0');
+            names
+                .map(|name| (name.to_string(), content(name)))
+                .collect()
+        }
+    }
+
+    fn text(path: &Path) -> &str {
+        path.to_str().expect("UTF-8")
+    }
+
+    #[test]
+    fn everything_that_is_not_committed_arrives_and_the_agent_notices_nothing() {
+        let places = Places::new();
+        commit(&places.worktree, "committed");
+        places.write("changed", "changed");
+        places.write("staged", "staged first");
+        run(&places.worktree, &["add", "staged"]);
+        places.write("staged", "then changed again");
+        fs::remove_file(places.worktree.join("removed")).expect("remove");
+        places.write("new", "new");
+        places.write("run.sh", "#!/bin/sh\n");
+        let run_sh = places.worktree.join("run.sh");
+        fs::set_permissions(run_sh, fs::Permissions::from_mode(0o755)).expect("chmod");
+        symlink("new", places.worktree.join("link")).expect("link");
+        places.write("debug.log", "ignored");
+        // Git writes this name in another way.
+        let odd = "\u{8bf4}\u{660e} \"1\"\n.md";
+        places.write(odd, "odd");
+        // Every hook that Git could run for any of this.
+        let ran = places.dir.path().join("ran");
+        for hook in [
+            "pre-commit",
+            "prepare-commit-msg",
+            "commit-msg",
+            "post-commit",
+            "post-index-change",
+            "reference-transaction",
+        ] {
+            let note = format!("#!/bin/sh\necho {hook} >> '{}'\n", ran.display());
+            write_script(places.repo.join(".git/hooks").join(hook), &note);
+        }
+        let before = [&places.repo, &places.worktree].map(|dir| everything_in(dir));
+
+        let snapshot = Snapshot::new(&places.repo).expect("a repository");
+        let changes = places.changes(&snapshot).expect("look");
+        let changes = changes.expect("something is not committed");
+        let files = places.arrive(&snapshot, &changes.commit);
+        drop(snapshot);
+
+        let after = [&places.repo, &places.worktree].map(|dir| everything_in(dir));
+        assert!(before == after, "something has changed");
+        assert!(!ran.exists(), "{}", fs::read_to_string(&ran).expect("ran"));
+        assert_eq!(changes.missing, None);
+        assert!(!files.contains_key("debug.log") && !files.contains_key("removed"));
+        for (name, content) in [
+            ("changed", "changed"),
+            ("staged", "then changed again"),
+            ("new", "new"),
+            ("link", "new"),
+            (odd, "odd"),
+        ] {
+            assert_eq!(files[name], content, "{name}");
+        }
+        assert_eq!(files["kept"], "kept".repeat(100));
+        assert_eq!(files["committed"], "committed".repeat(100));
+        let mode = run(&places.there, &["ls-tree", &changes.commit, "run.sh"]);
+        assert!(mode.starts_with("100755 "), "{mode}");
+
+        // It is on top of what is committed, which came with it.
+        let format = ["log", "-1", "--format=%P|%s|%an <%ae>|%cI", &changes.commit];
+        let expected = format!(
+            "{}|S-1: what was not committed at 2026-12-28T08:30:00Z|\
+             herdr-scrum <herdr-scrum@localhost>|2026-12-28T08:30:00Z",
+            places.tip()
+        );
+        assert_eq!(run(&places.there, &format).replace("+00:00", "Z"), expected);
+    }
+
+    #[test]
+    fn if_everything_is_committed_there_is_nothing_to_say() {
+        let places = Places::new();
+        assert_eq!(places.look(), None);
+        places.write("debug.log", "ignored");
+        // The same content once more, so that Git has to read it.
+        places.write("kept", &"kept".repeat(100));
+        assert_eq!(places.look(), None);
+
+        // It is only staged.
+        places.write("new", "new");
+        run(&places.worktree, &["add", "new"]);
+        let staged = places.look().expect("staged");
+        // The same files are recognized, however they got there.
+        run(&places.worktree, &["reset", "-q"]);
+        assert_eq!(places.look().expect("not staged"), staged);
+        places.write("new", "newer");
+        assert_ne!(places.look().expect("changed").tree, staged.tree);
+
+        run(&places.worktree, &["add", "new"]);
+        run(&places.worktree, &["commit", "-q", "-m", "new"]);
+        assert_eq!(places.look(), None);
+    }
+
+    #[test]
+    fn a_computer_without_a_name_for_commits_can_do_it_too() {
+        let places = Places::new();
+        for (key, value) in [
+            ("user.name", ""),
+            ("user.email", ""),
+            ("user.useConfigOnly", "true"),
+            ("commit.gpgSign", "true"),
+            ("gpg.program", "/usr/bin/false"),
+        ] {
+            run(&places.repo, &["config", key, value]);
+        }
+        let nothing = ["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "x"];
+        let refused = git(&places.worktree, &nothing).expect_err("nobody commits");
+        assert!(refused.to_string().contains("ident"), "{refused:#}");
+
+        places.write("new", "new");
+        assert!(places.look().is_some());
+    }
+
+    #[test]
+    fn other_kinds_of_repositories_work_as_well() {
+        let sha256 = Places::with_hash("sha256");
+        sha256.write("new", "new");
+        let snapshot = Snapshot::new(&sha256.repo).expect("a repository");
+        let changes = sha256.changes(&snapshot).expect("look").expect("changes");
+        assert_eq!(sha256.arrive(&snapshot, &changes.commit)["new"], "new");
+
+        // A clone without the older commits.
+        let mut shallow = Places::new();
+        let path = shallow.dir.path().join("shallow");
+        let from = format!("file://{}", shallow.repo.display());
+        let clone = ["clone", "-q", "--depth", "1", &from, text(&path)];
+        run(shallow.dir.path(), &clone);
+        identify(&path);
+        (shallow.repo, shallow.worktree) = (path.clone(), path);
+        shallow.write("new", "new");
+        let snapshot = Snapshot::new(&shallow.repo).expect("a repository");
+        let changes = shallow.changes(&snapshot).expect("look").expect("changes");
+        assert_eq!(shallow.arrive(&snapshot, &changes.commit)["new"], "new");
+    }
+
+    /// It would fill the disk and the connection, only to be too large in the end.
+    #[test]
+    fn what_is_far_too_large_is_not_even_read() {
+        let places = Places::new();
+        let video = File::create(places.worktree.join("video")).expect("create");
+        // It takes no room on the disk.
+        video.set_len(300 * 1024 * 1024).expect("a large file");
+        let snapshot = Snapshot::new(&places.repo).expect("a repository");
+        let why = places.changes(&snapshot).expect_err("too large");
+        assert_eq!(
+            why.to_string(),
+            "300 MB of files are not committed; is there one that belongs into `.gitignore`?"
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_does_not_keep_back_the_others() {
+        let places = Places::new();
+        places.write("new", "new");
+        places.write("secret", "secret");
+        let secret = places.worktree.join("secret");
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).expect("chmod");
+        if fs::read(&secret).is_ok() {
+            // The tests run as root.
+            return;
+        }
+        let snapshot = Snapshot::new(&places.repo).expect("a repository");
+        let changes = places.changes(&snapshot).expect("look").expect("changes");
+        let missing = changes.missing.as_deref().expect("one is missing");
+        assert!(missing.contains("secret"), "{missing}");
+        let files = places.arrive(&snapshot, &changes.commit);
+        assert!(files.contains_key("new") && !files.contains_key("secret"));
     }
 }

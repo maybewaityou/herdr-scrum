@@ -222,6 +222,10 @@ pub(super) mod tests {
                    SELECT id, 'm-{slug}', '', '', 'w9:t2' FROM new_item;
                  INSERT INTO received_prompt (id, dispatch, item_id, text, received_at)
                    SELECT 'p-{slug}', 'd-{slug}', id, 'go on', '' FROM new_item;
+                 INSERT INTO saved_progress (item_id, state, dispatch, commit_id, left_out, at, last)
+                   SELECT id, 'over', 'd-{slug}', '', 0, '', 0 FROM new_item;
+                 INSERT INTO sent_progress (dispatch) VALUES ('d-{slug}');
+                 INSERT INTO progress_message (id, dispatch) VALUES ('w-{slug}', 'd-{slug}');
                  INSERT INTO product_goal (board_id, text, created_at) VALUES ({id}, 'win', '');
                  INSERT INTO facilitator_mark VALUES ({id}, 'standup', 'today', '');
                  INSERT INTO board_workspace VALUES ({id}, 'socket', 'w9');
