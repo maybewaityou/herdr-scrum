@@ -4,6 +4,7 @@
 //! tests read what it is told.
 
 use std::fs;
+use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
@@ -43,7 +44,7 @@ impl Machines {
 
     fn keys_at_air(&self) -> Vec<String> {
         let starts = self.at_air();
-        let keys = starts.iter().map(|it| crate::dispatching::key(it));
+        let keys = starts.iter().map(crate::dispatching::key);
         keys.collect()
     }
 
@@ -251,6 +252,10 @@ fn what_a_machine_has_begun_goes_on_elsewhere_when_it_is_taken_out() {
     // It is seen, also by programs.
     let text = mac.ok(&["hub", "status"]);
     assert!(text.contains("away since "), "{text}");
+    assert!(
+        text.contains(": it gets no items until `herdr-scrum hub back mini`"),
+        "{text}"
+    );
     let there = machine(mac, "mini");
     assert_eq!(there["away"]["keep"], false);
     assert!(there["away"]["since"].is_string(), "{there}");
@@ -270,6 +275,50 @@ fn what_a_machine_has_begun_goes_on_elsewhere_when_it_is_taken_out() {
         &["item", "start", "S-6", "--anywhere", "--queue", "--json"],
     );
     assert_eq!(started["machine"], "mini", "{started}");
+}
+
+/// Without another machine it is this computer that goes on.
+#[test]
+fn an_item_can_go_on_at_the_main_machine() {
+    let machines = Machines::new(1, "");
+    let Machines { mac, mini, .. } = &machines;
+    list_agent(&mini.path("herdr.log"), AGENT, PANE, "working");
+    let commit = machines.work_at_mini(1, "one", "half");
+    wait_until_saved(&machines, "the work is saved", Value::is_object);
+    let said = mac.ok(&["hub", "away", "mini", "--yes"]);
+    assert!(
+        said.contains("on their way to another machine: S-1\n"),
+        "{said}"
+    );
+    let starts = |command: &String| command.contains(" item start-queued ");
+    wait_until("its turn comes here", || {
+        machines.pass_on();
+        tab_commands(mac).iter().any(starts)
+    });
+    run_last_tab(mac);
+    assert_eq!(status(mac, 1), "in_progress");
+    let shown = show(mac, 1);
+    assert_eq!(
+        (&shown["item"]["machine"], &shown["dispatch"]),
+        (&Value::Null, &Value::Null)
+    );
+    let worktrees = git(&mac.path("demo"), &["worktree", "list", "--porcelain"]);
+    let on_branch = format!("branch refs/heads/{}", branch(1));
+    let of_item = worktrees.split("\n\n").find(|it| it.contains(&on_branch));
+    let first = of_item.and_then(|it| it.lines().next());
+    let worktree = first.and_then(|it| it.strip_prefix("worktree "));
+    let worktree = Path::new(worktree.unwrap_or_else(|| panic!("a worktree: {worktrees}")));
+    assert_eq!(git(worktree, &["rev-parse", "HEAD"]), commit);
+    let draft = fs::read_to_string(worktree.join("draft"));
+    assert_eq!(draft.expect("what was not committed"), "half");
+    let went = events(mac, 1, "handed_over");
+    assert_eq!(went.len(), 1, "{went:?}");
+    assert!(
+        went[0].starts_with("from mini to mac, with the work as of "),
+        "{went:?}"
+    );
+    machines.pass_on();
+    assert_eq!(machines.told().len(), 1);
 }
 
 /// The lid is closed already.
@@ -326,7 +375,9 @@ fn a_machine_can_finish_what_it_has_before_it_goes() {
     assert_eq!(machine(mac, "mini")["away"]["keep"], true);
     let text = mac.ok(&["hub", "status"]);
     assert!(
-        text.contains("it finishes what it has and gets no new items"),
+        text.contains(
+            "it finishes what it has and gets no new items until `herdr-scrum hub back mini`"
+        ),
         "{text}"
     );
     mac.ok(&["item", "new", "work"]);

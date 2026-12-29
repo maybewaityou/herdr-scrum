@@ -199,6 +199,28 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_that_is_away_gets_no_items_until_it_is_back() {
+        let (mut store, board, config) = demo();
+        let first = ["S-1".to_string()];
+        assign_items(&mut store, &board, &config, &first, Some("air")).expect("assign");
+        for keep in [false, true] {
+            store.send_away("m_air", keep, "claude").expect("away");
+            let both = ["S-1", "S-2"].map(str::to_string);
+            let refused = assign_items(&mut store, &board, &config, &both, Some("air"));
+            let why = "air has been away for 0m and gets no new items";
+            assert_eq!(refused.expect_err("away").to_string(), why);
+            assert_eq!(machine(&store, &board, "S-2"), None);
+            let kept = assign_items(&mut store, &board, &config, &first, Some("air"));
+            kept.expect("it stays as it is");
+            let names = assignable_machines(&store, &board, &config).expect("machines");
+            assert!(!names.contains("air"), "{names:?}");
+        }
+        store.is_back("m_air").expect("back");
+        let second = ["S-2".to_string()];
+        assign_items(&mut store, &board, &config, &second, Some("air")).expect("assign");
+    }
+
+    #[test]
     fn a_plan_cannot_name_an_excluded_machine() {
         let (store, board, config) = demo();
         let guard = |item: &str| {

@@ -692,7 +692,7 @@ mod tests {
             }
             set(&store, "UPDATE dispatch SET agent = 'claude'");
 
-            assert_eq!(away(&mut store), [dispatch.key.clone()]);
+            assert_eq!(away(&mut store), std::slice::from_ref(&dispatch.key));
             let taken = item(&store, &board, &dispatch.key);
             assert_eq!(
                 (taken.status, taken.machine.as_deref()),
@@ -771,7 +771,7 @@ mod tests {
             &store,
             "UPDATE dispatch SET started_at = NULL; UPDATE item SET status = 'ready'",
         );
-        assert_eq!(away(&mut store), [dispatch.key.clone()]);
+        assert_eq!(away(&mut store), std::slice::from_ref(&dispatch.key));
         assert!(!waits(&store, &board, &dispatch.key));
     }
 
@@ -839,7 +839,7 @@ mod tests {
             2
         );
         let taken = store.hand_over(offline(true)).expect("hand over");
-        assert_eq!(keys(taken), [chosen.key.clone()]);
+        assert_eq!(keys(taken), std::slice::from_ref(&chosen.key));
         assert_eq!(
             notes(&store, &item(&store, &board, &chosen.key)),
             ["taken back from mini, which has been offline for 25m; it goes on elsewhere"]

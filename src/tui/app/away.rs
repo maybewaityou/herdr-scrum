@@ -130,3 +130,190 @@ impl App {
         self.view.info(status);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::domain::Status;
+    use crate::store::{Store, dispatched_to_mini};
+    use crate::tui::app::test_support::*;
+    use crate::tui::app::view::Modal;
+    use crate::tui::ui;
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(code, KeyModifiers::NONE);
+    }
+
+    fn ctrl_o(app: &mut App) {
+        app.handle_key(KeyCode::Char('o'), KeyModifiers::CONTROL);
+    }
+
+    /// The board of the Main Machine `mac`. Its first item is at `mini`, and the second one, which
+    /// is selected, has no machine.
+    fn board() -> App {
+        let mut app = test_app();
+        let board = app.board.clone();
+        dispatched_to_mini(&mut app.store, &board);
+        let other = app
+            .store
+            .create_item(board.id, &sample_new_item("work"), None);
+        let other = other.expect("item").key;
+        load_all_items(&mut app);
+        app.select_item(&other);
+        app
+    }
+
+    /// The board in Chinese. Each character of that is followed by a blank cell.
+    fn in_chinese(app: &App) -> String {
+        ui::in_chinese(|| shown(app)).replace(' ', "")
+    }
+
+    /// Whether `mini` is away, and if so, whether it finishes what it has.
+    fn away(store: &Store) -> Option<bool> {
+        let link = store.hub().expect("read").expect("a connection");
+        link.away("mini").map(|away| away.keep)
+    }
+
+    fn first(app: &App) -> (Status, Option<String>) {
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        (item.status, item.machine)
+    }
+
+    #[test]
+    fn the_list_sends_the_selected_machine_away_and_calls_it_back() {
+        let mut app = board();
+        press(&mut app, KeyCode::Char('M'));
+        for character in "min".chars() {
+            press(&mut app, KeyCode::Char(character));
+        }
+        ctrl_o(&mut app);
+        assert_eq!(app.view.active_modal(), Some(Modal::Away));
+        let shown = in_chinese(&app);
+        for part in ["让mini离开？", "-S-1·进行中", "mini不再得到新的工作项"] {
+            assert!(shown.contains(part), "no {part}: {shown}");
+        }
+        // Nothing has happened yet, and the filter is as it was.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.active_modal(), Some(Modal::Machines));
+        assert_eq!(
+            app.view.machine_picker.as_ref().expect("the list").input,
+            "min"
+        );
+        assert_eq!(
+            (away(&app.store), first(&app).0),
+            (None, Status::InProgress)
+        );
+
+        ctrl_o(&mut app);
+        // Not the key of a habit.
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.active_modal(), Some(Modal::Away));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.view.active_modal(), None);
+        let status = app.view.status.to_string();
+        assert!(
+            status.starts_with("mini is away; on their way to another machine: S-1"),
+            "{status}"
+        );
+        assert_eq!(away(&app.store), Some(false));
+        assert_eq!(first(&app), (Status::Ready, None));
+
+        app.reload();
+        app.select_item("S-2");
+        press(&mut app, KeyCode::Char('M'));
+        let shown = in_chinese(&app);
+        assert!(shown.contains("起离开"), "{shown}");
+        // It cannot be chosen.
+        for character in "mini".chars() {
+            press(&mut app, KeyCode::Char(character));
+        }
+        press(&mut app, KeyCode::Enter);
+        let status = app.view.status.to_string();
+        assert!(status.contains("mini has been away for "), "{status}");
+
+        press(&mut app, KeyCode::Char('M'));
+        press(&mut app, KeyCode::Char('i'));
+        press(&mut app, KeyCode::Char('n'));
+        ui::in_chinese(|| ctrl_o(&mut app));
+        assert_eq!(app.view.active_modal(), None);
+        assert_eq!(app.view.status, "mini 回来了，会再得到工作项");
+        assert_eq!(away(&app.store), None);
+    }
+
+    #[test]
+    fn the_question_about_an_item_at_a_machine_leads_there_as_well() {
+        let mut app = board();
+        app.select_item("S-1");
+        press(&mut app, KeyCode::Char('M'));
+        assert_eq!(app.view.active_modal(), Some(Modal::TakeBack));
+        ctrl_o(&mut app);
+        assert_eq!(app.view.active_modal(), Some(Modal::Away));
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.view.active_modal(), Some(Modal::TakeBack));
+
+        ctrl_o(&mut app);
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(app.view.active_modal(), None);
+        let status = "mini gets no new items; it finishes what it has";
+        assert!(
+            app.view.status.to_string().starts_with(status),
+            "{}",
+            app.view.status
+        );
+        assert_eq!(away(&app.store), Some(true));
+        assert_eq!(first(&app), (Status::InProgress, Some("mini".to_string())));
+
+        // It is back, from there too.
+        app.reload();
+        press(&mut app, KeyCode::Char('M'));
+        ctrl_o(&mut app);
+        assert_eq!(app.view.active_modal(), None);
+        assert_eq!(away(&app.store), None);
+    }
+
+    #[test]
+    fn this_computer_cannot_be_sent_away() {
+        let mut app = board();
+        press(&mut app, KeyCode::Char('M'));
+        for character in "mac".chars() {
+            press(&mut app, KeyCode::Char(character));
+        }
+        ctrl_o(&mut app);
+        assert_eq!(app.view.active_modal(), None);
+        let status = app.view.status.to_string();
+        assert!(status.starts_with("mac: mac is this computer"), "{status}");
+    }
+
+    /// The next key is meant for the question, so it stays and says how it is now.
+    #[test]
+    fn the_question_follows_what_happens_meanwhile() {
+        let mut app = board();
+        press(&mut app, KeyCode::Char('M'));
+        press(&mut app, KeyCode::Char('i'));
+        press(&mut app, KeyCode::Char('n'));
+        ctrl_o(&mut app);
+        let taken = app.store.take_back(app.board.id, &["S-1".to_string()]);
+        taken.expect("in a terminal");
+        app.reload();
+        assert_eq!(app.view.active_modal(), Some(Modal::Away));
+        assert!(
+            app.view
+                .away
+                .as_ref()
+                .expect("open")
+                .plan
+                .unfinished
+                .is_empty()
+        );
+        // Nothing is there to be kept.
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(app.view.active_modal(), Some(Modal::Away));
+        press(&mut app, KeyCode::Char('y'));
+        let status = app.view.status.to_string();
+        assert!(
+            status.starts_with("mini is away and gets no items"),
+            "{status}"
+        );
+    }
+}

@@ -511,6 +511,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   would be now, and the history says which one the queue chose. An item that you have assigned to a
   machine never goes to another one, and a start that fails is not tried elsewhere. The database
   moves to schema v53.
+- `hub away NAME`, or `Ctrl-O` in the list of `M`, takes a machine out for a while: it gets no new
+  items, and what is not finished there goes on at another machine from the last saved progress,
+  with uncommitted changes and before everything else in the start queue. The command first lists
+  the items. `--keep` lets the machine finish them, and `hub back NAME` ends it. With
+  `[machines.NAME] hand_over_after_mins`, that also happens by itself to items that the queue gave
+  to a machine, once it has been offline for that long. Without it, items wait as before. The
+  database moves to schema v54.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The

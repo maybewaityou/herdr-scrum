@@ -162,6 +162,8 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 
 17. **The connection to the hub is up to the human.** `hub status --json` says which machines
     there are, which are online and which one this computer is; use it to propose machines.
+    Run `hub away NAME`, which hands the unfinished items of a machine over to others, and `hub back
+    NAME` only when the user says that the machine leaves or is back.
     Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks
     (they are refused while items are at another machine: report which, and take none back),
     and never `hub run`, which launchd or systemd runs. Run `boards share`, `boards unshare`,
@@ -405,8 +407,8 @@ the board, it can only be changed on its main machine: ask the user to go on the
    - Without priorities, propose a machine for each item: one that is `online` and has room, or
      the one that has what the item needs. Only the user knows which tools are on which machine. Items for
      a machine that is `offline` wait until it is back; propose none for one that has
-     `never_connected` or `"assign": false`: the user wants nothing new there, and the commands
-     refuse it. An item can depend on one that is done on another machine.
+     `never_connected`, `"assign": false` or `away`: the user wants nothing new there, and the
+     commands refuse it. An item can depend on one that is done on another machine.
    - Decide for the user what is easy to change later, such as a file format, and say so
      below the table. Ask them before you show it only if the answer changes the split.
 
@@ -513,7 +515,7 @@ herdr-scrum item start S-20 S-21 S-22 S-23 --queue --json
 | Question | Where |
 |---|---|
 | How far is it? | `sprint current --json`: `status` and `machine` of each item |
-| What does an item wait for? | its `queued_start`: `waits_for` are the items. If that is empty, it waits for room, with `ahead` others before it, or `waits_until_online` says that its `machine` is offline. With `machine_choice`, the queue chooses the machine: `now` is the one it would be, and `waits_for` says what is missing if there is none |
+| What does an item wait for? | its `queued_start`: `waits_for` are the items. If that is empty, it waits for room, with `ahead` others before it, or `waits_until_online` says that its `machine` is offline, and `waits_until_back` that the user has sent it away. With `machine_choice`, the queue chooses the machine: `now` is the one it would be, and `waits_for` says what is missing if there is none |
 | Is its agent about to start on another machine? | its `dispatch`, while `started_at` is `null` |
 | Why has an item not started? | `item show KEY --json`: the last `queued_start_failed`, `dispatch_failed` or `start_failed` in `events` |
 | Is a machine there? | `hub status --json` |
@@ -527,8 +529,8 @@ These stay with the user, also after they have confirmed the table:
   follow-ups is up to them as well.
 - **What waits for them**: an item to accept, an agent with a question, a block, a start that
   failed. Say what it is about, but do not answer, accept or start it again for them.
-- **Changes to what they confirmed**: `item unqueue`, `item take-back`, another machine,
-  another order.
+- **Changes to what they confirmed**: `item unqueue`, `item take-back`, `hub away`, another
+  machine, another order.
 
 ### Report and clear a blocker
 

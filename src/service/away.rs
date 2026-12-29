@@ -514,4 +514,152 @@ pub mod tests {
             }
         }
     }
+
+    use std::fs;
+
+    use crate::store::dispatched_to_mini;
+    use crate::test_script::write_script;
+
+    /// The Main Machine `mac`, whose notifications end up in a file, with S-1 at `mini`.
+    fn mac() -> (tempfile::TempDir, Store, Board, Config) {
+        let temp = tempfile::tempdir().expect("a directory");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None);
+        let board = board.expect("board");
+        dispatched_to_mini(&mut store, &board);
+        let told = temp.path().join("told");
+        let notify = temp.path().join("notify");
+        let script = format!("#!/bin/sh\necho \"$1|$2\" >> '{}'\n", told.display());
+        write_script(&notify, &script);
+        let mut config = Config::default();
+        config.notifications.enabled = true;
+        config.notifications.command = Some(notify.display().to_string());
+        (temp, store, board, config)
+    }
+
+    /// This computer gets no items, so all have to wait.
+    fn not_here(config: &mut Config) {
+        let excluded: Config = toml::from_str("[machines.mac]\nassign = false\n").expect("config");
+        config.machines = excluded.machines;
+    }
+
+    fn told(temp: &tempfile::TempDir) -> Vec<String> {
+        let told = fs::read_to_string(temp.path().join("told")).unwrap_or_default();
+        told.lines().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn the_human_hears_once_what_became_of_the_items_or_what_they_wait_for() {
+        let (temp, mut store, _, mut config) = mac();
+        not_here(&mut config);
+        let sent = send_away(&mut store, &config, "mini", false).expect("away");
+        assert_eq!(sent.handed_over, ["S-1"]);
+        let now = Timestamp::now();
+        // It may still go on in a moment.
+        look_after(&mut store, &config, now).expect("the step");
+        look_after(&mut store, &config, now + SignedDuration::from_mins(3)).expect("the step");
+        assert_eq!(told(&temp), [""; 0]);
+        for minutes in [5, 6] {
+            let later = now + SignedDuration::from_mins(minutes);
+            look_after(&mut store, &config, later).expect("the step");
+        }
+        let expected = "herdr-scrum · demo|handed over from mini: S-1 waits for a machine (nothing \
+                        was saved, so it is begun anew)";
+        assert_eq!(told(&temp), [expected]);
+    }
+
+    #[test]
+    fn one_notification_that_cannot_be_sent_is_sent_later() {
+        let (temp, mut store, _, mut config) = mac();
+        not_here(&mut config);
+        send_away(&mut store, &config, "mini", false).expect("away");
+        let mut broken = config.clone();
+        broken.notifications.command = Some("/nonexistent/notify".to_string());
+        let later = Timestamp::now() + SignedDuration::from_mins(5);
+        let failed = look_after(&mut store, &broken, later).expect_err("nobody heard it");
+        assert!(failed.to_string().contains("could not be sent"), "{failed}");
+        look_after(&mut store, &config, later).expect("the step");
+        assert_eq!(told(&temp).len(), 1);
+    }
+
+    #[test]
+    fn the_notification_says_where_each_item_went_and_with_what() {
+        let at: Timestamp = "2026-12-29T09:30:00Z".parse().expect("a time");
+        let went = |key: &str, to: Option<&str>, with| WentOn {
+            turn: 1,
+            item_id: 1,
+            board_id: 1,
+            board: "demo".to_string(),
+            key: key.to_string(),
+            from: "mini".to_string(),
+            at,
+            is_queued: to.is_none(),
+            to: to.map(str::to_string),
+            is_not_started: false,
+            with,
+        };
+        let from = |left_out| WorkGoesOn::From { at, left_out };
+        let failed = WentOn {
+            is_not_started: true,
+            ..went("S-4", Some("air"), from(false))
+        };
+        let items = [
+            went("S-1", Some("air"), from(false)),
+            went("S-2", Some("mac"), from(true)),
+            went("S-3", None, WorkGoesOn::Unstarted),
+            failed,
+        ];
+        let clock = as_of(at);
+        assert_eq!(
+            text("mini", &items, false, &["S-9".to_string()]),
+            format!(
+                "handed over from mini: S-1 to air (work as of {clock}), S-2 to mac (committed work \
+                 as of {clock}; what was not committed was too large to send and is only on mini), \
+                 S-3 waits for a machine (no agent had started), S-4 did not start on air (work as \
+                 of {clock}); S-9 stays there, because you have chosen that machine"
+            )
+        );
+        assert!(text("mini", &items[..1], true, &[]).contains("demo S-1 to air"));
+    }
+
+    #[test]
+    fn the_notice_about_a_machine_that_is_offline_says_what_the_human_can_do() {
+        let (_temp, mut store, board, config) = mac();
+        let set = |text: &str| -> Config { toml::from_str(text).expect("config") };
+        let next = |store: &Store, config: &Config| {
+            let link = store.hub().expect("read").expect("a connection");
+            what_goes_on(store, &board, config, &link, "mini").expect("no error")
+        };
+        let by_hand = "`herdr-scrum hub away mini` has other machines go on with it";
+        assert_eq!(next(&store, &config).as_deref(), Some(by_hand));
+        let given = "S-1 stays there, because you have chosen that machine; `herdr-scrum hub away \
+                     mini` hands it over";
+        let after = set("[machines.mini]\nhand_over_after_mins = 45\n");
+        assert_eq!(next(&store, &after).as_deref(), Some(given));
+        // Nobody else gets items.
+        assert_eq!(next(&store, &set("[machines.mac]\nassign = false\n")), None);
+        // The human knows that it is not there.
+        let link = store.hub().expect("read").expect("a connection");
+        let id = link.machine("mini").expect("mini").id.clone();
+        store.send_away(&id, true, "claude").expect("away");
+        assert_eq!(next(&store, &config), None);
+    }
+
+    #[test]
+    fn a_name_that_leads_nowhere_changes_nothing() {
+        let (_temp, mut store, _, config) = mac();
+        let refused = |result: anyhow::Result<SentAway>| result.expect_err("refused").to_string();
+        let why = refused(send_away(&mut store, &config, "mimi", false));
+        assert!(why.contains("mimi"), "{why}");
+        let why = refused(send_away(&mut store, &config, "mac", false));
+        assert!(why.starts_with("mac is this computer"), "{why}");
+        let mut alone = Store::open_in_memory().expect("store");
+        let why = call_back(&mut alone, "mini")
+            .expect_err("refused")
+            .to_string();
+        assert!(
+            why.starts_with("this computer is not connected to a hub"),
+            "{why}"
+        );
+    }
 }

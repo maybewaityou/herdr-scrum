@@ -51,6 +51,7 @@ of the computer that you are looking at.
 | `[sprint_review]` `tag`, `tag_prefix` | a Git tag for each closed sprint | [Sprint Review](sprints.md#sprint-review) |
 | `[wip_limits]` `in_progress`, `review`, `machines` | when a move, start or unblock warns about too much work, and when queued items [start](working-with-agents.md#items-that-start-by-themselves) | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
 | `[machines.<name>]` `priority`, `assign` | which machines get new items, and which of them first | [Which machines get new items](machines.md#which-machines-get-new-items) |
+| `[machines.<name>]` `hand_over_after_mins` | after how many minutes offline other machines go on with the items of one; never without it | [When a machine is offline for too long](machines.md#when-a-machine-is-offline-for-too-long) |
 | `[facilitator]` `enabled`, `standup_at`, `approval_after_mins`, `impediment_after_hours` | reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
 | `[notifications]` `enabled`, `command` | desktop notifications | [Notifications](facilitator-and-notifications.md#notifications) |
 | `[backup]` `dir`, `interval_hours`, `keep` | automatic backups | [Backup and restore](commands.md#backup-and-restore) |
