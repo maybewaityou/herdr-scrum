@@ -2,9 +2,10 @@
 //! other Machines arrives here within seconds. launchd or systemd keeps it running, next to
 //! the Background Timer; see [`super::watch`].
 //!
-//! It only knows when. What there is to do then is [`hub::check_in`], which the Background
-//! Timer does as well. So nothing depends on this process: without it, everything only
-//! takes up to a minute longer.
+//! It only knows when: as soon as the Hub has something new, or this computer has and
+//! somebody calls [`wake`]. What there is to do then is [`hub::check_in`], which the
+//! Background Timer does as well. So nothing depends on this process: without it,
+//! everything only takes up to a minute longer.
 
 use std::collections::HashMap;
 use std::fs::{self, File, TryLockError};
@@ -38,6 +39,8 @@ struct Pace {
     least: Duration,
     /// How often to look whether the connection has changed or this build was replaced.
     look: Duration,
+    /// How often to look whether somebody has called [`wake`].
+    wake: Duration,
     stream: StreamPace,
 }
 
@@ -46,6 +49,7 @@ impl Pace {
         minute: Duration::from_secs(60),
         least: Duration::from_secs(1),
         look: Duration::from_secs(5),
+        wake: Duration::from_secs(1),
         stream: StreamPace::REAL,
     };
 }
@@ -193,9 +197,38 @@ pub(super) fn status(store: &Store) -> LiveStatus {
 /// Leave nothing behind about a connection that is over.
 pub(super) fn forget(store: &Store) {
     if let Some(database) = store.path() {
-        // At worst it shows an old problem later on.
+        // At worst it shows an old problem later on, or does a step too many.
         let _ = fs::remove_file(Record::path(database));
+        let _ = fs::remove_file(wake_path(database));
     }
+}
+
+/// Have the Live Connection do the step within a second or two, because this computer has
+/// something new for the others. The database has to have it already.
+///
+/// This does not wait for the step, and cannot fail. If the process does not run, nothing
+/// happens: it begins with a step when it starts, and until then the Background Timer does
+/// one every minute.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "S-110 and S-111 are the first items that have something new to do"
+    )
+)]
+pub fn wake(store: &Store) {
+    if let Some(database) = store.path()
+        && runs(database)
+    {
+        // At worst the step has to wait for the next minute.
+        let _ = File::create(wake_path(database));
+    }
+}
+
+/// This file is there if somebody has called [`wake`] since the last step began. As with
+/// [`Record`], an open board would notice anything in the database.
+fn wake_path(database: &Path) -> PathBuf {
+    database.with_file_name("hub-wake")
 }
 
 /// The step as the Background Timer does it: not if the Live Connection has just done it.
@@ -351,35 +384,54 @@ impl<Say: FnMut(&str)> Keeper<Say> {
     /// Listen until something happens, but not for long. Returns whether the step is due.
     fn listen(&mut self) -> Result<bool, ListenerEnded> {
         let Some(listener) = &self.listener else {
+            // Whoever calls `wake` now gets the step once this goes on.
             thread::sleep(self.pace.look);
             return Ok(false);
         };
-        let mut limit = self.due.saturating_duration_since(Instant::now());
-        limit = limit.min(self.pace.look);
-        while let Some(signal) = listener.wait(limit)? {
-            // What has come meanwhile leads to the same step.
-            limit = Duration::ZERO;
-            match signal {
-                Signal::Connected => {
-                    self.record.set_connected(true);
-                    self.log.is_over(STREAM);
-                    (self.log.say)("connected to the hub");
-                    self.due = self.due.min(self.free);
-                }
-                Signal::News => self.due = self.due.min(self.free),
-                Signal::Lost(error) => {
-                    if error.stop().is_some() {
-                        // The step finds out as well, and knows what is to be done.
+        let until = Instant::now() + self.pace.look;
+        loop {
+            let limit = self
+                .due
+                .min(until)
+                .saturating_duration_since(Instant::now());
+            let mut next = listener.wait(limit.min(self.pace.wake))?;
+            let is_quiet = next.is_none();
+            while let Some(signal) = next {
+                match signal {
+                    Signal::Connected => {
+                        self.record.set_connected(true);
+                        self.log.is_over(STREAM);
+                        (self.log.say)("connected to the hub");
                         self.due = self.due.min(self.free);
                     }
-                    let error = error.to_string();
-                    self.log.problem(STREAM, &error);
-                    self.record.set_connected(false);
-                    self.record.set_problem(error);
+                    Signal::News => self.due = self.due.min(self.free),
+                    Signal::Lost(error) => {
+                        if error.stop().is_some() {
+                            // The step finds out as well, and knows what is to be done.
+                            self.due = self.due.min(self.free);
+                        }
+                        let error = error.to_string();
+                        self.log.problem(STREAM, &error);
+                        self.record.set_connected(false);
+                        self.record.set_problem(error);
+                    }
                 }
+                // What has come meanwhile leads to the same step.
+                next = listener.wait(Duration::ZERO)?;
+            }
+            // Always before a step, never after it: whoever calls while it is under way may
+            // have something that it has missed.
+            if fs::remove_file(wake_path(&self.database)).is_ok() {
+                self.due = self.due.min(self.free);
+            }
+            let now = Instant::now();
+            if self.due <= now {
+                return Ok(true);
+            }
+            if !is_quiet || until <= now {
+                return Ok(false);
             }
         }
-        Ok(self.due <= Instant::now())
     }
 
     /// Plan the next step after this one, which is `Ok` with how soon that has to be.
@@ -440,6 +492,7 @@ impl<Say: FnMut(&str)> Log<Say> {
 mod tests {
     use super::*;
 
+    use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, channel};
     use std::thread::Scope;
@@ -447,6 +500,7 @@ mod tests {
     use serde_json::json;
 
     use crate::domain::HubLink;
+    use crate::process;
     use crate::test_hub::{Fault, STREAM, TestHub};
 
     /// More than any machine needs.
@@ -457,6 +511,7 @@ mod tests {
         minute: LONG,
         least: Duration::from_millis(5),
         look: Duration::from_millis(20),
+        wake: Duration::from_millis(5),
         stream: StreamPace {
             answer: LONG,
             silence: LONG,
@@ -612,7 +667,13 @@ mod tests {
         mac.hub.fail_streams(Some(Fault::Text(404, "")));
         thread::scope(|scope| {
             let minute = Duration::from_millis(50);
-            let running = mac.run(scope, Pace { minute, ..PACE });
+            let mut last: Option<Instant> = None;
+            let running = mac.run_with(scope, Pace { minute, ..PACE }, move |store| {
+                let now = Instant::now();
+                let last = last.replace(now);
+                assert!(last.is_none_or(|last| now - last >= minute), "too early");
+                hub::check_in(store, &Config::default())
+            });
             for _ in 0..3 {
                 running.wait_for_a_step();
             }
@@ -668,6 +729,106 @@ mod tests {
         });
     }
 
+    /// Calls [`wake`] in the process that the test below starts, and does nothing otherwise.
+    #[test]
+    fn wake_as_another_process() {
+        if let Some(database) = std::env::var_os("HERDR_SCRUM_TEST_WAKE") {
+            wake(&Store::open(Path::new(&database)).expect("store"));
+        }
+    }
+
+    #[test]
+    fn another_process_can_wake_it_and_no_board_loads_again() {
+        let mac = Computer::new();
+        let board = mac.store();
+        thread::scope(|scope| {
+            let running = mac.run(scope, Pace::REAL);
+            running.wait_for_a_step();
+            let version = board.data_version().expect("version");
+            // This computer may be busy with something else, but not every time.
+            let is_soon = (0..10).any(|_| {
+                let begun = Instant::now();
+                let output = process::output(
+                    Command::new(std::env::current_exe().expect("this test binary"))
+                        .arg("--exact")
+                        .arg("service::live_connection::tests::wake_as_another_process")
+                        .env("HERDR_SCRUM_TEST_WAKE", board.path().expect("a path")),
+                );
+                assert!(output.expect("run it").status.success());
+                running.wait_for_a_step();
+                begun.elapsed() < Duration::from_secs(2)
+            });
+            assert!(is_soon);
+            assert_eq!(board.data_version().expect("version"), version);
+            mac.stop();
+        });
+    }
+
+    #[test]
+    fn many_calls_lead_to_one_step_and_none_is_missed() {
+        let mac = Computer::new();
+        let store = mac.store();
+        let wake_often = || (0..50).for_each(|_| wake(&store));
+        thread::scope(|scope| {
+            // Long enough for all the calls.
+            let least = Duration::from_secs(1);
+            let (tell, begun) = channel();
+            let (go_on, may_end) = channel();
+            let _running = mac.run_with(scope, Pace { least, ..PACE }, move |_| {
+                tell.send(()).expect("tell");
+                may_end.recv_timeout(LONG).expect("the test goes on");
+                Ok(None)
+            });
+            let wait_for_a_step = || begun.recv_timeout(LONG / 2).expect("a step");
+            let end_step = || go_on.send(()).expect("it waits");
+
+            wait_for_a_step();
+            let version = store.data_version().expect("version");
+            // It may have missed what is new since it began.
+            wake_often();
+            end_step();
+            wait_for_a_step();
+            end_step();
+            // Between two steps.
+            wake_often();
+            wait_for_a_step();
+            end_step();
+            let more = begun.recv_timeout(least * 3 / 2);
+            assert!(more.is_err(), "nobody has called again");
+            assert_eq!(store.data_version().expect("version"), version);
+            mac.stop();
+        });
+    }
+
+    #[test]
+    fn nothing_happens_if_there_is_nobody_to_wake() {
+        wake(&Store::open_in_memory().expect("store"));
+
+        let mac = Computer::new();
+        let store = mac.store();
+        let nothing_happens = |when: &str| {
+            let seen = || {
+                let files = fs::read_dir(mac.dir.path()).expect("a directory");
+                let mut files: Vec<_> = files.map(|file| file.expect("a file").path()).collect();
+                files.sort();
+                (files, mac.hub.requests())
+            };
+            let before = seen();
+            wake(&store);
+            assert_eq!(seen(), before, "{when}");
+        };
+        nothing_happens("it has never run");
+        thread::scope(|scope| {
+            let running = mac.run(scope, PACE);
+            running.wait_for_a_step();
+            mac.stop();
+            running.end();
+        });
+        nothing_happens("it has ended");
+        hub::disconnect(&mut mac.store()).expect("disconnect");
+        nothing_happens("there is no connection");
+    }
+
     #[test]
     fn it_stops_when_only_the_human_can_help_and_goes_on_after_that() {
         let mac = Computer::new();
@@ -693,6 +854,7 @@ mod tests {
                 // One that was just under way may still arrive.
                 thread::sleep(PACE.look * 5);
                 let asked = mac.hub.requests().len();
+                wake(&mac.store());
                 thread::sleep(PACE.look * 10);
                 assert_eq!(mac.hub.requests().len(), asked, "{code}");
 
@@ -713,7 +875,9 @@ mod tests {
             assert_eq!(running.end(), End::Disconnected);
         });
         assert_eq!(mac.live().state, LiveState::Off);
-        assert!(!Record::path(&mac.dir.path().join("scrum.db")).exists());
+        for path in [Record::path, wake_path] {
+            assert!(!path(&mac.dir.path().join("scrum.db")).exists());
+        }
         let mut store = mac.store();
         let ended = keep_connected(&mut store, PACE, |_| Ok(None), || false, |_| {});
         assert_eq!(ended.expect("run"), End::NotConnected);
