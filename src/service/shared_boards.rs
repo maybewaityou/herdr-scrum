@@ -1,9 +1,10 @@
 //! Shared Boards on their Main Machine (ADR 0005): which ones the human shares, and the
 //! copies that other Machines see.
 //!
-//! The Hub only gets a copy while another Machine has the board open, and only if there is
-//! something new in it. That is part of the step that every Machine does at least once a
-//! minute, see [`super::hub::check_in`]. Neither the board nor any other command waits for it.
+//! The Hub only gets a copy while another Machine has the board open or has just read it with a
+//! command, and only if there is something new in it. That is part of the step that every Machine
+//! does at least once a minute, see [`super::hub::check_in`]. Neither the board nor any other
+//! command waits for it.
 
 use std::path::Path;
 use std::process::Command;

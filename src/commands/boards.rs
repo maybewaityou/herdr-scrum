@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{IsTerminal, Write};
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ use crate::commands::refusal::with_advice;
 use crate::config::{BackupConfig, Config};
 use crate::domain::{Board, JoinedBoard, ProductGoal, ProductGoalState, SprintProgress};
 use crate::output;
-use crate::service::joined_boards::{self, Joined, OpenedCopy};
+use crate::service::joined_boards::{self, CopyDoubt, Joined, OpenedCopy};
 use crate::service::watch::BackgroundTimer;
 use crate::service::{
     Backups, BoardOverview, JoinedOverview, automatic_backups, board_overview, delete_board,
@@ -60,7 +61,7 @@ struct ListedBoard {
     shared: Option<serde_json::Value>,
     /// `null` unless it is the board of another machine.
     joined: Option<serde_json::Value>,
-    /// Such as ` · on mac, as of 14:02`.
+    /// Such as ` · on mac, up to date` or ` · on mac, only as of 14:02`.
     #[serde(skip)]
     whence: String,
 }
@@ -77,7 +78,7 @@ struct ListedSprint {
 }
 
 impl ListedBoard {
-    fn new(overview: BoardOverview, today: Date) -> Self {
+    fn new(overview: BoardOverview, doubt: Option<&CopyDoubt>, today: Date) -> Self {
         let sprint = overview.sprint.map(|(sprint, progress)| ListedSprint {
             days_left: sprint.days_left(today),
             days_overdue: sprint.days_overdue(today),
@@ -98,7 +99,10 @@ impl ListedBoard {
                 let trouble = it.trouble.as_deref();
                 joined_json(&it.joined, it.made_at, trouble)
             }),
-            whence: overview.joined.as_ref().map_or_else(String::new, whence),
+            whence: overview
+                .joined
+                .as_ref()
+                .map_or_else(String::new, |joined| whence(joined, doubt)),
         }
     }
 
@@ -132,13 +136,14 @@ impl ListedBoard {
     }
 }
 
-/// Which Machine a joined board is from, and how old the numbers are.
-fn whence(overview: &JoinedOverview) -> String {
+/// Which Machine a joined board is from, and whether the numbers are the newest.
+fn whence(overview: &JoinedOverview, doubt: Option<&CopyDoubt>) -> String {
     let machine = &overview.joined.main_machine;
-    let copy = overview.made_at.map_or_else(
-        || "no copy yet".to_string(),
-        |at| format!("as of {}", as_of(at)),
-    );
+    let copy = match (overview.made_at, doubt) {
+        (None, _) => "no copy yet".to_string(),
+        (Some(_), None) => "up to date".to_string(),
+        (Some(at), Some(_)) => format!("only as of {}", as_of(at)),
+    };
     let warning = match overview.trouble {
         Some(_) => ", WARNING: see `hub status`",
         None => "",
@@ -159,15 +164,36 @@ fn overview(store: &Store, config: &Config, board: Board) -> anyhow::Result<Boar
     Ok(joined_overview(store, config, board, joined, copy)?)
 }
 
+/// Get the newest copies of those of these boards that show the board of another Machine. Says on
+/// the standard error which may not have everything and why, and returns that by their ids.
+fn newest_copies(store: &mut Store, boards: &[Board]) -> anyhow::Result<HashMap<i64, CopyDoubt>> {
+    let mut joined = store.joined_boards()?;
+    joined.retain(|joined| boards.iter().any(|board| board.id == joined.board_id));
+    let doubts = joined_boards::get_newest(store, &joined);
+    let doubts = joined.into_iter().zip(doubts);
+    let doubts = doubts.filter_map(|(joined, doubt)| Some((joined, doubt?)));
+    let doubts = doubts.map(|(joined, doubt)| {
+        let JoinedBoard {
+            slug, main_machine, ..
+        } = joined;
+        eprintln!("warning: board {slug} of {main_machine} may have newer changes: {doubt}");
+        (joined.board_id, doubt)
+    });
+    Ok(doubts.collect())
+}
+
 fn list(json: bool, archived: bool, config: &Config) -> anyhow::Result<()> {
-    let store = Store::open_default_for_reading().context("open scrum database")?;
+    let mut store = Store::open_default_for_reading().context("open scrum database")?;
     let today = ZonedDateTime::now().date();
-    let boards = store.list_boards()?.into_iter();
+    let mut boards = store.list_boards()?;
+    boards.retain(|board| board.archived_at.is_some() == archived);
+    let doubts = newest_copies(&mut store, &boards)?;
     let boards: Vec<ListedBoard> = boards
-        .filter(|board| board.archived_at.is_some() == archived)
+        .into_iter()
         .map(|board| {
+            let doubt = doubts.get(&board.id);
             let overview = overview(&store, config, board)?;
-            Ok(ListedBoard::new(overview, today))
+            Ok(ListedBoard::new(overview, doubt, today))
         })
         .collect::<anyhow::Result<_>>()?;
 
@@ -311,7 +337,7 @@ fn share(args: BoardsTargetArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else {
         println!("board {} is shared with your other machines", board.slug);
         println!(
-            "the hub gets a copy whenever one of them has it open; `herdr-scrum boards unshare \
+            "the hub gets a copy whenever one of them looks at it; `herdr-scrum boards unshare \
              {}` ends that",
             board.slug
         );
