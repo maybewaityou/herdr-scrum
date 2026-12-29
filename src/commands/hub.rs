@@ -7,7 +7,7 @@ use super::watch::ago;
 use crate::cli::{HubArgs, HubCommand, HubConnectArgs, HubNameArgs, HubStatusArgs};
 use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
-use crate::domain::{HubLink, Presence, SharedBoard};
+use crate::domain::{HubLink, MessageStatus, Presence, SharedBoard};
 use crate::output;
 use crate::service::hub::{self, HubStatus};
 use crate::service::live_connection::{self, End, LiveState, LiveStatus};
@@ -119,6 +119,7 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
         println!("  this computer: {}", link.name);
     }
     print_live(&status.live);
+    print_messages(&status.messages);
     if let Some(link) = &status.link {
         if status.problem.is_some()
             && let Some(at) = link.listed_at
@@ -167,6 +168,33 @@ fn print_live(live: &LiveStatus) {
     if let Some((at, problem)) = &live.last_problem {
         println!("    last problem, {} ago: {problem}", since(*at));
     }
+}
+
+/// What the other Machines have not been told yet, and what went wrong with a message.
+fn print_messages(messages: &MessageStatus) {
+    let since = |at| ago(Timestamp::now().duration_since(at));
+    match messages.oldest_unsent {
+        Some(oldest) => println!(
+            "  messages: {} not sent yet, the oldest for {}",
+            messages.unsent,
+            since(oldest)
+        ),
+        None => println!("  messages: all sent"),
+    }
+    if let Some((at, problem)) = &messages.last_problem {
+        println!("    last problem, {} ago: {problem}", since(*at));
+    }
+}
+
+fn messages_json(messages: &MessageStatus) -> serde_json::Value {
+    serde_json::json!({
+        "unsent": messages.unsent,
+        "oldest_unsent_at": messages.oldest_unsent.map(|at| at.to_string()),
+        "last_problem": messages.last_problem.as_ref().map(|(at, problem)| serde_json::json!({
+            "at": at.to_string(),
+            "message": problem,
+        })),
+    })
 }
 
 fn live_json(live: &LiveStatus) -> serde_json::Value {
@@ -267,6 +295,7 @@ fn status_json(status: Option<&HubStatus>) -> serde_json::Value {
             "message": problem.to_string(),
         })),
         "live_connection": live_json(&status.live),
+        "messages": messages_json(&status.messages),
         "clock_ahead_seconds": status.clock_ahead.map(|ahead| ahead.as_secs()),
         "listed_at": link.and_then(|link| link.listed_at).map(|at| at.to_string()),
         "machines": machines.collect::<Vec<_>>(),

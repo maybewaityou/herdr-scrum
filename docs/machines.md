@@ -81,6 +81,7 @@ $ herdr-scrum hub status
 hub: https://hub.example.com
   this computer: mac
   live connection: on for 3h
+  messages: all sent
   machines:
     mac   macos-aarch64  0.4.0  this computer
     mini  macos-aarch64  0.4.0  offline 12m
@@ -95,6 +96,7 @@ hub: https://hub.example.com
 - `live connection` says since when this computer is connected (`on`) or not (`down`), or
   that nothing keeps it connected (`off`). The line below it has the last problem, which may
   be over.
+- `messages` says whether the hub has all [messages](#messages-between-machines) from here.
 - `--json` has the same for programs. Neither shows the token or the key.
 
 ## Assign items
@@ -156,6 +158,30 @@ not answer, the board stays shared, and the command says so. Do this before you 
 board](commands.md#delete-a-board), which is refused otherwise, and before `hub disconnect`:
 that only ends it on this computer, and the hub keeps the copy until you revoke the machine.
 
+## Messages between machines
+
+What one machine has to tell another about a shared board goes through the hub as a message.
+This happens by itself, and no command waits for it.
+
+- **None gets lost.** A message stays in the database until the hub has it, and the hub keeps
+  it for up to 30 days until the other machine has it. If one of them is off, messages wait
+  and arrive in their order later.
+- **None is acted on twice**, also if a computer is switched off in the middle.
+- **They go first.** With the [live
+  connection](facilitator-and-notifications.md#live-connection) they arrive within seconds,
+  also while a large copy of a board is on its way, and without it within a minute or two. One
+  that cannot be dealt with yet only holds up those about the same item.
+- **Each is signed.** One that was changed on its way, or made up, is dropped, and you are
+  [told once](facilitator-and-notifications.md#notifications).
+
+`hub status` shows how many the hub does not have yet, and what went wrong last with one, in
+either direction. That may be over:
+
+```console
+  messages: 3 not sent yet, the oldest for 5m
+    last problem, 40s ago: the message `has` is not sent yet: the hub did not answer in time; check the network and whether the hub runs
+```
+
 ## Remove a machine
 
 On the first machine, `hub revoke` has the hub accept nothing any more from another one:
@@ -192,11 +218,15 @@ for a hub on the same computer, because the token would cross the network unencr
 | The hub does not accept this computer any more | It was revoked. Get a new code and run `hub connect` again. |
 | herdr-scrum or the hub is too old | Update the one that is named, then run `hub status`. |
 | The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
+| A message is not signed with the key of your machines | If the machine that is named was invited by an earlier first machine, revoke it and invite it again. If not, somebody has changed the message in the hub: find out who can get at it. |
+| A machine does not understand a message | Update herdr-scrum on both computers. |
+| The hub has refused a message, or a file that came with one is damaged or lost | Update the hub and herdr-scrum. The text names the item that the message is about. |
 | The live connection does not run | Run `herdr-scrum watch install`. Until then, changes arrive once a minute. |
 
 - A hub that does not answer never holds up your boards: the background timer syncs them
-  first, and then gives the hub 5 seconds, and 20 more if there are copies of [shared
-  boards](#share-a-board) to send. If the live connection is asking the hub just then, the
+  first, and then gives the hub 5 seconds. If there are files that belong to
+  [messages](#messages-between-machines), or copies of [shared boards](#share-a-board), each
+  of the two gets about 20 more, and the rest follows a minute later. If the live connection is asking the hub just then, the
   timer waits for that instead, but no longer than 10 seconds.
 - When only you can solve it, because the machine was revoked or a version is too old, this
   computer stops asking and [tells you once](facilitator-and-notifications.md#notifications).

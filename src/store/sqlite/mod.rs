@@ -28,8 +28,10 @@ mod follow_ups;
 mod goals;
 mod hub;
 mod items;
+mod machine_commits;
 mod machines;
 mod merge_queue;
+mod messages;
 mod metrics;
 mod relations;
 mod restore;
@@ -56,6 +58,7 @@ pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
 pub use self::merge_queue::NewMerge;
+pub use self::messages::Handling;
 pub use self::metrics::ItemTiming;
 pub use self::relations::ItemDependency;
 pub use self::restore::RestorePayload;
@@ -260,7 +263,9 @@ mod tests {
             include_str!("goals.rs"),
             include_str!("hub.rs"),
             include_str!("items.rs"),
+            include_str!("machine_commits.rs"),
             include_str!("machines.rs"),
+            include_str!("messages.rs"),
             include_str!("metrics.rs"),
             include_str!("relations.rs"),
             include_str!("restore.rs"),

@@ -4,8 +4,9 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
+use super::messages::forget_messages;
 use super::{Store, parse_rfc3339};
-use crate::domain::{CopyProblem, SharedBoard};
+use crate::domain::{Failure, SharedBoard};
 
 const SHARED_BOARDS: &str =
     "SELECT s.*, b.slug FROM shared_board s JOIN board b ON b.id = s.board_id";
@@ -25,7 +26,7 @@ fn map_shared_board(row: &Row<'_>) -> rusqlite::Result<SharedBoard> {
         copied_sha256: row.get("copied_sha256")?,
         problem: problem
             .zip(times)
-            .map(|(text, (at, retry_at))| CopyProblem { text, at, retry_at }),
+            .map(|(text, (at, retry_at))| Failure { text, at, retry_at }),
     })
 }
 
@@ -53,9 +54,14 @@ impl Store {
     }
 
     /// Record that the board is shared, as `hub_id`. What is known about its copies stays
-    /// if the Hub knew the board by that id before.
+    /// if the Hub knew the board by that id before; otherwise nothing that was to be sent for
+    /// it can arrive any more.
     pub fn share_board(&mut self, board_id: i64, hub_id: &str) -> Result<(), StoreError> {
-        self.conn.execute(
+        let tx = self.write_tx()?;
+        if let Some(before) = shared_board(&tx, board_id)?.filter(|it| it.hub_id != hub_id) {
+            forget_messages(&tx, Some(&before.hub_id))?;
+        }
+        tx.execute(
             "INSERT INTO shared_board (board_id, hub_board_id) VALUES (?1, ?2)
              ON CONFLICT (board_id) DO UPDATE SET
                copied_at = CASE WHEN hub_board_id = ?2 THEN copied_at END,
@@ -63,13 +69,21 @@ impl Store {
                hub_board_id = ?2, problem = NULL, failed_at = NULL, retry_at = NULL",
             params![board_id, hub_id],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
-    /// Record that the board is not shared any more. `false` if it was not.
+    /// Record that the board is not shared any more, and forget what was to be sent for it.
+    /// `false` if it was not.
     pub fn unshare_board(&mut self, board_id: i64) -> Result<bool, StoreError> {
-        let delete = "DELETE FROM shared_board WHERE board_id = ?1";
-        Ok(self.conn.execute(delete, [board_id])? > 0)
+        let tx = self.write_tx()?;
+        let Some(shared) = shared_board(&tx, board_id)? else {
+            return Ok(false);
+        };
+        tx.execute("DELETE FROM shared_board WHERE board_id = ?1", [board_id])?;
+        forget_messages(&tx, Some(&shared.hub_id))?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Record that the Hub has a copy of the board from `at`, with this in it. It does
@@ -94,7 +108,7 @@ impl Store {
     pub fn record_copy_problem(
         &mut self,
         board: &SharedBoard,
-        problem: Option<&CopyProblem>,
+        problem: Option<&Failure>,
     ) -> Result<(), StoreError> {
         self.conn.execute(
             "UPDATE shared_board SET problem = ?3, failed_at = ?4, retry_at = ?5

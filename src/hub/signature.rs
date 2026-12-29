@@ -40,13 +40,6 @@ impl Signed<'_> {
     }
 
     /// Whether somebody with the `key` has signed exactly this.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "S-110 is the first item that receives something signed"
-        )
-    )]
     pub fn verify(&self, key: &Secret, signature: &str) -> Result<(), SignatureError> {
         let tag = from_hex(signature).ok_or(SignatureError::Wrong)?;
         // This takes as long for a signature that is nearly right as for any other.

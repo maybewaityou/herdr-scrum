@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -18,6 +19,10 @@ use crate::domain::{Machine, machine_name};
 /// The version of the protocol that is spoken here.
 pub const PROTOCOL: u32 = 1;
 
+/// The longest answer that is read. As many messages as the Hub hands over at once have to fit,
+/// each as long as it may be, also after JSON has been put into JSON.
+const LONGEST_ANSWER: u64 = 64 * 1024 * 1024;
+
 /// The longest text of the Hub that is shown.
 const LONGEST_TEXT: usize = 200;
 
@@ -27,7 +32,7 @@ pub struct Hub {
     pub(super) agent: Agent,
     pub(super) url: HubUrl,
     token: Secret,
-    deadline: Instant,
+    deadline: Cell<Instant>,
 }
 
 /// What the Hub says to a Machine that checks in.
@@ -122,7 +127,7 @@ impl Hub {
             agent: config.build().new_agent(),
             url: url.clone(),
             token: token.clone(),
-            deadline: Instant::now() + limit,
+            deadline: Cell::new(Instant::now() + limit),
         }
     }
 
@@ -132,8 +137,17 @@ impl Hub {
             agent: self.agent.clone(),
             url: self.url.clone(),
             token: self.token.clone(),
-            deadline: Instant::now() + limit,
+            deadline: Cell::new(Instant::now() + limit),
         }
+    }
+
+    /// Do something else in the middle of what is asked of this one. The time that it takes
+    /// does not count.
+    pub fn meanwhile<T>(&self, work: impl FnOnce() -> T) -> T {
+        let begun = Instant::now();
+        let done = work();
+        self.deadline.set(self.deadline.get() + begun.elapsed());
+        done
     }
 
     /// Say that this computer is online, and learn who it is to the Hub.
@@ -243,7 +257,9 @@ impl Hub {
     }
 
     pub(super) fn time_left(&self) -> Duration {
-        self.deadline.saturating_duration_since(Instant::now())
+        self.deadline
+            .get()
+            .saturating_duration_since(Instant::now())
     }
 
     pub(super) fn send(
@@ -290,7 +306,11 @@ impl Hub {
     pub(super) fn data_of(&self, response: Response<Body>) -> Result<Option<Value>, HubError> {
         let (head, mut body) = response.into_parts();
         let status = head.status.as_u16();
-        let text = body.read_to_string().map_err(|error| self.failed(&error))?;
+        let text = body
+            .with_config()
+            .limit(LONGEST_ANSWER)
+            .read_to_string()
+            .map_err(|error| self.failed(&error))?;
         match serde_json::from_str::<Answer>(&text) {
             Ok(answer) if answer.code == "OK" && head.status.is_success() => Ok(answer.data),
             Ok(answer) => {

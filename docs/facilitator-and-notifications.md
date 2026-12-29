@@ -80,6 +80,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | A Finalizer [stopped without a result](review-and-merge.md#when-a-finalizer-stops-without-a-result) | `[notifications] enabled` |
 | An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
 | The [hub](machines.md#when-something-is-wrong) does not accept this computer any more, or one of the two is too old | `[notifications] enabled` |
+| A [message](machines.md#messages-between-machines) between your machines was changed on its way, refused by the hub, or has lost its file | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 
@@ -120,9 +121,9 @@ This has launchd (macOS) or a systemd user timer (Linux) run a short process eve
 minute, from now on and after every login. It syncs all boards like
 `sync --all-boards`, with automatic backups, and runs the Facilitator on the boards
 that have it on. If this computer is connected to a [hub](machines.md), it then says that
-the computer is online, asks for the others and sends the copies of [shared
-boards](machines.md#share-a-board) that somebody is looking at. It reads the configuration
-each time, so changes apply at once.
+the computer is online, asks for the others, exchanges messages with them and sends the
+copies of [shared boards](machines.md#share-a-board) that somebody is looking at. It reads
+the configuration each time, so changes apply at once.
 
 - You install it once. Plugin updates move it to the new version.
 - `watch status` shows whether it works, when it last ran and where its output is:

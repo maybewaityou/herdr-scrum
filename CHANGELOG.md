@@ -335,6 +335,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   where it stopped. `hub status` shows when the last copy arrived and why one did not. Boards
   that are not shared never leave the computer, and a slow hub never holds up the board or a
   command. The database moves to schema v37.
+- Machines that share a board can tell each other what they need to know, with signed messages
+  through the hub. A message is written together with the change that it is about, waits in the
+  database while the hub does not answer, and has its effect exactly once on the other side,
+  even if a computer is switched off in between. With the live connection it arrives within
+  seconds, also while a large copy is on its way. What cannot be handled yet only holds up
+  messages about the same item. One that somebody has changed is dropped, and you are told
+  once. `hub status` shows how many messages the hub does not have yet, since when, and what
+  went wrong last. Nothing is dispatched to other machines with this yet. The database moves to
+  schema v38.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 
