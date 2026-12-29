@@ -677,10 +677,10 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 sources.push(format!("review {}", if met { "met" } else { "unmet" }));
             }
             if let Some(passed) = entry.check_passed {
-                sources.push(format!(
-                    "check {}",
-                    if passed { "passed" } else { "failed" }
-                ));
+                let passed = if passed { "passed" } else { "failed" };
+                let machine = entry.check_machine.as_deref();
+                let machine = machine.map(|machine| format!(" on {machine}"));
+                sources.push(format!("check {passed}{}", machine.unwrap_or_default()));
             }
             let sources = if sources.is_empty() {
                 String::new()

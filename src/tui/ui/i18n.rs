@@ -967,8 +967,11 @@ translations! {
         "review ✗" => "审核 ✗",
         "check ✓" => "校验 ✓",
         "check ✗" => "校验 ✗",
+        "check on {} ✓" => "在 {} 上校验 ✓",
+        "check on {} ✗" => "在 {} 上校验 ✗",
         "`{}` exit {}" => "`{}` 退出码 {}",
         "`{}` did not finish" => "`{}` 没有运行完",
+        "`{}` failed on {}" => "`{}` 失败，机器：{}",
         "{} pts" => "{} 点",
         " Move {} · from {} " => " 移动 {} · 从“{}” ",
         // Overlay titles and buttons
@@ -1545,6 +1548,9 @@ translations! {
          or set workspace_mode = \"shared\" or \"per-item\"; this is not one: {}" => {
             "worktree 模式需要 Git 仓库；请改用 Git 仓库的看板，\
              或设置 workspace_mode = \"shared\" 或 \"per-item\"；这里不是 Git 仓库：{}"
+        }
+        "{} has no worktree on this machine, so its checks cannot run here" => {
+            "{} 在这台机器上没有 worktree，无法在这里运行校验"
         }
         "{} needs a worktree of its own; this is not a Git working tree: {}" => {
             "{} 必须有自己的 worktree；这里不是 Git 仓库：{}"

@@ -613,7 +613,9 @@ fn dod_gate(
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
         match super::dod::check_dir(board, item, config.workspace_mode_of(board, item)) {
-            Some(dir) => {
+            Err(refusal) if dod.enforce == Enforce::Block => return Err(refusal.into()),
+            Err(refusal) => outcome.warn([refusal.to_string()]),
+            Ok(Some(dir)) => {
                 let checks = Checks::plan(store, dod, item, dir)?;
                 // A human may take over while the checks of Automatic Review run.
                 let mut wanted = || match options.accepting {
@@ -629,7 +631,7 @@ fn dod_gate(
                 }
                 outcome.dod_checks.push((item.key.clone(), results));
             }
-            None => outcome.warn([format!(
+            Ok(None) => outcome.warn([format!(
                 "{}: Definition of Done checks skipped; the board has no repository checkout",
                 item.key
             )]),

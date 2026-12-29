@@ -149,6 +149,10 @@ pub enum Refusal {
     #[error("{key} needs a worktree of its own, but {repo} is not a Git working tree")]
     NeedsWorktree { key: String, repo: String },
 
+    /// The main checkout holds something else than the work on it.
+    #[error("{key} has no worktree on this machine, so its checks cannot run here")]
+    NoWorktree { key: String },
+
     #[error(
         "no base branch: the main checkout of {repo} is not on a branch; \
          set [worktree] base_branch"

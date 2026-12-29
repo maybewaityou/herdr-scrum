@@ -68,16 +68,22 @@ pub struct DodCheckResult {
     /// result then says nothing certain about any commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// The Machine that ran it, if that was another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// How a check failed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CheckFailure {
     pub command: String,
-    /// `None` when the command did not finish.
+    /// `None` when the command did not finish, and when another Machine ran it.
     pub exit_code: Option<i32>,
     /// The end of what it printed.
     pub output: String,
+    /// See [`DodCheckResult::machine`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 impl CheckFailure {
@@ -86,15 +92,18 @@ impl CheckFailure {
             command: result.command.clone(),
             exit_code: result.exit_code,
             output: result.output.clone(),
+            machine: result.machine.clone(),
         })
     }
 
     /// The command and how it ended.
     pub fn summary(&self) -> Message {
         let command = self.command.clone();
-        match self.exit_code {
-            Some(code) => Message::new("`{}` exit {}", [command, code.to_string()]),
-            None => Message::new("`{}` did not finish", [command]),
+        match (self.exit_code, &self.machine) {
+            (Some(code), _) => Message::new("`{}` exit {}", [command, code.to_string()]),
+            // A Completion Report from there does not say how the command ended.
+            (None, Some(machine)) => Message::new("`{}` failed on {}", [command, machine.clone()]),
+            (None, None) => Message::new("`{}` did not finish", [command]),
         }
     }
 
@@ -118,6 +127,9 @@ pub struct DodEntryStatus {
     /// Result of the last check run in this Review visit, or else the one that the
     /// Reviewer went by, if any.
     pub check_passed: Option<bool>,
+    /// See [`DodCheckResult::machine`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_machine: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_failure: Option<CheckFailure>,
 }
@@ -184,6 +196,7 @@ impl DodStatus {
                     review: verdict.map(|verdict| verdict.met),
                     review_note: verdict.and_then(|verdict| verdict.note.clone()),
                     check_passed: check.map(|result| result.passed).or(settled),
+                    check_machine: check.and_then(|result| result.machine.clone()),
                     check_failure: check.and_then(CheckFailure::of),
                 }
             })
@@ -298,6 +311,7 @@ mod tests {
             exit_code: Some(101),
             output: "test a\n1 failed".to_string(),
             commit: Some("abc".to_string()),
+            machine: None,
         }];
         let status = DodStatus::build(
             &items(),
@@ -314,6 +328,33 @@ mod tests {
         assert_eq!(failure.last_lines(1), ["1 failed"]);
         assert_eq!(failure.last_lines(9), ["test a", "1 failed"]);
         assert!(status.entries[1].check_failure.is_none());
+    }
+
+    #[test]
+    fn a_check_tells_which_other_machine_ran_it() {
+        let result = |passed: bool| DodCheckResult {
+            text: "Tests pass".to_string(),
+            command: "cargo test".to_string(),
+            passed,
+            exit_code: None,
+            output: "1 failed".to_string(),
+            commit: Some("abc".to_string()),
+            machine: Some("mini".to_string()),
+        };
+        let status = |passed: bool| {
+            let run = ("2026-12-28T00:00:00Z", &[result(passed)][..]);
+            DodStatus::build(&items(), Enforce::Block, &[], Some(run))
+        };
+        let passed = status(true).entries.remove(0);
+        assert_eq!(passed.check_machine.as_deref(), Some("mini"));
+        let failed = status(false).entries.remove(0);
+        let failure = failed.check_failure.expect("failure");
+        assert_eq!(failure.summary().to_string(), "`cargo test` failed on mini");
+
+        // What an earlier release wrote says nothing about a Machine.
+        let old = r#"{"text": "a", "command": "b", "passed": true, "commit": "abc"}"#;
+        let old: DodCheckResult = serde_json::from_str(old).expect("read");
+        assert_eq!(old.machine, None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Pickers, previews and confirmation dialogs.
 
 use std::cell::Cell;
+use std::slice;
 
 use jiff::Timestamp;
 use ratatui::Frame;
@@ -373,10 +374,14 @@ pub(super) fn dod_entry_lines(entry: &DodEntryStatus, width: usize) -> Vec<Line<
     let mut lines = hanging(mark, blank.clone(), &entry.text, Style::default(), width);
     let mut sources = Vec::new();
     if let Some(met) = entry.review {
-        sources.push(tr(if met { "review ✓" } else { "review ✗" }));
+        sources.push(tr(if met { "review ✓" } else { "review ✗" }).to_string());
     }
     if let Some(passed) = entry.check_passed {
-        sources.push(tr(if passed { "check ✓" } else { "check ✗" }));
+        sources.push(match entry.check_machine.as_ref().map(slice::from_ref) {
+            Some(machine) if passed => fill("check on {} ✓", machine),
+            Some(machine) => fill("check on {} ✗", machine),
+            None => tr(if passed { "check ✓" } else { "check ✗" }).to_string(),
+        });
     }
     if sources.is_empty() {
         return lines;

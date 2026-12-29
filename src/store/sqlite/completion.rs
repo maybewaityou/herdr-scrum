@@ -393,6 +393,7 @@ mod tests {
             exit_code: None,
             output: String::new(),
             commit: Some("abc".to_string()),
+            machine: None,
         };
         let follow_ups = ["later".to_string()];
         let report = |message, checks| IncomingReport {

@@ -425,7 +425,7 @@ pub(super) fn confirm(
 }
 
 fn checkout_dir(board: &Board, config: &Config, item: &Item) -> anyhow::Result<PathBuf> {
-    check_dir(board, item, config.workspace_mode_of(board, item))
+    check_dir(board, item, config.workspace_mode_of(board, item))?
         .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 

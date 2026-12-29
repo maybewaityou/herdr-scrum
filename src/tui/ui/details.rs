@@ -1529,6 +1529,7 @@ mod tests {
             exit_code: Some(101),
             output: output.join("\n"),
             commit: Some("0123456789".to_string()),
+            machine: None,
         }];
         let entries = [DodItem {
             text: "tests pass".to_string(),

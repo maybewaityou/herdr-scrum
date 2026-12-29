@@ -445,6 +445,7 @@ mod tests {
             exit_code: Some(i32::from(!passed)),
             output: String::new(),
             commit: commit.map(str::to_string),
+            machine: None,
         }
     }
 

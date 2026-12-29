@@ -356,6 +356,10 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             key,
             repo
         ),
+        Refusal::NoWorktree { key } => status_text!(
+            "{} has no worktree on this machine, so its checks cannot run here",
+            key
+        ),
         Refusal::NoBaseBranch { repo } => status_text!(
             "no base branch: the main checkout is not on a branch; \
              set [worktree] base_branch: {}",
@@ -608,6 +612,11 @@ mod tests {
                 },
                 "S-1 needs a worktree of its own; this is not a Git working tree: /demo",
                 "S-1 必须有自己的 worktree；这里不是 Git 仓库：/demo",
+            ),
+            (
+                Refusal::NoWorktree { key: key() },
+                "S-1 has no worktree on this machine, so its checks cannot run here",
+                "S-1 在这台机器上没有 worktree，无法在这里运行校验",
             ),
             (
                 Refusal::NoBaseBranch { repo: repo() },

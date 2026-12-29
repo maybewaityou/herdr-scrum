@@ -460,6 +460,7 @@ esac
                         exit_code: Some(i32::from(!passed)),
                         output: String::new(),
                         commit: None,
+                        machine: None,
                     }
                 };
                 names.iter().map(named).collect()

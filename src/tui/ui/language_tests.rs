@@ -314,6 +314,7 @@ fn dod() -> DodStatus {
         exit_code,
         output: "第3行".to_string(),
         commit: None,
+        machine: None,
     };
     DodStatus::build(
         &[entry("测试通过"), entry("格式正确"), entry("文档更新")],
