@@ -181,7 +181,7 @@ tag = true             # 关闭冲刺时给 base 分支打 tag
 
 ### 回顾
 
-`retro write` 把回顾写入 `docs/retro/<冲刺名>.md`(或用 `--out`)。开头是看板记录的数据:日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成和退回 Backlog 的工作项、每次退回返工(Rework)与阻塞(Impediment)及其原因,以及各阶段耗时。"What went well / What to improve / Action items"小节留给你的笔记。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 打开 `$VISUAL` / `$EDITOR`。
+`retro write` 把回顾写入 `docs/retro/<冲刺名>.md`(或用 `--out`)。开头是看板记录的数据:日期、目标、容量、承诺点数、速率、关闭时剩余点数、已完成和退回 Backlog 的工作项、每次退回返工(Rework)与阻塞(Impediment)及其原因,以及各阶段耗时。"What went well / What to improve / Action items"小节留给你的笔记。已有文件不会被覆盖,除非传 `--force`;在终端中可用 `--edit` 在[你的编辑器](board.zh-CN.md#使用编辑器)里打开。
 
 加上 `--draft`,规划后端(`[sprint_planner]`)会根据看板记录起草这些笔记,并在你的编辑器中打开,确认后才写入文档。标记为 `[x]` 的行动项会进入 Product Backlog,其余只列在文档中。如果你选择不写入,或者文档无法写入,笔记会保留下来,下次 `retro write --draft` 从这份笔记继续,不再请规划器重新起草。没有终端或使用 `--json` 时只输出草稿。`--from FILE`(`-` 表示标准输入)写入这种格式的笔记。
 

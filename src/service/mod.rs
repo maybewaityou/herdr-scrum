@@ -10,6 +10,7 @@ pub mod cancel;
 pub mod cleanup;
 mod command_path;
 mod completion;
+mod config_file;
 mod delete_board;
 pub mod diff;
 mod dispatch;
@@ -79,6 +80,7 @@ pub use board_pane::{
 };
 pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_round, cancel_start};
 pub use cleanup::cleanup_finished_rounds;
+pub use config_file::edit_config_interactive;
 pub use delete_board::{Backups, delete_board, guard_unused};
 pub use diff::show_diff;
 pub use dispatch::queued::{GivenUp, dispatch_queued, look_around, preview_dispatches};

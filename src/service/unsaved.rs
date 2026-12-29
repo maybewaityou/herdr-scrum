@@ -5,15 +5,19 @@
 //! also if herdr-scrum itself was gone before the editor was.
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
+use super::command_path::{CommandPath, command_path};
 use super::file_lock::FileLock;
+use super::finalize::shell_quote;
 use super::sprint_events::file_stem;
 use crate::config;
 use crate::domain::{Board, Item, Sprint};
@@ -381,17 +385,48 @@ fn edit_text(dir: &Path, editor: &str, initial: &str) -> anyhow::Result<EditedTe
     }
 }
 
-/// What opens the human's editor. A variable that is empty counts as not set.
+/// Whichever is installed opens a text if no variable names an editor, the first one first.
+const EDITORS: [&str; 3] = ["nvim", "vim", "vi"];
+
+/// What opens the human's editor, as a command for `sh`. A variable that is empty counts as
+/// not set.
 pub fn editor_command() -> String {
-    editor_from(|name| std::env::var(name).ok())
+    editor_of_variables(|name| std::env::var(name).ok()).unwrap_or_else(|| {
+        let own = std::env::var_os("PATH").unwrap_or_default();
+        installed_editor(command_path(), &own)
+    })
 }
 
-fn editor_from(variable: impl Fn(&str) -> Option<String>) -> String {
+fn editor_of_variables(variable: impl Fn(&str) -> Option<String>) -> Option<String> {
     ["VISUAL", "EDITOR"]
         .into_iter()
         .filter_map(variable)
         .find(|command| !command.trim().is_empty())
-        .unwrap_or_else(|| "vi".to_string())
+}
+
+/// The first of [`EDITORS`] in the `PATH` of the user's shell, or else in `own`, that of
+/// this process. An editor that only the shell finds also gets the `PATH` from there, for
+/// the programs that its plugins run.
+fn installed_editor(path: &CommandPath, own: &OsStr) -> String {
+    let of_shell = match path {
+        CommandPath::OfShell(path) => Some(path),
+        CommandPath::Own | CommandPath::Unknown(_) => None,
+    };
+    let dirs = of_shell.map_or(own, OsString::as_os_str);
+    let is_program = |file: &PathBuf| {
+        fs::metadata(file).is_ok_and(|it| it.is_file() && it.permissions().mode() & 0o111 != 0)
+    };
+    let find = |name| {
+        let mut files = std::env::split_paths(dirs).map(|dir| dir.join(name));
+        files.find(is_program)
+    };
+    let quoted = |text: &OsStr| shell_quote(&text.to_string_lossy());
+    match (EDITORS.into_iter().find_map(find), of_shell) {
+        (Some(file), Some(path)) => format!("PATH={} {}", quoted(path), quoted(file.as_os_str())),
+        (Some(file), None) => quoted(file.as_os_str()),
+        // What `sh` says about it names a program that the human can install.
+        (None, _) => "vi".to_string(),
+    }
 }
 
 /// Open `path` in the editor and wait until the human is done.
@@ -415,6 +450,7 @@ pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::domain::{ItemKind, NewItem};
+    use crate::test_script::write_script;
 
     fn board() -> Board {
         let mut store = Store::open_in_memory().expect("store");
@@ -454,18 +490,55 @@ mod tests {
     #[test]
     fn an_empty_variable_names_no_editor() {
         for (visual, editor, expected) in [
-            (None, None, "vi"),
-            (Some(""), Some(" "), "vi"),
-            (Some(""), Some("nano"), "nano"),
-            (Some("code --wait"), Some("nano"), "code --wait"),
-            (None, Some("nano"), "nano"),
+            (None, None, None),
+            (Some(""), Some(" "), None),
+            (Some(""), Some("nano"), Some("nano")),
+            (Some("code --wait"), Some("nano"), Some("code --wait")),
+            (None, Some("nano"), Some("nano")),
         ] {
-            let command = editor_from(|name| {
+            let command = editor_of_variables(|name| {
                 let value = if name == "VISUAL" { visual } else { editor };
                 value.map(str::to_string)
             });
-            assert_eq!(command, expected, "{visual:?} {editor:?}");
+            assert_eq!(command.as_deref(), expected, "{visual:?} {editor:?}");
         }
+    }
+
+    #[test]
+    fn without_a_variable_the_first_editor_that_is_installed_opens() {
+        let root = tempfile::tempdir().expect("tempdir");
+        // It has to work with a blank in it.
+        let dirs = ["first dir", "second"].map(|name| root.path().join(name));
+        dirs.iter()
+            .for_each(|dir| fs::create_dir(dir).expect("mkdir"));
+        let path = std::env::join_paths(&dirs).expect("a PATH");
+        let install = |file: PathBuf| {
+            let script = "#!/bin/sh\nprintf '%s in %s' \"${0##*/}\" \"$PATH\" > \"$1\"\n";
+            write_script(&file, script);
+        };
+        let opened = |path: &CommandPath, own: &OsStr| {
+            let editor = installed_editor(path, own);
+            edit_text(root.path(), &editor, "old").map(|edited| edited.text)
+        };
+        let own = std::env::var("PATH").expect("the PATH of the tests");
+
+        assert_eq!(installed_editor(&CommandPath::Own, &path), "vi");
+        // Neither a directory nor a file that nobody can run is an editor.
+        fs::create_dir(dirs[0].join("nvim")).expect("mkdir");
+        fs::write(dirs[0].join("vim"), "").expect("write");
+        for (dir, name) in [(0, "vi"), (1, "vim"), (1, "nvim")] {
+            install(dirs[dir].join(name));
+            let text = opened(&CommandPath::Own, &path).expect("edited");
+            assert_eq!(text, format!("{name} in {own}"));
+        }
+
+        // Herdr has not got the PATH that the user has in a terminal.
+        let of_shell = CommandPath::OfShell(path.clone());
+        let text = opened(&of_shell, OsStr::new("/nowhere")).expect("edited");
+        assert_eq!(text, format!("nvim in {}", path.display()));
+        let unknown = CommandPath::Unknown("no shell".to_string());
+        let text = opened(&unknown, &path).expect("edited");
+        assert_eq!(text, format!("nvim in {own}"));
     }
 
     #[test]

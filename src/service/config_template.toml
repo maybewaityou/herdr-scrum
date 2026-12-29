@@ -1,0 +1,46 @@
+# The settings of herdr-scrum on this computer, for all of its boards.
+#
+# Remove the # in front of what you want to set, and of the [section] above it. Everything
+# else has its default. A wrong name or value makes the whole file invalid: the board then
+# says in which line it is, and keeps the settings it had.
+#
+# All settings: https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md
+# 全部设置: https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.zh-CN.md
+#
+# This file is only kept if you change something in it.
+
+# Which agent starts.
+#default_agent_kind = "claude"
+
+# Where agents work: "shared", "per-item", or "worktree" for a Git worktree of each item.
+#workspace_mode = "worktree"
+
+# The language of briefs and of what the agents answer.
+#agent_language = "zh"
+
+# The arguments of each kind of agent.
+#[agent_args]
+#claude = ["--dangerously-skip-permissions"]
+
+# The board on the screen. Reopen it after a change here.
+#[ui]
+#locale = "zh"         # 中文界面
+#theme = "light"       # or "dark", "mono"; "default" is like the terminal
+#details = true        # open with the Details panel
+
+# The keys of the board, by the names of the actions.
+#[keys]
+#edit_config = ","
+
+# Tell you on the desktop when an item needs you.
+#[notifications]
+#enabled = true
+
+# Which agent reviews, and whether checks, reviews and Rework go on without you.
+#[review]
+#agent = "codex"
+#auto = true
+
+# The agent that tests and merges what you accept. Without one, it is Done at once.
+#[finalize]
+#agent = "claude"

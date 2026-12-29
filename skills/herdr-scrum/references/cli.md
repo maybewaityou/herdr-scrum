@@ -130,8 +130,8 @@ the item out of the sprint.
 `--no-goal-item`, `--json`.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
 
-Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
-`vi`; agents must never do that. What the human wrote there and could not save is kept in
+Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
+else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
 `unsaved/` in the state directory, and their next edit goes on from it: leave it alone.
 
 ### `item start`
