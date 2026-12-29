@@ -23,7 +23,30 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, wa
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     static STARTING: Mutex<()> = Mutex::new(());
     let _starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(test)]
+    leave_out_own_git_settings(command);
     command.spawn()
+}
+
+/// Have Git work the same on every computer, for all that a test runs and whatever that
+/// starts. What the test itself sets stays.
+///
+/// With the settings of whoever runs the tests, they fail for somebody who signs their
+/// commits, for example. `with_git` does the same in the integration tests.
+#[cfg(test)]
+fn leave_out_own_git_settings(command: &mut Command) {
+    for (name, value) in [
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_SYSTEM", "/dev/null"),
+        ("GIT_AUTHOR_NAME", "Test"),
+        ("GIT_AUTHOR_EMAIL", "t@example.com"),
+        ("GIT_COMMITTER_NAME", "Test"),
+        ("GIT_COMMITTER_EMAIL", "t@example.com"),
+    ] {
+        if command.get_envs().all(|(known, _)| known != name) {
+            command.env(name, value);
+        }
+    }
 }
 
 /// Run `command` without any input to its end, like [`Command::output`].
