@@ -524,12 +524,12 @@ mod tests {
             self.store().hub().expect("hub").expect("a connection")
         }
 
-        fn status(&self) -> LiveStatus {
+        fn live(&self) -> LiveStatus {
             status(&self.store())
         }
 
         fn problem(&self) -> String {
-            let problem = self.status().last_problem;
+            let problem = self.live().last_problem;
             problem.map(|(_, problem)| problem).unwrap_or_default()
         }
 
@@ -537,7 +537,7 @@ mod tests {
         fn wait_until(&self, what: &str, mut is_so: impl FnMut() -> bool) {
             let begun = Instant::now();
             while !is_so() {
-                assert!(begun.elapsed() < LONG, "not {what}: {:?}", self.status());
+                assert!(begun.elapsed() < LONG, "not {what}: {:?}", self.live());
                 thread::sleep(Duration::from_millis(5));
             }
         }
@@ -590,7 +590,7 @@ mod tests {
         thread::scope(|scope| {
             let running = mac.run(scope, PACE);
             running.wait_for_a_step();
-            assert_eq!(mac.status().state, LiveState::Connected);
+            assert_eq!(mac.live().state, LiveState::Connected);
 
             hub::invite(&mut mac.store(), "mini").expect("invite");
             let online = |name: &str| mac.link().machine(name).is_some_and(|it| it.online);
@@ -616,7 +616,7 @@ mod tests {
             for _ in 0..3 {
                 running.wait_for_a_step();
             }
-            assert_eq!(mac.status().state, LiveState::Disconnected);
+            assert_eq!(mac.live().state, LiveState::Disconnected);
             assert!(mac.problem().contains("HTTP 404"));
             mac.stop();
         });
@@ -679,7 +679,7 @@ mod tests {
                 ("MACHINE_REVOKED", 401, "hub connect CODE"),
                 ("PROTOCOL_UNSUPPORTED", 400, "does not speak version 1"),
             ] {
-                mac.wait_until("connected", || mac.status().state == LiveState::Connected);
+                mac.wait_until("connected", || mac.live().state == LiveState::Connected);
                 mac.hub.fail(Some(Fault::Error {
                     code: code.to_string(),
                     status,
@@ -689,7 +689,7 @@ mod tests {
                 mac.wait_until("stopped", || {
                     mac.link().stopped.is_some() && mac.problem().contains(says)
                 });
-                assert_eq!(mac.status().state, LiveState::Disconnected);
+                assert_eq!(mac.live().state, LiveState::Disconnected);
                 // One that was just under way may still arrive.
                 thread::sleep(PACE.look * 5);
                 let asked = mac.hub.requests().len();
@@ -699,12 +699,12 @@ mod tests {
                 mac.hub.fail(None);
                 hub::status(&mut mac.store()).expect("status");
             }
-            mac.wait_until("connected", || mac.status().state == LiveState::Connected);
+            mac.wait_until("connected", || mac.live().state == LiveState::Connected);
 
             // The old token is revoked, which is of no interest with the new one.
             mac.connect("mac-2");
             mac.wait_until("connected as another machine", || {
-                mac.status().state == LiveState::Connected && mac.problem().is_empty()
+                mac.live().state == LiveState::Connected && mac.problem().is_empty()
             });
             assert_eq!(mac.link().stopped, None);
             assert_eq!(mac.hub.streams(), 1);
@@ -712,7 +712,7 @@ mod tests {
             hub::disconnect(&mut mac.store()).expect("disconnect");
             assert_eq!(running.end(), End::Disconnected);
         });
-        assert_eq!(mac.status().state, LiveState::Off);
+        assert_eq!(mac.live().state, LiveState::Off);
         assert!(!Record::path(&mac.dir.path().join("scrum.db")).exists());
         let mut store = mac.store();
         let ended = keep_connected(&mut store, PACE, |_| Ok(None), || false, |_| {});
@@ -778,7 +778,7 @@ mod tests {
         };
         // The process before was killed: nobody knows when, only that it was.
         record.save(&database).expect("save");
-        assert_eq!(mac.status().state, LiveState::Off);
+        assert_eq!(mac.live().state, LiveState::Off);
         let keeper = Keeper::new(database.clone(), PACE, |_: &str| {});
         assert_ne!(keeper.record.since, record.since);
 
@@ -788,7 +788,7 @@ mod tests {
         keeper.finish_step(Err(anyhow::anyhow!("no network")));
         keeper.save();
         let _runs = hold(&database).expect("lock").expect("alone");
-        let status = mac.status();
+        let status = mac.live();
         assert_eq!(status.state, LiveState::Disconnected);
         assert_eq!(status.since, long_ago.parse().ok(), "it goes on");
         assert_eq!(mac.problem(), "no network");
