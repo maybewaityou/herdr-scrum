@@ -1,11 +1,11 @@
 //! Errors in the words of the board.
 
-use super::i18n::{status_label, translate};
+use super::i18n::{lasted_label, status_label, translate};
 use super::status_text::{StatusText, status_text};
 use crate::domain::{Message, Status, TransitionError, Waiting};
 use crate::service::{NotStartable, Refusal};
 use crate::store::StoreError;
-use crate::tui::app::{KeyAction, Keymap};
+use crate::tui::app::{KeyAction, Keymap, Lasted};
 
 /// An error for the status line. If the board refused something, this says why in the
 /// language of the TUI, and what can be done about it there, where nothing can be forced.
@@ -139,8 +139,10 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         StoreError::LeftMergeQueue(_) => return None,
         // `Refusal::StartCancelled` says it.
         StoreError::LeftStartQueue(_) => return None,
-        // Only a message or a dispatch does, which no key begins yet.
-        StoreError::BoardNotShared(_) | StoreError::DispatchOver(_) => return None,
+        // Only `item start --on` does. `Refusal::AssignedButNotShared` says it here.
+        StoreError::BoardNotShared(_) => return None,
+        // Only a message does.
+        StoreError::DispatchOver(_) => return None,
         // The verdict of a Reviewer or the result of a Finalizer.
         StoreError::ReviewNotFound(_)
         | StoreError::ReviewTokenMismatch(_)
@@ -285,6 +287,39 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             key,
             machine,
             keymap.label(KeyAction::Assign)
+        ),
+        Refusal::AssignedButNotShared { key, machine } => status_text!(
+            "{} is assigned to the machine {}, but its board is not shared; \
+             run `herdr-scrum boards share` first, or press {} to cancel the assignment",
+            key,
+            machine,
+            keymap.label(KeyAction::Assign)
+        ),
+        Refusal::MachineOffline {
+            keys,
+            machine,
+            lasted,
+        } => status_text!(
+            "{} cannot be started on {}, which has been offline for {}",
+            keys.join(", "),
+            machine,
+            lasted_label(Lasted::of(*lasted))
+        ),
+        Refusal::MachineNeverConnected { keys, machine } => status_text!(
+            "{} cannot be started on {}: nobody has used its connection code yet",
+            keys.join(", "),
+            machine
+        ),
+        Refusal::MachineNotJoined { keys, machine, .. } => status_text!(
+            "{} cannot be started on {}, which has not joined this board; \
+             run `herdr-scrum boards join` there",
+            keys.join(", "),
+            machine
+        ),
+        Refusal::QueueElsewhere { key, machine } => status_text!(
+            "{} is assigned to the machine {}, and the start queue is only for this computer so far",
+            key,
+            machine
         ),
         Refusal::ReviewOutsideReview { key, status } => status_text!(
             "{} is {}; only Review items can be reviewed",

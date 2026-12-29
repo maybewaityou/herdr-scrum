@@ -16,8 +16,10 @@ pub(super) mod base;
 pub(super) mod commits;
 pub(super) mod files;
 mod handlers;
+mod not_started;
 mod report;
 mod start;
+mod started;
 pub(super) mod stop;
 #[cfg(test)]
 mod tests;
@@ -35,6 +37,7 @@ use super::hub::{LIMIT, SOON};
 use super::live_connection;
 use super::notify::{notification_title, notify};
 use crate::config::Config;
+use crate::domain::dispatch::START;
 use crate::domain::{
     Failure, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Outcome, Outgoing, Topic,
 };
@@ -258,7 +261,7 @@ impl<'a> Exchange<'a> {
             ),
             error => {
                 let text = format!("{what} to {to} was not sent: {error}");
-                self.tell(&text);
+                self.tell_unless_dispatch(message, &text);
                 text
             }
         };
@@ -278,7 +281,7 @@ impl<'a> Exchange<'a> {
         let Some(file) = self.files.read(name)? else {
             let what = describe(&message.kind, message.key.as_deref());
             let text = format!("{what} was not sent: its file is not there any more");
-            self.tell(&text);
+            self.tell_unless_dispatch(message, &text);
             return Ok(store.message_is_refused(&message.id, text)?);
         };
         let hub = self.hub.within(EXCHANGE_LIMIT + LIMIT);
@@ -380,6 +383,13 @@ impl<'a> Exchange<'a> {
             self.tell(&text);
         }
         Ok(())
+    }
+
+    /// An item that was not dispatched after all is up to the human, who is told of that.
+    fn tell_unless_dispatch(&self, message: &Outgoing, text: &str) {
+        if message.kind != START {
+            self.tell(text);
+        }
     }
 
     /// Tell the human, once, what no later step repeats.

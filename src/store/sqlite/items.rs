@@ -641,10 +641,7 @@ impl Store {
     /// It has to be said before the item is started: work that has begun stays where it is.
     #[cfg_attr(
         not(test),
-        expect(
-            dead_code,
-            reason = "S-113 and S-121 are the first items that dispatch one"
-        )
+        expect(dead_code, reason = "S-121 is the first item that needs it")
     )]
     pub fn set_always_worktree(
         &mut self,

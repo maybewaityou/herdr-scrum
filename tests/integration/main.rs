@@ -18,6 +18,7 @@ mod common;
 mod completion;
 mod delete_board;
 mod dispatches;
+mod dispatching;
 mod docs;
 mod doctor;
 mod dod;

@@ -76,7 +76,7 @@ Consequences for agents:
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
 | `item take-back <key>... [--json]` | **Human-only**: [take items back](#machines) from the machine that works on them, all or none |
-| `item start <key>... [--agent KIND] [--dry-run] [--force\|--queue] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue) |
+| `item start <key>... [--agent KIND] [--on NAME] [--dry-run] [--force\|--queue] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue); with `--on`, on [another machine](#start-on-another-machine) |
 | `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
 | `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; exits with an error if one fails or the run has no result |
 | `item take-in <key>` | Try again at once to bring what [another machine has finished](#reports-from-other-machines) into Review; it also happens by itself |
@@ -182,6 +182,7 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
 - `item unqueue` leaves the item in Ready; `--json` prints `[{"key", "was_starting"}]`. The
   item also leaves the queue when it leaves Ready, is archived, or is started without
   `--queue`.
+- Items that are assigned to another machine are refused: the queue is only for this computer.
 - A start that fails is not tried again: the item stays in Ready, leaves the queue and waits
   for the human. That is also so if an item it waits for is cancelled, archived or
   transferred.
@@ -189,6 +190,31 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
   `queued_start_failed` with the reason. A command that makes room prints `<key>: its turn to
   be started; starting it from tab ...`, with `--json` on stderr. Do not wait for it and do
   not start the item yourself.
+
+#### Start on another machine
+
+`item start <key>... --on NAME` assigns the items to that [machine](#machines) and starts their
+agents there. Without `--on`, each item starts on the machine that it is assigned to. It runs on
+the main machine of a [shared board](#hub) that the other one has joined.
+
+- The other machine gets the text of the item, the commit of the base branch here with the
+  commits that it lacks, and the Definition of Done, `setup` and language of this computer.
+- The conditions are those of a start here. It is also refused if the machine is offline, has
+  not joined the board, or if the item is on its way already (`S-1 has been dispatched to mini;
+  take it back first`). Nothing is started then. `--queue` and `--agent-arg` are only for this computer.
+- The command does not wait for the agent. It prints `dispatched S-1 to mini; ...`, and with
+  `--json` an object with `key`, `machine`, `dispatch`, `agent`, `branch`, `base_branch`,
+  `base_commit`, `setup`, `dry_run` and `warning`.
+- The item stays Ready until its agent is at work. Meanwhile `dispatch` in `item show --json` has
+  `id`, `machine`, `base`, `dispatched_at`, `started_at` (`null` until then) and
+  `reported_at`; `item list --json` has the same for such items only. `item move KEY in-progress`
+  fails.
+- If nobody there picks it up within two minutes, or the agent cannot start, the item stays
+  Ready with a `dispatch_failed` event whose note says why, and waits for the human. Nothing is
+  tried again.
+- Events: `dispatched` (`to mini from main at 1f0c5b0`), then `started` (`scrum-shop-s-12 on
+  mini`) or `dispatch_failed`.
+- `--dry-run` says what would be sent, and does not ask the hub.
 
 ### `item rework`
 
@@ -286,8 +312,8 @@ archived; same-board transfers are rejected.
 
 ### Machines
 
-An item can be assigned to one of the user's machines. It only says where the item is to be
-done; nothing is sent there yet.
+An item can be assigned to one of the user's machines, and starts [on that
+machine](#start-on-another-machine).
 
 - `item new ... --machine mini` and `item edit KEY --machine mini` assign it, and
   `item edit KEY --clear-machine` cancels that. A name has 1 to 32 lowercase letters, digits
@@ -295,10 +321,10 @@ done; nothing is sent there yet.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
-- An item of another machine cannot be started here or put into the [start
-  queue](#start-queue), also not with `--force`: `S-1 is assigned to the machine mini, so it
-  cannot be started here`. An item that is in the start queue or linked to an agent here
-  cannot be assigned to another machine.
+- An item of another machine never starts here, also not with `--force`. Without a hub or on a
+  board that is not shared, `item start` fails: `S-1 is assigned to the machine mini, so it
+  cannot be started here`. It cannot be put into the [start queue](#start-queue) either. An item
+  that is in the start queue or linked to an agent here cannot be assigned to another machine.
 - If this computer is connected to a [hub](#hub), only the machines there are accepted, also
   in a plan: `no machine named new is registered with the hub; there are: mac, mini`. Items
   of this computer can be started here. An item with a name that is not registered keeps it;

@@ -14,6 +14,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow, bail};
 use jiff::SignedDuration;
 
+use super::dispatch::starting;
 use super::file_lock::FileLock;
 use super::finished_elsewhere;
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
@@ -440,14 +441,15 @@ pub(super) fn check_in_with(
             let mut exchange = Exchange::new(store, &hub, &credentials, id, config, handler)?;
             // Messages do not wait for copies. What is wrong with one of these does not keep
             // the others from being done.
+            let overdue = starting::end_overdue(store, &hub);
             let unshared = end_unshared(store, &hub, id);
-            let messages = exchange.run(store);
+            let messages = pass_on_messages(store, &mut exchange, config);
             // Somebody may just have said which commits are missing there.
             let bases = send_base_branches(store, &mut exchange);
             let handed_over = hand_over_copies(store, &mut exchange);
             let fetched = fetch_copies(store, &mut exchange);
             unshared?;
-            let next = [messages?, bases?, handed_over?, fetched?];
+            let next = [overdue?, messages?, bases?, handed_over?, fetched?];
             Ok(next.into_iter().flatten().min())
         }
         Err(error) => {
@@ -464,6 +466,20 @@ pub(super) fn check_in_with(
             Err(error.into())
         }
     }
+}
+
+/// Pass on all messages, and see to the items that were dispatched.
+fn pass_on_messages(
+    store: &mut Store,
+    exchange: &mut Exchange<'_>,
+    config: &Config,
+) -> anyhow::Result<Option<Duration>> {
+    let mut next = exchange.run(store)?;
+    if starting::dispatch_again(store, exchange, config)? {
+        next = exchange.run(store)?;
+    }
+    starting::announce_news(store, config)?;
+    Ok(next)
 }
 
 /// Wait for another process to finish its step. `None` if that takes longer than `limit`.

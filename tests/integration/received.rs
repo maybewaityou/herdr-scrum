@@ -1,5 +1,6 @@
 //! What another machine has dispatched to this computer: how its agents get started, and what
-//! they do there. The hub is a stand-in, and so is what the main machine sends.
+//! they do there. The hub is a stand-in, and so is what the main machine sends, except in the
+//! tests at the end, where both computers do their part.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -622,4 +623,175 @@ fn an_interrupted_start_is_told_and_leaves_no_agent_behind() {
     mini.run_tab();
     mini.step();
     assert_eq!(mini.answers().pop().as_deref(), Some("started 3"));
+}
+
+/// `mac` with the item S-1, which is Ready, and what it does itself.
+impl Mini {
+    fn with_mac(config: &str) -> Self {
+        let mini = Self::new("[agent_args]\nclaude = [\"--yes\"]\n");
+        let mac = &mini.machines.mac;
+        mac.configure(config);
+        mac.ok(&["watch", "install"]);
+        mac.ok(&["item", "move", "S-1", "ready"]);
+        // It hears which commits `mini` has.
+        mini.step_of_mac();
+        mini
+    }
+
+    fn step_of_mac(&self) {
+        succeeded(self.machines.mac.tick());
+        let status = self.machines.mac.ok(&["hub", "status", "--json"]);
+        let status: Value = serde_json::from_str(&status).expect("json");
+        assert_eq!(status["messages"]["last_problem"], Value::Null, "{status}");
+    }
+
+    /// The kinds of the answers so far.
+    fn kinds(&self) -> Vec<String> {
+        let answers = self.answers().into_iter();
+        let kinds = answers.map(|it| it.split(' ').next().unwrap_or_default().to_string());
+        kinds.collect()
+    }
+
+    fn shown_on_mac(&self) -> Value {
+        let shown = self.machines.mac.ok(&["item", "show", "S-1", "--json"]);
+        serde_json::from_str(&shown).expect("json")
+    }
+
+    /// The kinds and notes of the last events of S-1 on `mac`, the newest last.
+    fn history_on_mac(&self, count: usize) -> Vec<(String, String)> {
+        let shown = self.shown_on_mac();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+        let events = shown["events"].as_array().expect("events").iter();
+        let mut events: Vec<_> = events
+            .map(|event| (text(&event["kind"]), text(&event["note"])))
+            .collect();
+        events.split_off(events.len().saturating_sub(count))
+    }
+}
+
+/// First the setup fails on `mini`, and the human starts the item once more.
+#[test]
+fn a_start_on_the_main_machine_starts_an_agent_on_the_other_one() {
+    let setup = |command: &str| {
+        format!(
+            "enabled = true\n[boards.demo.worktree]\nsetup = \"{command}\"\n\
+             [[boards.demo.dod.items]]\ntext = \"it is new\"\ncheck = \"test -f new\"\n"
+        )
+    };
+    let mini = Mini::with_mac(&setup("echo no disk; exit 3"));
+    let mac = &mini.machines.mac;
+    let new = mini.commit_on_mac("new");
+    mac.ok(&["item", "edit", "S-1", "--description", "why it matters"]);
+
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["dispatch"]["machine"], "mini", "{shown}");
+    mini.step();
+    let said = mini.run_tab();
+    assert!(said.contains("no disk"), "{said}");
+    mini.step();
+    mini.step_of_mac();
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["dispatch"], Value::Null, "{shown}");
+    let told = mac.notifications();
+    assert_eq!(told.lines().count(), 1, "{told}");
+    assert!(told.contains("S-1") && told.contains("no disk"), "{told}");
+    assert_eq!(mini.agents(), [""; 0]);
+
+    mac.configure(&setup("touch setup-of-mac"));
+    mac.ok(&["item", "start", "S-1"]);
+    mini.step();
+    mini.run_tab();
+    assert_eq!(mini.shown_on_mac()["item"]["status"], "ready");
+    mini.step();
+    mini.step_of_mac();
+    assert_eq!(mini.kinds(), ["not_started", "started"]);
+    let shown = mini.shown_on_mac();
+    let agent = mini.agents().pop().expect("an agent");
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["item"]["machine"], "mini");
+    assert_eq!(shown["item"]["agent_name"], agent);
+    let history = mini.history_on_mac(2);
+    assert_eq!(history[1], ("started".into(), format!("{agent} on mini")));
+
+    let worktree = mini.worktree(BRANCH);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), new);
+    assert!(worktree.join("setup-of-mac").exists());
+    let brief = mini.brief(&agent);
+    for part in ["it is new", "why it matters", "git merge hub/main"] {
+        assert!(brief.contains(part), "{part}: {brief}");
+    }
+    assert_eq!(mac.notifications(), told);
+}
+
+/// `mini` has said that it has a commit, and then its clone was replaced by an older one.
+#[test]
+fn a_clone_that_has_lost_commits_gets_them_without_the_human() {
+    let mini = Mini::with_mac("");
+    let mac = &mini.machines.mac;
+    let from = mac.path("demo");
+    git(&from, &["branch", "old"]);
+    mini.commit_on_mac("one");
+    // It arrives with the Base Branch. The step only starts a process for that.
+    mini.step_of_mac();
+    mini.step();
+    mini.home().ok(&["hub", "follow"]);
+    mini.step();
+    mini.step_of_mac();
+    let old = git(&from, &["rev-parse", "old"]);
+    assert_ne!(git(&mini.repo, &["rev-parse", "main"]), old);
+    fs::remove_dir_all(&mini.repo).expect("remove the clone");
+    fs::create_dir(&mini.repo).expect("a directory");
+    let from = format!("file://{}", from.display());
+    let clone = ["clone", "-q", "-b", "old", "--single-branch", &from, "."];
+    git_run(&mini.repo, &clone);
+    git(&mini.repo, &["branch", "-m", "main"]);
+    let new = mini.commit_on_mac("two");
+
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    assert_eq!(mini.kinds(), ["has"]);
+    mini.step_of_mac();
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["dispatch"]["machine"], "mini", "{shown}");
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    mini.step_of_mac();
+    assert_eq!(mini.kinds(), ["has", "started"]);
+    assert_eq!(mini.shown_on_mac()["item"]["status"], "in_progress");
+    let worktree = mini.worktree(BRANCH);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), new);
+    assert_eq!(mac.notifications(), "");
+}
+
+/// `mini` hears of all of it at once.
+#[test]
+fn an_item_that_is_taken_back_before_it_starts_can_be_dispatched_again() {
+    let mini = Mini::with_mac("");
+    let mac = &mini.machines.mac;
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    mac.ok(&["item", "take-back", "S-1"]);
+    mini.step_of_mac();
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["item"]["machine"], Value::Null);
+    assert_eq!(shown["dispatch"], Value::Null, "{shown}");
+    mini.step();
+    assert_eq!(mini.tabs(), [""; 0]);
+
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    mini.step_of_mac();
+    assert_eq!(mini.kinds(), ["started"]);
+    assert_eq!(mini.shown_on_mac()["item"]["status"], "in_progress");
+    assert_eq!(mini.agents().len(), 1);
+    assert_eq!(mac.notifications(), "");
 }

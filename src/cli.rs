@@ -419,6 +419,11 @@ pub struct ItemStartArgs {
     #[arg(required = true, value_name = "KEY")]
     pub keys: Vec<String>,
 
+    /// Assign the items to this machine and start them there, through the hub.
+    /// Without it, each item starts on the machine that it is assigned to
+    #[arg(long, value_name = "NAME", value_parser = machine_name, conflicts_with = "queue")]
+    pub on: Option<String>,
+
     /// Herdr agent kind (default: config, then claude)
     #[arg(long)]
     pub agent: Option<String>,

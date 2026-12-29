@@ -641,7 +641,7 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
         let already_shown = match pending.kind {
             SpawnKind::Finalize => finalize.is_some_and(ItemFinalize::is_open),
             SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
-            SpawnKind::Start | SpawnKind::Rework | SpawnKind::Prompt => false,
+            SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => false,
         };
         if !already_shown {
             states.push(("", pending_label(pending), yellow()));

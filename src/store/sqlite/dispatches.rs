@@ -26,7 +26,7 @@
     not(test),
     expect(
         dead_code,
-        reason = "S-113 and S-121 are the first items that dispatch one"
+        reason = "S-121 is the first item that receives one, and S-115 to S-117 end them"
     )
 )]
 
@@ -1337,7 +1337,11 @@ mod tests {
             let select = format!(
                 "SELECT json_array({columns}) FROM {table}
                  UNION ALL
-                 SELECT json_array(machine, always_worktree, base_branch) FROM item"
+                 SELECT json_array(machine, always_worktree, base_branch) FROM item
+                 UNION ALL
+                 SELECT json_array(status, agent_name, from_status, to_status, note)
+                 FROM item JOIN item_event ON item_id = item.id
+                 WHERE '{table}' = 'dispatch' AND item_event.kind = 'started'"
             );
             let mut stmt = store.conn.prepare(&select).expect(table);
             let rows = stmt.query_map([], |row| row.get(0)).expect(table);
@@ -1350,7 +1354,7 @@ mod tests {
         let (mut real, demo, _) = main_machine(store());
         let start: StartPayload = serde_json::from_value(sent.start()).expect("a start");
         let made = dispatch(&mut real, new_dispatch(&demo, &start)).expect("dispatch");
-        real.in_one_transaction(|handling| handling.dispatch_started(&made.id))
+        real.in_one_transaction(|handling| handling.agent_has_started(&made, test_dispatch::AGENT))
             .expect("started");
         assert_eq!(rows(&fixture, "dispatch"), rows(&real, "dispatch"));
 
