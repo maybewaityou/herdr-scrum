@@ -1150,6 +1150,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   took up to a minute, because the main machine waited for machines with a slow connection. These
   now finish the copy that they are getting and go on with the newest, also if one takes several
   attempts. This needs a hub that keeps replaced copies; with an older one, all is as before.
+- On a board in `worktree` mode, an item whose branch exists, but has no worktree, is not
+  checked in the main checkout any more. That lacks its work, so the checks could pass for
+  code that has nothing to do with the item. `item check` and accepting are refused now,
+  Automatic Review stops and leaves the item to you, and all of them give the command that
+  opens the worktree again. A Rework records the commit of the branch.
 
 ## [0.3.0] - 2026-12-26
 

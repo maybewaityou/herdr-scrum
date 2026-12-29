@@ -578,7 +578,8 @@ move to Review. All its checks together keep the machine busy for minutes, so th
 4. If it exits with an error, fix that, commit and run it again. If it warns that the
    results do not count, commit and run it again as well. If the error says that the checks
    `have no result`, somebody has moved or reported the item meanwhile: do what it says
-   instead. Once it passes without a warning, report.
+   instead. If it says that the item's branch `has no worktree here`, you have left that
+   branch: go back to it. Once it passes without a warning, report.
 
 In `shared` and `per-item` mode, run each listed check command yourself instead: without a
 commit, a result cannot be recorded for later.
