@@ -162,6 +162,13 @@ fn step(computer: &mut Computer, handler: &dyn Handler) -> anyhow::Result<Option
     check_in_with(&mut computer.store, &Config::default(), handler)
 }
 
+/// Do the step for more than fits into the time of one on a slow computer. It says so then,
+/// and is done again.
+fn step_to_the_end(computer: &mut Computer, handler: &dyn Handler) {
+    let is_through = (0..20).any(|_| step(computer, handler).expect("a step") != Some(SOON));
+    assert!(is_through, "it never ends");
+}
+
 /// Do the step in a process that starts anew, a minute after what was tried before.
 fn step_later(computer: &mut Computer, handler: &dyn Handler) {
     let path = computer.dir.path().join("scrum.db");
@@ -620,13 +627,13 @@ fn many_messages_with_files_do_not_keep_others_from_arriving() {
         pair.write_with("ping", &format!("S-{index}"), Some(&file));
     }
     let last = pair.write("ping", "S-1000");
-    step(&mut pair.mac, &Handlers).expect("a step");
+    step_to_the_end(&mut pair.mac, &Handlers);
     // These two never arrive.
     for index in [0, 1] {
         let name = sha256(format!("file {index}").as_bytes());
         pair.hub.set_file("demo", &name, Some(b"damaged"));
     }
-    step(&mut pair.mini, &Does(pong)).expect("a step");
+    step_to_the_end(&mut pair.mini, &Does(pong));
     let effects = pair.effects();
     assert_eq!(effects.len(), MESSAGES_AT_ONCE + 5 - 2 + 1);
     assert!(effects.contains(&last));
@@ -868,7 +875,7 @@ fn a_change_by_a_message_makes_the_copy_old() {
     step(&mut pair.mini, &Handlers).expect("a step");
     pair.hub.watch("demo", true);
     pair.hub.set_chunk_size(1024);
-    pair.hub.set_slow("blobs.put", Duration::from_millis(200));
+    pair.hub.hold("blobs.put");
     let id = pair.mini.store.send_message(&NewMessage {
         board: &pair.hub.board("demo")[0],
         to: &pair.hub.machine_id("mac"),
@@ -880,8 +887,11 @@ fn a_change_by_a_message_makes_the_copy_old() {
     thread::scope(|scope| {
         let (mac, mini, hub) = (&mut pair.mac, &mut pair.mini, &pair.hub);
         let sending = scope.spawn(|| step(mac, &Does(pong)).expect("a step"));
-        wait_until("a copy on its way", || !hub.times("blobs.put").is_empty());
+        wait_until("a copy on its way", || hub.holds("blobs.put"));
         step(mini, &Handlers).expect("a step");
+        // The Main Machine looks for messages after the first chunk that comes later than this.
+        thread::sleep(BETWEEN_CHUNKS);
+        hub.stop_holding("blobs.put");
         sending.join().expect("no panic");
     });
     assert_eq!(pair.hub.copies("demo").len(), 1);

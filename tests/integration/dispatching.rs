@@ -766,6 +766,10 @@ fn an_item_is_dispatched_once_although_the_command_is_killed_again_and_again() {
             done = true;
             break;
         }
+        // The first ones cannot be done before the test notices how far they are.
+        if index < 4 {
+            hub.hold("messages.send");
+        }
         // The background timer goes on where there is nothing left to dispatch.
         let mut process = if left.is_empty() {
             Process::start(mac.command(&["sync"]))
@@ -775,11 +779,14 @@ fn an_item_is_dispatched_once_although_the_command_is_killed_again_and_again() {
         };
         // Each gets a little further than the last one.
         wait_until("under way", || {
-            process.has_ended() || hub.requests().len() > before + index / 4
+            process.has_ended()
+                || hub.holds("messages.send")
+                || hub.requests().len() > before + index / 4
         });
         sleep(Duration::from_millis(index as u64 * 7 % 40));
         in_the_middle += usize::from(!process.has_ended());
         drop(process);
+        hub.stop_holding("messages.send");
         for key in keys {
             let shown = machines.show(key);
             assert_eq!(shown["item"]["status"], "ready");

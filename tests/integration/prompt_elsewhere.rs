@@ -246,11 +246,13 @@ fn an_agent_gets_each_message_once_whenever_a_process_is_killed() {
     assert!(pair.got().is_empty());
 
     let deliver = ["hub", "deliver", &item.to_string()];
-    let mut kills = 0;
+    let mut kills = 0_u64;
     while pair.waiting() > 0 {
         let mut process = pair.mini.command(&deliver).spawn().expect("start");
-        // It takes some of them to get anywhere, and the time for that differs a lot.
-        sleep(Duration::from_millis(kills * 7 % 150));
+        // It takes some of them to get anywhere, and the time for that differs a lot. Where
+        // none has got through in the usual time, the later ones have more of it.
+        let more = (kills / 22 + 1).next_power_of_two();
+        sleep(Duration::from_millis(kills * 7 % 150 * more));
         process.kill().expect("kill");
         let status = process.wait().expect("wait");
         kills += u64::from(!status.success());

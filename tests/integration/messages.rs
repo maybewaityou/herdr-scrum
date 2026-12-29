@@ -166,6 +166,8 @@ fn the_status_shows_the_latest_problem_by_time_however_it_is_written() {
 #[test]
 fn each_message_is_handled_once_although_the_process_is_killed_again_and_again() {
     const MESSAGES: usize = 40;
+    /// No process gets further than this, however late the test notices what it does.
+    const ANSWERS_AT_ONCE: usize = 8;
     let hub = TestHub::start();
     let mac = main_machine(&hub);
     let ids: BTreeSet<String> = (0..MESSAGES)
@@ -187,12 +189,18 @@ fn each_message_is_handled_once_although_the_process_is_killed_again_and_again()
     let mut in_the_middle = 0;
     for index in 0.. {
         let before = hub.requests().len();
+        hub.hold("messages.send");
+        for _ in 0..ANSWERS_AT_ONCE {
+            hub.let_through("messages.send");
+        }
         let process = Process::start(mac.command(&["hub", "run"]));
         wait_until("under way", || {
-            hub.requests().len() > before + index || answers().count() == MESSAGES
+            let is_there = hub.requests().len() > before + index;
+            is_there || hub.holds("messages.send") || answers().count() == MESSAGES
         });
         sleep(Duration::from_millis(index as u64 % 5));
         drop(process);
+        hub.stop_holding("messages.send");
         // A real hub sees at once that they are gone. Too many would keep the next one out.
         hub.close_streams();
         match answers().count() {

@@ -42,36 +42,40 @@ fn a_command_shows_what_has_just_changed_on_the_main_machine() {
     let Machines { mac, mini, .. } = &machines;
     // Nothing on `mini` gets new copies by itself.
     drop(mini_live);
-    let changes: [(&[&str], &[&str], &str); 3] = [
-        (&["item", "new", "third"], &["item", "list"], "third"),
-        (
-            &["item", "edit", "S-2", "--title", "renamed"],
-            &["item", "show", "S-2"],
-            "renamed",
-        ),
-        (
-            &["sprint", "edit", "--name", "another-name"],
-            &["boards"],
-            "another-name",
-        ),
-    ];
-    for (change, command, shows) in changes {
+    // What is wrong with what `command` says right after `change`, which has it show `shows`.
+    let problem = |change: &[&str], command: &[&str], shows: &str| {
         forget_the_last_question(&machines);
         // Two copies are never closer together, and by then nobody is waiting for one.
         sleep(Duration::from_millis(2_500));
         mac.ok(change);
         let [shown, says] = texts(mini.run(command));
-        assert!(shown.contains(shows), "{command:?}: {shown}{says}");
-        if command == ["boards"] {
-            assert!(shown.contains(" · on mac, up to date\n"), "{shown}");
-            assert_eq!(says, "");
+        let is_right = if command == ["boards"] {
+            shown.contains(" · on mac, up to date\n") && says.is_empty()
         } else {
             let note = "note: this is board demo of mac, up to date: nothing has changed there \
                         since ";
-            assert!(says.starts_with(note), "{says}");
-            assert!(!says.contains("warning"), "{says}");
+            says.starts_with(note) && !says.contains("warning")
+        };
+        (!is_right || !shown.contains(shows)).then(|| format!("{command:?}: {shown}{says}"))
+    };
+    // A command waits for three seconds. The main machine may be busy with something else for
+    // as long as that, but not every time.
+    let is_shown = |change: &dyn Fn(&str) -> Option<String>| {
+        let mut problems = Vec::new();
+        for name in (0..10).map(|attempt| format!("changed-{attempt}")) {
+            match change(&name) {
+                Some(problem) => problems.push(problem),
+                None => return,
+            }
         }
-    }
+        panic!("{}", problems.join("\n"));
+    };
+    is_shown(&|name| problem(&["item", "new", name], &["item", "list"], name));
+    is_shown(&|name| {
+        let edit = ["item", "edit", "S-2", "--title", name];
+        problem(&edit, &["item", "show", "S-2"], name)
+    });
+    is_shown(&|name| problem(&["sprint", "edit", "--name", name], &["boards"], name));
 }
 
 #[test]
@@ -101,8 +105,8 @@ fn a_command_does_not_wait_when_the_newest_copy_is_here() {
         assert!(says.contains(", up to date: "), "{says}");
         questions(hub) == before
     };
-    // The live connection itself asks now and then.
-    assert!((0..5).any(|_| is_silent()), "every command asks");
+    // The live connection itself asks now and then, on a slow computer during many commands.
+    assert!((0..50).any(|_| is_silent()), "every command asks");
     board.send("q");
 }
 

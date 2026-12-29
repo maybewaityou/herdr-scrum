@@ -897,6 +897,7 @@ pub(crate) mod tests {
     use serde_json::json;
 
     use super::super::hub::tests::{Computer, error};
+    use super::super::messages::BETWEEN_CHUNKS;
     use super::super::shared_boards::tests::{
         add_item, board, git, let_a_minute_pass, main_machine,
     };
@@ -1342,14 +1343,21 @@ pub(crate) mod tests {
         both.mac.check_in().expect("check in");
         both.mini.check_in().expect("nobody has made one yet");
         both.mac.check_in().expect("check in");
-        both.hub.set_slow("blobs.get", Duration::from_millis(100));
+        let copy = both.hub.copies("demo").pop().expect("a copy");
+        let chunks = both.hub.file("demo", &copy.file).len().div_ceil(1_000);
 
         let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
         let (credentials, _) = connection(&mut both.mini.store).expect("connected");
         let mut steps = 0;
         loop {
-            let hub = hub::hub(&credentials).within(Duration::from_millis(450));
+            // No more than a third of them arrives before the time of the step is up.
+            both.hub.hold("blobs.get");
+            for _ in 0..chunks.div_ceil(3) {
+                both.hub.let_through("blobs.get");
+            }
+            let hub = hub::hub(&credentials).within(Duration::from_secs(1));
             let next = fetch_and_record(&files, &hub, &credentials.key, &both.joined, &mut || {});
+            both.hub.stop_holding("blobs.get");
             steps += 1;
             assert_eq!(both.trouble(), None, "it only takes its time");
             match next.expect("the disk is fine") {
@@ -1360,8 +1368,6 @@ pub(crate) mod tests {
         }
         assert!(steps > 1);
         assert_eq!(both.titles().expect("a copy"), ["one"]);
-        let copy = both.hub.copies("demo").pop().expect("a copy");
-        let chunks = both.hub.file("demo", &copy.file).len().div_ceil(1_000);
         // At most the last one of each step did not arrive in time.
         assert!(both.hub.times("blobs.get").len() < chunks + steps);
         assert!(!files.part.exists());
@@ -1376,8 +1382,7 @@ pub(crate) mod tests {
         // The Hub decides on it when the file is uploaded.
         both.hub.set_chunk_size(500);
         both.mac.check_in().expect("check in");
-        both.hub.set_slow("blobs.get", Duration::from_millis(250));
-        let before = both.hub.times("blobs.get").len();
+        both.hub.hold("blobs.get");
         let database = both.mini.dir.path().join("scrum.db");
         let main = both.joined.main_machine_id.clone();
         thread::scope(|scope| {
@@ -1389,7 +1394,7 @@ pub(crate) mod tests {
                     thread::sleep(Duration::from_millis(5));
                 }
             };
-            wait_until(&|| hub.times("blobs.get").len() > before);
+            wait_until(&|| hub.holds("blobs.get"));
             let message = NewMessage {
                 board: &joined.hub_id,
                 to: &main,
@@ -1399,9 +1404,12 @@ pub(crate) mod tests {
             };
             let mut another = Store::open(&database).expect("open");
             another.send_message(&message).expect("write");
-            wait_until(&|| hub.messages().iter().any(|it| it.kind == "news"));
-            // The rest of the copy need not take that long.
-            hub.set_slow("blobs.get", Duration::ZERO);
+            // It is sent after the first chunk that comes later than this.
+            thread::sleep(BETWEEN_CHUNKS);
+            hub.let_through("blobs.get");
+            wait_until(&|| hub.holds("blobs.get"));
+            assert!(hub.messages().iter().any(|it| it.kind == "news"));
+            hub.stop_holding("blobs.get");
         });
         assert_eq!(both.titles().expect("a copy"), ["one"]);
     }

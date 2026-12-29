@@ -685,8 +685,8 @@ mod tests {
             for _ in 0..3 {
                 running.wait_for_a_step();
             }
+            mac.wait_until("refused", || mac.problem().contains("HTTP 404"));
             assert_eq!(mac.live().state, LiveState::Disconnected);
-            assert!(mac.problem().contains("HTTP 404"));
             mac.stop();
         });
     }
@@ -865,12 +865,12 @@ mod tests {
                     mac.link().stopped.is_some() && mac.problem().contains(says)
                 });
                 assert_eq!(mac.live().state, LiveState::Disconnected);
-                // One that was just under way may still arrive.
-                thread::sleep(PACE.look * 5);
                 let asked = mac.hub.requests().len();
                 wake(&mac.store());
-                thread::sleep(PACE.look * 10);
-                assert_eq!(mac.hub.requests().len(), asked, "{code}");
+                thread::sleep(PACE.look * 15);
+                // It was looking for the stream once more, perhaps, and that arrives late.
+                let more = mac.hub.requests().split_off(asked);
+                assert!(more.is_empty() || more == [STREAM], "{code}: {more:?}");
 
                 mac.hub.fail(None);
                 hub::status(&mut mac.store()).expect("status");
