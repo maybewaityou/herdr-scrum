@@ -36,6 +36,7 @@ mod machines;
 mod merge_queue;
 mod messages;
 mod metrics;
+mod received;
 mod relations;
 mod restore;
 mod reviews;
@@ -275,6 +276,7 @@ mod tests {
             include_str!("machines.rs"),
             include_str!("messages.rs"),
             include_str!("metrics.rs"),
+            include_str!("received.rs"),
             include_str!("relations.rs"),
             include_str!("restore.rs"),
             include_str!("reviews.rs"),

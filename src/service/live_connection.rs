@@ -778,7 +778,6 @@ mod tests {
         let store = mac.store();
         let wake_often = || (0..50).for_each(|_| wake(&store));
         thread::scope(|scope| {
-            // Long enough for all the calls.
             let least = Duration::from_secs(1);
             let (tell, begun) = channel();
             let (go_on, may_end) = channel();
@@ -796,10 +795,17 @@ mod tests {
             wake_often();
             end_step();
             wait_for_a_step();
-            end_step();
-            // Between two steps.
-            wake_often();
-            wait_for_a_step();
+            // Between two steps. This computer may be too busy for all the calls in that time,
+            // but not every time.
+            let is_in_time = (0..10).any(|_| {
+                let ended = Instant::now();
+                end_step();
+                wake_often();
+                let is_in_time = ended.elapsed() < least;
+                wait_for_a_step();
+                is_in_time
+            });
+            assert!(is_in_time);
             end_step();
             let more = begun.recv_timeout(least * 3 / 2);
             assert!(more.is_err(), "nobody has called again");

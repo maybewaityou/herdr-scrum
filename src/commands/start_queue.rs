@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use super::context::{Ctx, open_board, resolve_board};
+use super::context::{Ctx, open_board, resolve_board, resolve_own_board};
 use super::item::{print_start, warn_left_open};
 use super::refusal::with_advice;
 use super::sync::print_notices;
@@ -174,7 +174,8 @@ pub fn unqueue(args: ItemUnqueueArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 /// What the tab of an item in the Start Queue runs once it is its turn.
 pub fn start_queued(args: ItemStartQueuedArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
+    // An item that was dispatched to this computer is there as well.
+    let board = resolve_own_board(&mut store, ctx)?;
     let out = &mut output::stdout();
     start_queue::run_turn(&mut store, &board, ctx.config, &args.key, args.id, out)
 }

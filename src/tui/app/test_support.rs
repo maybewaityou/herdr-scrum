@@ -142,6 +142,7 @@ pub(super) fn blocked_view() -> BoardView {
         goal_item: false,
         machine: None,
         always_worktree: false,
+        branch: None,
     };
 
     let events = vec![

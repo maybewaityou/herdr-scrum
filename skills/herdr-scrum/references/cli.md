@@ -1190,8 +1190,14 @@ none comes. `--json` prints the fields of `joined_boards`; that of `boards leave
 
 A joined board is read-only. Commands that read use its copy, also with `--json`, and print a
 `note:` on stderr with its time. The copy is only renewed while the board is open on the screen,
-so it can be old. Commands that change something fail and name the main machine. `sync`, `watch
-run` and the event hook leave the board alone.
+so it can be old. Commands that change something fail and name the main machine.
+
+The main machine can dispatch items of such a board to this computer, which starts their agents by
+itself. If you are one of them, use the commands of your brief as always, in your worktree: `item
+show`, `item check`, `item block`, `item unblock` and `item move KEY review` work on your item as
+this computer has it. From anywhere else, `item show` prints the copy. Any other change fails, also
+for you. `sync`, `watch run` and the event hook only follow these agents, and leave everything else
+of the board to the main machine.
 
 No output has the token or the key. They are in `hub.json` in the state directory: do not
 read or copy that file.
