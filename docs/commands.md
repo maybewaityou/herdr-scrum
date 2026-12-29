@@ -296,7 +296,8 @@ The state machine is strict: `Ready → In Progress → Review → Done`.
 `item move --to STATUS --key KEY ...` moves several items in one SQLite transaction; an
 illegal transition rolls the whole batch back. `item rank` reorders inside the same
 status + priority group (`--top` or `--after KEY`), and the TUI `[` / `]` keys do the
-same, except in Done, which the board sorts by completion time.
+same, except in Review and Done, which [the board sorts in its own way](board.md#columns).
+`item list` keeps the rank order there.
 
 ### Filter the list
 

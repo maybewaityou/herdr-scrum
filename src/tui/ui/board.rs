@@ -2955,6 +2955,44 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_item_that_is_being_merged_is_on_top_without_scrolling() {
+        const REVIEW: usize = 4;
+        // The selection is further down in Review, or in another column.
+        for selected_col in [REVIEW, READY] {
+            let mut view = long_column();
+            for item in &mut view.items {
+                item.status = Status::Review;
+            }
+            view.finalizes = [(28, pending_finalize(28))].into();
+            view.arrange();
+            view.select(REVIEW, 3);
+            view.select_column(selected_col);
+            let selected = view.selected_item().map(|item| item.key.clone());
+            let (cards, label) = cards_on_screen(&view, REVIEW);
+            assert_eq!(keys(&cards)[..4], ["S-28", "S-1", "S-2", "S-3"]);
+            assert!(!label.contains('↑'), "{label}");
+
+            // It is Done, and the next one is merged.
+            let mut items = view.items.clone();
+            items[27].status = Status::Done;
+            view.refresh_items(items);
+            view.finalizes = [(25, pending_finalize(25))].into();
+            view.arrange();
+            let (cards, label) = cards_on_screen(&view, REVIEW);
+            assert_eq!(keys(&cards)[..4], ["S-25", "S-1", "S-2", "S-3"]);
+            assert!(!label.contains('↑'), "{label}");
+            let now = view.selected_item().map(|item| item.key.clone());
+            assert_eq!(now, selected);
+
+            // A click means what is on the screen.
+            let area = board_layout(&view, SCREEN).columns[REVIEW];
+            let hit = card_at(&view, area.x + 1, cards[0].1 as u16);
+            let (column, row) = hit.expect("a card");
+            assert_eq!(view.items_in_column(column)[row].key, "S-25");
+        }
+    }
+
+    #[test]
     fn a_refresh_at_the_end_of_a_column_only_fills_what_items_left_empty() {
         let mut view = uneven_column();
         view.selected_row = 29;

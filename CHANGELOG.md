@@ -597,6 +597,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The Done column of the TUI has the items completed last on top, and so has Done in the
   swimlanes. It went by priority and rank, so a finished item could end up far below. `[`
   and `]` do not reorder Done any more and say why. `item list` and `item rank` are as before.
+- The Review column of the TUI goes by what is dealt with first: the item that is being merged,
+  what is your turn, the merge queue, what is being checked or reviewed, and the rest. It went
+  by priority and rank, so the item that was being merged was often at the very bottom. The
+  swimlanes have the same order. `[` and `]` do not reorder Review any more and say why.
+  `item list` and `item rank` are as before.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
