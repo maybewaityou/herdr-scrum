@@ -473,6 +473,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and `c` on the board, also calls off an item that was sent but has no agent yet; it stays
   assigned. The queue never chooses a machine. The database moves to schema v49.
 - The history in the details of an item says why a queued start has failed.
+- `[machines.NAME]` in the `config.toml` of the main machine says which machines get new items. With
+  `assign = false`, no item can be assigned to that machine or started on it, and what waits for it
+  in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, is only
+  shown so far. `hub status`, `doctor` and the list of `M` show both.
 
 ### Changed
 

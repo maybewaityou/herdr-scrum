@@ -179,6 +179,18 @@ pub struct Config {
     /// Soft WIP limits shown as warnings; they never block a move. Only the Start Queue
     /// keeps to the one for In Progress.
     pub wip_limits: WipLimitsConfig,
+    /// What the human wants of each Machine as long as this computer is the Main Machine, by
+    /// its name at the Hub. Read it through [`Config::machine`].
+    ///
+    /// ```toml
+    /// [machines.studio]
+    /// priority = 1
+    ///
+    /// [machines.vps]
+    /// assign = false
+    /// ```
+    #[serde(deserialize_with = "machine_settings")]
+    pub machines: BTreeMap<String, MachineConfig>,
     /// TUI behaviour: polling interval and mouse capture.
     pub ui: UiConfig,
     /// Automatic full-board backups.
@@ -616,7 +628,7 @@ pub struct WipLimitsConfig {
     /// On the whole board: every review takes place on the Main Machine.
     pub review: Option<u32>,
     /// Instead of `in_progress`, on the Machines with these names.
-    #[serde(deserialize_with = "machine_limits")]
+    #[serde(deserialize_with = "by_machine")]
     pub machines: BTreeMap<String, u32>,
 }
 
@@ -639,17 +651,60 @@ impl WipLimitsConfig {
     }
 }
 
-/// A name that no Machine can have is a mistake, and its limit would never apply.
-fn machine_limits<'de, D: Deserializer<'de>>(
+/// Settings by the names of Machines. A name that none can have is a mistake, and what is set
+/// for it would never apply.
+fn by_machine<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<BTreeMap<String, u32>, D::Error> {
-    let limits = BTreeMap::<String, u32>::deserialize(deserializer)?;
-    let checked = limits.into_iter().map(|(name, limit)| {
+) -> Result<BTreeMap<String, T>, D::Error> {
+    let settings = BTreeMap::<String, T>::deserialize(deserializer)?;
+    let checked = settings.into_iter().map(|(name, setting)| {
         let checked = crate::domain::machine_name(&name);
         let checked = checked.map_err(|error| D::Error::custom(format!("{name:?}: {error}")))?;
-        Ok((checked, limit))
+        Ok((checked, setting))
     });
     checked.collect()
+}
+
+/// What the human wants of one Machine (`[machines.NAME]`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineConfig {
+    /// From 1, the first, to 5, the last, as for items.
+    pub priority: i64,
+    /// Whether it gets new items. What is at work there goes on either way.
+    pub assign: bool,
+}
+
+impl Default for MachineConfig {
+    fn default() -> Self {
+        Self {
+            priority: 3,
+            assign: true,
+        }
+    }
+}
+
+impl MachineConfig {
+    /// The priority if the human has chosen another one than every Machine has.
+    pub fn own_priority(&self) -> Option<i64> {
+        (self.priority != Self::default().priority).then_some(self.priority)
+    }
+}
+
+/// [`by_machine`] for `[machines]`. The error names the Machine, which the line that a priority
+/// is in does not.
+fn machine_settings<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, MachineConfig>, D::Error> {
+    let settings: BTreeMap<String, MachineConfig> = by_machine(deserializer)?;
+    for (name, MachineConfig { priority, .. }) in &settings {
+        if !(1..=5).contains(priority) {
+            return Err(D::Error::custom(format!(
+                "[machines.{name}] priority must be 1 to 5, not {priority}"
+            )));
+        }
+    }
+    Ok(settings)
 }
 
 /// Controls the brief sent to a newly started agent.
@@ -1108,6 +1163,11 @@ impl Config {
             }
             (None, None) => Ok(None),
         }
+    }
+
+    /// What the human wants of the Machine `name`.
+    pub fn machine(&self, name: &str) -> MachineConfig {
+        self.machines.get(name).cloned().unwrap_or_default()
     }
 
     pub fn agent_args_for(&self, kind: &str) -> Vec<String> {
@@ -2285,6 +2345,52 @@ mod tests {
             "\"Mac mini\": the name of a machine must be 1 to 32 lowercase letters, digits or \
              hyphens"
         );
+    }
+
+    #[test]
+    fn a_machine_has_a_priority_and_can_be_excluded() {
+        let toml = "[machines.studio]\npriority = 1\n[machines.vps]\nassign = false\n";
+        let config: Config = toml::from_str(toml).expect("config");
+        for (name, priority, assign) in [("studio", 1, true), ("vps", 3, false), ("air", 3, true)] {
+            assert_eq!(config.machine(name), MachineConfig { priority, assign });
+        }
+        assert_eq!(config.machine("studio").own_priority(), Some(1));
+        assert_eq!(config.machine("vps").own_priority(), None);
+        assert!(Config::default().machines.is_empty());
+    }
+
+    #[test]
+    fn a_wrong_setting_of_a_machine_says_which_one_it_is() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let priority = |given: &str| {
+            let error = format!("[machines.vps] priority must be 1 to 5, not {given}");
+            (format!("[machines.vps]\npriority = {given}\n"), error)
+        };
+        let name = "\"Mac mini\": the name of a machine must be 1 to 32 lowercase letters, \
+                    digits or hyphens";
+        for (toml, expected) in [
+            priority("0"),
+            priority("6"),
+            priority("-1"),
+            priority("300"),
+            (
+                "[machines.\"Mac mini\"]\nassign = false\n".to_string(),
+                name.to_string(),
+            ),
+            (
+                "[machines.vps]\nasign = false\n".to_string(),
+                "unknown field `asign`, expected `priority` or `assign`".to_string(),
+            ),
+        ] {
+            let toml = format!("[machines.air]\npriority = 5\n{toml}");
+            std::fs::write(&path, &toml).expect("write");
+            let error = Config::load_from(&path).expect_err("a wrong setting");
+            let ConfigError::Parse { source, .. } = &error else {
+                panic!("{error}");
+            };
+            assert_eq!(source.message(), expected, "{toml}\n{error}");
+        }
     }
 
     #[test]

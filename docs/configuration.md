@@ -38,6 +38,7 @@ Create the file if there is none yet. Whatever it does not set has its default.
 | `[sprint_planner]` `backend`, `command`, `args`, `timeout_secs` | what the planner runs | [Planner backend](sprints.md#planner-backend) |
 | `[sprint_review]` `tag`, `tag_prefix` | a Git tag for each closed sprint | [Sprint Review](sprints.md#sprint-review) |
 | `[wip_limits]` `in_progress`, `review`, `machines` | when a move, start or unblock warns about too much work, and when queued items [start](working-with-agents.md#items-that-start-by-themselves) | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
+| `[machines.<name>]` `priority`, `assign` | which machines get new items | [Which machines get new items](machines.md#which-machines-get-new-items) |
 | `[facilitator]` `enabled`, `standup_at`, `approval_after_mins`, `impediment_after_hours` | reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
 | `[notifications]` `enabled`, `command` | desktop notifications | [Notifications](facilitator-and-notifications.md#notifications) |
 | `[backup]` `dir`, `interval_hours`, `keep` | automatic backups | [Backup and restore](commands.md#backup-and-restore) |
