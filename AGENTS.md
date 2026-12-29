@@ -40,7 +40,8 @@ CI also builds with Rust 1.89, the minimum version, so use only APIs that exist 
 - **Vocabulary**: name things in code, UI and docs with the terms in `GLOSSARY.md`, and add new domain terms there.
 - **Accountability stays with the human.** Read `docs/adr/` before changing the Facilitator, or anything that moves, orders or accepts items automatically.
 - **One path per operation**: the CLI and the TUI share guards and side effects through `src/service`. Put new behaviour there, so that both get it.
-- **Layers**: `domain` depends on no other layer; `service`, `store` and `herdr` never depend on `commands` or `tui`.
+- **Layers**: `domain` depends on no other layer; `service`, `store`, `herdr` and `hub` never depend on `commands` or `tui`. Only `service` uses `hub`.
+- **Hub protocol**: what is sent to the Hub is defined in `docs/protocol.md` of the project herdr-scrum-hub. A change starts there, never here. `src/test_hub.rs` is the stand-in for tests; extend it as the protocol says.
 - **Schema**: released migrations are frozen. Add a version in `src/store/migrations.rs`, raise `SCHEMA_VERSION`, and decide whether backup and restore must carry the new data.
 - **Output**: print with `println!` and `eprintln!`, or write to `output::stdout()`. `src/output.rs` makes sure that a command finishes its work even if nobody reads on (`| head -1`).
 - **Processes**: start them with the functions of `src/process.rs`, in unit tests as well. The comment on `spawn` explains why, and a test checks it.
@@ -66,6 +67,7 @@ Each fact has one home among the pages for users. Change it there, and link to i
 | `standup` and `report`, with their charts on the board | `docs/reports.md` |
 | Starting agents, workspace modes, worktree setup, task briefs, messages, status sync, Herdr sessions | `docs/working-with-agents.md` |
 | What happens from an agent's report to Done: diff, checks, review, Rework, merge, follow-ups | `docs/review-and-merge.md` |
+| Connecting computers through the Hub, supported systems, what is known about other machines | `docs/machines.md` |
 | Reminders, desktop notifications, the background timer | `docs/facilitator-and-notifications.md` |
 | A setting | the page of its feature, and the table in `docs/configuration.md`; `[ui]` and `[keys]` are explained there |
 | Updating, versions, going back, uninstalling | `docs/updating.md` |

@@ -82,6 +82,13 @@ herdr-scrum item edit S-1 --machine mini
 herdr-scrum item edit S-1 --clear-machine
 herdr-scrum item list --machine mini
 
+# 通过同步服务把几台电脑连在一起(见 machines.zh-CN.md)
+herdr-scrum hub connect -          # 粘贴连接码
+herdr-scrum hub status             # 哪些机器在线
+herdr-scrum hub invite mini        # 给另一台电脑的连接码
+herdr-scrum hub revoke mini
+herdr-scrum hub disconnect
+
 # 截止日与时间跟踪(日期 YYYY-MM-DD,时间以分钟计)
 herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
 herdr-scrum item edit S-1 --due 2027-02-01 --estimate 120
@@ -242,7 +249,7 @@ herdr-scrum doctor
 
 `item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--machine`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
-`item list --ready` 列出可以在这里着手做的 Ready 项:[阻塞项](#依赖)都已完成,不在[启动队列](working-with-agents.zh-CN.md#排队启动)里,也没有分配给[机器](#机器)。同时加上 `--machine` 时,列出分配给那台机器的。`--status ready` 列出全部 Ready 项。`START` 列对启动队列里的工作项显示 `queued`,正在启动它的 Agent 时显示 `starting`;加 `--json` 时,每一项都有与 `item show --json` 相同的 `queued_start`,不在队列里时是 `null`。`sprint current --json` 的每一项也有。
+`item list --ready` 列出可以在这里着手做的 Ready 项:[阻塞项](#依赖)都已完成,不在[启动队列](working-with-agents.zh-CN.md#排队启动)里,也没有分配给其他[机器](#机器)。同时加上 `--machine` 时,列出分配给那台机器的。`--status ready` 列出全部 Ready 项。`START` 列对启动队列里的工作项显示 `queued`,正在启动它的 Agent 时显示 `starting`;加 `--json` 时,每一项都有与 `item show --json` 相同的 `queued_start`,不在队列里时是 `null`。`sprint current --json` 的每一项也有。
 
 ### 依赖
 
@@ -254,11 +261,11 @@ herdr-scrum doctor
 
 工作项可以分配给你的一台机器,这样在看板上就能看出它要由哪台电脑来做。目前这只是说明在哪里做,看板还不会把工作项发送过去。
 
-- `item new --machine NAME` 和 `item edit KEY --machine NAME` 分配,`item edit KEY --clear-machine` 取消分配。在看板上按 `M`,对选中的工作项或所有标记项做同样的事。它列出这个看板用过的名称,包括只在工作项历史里出现过的;输入文字会过滤它们,输入的名称不在其中时就是一台新机器。
+- `item new --machine NAME` 和 `item edit KEY --machine NAME` 分配,`item edit KEY --clear-machine` 取消分配。在看板上按 `M`,对选中的工作项或所有标记项做同样的事。它列出这个看板用过的名称,包括只在工作项历史里出现过的;输入文字会过滤它们,输入的名称不在其中时就是一台新机器。这台电脑[连接了同步服务](machines.zh-CN.md#分配工作项)时,只能选择那里登记过的机器。
 - 名称由 1 到 32 个小写字母、数字或连字符组成,例如 `mini`、`mac-studio`。
 - `item show`、详情和[卡片](board.zh-CN.md#卡片)的标题下面会显示机器。列出的工作项里有分配过的,`item list` 才有 `MACHINE` 一列。加 `--json` 时,`machine` 是名称或 `null`。
 - 每次分配、改派和取消都记入工作项的历史。
-- 已分配的工作项不能在这里启动,也不能进入[启动队列](working-with-agents.zh-CN.md#排队启动),加 `--force` 也不行,否则看板显示的机器和实际不符。要在这里做,先取消分配。出于同样的原因,在启动队列里等待或已关联本机 Agent 的工作项不能分配。手动移动仍然可以。
+- 分配给其他机器的工作项不能在这里启动,也不能进入[启动队列](working-with-agents.zh-CN.md#排队启动),加 `--force` 也不行,否则看板显示的机器和实际不符。要在这里做,先取消分配。出于同样的原因,在启动队列里等待或已关联本机 Agent 的工作项不能分配给其他机器。手动移动仍然可以。
 - [计划](sprints.zh-CN.md#根据文件规划冲刺)也可以分配工作项。备份、恢复和[转移到另一个看板](#转移到另一个看板)之后,分配还在。
 
 ### 父项与子项

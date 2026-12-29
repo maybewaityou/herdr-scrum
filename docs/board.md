@@ -101,7 +101,9 @@ The marks are `✓` for a marked item, `⛓` for one that waits for unfinished i
 An item that is [assigned to a machine](commands.md#machines) has the name of it below its
 title, also in Done. Each machine has a colour of its own, which stays the same for as long
 as the board has the same machines; only from the seventh machine on do some share one. None
-of them is red, yellow or green, because these colours stand for states.
+of them is red, yellow or green, because these colours stand for states. With a
+[hub](machines.md#assign-items), the card adds `not registered` if there is no such machine,
+and the details say whether it is online.
 
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.
@@ -210,7 +212,7 @@ TUI item actions mirror the CLI:
 |---|---|
 | `item new` | `n` |
 | `item edit` | `e` |
-| `item edit --machine` / `--clear-machine` | `M` (also for all marked items; choose a machine, type the name of a new one, or cancel the assignment) |
+| `item edit --machine` / `--clear-machine` | `M` (also for all marked items; choose a machine, type the name of a new one unless there is a [hub](machines.md#assign-items), or cancel the assignment) |
 | `item move` | `m` (only legal transitions are listed) |
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |

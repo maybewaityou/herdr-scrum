@@ -96,6 +96,13 @@ herdr-scrum item edit S-1 --machine mini
 herdr-scrum item edit S-1 --clear-machine
 herdr-scrum item list --machine mini
 
+# Connect your computers through a hub (see machines.md)
+herdr-scrum hub connect -          # paste the connection code
+herdr-scrum hub status             # who is online
+herdr-scrum hub invite mini        # a code for another computer
+herdr-scrum hub revoke mini
+herdr-scrum hub disconnect
+
 # Due date and time tracking (dates are YYYY-MM-DD, time is minutes)
 herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
 herdr-scrum item edit S-1 --due 2027-02-01 --estimate 120
@@ -264,8 +271,8 @@ labels) and `--limit`.
 
 `item list --ready` shows the Ready items that are free to be worked on here: their
 [blockers](#dependencies) are all finished, and they are neither in the [start
-queue](working-with-agents.md#items-that-start-by-themselves) nor assigned to a
-[machine](#machines). With `--machine` as well, it shows those of that machine.
+queue](working-with-agents.md#items-that-start-by-themselves) nor assigned to
+another [machine](#machines). With `--machine` as well, it shows those of that machine.
 `--status ready` shows all of them. The column `START` says `queued` for an item in the start queue and `starting` while
 its agent is being started; with `--json`, every item has the same `queued_start` as in
 `item show --json`, which is `null` outside the queue. So has every item of
@@ -305,17 +312,18 @@ it there yet.
   `item edit KEY --clear-machine` cancels that. On the board, `M` does the same for the
   selected item, or for all marked ones. It offers the names that the board has used, also
   those that are only in the history of its items. Typing filters them, and a name that is
-  not among them is a new machine.
+  not among them is a new machine. If this computer is [connected to a
+  hub](machines.md#assign-items), only the machines there can be chosen.
 - A name has 1 to 32 lowercase letters, digits or hyphens, such as `mini` or `mac-studio`.
 - `item show`, the details and, below the title, the [card](board.md#cards) show the machine.
   `item list` has a column `MACHINE` as soon as one of the listed items has one. With
   `--json`, `machine` is the name or `null`.
 - Each assignment, change and cancellation is in the history of the item.
-- An assigned item cannot be started here or put into the [start
+- An item that is assigned to another machine cannot be started here or put into the [start
   queue](working-with-agents.md#items-that-start-by-themselves), not even with `--force`:
   otherwise the board would name a machine that does not do the work. Cancel the assignment
   first. For the same reason, an item that waits in the start queue or is linked to an agent
-  here cannot be assigned. Moving it by hand is still possible.
+  here cannot be assigned to another machine. Moving it by hand is still possible.
 - A [plan](sprints.md#plan-a-sprint-from-a-file) can assign items as well, and an item keeps
   its machine in a backup and on [another board](#move-an-item-to-another-board).
 

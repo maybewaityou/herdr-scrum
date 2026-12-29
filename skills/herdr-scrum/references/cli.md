@@ -290,9 +290,14 @@ done; nothing is sent there yet.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
-- An assigned item cannot be started here or put into the [start queue](#start-queue), also
-  not with `--force`: `S-1 is assigned to the machine mini, so it cannot be started here`.
-  An item that is in the start queue or linked to an agent here cannot be assigned.
+- An item of another machine cannot be started here or put into the [start
+  queue](#start-queue), also not with `--force`: `S-1 is assigned to the machine mini, so it
+  cannot be started here`. An item that is in the start queue or linked to an agent here
+  cannot be assigned to another machine.
+- If this computer is connected to a [hub](#hub), only the machines there are accepted, also
+  in a plan: `no machine named new is registered with the hub; there are: mac, mini`. Items
+  of this computer can be started here. An item with a name that is not registered keeps it;
+  the text of `item list` and `item show` says `(not registered)`, the JSON does not.
 - Events are recorded as `machine_changed`, with a note such as `assigned to mini`,
   `reassigned from mini to studio` or `no longer assigned to studio`.
 - Backups, `restore` and `item transfer` keep the assignment.
@@ -445,7 +450,7 @@ that; archiving is the way to merely hide a board.
 - `--status backlog|ready|in-progress|blocked|review|done|cancelled`
 - `--sprint all|current|backlog` (default `all`)
 - `--ready` only Ready items that are free to be claimed: no open blockers, not in the
-  [start queue](#start-queue) and not assigned to a [machine](#machines) (overrides
+  [start queue](#start-queue) and not assigned to another [machine](#machines) (overrides
   `--status`, `--sprint` and `--include-archived`). With `--machine NAME`, those of that
   machine
 - `--machine NAME` only items assigned to this machine
@@ -657,6 +662,11 @@ in one SQLite transaction.
 | `watch install\|uninstall` | Set up or remove the background timer; a human decides that |
 | `watch status [--json]` | Whether the background timer works and when it last ran (read-only) |
 | `watch run` | What the background timer runs; agents must not run it |
+| `hub status [--json]` | The machines that are connected through a hub, and whether this one can reach it (read-only) |
+| `hub connect CODE\|-` | Connect this computer; `-` reads the code from stdin; only when the user asks |
+| `hub invite NAME` | Register another machine and print its connection code, once; leave it to the user |
+| `hub revoke NAME` | Remove another machine; only when the user asks |
+| `hub disconnect` | Delete the token and the key of this computer; only when the user asks |
 | `badges` | Publish Herdr pane/workspace tokens |
 | `boards [--archived] [--json]` | List active (or archived) boards with sprint, progress and what waits for the human (read-only) |
 | `boards rename <name> [--json]` | Rename a board's display name |
@@ -1116,6 +1126,28 @@ does the same without that setting.
 A failed notification is only a warning on stderr; the next sync sends it if your command
 could not, so do not repeat the command.
 
+### `hub`
+
+The hub is a service of the user through which their computers know of each other; see
+[Several machines](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/machines.md).
+Without a connection `hub status --json` is `{"connected": false}`. Otherwise it asks the hub
+and returns:
+
+- `url`, `machine` (the name of this computer) and `can_invite` (whether it is the first
+  machine, which alone can use `invite` and `revoke`).
+- `machines`: `name`, `this_computer`, `platform`, `program_version`, `last_seen_at` and
+  `state`: `online`, `offline`, `never_connected`, or `unknown` while the hub does not answer.
+- `problem`: `null`, or `kind` and `message`. The kinds are `unreachable`, `timed_out`,
+  `unavailable` and `too_many_requests`, which may be over soon; `revoked` and
+  `protocol_unsupported`, after which the background timer stops asking; and `certificate`,
+  `not_a_hub` and `refused`. The command succeeds all the same.
+- `listed_at`: when the list of the machines was received.
+- `clock_ahead_seconds`: how far the clock of this computer is ahead, only if the difference
+  is more than 5 minutes; otherwise `null`.
+
+No output has the token or the key. They are in `hub.json` in the state directory: do not
+read or copy that file.
+
 ### `watch`
 
 `watch install` has launchd (macOS) or a systemd user timer (Linux) run `watch run`
@@ -1125,8 +1157,8 @@ Plugin updates move it to the new version. It uses the `PATH` and the Herdr sess
 the shell that installs it.
 
 `watch status --json` returns `scheduler`, `installed`, `problem` (`null` while it
-works), `last_run` (`at`, `result`: `ok`, `herdr_not_running` or `failed`, and
-`error`), `program`, `unit` and `log`. `doctor` prints the same in one line, and warns
+works), `last_run` (`at`, `result`: `ok`, `herdr_not_running` or `failed`,
+`error`, and `hub_error` if the [hub](#hub) could not be asked), `program`, `unit` and `log`. `doctor` prints the same in one line, and warns
 when the Facilitator is on for a board but nothing runs it.
 
 ## Configuration relevant to agents

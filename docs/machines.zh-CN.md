@@ -1,0 +1,114 @@
+# 多台机器
+
+[← README](../README.zh-CN.md) · [English](machines.md) | **简体中文**
+
+你可以通过一个自己运行的小服务,把几台电脑连在一起。它叫同步服务,是单独的项目 `herdr-scrum-hub`,怎样运行见它的 README。
+
+目前它的作用是:显示哪些机器在线,并保证工作项只会[分配](commands.zh-CN.md#机器)给真实存在的机器。看板仍然只在这台电脑上,还不会向其他机器发送任何内容。不用同步服务时,一切和以前一样,herdr-scrum 也不发送任何请求。
+
+## 支持的系统
+
+| 系统 | |
+|---|---|
+| macOS | 支持 |
+| Linux | 支持,后台定时任务需要 systemd |
+| Windows | 在 WSL 2 里使用,和 Linux 一样;还没有在真实的 Windows 电脑上试过 |
+
+在 WSL 2 里要打开 systemd,后台定时任务需要它。把下面的内容写进 `/etc/wsl.conf`,在 Windows 里运行 `wsl --shutdown`,再重新打开这个发行版:
+
+```ini
+[boot]
+systemd=true
+```
+
+Herdr、herdr-scrum 和你的 Agent 都装在 WSL 里,仓库也放在里面。
+
+## 连接第一台机器
+
+1. 在同步服务的网页上登记第一台机器,得到一串连接码,以 `hsc1.` 开头。
+2. 在这台电脑上运行下面的命令,粘贴连接码:
+
+   ```bash
+   herdr-scrum hub connect -
+   ```
+
+3. 如果还没有安装[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务),就装上它。它每分钟告诉同步服务这台电脑还在;没有它,其他机器会看到这台电脑离线。
+
+   ```bash
+   herdr-scrum watch install
+   ```
+
+也可以用 `hub connect CODE`,但连接码会留在 shell 历史里。写 `-` 时从标准输入读,也可以来自管道,例如 `pbpaste |`。
+
+第一台机器会生成一把密钥,以后机器之间互相发送的内容都用它签名。只有这台机器能添加和移除其他机器。如果它丢了,在网页上重新登记一台第一台机器,同步服务就不再接受原来那台。新的那台密钥不同,所以要对其他每台机器重新运行 `hub revoke` 和 `hub invite`。
+
+## 添加另一台机器
+
+在第一台机器上运行。名称由 1 到 32 个小写字母、数字或连字符组成:
+
+```bash
+herdr-scrum hub invite mini
+```
+
+它会输出 `mini` 的连接码。**连接码等于一把钥匙**:谁拿到它,谁就能以 `mini` 的身份连接。它只显示这一次,请用别人看不到的方式传过去,例如密码管理器,用完不要保留。`herdr-scrum hub invite mini | pbcopy` 可以直接放进剪贴板,不显示出来。
+
+在另一台电脑上运行 `herdr-scrum hub connect -`,粘贴连接码,再像上面那样安装后台定时任务。如果连接码丢了,先运行 `hub revoke mini`,再重新邀请。
+
+## 查看机器
+
+```console
+$ herdr-scrum hub status
+hub: https://hub.example.com
+  this computer: mac
+  machines:
+    mac   macos-aarch64  0.4.0  this computer
+    mini  macos-aarch64  0.4.0  offline 12m
+    vps   -              -      not connected yet
+```
+
+- 同步服务两分半钟没有收到一台机器的消息,就认为它离线。它上面的 Agent 可能还在工作。
+- `hub status` 当场询问同步服务。看板显示的是后台定时任务最近一次得到的结果;超过两分半钟没有新结果时,显示`未知`。
+- `--json` 给程序提供同样的内容。两种输出都不包含令牌和密钥。
+
+## 分配工作项
+
+这台电脑连接以后,无论用 CLI、看板还是计划,工作项都只能分配给同步服务上登记过的机器。
+
+- 在看板上按 `M`,会列出你的所有机器,并说明哪些在线。
+- 分配给这台电脑的工作项可以在这里启动,和没有分配时一样。
+- 以前分配给其他名称的工作项保持不变,在卡片、详情、`item show` 和 `item list` 里会注明没有登记(`not registered`)。你撤销一台机器以后,它的工作项也是这样。
+
+## 移除机器
+
+在第一台机器上运行 `hub revoke`,同步服务就不再接受另一台机器的任何请求:
+
+```bash
+herdr-scrum hub revoke mini
+```
+
+在任何一台机器上,`hub disconnect` 会删除它自己的令牌和密钥。它不会通知同步服务,所以那里仍然列着这台机器,直到你撤销它:
+
+```bash
+herdr-scrum hub disconnect
+```
+
+## 令牌和密钥
+
+两者只保存在状态目录的 `hub.json` 里,就在数据库旁边,只有你的用户能读。数据库、备份、日志和任何输出里都没有它们。看板的备份里也没有连接信息。
+
+同步服务要有 `https` 地址,证书要能被浏览器接受。只有服务就在同一台电脑上时才能用 `http`,否则令牌会不加密地经过网络。
+
+## 出问题时
+
+`herdr-scrum doctor` 和 `herdr-scrum hub status` 会询问同步服务,并说明哪里不对:
+
+| 提示 | 怎么办 |
+|---|---|
+| 连不上同步服务,或者它没有及时回答 | 检查网络,以及同步服务是否在运行。后台定时任务每分钟会再试。 |
+| 同步服务的证书无效 | 更新证书,或校准这台电脑的时钟。 |
+| 同步服务不再接受这台电脑 | 它已被撤销。取得新的连接码,重新运行 `hub connect`。 |
+| herdr-scrum 或同步服务版本太旧 | 更新提示里说的那一个,再运行 `hub status`。 |
+| 时钟和同步服务相差超过 5 分钟 | 让两台电脑都自动校准时间。 |
+
+- 同步服务不响应时,不会耽误看板:后台定时任务先同步看板,再给同步服务 5 秒。
+- 机器被撤销或版本太旧时,只有你能解决,定时任务就不再询问,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。`hub connect`、`hub status` 或更新解决了问题以后,它会继续。

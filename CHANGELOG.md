@@ -303,6 +303,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   cannot be started or queued here, and `item list --ready` leaves it out, because it is to be
   done elsewhere. A board without any assignment looks as before. The database moves to
   schema v35, in which existing items have no machine.
+- Your computers can know of each other through a hub, a small service that you run
+  yourself. `hub connect CODE` connects this one (`-` reads the code from the standard
+  input), `hub status` shows each machine with its system, its version and whether it is
+  online, `hub invite NAME` makes the code for another computer, and `hub revoke NAME` and
+  `hub disconnect` end it. `docs/machines.md` has the steps and the supported systems.
+- While this computer is connected, items can only be assigned to machines that the hub
+  knows, `M` shows which of them are online, and an item that is assigned to this computer
+  can be started here. Items with another name keep it and are marked `not registered`.
+- The background timer tells the hub every minute that this computer is online, after it has
+  synced the boards. A hub that does not answer costs it 5 seconds at most. `doctor` finds a
+  hub that cannot be reached, a revoked token, versions that do not fit and clocks that
+  differ by more than 5 minutes.
+- The token and the signing key are only in `hub.json` in the state directory, which only
+  your user can read, and in no backup, log or output. Without a connection, herdr-scrum
+  sends no requests. The database moves to schema v36 for the list of the machines.
 
 ### Changed
 
