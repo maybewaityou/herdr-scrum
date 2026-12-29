@@ -23,6 +23,7 @@ use jiff::Timestamp;
 use super::auto_review::tab::Alive;
 use super::earlier_work::tree_of;
 use super::finalize::rev_parse;
+use super::follow::is_being_rebased;
 use super::live_connection;
 use super::messages::files::Files;
 use super::snapshot::{NoChanges, Snapshot};
@@ -217,7 +218,7 @@ fn look(store: &Store, due: &DueProgress, now: Timestamp) -> anyhow::Result<Seen
     };
     let worktree = branch_worktree(repo, &start.branch);
     if worktree.is_none() && !due.is_last {
-        // In the middle of a rebase, for example, no worktree is on the branch.
+        // In the middle of a rebase, for example, no worktree is on the branch. That passes.
         return Ok(News::None(None).into());
     }
 
@@ -226,6 +227,7 @@ fn look(store: &Store, due: &DueProgress, now: Timestamp) -> anyhow::Result<Seen
     let mut left_out = false;
     let changes = match &worktree {
         Some(worktree) => snapshot.changes(worktree.path(), &tip, &start.key, now),
+        None if is_being_rebased(repo, &branch)? => Err(NoChanges::InRebase),
         None => Ok(None),
     };
     let changes = match changes {

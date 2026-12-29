@@ -49,6 +49,9 @@ pub(super) struct Changes {
 pub(super) enum NoChanges {
     #[error("{} MB of files are not committed; is there one that belongs into `.gitignore`?", .0.div_ceil(1024 * 1024))]
     TooLarge(u64),
+    /// The files belong to a commit that is not the one of the branch.
+    #[error("a rebase of its branch is not finished")]
+    InRebase,
     #[error(transparent)]
     Failed(#[from] anyhow::Error),
 }

@@ -569,6 +569,32 @@ fn the_last_message_comes_even_if_nothing_has_changed() {
     assert_eq!(pair.history(), [""; 0]);
 }
 
+/// What is in the worktree then does not belong to the commit that the branch is at.
+#[test]
+fn an_agent_that_is_stopped_in_a_rebase_leaves_its_files_there() {
+    let mut pair = Pair::new();
+    let first = commit(&worktree(&pair.mini), "one");
+    let stop = "sequence.editor=echo break >";
+    let rebase = ["-c", stop, "rebase", "-q", "-i", "HEAD~1"];
+    git(&worktree(&pair.mini), &rebase);
+    pair.write("draft", "half");
+    // It may be over soon.
+    assert_eq!(pair.tell(), 0);
+
+    pair.is_online();
+    pair.take_back();
+    assert_eq!(pair.hears_of_it(), 1);
+    pair.pass_on();
+    pair.assert_can_go_on(&first);
+    let saved = pair.saved().expect("saved");
+    assert!(saved.changes.is_none() && saved.changes_left_out);
+    let why = pair.mini.store.progress_not_sent().expect("look up");
+    assert_eq!(
+        why,
+        ["S-1: what is not committed is only here: a rebase of its branch is not finished"]
+    );
+}
+
 /// Its worktree may not even be there yet.
 #[test]
 fn an_agent_that_has_not_started_yet_has_nothing_new() {
