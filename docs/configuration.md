@@ -18,6 +18,10 @@ of the computer that you are looking at.
   warning and use the defaults for everything. A board that is open keeps the settings it has
   and says above the columns in which line the mistake is, until you have corrected it. `doctor`
   says what is wrong as well.
+- Everything below a `[section]` belongs to it, up to the next one. A setting without a section,
+  such as `workspace_mode`, therefore has to be above the first `[...]`. If you insert a section
+  at the start of the file, the settings that follow are no longer in the right place, and the
+  message says which section one of them is in now and where to move it.
 - Commands read the file each time. A board that is open reads `theme`, `locale`, `mouse`,
   `refresh_secs`, `columns` and `details` of `[ui]` only when it opens, and everything else
   again with each refresh. If you change one of these with `,`, the board says that you have to
@@ -46,7 +50,7 @@ of the computer that you are looking at.
 | `[sprint_planner]` `backend`, `command`, `args`, `timeout_secs` | what the planner runs | [Planner backend](sprints.md#planner-backend) |
 | `[sprint_review]` `tag`, `tag_prefix` | a Git tag for each closed sprint | [Sprint Review](sprints.md#sprint-review) |
 | `[wip_limits]` `in_progress`, `review`, `machines` | when a move, start or unblock warns about too much work, and when queued items [start](working-with-agents.md#items-that-start-by-themselves) | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
-| `[machines.<name>]` `priority`, `assign` | which machines get new items | [Which machines get new items](machines.md#which-machines-get-new-items) |
+| `[machines.<name>]` `priority`, `assign` | which machines get new items, and which of them first | [Which machines get new items](machines.md#which-machines-get-new-items) |
 | `[facilitator]` `enabled`, `standup_at`, `approval_after_mins`, `impediment_after_hours` | reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
 | `[notifications]` `enabled`, `command` | desktop notifications | [Notifications](facilitator-and-notifications.md#notifications) |
 | `[backup]` `dir`, `interval_hours`, `keep` | automatic backups | [Backup and restore](commands.md#backup-and-restore) |

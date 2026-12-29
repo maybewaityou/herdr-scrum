@@ -369,6 +369,10 @@ the board, it can only be changed on its main machine: ask the user to go on the
      `in_progress` by their `machine`, where `null` is this computer, and those in `ready`
      that have a `dispatch`: they are on their way to its `machine`. Items that have a
      `queued_start` already come before yours.
+   - **Priorities.** If `[machines.NAME]` in `config.toml` has a `priority` for any machine, or
+     `assign = false` for this computer, and the board is shared, the start queue chooses the
+     machine of every item that has none: the first by `priority` that is online and has room.
+     Then you need not propose machines.
    - **Acceptance and merge.** An item only starts once everything it depends on is Done.
      That needs nobody if `auto` and `auto_done` under `[review]` are both on. Otherwise the
      user has to accept each of those items, or to start its review if only `auto_done` is on.
@@ -394,8 +398,12 @@ the board, it can only be changed on its main machine: ask the user to go on the
    - An item depends on another only if it really needs its result, because it waits until
      the other one is Done. That one has to be in your table, in the start queue or under
      way already, or the item waits forever.
-   - Propose a machine for each item: one that is `online` and has room, or the one that
-     has what the item needs. Only the user knows which tools are on which machine. Items for
+   - With priorities, leave the machine of an item out of the plan, and write `any` in the
+     table: the queue hands the items out. Give an item a machine only if the user has said
+     where it is to be done, or if only that one has what it needs. For this computer that is
+     its own name, because an item without a machine may go anywhere.
+   - Without priorities, propose a machine for each item: one that is `online` and has room, or
+     the one that has what the item needs. Only the user knows which tools are on which machine. Items for
      a machine that is `offline` wait until it is back; propose none for one that has
      `never_connected` or `"assign": false`: the user wants nothing new there, and the commands
      refuse it. An item can depend on one that is done on another machine.
@@ -416,7 +424,8 @@ the board, it can only be changed on its main machine: ask the user to go on the
    - what they have to do in between, such as accepting an item that others wait for.
 
    **Write nothing before the user confirms**: no item, no sprint, no machine, no file in
-   the repository. **The user decides which machine does an item**; you only propose one.
+   the repository. **The user decides which machine does an item**, or has decided with the
+   priorities that the queue chooses; you only propose one.
    "Yes, but 3 on `mac`" confirms the table with that change: put it into the plan, and
    check that with `--dry-run` again. If more changes than that, show the new table and wait
    again. A question is no confirmation.
@@ -432,6 +441,9 @@ the board, it can only be changed on its main machine: ask the user to go on the
      minutes. Raise the timeout of your tool.
    - If a command fails, do not go on with the next one. Tell the user what is on the board
      and what is missing. Do not use `--force`, and do not repeat a start that failed.
+   - If the user says for items that are already on the board on which machine they are to be
+     done, use `item start KEY --on NAME --queue`, for this computer with its own name. If they
+     want any machine to do them although no priorities are set, use `--queue --anywhere`.
 
 5. Say what has started and what the others wait for, then end your turn. Do not wait for
    the items, ask for their status again and again, or claim one. The board starts each as
@@ -501,7 +513,7 @@ herdr-scrum item start S-20 S-21 S-22 S-23 --queue --json
 | Question | Where |
 |---|---|
 | How far is it? | `sprint current --json`: `status` and `machine` of each item |
-| What does an item wait for? | its `queued_start`: `waits_for` are the items. If that is empty, it waits for room, with `ahead` others before it, or `waits_until_online` says that its `machine` is offline |
+| What does an item wait for? | its `queued_start`: `waits_for` are the items. If that is empty, it waits for room, with `ahead` others before it, or `waits_until_online` says that its `machine` is offline. With `machine_choice`, the queue chooses the machine: `now` is the one it would be, and `waits_for` says what is missing if there is none |
 | Is its agent about to start on another machine? | its `dispatch`, while `started_at` is `null` |
 | Why has an item not started? | `item show KEY --json`: the last `queued_start_failed`, `dispatch_failed` or `start_failed` in `events` |
 | Is a machine there? | `hub status --json` |
