@@ -5,7 +5,7 @@ use std::cell::Cell;
 use super::input::Input;
 use super::view::scroll_by;
 use crate::domain::{
-    GoalOutcome, GoalProgress, Item, ItemKind, Message, QueuedStart, Sprint, Status,
+    Difficulty, GoalOutcome, GoalProgress, Item, ItemKind, Message, QueuedStart, Sprint, Status,
 };
 use crate::service::{Recipient, Round, ScopeChange};
 use crate::tui::ui::{StatusText, tr};
@@ -17,6 +17,7 @@ pub enum NewItemField {
     Priority,
     Sprint,
     Points,
+    Difficulty,
     Labels,
     Description,
     Acceptance,
@@ -24,12 +25,13 @@ pub enum NewItemField {
 }
 
 impl NewItemField {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Title,
         Self::Kind,
         Self::Priority,
         Self::Sprint,
         Self::Points,
+        Self::Difficulty,
         Self::Labels,
         Self::Description,
         Self::Acceptance,
@@ -43,10 +45,11 @@ impl NewItemField {
             Self::Priority => 2,
             Self::Sprint => 3,
             Self::Points => 4,
-            Self::Labels => 5,
-            Self::Description => 6,
-            Self::Acceptance => 7,
-            Self::Create => 8,
+            Self::Difficulty => 5,
+            Self::Labels => 6,
+            Self::Description => 7,
+            Self::Acceptance => 8,
+            Self::Create => 9,
         }
     }
 
@@ -59,7 +62,10 @@ impl NewItemField {
     }
 
     pub fn is_select(self) -> bool {
-        matches!(self, Self::Kind | Self::Priority | Self::Sprint)
+        matches!(
+            self,
+            Self::Kind | Self::Priority | Self::Sprint | Self::Difficulty
+        )
     }
 
     pub fn is_long_text(self) -> bool {
@@ -71,9 +77,22 @@ impl NewItemField {
             Self::Kind => Some(ItemKind::ALL.iter().map(|kind| kind.as_str()).collect()),
             Self::Priority => Some(vec!["1", "2", "3", "4", "5"]),
             Self::Sprint => Some(vec!["auto", "current", "backlog"]),
+            Self::Difficulty => Some(DIFFICULTIES.map(difficulty_choice).into()),
             _ => None,
         }
     }
+}
+
+/// What there is to choose from for the difficulty: first none at all.
+const DIFFICULTIES: [Option<Difficulty>; 4] = [
+    None,
+    Some(Difficulty::Easy),
+    Some(Difficulty::Medium),
+    Some(Difficulty::Hard),
+];
+
+fn difficulty_choice(difficulty: Option<Difficulty>) -> &'static str {
+    difficulty.map_or("not set", Difficulty::as_str)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -808,6 +827,7 @@ pub struct NewItemForm {
     pub priority: u8,
     pub sprint: SprintChoice,
     pub points: String,
+    pub difficulty: Option<Difficulty>,
     pub labels: String,
     pub description: String,
     pub acceptance: String,
@@ -822,6 +842,7 @@ impl Default for NewItemForm {
             priority: 3,
             sprint: SprintChoice::Auto,
             points: String::new(),
+            difficulty: None,
             labels: String::new(),
             description: String::new(),
             acceptance: String::new(),
@@ -858,6 +879,7 @@ impl NewItemForm {
             NewItemField::Kind
             | NewItemField::Priority
             | NewItemField::Sprint
+            | NewItemField::Difficulty
             | NewItemField::Create => None,
         }
     }
@@ -881,6 +903,10 @@ impl NewItemForm {
                 self.priority = (i32::from(self.priority) + delta).clamp(1, 5) as u8;
             }
             NewItemField::Sprint => self.cycle_sprint(delta),
+            NewItemField::Difficulty => {
+                let next = self.difficulty_index() as i32 + delta;
+                self.difficulty = DIFFICULTIES[next.rem_euclid(4) as usize];
+            }
             _ => {}
         }
     }
@@ -894,12 +920,14 @@ impl NewItemForm {
             NewItemField::Kind => self.kind_index(),
             NewItemField::Priority => self.priority.saturating_sub(1) as usize,
             NewItemField::Sprint => self.sprint.index(),
+            NewItemField::Difficulty => self.difficulty_index(),
             _ => 0,
         };
         let title = match self.field {
             NewItemField::Kind => "Kind",
             NewItemField::Priority => "Priority",
             NewItemField::Sprint => "Sprint",
+            NewItemField::Difficulty => "Difficulty",
             _ => return None,
         };
         let options = self
@@ -930,6 +958,9 @@ impl NewItemForm {
             NewItemField::Sprint => {
                 self.sprint = SprintChoice::from_index(selected);
             }
+            NewItemField::Difficulty => {
+                self.difficulty = DIFFICULTIES[selected % DIFFICULTIES.len()];
+            }
             _ => {}
         }
     }
@@ -948,6 +979,15 @@ impl NewItemForm {
             NewItemField::Acceptance => self.acceptance = text,
             _ => {}
         }
+    }
+
+    pub fn difficulty_label(&self) -> &'static str {
+        difficulty_choice(self.difficulty)
+    }
+
+    fn difficulty_index(&self) -> usize {
+        let choice = |it: &Option<Difficulty>| *it == self.difficulty;
+        DIFFICULTIES.iter().position(choice).unwrap_or_default()
     }
 
     fn kind_index(&self) -> usize {

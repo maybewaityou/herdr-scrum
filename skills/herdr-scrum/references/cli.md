@@ -63,7 +63,7 @@ Consequences for agents:
 | Command | Purpose |
 |---|---|
 | `item new <title> [flags]` | Create an item |
-| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--machine NAME] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
+| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--difficulty D] [--machine NAME] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
 | `item show <key> [--json]` | One item with its Base Branch, plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
 | `item move <key> review (--summary TEXT\|--summary-file FILE) [--follow-up TEXT ...] [--json]` | Move to Review with a Completion Report, and leave [follow-ups](#follow-ups) |
@@ -94,7 +94,7 @@ Consequences for agents:
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
-| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal |
+| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal |
 | `item estimate <key> [--runs N] [--json]` | Independent planner estimates with range/median; never writes points |
 | `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
 | `item unarchive <key> [--json]` | Make an archived item visible again |
@@ -104,6 +104,9 @@ Consequences for agents:
 - `--kind story|task|bug|spike|improvement` (default `task`; `improvement` = retrospective action)
 - `--priority 1..5` (default `3`, lower number is higher priority)
 - `--points N`
+- `--difficulty easy|medium|hard`: how hard it is to get right, not how much work it is. An
+  item without one counts as `medium`, and its JSON has no `difficulty`. `SKILL.md` says how
+  to judge it
 - `--desc TEXT` (alias `--description`; may start with `-`)
 - `--accept TEXT` (alias `--acceptance`; may start with `-`). Each Markdown list item
   is one criterion for the reviewer, the whole text if it has no list
@@ -122,8 +125,8 @@ the item out of the sprint.
 
 ### `item edit` flags
 
-`--title`, `--kind`, `--points`, `--clear-points`, `--priority`, `--desc`,
-`--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
+`--title`, `--kind`, `--points`, `--clear-points`, `--difficulty`,
+`--clear-difficulty`, `--priority`, `--desc`, `--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
 `--clear-labels`, `--external-ref`, `--clear-external-ref`, `--parent KEY`,
 `--clear-parent`, `--machine NAME`, `--clear-machine`, `--due`, `--clear-due`,
 `--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
@@ -358,7 +361,7 @@ if needed.
 `item transfer S-1 --to-board other --copy` creates a copy in the target
 board's product backlog; without `--copy` the source is archived instead
 (history stays) and records `moved_to_board`. Copied fields: kind, title,
-description, acceptance, priority, points, labels, external ref, due date,
+description, acceptance, priority, points, difficulty, labels, external ref, due date,
 estimate, time spent and machine. Links, events, dependencies, hierarchy and sprint
 membership are not copied. The target board must exist and must not be
 archived; same-board transfers are rejected.
@@ -617,6 +620,8 @@ that; archiving is the way to merely hide a board.
 - `--kind story|task|bug|spike|improvement`
 - `--label TEXT` (repeatable; every label must match)
 - `--priority 1..5`
+- `--difficulty easy|medium|hard`; `medium` includes the items without one. The table has a
+  column `DIFF` if one of the listed items has a difficulty
 - `--text QUERY` matches key, title, description, acceptance, external ref and
   labels
 - `--limit N`
@@ -722,6 +727,7 @@ in one SQLite transaction.
       "kind": "story|task|bug|spike|improvement",
       "priority": 1,
       "points": 3,
+      "difficulty": "easy|medium|hard",
       "labels": ["api"],
       "description": "...",
       "acceptance": "- one list item\n- per criterion",
@@ -738,6 +744,8 @@ in one SQLite transaction.
   length.
 - `items` is required and must contain 1..=100 entries. `title` is required.
   `kind` defaults to `task`, `priority` to 3, and points may be omitted.
+- `difficulty` is optional, but give each item one. Without it, or with `null`, a new item has
+  none and a reused one keeps its own; `"none"` takes that away.
 - `existing_key` is optional. Set it to a backlog item key (for example
   `"S-3"`) to move that item into the sprint instead of creating a duplicate.
   Only keys from `item list --sprint backlog` are valid; an unknown key aborts
@@ -774,9 +782,10 @@ in one SQLite transaction.
   passed explicitly.
 - An existing document gets a `-2`, `-3`, … suffix.
 - New items are attached to the sprint in the `backlog` status, matching the
-  TUI planner. Reused items keep their fields, except for a `machine` in the plan, and
-  get `sprint_id` set in the same transaction.
-- Dry-run output includes `mode` and each item's `existing_key` and `machine`.
+  TUI planner. Reused items keep their fields, except for a `machine` or a `difficulty` in
+  the plan, and get `sprint_id` set in the same transaction.
+- Dry-run output includes `mode` and each item's `existing_key` and `machine`, and its
+  `difficulty` if the plan has one.
 - `--dry-run --json` returns:
 
 ```json

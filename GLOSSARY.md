@@ -45,6 +45,10 @@ _Avoid_: Merge agent
 One condition that a single item has to meet: a list item in its acceptance criteria, or the whole text if there is no list. The **Reviewer** gives a verdict on each. What every item has to meet is the Definition of Done.
 _Avoid_: Requirement, check, test case
 
+**Difficulty**:
+How hard it is to get an item right: easy, medium or hard. The points say how much work it is, which is something else. The human or the agent that writes an item may leave it out; the item then counts as medium. In Chinese it is 难度, with 简单, 中等 and 困难.
+_Avoid_: Complexity, size, effort, level
+
 **Unsaved Text**:
 What the human wrote in their editor about an item or a Retrospective that could not be saved. It is kept in a file, and the next edit of the same thing goes on from it.
 _Avoid_: Draft, backup, temporary file

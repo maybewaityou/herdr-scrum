@@ -105,6 +105,7 @@ mod tests {
             acceptance: None,
             priority: 3,
             points: Some(3),
+            difficulty: None,
             labels: Vec::new(),
             external_ref: None,
             workspace_id: None,
