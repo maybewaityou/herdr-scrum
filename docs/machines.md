@@ -33,9 +33,10 @@ Install Herdr, herdr-scrum and your agents inside WSL, and keep the repositories
 
 ## Connect the first machine
 
-1. On the web page of the hub, register the first machine. That gives you a connection
-   code, which starts with `hsc1.`.
-2. On that computer, run this and paste the code:
+1. On the computer that runs the hub, register the first machine with the command
+   `first-machine` of the hub, as its README says. That gives you a connection code, which
+   starts with `hsc1.`.
+2. On the first machine, run this and paste the code:
 
    ```bash
    herdr-scrum hub connect -
@@ -56,8 +57,8 @@ Install Herdr, herdr-scrum and your agents inside WSL, and keep the repositories
 `-` it is read from the standard input, also from a pipe such as `pbpaste |`.
 
 The first machine makes the key with which your machines will sign what they send each
-other. Only this machine can add and remove others. If you lose it, register another first
-machine on the web page; the hub then no longer accepts the old one. The new one has another
+other. Only this machine can add and remove others. If you lose it, register another one with
+`first-machine --replace`; the hub then no longer accepts the old one. The new one has another
 key, so `hub revoke` and `hub invite` each of the others again.
 
 ## Add another machine
