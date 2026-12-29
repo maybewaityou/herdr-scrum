@@ -243,6 +243,7 @@ herdr-scrum hub follow            # 也可以写明看板:hub follow demo
 在一台电脑收到第一个工作项之前,确认它有:
 
 - **仓库的克隆**,并在里面运行过 `boards join`。它不必是最新的。
+- **你在 Git 里的姓名和邮箱**,即 `git config --global user.name` 和 `user.email`。没有它们,Agent 在那里就无法提交,或者会用不属于你的名字提交。
 - **Agent**,已经安装并登录。请自己先在那里启动一次,有些 Agent 第一次会问一些问题。
 - **开着的 Herdr**,而且是你运行 `herdr-scrum watch install` 时所在的那个会话。不管还开着哪些会话,Agent 都在这个会话里启动。
 - **它自己的 [`[agent_args]`](working-with-agents.zh-CN.md#agent-类型与参数)。** 主机的参数从不发送。没有跳过确认的参数时,Agent 遇到第一个问题就会停下,等人到那台电脑前答复。

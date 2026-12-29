@@ -217,7 +217,7 @@ impl WorktreeItem {
 
     /// A command in the finalizer's tab, which starts in the item's checkout.
     fn shell(&self, command: &str) -> Command {
-        let mut shell = Command::new("/bin/sh");
+        let mut shell = with_git("/bin/sh");
         shell
             .args(["-c", command])
             .current_dir(&self.checkout)
@@ -226,10 +226,6 @@ impl WorktreeItem {
             .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
         shell
     }
