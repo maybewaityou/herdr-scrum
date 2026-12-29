@@ -47,6 +47,7 @@ mod paste;
 mod planning;
 mod product_goal;
 mod prompt;
+mod prompt_elsewhere;
 mod prompt_on_the_board;
 mod received;
 mod refusals;

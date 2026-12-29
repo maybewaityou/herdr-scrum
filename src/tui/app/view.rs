@@ -1494,6 +1494,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "auto_review_stopped"
             | "tab_left_open"
             | "report_not_used"
+            | "prompt_not_delivered"
     ) {
         return None;
     }

@@ -427,6 +427,45 @@ out to lack commits that the work builds on, they are sent once more without you
 If you start an item there again, the new start counts. An earlier agent of the item is closed
 there, and the next one goes on with what is in the worktree.
 
+### Write to an agent there
+
+`item prompt` and `p` on the main machine send a message to the agent, wherever it works:
+
+```console
+$ herdr-scrum item prompt S-12 "commit first, then go on"
+sent to mini, where the agent of S-12 works
+```
+
+- The command is done as soon as the message is on record here. If the other machine is
+  offline, it says for how long, and the message gets there once that is back:
+  `sent to mini, which has been offline for 3h 20m; the agent of S-12 gets it once that machine
+  is back`. If this computer does not reach the hub itself, the message waits here.
+- Several messages arrive in the order in which you have written them, and each of them once.
+- It is refused if the agent there has not started yet, and once the dispatch is over.
+
+A message cannot be handed over while the agent waits for an approval, after it has exited, or
+without an open Herdr session there. The other machine then reports that and does not try again.
+The history of the item has the reason and how the message began, and you are notified if
+[notifications](facilitator-and-notifications.md#notifications) are on:
+
+```text
+S-12: not delivered by mini, the agent is Waiting for Approval: commit first, then go on
+```
+
+If the board is open, it says so as well, and `p` on the item brings the text back, so that you
+can send it again. `maybe not delivered` means that the other machine was interrupted in the
+middle of it. Look there before you send it again, because the agent may have it.
+
+### Look at the work there
+
+- **The agent.** `item focus` and `f` cannot take you to another computer. They say which one
+  it is, and the command that shows the agent there, such as `herdr agent focus
+  scrum-demo-s-12`.
+- **The changes.** The commits come to the main machine with the [Completion
+  Report](review-and-merge.md#completion-report). From then on `D` [shows
+  them](review-and-merge.md#looking-at-the-changes) as for any other item. Until then it says on
+  which machine the code is.
+
 ## What another machine has finished
 
 An agent on another machine hands in its work like one here, with a [Completion

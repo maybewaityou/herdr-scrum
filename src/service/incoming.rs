@@ -1009,13 +1009,8 @@ esac
         };
         let (store, board, config) = (&mut machines.store, &machines.board, &machines.config);
         take_in(store, board, config, "S-1", &done, blank).expect_err("no summary");
-        machines.move_to(Status::Ready);
-        machines
-            .take_in(&done, &ALL_PASSED)
-            .expect_err("nobody is at work on it");
         assert_eq!(git(&machines.main, &["branch", "--list", BRANCH]), "");
 
-        machines.move_to(Status::InProgress);
         machines.take_in(&done, &ALL_PASSED).expect("take in");
         machines.run_steps();
         machines.finish_review(ReviewVerdict::Approved);
@@ -1031,6 +1026,26 @@ esac
             "{refused:#}"
         );
         machines.assert_in_review_at(&done);
+    }
+
+    #[test]
+    fn what_was_taken_back_does_not_move_the_branch() {
+        let mut machines = Machines::new(PLAIN);
+        commit(&machines.other, "feature", "done");
+        let done = machines.send();
+        let key = ["S-1".to_string()];
+        let taken_back = machines.store.take_back(machines.board.id, &key);
+        taken_back.expect("take back");
+        let refused = machines.take_in(&done, &message("m-1"));
+        let refused = refused.expect_err("nobody waits for it");
+        let reason = refused.downcast_ref::<StoreError>();
+        assert!(
+            matches!(reason, Some(StoreError::DispatchOver(_))),
+            "{refused:#}"
+        );
+        assert_eq!(git(&machines.main, &["branch", "--list", BRANCH]), "");
+        assert_eq!(machines.item().status, Status::Ready);
+        assert_eq!(machines.reports(), 0);
     }
 
     #[test]

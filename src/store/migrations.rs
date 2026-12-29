@@ -276,6 +276,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 46)?;
     }
 
+    if version < 47 {
+        conn.execute_batch(SCHEMA_V47)?;
+        conn.pragma_update(None, "user_version", 47)?;
+    }
+
     if version < 49 {
         add_columns(conn, SCHEMA_V49_COLUMNS)?;
         conn.pragma_update(None, "user_version", 49)?;
@@ -1321,6 +1326,24 @@ CREATE TABLE IF NOT EXISTS report_attempt (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_report_attempt
   ON report_attempt(item_id) WHERE ended_at IS NULL;
+"#;
+
+/// v47 (M16) adds what the human has written on the Main Machine for agents of this computer,
+/// until these have it, in the order of `seq`. `id` is that of the `prompt` message, and
+/// `dispatch` that of the Dispatch that it belongs to.
+///
+/// It is not backed up or restored, for the same reason as the Dispatches. The Main Machine has
+/// no rows, so a copy of its board has none either.
+const SCHEMA_V47: &str = r#"
+CREATE TABLE IF NOT EXISTS received_prompt (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  dispatch TEXT NOT NULL,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  text TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_received_prompt_item ON received_prompt(item_id);
 "#;
 
 /// v49 (M16) records which Machines had joined a Shared Board when the Hub last said so: a JSON
