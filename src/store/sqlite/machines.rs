@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::dispatches::guard_not_dispatched;
 use super::error::StoreError;
@@ -47,9 +47,36 @@ pub(super) fn assign_in_tx(
     machine: Option<&str>,
     now: &str,
 ) -> Result<(), StoreError> {
+    if let Some(machine) = assign(tx, item, machine, now)? {
+        let from = item.machine.as_deref();
+        record_assignment(tx, item.id, from, machine.as_deref(), now)?;
+    }
+    Ok(())
+}
+
+/// The same for an item that the Start Queue has chosen `machine` for.
+pub(super) fn assign_chosen(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+    machine: &str,
+    now: &str,
+) -> Result<(), StoreError> {
+    if assign(tx, item, Some(machine), now)?.is_some() {
+        record_choice(tx, item.id, machine, now)?;
+    }
+    Ok(())
+}
+
+/// Returns to what the item is assigned now, or `None` if that was so before.
+fn assign(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+    machine: Option<&str>,
+    now: &str,
+) -> Result<Option<Option<String>>, StoreError> {
     let machine = machine.map(machine_name).transpose()?;
     if item.machine == machine {
-        return Ok(());
+        return Ok(None);
     }
     // Its agent is at the Machine that the item is assigned to.
     guard_not_dispatched(tx, item)?;
@@ -76,13 +103,25 @@ pub(super) fn assign_in_tx(
         "UPDATE item SET machine = ?1, updated_at = ?2 WHERE id = ?3",
         params![machine, now, item.id],
     )?;
-    record_assignment(
-        tx,
-        item.id,
-        item.machine.as_deref(),
-        machine.as_deref(),
-        now,
-    )
+    Ok(Some(machine))
+}
+
+/// Record that the Start Queue has chosen `machine` for the item `id`. It may do so several times
+/// until an agent has started on this computer, and the history says it once.
+pub(super) fn record_choice(
+    tx: &rusqlite::Transaction<'_>,
+    id: i64,
+    machine: &str,
+    now: &str,
+) -> Result<(), StoreError> {
+    let note = Message::new(event_note::CHOSEN, [machine.to_string()]).to_string();
+    let last = "SELECT kind = 'machine_changed' AND note IS ?2
+                FROM item_event WHERE item_id = ?1 ORDER BY id DESC LIMIT 1";
+    let last = tx.query_row(last, params![id, note], |row| row.get(0));
+    if !last.optional()?.unwrap_or(false) {
+        record_machine(tx, id, &note, now)?;
+    }
+    Ok(())
 }
 
 /// Record that the item `id`, which was assigned to `from`, now is to `to`.
@@ -101,10 +140,19 @@ pub(super) fn record_assignment(
         }
         (Some(from), None) => Message::new(event_note::UNASSIGNED, [from.to_string()]),
     };
+    record_machine(tx, id, &note.to_string(), now)
+}
+
+fn record_machine(
+    tx: &rusqlite::Transaction<'_>,
+    id: i64,
+    note: &str,
+    now: &str,
+) -> Result<(), StoreError> {
     tx.execute(
         "INSERT INTO item_event (item_id, at, kind, note)
          VALUES (?1, ?2, 'machine_changed', ?3)",
-        params![id, now, note.to_string()],
+        params![id, now, note],
     )?;
     Ok(())
 }

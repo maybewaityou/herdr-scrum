@@ -10,11 +10,12 @@ use ratatui::text::Span;
 
 use crate::domain::ItemKind;
 use crate::domain::dispatch::{Base, Dispatch};
+use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckRound, CheckState, Destination, EntryVerdict,
     FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink, Item, ItemFinalize,
-    ItemReview, JoinedBoard, NewItem, QueuedStart, ReviewState, Sprint, SprintProgress,
-    SprintState, StartState, Status,
+    ItemReview, JoinedBoard, NewItem, QueueChoice, QueuedStart, ReviewState, Sprint,
+    SprintProgress, SprintState, StartState, Status,
 };
 use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
@@ -227,6 +228,7 @@ pub(super) fn queued_start(item_id: i64, waits_for: &[&str], ahead: u32) -> Queu
         waits_for: waits_for.iter().map(|key| key.to_string()).collect(),
         ahead,
         destination: None,
+        choice: None,
     }
 }
 
@@ -245,6 +247,30 @@ pub(super) fn queued_on(machine: &str, is_online: bool, queued: QueuedStart) -> 
             machine: machine.to_string(),
             waits_until_online: !is_online,
         }),
+        ..queued
+    }
+}
+
+/// The same if the queue chooses the Machine, and would choose `now`.
+pub(super) fn queued_anywhere(now: &str, queued: QueuedStart) -> QueuedStart {
+    let choice = QueueChoice {
+        now: Some(now.to_string()),
+        waits_for: None,
+    };
+    QueuedStart {
+        choice: Some(choice),
+        ..queued
+    }
+}
+
+/// The same if there is none that it could choose.
+pub(super) fn queued_without(lack: Lack, queued: QueuedStart) -> QueuedStart {
+    let choice = QueueChoice {
+        now: None,
+        waits_for: Some(lack),
+    };
+    QueuedStart {
+        choice: Some(choice),
         ..queued
     }
 }

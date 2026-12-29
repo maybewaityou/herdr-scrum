@@ -13,13 +13,14 @@ use super::i18n::{Locale, TEST_LOCALE, tr};
 use super::modal_hints::tests::{MODALS, open};
 use super::test_support::*;
 use crate::domain::dispatch::Dispatch;
+use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
     DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
     FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop, Item, ItemEvent, ItemFinalize,
-    ItemKind, ItemReview, Message, Presence, QueuedStart, ReviewState, Rework, ReworkBy,
-    ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState, StartState, Status, StopCause,
-    Value,
+    ItemKind, ItemReview, Message, Presence, QueueChoice, QueuedStart, ReviewState, Rework,
+    ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState, StartState, Status,
+    StopCause, Value,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -298,6 +299,27 @@ fn waiting_for_another_machine() -> [QueuedStart; 5] {
         queued_on("甲", true, queued_start(1, &[], 2)),
         queued_on("甲", true, queued_start(1, &[], 0)),
         queued_on("甲", true, starting(1)),
+    ]
+}
+
+/// The same if the queue chooses the Machine, which it may not be able to.
+fn waiting_for_a_chosen_machine() -> [QueuedStart; 9] {
+    let anywhere = |queued| queued_anywhere("甲", queued);
+    let without = |lack, ahead| queued_without(lack, queued_start(1, &[], ahead));
+    let unknown = QueuedStart {
+        choice: Some(QueueChoice::default()),
+        ..queued_start(1, &[], 0)
+    };
+    [
+        anywhere(queued_start(1, &["S-2"], 0)),
+        anywhere(queued_start(1, &[], 0)),
+        anywhere(starting(1)),
+        anywhere(queued_on("甲", true, starting(1))),
+        without(Lack::Room, 2),
+        without(Lack::Room, 0),
+        without(Lack::Online, 0),
+        without(Lack::Machine, 0),
+        unknown,
     ]
 }
 
@@ -631,8 +653,11 @@ fn items(screens: &mut Screens) {
     for queued in waiting_to_start()
         .into_iter()
         .chain(waiting_for_another_machine())
+        .chain(waiting_for_a_chosen_machine())
     {
-        screens.item(queued.standing().to_string(), |view| {
+        let name = [Some(queued.standing()), queued.chosen()];
+        let name = name.map(|says| says.map_or(String::new(), |says| says.to_string()));
+        screens.item(name.join(" "), |view| {
             view.queued_starts.insert(1, queued);
         });
     }
@@ -950,6 +975,12 @@ fn forms(screens: &mut Screens) {
             .map(|queued| kept("S-2", queued))
             .into();
     });
+    screens.overlay(Modal::StartForm, "a chosen machine", |view| {
+        let form = view.start_form.as_mut().unwrap();
+        let new = waiting_for_a_chosen_machine().map(|queued| planned("S-1", queued));
+        let queued = waiting_for_a_chosen_machine().map(|queued| kept("S-2", queued));
+        form.plan = new.into_iter().chain(queued).collect();
+    });
     screens.overlay(Modal::StartForm, "some are queued already", |view| {
         let form = view.start_form.as_mut().unwrap();
         form.plan = waiting_to_start().map(|queued| kept("S-2", queued)).into();
@@ -1091,6 +1122,7 @@ fn dialogs(screens: &mut Screens) {
         let [queued, _, starting_merge] = in_the_queue();
         let [waits, .., starts] = waiting_to_start();
         let [waits_there, ..] = waiting_for_another_machine();
+        let [waits_for_any, _, starts_chosen, ..] = waiting_for_a_chosen_machine();
         let [on_its_way, ..] = starting_elsewhere();
         for (name, round) in [
             ("a review", Round::Review(review(ReviewState::Pending))),
@@ -1100,6 +1132,8 @@ fn dialogs(screens: &mut Screens) {
             ("a wait to start", Round::Start(waits)),
             ("the start of an agent", Round::Start(starts)),
             ("a wait for another machine", Round::Start(waits_there)),
+            ("a wait for any machine", Round::Start(waits_for_any)),
+            ("the start on a chosen machine", Round::Start(starts_chosen)),
             ("a start on another machine", on_its_way),
         ] {
             let name = format!("{name} that goes on, asks: {confirms}");

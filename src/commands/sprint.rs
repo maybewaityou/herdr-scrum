@@ -365,7 +365,7 @@ fn current(args: SprintCurrentArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     )?;
 
     if args.json {
-        let starts = Starts::of(&store, &board)?;
+        let starts = Starts::of(&store, &board, ctx.config)?;
         let payload = serde_json::json!({
             "sprint": sprint,
             "items": Listed::all(&items, &starts),

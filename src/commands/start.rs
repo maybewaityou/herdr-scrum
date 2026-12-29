@@ -36,7 +36,7 @@ pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .places()
         .filter_map(|(key, machine)| Some((key, machine?)));
     if let Some((key, machine)) = elsewhere.next() {
-        guard_agent_args(&args.agent_args, key, machine)?;
+        guard_agent_args(&args.agent_args, key, Some(machine))?;
     }
     let mut options = StartOptions::from_config(ctx.config, &board, args.agent.clone())?;
     options.dry_run = args.dry_run;
@@ -133,8 +133,8 @@ pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 println!();
             }
             match outcome {
-                Started::Here(outcome) => print_start(outcome),
-                Started::Elsewhere(outcome) => print_dispatch(outcome),
+                Started::Here(outcome) => print_start(outcome, None),
+                Started::Elsewhere(outcome) => print_dispatch(outcome, false),
             }
         }
     }
@@ -156,24 +156,39 @@ pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 pub(super) fn guard_agent_args(
     agent_args: &[String],
     key: &str,
-    machine: &str,
+    machine: Option<&str>,
 ) -> anyhow::Result<()> {
     if agent_args.is_empty() {
         return Ok(());
     }
+    let Some(machine) = machine else {
+        bail!(
+            "--agent-arg is only for agents on this computer, and the queue may choose another \
+             machine for {key}; `--on NAME` with the name of this computer starts it here"
+        );
+    };
     bail!(
         "--agent-arg is only for agents on this computer, and {key} is started on {machine}; \
          the arguments there are up to `[agent_args]` in its own config.toml"
     )
 }
 
-pub(super) fn print_dispatch(outcome: &DispatchOutcome) {
+/// `is_chosen` says whether it was the queue that chose the Machine.
+pub(super) fn print_dispatch(outcome: &DispatchOutcome, is_chosen: bool) {
     let (key, machine) = (&outcome.key, &outcome.machine);
+    let by_queue = if is_chosen {
+        ", chosen by the queue"
+    } else {
+        ""
+    };
     if outcome.dry_run {
         println!("dry run for {key} (no changes)");
-        println!("machine: {machine}");
+        println!("machine: {machine}{by_queue}");
     } else {
-        println!("dispatched {key} to {machine}; it stays Ready until its agent has started there");
+        println!(
+            "dispatched {key} to {machine}{by_queue}; it stays Ready until its agent has started \
+             there"
+        );
     }
     println!("agent:     {}", outcome.agent);
     if let Some(warning) = &outcome.warning {

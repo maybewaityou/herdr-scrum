@@ -396,7 +396,7 @@ fn status_json(status: Option<&HubStatus>, config: &Config) -> serde_json::Value
                 "program_version": machine.program_version,
                 "state": state,
                 "last_seen_at": machine.last_seen_at.map(|at| at.to_string()),
-                "priority": settings.priority,
+                "priority": settings.rank(),
                 "assign": settings.assign,
                 "without_live_connection_since": link
                     .late_since(&machine.name, now)

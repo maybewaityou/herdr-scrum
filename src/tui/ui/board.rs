@@ -14,10 +14,13 @@ use super::boards::work_elsewhere;
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
 use super::joined::{joined_label, joined_problem};
-use super::machines::{MACHINE_MARK, machine_color, machine_on_card, offline_machines};
+use super::machines::{
+    MACHINE_MARK, chosen_on_card, machine_color, machine_on_card, offline_machines,
+};
 use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
 use super::wrap::{clamped, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
+use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, QueuedStart,
     ReviewState, SharedBoard, Sprint, SprintProgress, SprintState, Status,
@@ -481,6 +484,11 @@ fn card_lines(
         let color = machine_color(view, name);
         (MACHINE_MARK, machine_on_card(view, item, name), color)
     });
+    let machine = machine.or_else(|| {
+        let queued = view.queued_starts.get(&item.id)?;
+        let (text, color) = chosen_on_card(view, queued)?;
+        Some((MACHINE_MARK, text, color))
+    });
     for (mark, text, color) in machine.into_iter().chain(card_states(view, item)) {
         let style = style.fg(color);
         let first = Span::styled(format!("{indent}{mark}"), style);
@@ -690,6 +698,11 @@ fn start_label(queued: &QueuedStart) -> String {
             0 => fill("next on {}", &[machine]),
             ahead => fill("on {} · {} ahead", &[machine, &ahead.to_string()]),
         };
+    }
+    match queued.choice.as_ref().and_then(|choice| choice.waits_for) {
+        Some(Lack::Online) => return tr("once one is online").to_string(),
+        Some(Lack::Machine) => return tr("no machine to choose").to_string(),
+        Some(Lack::Room) | None => {}
     }
     match queued.ahead {
         0 => tr("start queue · next").to_string(),
@@ -954,6 +967,7 @@ pub(super) mod tests {
 
     use jiff::{SignedDuration, Timestamp};
 
+    use crate::domain::machine_choice::Lack;
     use crate::domain::{
         Assignment, AutoReviewStep, HubLink, ItemFinalize, Message, ReviewState, Sprint,
         SprintState, Status, StopCause, Waiting,
@@ -1666,6 +1680,64 @@ pub(super) mod tests {
         view.pending
             .insert("S-1".to_string(), SpawnKind::Start.into());
         assert_eq!(states(&view), ["    starting…"]);
+    }
+
+    /// The Machine has a line of its own, as that of an item which is assigned to one.
+    #[test]
+    fn a_card_says_that_the_queue_chooses_the_machine_and_which_one_it_would_be() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Ready;
+        let without = |lack, ahead| queued_without(lack, queued_start(1, &[], ahead));
+        for (queued, english, chinese) in [
+            (
+                queued_anywhere("air", queued_start(1, &["S-2"], 0)),
+                ["▣ any → air", "starts after S-2"],
+                ["▣ 由队列选 → air", "排队启动 · 等 S-2"],
+            ),
+            (
+                queued_anywhere("air", queued_start(1, &[], 0)),
+                ["▣ any → air", "start queue · next"],
+                ["▣ 由队列选 → air", "排队启动 · 下一项"],
+            ),
+            (
+                without(Lack::Room, 0),
+                ["▣ any machine", "start queue · next"],
+                ["▣ 由队列选", "排队启动 · 下一项"],
+            ),
+            (
+                without(Lack::Room, 12),
+                ["▣ any machine", "start queue · 12 ahead"],
+                ["▣ 由队列选", "排队启动 · 前面 12 项"],
+            ),
+            (
+                without(Lack::Online, 0),
+                ["▣ any machine", "once one is online"],
+                ["▣ 由队列选", "等机器上线"],
+            ),
+            (
+                without(Lack::Machine, 0),
+                ["▣ any machine", "no machine to choose"],
+                ["▣ 由队列选", "没有可选的机器"],
+            ),
+            // This computer, by now for good.
+            (
+                queued_anywhere("mac", starting(1)),
+                ["▣ mac", "starting its agent"],
+                ["▣ mac", "正在启动 Agent"],
+            ),
+        ] {
+            view.queued_starts.insert(1, queued);
+            for (locale, expected) in [(Locale::En, english), (Locale::Zh, chinese)] {
+                TEST_LOCALE.set(Some(locale));
+                let shown = states(&view);
+                assert_eq!(shown.len(), 2, "{shown:#?}");
+                for (line, expected) in shown.iter().zip(expected) {
+                    assert_eq!(line.replace(' ', ""), expected.replace(' ', ""));
+                    assert!(Span::raw(expected).width() <= 22, "{expected}");
+                }
+            }
+        }
+        TEST_LOCALE.set(None);
     }
 
     #[test]

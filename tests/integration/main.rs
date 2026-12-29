@@ -37,6 +37,7 @@ mod items;
 mod joined_boards;
 mod live_board;
 mod live_connection;
+mod machine_choice;
 mod machines;
 mod merge_queue;
 mod messages;

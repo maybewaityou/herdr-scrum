@@ -151,7 +151,7 @@ fn an_excluded_machine_gets_no_new_items() {
         "mini",
     ]);
     mac.ok(&["item", "edit", "S-1", "--machine", "mac"]);
-    // The priority of a machine changes nothing.
+    // A machine with the lowest priority still gets what a human gives to it.
     mac.configure("enabled = true\n[machines.mini]\npriority = 5\n");
     mac.ok(&["item", "start", "S-2", "--on", "mini"]);
     assert_eq!(machines.starts().len(), 1);
@@ -205,7 +205,12 @@ fn the_main_machine_can_exclude_itself() {
 
     let on_mac = "S-1 cannot be started on mac, which gets no new items: \
                   `[machines.mac] assign = false` in config.toml";
-    for more in [&[][..], &["--queue"], &["--on", "mac"], &["--dry-run"]] {
+    for more in [
+        &[][..],
+        &["--on", "mac", "--queue"],
+        &["--on", "mac"],
+        &["--dry-run"],
+    ] {
         let args = [&["item", "start", "S-1"], more].concat();
         let said = machines.refused(&args);
         assert!(said.contains(on_mac), "{args:?}: {said}");
@@ -216,6 +221,8 @@ fn the_main_machine_can_exclude_itself() {
             .contains(why)
     );
     assert_eq!(machines.show("S-1")["item"]["machine"], Value::Null);
-    mac.ok(&["item", "start", "S-1", "S-3", "--on", "mini"]);
+    // The queue chooses among the others.
+    mac.ok(&["item", "start", "S-1", "S-3", "--queue"]);
     assert_eq!(machines.starts().len(), 2);
+    assert_eq!(machines.show("S-1")["item"]["machine"], "mini");
 }
