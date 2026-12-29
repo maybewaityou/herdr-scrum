@@ -178,7 +178,7 @@ fn plan_with(
             Place::Here => {
                 guard_start_anywhere(store, board, item, force)?;
                 if let Some(link) = &link {
-                    guard_start_on(config, &item.key, &link.name)?;
+                    guard_start_on(config, item, &link.name)?;
                 }
             }
             Place::Chosen => guard_start_anywhere(store, board, item, force)?,
@@ -251,7 +251,7 @@ fn guard_elsewhere(
         });
     }
     guard_registered(link, machine)?;
-    Ok(guard_start_on(config, &item.key, machine)?)
+    Ok(guard_start_on(config, item, machine)?)
 }
 
 /// Refuse items for a Machine that is known to be Offline, without asking the Hub. For a dry run,

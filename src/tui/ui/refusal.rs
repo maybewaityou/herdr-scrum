@@ -1,8 +1,8 @@
 //! Errors in the words of the board.
 
-use super::i18n::{lasted_label, status_label, translate};
+use super::i18n::{lasted_label, status_label, tr, translate};
 use super::status_text::{StatusText, status_text};
-use crate::domain::{Message, Status, TransitionError, Waiting};
+use crate::domain::{Difficulty, Message, Status, TransitionError, Waiting};
 use crate::service::{GivenUp, NotStartable, Refusal};
 use crate::store::StoreError;
 use crate::tui::app::{KeyAction, Keymap, Lasted};
@@ -312,6 +312,29 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             machine,
             keymap.label(KeyAction::Assign)
         ),
+        Refusal::TooHard {
+            item,
+            difficulty,
+            machine,
+            limit,
+        } => status_text!(
+            "{} is {}, and {} only takes items up to {}: \
+             `[machines.{}] max_difficulty = \"{}\"` in config.toml; \
+             change the difficulty of the item or this setting, or choose another machine",
+            item,
+            translate(&Difficulty::rating(*difficulty)),
+            machine,
+            tr(limit.as_str()),
+            machine,
+            limit
+        ),
+        Refusal::TooHardForAll { key, difficulty } => status_text!(
+            "{} cannot be queued: it is {}, and no machine of the board takes such items, see \
+             `[machines.NAME] max_difficulty` in config.toml; change the difficulty of the item or \
+             such a setting",
+            key,
+            translate(&Difficulty::rating(*difficulty))
+        ),
         Refusal::NoMachineToChoose { key } => status_text!(
             "{} cannot be queued: no machine gets new items that has joined the board, see \
              `[machines.NAME] assign` in config.toml",
@@ -524,7 +547,7 @@ pub(super) fn joined(messages: &[Message], separator: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Assignment, event_note};
+    use crate::domain::{Assignment, EventKind, event_note};
     use crate::tui::ui::in_chinese;
 
     /// What the board says about each error, in English and in Chinese.
@@ -904,6 +927,71 @@ mod tests {
             (by_hub, "mini has left the board", "mini has left the board"),
         ];
         check(cases.map(|(why, english, chinese)| (GivenUp(why).into(), english, chinese)));
+    }
+
+    #[test]
+    fn why_no_machine_takes_an_item_that_was_in_the_start_queue() {
+        let (medium, hard) = (Some(Difficulty::Medium), Some(Difficulty::Hard));
+        let mini = |limit, difficulty| event_note::takes_none("mini", limit, difficulty);
+        let cases = [
+            (
+                mini(Difficulty::Medium, hard),
+                "mini takes no hard items: `[machines.mini] max_difficulty = \"medium\"` in \
+                 config.toml",
+                "mini 不接受困难的工作项：配置里写了 `[machines.mini] max_difficulty = \"medium\"`",
+            ),
+            (
+                mini(Difficulty::Easy, medium),
+                "mini takes no medium items: `[machines.mini] max_difficulty = \"easy\"` in \
+                 config.toml",
+                "mini 不接受中等难度的工作项：配置里写了 `[machines.mini] max_difficulty = \"easy\"`",
+            ),
+            (
+                mini(Difficulty::Easy, None),
+                "mini takes no medium items, which this one is by default: \
+                 `[machines.mini] max_difficulty = \"easy\"` in config.toml",
+                "mini 不接受中等难度的工作项，这一项没有标明难度，按中等看待：配置里写了 \
+                 `[machines.mini] max_difficulty = \"easy\"`",
+            ),
+            (
+                event_note::none_takes(hard),
+                "no machine of the board takes hard items, see `[machines.NAME] max_difficulty` \
+                 in config.toml",
+                "这块看板的机器都不接受困难的工作项，见配置里的 `[machines.NAME] max_difficulty`",
+            ),
+            (
+                event_note::none_takes(medium),
+                "no machine of the board takes medium items, see `[machines.NAME] \
+                 max_difficulty` in config.toml",
+                "这块看板的机器都不接受中等难度的工作项，见配置里的 \
+                 `[machines.NAME] max_difficulty`",
+            ),
+            (
+                event_note::none_takes(None),
+                "no machine of the board takes medium items, which this one is by default, see \
+                 `[machines.NAME] max_difficulty` in config.toml",
+                "这块看板的机器都不接受中等难度的工作项，这一项没有标明难度，按中等看待，见配置里的 \
+                 `[machines.NAME] max_difficulty`",
+            ),
+        ];
+        for (why, _, _) in &cases {
+            let read = EventKind::QueuedStartFailed.read_note(&why.to_string());
+            assert_eq!(read.as_ref(), Some(why), "the history says it as well");
+        }
+        check(cases.map(|(why, english, chinese)| (GivenUp(why).into(), english, chinese)));
+
+        let nowhere = Refusal::TooHardForAll {
+            key: "S-1".to_string(),
+            difficulty: hard,
+        };
+        check([(
+            nowhere.into(),
+            "S-1 cannot be queued: it is hard, and no machine of the board takes such items, see \
+             `[machines.NAME] max_difficulty` in config.toml; change the difficulty of the item \
+             or such a setting",
+            "S-1 不能排队：它的难度是困难，这块看板的机器都不接受这样的工作项，见配置里的 \
+             `[machines.NAME] max_difficulty`；可以改工作项的难度或这项设置",
+        )]);
     }
 
     /// It is asked while it starts, whatever it is started for.
