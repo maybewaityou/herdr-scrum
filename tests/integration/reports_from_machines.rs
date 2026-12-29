@@ -17,7 +17,7 @@ use crate::test_hub::{Fault, TestHub};
 use crate::watch::Home;
 
 /// Every computer notes what it has checked in its own home directory.
-const DOD: &str = r#"
+pub const CHECKS: &str = r#"
 [dod]
 enforce = "block"
 items = [
@@ -43,27 +43,11 @@ impl Machines {
         git_init(&repo);
         git_run(&mini.path("demo"), &["clone", "-q", text(&repo), "."]);
         for home in [&mac, &mini] {
-            let repo = home.path("demo");
-            git_run(&repo, &["config", "user.name", "Test"]);
-            git_run(&repo, &["config", "user.email", "test@example.com"]);
-            // Whoever starts it, it remembers what it was told.
-            let bin = home.path("bin");
-            fs::rename(bin.join("herdr"), bin.join("fake-herdr")).expect("rename");
-            let log = home.path("herdr.log");
-            let script = format!(
-                "#!/bin/sh\n\
-                 if [ -e '{}' ]; then echo 'no server is running' >&2; exit 1; fi\n\
-                 FAKE_HERDR_LOG='{}' exec '{}' \"$@\"\n",
-                home.path("broken").display(),
-                log.display(),
-                bin.join("fake-herdr").display()
-            );
-            write_script(bin.join("herdr"), &script);
-            fs::create_dir_all(home.path("herdr.log.state/checkouts")).expect("dir");
+            keep_herdr_log(home);
         }
         // The first line belongs to the notifications.
-        mac.configure(&format!("enabled = true\n{config}{DOD}"));
-        mini.configure(DOD);
+        mac.configure(&format!("enabled = true\n{config}{CHECKS}"));
+        mini.configure(CHECKS);
 
         mac.ok(&["hub", "connect", &hub.first_code("mac")]);
         mac.ok(&["boards", "share"]);
@@ -173,7 +157,7 @@ impl Machines {
 
     /// The commit on the branch of an item on `mac`.
     fn on_mac(&self, at: usize) -> String {
-        git(&self.mac.path("demo"), &["rev-parse", &branch(at)])
+        commit_of_item(&self.mac, at)
     }
 
     /// The tabs on `mac` that were opened to take in a report.
@@ -182,6 +166,31 @@ impl Machines {
         commands.retain(|command| command.contains(" item take-in "));
         commands
     }
+}
+
+/// Have the fake Herdr of a computer remember what it was told, whoever starts it, and Git know
+/// who commits there.
+pub fn keep_herdr_log(home: &Home) {
+    let repo = home.path("demo");
+    git_run(&repo, &["config", "user.name", "Test"]);
+    git_run(&repo, &["config", "user.email", "test@example.com"]);
+    let bin = home.path("bin");
+    fs::rename(bin.join("herdr"), bin.join("fake-herdr")).expect("rename");
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ -e '{}' ]; then echo 'no server is running' >&2; exit 1; fi\n\
+         FAKE_HERDR_LOG='{}' exec '{}' \"$@\"\n",
+        home.path("broken").display(),
+        home.path("herdr.log").display(),
+        bin.join("fake-herdr").display()
+    );
+    write_script(bin.join("herdr"), &script);
+    fs::create_dir_all(home.path("herdr.log.state/checkouts")).expect("dir");
+}
+
+/// The commit on the branch of an item.
+pub fn commit_of_item(home: &Home, at: usize) -> String {
+    git(&home.path("demo"), &["rev-parse", &branch(at)])
 }
 
 fn key(at: usize) -> String {
@@ -223,7 +232,7 @@ fn events(home: &Home, at: usize, kind: &str) -> Vec<String> {
 }
 
 /// Which checks and setup commands ran on a computer.
-fn ran(home: &Home) -> String {
+pub fn ran(home: &Home) -> String {
     let ran = fs::read_to_string(home.path("ran")).unwrap_or_default();
     ran.lines().collect::<Vec<_>>().join(" ")
 }
@@ -234,7 +243,7 @@ fn refused(output: Output) -> String {
 }
 
 /// What tabs were told to run, oldest first.
-fn tab_commands(home: &Home) -> Vec<String> {
+pub fn tab_commands(home: &Home) -> Vec<String> {
     let log = fs::read_to_string(home.path("herdr.log")).unwrap_or_default();
     log.lines()
         .filter_map(|line| line.strip_prefix("pane run "))
@@ -263,13 +272,45 @@ fn tab(home: &Home, command: &str) -> Command {
     shell
 }
 
-fn run_tab(home: &Home, command: &str) -> String {
+pub fn run_tab(home: &Home, command: &str) -> String {
     succeeded(tab(home, command).output().expect("run the tab's command"))
 }
 
 /// The newest tab goes on with what is due for an item in Review.
 fn run_last_tab(home: &Home) -> String {
     run_tab(home, tab_commands(home).last().expect("a tab"))
+}
+
+/// S-1 is in Review with a report from `mini`, and from here on it goes like with an agent on
+/// this computer: a Reviewer approves it, and a Finalizer merges it.
+pub fn review_and_merge(mac: &Home, commit: &str) {
+    run_last_tab(mac);
+    let log = mac.path("herdr.log");
+    let token = review_token_from_log(&log);
+    let docs = r#"[{"text": "docs are up to date", "met": true}]"#;
+    mac.ok(&[
+        "item",
+        "review",
+        "finish",
+        "S-1",
+        "--verdict",
+        "approved",
+        "--note",
+        "fine",
+        "--token",
+        &token,
+        "--dod-json",
+        docs,
+    ]);
+    run_last_tab(mac);
+    let token = finalize_token_from_log(&log);
+    mac.ok(&["item", "finalize", "finish", "S-1", "--token", &token]);
+    assert_eq!(status(mac, 1), "done");
+    let repo = mac.path("demo");
+    git_run(&repo, &["merge-base", "--is-ancestor", commit, "main"]);
+    assert!(repo.join("work").exists());
+    // `mini` has checked this very commit, and nothing else was merged.
+    assert_eq!(ran(mac), "");
 }
 
 #[test]
@@ -331,34 +372,7 @@ fn what_another_machine_has_finished_is_reviewed_and_merged_here() {
         "{shown}"
     );
 
-    // From here on it goes like with an agent on this computer.
-    run_last_tab(mac);
-    let log = mac.path("herdr.log");
-    let token = review_token_from_log(&log);
-    let docs = r#"[{"text": "docs are up to date", "met": true}]"#;
-    mac.ok(&[
-        "item",
-        "review",
-        "finish",
-        "S-1",
-        "--verdict",
-        "approved",
-        "--note",
-        "fine",
-        "--token",
-        &token,
-        "--dod-json",
-        docs,
-    ]);
-    run_last_tab(mac);
-    let token = finalize_token_from_log(&log);
-    mac.ok(&["item", "finalize", "finish", "S-1", "--token", &token]);
-    assert_eq!(status(mac, 1), "done");
-    let repo = mac.path("demo");
-    git_run(&repo, &["merge-base", "--is-ancestor", &commit, "main"]);
-    assert!(repo.join("work").exists());
-    // `mini` has checked this very commit, and nothing else was merged.
-    assert_eq!(ran(mac), "");
+    review_and_merge(mac, &commit);
 }
 
 #[test]
