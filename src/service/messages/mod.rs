@@ -31,7 +31,9 @@ use super::hub::{LIMIT, SOON};
 use super::live_connection;
 use super::notify::{notification_title, notify};
 use crate::config::Config;
-use crate::domain::{Failure, Incoming, MESSAGE_FORMAT, NewMessage, Outcome, Outgoing, Topic};
+use crate::domain::{
+    Failure, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Outcome, Outgoing, Topic,
+};
 use crate::hub::{
     Credentials, Hub, HubError, MESSAGES_AT_ONCE, Received, SignatureError, Signed, is_sha256,
 };
@@ -43,8 +45,6 @@ const EXCHANGE_LIMIT: Duration = Duration::from_secs(20);
 
 /// While a file is on its way, the Hub is asked for messages no more often than this.
 const BETWEEN_CHUNKS: Duration = Duration::from_secs(1);
-
-const NOT_UNDERSTOOD: &str = "not_understood";
 
 /// What the messages that arrive do here.
 pub(super) trait Handler {

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rusqlite::{Connection, params};
 
+use super::dispatches::guard_not_dispatched;
 use super::error::StoreError;
 use super::hub::hub_link;
 use super::items::query_item;
@@ -50,6 +51,8 @@ pub(super) fn assign_in_tx(
     if item.machine == machine {
         return Ok(());
     }
+    // Its agent is at the Machine that the item is assigned to.
+    guard_not_dispatched(tx, item)?;
     let hub = hub_link(tx)?;
     if let Some(name) = &machine {
         guard_registered(hub.as_ref(), name)?;

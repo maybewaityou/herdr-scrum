@@ -8,7 +8,10 @@ use super::Store;
 use super::agents::this_server;
 use super::finalize::NewFinalize;
 use super::reviews::NewReview;
-use crate::domain::{Board, HubLink, Item, ItemFinalize, ItemKind, ItemReview, NewItem, Status};
+use crate::domain::{
+    Board, HubLink, Item, ItemFinalize, ItemKind, ItemReview, Machine, NewItem, Status,
+};
+use crate::test_dispatch::{self, TestDispatch};
 
 pub(super) fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")
@@ -34,6 +37,40 @@ pub fn connect_to_sample_hub(store: &mut Store) {
     store
         .connect_hub(id, name, link.can_invite, &link.machines)
         .expect("connect");
+}
+
+/// Connect to a Hub that knows the Machines `mac` and `mini`. This computer is `me`.
+pub(super) fn connect_as(store: &mut Store, me: &str) {
+    let machines = ["mac", "mini"].map(|name| Machine {
+        id: format!("m_{name}"),
+        name: name.to_string(),
+        online: true,
+        ..Machine::default()
+    });
+    store
+        .connect_hub(&format!("m_{me}"), me, me == "mac", &machines)
+        .expect("connect");
+}
+
+/// This computer is the Main Machine `mac` of the board, and a new item is at `mini`, where its
+/// agent has started.
+pub fn dispatched_to_mini(store: &mut Store, board: &Board) -> TestDispatch {
+    connect_as(store, "mac");
+    store.share_board(board.id, "b_1").expect("share");
+    let key = ready_item(store, board.id);
+    test_dispatch::dispatched(&store.conn, &key, "mini")
+}
+
+/// This computer is `mini`, and the board has a new item that came from `mac`, whose agent is
+/// at work in [`test_dispatch::PANE`].
+pub fn received_from_mac(store: &mut Store, board: &Board) -> TestDispatch {
+    connect_as(store, "mini");
+    let dispatch = TestDispatch {
+        key: ready_item(store, board.id),
+        ..TestDispatch::default()
+    };
+    test_dispatch::received(&store.conn, &dispatch);
+    dispatch
 }
 
 pub(super) fn new_item(title: &str, points: Option<u32>) -> NewItem {

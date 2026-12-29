@@ -6,6 +6,7 @@
 use rusqlite::params;
 
 use super::agents::{AgentStateUpdate, round_on_this_server, this_server};
+use super::dispatches::NOT_RECEIVED;
 use super::error::StoreError;
 use super::{Store, now_rfc3339};
 use crate::domain::AgentStatus;
@@ -71,7 +72,8 @@ impl Store {
     }
 
     /// The Reviewers and Finalizers that are Waiting for Approval, in whichever
-    /// Herdr session.
+    /// Herdr session. As for the other reasons to notify the human, one of an item that was
+    /// dispatched to this computer is not among them.
     pub fn waiting_agents(&self, board_id: i64) -> Result<Vec<WaitingAgent>, StoreError> {
         let mut waiting = Vec::new();
         for (table, role, name, _) in ROUNDS {
@@ -79,7 +81,7 @@ impl Store {
                 "SELECT i.id, i.key, i.title, r.{name}, r.waiting_since
                  FROM {table} r JOIN item i ON i.id = r.item_id
                  WHERE i.board_id = ?1 AND i.archived_at IS NULL
-                   AND r.state = 'pending' AND r.waiting_since IS NOT NULL
+                   AND r.state = 'pending' AND r.waiting_since IS NOT NULL AND {NOT_RECEIVED}
                  ORDER BY r.id"
             ))?;
             let rows = stmt.query_map([board_id], |row| {

@@ -132,6 +132,10 @@ fn escalate(
         },
     )?;
     for item in blocked {
+        // The Main Machine of its board tells the human.
+        if store.is_received(item.id)? {
+            continue;
+        }
         let events = store.events_for_item(item.id)?;
         let Some(escalation) = escalation_due(&item, &events, now, &thresholds) else {
             continue;
@@ -369,6 +373,7 @@ mod tests {
     use crate::domain::{HubLink, ItemKind, NewItem};
     use crate::service::notify::your_turns;
     use crate::service::wip_limits::exceeded_limits;
+    use crate::store::received_from_mac;
     use jiff::SignedDuration;
 
     fn settings() -> FacilitatorSettings {
@@ -462,6 +467,29 @@ mod tests {
             unchanged.status,
             Status::Blocked,
             "the Facilitator never moves items"
+        );
+    }
+
+    /// The Main Machine does, and nobody plans a Sprint for a board that only has such items.
+    #[test]
+    fn nobody_is_told_here_about_an_item_from_another_machine() {
+        let (mut store, board) = fixture();
+        let later = Timestamp::now() + SignedDuration::from_hours(5);
+        let told = |store: &mut Store, key: &str| {
+            let blocked = store.block_item(board.id, key, Some("no key"), None);
+            blocked.expect("block");
+            let notices = run(store, &board, later);
+            kinds(&notices)
+        };
+        let received = received_from_mac(&mut store, &board);
+        assert_eq!(told(&mut store, &received.key), []);
+        let own = store.create_item(board.id, &new_item("own"), None).unwrap();
+        for status in [Status::Ready, Status::InProgress] {
+            store.move_item(board.id, &own.key, status).unwrap();
+        }
+        assert_eq!(
+            told(&mut store, &own.key),
+            [NoticeKind::Escalation, NoticeKind::Reminder]
         );
     }
 

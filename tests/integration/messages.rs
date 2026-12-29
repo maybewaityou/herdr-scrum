@@ -15,7 +15,7 @@ use crate::test_hub::{Fault, Message, TestHub};
 use crate::watch::Home;
 
 /// A computer that shares the board `demo`, which the machine `mini` has joined.
-fn main_machine(hub: &TestHub) -> Home {
+pub fn main_machine(hub: &TestHub) -> Home {
     let mac = Home::new();
     mac.ok(&["hub", "connect", &hub.first_code("mac")]);
     git_init(&mac.path("demo"));

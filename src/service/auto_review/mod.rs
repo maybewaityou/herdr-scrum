@@ -201,12 +201,17 @@ pub fn current(
 /// This only writes to the database, so that it cannot get lost: the process may
 /// belong to an agent that stops at any moment. The notice says that it stops
 /// right here.
+///
+/// An item that was dispatched to this computer is judged on the Main Machine of its board.
 pub(super) fn request(
     store: &mut Store,
     board: &Board,
     config: &Config,
     item: &Item,
 ) -> anyhow::Result<Option<Notice>> {
+    if store.is_received(item.id)? {
+        return Ok(None);
+    }
     let current = store.current_auto_review(item.id)?;
     if !is_on(config, board) {
         // Nobody reviews what its agent has done since the approval, unless the

@@ -11,6 +11,7 @@ use rusqlite::types::Type;
 use rusqlite::{Row, ToSql, Transaction, params};
 
 use super::auto_review::WITHOUT_VERDICT;
+use super::dispatches::NOT_RECEIVED;
 use super::error::StoreError;
 use super::{Store, now_rfc3339, rfc3339};
 use crate::domain::{Automation, EventKind, Status, TurnEvent};
@@ -91,6 +92,9 @@ impl Store {
     /// that is `decisive`, provided that the item and this event are `wanted`. A Ready
     /// item is among them only if that is what has kept its agent from being started.
     ///
+    /// One that the Main Machine of its board has dispatched to this computer is never among
+    /// them: the human is told there.
+    ///
     /// The conditions are SQL. In them, `last` is any event of the item, `i` the item,
     /// `e` its last event and `?3` the `value`.
     ///
@@ -124,7 +128,7 @@ impl Store {
                  AND last.kind IN (SELECT value FROM json_each(?2))
                  AND ({decisive})
              )
-             WHERE i.board_id = ?1 AND i.archived_at IS NULL
+             WHERE i.board_id = ?1 AND i.archived_at IS NULL AND {NOT_RECEIVED}
                AND (i.status IN ('review', 'blocked')
                     OR (i.status = 'ready' AND e.kind = 'queued_start_failed'))
                AND ({wanted})
