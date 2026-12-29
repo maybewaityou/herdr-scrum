@@ -178,9 +178,10 @@ difficulty counts as medium.
   difficulty or a setting. An item that no machine takes cannot be queued in the first place.
 - What is at work on a machine goes on there, also with a Rework, however hard it turns out to be.
 
-`hub status`, `doctor` and the list of `M` show what differs from the defaults, such as `priority
-1`, `up to medium` or `no new items` (on the board `P1`). `doctor` also warns about a name that the hub does not know.
-How many items may be In Progress on a machine is a setting of its own, [`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
+`hub status`, `doctor` and the list of `M` show what differs from the defaults, such as
+`priority 1`, `up to medium` or `no new items` (on the board `P1`). `doctor` also warns about a
+name that the hub does not know. How many items may be In Progress on a machine is a setting of
+its own, [`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
 
 ### While a machine is offline
 
@@ -550,11 +551,11 @@ least one machine or `assign = false` for this computer. That counts for `s` on 
 `--anywhere` asks for it without such a setting, and cancels the assignment of items that have
 one. Otherwise, and always without `--queue`, items without a machine start on this computer.
 
-- **Which one.** Once everything the item depends on is Done, it goes to a machine that has
-  joined the board, is online, has room, is not excluded with `assign = false`, and takes items of
-  this [difficulty](#which-machines-get-new-items). The one with the first `priority` gets it; among several, the one with the fewest items at work, then this
-  computer, then the first by name. This computer always counts as online, but is passed over
-  while no Herdr session on it can be reached.
+- **Which one.** Once everything the item depends on is Done, it goes to a machine that has joined
+  the board, is online, has room, is not excluded with `assign = false`, and takes items of this
+  [difficulty](#which-machines-get-new-items). The one with the first `priority` gets it; among
+  several, the one with the fewest items at work, then this computer, then the first by name. This
+  computer always counts as online, but is passed over while no Herdr session on it can be reached.
 - **If there is none**, the item waits, and goes to the first machine that comes online or gets
   room. The first in the queue chooses first. An item that is assigned to a machine waits only for
   that one, and does not hold up the others. If the item is too hard for every machine of the

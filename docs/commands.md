@@ -394,12 +394,13 @@ board is skipped by repository auto-resolution (use `--board <slug>` or
 
 `item transfer` copies or moves an item to another board. The new item starts
 in the target board's product backlog and keeps kind, title, description,
-acceptance, priority, points, difficulty, labels, external ref, due date, estimate,
-time spent and machine. Links, events, dependencies, hierarchy and sprint membership are
-**not** copied. `--copy` leaves the source visible, and does not assign the copy to a machine that
-[does not take it](machines.md#which-machines-get-new-items), which the output says; without it the source is
-archived (its history stays) and records a `moved_to_board` event. The target
-board must exist and must not be archived.
+acceptance, priority, points, difficulty, labels, external ref, due date,
+estimate, time spent and machine. Links, events, dependencies, hierarchy and
+sprint membership are **not** copied. `--copy` leaves the source visible, and
+does not assign the copy to a machine that [does not take
+it](machines.md#which-machines-get-new-items), which the output says; without
+it the source is archived (its history stays) and records a `moved_to_board`
+event. The target board must exist and must not be archived.
 
 ### Due dates and time
 

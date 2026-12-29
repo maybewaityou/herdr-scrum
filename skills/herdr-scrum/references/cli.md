@@ -221,11 +221,11 @@ in [`[machines.NAME]`](#machines), or `assign = false` for this computer. `--any
 without these settings, and first cancels the assignment of items that have one; it needs
 `--queue` and excludes `--on`. In all other cases items without a machine start on this computer.
 
-- The queue chooses once every dependency is Done, among the machines that have joined the
-  board, are online, have room (`[wip_limits]`), do not have `assign = false` and [take items of
-  this difficulty](#machines). The lowest
-  `priority` comes first (3 if it is not set), then the fewest items at work, then this computer,
-  then the name. If there is none, the item waits for the first one that fits.
+- The queue chooses once every dependency is Done, among the machines that have joined the board,
+  are online, have room (`[wip_limits]`), do not have `assign = false` and [take items of this
+  difficulty](#machines). The lowest `priority` comes first (3 if it is not set), then the fewest
+  items at work, then this computer, then the name. If there is none, the item waits for the first
+  one that fits.
 - An item of another machine is assigned to it from then on; one that starts on this computer
   stays unassigned. Nothing changes the machine later, and a start that fails is not tried on
   another one.
@@ -243,8 +243,8 @@ without these settings, and first cancels the assignment of items that have one;
 - It is refused if no machine that has joined the board gets new items: `S-1 cannot be queued: no
   machine gets new items that has joined the board`. So is an item that is too hard for all of
   them: `S-1 cannot be queued: it is hard, and no machine of the board takes such items`; one that
-  waits already leaves the queue then, and it is the user's turn. `--anywhere` is also refused without a
-  [hub](#hub) and on a board that is not shared.
+  waits already leaves the queue then, and it is the user's turn. `--anywhere` is also refused
+  without a [hub](#hub) and on a board that is not shared.
 - The note of `start_queued` is `for a machine that the queue chooses`, unless the item waits for
   others, which it names then. The choice is recorded
   as `machine_changed` with the note `the start queue chose mini`.
@@ -261,11 +261,11 @@ the main machine of a [shared board](#hub) that the other one has joined.
   committed. The worktree here stays as it is; its changes are also kept at
   `refs/scrum/outgoing/s-12`. What only the other machine has of the item is kept there, at
   `refs/scrum/kept/s-12-...`, and its history there says so (`own_work_kept`).
-- The conditions are those of a start here. It is also refused if the machine is offline, has
-  not joined the board, gets [no new items](#machines) or only easier ones, or if the item is on its way already
-  (`S-1 has been dispatched to mini; take it back first`). Nothing is started then. With
-  [`--queue`](#start-queue) an offline machine is no obstacle: the item waits. `--agent-arg` is
-  only for this computer.
+- The conditions are those of a start here. It is also refused if the machine is offline, has not
+  joined the board, gets [no new items](#machines) or only easier ones, or if the item is on its
+  way already (`S-1 has been dispatched to mini; take it back first`). Nothing is started then.
+  With [`--queue`](#start-queue) an offline machine is no obstacle: the item waits. `--agent-arg`
+  is only for this computer.
 - The command does not wait for the agent. It prints `dispatched S-1 to mini; ...`, and with
   `--json` an object with `key`, `machine`, `dispatch`, `agent`, `branch`, `base_branch`,
   `base_commit`, `setup`, `dry_run`, `earlier_work` and `warning`.
