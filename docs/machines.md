@@ -190,9 +190,12 @@ seconds, without it a minute or two.
   rules. Its card, the details, `standup` and the [count of what waits for
   you](board.md#your-turn) go by that.
 - When an agent there needs you, the notification says where: `S-12 needs you: its agent on mini
-  is Waiting for Approval`. So does the reminder of the
-  [Facilitator](facilitator-and-notifications.md#facilitator). Answer the agent in Herdr on that
-  machine.
+  is Waiting for Approval`, or `S-12 needs you: blocked (on mini) · which key?` after `item
+  block`. So do the reminders of the
+  [Facilitator](facilitator-and-notifications.md#facilitator), and its daily standup with `S-12
+  (blocked, on mini)`. Answer the agent in Herdr on that machine. What you deal with on the main
+  machine, such as a merge that has failed, names no other. Neither does anything about an item
+  that you have [taken back](#take-an-item-back).
 - Only what the other machine says counts. That Herdr on the main machine does not know the agent
   means nothing. Once the other machine says that the agent has exited, the item goes to Review
   without a Completion Report.

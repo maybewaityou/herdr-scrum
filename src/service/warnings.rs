@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::domain::{DodCheckResult, Message, Status, Value};
+use crate::domain::{CheckRound, DodCheckResult, Message, Status, Value};
 
 /// Every template that the service puts into a warning of a move or a Rework.
 pub(crate) const TEMPLATES: &[&str] = &[
@@ -18,6 +18,7 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{}: Definition of Done gate bypassed with --force (recorded)",
     "{}: Definition of Done checks skipped; the board has no repository checkout",
     "{} has no worktree on this machine, so there is nothing to check or to report here",
+    CheckRound::WORKTREE_GONE,
     "{} does not meet the Definition of Done:\n  - {}",
     "{} (reviewer: {})",
     "{} (reviewer marked it unmet)",

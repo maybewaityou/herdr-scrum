@@ -1092,6 +1092,11 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   passed on the item's commit, the briefs tell the Reviewer and, if the Base Branch has
   no new commits, the finalizer not to run them again either.
 - While the checks run, `item move <key> done` fails without `--force`.
+- In `worktree` mode, nothing is checked in the main checkout if the item's branch exists and
+  is not checked out. `item check` and, with `enforce = "block"`, `item move <key> done` fail
+  with `<key> cannot be checked: its branch has no worktree here; open it again with ...`, and
+  Automatic Review stops with that as its `note`. Run the command, then try again. If all
+  checks have passed on the commit of the branch, `item move <key> done` works without it.
 
 `item check <key>` runs the checks in the foreground, with `auto` on or off, for an item
 that is In Progress or in Review. `--json` prints `{"key", "passed", "commit",
@@ -1572,4 +1577,5 @@ TUI.
 | `the database was not upgraded from schema ...` | The backup before the upgrade failed, so nothing was changed. Report the reason to the user; do not move or delete files in the state directory. |
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
 | `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive or delete the board. |
+| `doctor` warns that something in `[keys]` has no effect | The board ignores that entry, and everything else in the file counts. Tell the user; change their keys only when they ask. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

@@ -767,6 +767,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `doctor` say in which section it is. A setting that has ended up in a section although it
   belongs to the whole file, as after a section that was inserted at the start, is to be moved
   above the first `[...]`, and they say that too.
+- When an item is blocked whose agent is on another machine, the notification, the Facilitator's
+  reminder and its daily standup name the machine: `S-12 needs you: blocked (on mini) · which key?`.
+- An update no longer takes a key away that you have bound under `[keys]`. If you had another
+  action on `D`, `w`, `T`, `i`, `y`, `o`, `a`, `O` or `M`, it keeps that key, as with `,`, whatever
+  the entries about these keys here say. The new action has no key then, and the help (`?`) says
+  which name to set. The board and `doctor` now warn of everything under `[keys]` that has no
+  effect, and why: the name is no action, the value is not a single character, or another action
+  has the key. `default_sprint_days` under `[wip_limits.machines]` is to be moved above the first
+  `[...]`, instead of being called a wrong name of a machine.
 
 ### Removed
 
@@ -1149,6 +1158,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   took up to a minute, because the main machine waited for machines with a slow connection. These
   now finish the copy that they are getting and go on with the newest, also if one takes several
   attempts. This needs a hub that keeps replaced copies; with an older one, all is as before.
+- On a board in `worktree` mode, an item whose branch exists, but has no worktree, is not
+  checked in the main checkout any more. That lacks its work, so the checks could pass for
+  code that has nothing to do with the item. `item check` and accepting are refused now,
+  Automatic Review stops and leaves the item to you, and all of them give the command that
+  opens the worktree again. A Rework records the commit of the branch.
 
 ## [0.3.0] - 2026-12-26
 

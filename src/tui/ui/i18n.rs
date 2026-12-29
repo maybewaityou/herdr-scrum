@@ -450,7 +450,9 @@ translations! {
         "X to close" => "按 X 关闭",
         "your turn: {} ({})" => "轮到你：{}（{}）",
         "other boards: {} ({})" => "其他看板：{}（{}）",
+        "other boards: {}" => "其他看板：{}",
         "others: {} ({})" => "其他：{}（{}）",
+        "others: {}" => "其他：{}",
         "+{} ({})" => "+{}（{}）",
         "a result waits" => "有结果待查看",
         "shared" => "已共享",
@@ -701,6 +703,8 @@ translations! {
         "end the input, keep the filter" => "结束输入，保留过滤",
         // More of the help
         "no key" => "未绑定",
+        "`{}` (no key)" => "`{}`（未绑定）",
+        "{} (set `{}` in `[keys]`)" => "{}（可以在 `[keys]` 里设置 `{}`）",
         "Mouse" => "鼠标",
         "Wheel" => "滚轮",
         "Click" => "单击",
@@ -1480,6 +1484,16 @@ translations! {
         "`[{}]` has no setting `{}`; move it above the first `[...]`" => {
             "`[{}]` 里没有 `{}` 这个设置，请把它移到第一个 `[...]` 之前"
         }
+        "`[keys] {} = {}` has no effect: a key is a single character" => {
+            "`[keys] {} = {}` 不生效：按键只能是一个字符"
+        }
+        "`[keys] {} = {}` has no effect: this is the key of `{}`" => {
+            "`[keys] {} = {}` 不生效：这是 `{}` 的按键"
+        }
+        "`[keys] {} = {}` has no effect: this is the default key of `{}`" => {
+            "`[keys] {} = {}` 不生效：这是 `{}` 的默认按键"
+        }
+        "check config.toml: {}" => "请检查 config.toml：{}",
         "press {} to correct it" => "按 {} 修改",
         "edit the config: {}" => "修改配置：{}",
         "config read again" => "已重新读取配置",
@@ -1927,6 +1941,9 @@ translations! {
          or set workspace_mode = \"shared\" or \"per-item\"; this is not one: {}" => {
             "worktree 模式需要 Git 仓库；请改用 Git 仓库的看板，\
              或设置 workspace_mode = \"shared\" 或 \"per-item\"；这里不是 Git 仓库：{}"
+        }
+        "{} cannot be checked: its branch has no worktree here; open it again with `{}`" => {
+            "无法校验 {}：它的分支在这里没有 worktree；用这条命令开回来：`{}`"
         }
         "{} has no worktree on this machine, so there is nothing to check or to report here" => {
             "{} 在这台机器上没有 worktree，这里没有可以校验或报告的内容"

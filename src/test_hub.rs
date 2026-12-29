@@ -27,6 +27,9 @@ const LARGEST_REQUEST: usize = 1024 * 1024;
 const LARGEST_FILE: usize = 64 * 1024 * 1024;
 const CHUNK: usize = 512 * 1024;
 const LARGEST_PAYLOAD: usize = 256 * 1024;
+const LONGEST_SIGNATURE: usize = 256;
+/// So many calls of one machine are answered in a minute.
+const CALLS_A_MINUTE: usize = 600;
 /// As many messages can be got or acknowledged at once.
 const MESSAGES_AT_ONCE: usize = 100;
 const PING_EVERY: Duration = Duration::from_secs(20);
@@ -131,6 +134,8 @@ struct Machine {
     platform: Option<String>,
     program_version: Option<String>,
     last_seen_at: Option<Timestamp>,
+    /// When it has called in the last minute.
+    calls: Vec<Instant>,
 }
 
 struct Board {
@@ -310,6 +315,7 @@ impl State {
             platform: None,
             program_version: None,
             last_seen_at: None,
+            calls: Vec::new(),
         });
         self.machines.last().expect("the new one")
     }
@@ -639,6 +645,13 @@ impl TestHub {
         let at = state.now() - ago;
         let machine = state.machines.iter().position(|other| other.name == name);
         state.seen(machine.expect("a machine"), at);
+    }
+
+    /// Act as if this machine had just called so many times.
+    pub fn has_called(&self, name: &str, times: usize) {
+        let mut state = self.state();
+        let machine = state.machines.iter_mut().find(|other| other.name == name);
+        machine.expect("a machine").calls = vec![Instant::now(); times];
     }
 
     /// The names of the machines, in the order in which they were registered.
@@ -985,7 +998,19 @@ fn listener(state: &State, request: &Request) -> Result<usize, Refusal> {
 
 /// Do what a request asks for.
 fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
+    if request.body.len() > LARGEST_REQUEST {
+        return Err(Refusal(413, "PAYLOAD_TOO_LARGE", Value::Null));
+    }
     let caller = caller(state, request)?;
+    // With smaller chunks than the real ones, a file takes far more calls than it really would.
+    if state.chunk_size.is_none() {
+        let calls = &mut state.machines[caller].calls;
+        calls.retain(|at| at.elapsed() < Duration::from_secs(60));
+        if calls.len() >= CALLS_A_MINUTE {
+            return Err(Refusal(429, "TOO_MANY_REQUESTS", Value::Null));
+        }
+        calls.push(Instant::now());
+    }
     let now = state.now();
     state.seen(caller, now);
     for board in &mut state.boards {
@@ -1001,9 +1026,16 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
     let is_first = state.machines[caller].is_first;
     match (request.method.as_str(), request.procedure.as_str()) {
         ("POST", "machines.checkIn") => {
+            let [platform, version] = [text("platform")?, text("programVersion")?];
+            if [&platform, &version]
+                .iter()
+                .any(|it| it.chars().count() > 64)
+            {
+                return Err(Refusal(400, "BAD_REQUEST", Value::Null));
+            }
             let machine = &mut state.machines[caller];
-            machine.platform = Some(text("platform")?);
-            machine.program_version = Some(text("programVersion")?);
+            machine.platform = Some(platform);
+            machine.program_version = Some(version);
             let mut answer = json!({
                 "machineId": machine.id,
                 "name": machine.name,
@@ -1041,6 +1073,10 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
         }
         ("POST", "machines.invite") => {
             let name = text("name")?;
+            let is_allowed = |it: u8| it.is_ascii_lowercase() || it.is_ascii_digit() || it == b'-';
+            if !(1..=32).contains(&name.len()) || !name.bytes().all(is_allowed) {
+                return Err(Refusal(400, "BAD_REQUEST", Value::Null));
+            }
             if state.machines.iter().any(|machine| machine.name == name) {
                 return Err(Refusal(409, "MACHINE_NAME_TAKEN", Value::Null));
             }
@@ -1214,6 +1250,13 @@ fn answer_about_boards(
                 payload: text("payload")?,
                 signature: text("signature")?,
             };
+            let is_valid =
+                |text: &str, longest| (1..=longest).contains(&text.len()) && !text.contains('\0');
+            if !is_valid(&copy.payload, LARGEST_PAYLOAD)
+                || !is_valid(&copy.signature, LONGEST_SIGNATURE)
+            {
+                return Err(bad());
+            }
             let file = board.files.get(&copy.file);
             if file.is_none_or(|file| !file.missing().is_empty()) {
                 return refused(412, "FILE_INCOMPLETE");
