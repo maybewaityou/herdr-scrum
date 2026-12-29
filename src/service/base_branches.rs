@@ -385,3 +385,6 @@ fn git_dir_of(repo: &Path) -> Option<PathBuf> {
     let directory = bundle::git(repo, &["rev-parse", "--git-common-dir"]).ok()?;
     Some(repo.join(bundle::line_of(&directory)))
 }
+
+#[cfg(test)]
+mod tests;

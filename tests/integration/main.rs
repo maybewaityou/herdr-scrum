@@ -10,6 +10,7 @@ mod auto_accept;
 mod auto_review;
 mod auto_rework;
 mod backup;
+mod base_branches;
 mod board_pane;
 mod cancel_on_the_board;
 mod command_path;

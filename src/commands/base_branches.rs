@@ -83,25 +83,30 @@ pub(super) fn lines_elsewhere(store: &Store, board: &SharedBoard, config: &Confi
         branch, machines, ..
     } = &base;
     let line = |(machine, place): &(String, Place)| {
-        let why = format!("`herdr-scrum hub status` on {machine} says why");
-        let text = match place.state {
-            PlaceState::UpToDate => "up to date".to_string(),
-            PlaceState::Behind(behind) if place.has_arrived => format!(
-                "{} behind; they have arrived, but the branch stays as it is, and {why}",
+        let text = match (place.state, place.has_arrived) {
+            (PlaceState::UpToDate, _) => "up to date".to_string(),
+            (PlaceState::Behind(behind), false) => format!("{} behind", count(behind)),
+            (PlaceState::Behind(behind), true) => format!(
+                "{} behind; what it lacks has arrived, but the branch stays as it is, and \
+                 `herdr-scrum hub status` on {machine} says why",
                 count(behind)
             ),
-            PlaceState::Behind(behind) => format!("{} behind", count(behind)),
-            PlaceState::OwnCommits if place.has_arrived => {
-                format!("has commits of its own; all from here have arrived, and {why}")
+            (PlaceState::OwnCommits, false) => {
+                "stays as it is, because it has commits of its own; not all from here have \
+                 arrived yet"
+                    .to_string()
             }
-            PlaceState::OwnCommits => {
-                "has commits of its own, and not all from here have arrived".to_string()
+            (PlaceState::OwnCommits, true) => {
+                "stays as it is, because it has commits of its own; all from here have arrived"
+                    .to_string()
             }
-            PlaceState::Rewritten(behind) => format!(
-                "stays as it is, {} behind, because the history of {branch} was rewritten here; \
-                 {why}",
-                count(behind)
-            ),
+            (PlaceState::Rewritten(behind), _) => {
+                let lacks = match behind {
+                    0 => String::new(),
+                    behind => format!("; it is {} behind", count(behind)),
+                };
+                format!("stays as it is, because the history of {branch} was rewritten here{lacks}")
+            }
         };
         format!("{branch} on {machine}: {text}")
     };
@@ -113,7 +118,14 @@ pub(super) fn json_elsewhere(store: &Store, board: &SharedBoard, config: &Config
     let base = match base_elsewhere(store, board, config) {
         Ok(Some(base)) => base,
         Ok(None) => return Value::Null,
-        Err(error) => return json!({ "problem": format!("{error:#}") }),
+        Err(error) => {
+            return json!({
+                "branch": null,
+                "commit": null,
+                "machines": [],
+                "problem": format!("{error:#}"),
+            });
+        }
     };
     let machine = |(machine, place): &(String, Place)| {
         let (state, behind) = match place.state {
@@ -172,7 +184,16 @@ pub(super) fn json_here(store: &Store, board: &JoinedBoard) -> Value {
     let base = match base_here(store, board) {
         Ok(Some(base)) => base,
         Ok(None) => return Value::Null,
-        Err(error) => return json!({ "problem": format!("{error:#}") }),
+        Err(error) => {
+            return json!({
+                "branch": null,
+                "commit": null,
+                "state": null,
+                "behind": null,
+                "reason": null,
+                "problem": format!("{error:#}"),
+            });
+        }
     };
     let (state, behind, reason) = match &base.outcome {
         None => ("not_arrived", None, None),
