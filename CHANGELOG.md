@@ -1082,6 +1082,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   one. Longer names are still shown in full.
 - `plan --mode append --dry-run` shows the goal and the length that the active sprint keeps. It
   showed those of the plan, which are not used then.
+- `hub status` picks the last problem, and the oldest unsent message, by their real time
+  rather than by how their timestamp is written, so two problems in the same second no
+  longer show the earlier one.
 
 ## [0.3.0] - 2026-12-26
 
