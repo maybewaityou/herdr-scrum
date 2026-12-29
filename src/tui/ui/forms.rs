@@ -813,6 +813,31 @@ mod tests {
         assert!(waits.contains("waits for S-2"), "{waits}");
         assert!(waits.contains("[ Queue ]"), "{waits}");
 
+        // Each says for which Machine it is, and why it does not start there now.
+        let there = |is_online, id, waits_for: &[&str], ahead| {
+            queued_on("mini", is_online, queued_start(id, waits_for, ahead))
+        };
+        let elsewhere = screen(
+            vec![
+                planned("S-1", queued_on("mini", true, starting(1))),
+                planned("S-2", there(true, 2, &[], 1)),
+                planned("S-3", there(false, 3, &["S-1"], 0)),
+                planned("S-4", queued_on("air", false, queued_start(4, &[], 0))),
+            ],
+            40,
+        );
+        for says in [
+            "S-1  starts now on mini",
+            "S-2  waits until mini has room, 1 ahead",
+            "S-3  for mini, waits for S-1",
+            "S-4  waits until air is online",
+        ] {
+            assert!(
+                elsewhere.iter().any(|row| row.contains(says)),
+                "{elsewhere:#?}"
+            );
+        }
+
         // More than fit leave the form usable.
         let many = (1..=30).map(|id| planned(&format!("S-{id}"), queued_start(id, &["S-99"], 0)));
         let many = screen(many.collect(), 24).concat();

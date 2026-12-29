@@ -389,6 +389,41 @@ fn a_start_can_be_called_off_until_the_agent_works_and_the_item_stays_assigned()
     assert_eq!(mac.notifications(), "");
 }
 
+#[test]
+fn a_queued_item_keeps_its_machine_and_can_be_started_past_the_limit() {
+    let machines = with_limits("in_progress = 1");
+    let mac = &machines.mac;
+    mac.ok(&["item", "start", "S-1", "S-2", "S-3", "--queue"]);
+    for change in [&["--clear-machine"][..], &["--machine", "mac"]] {
+        let why = machines.refused(&[&["item", "edit", "S-2"], change].concat());
+        assert!(why.contains("S-2 is already in the start queue"), "{why}");
+    }
+    let listed = mac.ok(&[
+        "item",
+        "list",
+        "--status",
+        "ready",
+        "--machine",
+        "mini",
+        "--json",
+    ]);
+    let listed = json_of(&listed);
+    let of = |key: &str| {
+        listed
+            .as_array()
+            .and_then(|all| all.iter().find(|it| it["key"] == key))
+    };
+    assert_eq!(of("S-3").expect("S-3")["queued_start"]["machine"], "mini");
+    assert_eq!(of("S-1").expect("S-1")["dispatch"]["machine"], "mini");
+
+    mac.ok(&["item", "start", "S-2"]);
+    assert_eq!(machines.keys(), ["S-1", "S-2"]);
+    assert_eq!(machines.show("S-2")["queued_start"], Value::Null);
+    machines.tick();
+    assert_eq!(machines.keys(), ["S-1", "S-2"]);
+    assert!(machines.waits("S-3").is_some());
+}
+
 /// Several processes find out at the same time that `mini` is back, and are killed at some point.
 /// An item is in the queue or on its way, whatever happens.
 #[test]

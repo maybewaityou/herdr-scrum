@@ -1004,6 +1004,7 @@ translations! {
         }
         "Cancel the start?" => "确定取消启动？",
         "Queue" => "队列",
+        "Machine" => "机器",
         "Waiting for" => "已等待",
         "The board merges one item at a time. This one follows by itself when it is its turn." => {
             "看板一次只合并一项。轮到这一项时会自动开始。"

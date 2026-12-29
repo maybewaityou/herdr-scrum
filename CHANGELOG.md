@@ -375,9 +375,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   machine is offline or has not joined the board. If nobody there picks it up within two
   minutes, or the agent cannot start, the item stays Ready, it is your turn, and you are told
   once why; nothing is tried again by itself. `item show --json` has the new field `dispatch`,
-  and so do the items of `item list --json` that have one. `--queue` is only for this computer.
-  Items that are not assigned to another machine start as before. The database moves to
-  schema v44.
+  and so do the items of `item list --json` that have one. Items that are not assigned to another
+  machine start as before. The database moves to schema v44.
 - The Base Branch of a shared board is the same on every machine that has joined it. New commits
   on the main machine, from merged items or your own, are in the other clones within seconds
   with the live connection, and within a few minutes without it. Each machine only gets what it
@@ -435,6 +434,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   disconnect --force` is the way out when the main machine or the hub is gone for good.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
+- `item start --queue`, and `s` on the board, take items that other machines work on, also
+  together with `--on NAME`. Each is sent to its machine as soon as what it depends on is Done
+  and that machine is online and has room, and its worktree there has the merged work it depends
+  on. A machine that is full or offline holds up only its own items. While it is offline, they
+  wait and it is not your turn; after 30 minutes the Facilitator names them too. If an item
+  cannot start there, it leaves the queue, you are told once, and the next one follows. The card,
+  the details, `item show` and the dialog say what each item waits for. `item unqueue`, or `s`
+  and `c` on the board, also calls off an item that was sent but has no agent yet; it stays
+  assigned. The queue never chooses a machine. The database moves to schema v49.
+- The history in the details of an item says why a queued start has failed.
 
 ### Changed
 

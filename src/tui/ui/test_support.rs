@@ -9,10 +9,12 @@ use ratatui::layout::{Position, Rect};
 use ratatui::text::Span;
 
 use crate::domain::ItemKind;
+use crate::domain::dispatch::{Base, Dispatch};
 use crate::domain::{
-    AutoReview, AutoReviewStep, Board, CheckRound, CheckState, EntryVerdict, FinalizeState,
-    FollowUp, FollowUpSource, FollowUpState, HubLink, Item, ItemFinalize, ItemReview, JoinedBoard,
-    NewItem, QueuedStart, ReviewState, Sprint, SprintProgress, SprintState, StartState, Status,
+    AutoReview, AutoReviewStep, Board, CheckRound, CheckState, Destination, EntryVerdict,
+    FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink, Item, ItemFinalize,
+    ItemReview, JoinedBoard, NewItem, QueuedStart, ReviewState, Sprint, SprintProgress,
+    SprintState, StartState, Status,
 };
 use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
@@ -233,6 +235,34 @@ pub(super) fn starting(item_id: i64) -> QueuedStart {
     QueuedStart {
         starting_since: Some("2026-12-10T00:05:00Z".to_string()),
         ..queued_start(item_id, &[], 0)
+    }
+}
+
+/// The same for the other Machine `machine`, whether that `is_online` or not.
+pub(super) fn queued_on(machine: &str, is_online: bool, queued: QueuedStart) -> QueuedStart {
+    QueuedStart {
+        destination: Some(Destination {
+            machine: machine.to_string(),
+            waits_until_online: !is_online,
+        }),
+        ..queued
+    }
+}
+
+/// An item on its way to the Machine `machine`, where no agent has started yet.
+pub(super) fn dispatch_to(machine: &str) -> Dispatch {
+    Dispatch {
+        id: "0b0e5c1a-0000-4000-8000-000000000001".to_string(),
+        item_id: 1,
+        machine_id: String::new(),
+        machine: machine.to_string(),
+        base: Base {
+            branch: "main".to_string(),
+            commit: String::new(),
+        },
+        dispatched_at: Timestamp::now() - SignedDuration::from_mins(1),
+        started_at: None,
+        reported_at: None,
     }
 }
 
