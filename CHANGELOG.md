@@ -328,7 +328,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   sends no requests. The database moves to schema v36 for the list of the machines.
 - `boards share` shares a board with your other machines through the hub, and `boards
   unshare` ends that and has the hub delete what it has. `boards`, the header and the list of
-  all boards say which ones are shared. The other machines cannot open them yet.
+  all boards say which ones are shared.
+- `boards join`, in a clone of the same repository on another machine, has the shortcut open
+  the shared board there, and `boards leave` ends that. It finds the board by the first commit
+  of the repository, and is refused in another repository, in a shallow clone, and where the
+  repository already has items on this computer. The header says that the board is read-only,
+  whose it is and how old: `read-only · main machine mac · 3s ago`. While it is open, changes on
+  the main machine appear within seconds, and the selected item and open details stay. When the
+  main machine or the hub is away, or nothing here gets new copies, the header says so and the
+  status line says what to run. Every key and command that would change something is refused
+  and names the machine to do it on. Commands that read use the copy and say on stderr from when
+  it is. Agents, reviews, queues, notifications and the end of the sprint stay with the main
+  machine, also for `watch run` and the event hook. A copy that is damaged, older or wrongly
+  signed is not used. One from a newer herdr-scrum is not opened, and the board names both
+  versions. The database moves to schema v40. Boards that are not joined work as before.
 - While another machine has a shared board open, the live connection sends the hub a signed
   copy within seconds whenever the board has changed, and without it the background timer does
   once a minute. The copy has only this board and no tokens, and an interrupted upload goes on

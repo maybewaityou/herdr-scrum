@@ -55,7 +55,8 @@ Consequences for agents:
   - `in_progress` and `blocked`: how many items have this status, in the sprint or not.
   - `your_turn`: how many items wait for the human, which is not for an agent to act on.
 
-  `shared` is `null`, or has the fields of `shared_boards` in [`hub status --json`](#hub).
+  `shared` is `null`, or has the fields of `shared_boards` in [`hub status --json`](#hub), and
+  `joined` is `null`, or has those of `joined_boards`: the board belongs to another machine.
 
 ## Item commands
 
@@ -441,7 +442,8 @@ that; archiving is the way to merely hide a board.
   waits in the [merge queue](#merge-queue), and while one of the texts is open in an editor.
   It names them all. Report them; do not unlink items or cancel rounds to get past it.
 - It also fails for a board that is shared through the [hub](#hub), until `boards unshare`
-  has ended that, which is for the user to decide as well.
+  has ended that, which is for the user to decide as well. The same goes for `boards leave`
+  where a board of another machine is shown.
 - It fails if `config.toml` cannot be read.
 - The repository with its branches and worktrees stays. The next command there that needs
   a board creates a new one.
@@ -679,6 +681,8 @@ in one SQLite transaction.
 | `boards unarchive [SLUG] [--json]` | Restore an archived board |
 | `boards share [SLUG] [--json]` | Let the user's other machines see a board, through the [hub](#hub); only when the user asks |
 | `boards unshare [SLUG] [--json]` | End that, and have the hub delete its copy; only when the user asks |
+| `boards join [SLUG] [--json]` | Show the shared board of another machine in this clone of its repository; only when the user asks |
+| `boards leave [SLUG] [--json]` | End that, and delete the copy here; only when the user asks |
 | `boards delete <SLUG\|ID> [--yes] [--with-backups] [--json]` | Delete a board and all its data, after a last backup if `[backup] dir` is set; only when the user asks |
 | `doctor` | Print Herdr/plugin diagnostics (read-only); the first line is that of `--version` |
 | `--version` | Version and commit of this build, such as `herdr-scrum 0.3.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
@@ -1165,10 +1169,25 @@ and returns:
 - `shared_boards`: the boards that this computer shares, each with `board` (its slug),
   `last_copy_at` (when the hub last got a copy, or `null`) and `problem` (`message` and `at`,
   or `null`): why the last copy did not get through. This computer tries again by itself.
+- `joined_boards`: the boards of other machines that this computer shows, each with `board`
+  (its slug), `main_machine`, `as_of` (from when the copy here is, or `null`) and `problem`
+  (a text or `null`): why there is no newer one.
 
 `boards share` needs a connection and a repository that has a commit and is not a shallow
 clone. The hub only gets a copy while another machine has the board open. No command waits
 for that, so do not wait for a copy either.
+
+`boards join` runs in a clone of the repository on another machine and finds the board by the
+first commit. It fails in another repository, in a shallow clone (`git fetch --unshallow`
+helps) and if the repository already has items on this computer; what to do with those is for
+the user to decide. It waits up to 75 seconds for the first copy, and succeeds with a warning if
+none comes. `--json` prints the fields of `joined_boards`; that of `boards leave` has `board` and
+`was_joined`.
+
+A joined board is read-only. Commands that read use its copy, also with `--json`, and print a
+`note:` on stderr with its time. The copy is only renewed while the board is open on the screen,
+so it can be old. Commands that change something fail and name the main machine. `sync`, `watch
+run` and the event hook leave the board alone.
 
 No output has the token or the key. They are in `hub.json` in the state directory: do not
 read or copy that file.
@@ -1261,6 +1280,7 @@ TUI.
 | `herdr-scrum: command not found` | Build with `cargo build --release` or install the Herdr plugin; set `HERDR_SCRUM_BIN` to the binary path. |
 | `board not found: X` | Run `boards --json` and use an existing `slug` or `id`. |
 | `transition error: cannot move ...` | Use the legal path; a backlog item needs `ready` before `in-progress`. |
+| `board X can only be changed on its main machine NAME` | This computer only shows the board. Tell the user to make the change on that machine. |
 | `no active sprint` / `sprint` is `null` | There is no active sprint; use the backlog or ask the user to start one. |
 | `plan` fails with `<sprint> is active` | Close it first; starting and closing are human decisions. |
 | Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |

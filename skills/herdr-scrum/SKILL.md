@@ -153,9 +153,13 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 17. **The connection to the hub is up to the human.** `hub status --json` says which machines
     there are, which are online and which one this computer is; use it to propose machines.
     Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks,
-    and never `hub run`, which launchd or systemd runs. Run `boards share` and `boards unshare`
-    only when the user asks as well: sharing gives everything on the board to the hub, where
-    whoever runs it can read it.
+    and never `hub run`, which launchd or systemd runs. Run `boards share`, `boards unshare`,
+    `boards join` and `boards leave` only when the user asks as well: sharing gives everything
+    on the board to the hub, where whoever runs it can read it.
+    On a computer that has joined the board of another machine, commands that change something
+    fail with `board X can only be changed on its main machine NAME`. Tell the user; do not run
+    `boards leave` or use another board to get around it. Commands that only read work, with a
+    `note:` on stderr that says from when the copy is.
     A connection code is a key: do not write it into an item, a report or a file, and do not
     run `hub invite` where its output is recorded, but have the user run it.
 
