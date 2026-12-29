@@ -284,6 +284,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   cancelled, it stays Ready, leaves the queue and is your turn, and you are notified once with
   the reason. The queue is in the database, which moves to schema v33, and needs no open
   board. Without `--queue`, `item start` works as before, and its error names the option.
+- The Agent Skill says how an agent splits what you want into items: it proposes a machine for
+  each, shows you one table, writes nothing before you confirm, and then queues all of them at
+  once. The board starts them from there, so the agent need not stay. It works without a hub as
+  well.
 - The mouse selects everywhere, not only cards, and a double click does what Enter does
   there. A click on the title of a column or below its cards returns to the card you had
   selected in it. In an overlay, it selects an entry or a field. A double click opens the
