@@ -478,6 +478,7 @@ fn pass_on_messages(
     config: &Config,
 ) -> anyhow::Result<Option<Duration>> {
     let mut next = exchange.run(store)?;
+    starting::end_refused(store)?;
     let mut is_new = starting::dispatch_again(store, exchange, config)?;
     is_new |= rework_elsewhere::look_after(store, exchange)?;
     for shared in store.shared_boards()? {
@@ -489,6 +490,7 @@ fn pass_on_messages(
     }
     if is_new {
         next = exchange.run(store)?;
+        starting::end_refused(store)?;
     }
     Ok(next)
 }

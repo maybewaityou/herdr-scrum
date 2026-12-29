@@ -21,7 +21,7 @@ use super::{
 };
 use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
-use crate::domain::{Board, Item, Message, Presence, QueuedStart, event_note};
+use crate::domain::{Board, EventKind, Item, Message, Presence, QueuedStart, event_note};
 use crate::service::auto_review::{Notice, Progress};
 use crate::service::messages::Exchange;
 use crate::service::refusal::Refusal;
@@ -118,16 +118,15 @@ pub fn dispatch_queued(
 ) -> anyhow::Result<Dispatched> {
     let mut done = Dispatched::default();
     let ended = dispatch_due(store, board, config, None, &mut done);
+    let elsewhere = || queued.iter().filter(|(_, it)| it.destination.is_some());
     // A step that deals with the Hub may have been faster.
-    for (item, entry) in queued.iter().filter(|(_, it)| it.destination.is_some()) {
+    for (item, entry) in elsewhere() {
         let is_known = done.results.iter().any(|(key, _)| *key == item.key);
         if !is_known && let Some(open) = store.open_dispatch(item.id)? {
             let outcome = made(board, config, item, &entry.agent, open);
             done.results.push((item.key.clone(), Ok(outcome)));
         }
     }
-    let asked: Vec<&str> = queued.iter().map(|(item, _)| item.key.as_str()).collect();
-    in_order(&mut done.results, &asked);
     if done.results.iter().any(|(_, result)| result.is_ok()) {
         done.warnings = send_dispatched(store, config);
     } else if !store.queued_by_machine(board.id)?.is_empty() && !somebody_listens(store) {
@@ -137,7 +136,42 @@ pub fn dispatch_queued(
                 .to_string(),
         );
     }
+    // It may have given the item up as well, and the Hub may have refused it just now.
+    for (item, _) in elsewhere() {
+        let Some(why) = given_up(store, item)? else {
+            continue;
+        };
+        let mut known = done.results.iter_mut();
+        match known.find(|(key, _)| *key == item.key) {
+            Some((_, Err(_))) => {}
+            Some((_, result)) => *result = Err(why.into()),
+            None => done.results.push((item.key.clone(), Err(why.into()))),
+        }
+    }
+    let asked: Vec<&str> = queued.iter().map(|(item, _)| item.key.as_str()).collect();
+    in_order(&mut done.results, &asked);
     ended.context("Start Queue").map(|()| done)
+}
+
+/// Why no agent starts on an item that was in the queue, as its history says.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct GivenUp(pub Message);
+
+/// Whether the last thing that has happened to an item is that it was given up.
+fn given_up(store: &Store, item: &Item) -> Result<Option<GivenUp>, StoreError> {
+    let last = store.events_for_item(item.id)?.pop();
+    let why = last.and_then(|event| {
+        let kind = event.event_kind()?;
+        let note = event.note?;
+        let is_failure = matches!(
+            kind,
+            EventKind::QueuedStartFailed | EventKind::DispatchFailed
+        );
+        let read = || kind.read_note(&note);
+        is_failure.then(|| read().unwrap_or_else(|| Message::verbatim(&note)))
+    });
+    Ok(why.map(GivenUp))
 }
 
 /// Put the results into the order in which the items were `asked` for, whoever was faster. Those of
@@ -334,6 +368,47 @@ fn give_up_unreachable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::domain::Status;
+    use crate::service::moves::tests::new_item;
+    use crate::store::{NewQueuedStart, connect_to_sample_hub};
+
+    /// S-1 waits for `air` in the queue. Another process has found out in the meantime that it
+    /// can never get there.
+    #[test]
+    fn whoever_has_queued_an_item_hears_that_it_was_given_up() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None);
+        let board = board.expect("board");
+        connect_to_sample_hub(&mut store);
+        store.share_board(board.id, "b_1").expect("share");
+        let mut new = new_item("work");
+        new.machine = Some("air".to_string());
+        let key = store.create_item(board.id, &new, None).expect("item").key;
+        store
+            .move_item(board.id, &key, Status::Ready)
+            .expect("ready");
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: None,
+        };
+        let queued = store.queue_starts(board.id, std::slice::from_ref(&key), request);
+        let queued = queued.expect("queue");
+        let why = "air has left the board";
+        assert!(store.fail_queued_start(queued[0].1.id, why).expect("fail"));
+
+        let done = dispatch_queued(&mut store, &board, &Config::default(), &queued);
+        let results = done.expect("dispatch").results;
+        let [(failed, Err(error))] = &results[..] else {
+            panic!("{results:?}");
+        };
+        assert_eq!((failed, error.to_string().as_str()), (&key, why));
+        // As a text that the board can translate.
+        let GivenUp(known) = error.downcast_ref().expect("given up");
+        let read = Message::new(event_note::HAS_LEFT, ["air".to_string()]);
+        assert_eq!(*known, read);
+    }
 
     /// Another process has dispatched S-3 and S-1 before this one could. S-9 and S-4 were in the
     /// queue already.

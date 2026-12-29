@@ -904,7 +904,12 @@ fn marked_items_start_on_their_machines_from_the_board() {
     board.send("s");
     board.wait_to_see("starts now on mini");
     board.send("\t\t\r");
-    board.wait_to_see("which has not joined this board");
+    // The board asks the hub while the item waits, and its worker asks as well. Whoever finds out
+    // first says it in its own way.
+    board.wait_until("why S-4 does not start", |shown| {
+        let reasons = ["which has not joined this board", "mini has left the board"];
+        reasons.iter().any(|why| shown.contains(why))
+    });
     assert_eq!(machines.status("S-4"), "ready");
     assert_eq!(machines.show("S-4")["dispatch"], Value::Null);
 }

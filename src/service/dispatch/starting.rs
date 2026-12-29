@@ -31,22 +31,30 @@ const PICKED_UP_WITHIN: SignedDuration = SignedDuration::from_mins(2);
 /// needs that long. A message without a file has as long as the Hub may have it.
 const FILE_SENT_WITHIN: SignedDuration = SignedDuration::from_mins(15);
 
-/// End every Dispatch that nobody has picked up in time, or that the Hub does not take. Returns
-/// how soon the next one is due.
+/// End every Dispatch that the Hub does not take. This goes after the messages are sent, so that
+/// the human hears of it right away.
+pub fn end_refused(store: &mut Store) -> Result<(), StoreError> {
+    for starting in store.starting_dispatches()? {
+        if let Some(why) = &starting.refused {
+            let end = DispatchEnd::NotStarted(why.clone());
+            fail(store, &starting, &end, &Message::verbatim(why))?;
+        }
+    }
+    Ok(())
+}
+
+/// End every Dispatch that nobody has picked up in time. Returns how soon the next one is due.
 ///
 /// This goes before the messages are sent: after an hour without a connection, an item must not
 /// be started all of a sudden.
 pub fn end_overdue(store: &mut Store, hub: &Hub) -> anyhow::Result<Option<Duration>> {
+    // The last step may have been interrupted.
+    end_refused(store)?;
     let now = Timestamp::now();
     let mut next: Option<Duration> = None;
     let mut problem = None;
     for starting in store.starting_dispatches()? {
         let machine = || starting.dispatch.machine.clone();
-        if let Some(why) = &starting.refused {
-            let end = DispatchEnd::NotStarted(why.clone());
-            fail(store, &starting, &end, &Message::verbatim(why))?;
-            continue;
-        }
         let left = time_left(&starting, now);
         if !left.is_zero() {
             next = Some(next.map_or(left, |next| next.min(left)));
