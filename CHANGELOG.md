@@ -742,6 +742,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   board shows the warning after `s` and `u` too, in Chinese on a Chinese board. `--queue`
   behaves as before, and an item dispatched to this computer does not warn at `item unblock`
   here, as its main machine keeps the count.
+- If the config file has a name that is no setting, the board, the warning of a command and
+  `doctor` say in which section it is. A setting that has ended up in a section although it
+  belongs to the whole file, as after a section that was inserted at the start, is to be moved
+  above the first `[...]`, and they say that too.
 
 ### Removed
 
