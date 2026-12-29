@@ -10,7 +10,7 @@ use crate::store::StoreError;
 use crate::tui::ui::status_text;
 
 /// The items that `M` was pressed for, and what they can be assigned to: a Machine that the
-/// board knows, one whose name is typed, or none any more.
+/// Hub or else the board knows, one whose name is typed, or none any more.
 #[derive(Debug, Clone)]
 pub struct MachinePicker {
     pub item_keys: Vec<String>,
@@ -22,6 +22,8 @@ pub struct MachinePicker {
     pub input: String,
     /// Row among the [`Self::choices`].
     pub selected: usize,
+    /// The Hub knows all Machines there are, so a new name is none of them.
+    pub only_known: bool,
 }
 
 /// A row in the list of a [`MachinePicker`].
@@ -41,6 +43,7 @@ impl MachinePicker {
             current,
             input: String::new(),
             selected: 0,
+            only_known: false,
         };
         let is_current = |choice: &MachineChoice<'_>| match choice {
             MachineChoice::Known(name) => picker.current.contains(*name),
@@ -52,7 +55,7 @@ impl MachinePicker {
     }
 
     /// The known names with the text of the input in them, and that text if it could be the
-    /// name of another Machine.
+    /// name of another Machine and those here are not all.
     pub fn choices(&self) -> Vec<MachineChoice<'_>> {
         let text = self.input.trim();
         let part = text.to_lowercase();
@@ -62,7 +65,10 @@ impl MachinePicker {
             if !self.current.is_empty() {
                 choices.push(MachineChoice::Nobody);
             }
-        } else if machine_name(text).is_ok() && !self.known.iter().any(|name| name == text) {
+        } else if !self.only_known
+            && machine_name(text).is_ok()
+            && !self.known.iter().any(|name| name == text)
+        {
             choices.push(MachineChoice::New(text));
         }
         choices
@@ -121,7 +127,10 @@ impl App {
             current.extend(item.and_then(|item| item.machine));
         }
         let known = self.store.known_machines(self.board.id)?;
-        Ok(MachinePicker::new(keys, known, current))
+        Ok(MachinePicker {
+            only_known: self.store.hub()?.is_some(),
+            ..MachinePicker::new(keys, known, current)
+        })
     }
 
     pub(super) fn key_machines(&mut self, code: KeyCode, modifiers: KeyModifiers) {
@@ -194,6 +203,7 @@ mod tests {
     use super::*;
 
     use crate::domain::{EventKind, Status};
+    use crate::store::connect_to_sample_hub;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{Modal, SprintView};
     use crate::tui::ui;
@@ -377,6 +387,77 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.view.active_modal(), Some(Modal::Machines));
         assert_eq!(machines(&app), named(&["m4-mini", "mini", "vps"]));
+    }
+
+    #[test]
+    fn with_a_hub_there_are_only_its_machines_to_choose_from() {
+        use MachineChoice::{Known, Nobody};
+
+        let mut app = board(&[Some("old"), None]);
+        connect_to_sample_hub(&mut app.store);
+        app.reload();
+        let all = ["air", "mini", "studio", "vps"].map(Known);
+        press(&mut app, KeyCode::Char('M'));
+        // The name that it has is none of them, but can still be taken away.
+        assert_eq!(picker(&app).choices(), [&all[..], &[Nobody]].concat());
+        assert_eq!(picker(&app).selected, 0);
+
+        for (text, choices) in [("i", &[all[0], all[1], all[2]][..]), ("old", &[])] {
+            write(&mut app, text);
+            assert_eq!(picker(&app).choices(), choices, "{text}");
+            assert_eq!(picker(&app).is_refused(), choices.is_empty(), "{text}");
+            if choices.is_empty() {
+                press(&mut app, KeyCode::Enter);
+                assert_eq!(app.view.active_modal(), Some(Modal::Machines));
+            }
+            app.handle_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        }
+        assert_eq!(machines(&app), named(&["old", ""]));
+
+        write(&mut app, "stu");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.status, "S-1 is assigned to studio");
+        assert_eq!(machines(&app), named(&["studio", ""]));
+
+        // Somebody ends the connection on the command line.
+        app.store.forget_hub().expect("disconnect");
+        app.reload();
+        assert_eq!(app.view.hub, None);
+        press(&mut app, KeyCode::Char('M'));
+        write(&mut app, "new");
+        assert_eq!(chosen(&app), Some(MachineChoice::New("new")));
+    }
+
+    /// The name is registered no more by the time that Enter is pressed.
+    #[test]
+    fn a_machine_that_was_revoked_meanwhile_is_refused() {
+        let mut app = board(&[None]);
+        for (is_chinese, text) in [
+            (
+                false,
+                "assign: no machine named studio is registered with the hub; there are: air, mini",
+            ),
+            (
+                true,
+                "分配：同步服务上没有登记名为 studio 的机器；已登记的有：air, mini",
+            ),
+        ] {
+            connect_to_sample_hub(&mut app.store);
+            press(&mut app, KeyCode::Char('M'));
+            write(&mut app, "studio");
+            let mut link = app.store.hub().expect("hub").expect("a connection");
+            link.machines.truncate(2);
+            app.store
+                .record_hub_contact(&link.machine_id, &link.name, true, &link.machines)
+                .expect("record");
+            if is_chinese {
+                ui::in_chinese(|| press(&mut app, KeyCode::Enter));
+            } else {
+                press(&mut app, KeyCode::Enter);
+            }
+            assert_eq!(app.view.status, text);
+            assert_eq!(machines(&app), named(&[""]));
+        }
     }
 
     #[test]

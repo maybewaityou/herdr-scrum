@@ -24,6 +24,7 @@ mod facilitator;
 mod finalize;
 mod follow_ups;
 mod goals;
+mod hub;
 mod items;
 mod machines;
 mod merge_queue;
@@ -62,7 +63,7 @@ pub use self::sprint_plan::ReusedItem;
 pub use self::sprints::{SprintEdit, SprintFilter};
 pub use self::start_queue::{NewQueuedStart, NewStarts};
 #[cfg(test)]
-pub use self::test_support::link_in_session;
+pub use self::test_support::{connect_to_sample_hub, link_in_session};
 
 /// How long to wait for another process that holds the database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -246,6 +247,7 @@ mod tests {
             include_str!("merge_queue.rs"),
             include_str!("follow_ups.rs"),
             include_str!("goals.rs"),
+            include_str!("hub.rs"),
             include_str!("items.rs"),
             include_str!("machines.rs"),
             include_str!("metrics.rs"),

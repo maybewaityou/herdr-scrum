@@ -145,6 +145,9 @@ pub struct LastRun {
     pub result: RunResult,
     #[serde(default)]
     pub error: Option<String>,
+    /// Why the Hub could not be asked. The boards were synced all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +165,7 @@ impl LastRun {
             at: Timestamp::now().to_string(),
             result,
             error,
+            hub_error: None,
         }
     }
 

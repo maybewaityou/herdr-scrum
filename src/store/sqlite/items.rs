@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::agents::{clear_link, link_payload};
 use super::error::StoreError;
-use super::machines::{assign_in_tx, record_assignment};
+use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::merge_queue::archive_queued;
 use super::sprint_close::record_scope_event;
 use super::sprint_plan::insert_plan_items;
@@ -210,6 +210,7 @@ impl Store {
         new.validate()?;
 
         let tx = self.write_tx()?;
+        guard_new_items(&tx, std::iter::once(new.machine.as_deref()))?;
         let next: i64 = tx.query_row(
             "SELECT COALESCE(MAX(CAST(SUBSTR(key, 3) AS INTEGER)), 0) + 1
              FROM item

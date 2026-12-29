@@ -370,6 +370,20 @@ translations! {
         "(now)" => "（当前）",
         "new:" => "新机器：",
         "cancel the assignment" => "取消分配",
+        "only machines that are registered with the hub; \
+         `herdr-scrum hub invite NAME` adds one" => {
+            "只能选择在同步服务上登记过的机器；`herdr-scrum hub invite 名称` 可以添加"
+        }
+        "no contact with the hub for {}; `herdr-scrum hub status` says why" => {
+            "已经 {} 没有连上同步服务；`herdr-scrum hub status` 会说明原因"
+        }
+        // Where a machine is
+        "this computer" => "这台电脑",
+        "online" => "在线",
+        "offline {}" => "离线 {}",
+        "not connected yet" => "还没有连接过",
+        "unknown" => "未知",
+        "not registered" => "没有登记",
         "no item matches the filter" => "没有匹配的工作项",
         "Confirm archive" => "确认归档",
         "Confirm archiving the marked items?" => "确认归档已标记项?",
@@ -1394,6 +1408,9 @@ translations! {
         }
         "{} is linked to {} on this computer; unlink it first ({})" => {
             "{} 在这台电脑上关联了 {}；请先解除关联（按 {}）"
+        }
+        "no machine named {} is registered with the hub; there are: {}" => {
+            "同步服务上没有登记名为 {} 的机器；已登记的有：{}"
         }
         "the start of {} was cancelled while its agent started" => {
             "{} 的启动在 Agent 启动期间被取消"

@@ -5,7 +5,7 @@ use rusqlite::params;
 
 use super::error::StoreError;
 use super::items::{query_item, validate_due_on};
-use super::machines::{assign_in_tx, record_assignment};
+use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::sprint_close::record_scope_event;
 use super::{Store, now_rfc3339};
 use crate::domain::{EventKind, Item, NewItem, Sprint, Status, is_valid_sprint_length};
@@ -192,6 +192,7 @@ impl Store {
         let now = now_rfc3339();
 
         let tx = self.write_tx()?;
+        guard_new_items(&tx, items.iter().map(|item| item.machine.as_deref()))?;
         tx.execute(
             "INSERT INTO sprint
                (board_id, name, goal, starts_on, ends_on, state, velocity_points,
@@ -240,6 +241,7 @@ impl Store {
 
         let now = now_rfc3339();
         let tx = self.write_tx()?;
+        guard_new_items(&tx, items.iter().map(|item| item.machine.as_deref()))?;
         let keys = insert_plan_items(&tx, board_id, Some(sprint.id), items, &now)?;
         assign_reused_items(&tx, board_id, sprint.id, &sprint.name, reused, &now)?;
         tx.commit()?;

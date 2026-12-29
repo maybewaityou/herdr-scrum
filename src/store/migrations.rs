@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 35;
+pub const SCHEMA_VERSION: i64 = 36;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -217,6 +217,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 35 {
         add_columns(conn, SCHEMA_V35_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 35)?;
+    }
+
+    if version < 36 {
+        conn.execute_batch(SCHEMA_V36)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -951,3 +956,33 @@ CREATE TABLE IF NOT EXISTS unreachable_session (
 /// It says where the human wants the work to be done and nothing about a link, so it is
 /// backed up and restored, and goes with an item to another board.
 const SCHEMA_V35_COLUMNS: &[(&str, &str, &str)] = &[("item", "machine", "TEXT")];
+
+/// v36 (M16) records the connection of this computer to the Hub, and the Machines that the
+/// Hub listed last. `hub` has a row while there is a connection. Its token, the signing key
+/// and the address are not here but in a file that only the user can read.
+///
+/// `stopped` is why nothing is asked of the Hub any more, and `stopped_protocol` is the
+/// version of the protocol that was spoken then: a build with another one tries again.
+///
+/// All of this belongs to the computer and not to a board, so it is not backed up or
+/// restored, and deleting a board does not touch it.
+const SCHEMA_V36: &str = r#"
+CREATE TABLE IF NOT EXISTS hub (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  machine_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  can_invite INTEGER NOT NULL,
+  listed_at TEXT,
+  stopped TEXT CHECK(stopped IN ('revoked','protocol')),
+  stopped_protocol INTEGER,
+  CHECK((stopped = 'protocol') = (stopped_protocol IS NOT NULL) OR stopped IS NULL)
+);
+CREATE TABLE IF NOT EXISTS machine (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  platform TEXT,
+  program_version TEXT,
+  last_seen_at TEXT,
+  online INTEGER NOT NULL
+);
+"#;

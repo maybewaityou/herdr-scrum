@@ -18,6 +18,7 @@ mod finish_steps;
 pub mod flow;
 pub mod focus;
 mod follow_up;
+pub mod hub;
 pub mod increment;
 pub mod merge_queue;
 pub mod moves;

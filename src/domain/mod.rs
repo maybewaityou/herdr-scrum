@@ -40,7 +40,7 @@ pub use event::{EventKind, ItemEvent};
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
-pub use machine::machine_name;
+pub use machine::{HubLink, HubStop, Machine, Presence, machine_name};
 pub use message::{Message, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};

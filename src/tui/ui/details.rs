@@ -11,7 +11,7 @@ use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{agent_status_label, event_label, fill, history_status, tr, translate};
-use super::machines::machine_color;
+use super::machines::{machine_color, machine_state};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
 use super::wrap::{blanks, hanging, wrapped};
@@ -195,7 +195,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(machine) = &item.machine {
             let style = Style::default().fg(machine_color(view, machine));
-            lines.extend(field("machine", machine, style));
+            lines.extend(field("machine", &machine_state(view, machine), style));
         }
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
@@ -400,7 +400,7 @@ pub(super) fn draw_item_detail(
         lines.extend(field("external_ref", external_ref));
     }
     if let Some(machine) = &item.machine {
-        lines.extend(field("machine", machine));
+        lines.extend(field("machine", &machine_state(view, machine)));
     }
     if item.workspace_id.is_some()
         || item.tab_id.is_some()

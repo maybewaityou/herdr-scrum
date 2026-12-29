@@ -8,9 +8,12 @@ mod commands;
 mod config;
 mod domain;
 mod herdr;
+mod hub;
 mod process;
 mod service;
 mod store;
+#[cfg(test)]
+mod test_hub;
 #[cfg(test)]
 mod test_script;
 mod tui;
@@ -22,12 +25,15 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn run(cli: cli::Cli) -> anyhow::Result<()> {
-    // Load the plugin config once per operation and hand it down. Restore
-    // needs none. Doctor and watch load it themselves, to report parse errors
+    // Load the plugin config once per operation and hand it down. Restore and hub
+    // need none. Doctor and watch load it themselves, to report parse errors
     // instead of going on with the defaults.
     let needs_config = !matches!(
         cli.command,
-        cli::Command::Restore(_) | cli::Command::Doctor | cli::Command::Watch(_)
+        cli::Command::Restore(_)
+            | cli::Command::Doctor
+            | cli::Command::Watch(_)
+            | cli::Command::Hub(_)
     );
     let config = if needs_config {
         config::Config::load()
@@ -52,6 +58,7 @@ fn run(cli: cli::Cli) -> anyhow::Result<()> {
         cli::Command::FollowUp(args) => commands::follow_up::run(args, ctx),
         cli::Command::Sync(args) => commands::sync::run(args, ctx),
         cli::Command::Watch(args) => commands::watch::run(args),
+        cli::Command::Hub(args) => commands::hub::run(args),
         cli::Command::Badges => commands::badges::run(ctx),
         cli::Command::Export(args) => commands::export::run(args, ctx),
         cli::Command::Import(args) => commands::import::run(args, ctx),

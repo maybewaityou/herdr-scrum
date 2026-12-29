@@ -73,7 +73,7 @@ pub fn rework_recipient(
     force: bool,
 ) -> anyhow::Result<Recipient> {
     guard_rework(store, board, item, force)?;
-    let new = || guard_assignment(item).map(|()| Recipient::New);
+    let new = || guard_assignment(store, item).map(|()| Recipient::New);
     if item.pane_id.is_none() && item.agent_name.is_none() {
         return new();
     }

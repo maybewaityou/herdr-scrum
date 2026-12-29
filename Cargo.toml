@@ -6,16 +6,21 @@ rust-version = "1.89"
 
 [dependencies]
 anyhow = "1.0.105"
+base64 = "0.23.1"
 jiff = "1.1"
 clap = { version = "4.6.10", features = ["derive"] }
 crossterm = "0.29.0"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 rusqlite = { version = "0.43.0", features = ["backup", "bundled"] }
 rustix = { version = "1.1.6", features = ["event", "process", "termios"] }
+# What ureq takes by default, aws-lc-rs, has a large library in C, and the plugin is built
+# on the computer of whoever installs it.
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 toml = "1.2.3"
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [dev-dependencies]
 rustix = { version = "1.1.6", features = ["pty"] }

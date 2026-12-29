@@ -161,6 +161,14 @@ pub enum StoreError {
     #[error("{key} is linked to {agent} on this computer")]
     WorkedOnHere { key: String, agent: String },
 
+    /// While this computer is connected to the Hub, items only go to Machines that it knows.
+    /// The CLI and the board each add how to see or add them.
+    #[error("no machine named {name} is registered with the hub; there are: {}", .registered.join(", "))]
+    MachineNotRegistered {
+        name: String,
+        registered: Vec<String>,
+    },
+
     /// Somebody took the item out of the start queue while its agent was being started.
     #[error("item {0} is not in the start queue any more")]
     LeftStartQueue(String),
