@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
+use super::dispatch_progress::dispatch_is_sent;
 use super::error::StoreError;
 use super::hub::machine_name;
 use super::{Store, now_rfc3339, parse_rfc3339, rfc3339};
@@ -187,8 +188,10 @@ impl Store {
 
     /// Record that the Hub has the message.
     pub fn message_is_sent(&mut self, id: &str) -> Result<(), StoreError> {
-        self.conn
-            .execute("DELETE FROM outgoing_message WHERE id = ?1", [id])?;
+        let tx = self.write_tx()?;
+        tx.execute("DELETE FROM outgoing_message WHERE id = ?1", [id])?;
+        dispatch_is_sent(&tx, id)?;
+        tx.commit()?;
         Ok(())
     }
 

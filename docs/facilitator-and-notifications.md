@@ -85,6 +85,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it, or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
 | A Finalizer [stopped without a result](review-and-merge.md#when-a-finalizer-stops-without-a-result) | `[notifications] enabled` |
 | An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
+| An item could not be started [on another machine](machines.md#start-an-item-on-another-machine) | `[notifications] enabled` |
 | The [hub](machines.md#when-something-is-wrong) does not accept this computer any more, or one of the two is too old | `[notifications] enabled` |
 | A [message](machines.md#messages-between-machines) between your machines was changed on its way, refused by the hub, or has lost its file | `[notifications] enabled` |
 | What you [wrote to an agent on another machine](machines.md#write-to-an-agent-there) was not delivered | `[notifications] enabled` |

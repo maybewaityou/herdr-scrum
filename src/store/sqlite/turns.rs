@@ -132,7 +132,8 @@ impl Store {
              )
              WHERE i.board_id = ?1 AND i.archived_at IS NULL AND {NOT_RECEIVED}
                AND (i.status IN ('review', 'blocked')
-                    OR (i.status = 'ready' AND e.kind = 'queued_start_failed'))
+                    OR (i.status = 'ready'
+                        AND e.kind IN ('queued_start_failed', 'dispatch_failed')))
                AND ({wanted})
              ORDER BY e.id"
         ))?;

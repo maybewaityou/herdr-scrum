@@ -25,7 +25,7 @@ impl Process {
         Self(command.spawn().expect("start"))
     }
 
-    fn has_ended(&mut self) -> bool {
+    pub fn has_ended(&mut self) -> bool {
         self.0.try_wait().expect("ask").is_some()
     }
 

@@ -19,10 +19,10 @@ use crate::service::moves;
 use crate::service::queue;
 use crate::service::retro::RetroDraft;
 use crate::service::{
-    ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome, RunningBuild,
-    StartOutcome, Undelivered, agent_statuses, announce, cleanup_finished_rounds, exceeded_limits,
-    refresh_changed_badges, refresh_workspace_summary, release_items, sync_agents, unsaved_items,
-    your_turns,
+    DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
+    RunningBuild, StartOutcome, Undelivered, agent_statuses, announce, cleanup_finished_rounds,
+    exceeded_limits, refresh_changed_badges, refresh_workspace_summary, release_items, sync_agents,
+    unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -32,6 +32,8 @@ mod agents;
 mod another_session_tests;
 mod boards;
 mod dependencies;
+#[cfg(test)]
+mod dispatch_tests;
 #[cfg(test)]
 mod elsewhere_tests;
 mod follow_ups;
@@ -75,7 +77,7 @@ pub use self::forms::{
 };
 // Only the UI tests name these directly.
 #[cfg(test)]
-pub use self::forms::{DropdownTarget, PlannedStart, SprintChoice};
+pub use self::forms::{DropdownTarget, PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::take_back::TakeBackDialog;
@@ -100,6 +102,7 @@ use self::view::RetroWork;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpawnKind {
     Start,
+    Dispatch,
     Review,
     Finalize,
     Rework,
@@ -112,6 +115,7 @@ impl SpawnKind {
     pub fn label(self) -> &'static str {
         match self {
             SpawnKind::Start => "starting",
+            SpawnKind::Dispatch => "dispatching",
             SpawnKind::Review => "reviewing",
             SpawnKind::Finalize => "finalizing",
             SpawnKind::Rework => "returning",
@@ -142,6 +146,11 @@ enum WorkerUpdate {
         step: PreparationStep,
     },
     Finished(Box<StartResult>),
+    /// Items were given to other Machines, or were not, each with the reason.
+    Dispatched {
+        results: Vec<(String, Result<DispatchOutcome, String>)>,
+        warnings: Vec<String>,
+    },
     /// An item was accepted while another one is being merged, and waits for its turn.
     Queued {
         key: String,
@@ -665,6 +674,10 @@ impl App {
                 self.view.queued_starts = queue.collect();
             }
             Err(error) => problems.push(status_text!("start queue: {}", error)),
+        }
+        match self.store.open_dispatches(self.board.id) {
+            Ok(dispatches) => self.view.dispatches = dispatches,
+            Err(error) => problems.push(status_text!("dispatches: {}", error)),
         }
         problems.extend(self.refresh_round_dialog());
         problems.extend(self.refresh_take_back());

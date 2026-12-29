@@ -9,7 +9,8 @@ This shows which of your machines are online, and makes sure that items are only
 [assigned](commands.md#machines) to machines that exist. You can also [share a
 board](#share-a-board) and [open it on the others](#open-a-board-on-another-machine), where it
 follows every change, and where the clone of the repository [has the latest
-commits](#the-base-branch-on-every-machine). A board that you do not share never leaves its
+commits](#the-base-branch-on-every-machine). You can also [start items
+there](#start-an-item-on-another-machine). A board that you do not share never leaves its
 computer. Without a hub everything works as before, and herdr-scrum sends no requests.
 
 ## Supported systems
@@ -107,6 +108,7 @@ knows, in the CLI, on the board and in a plan.
 
 - `M` on the board lists all your machines, and says which are online.
 - An item that is assigned to this computer can be started here, as if it were not assigned.
+  One that is assigned to another machine [starts there](#start-an-item-on-another-machine).
 - Items that were assigned to another name before keep it. They are marked `not registered`
   on the card, in the details, in `item show` and in `item list`. So are the items of a
   machine that you revoke.
@@ -355,6 +357,32 @@ Before a computer gets its first item, make sure that it has:
   there, and name them in [`.worktreeinclude`](working-with-agents.md#prepare-a-worktree), so that
   every worktree gets them. The tools that the setup and the checks use have to be there as well.
 
+### Start an item on another machine
+
+```bash
+herdr-scrum item start S-12 --on mini   # assigns it to mini as well
+herdr-scrum item start S-12 S-14        # each on the machine that it is assigned to
+```
+
+On the board, `s` does the same for an item that is assigned to another machine, also for
+several that are marked: the dialog says on which machine each of them starts. You do this on
+the main machine of a [shared board](#share-a-board). Both computers need the background timer,
+or better the [live connection](facilitator-and-notifications.md#live-connection): run
+`herdr-scrum watch install` on each. `--on` with the name of this computer starts the item here.
+
+The commits of your base branch that the other machine lacks are sent along, so you need not push
+or pull anything. What is not committed, or only on another branch, stays here.
+
+**Until its agent works.** The item stays Ready, and its card says `▣ mini · starting`. The
+details and `item show` say for how long. It cannot be started a second time meanwhile, and
+by hand you can only cancel it or [take it back](#take-an-item-back): it goes to In Progress by
+itself as soon as `mini` says that the agent has started. The history has both.
+
+**What does not work yet.** The [start
+queue](working-with-agents.md#items-that-start-by-themselves) is only for the computer that it
+is on, so `--queue` refuses items of other machines. A machine that lacks more than 64 MB of
+commits cannot get them this way: update its clone, and run `boards join` there again.
+
 ### How an item starts there
 
 - It always has a worktree of its own, whatever `workspace_mode` says there, and begins at the
@@ -380,16 +408,24 @@ Before a computer gets its first item, make sure that it has:
 
 ### When it does not start
 
-The main machine hears that it has not started, and why: the Herdr session is not open, the setup
-has failed, with the end of its output, or the start was interrupted, for example because the
-computer was switched off. Nothing goes on there by itself then, and an agent that was only half
-started is closed.
+The conditions are those of a start on the main machine. In addition, the other machine has to be
+online and to have joined the board; otherwise nothing is sent, and the command says so right
+away. After that, the item stays Ready, it is [your turn](board.md#your-turn), and you are [told
+once](facilitator-and-notifications.md#notifications) why, if
 
-If the clone lacks commits that the work builds on, the main machine hears instead which ones are
-there, so that it can send the rest.
+- nobody at `mini` picks it up within two minutes. It is taken back then, so that no agent
+  starts hours later;
+- `mini` cannot start the agent: the Herdr session is not open, the setup has failed, with the end
+  of its output, or the start was interrupted, for example because the computer was switched off.
+  An agent that was only half started is closed there;
+- the hub refuses it, or the commits cannot be sent.
 
-If the main machine dispatches the item again, the new one counts. An earlier agent of the item is
-closed there, and the next one goes on with what is in the worktree.
+Nothing is tried again by itself, neither here nor there. Start the item once more when you have
+seen to the cause, or start it on another machine with `--on`. Only if the clone at `mini` turns
+out to lack commits that the work builds on, they are sent once more without you.
+
+If you start an item there again, the new start counts. An earlier agent of the item is closed
+there, and the next one goes on with what is in the worktree.
 
 ### Write to an agent there
 

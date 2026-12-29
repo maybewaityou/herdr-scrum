@@ -4,10 +4,12 @@ use serde_json::Value;
 
 use super::base::{self, BASE};
 use super::commits::HAS;
+use super::not_started::{not_started, start_not_understood};
+use super::started::started;
 use super::stop::{let_go, stop};
 use super::{Handler, agents, prompts, start};
 use crate::config::Config;
-use crate::domain::dispatch::{START, STOP};
+use crate::domain::dispatch::{NOT_STARTED, START, STARTED, STOP};
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT};
 use crate::service::base_branches::begin_to_follow;
 use crate::service::received;
@@ -22,6 +24,8 @@ impl Handler for Handlers {
             BASE,
             HAS,
             START,
+            STARTED,
+            NOT_STARTED,
             STOP,
             NOT_UNDERSTOOD,
             PROMPT,
@@ -40,12 +44,13 @@ impl Handler for Handlers {
             return start::handle(message, handling);
         }
         if !handling.is_current(message)? {
-            let why = "it belongs to an earlier dispatch";
-            return Ok(Outcome::Ignored(why.to_string()));
+            return Ok(earlier_dispatch());
         }
         match message.kind.as_str() {
             BASE => base::handle(message, handling),
             HAS => has(message, handling),
+            STARTED => started(message, handling),
+            NOT_STARTED => not_started(message, handling),
             STOP => stop(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
             PROMPT => prompts::received(message, handling),
@@ -64,7 +69,13 @@ impl Handler for Handlers {
     }
 }
 
-/// Another Machine says which commits it has.
+/// The item was taken back, or dispatched again, before the message came.
+pub(super) fn earlier_dispatch() -> Outcome {
+    Outcome::Ignored("it belongs to an earlier dispatch".to_string())
+}
+
+/// Another Machine says which commits it has. If it does so because those of a Dispatch were not
+/// enough, the step dispatches the item once more after this.
 fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
     let commits: Option<Vec<String>> = message.payload["commits"].as_array().and_then(|ids| {
         let ids = ids.iter().map(|id| id.as_str().map(str::to_string));
@@ -78,11 +89,15 @@ fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreErro
         return Ok(Outcome::Ignored(why.to_string()));
     }
     handling.record_commits(&message.board, &message.from, &commits)?;
+    if let Some(dispatch) = handling.current_dispatch(message)? {
+        handling.commits_are_missing(&dispatch)?;
+    }
     Ok(Outcome::Done)
 }
 
 /// Another Machine does not know what a message from here means.
 fn not_understood(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+    start_not_understood(message, handling)?;
     prompts::not_understood(message, handling)?;
     let from = handling.machine_name(&message.from)?;
     let from = from.unwrap_or_else(|| "an unknown machine".to_string());
