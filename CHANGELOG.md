@@ -1093,6 +1093,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A command that reads a joined board keeps what the hub has already told it when its three
   seconds are over in the middle of the next question. It only said then that the hub did not
   answer in time.
+- Changes to a large shared board reach the other machines within seconds. Now and then they
+  took up to a minute, because the main machine waited for machines with a slow connection. These
+  now finish the copy that they are getting and go on with the newest, also if one takes several
+  attempts. This needs a hub that keeps replaced copies; with an older one, all is as before.
 
 ## [0.3.0] - 2026-12-26
 

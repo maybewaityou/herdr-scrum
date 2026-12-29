@@ -284,7 +284,7 @@ impl Sought<'_> {
     fn fetch(&mut self, hub: &Hub, key: &Secret) -> Result<(), CopyDoubt> {
         let trouble = match fetch(&self.files, hub, key, self.joined, &mut || {}) {
             Ok(()) => None,
-            // The Main Machine may just have replaced the one that was on its way.
+            // The Hub may be one that deletes a copy as soon as there is another one.
             Err(Failed::NotThrough | Failed::Hub(HubError::FileGone)) => {
                 self.verdict = Some(Err(CopyDoubt::NotInTime));
                 None

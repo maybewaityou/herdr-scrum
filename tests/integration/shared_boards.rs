@@ -85,7 +85,7 @@ fn the_human_shares_a_board_and_ends_that() {
     mac.ok(&["item", "new", "news"]);
     let full = Fault::Message("the disk is full".to_string());
     hub.fail_after(0, "blobs.begin", Some(full));
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    mac.wait_until_a_copy_may_follow();
     let output = mac.tick();
     assert!(output.status.success(), "{output:?}");
     let status = mac.ok(&["hub", "status"]);

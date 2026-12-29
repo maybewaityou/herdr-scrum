@@ -123,6 +123,10 @@ _Avoid_: Remote board, team board, public board
 A **Shared Board** as it was at one moment, which its **Main Machine** signs and gives to the **Hub** so that the other **Machines** can show it. Nothing in it can be changed. The interface just says copy. In Chinese it is 副本.
 _Avoid_: Snapshot, replica, mirror
 
+**Replaced Copy**:
+A **Board Copy** that is not the newest any more. The **Hub** keeps it for a few minutes, so that a **Machine** with a slow connection can finish getting it. In Chinese it is 换下来的副本.
+_Avoid_: Old copy, previous version, history
+
 **Joined Board**:
 A **Shared Board** that a **Machine** other than its **Main Machine** shows from a **Board Copy**, in its own clone of the repository. It is read-only there, and nothing happens to its items by itself. In Chinese it is 已加入的看板.
 _Avoid_: Remote board, linked board, subscribed board

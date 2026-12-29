@@ -91,14 +91,14 @@ impl Store {
         Ok(true)
     }
 
-    /// Record that the Hub has a copy of the board from `at`, with this in it, which is to
-    /// stay there for a while. It does nothing if the board was unshared meanwhile.
+    /// Record that the Hub has a copy of the board from `at`, with this in it, and that the next
+    /// one waits for `pause` after that. It does nothing if the board was unshared meanwhile.
     pub fn record_copy(
         &mut self,
         board: &SharedBoard,
         at: Timestamp,
         sha256: &str,
-        stays: Duration,
+        pause: Duration,
     ) -> Result<(), StoreError> {
         self.conn.execute(
             "UPDATE shared_board
@@ -110,7 +110,7 @@ impl Store {
                 board.hub_id,
                 at.to_string(),
                 sha256,
-                (at + stays).to_string()
+                (at + pause).to_string()
             ],
         )?;
         Ok(())
@@ -169,9 +169,9 @@ mod tests {
             std::slice::from_ref(&new)
         );
 
-        let stays = Duration::from_secs(8);
+        let pause = Duration::from_secs(8);
         store
-            .record_copy(&new, at(1), "abc", stays)
+            .record_copy(&new, at(1), "abc", pause)
             .expect("record");
         let copied = shared(&store).expect("shared");
         assert_eq!(copied.copied_at, Some(at(1)));
@@ -192,7 +192,7 @@ mod tests {
         // The Hub has none of the board that it now has in its place.
         store.share_board(board.id, "b_2").expect("again");
         store
-            .record_copy(&new, at(9), "late", stays)
+            .record_copy(&new, at(9), "late", pause)
             .expect("too late");
         let again = shared(&store).expect("shared");
         assert_eq!((&*again.hub_id, again.copied_at), ("b_2", None));
