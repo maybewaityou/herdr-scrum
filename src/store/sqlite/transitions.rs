@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::agents::clear_link;
 use super::checks::{end_checks, end_finished_checks};
-use super::dispatches::end_with_item;
+use super::dispatches::{end_with_item, guard_not_dispatched};
 use super::error::StoreError;
 use super::items::query_item;
 use super::now_rfc3339;
@@ -26,6 +26,10 @@ pub(super) fn move_in_tx(
     let item =
         query_item(tx, board_id, key)?.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     ensure_transition(item.status, to)?;
+    if matches!(to, Status::Backlog | Status::Ready) {
+        // Its agent would go on, and nobody could start another one.
+        guard_not_dispatched(tx, &item)?;
+    }
 
     let blocked_by = (to == Status::Blocked).then_some(BlockedBy::Human);
     apply_transition(tx, &item, to, blocked_by, kind, None)?;

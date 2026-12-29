@@ -99,9 +99,16 @@ impl MachinePicker {
 }
 
 impl App {
-    /// Choose a Machine for the marked items, or else for the selected one.
+    /// Choose a Machine for the marked items, or else for the selected one. If that is at
+    /// another Machine now, it first has to be taken back.
     pub(super) fn open_machines(&mut self) {
         if self.guard_read_only() {
+            return;
+        }
+        if self.view.marked.is_empty()
+            && let Some(item) = self.view.selected_item().cloned()
+            && self.ask_to_take_back(&item)
+        {
             return;
         }
         let keys = if self.view.marked.is_empty() {

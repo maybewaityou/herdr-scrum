@@ -18,13 +18,18 @@ use super::file_lock::FileLock;
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
 use super::messages::base::send_base_branches;
+use super::messages::stop::{end_unshared, give_up_all};
 use super::messages::{Exchange, Handler, Handlers, announce_shared};
 use super::notify::{notification_title, notify};
 use super::shared_boards::hand_over_copies;
+use super::take_back::{guard_nothing_elsewhere, guard_nothing_here};
 use crate::config::Config;
+use crate::domain::dispatch::STOP;
 use crate::domain::{HubLink, HubStop, Machine, MessageStatus, SharedBoard};
 use crate::hub::{CheckedIn, ConnectionCode, Credentials, Hub, HubError, HubUrl, Secret};
 
+/// For `disconnect`.
+pub use super::messages::stop::NotStopped;
 /// For `doctor`.
 pub use crate::hub::PROTOCOL;
 use crate::store::Store;
@@ -202,10 +207,58 @@ pub fn connect(store: &mut Store, text: &str) -> anyhow::Result<Connection> {
     })
 }
 
+const CANNOT_DISCONNECT: &str = "this computer cannot disconnect yet";
+
+/// The items of other Machines that this computer does not work on any more, although nobody
+/// has taken them back: their Main Machine or the Hub is gone for good. This stops their agents
+/// and keeps their branches. Returns those that could not be stopped.
+///
+/// Refused where [`disconnect`] would still be refused after that.
+pub fn give_up_items(store: &mut Store) -> anyhow::Result<Vec<NotStopped>> {
+    guard_nothing_elsewhere(store, CANNOT_DISCONNECT, |_| true)?;
+    Ok(give_up_all(store)?)
+}
+
+/// Tell the other Machines what they have to know before this computer disconnects: which items
+/// it has taken back, perhaps only a moment ago. Returns the names of those that could not be
+/// told, each with the item.
+pub fn tell_what_is_taken_back(
+    store: &mut Store,
+    config: &Config,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let untold = |store: &Store| -> anyhow::Result<Vec<(String, String)>> {
+        let messages = store.outgoing_messages()?.into_iter();
+        let stops = messages.filter(|message| message.kind == STOP);
+        stops
+            .map(|message| {
+                let machine = store.machine_name(&message.to)?;
+                Ok((
+                    machine.unwrap_or(message.to),
+                    message.key.unwrap_or_default(),
+                ))
+            })
+            .collect()
+    };
+    if !untold(store)?.is_empty() {
+        // Whatever goes wrong, what is left is what matters.
+        let _ = check_in(store, config);
+    }
+    untold(store)
+}
+
 /// End the connection of this computer, and return what it was. The Hub is not asked: it
 /// goes on listing this Machine until the first one revokes it.
+///
+/// Refused while an item is at another Machine, or came from there: nobody could tell the other
+/// one what becomes of it.
 pub fn disconnect(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
     let link = store.hub()?;
+    guard_nothing_elsewhere(store, CANNOT_DISCONNECT, |_| true)?;
+    if is_revoked(link.as_ref()) {
+        // It is not told anything any more.
+        give_up_all(store)?;
+    }
+    guard_nothing_here(store, CANNOT_DISCONNECT, None)?;
     if let Some(path) = credentials_path(store) {
         Credentials::remove(&path).with_context(|| format!("remove {}", path.display()))?;
     }
@@ -282,6 +335,10 @@ pub fn revoke(store: &mut Store, name: &str) -> anyhow::Result<()> {
             names.join(", ")
         )
     })?;
+    let refused = format!("{name} cannot be revoked yet");
+    guard_nothing_elsewhere(store, &refused, |there| {
+        there.dispatch.machine_id == machine.id
+    })?;
     hub.revoke(&machine.id)?;
     let _ = refresh(store, &link, &hub);
     Ok(())
@@ -315,6 +372,12 @@ pub(super) fn record_stop(store: &mut Store, link: Option<&HubLink>, error: &Hub
     }
 }
 
+/// Whether the Hub has said that it accepts nothing any more from this computer. A new code
+/// makes it another Machine.
+pub(super) fn is_revoked(link: Option<&HubLink>) -> bool {
+    link.is_some_and(|link| link.stopped == Some(HubStop::Revoked))
+}
+
 /// Whether the Hub is to be asked again although there was a reason to stop.
 fn may_try_again(stop: HubStop) -> bool {
     match stop {
@@ -344,8 +407,15 @@ pub(super) fn check_in_with(
     config: &Config,
     handler: &dyn Handler,
 ) -> anyhow::Result<Option<Duration>> {
-    if !matches!(Standing::of(store)?, Standing::Connected(_)) {
-        return Ok(None);
+    match Standing::of(store)? {
+        Standing::Connected(_) => {}
+        Standing::Stopped(HubStop::Revoked) => {
+            // Until all agents have stopped. Without any, this costs two questions to the
+            // database.
+            give_up_all(store)?;
+            return Ok(None);
+        }
+        Standing::Stopped(_) | Standing::NotConnected => return Ok(None),
     }
     // One process after the other, so that the second finds what the first has done. Copies
     // may take longer than this waits. Whoever gives up then has nothing left to do: the
@@ -368,17 +438,23 @@ pub(super) fn check_in_with(
             let mut exchange = Exchange::new(store, &hub, &credentials, id, config, handler)?;
             // Messages do not wait for copies. What is wrong with one of these does not keep
             // the others from being done.
+            let unshared = end_unshared(store, &hub, id);
             let messages = exchange.run(store);
             announce_shared(store, config);
             // Somebody may just have said which commits are missing there.
             let bases = send_base_branches(store, &mut exchange);
             let handed_over = hand_over_copies(store, &mut exchange);
             let fetched = fetch_copies(store, &mut exchange);
+            unshared?;
             let next = [messages?, bases?, handed_over?, fetched?];
             Ok(next.into_iter().flatten().min())
         }
         Err(error) => {
             record_stop(store, link.as_ref(), &error);
+            if error.stop() == Some(HubStop::Revoked) {
+                // Later steps go on with it.
+                let _ = give_up_all(store);
+            }
             if error.stop().is_some() && config.notifications.enabled {
                 let text = error.to_string();
                 // The log has it as well.

@@ -78,6 +78,11 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Some(linked @ StoreError::WorkedOnHere { key, .. }) => {
             return Some(format!("{linked}; unlink it first (`item unlink {key}`)"));
         }
+        Some(elsewhere @ StoreError::Dispatched { key, .. }) => {
+            return Some(format!(
+                "{elsewhere}; take it back first (`item take-back {key}`)"
+            ));
+        }
         Some(unknown @ StoreError::MachineNotRegistered { name, .. }) => {
             return Some(format!(
                 "{unknown}\n`hub invite {name}` on the first machine adds it"

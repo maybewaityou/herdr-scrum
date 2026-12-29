@@ -392,6 +392,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   these items, and the Facilitator sends one notification about them, once until the machine
   was back. The items keep their status, machine and place in the WIP limit, and are not your
   turn. While this computer does not reach the hub itself, it shows and reports nothing.
+- `item take-back KEY`, or `M` on the board, takes an item back from the machine that works on it,
+  also while that one is offline. The item is Ready and not assigned, so it can start here or go
+  to another machine. The other machine stops the agent once it hears of it, and keeps the
+  branch, the worktree and the commits that have not come back; late reports have no effect. The
+  board asks first, and says whether the machine is online and where the commits stay. Closing or
+  cancelling a sprint takes back what is not finished. While items are at another machine, `boards
+  unshare`, `hub revoke`, `hub disconnect` and `boards leave` are refused and name them. `hub
+  disconnect --force` is the way out when the main machine or the hub is gone for good.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 

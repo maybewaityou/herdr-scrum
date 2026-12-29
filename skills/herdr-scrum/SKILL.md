@@ -148,11 +148,14 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 16. **The machine of an item is up to the human.** You may propose machines when you
     split requirements into items. Pass `--machine` or `--clear-machine`, or write `machine`
     into a plan, only with names that the user has given you or that `item list --json`
-    shows. Do not cancel an assignment to start or claim the item here.
+    shows. Do not cancel an assignment to start or claim the item here. Run `item take-back`
+    only when the user asks: it stops the agent that works on the item on another machine, and
+    the commits that it has not sent back stay there.
 
 17. **The connection to the hub is up to the human.** `hub status --json` says which machines
     there are, which are online and which one this computer is; use it to propose machines.
-    Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks,
+    Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks
+    (they are refused while items are at another machine: report which, and take none back),
     and never `hub run`, which launchd or systemd runs. Run `boards share`, `boards unshare`,
     `boards join` and `boards leave` only when the user asks as well: sharing gives everything
     on the board to the hub, where whoever runs it can read it, and the commits of the Base
