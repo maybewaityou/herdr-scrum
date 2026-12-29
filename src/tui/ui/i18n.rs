@@ -828,6 +828,7 @@ translations! {
         "reviewer {} exited without a verdict" => "审核者 {} 没有给出结论就退出了",
         "the item was reported again" => "工作项又报告了完工",
         "{} ahead" => "前面 {} 项",
+        "dispatched again by the main machine of its board" => "看板的主机又派发了一次",
         "taken out of the Merge Queue" => "已从合并队列中移出",
         "waits for {}" => "等 {}",
         "waits until In Progress has room" => "等“进行中”有空位",

@@ -462,7 +462,7 @@ fn replaceable(store: &Store, own: &Board) -> anyhow::Result<Option<JoinedBoard>
              repository; `herdr-scrum boards unshare {slug}` ends that"
         );
     }
-    let items = store.count_items(own.id)?;
+    let items = store.count_own_items(own.id)?;
     if items > 0 {
         let board = slug.clone();
         return Err(StoreError::BoardHasItems { board, items }.into());
@@ -1127,7 +1127,10 @@ pub(crate) mod tests {
         assert_eq!(both.trouble(), None);
         // The database here has none of it, and nothing that others would load again for.
         assert_eq!(
-            both.mini.store.count_items(both.joined.board_id).unwrap(),
+            both.mini
+                .store
+                .count_own_items(both.joined.board_id)
+                .unwrap(),
             0
         );
         assert_eq!(both.mini.store.data_version().expect("version"), own);

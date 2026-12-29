@@ -164,6 +164,9 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
     fail with `board X can only be changed on its main machine NAME`. Tell the user; do not run
     `boards leave` or use another board to get around it. Commands that only read work, with a
     `note:` on stderr that says from when the copy is.
+    If you were started there on an item of that board, the commands of your brief work in your
+    worktree as always: `item show`, `item check`, `item block`, `item unblock` and `item move
+    KEY review`.
     The Base Branch there follows the main machine by itself. If it does not, `hub follow` says
     why. Leave it to the user to commit, discard or reset something for that.
     A connection code is a key: do not write it into an item, a report or a file, and do not

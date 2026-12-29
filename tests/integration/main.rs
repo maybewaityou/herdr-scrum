@@ -46,6 +46,7 @@ mod planning;
 mod product_goal;
 mod prompt;
 mod prompt_on_the_board;
+mod received;
 mod refusals;
 mod repo_boards;
 mod reports;

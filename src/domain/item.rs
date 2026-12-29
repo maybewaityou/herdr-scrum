@@ -137,6 +137,10 @@ pub struct Item {
     /// `workspace_mode` its board has. Only an item that has this says so in JSON.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub always_worktree: bool,
+    /// The branch that its worktree is on, if the Main Machine of its board has chosen that.
+    /// Without one, it is called after the board and the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     /// True while a human has asked for rework and the linked agent has not
     /// yet reported `working`/`blocked` for the new run. Internal state; not
     /// part of the JSON contract.

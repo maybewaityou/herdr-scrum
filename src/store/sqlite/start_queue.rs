@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use super::agents::this_server;
 use super::error::StoreError;
 use super::items::query_item;
+use super::received::is_not_started;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{Item, Message, QueuedStart, StartState, Status, event_note};
 
@@ -122,8 +123,24 @@ pub(super) fn fail_dependents(
     Ok(())
 }
 
-/// End an entry of the queue because of what the `note` says. `false` if it is over.
-fn fail(tx: &Transaction<'_>, id: i64, note: &str) -> Result<bool, StoreError> {
+/// Put an item at the end of the queue that was dispatched to this computer. Its Main Machine
+/// has seen to it that nothing stands in the way, so it does not wait for room here.
+pub(super) fn queue_received(
+    tx: &Transaction<'_>,
+    item_id: i64,
+    agent: &str,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO queued_start (item_id, agent_kind, herdr_socket, queued_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![item_id, agent, this_server(), now_rfc3339()],
+    )?;
+    Ok(())
+}
+
+/// End an entry of the queue because of what the `note` says. `false` if it is over. If the
+/// item was dispatched to this computer, its Main Machine hears of it.
+pub(super) fn fail(tx: &Transaction<'_>, id: i64, note: &str) -> Result<bool, StoreError> {
     let now = now_rfc3339();
     let failed = tx.execute(
         "UPDATE queued_start SET state = 'failed', ended_at = ?1
@@ -137,6 +154,9 @@ fn fail(tx: &Transaction<'_>, id: i64, note: &str) -> Result<bool, StoreError> {
              FROM queued_start WHERE id = ?3",
             params![now, clean_text(Some(note)), id],
         )?;
+        let item = "SELECT item_id FROM queued_start WHERE id = ?1";
+        let item = tx.query_row(item, [id], |row| row.get(0))?;
+        is_not_started(tx, item, note)?;
     }
     Ok(failed == 1)
 }

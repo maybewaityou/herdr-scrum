@@ -20,7 +20,7 @@
 //!   nobody has dispatched, so the Dispatch stays with the original.
 //! - **A board that is not shared or not joined any more** and a connection that is given up
 //!   leave the records as they are. Its open Dispatches can still be ended here, and no message
-//!   about them can come any more.
+//!   about them can come any more. Agents that were still to be started here are not, though.
 
 #![cfg_attr(
     not(test),
@@ -40,7 +40,7 @@ use super::items::{mark_always_worktree, query_item};
 use super::machines::assign_in_tx;
 use super::messages::{Handling, send_in_tx, time};
 use super::shared_boards::shared_board;
-use super::start_queue::end_queued_start;
+use super::start_queue::{end_queued_start, leave_start_queue};
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::{
     Base, Dispatch, DispatchEnd, NewDispatch, ReceivedDispatch, ReceivedStep, START, StartPayload,
@@ -116,7 +116,7 @@ pub(super) fn open_dispatch(
 }
 
 /// The first of those that `condition` leaves, which has the one parameter `value`.
-fn first_received(
+pub(super) fn first_received(
     conn: &Connection,
     condition: &str,
     value: &dyn rusqlite::ToSql,
@@ -133,6 +133,31 @@ fn received_dispatch(
     item_id: i64,
 ) -> Result<Option<ReceivedDispatch>, StoreError> {
     first_received(conn, "item_id = ?1 ORDER BY seq DESC LIMIT 1", &item_id)
+}
+
+/// See [`Handling::set_received_step`].
+pub(super) fn set_received_step(
+    tx: &Transaction<'_>,
+    id: &str,
+    step: ReceivedStep,
+) -> Result<(), StoreError> {
+    let reason = match step {
+        ReceivedStep::Ended(reason) => Some(reason.as_str()),
+        _ => None,
+    };
+    let changed = tx.execute(
+        "UPDATE received_dispatch SET step = ?2, stop_reason = ?3
+         WHERE id = ?1 AND superseded_at IS NULL AND step NOT IN ('not_started', 'ended')",
+        params![id, step.as_str(), reason],
+    )?;
+    was_open(changed, id)?;
+    if let ReceivedStep::Ended(_) = step {
+        let item = "SELECT item_id FROM received_dispatch WHERE id = ?1";
+        if let Some(item) = tx.query_row(item, [id], |row| row.get::<_, Option<i64>>(0))? {
+            leave_start_queue(tx, item)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whoever ends a Dispatch may be late: another process has ended it, or the item has been
@@ -388,17 +413,11 @@ impl Handling<'_> {
     }
 
     /// Record how far a Dispatch has come, unless it is over.
+    ///
+    /// Once it has ended, its agent is not started any more. That one has started or not goes
+    /// together with what the Start Queue does with the item, see `received`.
     pub fn set_received_step(&self, id: &str, step: ReceivedStep) -> Result<(), StoreError> {
-        let reason = match step {
-            ReceivedStep::Ended(reason) => Some(reason.as_str()),
-            _ => None,
-        };
-        let changed = self.0.execute(
-            "UPDATE received_dispatch SET step = ?2, stop_reason = ?3
-             WHERE id = ?1 AND superseded_at IS NULL AND step NOT IN ('not_started', 'ended')",
-            params![id, step.as_str(), reason],
-        )?;
-        was_open(changed, id)
+        set_received_step(&self.0, id, step)
     }
 
     /// The Dispatch that a message from the Main Machine belongs to, if that is the last one of

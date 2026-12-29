@@ -5,11 +5,13 @@ use serde_json::Value;
 use super::Handler;
 use super::base::{self, BASE};
 use super::commits::HAS;
+use super::start;
 use super::stop::{let_go, stop};
 use crate::config::Config;
 use crate::domain::dispatch::{START, STOP};
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome};
 use crate::service::base_branches::begin_to_follow;
+use crate::service::received;
 use crate::store::{Handling, Store, StoreError};
 
 /// Those that this build knows.
@@ -17,17 +19,21 @@ pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        format == MESSAGE_FORMAT && matches!(kind, BASE | HAS | STOP | NOT_UNDERSTOOD)
+        format == MESSAGE_FORMAT && matches!(kind, BASE | HAS | START | STOP | NOT_UNDERSTOOD)
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
-        if !handling.is_current(message)? {
-            let why = "it belongs to an earlier dispatch";
-            return Ok(Outcome::Ignored(why.to_string()));
-        }
         if message.kind == START && handling.is_being_stopped(message)? {
             let why = "the agent of its last dispatch is still being stopped";
             return Ok(Outcome::Later(why.to_string()));
+        }
+        // The Main Machine has to hear even of one that cannot count here.
+        if message.kind == START {
+            return start::handle(message, handling);
+        }
+        if !handling.is_current(message)? {
+            let why = "it belongs to an earlier dispatch";
+            return Ok(Outcome::Ignored(why.to_string()));
         }
         match message.kind.as_str() {
             BASE => base::handle(message, handling),
@@ -42,6 +48,7 @@ impl Handler for Handlers {
         begin_to_follow(store);
         // The next step tries again.
         let _ = let_go(store);
+        received::start_waiting(store);
     }
 }
 

@@ -2,12 +2,13 @@
 //! hub.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::auto_review::succeeded;
 use crate::common::*;
 use crate::screen::Screen;
 use crate::test_hub::TestHub;
@@ -51,7 +52,7 @@ pub struct Machines {
 
 impl Machines {
     /// `mac` has S-1 and S-2, and shares its board.
-    fn new() -> Self {
+    pub fn new() -> Self {
         let machines = Self {
             hub: TestHub::start(),
             mac: Home::new(),
@@ -74,21 +75,32 @@ impl Machines {
 
     /// Give another computer a clone of the repository of `mac`.
     pub fn clone_for(&self, home: &Home, options: &[&str]) {
+        self.clone_to(&home.path("demo"), options);
+    }
+
+    fn clone_to(&self, dir: &Path, options: &[&str]) {
         let from = format!("file://{}", self.mac.path("demo").display());
         let mut args = vec!["clone", "--quiet"];
         args.extend(options);
         args.extend([from.as_str(), "."]);
-        git_run(&home.path("demo"), &args);
+        git_run(dir, &args);
     }
 
     /// Both are connected, and `mini` shows the board.
     pub fn joined() -> (Self, [LiveConnection; 2]) {
         let machines = Self::new();
-        machines.clone_with(&[]);
-        let live = [&machines.mac, &machines.mini].map(LiveConnection::of);
-        let joined = machines.mini.ok(&["boards", "join"]);
-        assert!(joined.contains("the copy here is as of "), "{joined}");
+        let live = machines.join_in(&machines.mini.path("demo"));
         (machines, live)
+    }
+
+    /// Have `mini` join in a clone at `dir`, which is empty.
+    pub fn join_in(&self, dir: &Path) -> [LiveConnection; 2] {
+        self.clone_to(dir, &[]);
+        let live = [&self.mac, &self.mini].map(LiveConnection::of);
+        let mut join = self.mini.command(&["boards", "join"]);
+        let joined = succeeded(join.current_dir(dir).output().expect("join"));
+        assert!(joined.contains("the copy here is as of "), "{joined}");
+        live
     }
 }
 

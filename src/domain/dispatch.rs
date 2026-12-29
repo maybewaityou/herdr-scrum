@@ -19,6 +19,10 @@ use super::item::ItemKind;
 /// the Dispatch, which all later messages about it carry.
 pub const START: &str = "start";
 
+/// The kinds of the answers to it: the agent is at work, or could not be started.
+pub const STARTED: &str = "started";
+pub const NOT_STARTED: &str = "not_started";
+
 /// The kind of the message that a Dispatch ends with, if the Main Machine ends it.
 pub const STOP: &str = "stop";
 
