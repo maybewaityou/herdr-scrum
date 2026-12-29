@@ -761,6 +761,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   above the first `[...]`, and they say that too.
 - When an item is blocked whose agent is on another machine, the notification, the Facilitator's
   reminder and its daily standup name the machine: `S-12 needs you: blocked (on mini) · which key?`.
+- An update no longer takes a key away that you have bound under `[keys]`. If you had another
+  action on `D`, `w`, `T`, `i`, `y`, `o`, `a`, `O` or `M`, it keeps that key, as with `,`, whatever
+  the entries about these keys here say. The new action has no key then, and the help (`?`) says
+  which name to set. The board and `doctor` now warn of everything under `[keys]` that has no
+  effect, and why: the name is no action, the value is not a single character, or another action
+  has the key. `default_sprint_days` under `[wip_limits.machines]` is to be moved above the first
+  `[...]`, instead of being called a wrong name of a machine.
 
 ### Removed
 
