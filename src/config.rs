@@ -1,9 +1,11 @@
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use toml::de::{DeTable, DeValue};
 
-use crate::domain::{Board, Item};
+use crate::domain::{Board, Item, Message};
 
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
 
@@ -18,11 +20,14 @@ pub enum ConfigError {
         #[source]
         source: std::io::Error,
     },
-    #[error("parse {path}: {source}")]
+    #[error("parse {path}: {}{source}", line_of_its_own(.unknown.as_ref()))]
     Parse {
         path: String,
         /// Where in the file the mistake is, counted from 1, if that is known.
         line: Option<usize>,
+        /// What to say if the mistake is a name that is no setting where it is. The board, the
+        /// warning of a command and `doctor` all say it in these words.
+        unknown: Option<Message>,
         #[source]
         source: Box<toml::de::Error>,
     },
@@ -36,19 +41,84 @@ pub enum ConfigError {
     },
 }
 
-impl ConfigError {
-    /// The name in the file that is no setting, if that is what is wrong.
-    pub fn unknown_setting(&self) -> Option<&str> {
-        let Self::Parse { source, .. } = self else {
-            return None;
-        };
-        // What serde says about a field that `deny_unknown_fields` rejects.
-        let (name, _) = source
-            .message()
-            .strip_prefix("unknown field `")?
-            .split_once('`')?;
-        Some(name)
+fn line_of_its_own(message: Option<&Message>) -> String {
+    message.map_or_else(String::new, |message| format!("{message}\n"))
+}
+
+/// What to say about `error` in the file `raw` if a name is no setting where it is: in which
+/// section that is, and where the setting belongs if there is one with this name.
+fn unknown_setting(raw: &str, error: &toml::de::Error) -> Option<Message> {
+    let unknown = unknown_field(error);
+    let entry = error.span().and_then(|span| {
+        let file = DeTable::parse(raw).ok()?;
+        entry_at(raw, file.get_ref(), &span)
+    });
+    let Some((sections, key)) = entry.filter(|(sections, _)| !sections.is_empty()) else {
+        return unknown.map(|name| Message::new("there is no setting `{}`", [name.to_string()]));
+    };
+    // The human chooses the names in these sections, so only the value of a setting that does
+    // not belong there is wrong.
+    let takes_any_name = matches!(
+        sections[..],
+        ["agent_args" | "boards" | "keys" | "machines"] | ["wip_limits", "machines"]
+    );
+    let name = &raw[key.clone()];
+    let template = if (unknown.is_some() || takes_any_name) && is_misplaced(raw, &key) {
+        "`[{}]` has no setting `{}`; move it above the first `[...]`"
+    } else if unknown.is_some() {
+        "`[{}]` has no setting `{}`"
+    } else {
+        return None;
+    };
+    Some(Message::new(
+        template,
+        [sections.join("."), name.to_string()],
+    ))
+}
+
+/// The name that `deny_unknown_fields` has rejected, from what serde says about it.
+fn unknown_field(error: &toml::de::Error) -> Option<&str> {
+    let (name, _) = error
+        .message()
+        .strip_prefix("unknown field `")?
+        .split_once('`')?;
+    Some(name)
+}
+
+/// The entry of `table` whose key or value is at `span`: the names of the sections that it is
+/// in, as they are in the file, and where its key is.
+fn entry_at<'a>(
+    raw: &'a str,
+    table: &DeTable<'_>,
+    span: &Range<usize>,
+) -> Option<(Vec<&'a str>, Range<usize>)> {
+    table.iter().find_map(|(key, value)| {
+        if key.span() == *span || value.span() == *span {
+            return Some((Vec::new(), key.span()));
+        }
+        let (mut sections, found) = match value.get_ref() {
+            DeValue::Table(table) => entry_at(raw, table, span),
+            DeValue::Array(values) => values
+                .iter()
+                .find_map(|value| entry_at(raw, value.get_ref().as_table()?, span)),
+            _ => None,
+        }?;
+        sections.insert(0, raw.get(key.span())?);
+        Some((sections, found))
+    })
+}
+
+/// Whether the setting whose name is at `key`, inside a section, would be one of the whole file
+/// above the first `[...]`.
+fn is_misplaced(raw: &str, key: &Range<usize>) -> bool {
+    let is_header = |line: &str| line.trim_start().starts_with('[');
+    let before = &raw[..key.start];
+    let (above, own_line) = before.rsplit_once('\n').unwrap_or(("", before));
+    if is_header(own_line) || !above.lines().any(is_header) {
+        return false;
     }
+    let alone = toml::from_str::<Config>(&format!("{} = 0", &raw[key.clone()]));
+    alone.map_or_else(|error| unknown_field(&error).is_none(), |_| true)
 }
 
 /// How `item start` arranges Herdr workspaces.
@@ -1167,6 +1237,7 @@ impl Config {
                 let before = raw.as_bytes().get(..span.start)?;
                 Some(before.iter().filter(|byte| **byte == b'\n').count() + 1)
             }),
+            unknown: unknown_setting(&raw, &source),
             source: Box::new(source),
         })
     }
@@ -1886,13 +1957,21 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
         for (text, line, unknown) in [
-            ("workspace_modee = \"shared\"\n", 1, Some("workspace_modee")),
+            (
+                "workspace_modee = \"shared\"\n",
+                1,
+                Some("there is no setting `workspace_modee`"),
+            ),
             (
                 "# 说明\n\n[ui]\nmouse = true\ntheem = \"dark\"\n",
                 5,
-                Some("theem"),
+                Some("`[ui]` has no setting `theem`"),
             ),
-            ("[boards.api.review]\nagnet = \"x\"\n", 2, Some("agnet")),
+            (
+                "[boards.api.review]\nagnet = \"x\"\n",
+                2,
+                Some("`[boards.api.review]` has no setting `agnet`"),
+            ),
             ("[ui]\nmouse = \"yes\"\n[keys]\n", 2, None),
             ("[ui]\n\nmouse =\n", 3, None),
             ("[ui]\nmouse = true\nmouse = false", 3, None),
@@ -1900,11 +1979,98 @@ mod tests {
         ] {
             std::fs::write(&path, text).expect("write");
             let error = Config::load_from(&path).expect_err("must fail");
-            assert_eq!(error.unknown_setting(), unknown, "{text}");
-            let ConfigError::Parse { line: found, .. } = error else {
+            let shown = error.to_string();
+            let ConfigError::Parse {
+                line: found,
+                unknown: said,
+                ..
+            } = error
+            else {
                 panic!("{error}");
             };
             assert_eq!(found, Some(line), "{text}");
+            let said = said.map(|it| it.to_string());
+            assert_eq!(said.as_deref(), unknown, "{text}");
+            // A command and `doctor` say it as well, and then the details as for any mistake.
+            let details = format!("TOML parse error at line {line}, ");
+            let first = unknown.map_or_else(String::new, |unknown| format!("{unknown}\n"));
+            let start = format!("parse {}: {first}{details}", path.display());
+            assert!(shown.starts_with(&start), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_setting_in_a_section_that_lacks_it_is_told_where_it_belongs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let said = |text: &str| {
+            std::fs::write(&path, text).expect("write");
+            let error = Config::load_from(&path).expect_err("must fail");
+            let ConfigError::Parse { unknown, .. } = error else {
+                panic!("{error}");
+            };
+            unknown.map(|it| it.to_string())
+        };
+        let language = "agent_language = \"zh\"\n";
+        for (text, section, name) in [
+            (
+                format!("[machines.vps]\npriority = 1\n{language}"),
+                "machines.vps",
+                "agent_language",
+            ),
+            (
+                format!("# 说明\n  [ boards . \"my api\" ] # mine\n{language}[ui]\n"),
+                "boards.\"my api\"",
+                "agent_language",
+            ),
+            (
+                format!("[[dod.items]]\ntext = \"a\"\n[[dod.items]]\ntext = \"b\"\n{language}"),
+                "dod.items",
+                "agent_language",
+            ),
+            (
+                "[boards.api]\nreview = { default_sprint_days = 7 }\n".to_string(),
+                "boards.api.review",
+                "default_sprint_days",
+            ),
+            // A section can be written like this above the first `[...]` as well.
+            (
+                "[machines.vps]\nui.locale = \"zh\"\n".to_string(),
+                "machines.vps",
+                "ui",
+            ),
+            // Any name could be right here, but not the value.
+            (
+                format!("[agent_args]\nclaude = []\n{language}"),
+                "agent_args",
+                "agent_language",
+            ),
+            (
+                format!("[wip_limits.machines]\n{language}"),
+                "wip_limits.machines",
+                "agent_language",
+            ),
+        ] {
+            let expected =
+                format!("`[{section}]` has no setting `{name}`; move it above the first `[...]`");
+            assert_eq!(said(&text), Some(expected), "{text}");
+        }
+
+        for (text, expected) in [
+            // It is above the first `[...]`, or is one itself.
+            (
+                "machines.vps.agent_language = \"zh\"\n[ui]\n",
+                Some("`[machines.vps]` has no setting `agent_language`"),
+            ),
+            (
+                "[ui]\n[machines.vps.keys]\nhelp = \"K\"\n",
+                Some("`[machines.vps]` has no setting `keys`"),
+            ),
+            // The board can have this setting, and an agent this name.
+            ("[boards.api]\nworkspace_mode = 3\n", None),
+            ("[agent_args]\nclaude = \"--verbose\"\n", None),
+        ] {
+            assert_eq!(said(text).as_deref(), expected, "{text}");
         }
     }
 

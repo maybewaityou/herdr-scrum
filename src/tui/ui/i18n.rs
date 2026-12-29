@@ -1464,8 +1464,10 @@ translations! {
         "config.toml, line {}: {}; keeping the previous config" => {
             "config.toml 第 {} 行：{}；沿用之前的配置"
         }
-        "config.toml, line {}: there is no setting `{}`; keeping the previous config" => {
-            "config.toml 第 {} 行：没有 `{}` 这个设置；沿用之前的配置"
+        "there is no setting `{}`" => "没有 `{}` 这个设置",
+        "`[{}]` has no setting `{}`" => "`[{}]` 里没有 `{}` 这个设置",
+        "`[{}]` has no setting `{}`; move it above the first `[...]`" => {
+            "`[{}]` 里没有 `{}` 这个设置，请把它移到第一个 `[...]` 之前"
         }
         "press {} to correct it" => "按 {} 修改",
         "edit the config: {}" => "修改配置：{}",
