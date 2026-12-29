@@ -197,8 +197,11 @@ impl Hub {
             program_version: Option<String>,
             last_seen_at: Option<String>,
             online: bool,
+            /// An older Hub does not say it.
+            live: Option<bool>,
         }
 
+        let now = Timestamp::now();
         let data: Vec<Data> = self.ask("machines.list", &Request::Query(json!({})))?;
         let machines = data.into_iter().map(|machine| {
             let last_seen_at = machine.last_seen_at.map(|at| at.parse());
@@ -209,6 +212,7 @@ impl Hub {
                 program_version: machine.program_version.as_deref().map(plain),
                 last_seen_at: last_seen_at.transpose().map_err(not_understood)?,
                 online: machine.online,
+                without_live_since: (machine.online && machine.live == Some(false)).then_some(now),
             })
         });
         let mut machines = machines.collect::<Result<Vec<_>, HubError>>()?;
@@ -412,6 +416,15 @@ pub(super) mod tests {
             Some(env!("CARGO_PKG_VERSION"))
         );
         assert!(machines[1].online && machines[1].last_seen_at.is_some());
+        let without_live = |machines: Vec<Machine>| {
+            let since = machines.iter().map(|it| it.without_live_since.is_some());
+            since.collect::<Vec<_>>()
+        };
+        assert_eq!(without_live(machines.clone()), [false, true], "air is off");
+        hub.hide_live(true);
+        let machines = first.machines().expect("machines");
+        assert_eq!(without_live(machines.clone()), [false, false], "unknown");
+        hub.hide_live(false);
 
         let second = client(&hub, token.expose(), LIMIT);
         assert!(!second.check_in().expect("check in").can_invite);

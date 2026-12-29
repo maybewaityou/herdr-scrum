@@ -1220,11 +1220,11 @@ mod tests {
         store
             .create_item(board.id, &new_item("work", Some(2)), None)
             .expect("item");
-        // As v49 left it.
+        // As v50 left it.
         store
             .conn
-            .execute_batch("ALTER TABLE item DROP COLUMN difficulty; PRAGMA user_version = 49;")
-            .expect("v49");
+            .execute_batch("ALTER TABLE item DROP COLUMN difficulty; PRAGMA user_version = 50;")
+            .expect("v50");
         drop(store);
 
         let mut store = Store::open(&path).expect("upgrade");

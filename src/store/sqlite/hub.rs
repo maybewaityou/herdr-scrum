@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::error::StoreError;
 use super::joined_boards::leave_all;
 use super::messages::forget_messages;
-use super::{Store, now_rfc3339, parse_rfc3339};
+use super::{Store, parse_rfc3339, rfc3339};
 use crate::domain::{HubLink, HubStop, Machine};
 
 /// The connection as it was last recorded. `None` if there is none.
@@ -29,7 +29,7 @@ pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError>
         return Ok(None);
     };
     let mut stmt = conn.prepare_cached(
-        "SELECT id, name, platform, program_version, last_seen_at, online
+        "SELECT id, name, platform, program_version, last_seen_at, online, without_live_since
          FROM machine ORDER BY name, id",
     )?;
     let machines = stmt.query_map([], |row| {
@@ -40,6 +40,7 @@ pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError>
             program_version: row.get("program_version")?,
             last_seen_at: time(row, "last_seen_at")?,
             online: row.get("online")?,
+            without_live_since: time(row, "without_live_since")?,
         })
     })?;
     link.machines = machines.collect::<rusqlite::Result<_>>()?;
@@ -78,8 +79,9 @@ fn write_machines(tx: &rusqlite::Transaction<'_>, machines: &[Machine]) -> Resul
     tx.execute("DELETE FROM machine", [])?;
     for machine in machines {
         tx.execute(
-            "INSERT INTO machine (id, name, platform, program_version, last_seen_at, online)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO machine (id, name, platform, program_version, last_seen_at, online,
+                                  without_live_since)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 machine.id,
                 machine.name,
@@ -87,6 +89,7 @@ fn write_machines(tx: &rusqlite::Transaction<'_>, machines: &[Machine]) -> Resul
                 machine.program_version,
                 machine.last_seen_at.map(|at| at.to_string()),
                 machine.online,
+                machine.without_live_since.map(|at| at.to_string()),
             ],
         )?;
     }
@@ -113,16 +116,22 @@ impl Store {
         can_invite: bool,
         machines: &[Machine],
     ) -> Result<(), StoreError> {
+        let now = Timestamp::now();
         let tx = self.write_tx()?;
-        if hub_link(&tx)?.is_some_and(|before| before.machine_id != machine_id) {
-            forget_messages(&tx, None)?;
-        }
+        let machines = match hub_link(&tx)? {
+            Some(before) if before.machine_id == machine_id => before.go_on(machines, now),
+            Some(_) => {
+                forget_messages(&tx, None)?;
+                machines.to_vec()
+            }
+            None => machines.to_vec(),
+        };
         tx.execute(
             "INSERT OR REPLACE INTO hub (id, machine_id, name, can_invite, listed_at)
              VALUES (1, ?1, ?2, ?3, ?4)",
-            params![machine_id, name, can_invite, now_rfc3339()],
+            params![machine_id, name, can_invite, rfc3339(now)],
         )?;
-        write_machines(&tx, machines)?;
+        write_machines(&tx, &machines)?;
         tx.commit()?;
         Ok(())
     }
@@ -150,6 +159,9 @@ impl Store {
     ///
     /// Nothing is written if that is [the same](HubLink::is_the_same) as a moment ago.
     ///
+    /// The Hub only says who is without a Live Connection now. Since when that is so comes from
+    /// [the list before](HubLink::go_on).
+    ///
     /// Somebody may have ended the connection while the Hub was asked. Then this does
     /// nothing and returns `false`.
     pub fn record_hub_contact(
@@ -159,21 +171,23 @@ impl Store {
         can_invite: bool,
         machines: &[Machine],
     ) -> Result<bool, StoreError> {
+        let now = Timestamp::now();
         let known = self.hub()?.filter(|hub| hub.machine_id == machine_id);
-        if known.is_some_and(|hub| hub.is_the_same(name, can_invite, machines, Timestamp::now())) {
+        if known.is_some_and(|hub| hub.is_the_same(name, can_invite, machines, now)) {
             return Ok(true);
         }
         let tx = self.write_tx()?;
-        let updated = tx.execute(
+        // Somebody else may have recorded a list since.
+        let Some(known) = hub_link(&tx)?.filter(|hub| hub.machine_id == machine_id) else {
+            return Ok(false);
+        };
+        tx.execute(
             "UPDATE hub SET name = ?2, can_invite = ?3, listed_at = ?4,
                             stopped = NULL, stopped_protocol = NULL
              WHERE machine_id = ?1",
-            params![machine_id, name, can_invite, now_rfc3339()],
+            params![machine_id, name, can_invite, rfc3339(now)],
         )?;
-        if updated == 0 {
-            return Ok(false);
-        }
-        write_machines(&tx, machines)?;
+        write_machines(&tx, &known.go_on(machines, now))?;
         tx.commit()?;
         Ok(true)
     }
@@ -306,6 +320,87 @@ mod tests {
         stopped.stop_hub("m_mini", HubStop::Revoked).expect("stop");
         assert!(record(&both[1..]));
         assert_eq!(board.hub().unwrap().unwrap().stopped, None);
+    }
+
+    /// The Hub says the same with every step, only at another time.
+    #[test]
+    fn it_is_written_once_that_a_machine_is_without_a_live_connection() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let mut both = [machine("air", true), machine("mini", true)];
+        store
+            .connect_hub("m_mini", "mini", true, &both)
+            .expect("connect");
+        let board = Store::open(&path).expect("store");
+        let since = || board.hub().unwrap().unwrap().machines[0].without_live_since;
+        assert_eq!(since(), None);
+
+        let begun = Timestamp::now();
+        both[0].without_live_since = Some(begun);
+        let mut writes = Vec::new();
+        for seconds in [0, 5, 10] {
+            both[0].without_live_since = Some(begun + SignedDuration::from_secs(seconds));
+            let before = board.data_version().expect("version");
+            store
+                .record_hub_contact("m_mini", "mini", true, &both)
+                .expect("record");
+            writes.push(board.data_version().expect("version") != before);
+            assert_eq!(since(), Some(begun));
+        }
+        assert_eq!(writes, [true, false, false]);
+
+        // Half a minute later it is written again, and so it is by `hub status`.
+        let earlier = begun - SignedDuration::from_mins(5);
+        let older = Store::open(&path).expect("store");
+        older
+            .conn
+            .execute(
+                "UPDATE machine SET without_live_since = ?1 WHERE name = 'air'",
+                [earlier.to_string()],
+            )
+            .expect("make it older");
+        let listed = (begun - SignedDuration::from_secs(60)).to_string();
+        older
+            .conn
+            .execute("UPDATE hub SET listed_at = ?1", [listed])
+            .expect("age the list");
+        store
+            .record_hub_contact("m_mini", "mini", true, &both)
+            .expect("record");
+        assert_eq!(since(), Some(earlier));
+        store
+            .connect_hub("m_mini", "mini", true, &both)
+            .expect("the same connection");
+        assert_eq!(since(), Some(earlier));
+
+        both[0].without_live_since = None;
+        store
+            .record_hub_contact("m_mini", "mini", true, &both)
+            .expect("record");
+        assert_eq!(since(), None);
+    }
+
+    #[test]
+    fn a_connection_of_an_older_database_goes_on() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let both = [machine("air", true), machine("mini", true)];
+        store
+            .connect_hub("m_mini", "mini", true, &both)
+            .expect("connect");
+        // As v49 left it.
+        store
+            .conn
+            .execute_batch(
+                "ALTER TABLE machine DROP COLUMN without_live_since; PRAGMA user_version = 49;",
+            )
+            .expect("v49");
+        drop(store);
+
+        let store = Store::open(&path).expect("upgrade");
+        assert_eq!(store.hub().unwrap().unwrap().machines, both);
     }
 
     /// A step of the Background Timer may still wait for the Hub at that time.

@@ -810,7 +810,7 @@ in one SQLite transaction.
 | `watch status [--json]` | Whether the background timer and the live connection work, and when the timer last ran (read-only) |
 | `watch run` | What the background timer runs; agents must not run it |
 | `hub status [--json]` | The machines that are connected through a hub, and whether this one can reach it (read-only) |
-| `hub connect CODE\|-` | Connect this computer; `-` reads the code from stdin; only when the user asks |
+| `hub connect CODE\|-` | Connect this computer; `-` reads the code from stdin; adds the live connection if the background timer is installed; only when the user asks |
 | `hub invite NAME` | Register another machine and print its connection code, once; leave it to the user |
 | `hub revoke NAME` | Remove another machine; only when the user asks |
 | `hub disconnect [--force]` | Delete the token and the key of this computer, and remove the live connection; `--force` gives up the items from other machines; only when the user asks |
@@ -1305,8 +1305,12 @@ and returns:
 
 - `url`, `machine` (the name of this computer) and `can_invite` (whether it is the first
   machine, which alone can use `invite` and `revoke`).
-- `machines`: `name`, `this_computer`, `platform`, `program_version`, `last_seen_at` and
-  `state`: `online`, `offline`, `never_connected`, or `unknown` while the hub does not answer.
+- `machines`: `name`, `this_computer`, `platform`, `program_version`, `last_seen_at`,
+  `state` (`online`, `offline`, `never_connected`, or `unknown` while the hub does not answer)
+  and `without_live_connection_since`: since when another machine that is online has had no live
+  connection. That is `null` until it has lasted for 2 minutes, and if the hub does not say. Such
+  a machine is up to a minute late, and items that are started there begin later. It is not an
+  error; tell the user that `herdr-scrum watch install` on that machine helps.
 - `problem`: `null`, or `kind` and `message`. The kinds are `unreachable`, `timed_out`,
   `unavailable` and `too_many_requests`, which may be over soon; `revoked` and
   `protocol_unsupported`, after which this computer stops asking by itself; and `certificate`,
@@ -1395,7 +1399,8 @@ new. It changes the user's system, so do not install or remove it unless the use
 Plugin updates move it to the new version. It uses the `PATH` and the Herdr session of
 the shell that installs it. If this computer is connected to a [hub](#hub), it also installs
 the live connection, `hub run`: a process that is kept running, so that what happens on
-other machines arrives within seconds instead of a minute.
+other machines arrives within seconds instead of a minute. `hub connect` adds it to a timer that
+is installed already.
 
 `watch status --json` returns `scheduler`, `installed`, `problem` (`null` while it
 works), `last_run` (`at`, `result`: `ok`, `herdr_not_running` or `failed`,

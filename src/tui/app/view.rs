@@ -961,7 +961,10 @@ impl BoardView {
                         Presence::Offline(lasted) => (Presence::Unknown, Some(Lasted::of(lasted))),
                         presence => (presence, None),
                     };
-                    machines.map(presence).collect::<Vec<_>>()
+                    let is_late = |machine: &Machine| hub.late_since(&machine.name, at).is_some();
+                    machines
+                        .map(|machine| (presence(machine), is_late(machine)))
+                        .collect::<Vec<_>>()
                 };
                 shown(before) != shown(now)
             })
