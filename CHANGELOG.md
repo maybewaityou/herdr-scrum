@@ -1071,6 +1071,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The columns of `boards`, `requirements list`, `report velocity` and `retro actions` are
   aligned next to Chinese names. A Chinese character takes two columns but was counted as
   one. Longer names are still shown in full.
+- `plan --mode append --dry-run` shows the goal and the length that the active sprint keeps. It
+  showed those of the plan, which are not used then.
 
 ## [0.3.0] - 2026-12-26
 

@@ -64,8 +64,13 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             if args.name.is_some() || args.days.is_some() {
                 bail!("--name and --days are not valid with --mode append");
             }
-            if active.is_none() {
+            let Some(active) = &active else {
                 bail!("no active sprint on board {}; start one first", board.slug);
+            };
+            // It keeps its own, which the preview has to show.
+            plan.goal.clone_from(&active.goal);
+            if let Some(days) = active.total_days() {
+                plan.days = u32::try_from(days)?;
             }
         }
     }

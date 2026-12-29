@@ -299,6 +299,30 @@ fn m7_plan_links_the_requirements_document_to_the_sprint() {
     assert_eq!(shown["sprint"], "spec-sprint");
 }
 
+/// Adding items to a sprint changes neither what it is for nor when it ends, and the preview does
+/// not say otherwise.
+#[test]
+fn a_plan_that_is_appended_leaves_the_goal_and_the_dates_as_they_are() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let run = |args: &[&str]| scrum_json(&state, &config, &project, args);
+    run(&[
+        "sprint", "start", "--goal", "ship it", "--days", "5", "--json",
+    ]);
+    let plan = r#"{"goal":"another one","days":9,"items":[{"title":"work"}]}"#;
+    fs::write(project.join("plan.json"), plan).expect("plan");
+
+    let append = ["plan", "--from", "plan.json", "--mode", "append", "--json"];
+    let preview = run(&[&append[..], &["--dry-run"]].concat());
+    assert_eq!(preview["sprint"]["goal"], "ship it");
+    assert_eq!(preview["sprint"]["days"], 5);
+    let applied = run(&append);
+    assert_eq!(applied["sprint"]["goal"], "ship it");
+}
+
 #[test]
 fn m7_plan_appends_and_reuses_backlog_items() {
     let temp = tempfile::tempdir().expect("tempdir");
