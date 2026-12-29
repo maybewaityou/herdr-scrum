@@ -5,15 +5,6 @@
 //! nothing changes at all, and it says why. What has arrived is at `refs/remotes/hub/`, see
 //! [`super::bundle`], and stays there for them.
 
-// It has to go as soon as nothing here is unused any more: the compiler insists on that.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "S-118 is the first item that has a branch follow the Main Machine"
-    )
-)]
-
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -111,6 +102,15 @@ pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
         }
         attempt += 1;
     }
+}
+
+/// What [`fast_forward`] would come to now, without doing it. This waits for nobody.
+pub fn look(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
+    let step = Step::find(repo, branch)?;
+    Ok(step.map_or_else(
+        |outcome| outcome,
+        |step| FastForward::Advanced(step.commits),
+    ))
 }
 
 /// A fast-forward that takes nothing away from the human, as far as could be seen.
@@ -362,7 +362,7 @@ fn run(command: &mut Command) -> anyhow::Result<Vec<u8>> {
 }
 
 /// How many commits `git rev-list` finds with these arguments.
-fn count(repo: &Path, commits: &[&str]) -> anyhow::Result<usize> {
+pub(super) fn count(repo: &Path, commits: &[&str]) -> anyhow::Result<usize> {
     let count = git(repo, &[&["rev-list", "--count"], commits].concat())?;
     let count = line_of(&count);
     count.parse().with_context(|| format!("count {count}"))
