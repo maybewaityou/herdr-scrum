@@ -161,6 +161,7 @@ pub(super) fn guard_start(
         let status = item.status;
         return Err(Refusal::StartOutsideReady { key, status }.into());
     }
+    guard_assignment(item)?;
     if store
         .queued_start(item)?
         .is_some_and(|queued| queued.is_starting())
@@ -168,6 +169,15 @@ pub(super) fn guard_start(
         return Err(StoreError::BeingStarted(key).into());
     }
     guard_blockers(store, board, &item.key, Status::InProgress, force)
+}
+
+/// No agent of this computer may work on an item that is assigned to a Machine.
+pub(super) fn guard_assignment(item: &Item) -> anyhow::Result<()> {
+    let Some(machine) = item.machine.clone() else {
+        return Ok(());
+    };
+    let key = item.key.clone();
+    Err(Refusal::AssignedToMachine { key, machine }.into())
 }
 
 /// The same for an item in the Start Queue, whose `turn` it was when the start began.
@@ -357,6 +367,7 @@ fn guard_launch(
             if rework.by == ReworkBy::AutomaticReview {
                 store.guard_returning(item)?;
             }
+            guard_assignment(item)?;
             guard_rework(store, board, item, force)
         }
         Occasion::ByHand => guard_start(store, board, item, force),
@@ -558,12 +569,16 @@ fn launch(
         name: &agent_name,
         target: &target,
     };
-    // A human may have taken it out of the queue while the agent booted.
-    let in_turn = || match occasion {
+    // A human may have taken it out of the queue, or assigned it, while the agent booted.
+    let still_wanted = || match occasion {
+        // One in the queue cannot be assigned.
         Occasion::Turn(turn) => guard_turn(store, board, &item, turn),
-        Occasion::ByHand | Occasion::Rework(_) => Ok(()),
+        Occasion::ByHand | Occasion::Rework(_) => {
+            let now = store.get_item(board.id, &item.key)?;
+            now.as_ref().map_or(Ok(()), guard_assignment)
+        }
     };
-    let booted = boot.start().and_then(|()| in_turn());
+    let booted = boot.start().and_then(|()| still_wanted());
     let briefed = booted.and_then(|()| match boot.brief(&prompt) {
         // An agent on a Ready item can be briefed by hand, if somebody is there. A Rework
         // is nothing but its reasons, so without them the item stays where it was.
@@ -2331,6 +2346,7 @@ mod tests {
             awaiting_agent_work: false,
             base_branch: None,
             goal_item: false,
+            machine: None,
         }
     }
 

@@ -133,6 +133,8 @@ file instead of a chat:
 - Set `"existing_key": "S-3"` to pull an existing backlog item into the sprint
   instead of duplicating it. Unknown keys abort the whole plan; Done and
   Cancelled items cannot be reused.
+- Set `"machine": "mini"` to assign an item to a [machine](commands.md#machines), also one
+  that is reused. Without it, a new item has no machine and a reused one keeps its own.
 - `--dry-run` validates and prints the preview without writing anything,
   including which items would be reused.
 - Without `--dry-run`, the document is written first, then the sprint and every

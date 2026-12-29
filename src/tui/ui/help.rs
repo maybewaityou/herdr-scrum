@@ -245,8 +245,11 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     &[ToggleCancelled, ToggleArchived],
                     "show / hide the Cancelled / Archived column",
                 ),
-                ("{}", &[Filter], "filter items"),
-                ("{}", &[ClearFilter], "clear filter"),
+                (
+                    "{} / {}",
+                    &[Filter, ClearFilter],
+                    "filter items / clear the filter",
+                ),
             ],
         ),
         (
@@ -272,6 +275,11 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     "up / down within the priority group",
                 ),
                 ("{}", &[Depend], "choose what the item depends on"),
+                (
+                    "{}",
+                    &[Assign],
+                    "assign item (or marked items) to a machine",
+                ),
                 (
                     "{}",
                     &[Start],
@@ -453,7 +461,7 @@ const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
                         (
                             "type",
                             &[],
-                            "a key, title, agent, label, description or ref",
+                            "a key, title, agent, machine, label, description or ref",
                         ),
                         ("Backspace / Ctrl-U", &[], "delete character / clear"),
                         ("Enter / Esc", &[], "end the input, keep the filter"),
@@ -1072,7 +1080,7 @@ mod tests {
         let shown = help(&view, 160, 45).0.concat();
         for text in [
             "xmark/unmark",
-            "Spacefilteritems",
+            "Space/cfilteritems",
             "sstartReady",
             "e/Redititem",
         ] {
@@ -1086,7 +1094,7 @@ mod tests {
             (
                 Locale::En,
                 [
-                    "nokeyfilteritems",
+                    "nokey/cfilteritems",
                     "[/nokeyup/down",
                     "–/l←/→previous/nextcolumn",
                     "–/k↓/↑next/previousitem",
@@ -1096,7 +1104,7 @@ mod tests {
             (
                 Locale::Zh,
                 [
-                    "未绑定过滤工作项",
+                    "未绑定/c过滤工作项",
                     "[/未绑定在同一优先级组内",
                     "–/l←/→上一列/下一列",
                     "–/k↓/↑下一项/上一项",

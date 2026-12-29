@@ -140,6 +140,7 @@ pub(super) fn blocked_view() -> BoardView {
         awaiting_agent_work: false,
         base_branch: None,
         goal_item: false,
+        machine: None,
     };
 
     let events = vec![
@@ -196,6 +197,7 @@ pub(super) fn detail_test_item(app: &mut App) -> Item {
                 estimate_minutes: None,
                 spent_minutes: None,
                 goal_item: false,
+                machine: None,
             },
             None,
         )
@@ -220,6 +222,7 @@ pub(super) fn sample_new_item(title: &str) -> NewItem {
         estimate_minutes: None,
         spent_minutes: None,
         goal_item: false,
+        machine: None,
     }
 }
 

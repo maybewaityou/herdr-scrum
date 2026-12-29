@@ -7,7 +7,7 @@ use jiff::civil::Date;
 
 use super::unsaved::{UnsavedText, editor_command};
 use crate::config::unsaved_dir;
-use crate::domain::{Board, Item, ItemKind};
+use crate::domain::{Board, Item, ItemKind, machine_name};
 use crate::store::{ItemEdit, Store};
 
 /// Let the human edit the item and save it. A text that cannot be saved is kept, and the
@@ -56,6 +56,8 @@ fn edit_item(
 
 /// The fields that differ between two templates.
 fn changed_fields(before: &str, now: &str) -> Vec<&'static str> {
+    // An item without a machine has no such line.
+    let assigned = |edit: &ItemEdit| edit.machine.clone().flatten();
     let (Ok(before), Ok(now)) = (parse_template(before), parse_template(now)) else {
         return Vec::new();
     };
@@ -72,6 +74,7 @@ fn changed_fields(before: &str, now: &str) -> Vec<&'static str> {
             before.estimate_minutes != now.estimate_minutes,
         ),
         ("spent_minutes", before.spent_minutes != now.spent_minutes),
+        ("machine", assigned(&before) != assigned(&now)),
         ("description", before.description != now.description),
         ("acceptance", before.acceptance != now.acceptance),
     ]
@@ -87,6 +90,9 @@ pub fn render_template(item: &Item) -> String {
         .unwrap_or_default();
     let description = item.description.as_deref().unwrap_or("");
     let acceptance = item.acceptance.as_deref().unwrap_or("");
+    // Who has one computer never sees this field.
+    let machine = item.machine.as_deref();
+    let machine = machine.map(|name| format!("machine: {name}\n"));
 
     format!(
         "title: {title}\n\
@@ -98,6 +104,7 @@ pub fn render_template(item: &Item) -> String {
          due_on: {due_on}\n\
          estimate_minutes: {estimate_minutes}\n\
          spent_minutes: {spent_minutes}\n\
+         {machine}\
          \n\
          # Description\n\
          {description}\n\
@@ -119,6 +126,7 @@ pub fn render_template(item: &Item) -> String {
             .spent_minutes
             .map(|minutes| minutes.to_string())
             .unwrap_or_default(),
+        machine = machine.unwrap_or_default(),
         description = description,
         acceptance = acceptance,
     )
@@ -135,6 +143,7 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
     let mut due_on = None;
     let mut estimate_minutes = None;
     let mut spent_minutes = None;
+    let mut machine = None;
     let mut section = Section::Header;
     let mut description = Vec::new();
     let mut acceptance = Vec::new();
@@ -204,6 +213,10 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
                         Ok(value) => spent_minutes = value,
                         Err(_) => wrong("a number of minutes"),
                     },
+                    "machine" => match given.map(machine_name).transpose() {
+                        Ok(value) => machine = Some(value),
+                        Err(_) => wrong("1 to 32 lowercase letters, digits or hyphens"),
+                    },
                     // Without its heading, a whole description ends up here.
                     _ => {
                         stray.get_or_insert(trimmed);
@@ -239,6 +252,7 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
         due_on: Some(due_on),
         estimate_minutes: Some(estimate_minutes),
         spent_minutes: Some(spent_minutes),
+        machine,
     })
 }
 
@@ -291,6 +305,7 @@ mod tests {
             awaiting_agent_work: false,
             base_branch: None,
             goal_item: false,
+            machine: None,
         }
     }
 
@@ -305,6 +320,34 @@ mod tests {
         assert_eq!(edit.description, item.description);
         assert_eq!(edit.acceptance, item.acceptance);
         assert_eq!(edit.labels, item.labels);
+    }
+
+    #[test]
+    fn only_an_assigned_item_has_a_line_with_its_machine() {
+        let mut item = item();
+        let without = render_template(&item);
+        assert!(!without.contains("machine"), "{without}");
+        assert_eq!(parse_template(&without).expect("parse").machine, None);
+
+        item.machine = Some("mini".to_string());
+        let with = render_template(&item);
+        assert!(
+            with.contains("\nmachine: mini\n\n# Description\n"),
+            "{with}"
+        );
+        let parsed = parse_template(&with).expect("parse");
+        assert_eq!(parsed.machine, Some(Some("mini".to_string())));
+        assert_eq!(changed_fields(&without, &with), ["machine"]);
+
+        // It can also be written into the text, or emptied.
+        let cleared = parse_template("title: t\nmachine:\n").expect("parse");
+        assert_eq!(cleared.machine, Some(None));
+        assert_eq!(changed_fields(&without, &with.replace("mini", "")), [""; 0]);
+        let error = parse_template("title: t\nmachine: Mac mini\n").expect_err("a name");
+        assert_eq!(
+            error.to_string(),
+            "machine must be 1 to 32 lowercase letters, digits or hyphens, not \"Mac mini\""
+        );
     }
 
     #[test]
@@ -389,6 +432,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             goal_item: false,
+            machine: None,
         };
         store.create_item(board.id, &new, None).unwrap();
         (root, store, board)

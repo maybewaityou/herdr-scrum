@@ -42,7 +42,7 @@ herdr-scrum item show S-12 --json
 ```
 
 - `item list --json` returns every item with `key`, `title`, `status`,
-  `priority`, `points`, `sprint_id`, `queued_start` and link fields.
+  `priority`, `points`, `sprint_id`, `machine`, `queued_start` and link fields.
 - `item show --json` returns `{ "item": ..., "events": [...] }`; events carry
   block/unblock notes and the full status history.
 - `sprint current --json` returns `{ "sprint": ..., "items": [...],
@@ -88,7 +88,8 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
    cannot start yet start by themselves later. It is as much the user's decision: never queue
    an item, or take one out with `item unqueue`, on your own. An item whose `queued_start` in
    `item list --json`, `sprint current --json` or `item show --json` is not `null` is spoken
-   for, so do not claim it; `item list --ready` leaves such items out. If a command
+   for, so do not claim it; `item list --ready` leaves such items out. The same goes for an
+   item with a `machine`: it is to be done on another computer. If a command
    says that the new agent is Waiting for Approval, tell the user and wait: only they
    may answer it, for example whether to trust a repository.
 3. **Respect the state machine.** Legal moves:
@@ -144,6 +145,11 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
     `follow-up list`. Run `follow-up file` or `follow-up dismiss` only when the user
     asks, and do not create an item for a follow-up yourself.
 
+16. **The machine of an item is up to the human.** You may propose machines when you
+    split requirements into items. Pass `--machine` or `--clear-machine`, or write `machine`
+    into a plan, only with names that the user has given you or that `item list --json`
+    shows. Do not cancel an assignment to start or claim the item here.
+
 ## Workflows
 
 ### Pick the next item
@@ -154,9 +160,9 @@ herdr-scrum item list --ready --json
 ```
 
 `--ready` lists the Ready items that you may claim: their blockers are all
-finished, and they are not in the start queue. `--status ready` lists the queued
-ones too. Narrow further with `--kind`, `--label`, `--priority`, `--text` and
-`--limit`. Use `--status in-progress` for work already claimed (possibly by
+finished, and they are neither in the start queue nor assigned to a machine.
+`--status ready` lists those too. Narrow further with `--kind`, `--label`,
+`--priority`, `--text` and `--limit`. Use `--status in-progress` for work already claimed (possibly by
 another agent), and `--status blocked` for runtime blockers. When the user names a specific
 item, prefer its key (`S-12`) over the title.
 
@@ -279,6 +285,8 @@ Rules for `plan`:
 - Set an item's `existing_key` to reuse a backlog item (for example `"S-3"`);
   unknown keys abort the plan. `--mode append` adds the plan to the active
   sprint instead of creating a new one.
+- Set an item's `machine` (for example `"mini"`) to assign it to one of the user's
+  machines. Say so when you show the preview: such an item cannot be started here.
 - The plan's `requirements` field can carry the document inline instead of
   `--doc`; do not pass both.
 - `--dry-run` writes nothing. Use it every time before applying.

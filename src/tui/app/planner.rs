@@ -6,7 +6,6 @@ use jiff::ZonedDateTime;
 
 use super::view::{ChatRole, PlannerPreview, PlannerView, SprintView};
 use super::{App, PlannerResult, PlannerTurn};
-use crate::domain::NewItem;
 use crate::service::{
     PLAN_REQUEST, detect_workflow, parse_plan, planner_cwd, run_turn, save_requirements_doc,
 };
@@ -205,6 +204,8 @@ impl App {
             &self.view.sprints,
             config.sprint.forecast_sprints(),
         );
+        let machines = self.store.known_machines(self.board.id);
+        let machines: Vec<String> = machines.unwrap_or_default().into_iter().collect();
         let result_session = session.clone();
         let tx = self.planner_tx.clone();
         std::thread::spawn(move || {
@@ -218,6 +219,7 @@ impl App {
                 &backlog,
                 product_goal.as_deref(),
                 forecast.as_ref(),
+                &machines,
             );
             let result = run_turn(&planner, &session, &system, &cwd, &message)
                 .map_err(|error| format!("{error}"));
@@ -283,26 +285,13 @@ impl App {
             }
         }
 
-        let new_items: Vec<NewItem> = preview
-            .plan
-            .items
-            .iter()
-            .filter(|item| item.existing_key.is_none())
-            .map(|item| item.to_new_item())
-            .collect();
-        let reuse_keys: Vec<String> = preview
-            .plan
-            .items
-            .iter()
-            .filter_map(|item| item.existing_key.clone())
-            .collect();
         match self.store.start_sprint_with_plan(
             self.board.id,
             &name,
             preview.plan.days,
             preview.plan.goal.as_deref(),
-            &new_items,
-            &reuse_keys,
+            &preview.plan.new_items(),
+            &preview.plan.reused_items(),
         ) {
             Ok((sprint, created, reused)) => {
                 for item in preview.plan.items.iter().filter(|item| item.goal_item) {

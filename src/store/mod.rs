@@ -7,6 +7,6 @@ pub use sqlite::{
     AgentStateUpdate, AgentSyncChange, EntryVerdicts, FirstStep, ItemDependency, ItemEdit,
     ItemFilter, ItemTiming, NewAgentLink, NewFinalize, NewMerge, NewQueuedStart, NewReport,
     NewReview, NewRework, NewStarts, NextStep, REVIEW_SETTLE_GRACE_SECS, ReorderTarget,
-    RestorePayload, SprintCloseSummary, SprintEdit, SprintFilter, Store, StoreError, TakeOver,
-    Unmerged,
+    RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter, Store, StoreError,
+    TakeOver, Unmerged,
 };

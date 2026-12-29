@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
+use super::machine::machine_name;
 use super::status::{ParseStatusError, Status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -129,6 +130,9 @@ pub struct Item {
     /// merged back into. Recorded by a start in `worktree` mode.
     #[serde(default)]
     pub base_branch: Option<String>,
+    /// Name of the Machine that the item is assigned to.
+    #[serde(default)]
+    pub machine: Option<String>,
     /// True while a human has asked for rework and the linked agent has not
     /// yet reported `working`/`blocked` for the new run. Internal state; not
     /// part of the JSON contract.
@@ -145,6 +149,14 @@ impl Item {
 
     pub fn priority_label(&self) -> String {
         format!("P{}", self.priority)
+    }
+
+    /// Where in Herdr somebody works on the item: the agent, or else its pane, tab or
+    /// workspace.
+    pub fn linked_to(&self) -> Option<&str> {
+        let link = self.agent_name.as_deref();
+        let link = link.or(self.pane_id.as_deref()).or(self.tab_id.as_deref());
+        link.or(self.workspace_id.as_deref())
     }
 }
 
@@ -166,6 +178,8 @@ pub struct NewItem {
     pub estimate_minutes: Option<u32>,
     pub spent_minutes: Option<u32>,
     pub goal_item: bool,
+    /// Name of the Machine that the item is assigned to.
+    pub machine: Option<String>,
 }
 
 impl NewItem {
@@ -180,6 +194,9 @@ impl NewItem {
             && points > 100
         {
             return Err(DomainError::InvalidPoints);
+        }
+        if let Some(machine) = &self.machine {
+            machine_name(machine)?;
         }
         Ok(())
     }
@@ -211,4 +228,6 @@ pub enum DomainError {
     InvalidPriority,
     #[error("points must be between 0 and 100")]
     InvalidPoints,
+    #[error("the name of a machine must be 1 to 32 lowercase letters, digits or hyphens")]
+    InvalidMachineName,
 }

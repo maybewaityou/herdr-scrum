@@ -592,7 +592,7 @@ pub(super) fn draw_sprint_history(
 }
 
 /// Text without a colour of its own in an entry of a list.
-fn selected_text(is_selected: bool) -> Style {
+pub(super) fn selected_text(is_selected: bool) -> Style {
     if is_selected {
         Style::default().add_modifier(Modifier::BOLD)
     } else {

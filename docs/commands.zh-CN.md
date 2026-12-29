@@ -76,6 +76,12 @@ herdr-scrum item rank S-2 --after S-1
 herdr-scrum item list --kind bug --label api --priority 2 --text timeout --limit 20
 herdr-scrum item list --overdue
 
+# 把工作项分配给其他机器(名称:小写字母、数字、连字符)
+herdr-scrum item new "Build the installer" --machine mini
+herdr-scrum item edit S-1 --machine mini
+herdr-scrum item edit S-1 --clear-machine
+herdr-scrum item list --machine mini
+
 # 截止日与时间跟踪(日期 YYYY-MM-DD,时间以分钟计)
 herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
 herdr-scrum item edit S-1 --due 2027-02-01 --estimate 120
@@ -234,15 +240,26 @@ herdr-scrum doctor
 
 ### 过滤列表
 
-`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
+`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--machine`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
-`item list --ready` 列出可以着手做的 Ready 项:[阻塞项](#依赖)都已完成,而且不在[启动队列](working-with-agents.zh-CN.md#排队启动)里。`--status ready` 列出全部 Ready 项。`START` 列对启动队列里的工作项显示 `queued`,正在启动它的 Agent 时显示 `starting`;加 `--json` 时,每一项都有与 `item show --json` 相同的 `queued_start`,不在队列里时是 `null`。`sprint current --json` 的每一项也有。
+`item list --ready` 列出可以在这里着手做的 Ready 项:[阻塞项](#依赖)都已完成,不在[启动队列](working-with-agents.zh-CN.md#排队启动)里,也没有分配给[机器](#机器)。同时加上 `--machine` 时,列出分配给那台机器的。`--status ready` 列出全部 Ready 项。`START` 列对启动队列里的工作项显示 `queued`,正在启动它的 Agent 时显示 `starting`;加 `--json` 时,每一项都有与 `item show --json` 相同的 `queued_start`,不在队列里时是 `null`。`sprint current --json` 的每一项也有。
 
 ### 依赖
 
 `item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;在 CLI 中可用 `--force` 绕过该保护,[排队启动](working-with-agents.zh-CN.md#排队启动)则会等到它们 Done。这样的工作项你仍然可以接受,[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)则会留给你决定。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
 
 在 TUI 中,按 `a` 可以为选中的工作项做同样的事。清单列出看板里的其他工作项,显示编号、状态和标题:已经依赖的排在最前,其次是未完成的。输入文字按编号或标题过滤,用 ↑/↓ 选择,按 `Space` 添加或移除依赖,立即保存。过滤文字正好是清单里某个工作项的编号时,光标就在这个工作项上,不论还有哪些工作项匹配:输入 `S-3` 再按 `Space`,改变的就是对 S-3 的依赖,即使 S-30 排在它前面。不区分大小写,编号前后的空格也不影响。过滤文字是其他内容时,光标在第一个匹配项上。会形成循环的选择会被拒绝,并说明是哪一项已经在等当前工作项。`Ctrl-U` 清空过滤,Enter 或 `Esc` 关闭清单。
+
+### 机器
+
+工作项可以分配给你的一台机器,这样在看板上就能看出它要由哪台电脑来做。目前这只是说明在哪里做,看板还不会把工作项发送过去。
+
+- `item new --machine NAME` 和 `item edit KEY --machine NAME` 分配,`item edit KEY --clear-machine` 取消分配。在看板上按 `M`,对选中的工作项或所有标记项做同样的事。它列出这个看板用过的名称,包括只在工作项历史里出现过的;输入文字会过滤它们,输入的名称不在其中时就是一台新机器。
+- 名称由 1 到 32 个小写字母、数字或连字符组成,例如 `mini`、`mac-studio`。
+- `item show`、详情和[卡片](board.zh-CN.md#卡片)的标题下面会显示机器。列出的工作项里有分配过的,`item list` 才有 `MACHINE` 一列。加 `--json` 时,`machine` 是名称或 `null`。
+- 每次分配、改派和取消都记入工作项的历史。
+- 已分配的工作项不能在这里启动,也不能进入[启动队列](working-with-agents.zh-CN.md#排队启动),加 `--force` 也不行,否则看板显示的机器和实际不符。要在这里做,先取消分配。出于同样的原因,在启动队列里等待或已关联本机 Agent 的工作项不能分配。手动移动仍然可以。
+- [计划](sprints.zh-CN.md#根据文件规划冲刺)也可以分配工作项。备份、恢复和[转移到另一个看板](#转移到另一个看板)之后,分配还在。
 
 ### 父项与子项
 
@@ -254,7 +271,7 @@ herdr-scrum doctor
 
 ### 转移到另一个看板
 
-`item transfer` 把工作项复制或移动到另一个看板。新工作项落在目标看板的产品 Backlog 中,保留 kind、标题、描述、验收标准、优先级、点数、标签、外部引用、截止日、估时与实际耗时。链接、事件、依赖、父子关系和冲刺归属**不会**被复制。`--copy` 保留源工作项;不带 `--copy` 时源工作项会被归档(历史保留)并记录 `moved_to_board` 事件。目标看板必须存在且未归档。
+`item transfer` 把工作项复制或移动到另一个看板。新工作项落在目标看板的产品 Backlog 中,保留 kind、标题、描述、验收标准、优先级、点数、标签、外部引用、截止日、估时、实际耗时与所分配的机器。链接、事件、依赖、父子关系和冲刺归属**不会**被复制。`--copy` 保留源工作项;不带 `--copy` 时源工作项会被归档(历史保留)并记录 `moved_to_board` 事件。目标看板必须存在且未归档。
 
 ### 截止日与时间
 

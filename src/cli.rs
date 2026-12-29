@@ -1,6 +1,6 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use crate::domain::{ItemKind, Status};
+use crate::domain::{ItemKind, Status, machine_name};
 use crate::store::SprintFilter;
 
 /// The version and the commit of this build, such as `0.3.0 (6f2e672)`; see `build.rs`.
@@ -272,6 +272,10 @@ pub struct ItemNewArgs {
     #[arg(long)]
     pub goal_item: bool,
 
+    /// Machine to assign the item to: at most 32 lowercase letters, digits and hyphens
+    #[arg(long, value_name = "NAME", value_parser = machine_name, conflicts_with = "from_context")]
+    pub machine: Option<String>,
+
     /// Assign the item to the active sprint (default: auto)
     #[arg(long, value_enum, default_value_t = SprintArg::Auto)]
     pub sprint: SprintArg,
@@ -293,8 +297,9 @@ pub struct ItemListArgs {
     #[arg(long, value_enum, default_value_t = SprintFilterArg::All)]
     pub sprint: SprintFilterArg,
 
-    /// Only Ready items that are free to be worked on: their blockers are all Done or
-    /// Cancelled, and they are not in the start queue
+    /// Only Ready items that are free to be worked on here: their blockers are all Done or
+    /// Cancelled, and they are neither in the start queue nor assigned to a machine.
+    /// With --machine, those of that machine
     #[arg(long)]
     pub ready: bool,
 
@@ -313,6 +318,10 @@ pub struct ItemListArgs {
     /// Only this priority (1..=5)
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
     pub priority: Option<u8>,
+
+    /// Only items assigned to this machine
+    #[arg(long, value_name = "NAME", value_parser = machine_name)]
+    pub machine: Option<String>,
 
     /// Match key, title, description, acceptance or external ref
     #[arg(long)]
@@ -859,6 +868,19 @@ pub struct ItemEditArgs {
     /// Clear the time spent
     #[arg(long)]
     pub clear_spent: bool,
+
+    /// Machine to assign the item to: at most 32 lowercase letters, digits and hyphens
+    #[arg(
+        long,
+        value_name = "NAME",
+        value_parser = machine_name,
+        conflicts_with = "clear_machine"
+    )]
+    pub machine: Option<String>,
+
+    /// Assign the item to no machine any more
+    #[arg(long)]
+    pub clear_machine: bool,
 
     /// Mark the item as directly serving the Sprint Goal
     #[arg(long, conflicts_with = "no_goal_item")]

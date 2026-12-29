@@ -25,6 +25,7 @@ mod finalize;
 mod follow_ups;
 mod goals;
 mod items;
+mod machines;
 mod merge_queue;
 mod metrics;
 mod relations;
@@ -57,6 +58,7 @@ pub use self::restore::RestorePayload;
 pub use self::reviews::{EntryVerdicts, NewReview, REVIEW_SETTLE_GRACE_SECS};
 pub use self::rework::{NewAgentLink, NewRework};
 pub use self::sprint_close::SprintCloseSummary;
+pub use self::sprint_plan::ReusedItem;
 pub use self::sprints::{SprintEdit, SprintFilter};
 pub use self::start_queue::{NewQueuedStart, NewStarts};
 #[cfg(test)]
@@ -245,6 +247,7 @@ mod tests {
             include_str!("follow_ups.rs"),
             include_str!("goals.rs"),
             include_str!("items.rs"),
+            include_str!("machines.rs"),
             include_str!("metrics.rs"),
             include_str!("relations.rs"),
             include_str!("restore.rs"),

@@ -232,6 +232,7 @@ pub fn apply_refinement(
         due_on: None,
         estimate_minutes: None,
         spent_minutes: None,
+        machine: None,
     };
     let updated = store.update_item(board.id, &item.key, &edit)?;
     store.record_item_event(
@@ -265,6 +266,7 @@ pub fn apply_refinement(
             estimate_minutes: None,
             spent_minutes: None,
             goal_item: false,
+            machine: None,
         };
         let created = store.create_item(board.id, &new, None)?;
         children.push(store.set_parent(board.id, &created.key, Some(&item.key))?);

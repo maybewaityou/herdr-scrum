@@ -512,3 +512,48 @@ fn a_repository_that_nothing_can_start_from() {
         ]
     );
 }
+
+#[test]
+fn an_item_that_is_assigned_to_a_machine() {
+    let mut app = board("", &[Status::Ready, Status::Ready, Status::InProgress]);
+    let assign = |app: &mut App, key: &str| {
+        let keys = [key.to_string()];
+        app.store.assign_items(app.board.id, &keys, Some("mini"))
+    };
+    assign(&mut app, "S-1").expect("assign");
+    app.reload();
+    let [en, zh] = [
+        "S-1 is assigned to the machine mini, so it cannot be started here; \
+         press M to cancel the assignment",
+        "S-1 已分配给机器 mini，不能在这里启动；按 M 可以取消分配",
+    ];
+
+    // Alone, and as one of several.
+    for marked in [&[][..], &["S-1", "S-2"]] {
+        mark(&mut app, marked);
+        app.select_item("S-1");
+        let texts = refused(&mut app, |app| press(app, KeyCode::Char('s')));
+        assert!(texts[0].ends_with(en), "{}", texts[0]);
+        assert!(texts[1].ends_with(zh), "{}", texts[1]);
+        assert!(app.view.start_form.is_none());
+    }
+    mark(&mut app, &[]);
+
+    // The other way round, while an agent works on an item here.
+    app.store
+        .link_item(app.board.id, "S-3", None, Some("w1:p1"), None, Some("dev"))
+        .expect("link");
+    app.reload();
+    let texts = refused(&mut app, |app| {
+        app.select_item("S-3");
+        app.handle_key(KeyCode::Char('M'), KeyModifiers::SHIFT);
+        press(app, KeyCode::Enter);
+    });
+    assert_eq!(
+        texts,
+        [
+            "assign: S-3 is linked to dev on this computer; unlink it first (U)",
+            "分配：S-3 在这台电脑上关联了 dev；请先解除关联（按 U）",
+        ]
+    );
+}

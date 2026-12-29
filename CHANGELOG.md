@@ -292,6 +292,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Retrospective it marks an action for the Product Backlog or takes the mark away, like
   `Space`. A click outside an overlay, or on a question, a chart or the rest of a text,
   changes nothing. The help (`?`) lists it, unless `[ui] mouse = false`.
+- Items can be assigned to one of your machines, by a name such as `mini`. The card shows it
+  below the title, as `▣ mini`, each machine in a colour of its own, and so do the details,
+  `item show` and `item list`. `M` on the board assigns the selected item or all marked ones:
+  choose a machine that the board has used, type the name of a new one, or cancel the
+  assignment. In the CLI that is `--machine NAME` for `item new` and `item edit`, and
+  `item edit --clear-machine`; the items of a `plan` can have a `machine` as well. `/` and
+  `item list --machine NAME` find the items of a machine, and the swimlanes can be grouped by
+  it. The history has every change. Nothing is sent to the machine yet. An assigned item
+  cannot be started or queued here, and `item list --ready` leaves it out, because it is to be
+  done elsewhere. A board without any assignment looks as before. The database moves to
+  schema v35, in which existing items have no machine.
 
 ### Changed
 
@@ -525,6 +536,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   closes it as well, in place of `?`.
 - A list in an overlay stays where it is while the selected entry is on the screen. Before, one
   that is longer than the overlay moved with every step below its first page.
+- `M` on the board is now taken by the new `assign` action. If you had bound another action
+  to `M` under `[keys]`, that binding is ignored until you also bind `assign` to a free key.
 
 ### Removed
 

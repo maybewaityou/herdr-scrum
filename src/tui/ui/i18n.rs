@@ -98,6 +98,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::ParentChanged => "修改父项",
         EventKind::DependencyAdded => "添加依赖",
         EventKind::DependencyRemoved => "移除依赖",
+        EventKind::MachineChanged => "分配机器",
         EventKind::Blocked => "阻塞",
         EventKind::Unblocked => "解除阻塞",
         EventKind::AgentSync => "同步 Agent",
@@ -336,8 +337,7 @@ translations! {
         "show / hide details" => "显示 / 隐藏详情",
         "scroll details (when shown)" => "滚动详情(显示时)",
         "details top / bottom (when shown)" => "详情顶部 / 底部(显示时)",
-        "filter items" => "过滤工作项",
-        "clear filter" => "清除过滤",
+        "filter items / clear the filter" => "过滤工作项/清除过滤",
         "new item" => "新建工作项",
         "move item (or marked items)" => "移动工作项(或已标记项)",
         "mark / unmark for batch actions" => "标记/取消标记以批量操作",
@@ -358,6 +358,18 @@ translations! {
             "加入冲刺/移回 Backlog(或已标记项)"
         }
         "Dependencies of {}" => "{} 的依赖",
+        "assign item (or marked items) to a machine" => "把工作项(或已标记项)分配给机器",
+        // Assigning to a machine
+        "Assign {} to a machine" => "把 {} 分配给机器",
+        "Assign {} marked item(s) to a machine" => "把已标记的 {} 项分配给机器",
+        "Assign" => "分配",
+        "name: {}_" => "名称：{}_",
+        "a name has 1 to 32 lowercase letters, digits or hyphens" => {
+            "名称由 1 到 32 个小写字母、数字或连字符组成"
+        }
+        "(now)" => "（当前）",
+        "new:" => "新机器：",
+        "cancel the assignment" => "取消分配",
         "no item matches the filter" => "没有匹配的工作项",
         "Confirm archive" => "确认归档",
         "Confirm archiving the marked items?" => "确认归档已标记项?",
@@ -619,8 +631,8 @@ translations! {
         "show all / open only" => "显示全部 / 只看未处理",
         "cancel it" => "取消它",
         "jump to the agent" => "跳到 Agent",
-        "a key, title, agent, label, description or ref" => {
-            "按编号、标题、Agent、标签、描述或外部引用过滤"
+        "a key, title, agent, machine, label, description or ref" => {
+            "按编号、标题、Agent、机器、标签、描述或外部引用过滤"
         }
         "a key or title" => "按编号或标题过滤",
         "clear" => "清空",
@@ -724,6 +736,7 @@ translations! {
         "external_ref" => "外部引用",
         "link" => "关联",
         "base branch" => "基础分支",
+        "machine" => "机器",
         "accepted" => "接受",
         "automatically" => "自动",
         "created" => "创建",
@@ -853,6 +866,7 @@ translations! {
         "by kind" => "按类型",
         "by label" => "按标签",
         "by agent" => "按 Agent",
+        "by machine" => "按机器",
         "unlabeled" => "未标记",
         "unassigned" => "未分配",
         "No items to show." => "没有可显示的工作项。",
@@ -1011,6 +1025,9 @@ translations! {
         "{}: its Herdr session {} has ended, and it has no worktree" => {
             "{} 所在的 Herdr 会话 {} 已结束，它也没有 worktree"
         }
+        "assigned to {}" => "分配给 {}",
+        "reassigned from {} to {}" => "从 {} 改派给 {}",
+        "no longer assigned to {}" => "不再分配给 {}",
         "the tab of {} stays open in the Herdr session {}"
         | "the tabs of {} stay open in the Herdr session {}" => {
             "{} 的标签页留在 Herdr 会话 {} 里，没有关闭"
@@ -1095,6 +1112,7 @@ translations! {
         "standup closed" => "已关闭站会",
         "details closed" => "已关闭详情",
         "dependencies closed" => "已关闭依赖清单",
+        "the assignment stays as it is" => "分配没有改变",
         "the board has no other item to depend on" => "看板里没有其他可以依赖的工作项",
         "{} now depends on {}" => "{} 现在依赖 {}",
         "{} no longer depends on {}" => "{} 不再依赖 {}",
@@ -1312,6 +1330,11 @@ translations! {
         "completion reports: {}" => "完工报告：{}",
         "round cleanup: {}" => "清理已结束的审核、收尾和校验：{}",
         "dependencies: {}" => "依赖：{}",
+        "assign: {}" => "分配：{}",
+        "{} is assigned to {}" => "{} 已分配给 {}",
+        "{} is not assigned to a machine any more" => "{} 已取消分配",
+        "{} item(s) assigned to {}" => "已把 {} 项分配给 {}",
+        "{} item(s) are not assigned to a machine any more" => "已取消 {} 项的分配",
         // Refused operations
         "{} is blocked by {}; finish or cancel those first" => {
             "{} 依赖的 {} 还没有完成；请先完成或取消它们"
@@ -1365,6 +1388,13 @@ translations! {
             "另一个进程正在启动 {} 的 Agent；按 {} 可以取消"
         }
         "{} is not in the start queue any more" => "{} 已经不在启动队列里",
+        "{} is assigned to the machine {}, so it cannot be started here; \
+         press {} to cancel the assignment" => {
+            "{} 已分配给机器 {}，不能在这里启动；按 {} 可以取消分配"
+        }
+        "{} is linked to {} on this computer; unlink it first ({})" => {
+            "{} 在这台电脑上关联了 {}；请先解除关联（按 {}）"
+        }
         "the start of {} was cancelled while its agent started" => {
             "{} 的启动在 Agent 启动期间被取消"
         }

@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 34;
+pub const SCHEMA_VERSION: i64 = 35;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -212,6 +212,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 34 {
         conn.execute_batch(SCHEMA_V34)?;
+        conn.pragma_update(None, "user_version", 34)?;
+    }
+
+    if version < 35 {
+        add_columns(conn, SCHEMA_V35_COLUMNS)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -939,3 +944,10 @@ CREATE TABLE IF NOT EXISTS unreachable_session (
   since TEXT NOT NULL
 );
 "#;
+
+/// v35 (M16) adds the name of the Machine that an item is assigned to. NULL is for the
+/// computer with the board, as before.
+///
+/// It says where the human wants the work to be done and nothing about a link, so it is
+/// backed up and restored, and goes with an item to another board.
+const SCHEMA_V35_COLUMNS: &[(&str, &str, &str)] = &[("item", "machine", "TEXT")];

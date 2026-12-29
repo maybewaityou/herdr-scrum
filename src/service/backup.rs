@@ -224,6 +224,7 @@ mod tests {
                     estimate_minutes: None,
                     spent_minutes: None,
                     goal_item: false,
+                    machine: None,
                 },
                 None,
             )

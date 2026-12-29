@@ -85,6 +85,7 @@ A card shows what you need to scan the board; the details have the rest:
 S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   Sync as soon as     title, on at most two lines
   an agent change…
+  ▣ mini              machine that the item is assigned to
   ⚠ needs you         what needs you comes first
   ● working           status of its agent
   due 12-31           checks, review, merge, due date
@@ -96,6 +97,11 @@ overlay.
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items and
 `◎` for one that serves the Sprint Goal.
+
+An item that is [assigned to a machine](commands.md#machines) has the name of it below its
+title, also in Done. Each machine has a colour of its own, which stays the same for as long
+as the board has the same machines; only from the seventh machine on do some share one. None
+of them is red, yellow or green, because these colours stand for states.
 
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.
@@ -204,6 +210,7 @@ TUI item actions mirror the CLI:
 |---|---|
 | `item new` | `n` |
 | `item edit` | `e` |
+| `item edit --machine` / `--clear-machine` | `M` (also for all marked items; choose a machine, type the name of a new one, or cancel the assignment) |
 | `item move` | `m` (only legal transitions are listed) |
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
@@ -240,7 +247,7 @@ TUI item actions mirror the CLI:
 | `retro write` | `T` (`d` draft with the planner, `e` edit the notes, `w` write the document) |
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
-| — | `W` (swimlanes grouped by kind/label/agent; `g` cycles the grouping) |
+| — | `W` (swimlanes grouped by kind/label/agent/machine; `g` cycles the grouping) |
 
 Both have the same rules for a move, a start, a Rework and an acceptance. If one of them
 is in the way, the TUI says what you can do about it on the board. There is no `--force`
@@ -263,7 +270,8 @@ because it removes the item from sprint accounting. `P` moves all marked items i
 active sprint, or back to the backlog if they are all in it already. Items that are Done,
 Cancelled, archived or already in the sprint are skipped; the message says how many were
 moved, and how many were skipped and why. As with `A`, items that already entered the flow
-only leave the sprint after a confirmation. `Esc` clears the marks first, then the filter,
+only leave the sprint after a confirmation. `M` assigns all marked items to a
+[machine](commands.md#machines), or none if one of them cannot be. `Esc` clears the marks first, then the filter,
 one at a time, and only quits when there is neither.
 
 ### Mouse, undo and refresh
@@ -278,7 +286,7 @@ there:
 |---|---|---|
 | A card | selects it | opens its full details |
 | The title of a column, or where it has no card | goes to the column, to the card you had selected there | nothing more |
-| A list in an overlay | selects the entry | moves the item, switches to the board, shows the sprint or takes the option |
+| A list in an overlay | selects the entry | moves the item, assigns it to the machine, switches to the board, shows the sprint or takes the option |
 | The list of dependencies | selects the item | adds or removes it, like `Space` |
 | The list of follow-ups | selects the follow-up | nothing more |
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
@@ -319,8 +327,8 @@ within about 250 ms. What is written while it reloads is shown right after that.
 
 ### Filter
 
-`/` filters by key, title, description, acceptance, external ref, agent or label; Enter
-or `Esc` ends the input and keeps the filter. After that, `Esc` or `c` clears it, and
+`/` filters by key, title, description, acceptance, external ref, agent, machine or label;
+Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c` clears it, and
 the selected item stays selected.
 
 If the text is the key of an item in the view, that item is selected, whichever column it is

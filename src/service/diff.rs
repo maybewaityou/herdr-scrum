@@ -197,6 +197,7 @@ mod tests {
                 estimate_minutes: None,
                 spent_minutes: None,
                 goal_item: false,
+                machine: None,
             };
             let item = store.create_item(board.id, &new, None).expect("item");
             let desk = Self {

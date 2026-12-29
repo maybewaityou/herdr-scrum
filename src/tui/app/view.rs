@@ -1,7 +1,7 @@
 //! What the board shows: columns, selection, filters and overlay snapshots.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -15,6 +15,7 @@ use super::forms::{
     RoundDialog, SprintEditForm, SprintForm, StartForm,
 };
 use super::keymap::Keymap;
+use super::machines::MachinePicker;
 use super::targets::Targets;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
@@ -271,6 +272,7 @@ pub enum SwimlaneGroup {
     Kind,
     Label,
     Agent,
+    Machine,
 }
 
 impl SwimlaneGroup {
@@ -278,7 +280,8 @@ impl SwimlaneGroup {
         match self {
             Self::Kind => Self::Label,
             Self::Label => Self::Agent,
-            Self::Agent => Self::Kind,
+            Self::Agent => Self::Machine,
+            Self::Machine => Self::Kind,
         }
     }
 
@@ -287,6 +290,7 @@ impl SwimlaneGroup {
             Self::Kind => "by kind",
             Self::Label => "by label",
             Self::Agent => "by agent",
+            Self::Machine => "by machine",
         }
     }
 }
@@ -307,6 +311,17 @@ impl SwimlaneView {
     /// Whether there is a column for this item.
     pub fn has_column_for(item: &Item) -> bool {
         item.archived_at.is_none() && Status::BOARD.contains(&item.status)
+    }
+
+    /// The next way to group the items. That by machine is left out if none of them is
+    /// assigned to one.
+    pub(super) fn next_group(&self) -> SwimlaneGroup {
+        let next = self.group_by.next();
+        let is_assigned = self.items.iter().any(|item| item.machine.is_some());
+        if next == SwimlaneGroup::Machine && !is_assigned {
+            return next.next();
+        }
+        next
     }
 }
 
@@ -467,6 +482,9 @@ pub struct BoardView {
     pub pending: HashMap<String, PendingOperation>,
     /// `blocked item id -> blocker item ids`.
     pub dependencies: HashMap<i64, Vec<i64>>,
+    /// The Machines that items of the board are assigned to, in this view or not. Their
+    /// colours depend on all of them.
+    pub machines: BTreeSet<String>,
     pub filter: String,
     pub filter_mode: bool,
     /// The column that the human was in before the filter being typed selected
@@ -522,6 +540,7 @@ pub struct BoardView {
     pub move_picker: Option<MovePicker>,
     pub batch_move: Option<BatchMovePicker>,
     pub dependency_picker: Option<DependencyPicker>,
+    pub machine_picker: Option<MachinePicker>,
     /// Item keys marked with Space for batch actions.
     pub marked: HashSet<String>,
     pub start_form: Option<StartForm>,
@@ -604,6 +623,7 @@ pub enum Modal {
     BatchMove,
     MovePicker,
     Dependencies,
+    Machines,
     Dropdown,
     StartForm,
     LinkForm,
@@ -663,6 +683,7 @@ impl BoardView {
             (self.batch_move.is_some(), Modal::BatchMove),
             (self.move_picker.is_some(), Modal::MovePicker),
             (self.dependency_picker.is_some(), Modal::Dependencies),
+            (self.machine_picker.is_some(), Modal::Machines),
             // The dropdown sits above every form so its keys are captured
             // while a form (new item or start) is open behind it.
             (self.dropdown.is_some(), Modal::Dropdown),
@@ -716,6 +737,10 @@ impl BoardView {
                 .as_ref()
                 .is_some_and(PromptForm::is_changed),
             Some(Modal::NoteForm) => self.note_form.as_ref().is_some_and(NoteForm::is_changed),
+            Some(Modal::Machines) => {
+                let picker = self.machine_picker.as_ref();
+                picker.is_some_and(|picker| !picker.input.is_empty())
+            }
             Some(Modal::RenameForm) => self
                 .rename_form
                 .as_ref()
@@ -1126,6 +1151,7 @@ impl BoardView {
             || matches(item.description.as_deref())
             || matches(item.acceptance.as_deref())
             || matches(item.external_ref.as_deref())
+            || matches(item.machine.as_deref())
             || item
                 .labels
                 .iter()
@@ -1368,6 +1394,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
         "blocked"
             | "unblocked"
             | "agent_sync"
+            | "machine_changed"
             | "completion_reported"
             | "sprint_closed"
             | "review_approved"

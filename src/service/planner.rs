@@ -7,9 +7,10 @@ use std::time::{Duration, SystemTime};
 use jiff::civil::Date;
 
 use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
-use crate::domain::{Board, Item, ItemKind, NewItem, Status};
+use crate::domain::{Board, Item, ItemKind, NewItem, Status, machine_name};
 use crate::process::output_within;
 use crate::service::skills::SkillWorkflow;
+use crate::store::ReusedItem;
 
 /// Sent as the final user message when the board asks for a structured plan.
 pub const PLAN_REQUEST: &str =
@@ -44,6 +45,8 @@ pub struct SprintPlanItem {
     pub existing_key: Option<String>,
     /// The item directly serves the Sprint Goal.
     pub goal_item: bool,
+    /// The Machine to assign the item to.
+    pub machine: Option<String>,
 }
 
 impl SprintPlanItem {
@@ -65,6 +68,7 @@ impl SprintPlanItem {
             estimate_minutes: None,
             spent_minutes: None,
             goal_item: self.goal_item,
+            machine: self.machine.clone(),
         }
     }
 }
@@ -82,6 +86,23 @@ pub struct SprintPlan {
 }
 
 impl SprintPlan {
+    /// The items that have to be created.
+    pub fn new_items(&self) -> Vec<NewItem> {
+        let new = self.items.iter().filter(|item| item.existing_key.is_none());
+        new.map(SprintPlanItem::to_new_item).collect()
+    }
+
+    /// Those that are on the board already.
+    pub fn reused_items(&self) -> Vec<ReusedItem> {
+        let reused = self.items.iter().filter_map(|item| {
+            Some(ReusedItem {
+                key: item.existing_key.clone()?,
+                machine: item.machine.clone(),
+            })
+        });
+        reused.collect()
+    }
+
     pub fn total_points(&self) -> u32 {
         self.items.iter().filter_map(|item| item.points).sum()
     }
@@ -96,13 +117,14 @@ pub fn system_prompt_with_skills(
     backlog: &[Item],
     product_goal: Option<&str>,
 ) -> String {
-    system_prompt_with_context(board, today, workflow, backlog, product_goal, None)
+    system_prompt_with_context(board, today, workflow, backlog, product_goal, None, &[])
 }
 
 /// The planner's instructions. The JSON contract must stay in sync with
 /// [`parse_plan`] and the preview UI. When `workflow` is present, its skill
 /// instructions are embedded and the contract asks for `requirements`. The
-/// team's recent velocity, when known, is included to size the plan.
+/// team's recent velocity, when known, is included to size the plan. Only a board that
+/// knows `machines` hears of them.
 pub fn system_prompt_with_context(
     board: &Board,
     today: Date,
@@ -110,6 +132,7 @@ pub fn system_prompt_with_context(
     backlog: &[Item],
     product_goal: Option<&str>,
     forecast: Option<&super::flow::VelocityForecast>,
+    machines: &[String],
 ) -> String {
     let repo = board.repo_root.as_deref().unwrap_or("(unknown)");
     let mut prompt = format!(
@@ -193,6 +216,18 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
         }
     }
 
+    let machine_field = if machines.is_empty() {
+        ""
+    } else {
+        prompt.push_str(&format!(
+            "\n## Machines\nAn item can be assigned to one of the user's machines: {}.\n\
+             Set `machine` to its name if the user says where an item is to be worked on; \
+             leave it `null` otherwise.\n",
+            machines.join(", ")
+        ));
+        ",\n      \"machine\": null"
+    };
+
     let requirements_field = match workflow {
         Some(workflow) => {
             prompt.push_str(&format!(
@@ -237,7 +272,7 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
       "description": "what to do",
       "acceptance": "- how to verify it\n- one list item per criterion",
       "existing_key": null,
-      "goal_item": true
+      "goal_item": true{machine_field}
     }}
   ]
 }}
@@ -291,6 +326,8 @@ struct RawItem {
     existing_key: Option<String>,
     #[serde(default)]
     goal_item: bool,
+    #[serde(default)]
+    machine: Option<String>,
 }
 
 /// Parse the planner's reply into a validated plan.
@@ -409,6 +446,16 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             )));
         }
 
+        let machine = item.machine.as_deref().map(str::trim);
+        let machine = machine
+            .filter(|name| !name.is_empty())
+            .map(|name| {
+                machine_name(name).map_err(|error| {
+                    PlannerError::Parse(format!("item {number}: {error}, not `{name}`"))
+                })
+            })
+            .transpose()?;
+
         items.push(SprintPlanItem {
             kind,
             title: title.to_string(),
@@ -419,6 +466,7 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             labels,
             existing_key,
             goal_item: item.goal_item,
+            machine,
         });
     }
 
@@ -1004,6 +1052,7 @@ mod tests {
             acceptance: None,
             existing_key: None,
             goal_item: false,
+            machine: None,
         }
     }
 
@@ -1062,6 +1111,50 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_can_name_the_machine_of_an_item() {
+        let plan = |machine: &str| {
+            let text =
+                format!(r#"{{"items":[{{"title":"a"}},{{"title":"b","machine":{machine}}}]}}"#);
+            parse_plan(&text, 14)
+        };
+        for (machine, expected) in [
+            (r#"" mini ""#, Some("mini")),
+            ("\"\"", None),
+            ("null", None),
+        ] {
+            let plan = plan(machine).expect("plan");
+            let new = plan.new_items();
+            assert_eq!(new[0].machine, None);
+            assert_eq!(new[1].machine.as_deref(), expected);
+        }
+        let error = plan(r#""Mac mini""#).expect_err("not a name");
+        assert_eq!(
+            error.to_string(),
+            "invalid sprint plan: item 2: the name of a machine must be 1 to 32 lowercase \
+             letters, digits or hyphens, not `Mac mini`"
+        );
+    }
+
+    #[test]
+    fn the_planner_hears_of_the_machines_that_a_board_knows() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let today = jiff::civil::date(2026, 12, 28);
+        let prompt = |machines: &[String]| {
+            system_prompt_with_context(&board, today, None, &[], None, None, machines)
+        };
+        assert!(!prompt(&[]).contains("machine"));
+        let prompt = prompt(&["air", "mini"].map(str::to_string));
+        assert!(
+            prompt.contains("the user's machines: air, mini.\n"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("      \"goal_item\": true,\n      \"machine\": null\n    }"));
+    }
+
+    #[test]
     fn rejects_duplicate_existing_keys() {
         let error = parse_plan(
             r#"{"items":[{"title":"a","existing_key":"S-1"},{"title":"b","existing_key":"s-1"}]}"#,
@@ -1099,6 +1192,7 @@ mod tests {
                     estimate_minutes: None,
                     spent_minutes: None,
                     goal_item: false,
+                    machine: None,
                 },
                 None,
             )

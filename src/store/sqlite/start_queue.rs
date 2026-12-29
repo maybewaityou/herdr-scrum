@@ -500,7 +500,7 @@ impl Store {
     }
 }
 
-fn guard_not_queued(conn: &Connection, item: &Item) -> Result<(), StoreError> {
+pub(super) fn guard_not_queued(conn: &Connection, item: &Item) -> Result<(), StoreError> {
     match queued_start(conn, item)? {
         Some(queued) => Err(StoreError::WaitsToBeStarted {
             key: item.key.clone(),

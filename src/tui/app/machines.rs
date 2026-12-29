@@ -1,0 +1,455 @@
+//! Assigning items to a Machine.
+
+use std::collections::BTreeSet;
+
+use crossterm::event::{KeyCode, KeyModifiers};
+
+use super::App;
+use crate::domain::machine_name;
+use crate::store::StoreError;
+use crate::tui::ui::status_text;
+
+/// The items that `M` was pressed for, and what they can be assigned to: a Machine that the
+/// board knows, one whose name is typed, or none any more.
+#[derive(Debug, Clone)]
+pub struct MachinePicker {
+    pub item_keys: Vec<String>,
+    /// In alphabetical order.
+    pub known: Vec<String>,
+    /// Those that the items are assigned to now.
+    pub current: BTreeSet<String>,
+    /// The name of a new Machine, or a part of a known one.
+    pub input: String,
+    /// Row among the [`Self::choices`].
+    pub selected: usize,
+}
+
+/// A row in the list of a [`MachinePicker`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineChoice<'a> {
+    Known(&'a str),
+    New(&'a str),
+    /// The items are not assigned any more.
+    Nobody,
+}
+
+impl MachinePicker {
+    pub fn new(item_keys: Vec<String>, known: BTreeSet<String>, current: BTreeSet<String>) -> Self {
+        let mut picker = Self {
+            item_keys,
+            known: known.into_iter().collect(),
+            current,
+            input: String::new(),
+            selected: 0,
+        };
+        let is_current = |choice: &MachineChoice<'_>| match choice {
+            MachineChoice::Known(name) => picker.current.contains(*name),
+            MachineChoice::New(_) | MachineChoice::Nobody => false,
+        };
+        let row = picker.choices().iter().position(is_current);
+        picker.selected = row.unwrap_or(0);
+        picker
+    }
+
+    /// The known names with the text of the input in them, and that text if it could be the
+    /// name of another Machine.
+    pub fn choices(&self) -> Vec<MachineChoice<'_>> {
+        let text = self.input.trim();
+        let part = text.to_lowercase();
+        let known = self.known.iter().filter(|name| name.contains(&part));
+        let mut choices: Vec<_> = known.map(|name| MachineChoice::Known(name)).collect();
+        if text.is_empty() {
+            if !self.current.is_empty() {
+                choices.push(MachineChoice::Nobody);
+            }
+        } else if machine_name(text).is_ok() && !self.known.iter().any(|name| name == text) {
+            choices.push(MachineChoice::New(text));
+        }
+        choices
+    }
+
+    /// Whether the input leads to no Machine: it is no name, nor a part of a known one.
+    pub fn is_refused(&self) -> bool {
+        !self.input.trim().is_empty() && self.choices().is_empty()
+    }
+
+    fn select(&mut self, step: isize) {
+        let rows = self.choices().len();
+        if rows > 0 {
+            self.selected = (self.selected + rows).saturating_add_signed(step) % rows;
+        }
+    }
+
+    /// Select the Machine whose whole name is in the input, or else the first one shown.
+    pub(super) fn input_changed(&mut self) {
+        let name = self.input.trim();
+        let choices = self.choices();
+        let row = choices.iter().position(|choice| match choice {
+            MachineChoice::Known(known) => known.eq_ignore_ascii_case(name),
+            MachineChoice::New(_) | MachineChoice::Nobody => false,
+        });
+        self.selected = row.unwrap_or(0);
+    }
+}
+
+impl App {
+    /// Choose a Machine for the marked items, or else for the selected one.
+    pub(super) fn open_machines(&mut self) {
+        if self.guard_read_only() {
+            return;
+        }
+        let keys = if self.view.marked.is_empty() {
+            let selected = self.view.selected_item();
+            selected.map(|item| item.key.clone()).into_iter().collect()
+        } else {
+            self.marked_in_order()
+        };
+        if keys.is_empty() {
+            self.view.error(status_text!("no item selected"));
+            return;
+        }
+        match self.machine_picker(keys) {
+            Ok(picker) => self.view.machine_picker = Some(picker),
+            Err(error) => self.view.error(status_text!("assign: {}", error)),
+        }
+    }
+
+    fn machine_picker(&self, keys: Vec<String>) -> Result<MachinePicker, StoreError> {
+        let mut current = BTreeSet::new();
+        for key in &keys {
+            let item = self.store.get_item(self.board.id, key)?;
+            current.extend(item.and_then(|item| item.machine));
+        }
+        let known = self.store.known_machines(self.board.id)?;
+        Ok(MachinePicker::new(keys, known, current))
+    }
+
+    pub(super) fn key_machines(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        let Some(picker) = &mut self.view.machine_picker else {
+            return;
+        };
+        match code {
+            KeyCode::Esc => {
+                self.view.machine_picker = None;
+                self.view
+                    .info(status_text!("the assignment stays as it is"));
+            }
+            KeyCode::Enter => self.assign_to_selected_machine(),
+            KeyCode::Up => picker.select(-1),
+            KeyCode::Down => picker.select(1),
+            KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
+                picker.input.clear();
+                picker.input_changed();
+            }
+            KeyCode::Backspace => {
+                picker.input.pop();
+                picker.input_changed();
+            }
+            KeyCode::Char(character) => {
+                picker.input.push(character);
+                picker.input_changed();
+            }
+            _ => {}
+        }
+    }
+
+    fn assign_to_selected_machine(&mut self) {
+        let Some(picker) = &self.view.machine_picker else {
+            return;
+        };
+        let machine = match picker.choices().get(picker.selected) {
+            Some(MachineChoice::Known(name) | MachineChoice::New(name)) => Some(name.to_string()),
+            Some(MachineChoice::Nobody) => None,
+            // Nothing to choose yet, and the overlay says what a name has to look like.
+            None => return,
+        };
+        let keys = picker.item_keys.clone();
+        self.view.machine_picker = None;
+        let assigned = self
+            .store
+            .assign_items(self.board.id, &keys, machine.as_deref());
+        if let Err(error) = assigned {
+            let reason = self.explain(&error.into());
+            self.view.error(status_text!("assign: {}", reason));
+            return;
+        }
+        self.view.marked.clear();
+        self.view.info(match (&keys[..], machine) {
+            ([key], Some(machine)) => status_text!("{} is assigned to {}", key, machine),
+            ([key], None) => status_text!("{} is not assigned to a machine any more", key),
+            (keys, Some(machine)) => {
+                status_text!("{} item(s) assigned to {}", keys.len(), machine)
+            }
+            (keys, None) => status_text!(
+                "{} item(s) are not assigned to a machine any more",
+                keys.len()
+            ),
+        });
+        self.reload_requested = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::domain::{EventKind, Status};
+    use crate::tui::app::test_support::*;
+    use crate::tui::app::view::{Modal, SprintView};
+    use crate::tui::ui;
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(code, KeyModifiers::NONE);
+    }
+
+    fn write(app: &mut App, text: &str) {
+        for character in text.chars() {
+            press(app, KeyCode::Char(character));
+        }
+    }
+
+    /// Items S-1, S-2 and so on that are assigned to these machines, with S-1 selected.
+    fn board(machines: &[Option<&str>]) -> App {
+        let mut app = test_app();
+        for machine in machines {
+            let mut new = sample_new_item("work");
+            new.machine = machine.map(str::to_string);
+            app.store
+                .create_item(app.board.id, &new, None)
+                .expect("item");
+        }
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app
+    }
+
+    fn picker(app: &App) -> &MachinePicker {
+        app.view.machine_picker.as_ref().expect("the list")
+    }
+
+    fn chosen(app: &App) -> Option<MachineChoice<'_>> {
+        let picker = picker(app);
+        picker.choices().get(picker.selected).copied()
+    }
+
+    /// The machines of all items, in the order of their keys.
+    fn machines(app: &App) -> Vec<Option<String>> {
+        let keys = 1..=app.view.items.len();
+        let item = |key| app.store.get_item(app.board.id, &format!("S-{key}"));
+        keys.map(|key| item(key).unwrap().unwrap().machine)
+            .collect()
+    }
+
+    fn named(names: &[&str]) -> Vec<Option<String>> {
+        let name = |name: &&str| (!name.is_empty()).then(|| name.to_string());
+        names.iter().map(name).collect()
+    }
+
+    #[test]
+    fn the_selected_item_is_assigned_reassigned_and_taken_back() {
+        let mut app = board(&[None, None]);
+        press(&mut app, KeyCode::Char('M'));
+        // Nobody has named a machine yet.
+        assert_eq!(chosen(&app), None);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.active_modal(), Some(Modal::Machines));
+
+        write(&mut app, "mini");
+        assert_eq!(chosen(&app), Some(MachineChoice::New("mini")));
+        press(&mut app, KeyCode::Enter);
+        assert!(app.view.machine_picker.is_none());
+        assert_eq!(app.view.status, "S-1 is assigned to mini");
+        assert_eq!(machines(&app), named(&["mini", ""]));
+        assert!(app.reload_requested);
+        app.reload();
+        assert_eq!(app.view.machines, ["mini".to_string()].into());
+
+        press(&mut app, KeyCode::Char('M'));
+        assert_eq!(chosen(&app), Some(MachineChoice::Known("mini")));
+        write(&mut app, "air");
+        ui::in_chinese(|| press(&mut app, KeyCode::Enter));
+        assert_eq!(app.view.status, "S-1 已分配给 air");
+        assert_eq!(machines(&app), named(&["air", ""]));
+
+        // The one that it had is still there to choose, and so is none.
+        app.reload();
+        press(&mut app, KeyCode::Char('M'));
+        let choices = [
+            MachineChoice::Known("air"),
+            MachineChoice::Known("mini"),
+            MachineChoice::Nobody,
+        ];
+        assert_eq!(picker(&app).choices(), choices);
+        press(&mut app, KeyCode::Up);
+        press(&mut app, KeyCode::Enter);
+        let status = "S-1 is not assigned to a machine any more";
+        assert_eq!(app.view.status, status);
+        assert_eq!(machines(&app), named(&["", ""]));
+
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        let events = app.store.events_for_item(item.id).unwrap().into_iter();
+        let events = events.filter(|event| event.is(EventKind::MachineChanged));
+        let notes: Vec<_> = events.filter_map(|event| event.note).collect();
+        assert_eq!(
+            notes,
+            [
+                "assigned to mini",
+                "reassigned from mini to air",
+                "no longer assigned to air"
+            ]
+        );
+    }
+
+    #[test]
+    fn with_marks_all_marked_items_are_assigned() {
+        let mut app = board(&[None, Some("air"), Some("mini"), None]);
+        let mark = |app: &mut App| {
+            app.view.marked = ["S-1", "S-2", "S-3"].map(str::to_string).into();
+        };
+        // Whatever is selected.
+        app.select_item("S-4");
+        mark(&mut app);
+        press(&mut app, KeyCode::Char('M'));
+        assert_eq!(picker(&app).item_keys, ["S-1", "S-2", "S-3"]);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.status, "3 item(s) assigned to mini");
+        assert_eq!(machines(&app), named(&["mini", "mini", "mini", ""]));
+        assert!(app.view.marked.is_empty());
+
+        app.reload();
+        mark(&mut app);
+        press(&mut app, KeyCode::Char('M'));
+        press(&mut app, KeyCode::Up);
+        press(&mut app, KeyCode::Up);
+        assert_eq!(chosen(&app), Some(MachineChoice::Nobody));
+        ui::in_chinese(|| press(&mut app, KeyCode::Enter));
+        assert_eq!(app.view.status, "已取消 3 项的分配");
+        assert_eq!(machines(&app), named(&["", "", "", ""]));
+    }
+
+    /// One that cannot be assigned keeps the others from it, and the marks stay.
+    #[test]
+    fn marked_items_are_assigned_together_or_not_at_all() {
+        let mut app = board(&[None, None]);
+        app.store
+            .link_item(app.board.id, "S-2", None, Some("w1:p1"), None, None)
+            .expect("link");
+        app.view.marked = ["S-1", "S-2"].map(str::to_string).into();
+        press(&mut app, KeyCode::Char('M'));
+        write(&mut app, "mini");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.view.status_is_error);
+        assert_eq!(machines(&app), named(&["", ""]));
+        assert_eq!(app.view.marked.len(), 2);
+    }
+
+    #[test]
+    fn typing_finds_a_known_name_or_makes_a_new_one() {
+        use MachineChoice::{Known, New};
+
+        let mut app = board(&[Some("m4-mini"), Some("mini"), Some("vps")]);
+        for (text, choices, selected) in [
+            ("vp", &[Known("vps"), New("vp")][..], 0),
+            // The whole name comes before one that only has it as a part.
+            ("mini", &[Known("m4-mini"), Known("mini")], 1),
+            (" mini ", &[Known("m4-mini"), Known("mini")], 1),
+            ("mini-2", &[New("mini-2")], 0),
+            ("Mini", &[Known("m4-mini"), Known("mini")], 1),
+            ("Mac", &[], 0),
+        ] {
+            press(&mut app, KeyCode::Char('M'));
+            write(&mut app, text);
+            assert_eq!(picker(&app).choices(), choices, "{text}");
+            assert_eq!(picker(&app).selected, selected, "{text}");
+            assert_eq!(picker(&app).is_refused(), text == "Mac", "{text}");
+            app.handle_key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+            app.handle_paste(text);
+            assert_eq!(picker(&app).choices(), choices, "{text}");
+            assert_eq!(picker(&app).selected, selected, "{text}");
+            app.view.machine_picker = None;
+        }
+
+        // Without a name to choose, nothing happens.
+        press(&mut app, KeyCode::Char('M'));
+        write(&mut app, "Mac");
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.view.active_modal(), Some(Modal::Machines));
+        assert_eq!(machines(&app), named(&["m4-mini", "mini", "vps"]));
+    }
+
+    #[test]
+    fn what_cannot_be_changed_is_not_assigned() {
+        let mut app = test_app();
+        press(&mut app, KeyCode::Char('M'));
+        assert_eq!(app.view.status, "no item selected");
+
+        let mut app = board(&[None, None]);
+        app.store
+            .archive_item(app.board.id, "S-1")
+            .expect("archive");
+        app.view.show_archived = true;
+        app.reload();
+        app.select_item("S-1");
+        press(&mut app, KeyCode::Char('M'));
+        assert!(app.view.machine_picker.is_none());
+        assert!(app.view.status.contains("S-1 is archived"));
+
+        // An earlier sprint is only there to look at.
+        app.store
+            .start_sprint(app.board.id, "s1", 7, None)
+            .expect("sprint");
+        app.store
+            .set_item_sprint(app.board.id, "S-2", Some(1))
+            .expect("plan");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store
+                .move_item(app.board.id, "S-2", status)
+                .expect("move");
+        }
+        app.store.close_sprint(app.board.id).expect("close");
+        app.view.sprint_view = SprintView::Sprint(1);
+        app.reload();
+        app.select_item("S-2");
+        press(&mut app, KeyCode::Char('M'));
+        assert!(app.view.machine_picker.is_none());
+        assert!(app.view.status.contains("read-only"));
+    }
+
+    #[test]
+    fn the_filter_finds_the_items_of_a_machine() {
+        let mut app = board(&[Some("mini"), Some("air"), None]);
+        app.view.filter = "MIN".to_string();
+        let items = app.view.items.iter();
+        let mut found: Vec<&str> = items
+            .filter(|item| app.view.matches_filter(item))
+            .map(|item| item.key.as_str())
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, ["S-1"]);
+    }
+
+    #[test]
+    fn the_swimlanes_are_grouped_by_machine_only_if_there_is_one() {
+        use crate::tui::app::SwimlaneGroup::{Agent, Kind, Label, Machine};
+
+        for (machines, groups) in [
+            (&[None, None][..], &[Kind, Label, Agent, Kind][..]),
+            (&[None, Some("mini")], &[Kind, Label, Agent, Machine, Kind]),
+        ] {
+            let mut app = board(machines);
+            press(&mut app, KeyCode::Char('W'));
+            for group in groups {
+                let lane = app.view.swimlane.as_ref().expect("swimlanes");
+                assert_eq!(lane.group_by, *group, "{machines:?}");
+                press(&mut app, KeyCode::Char('g'));
+            }
+        }
+    }
+}

@@ -801,7 +801,8 @@ fn fit_keys(keys: &[&str], width: usize) -> String {
 fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<Vec<&Item>>)> {
     use std::collections::BTreeMap;
 
-    let mut grouped: BTreeMap<String, Vec<Vec<&Item>>> = BTreeMap::new();
+    // Without a machine comes last, where no name can get in between.
+    let mut grouped: BTreeMap<(bool, String), Vec<Vec<&Item>>> = BTreeMap::new();
     for item in items {
         if !SwimlaneView::has_column_for(item) {
             continue;
@@ -820,14 +821,20 @@ fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<
                     .clone()
                     .unwrap_or_else(|| tr("unassigned").to_string()),
             ],
+            SwimlaneGroup::Machine => vec![
+                item.machine
+                    .clone()
+                    .unwrap_or_else(|| tr("unassigned").to_string()),
+            ],
         };
+        let is_last = group_by == SwimlaneGroup::Machine && item.machine.is_none();
         let status_index = Status::BOARD
             .iter()
             .position(|status| *status == item.status)
             .unwrap_or(0);
         for key in keys {
             grouped
-                .entry(key)
+                .entry((is_last, key))
                 .or_insert_with(|| vec![Vec::new(); Status::BOARD.len()])[status_index]
                 .push(item);
         }
@@ -838,7 +845,8 @@ fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<
             BoardColumn::Status(status).sort(bucket);
         }
     }
-    grouped.into_iter().collect()
+    let groups = grouped.into_iter();
+    groups.map(|((_, name), buckets)| (name, buckets)).collect()
 }
 
 fn short_day(day: &str) -> &str {
@@ -859,6 +867,7 @@ mod tests {
     use super::{
         BURNDOWN_WIDTH, BurndownDays, CFD_BANDS, Plot, band_heights, burndown_curves,
         draw_burndown, draw_cfd, draw_swimlane, fit_keys, fit_width, point_steps, stacked,
+        swimlane_groups,
     };
     use crate::domain::{CfdPoint, Item, Sprint, SprintSnapshot, SprintState, Status};
     use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
@@ -1564,6 +1573,34 @@ mod tests {
             "contents: {contents}"
         );
         assert!(contents.contains("claude (1)"), "contents: {contents}");
+    }
+
+    #[test]
+    fn the_lane_without_a_machine_comes_last() {
+        let item = |machine: Option<&str>, id: i64| Item {
+            id,
+            key: format!("S-{id}"),
+            machine: machine.map(str::to_string),
+            ..sample_view().items[0].clone()
+        };
+        // Even next to a machine with that name.
+        let items = [
+            item(None, 1),
+            item(Some("vps"), 2),
+            item(Some("unassigned"), 3),
+            item(Some("air"), 4),
+            item(None, 5),
+            item(Some("vps"), 6),
+        ];
+        let groups = swimlane_groups(&items, SwimlaneGroup::Machine);
+        let groups: Vec<(&str, usize)> = groups
+            .iter()
+            .map(|(name, buckets)| (name.as_str(), buckets.iter().map(Vec::len).sum()))
+            .collect();
+        assert_eq!(
+            groups,
+            [("air", 1), ("unassigned", 1), ("vps", 2), ("unassigned", 2)]
+        );
     }
 
     /// Items `S-<number>` with the given label, all in Ready.

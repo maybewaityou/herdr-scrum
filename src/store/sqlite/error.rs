@@ -156,6 +156,11 @@ pub enum StoreError {
     #[error("another process is starting the agent of {0} at the moment")]
     BeingStarted(String),
 
+    /// Only an item that nobody works on here can be assigned to a machine. The CLI and the
+    /// board each add how to unlink it.
+    #[error("{key} is linked to {agent} on this computer")]
+    WorkedOnHere { key: String, agent: String },
+
     /// Somebody took the item out of the start queue while its agent was being started.
     #[error("item {0} is not in the start queue any more")]
     LeftStartQueue(String),
