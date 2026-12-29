@@ -17,6 +17,7 @@ pub(super) mod base;
 pub(super) mod commits;
 pub(super) mod files;
 mod handlers;
+pub(super) mod prompts;
 mod start;
 pub(super) mod stop;
 #[cfg(test)]
@@ -273,6 +274,7 @@ impl<'a> Exchange<'a> {
                 text
             }
         };
+        prompts::refused(store, message, error)?;
         Ok(store.message_is_refused(&message.id, text)?)
     }
 

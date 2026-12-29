@@ -121,7 +121,9 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
    exit status. Look at the result instead of running the command again.
 9. **Do not hand-edit links or drive other agents.** `item link`,
    `item unlink`, and `item prompt` are for the human and the Herdr workflow;
-   leave them alone unless the user explicitly asks you to relay a message.
+   leave them alone unless the user explicitly asks you to relay a message. If
+   `item prompt` answers `sent to MACHINE`, the agent gets it there later; do not
+   send it again.
    `item focus` switches what the user sees in Herdr; run it only when asked to.
 10. **Respect dependencies.** `item move ... in-progress` fails while a blocker
     is open. Pick work with `item list --ready --json`. Do not pass `--force`

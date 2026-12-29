@@ -2,15 +2,13 @@
 
 use serde_json::Value;
 
-use super::Handler;
-use super::agents;
 use super::base::{self, BASE};
 use super::commits::HAS;
-use super::start;
 use super::stop::{let_go, stop};
+use super::{Handler, agents, prompts, start};
 use crate::config::Config;
 use crate::domain::dispatch::{START, STOP};
-use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome};
+use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT};
 use crate::service::base_branches::begin_to_follow;
 use crate::service::received;
 use crate::store::{Handling, Store, StoreError};
@@ -20,9 +18,16 @@ pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        format == MESSAGE_FORMAT
-            && (matches!(kind, BASE | HAS | START | STOP | NOT_UNDERSTOOD)
-                || agents::is_known(kind))
+        let known = [
+            BASE,
+            HAS,
+            START,
+            STOP,
+            NOT_UNDERSTOOD,
+            PROMPT,
+            NOT_DELIVERED,
+        ];
+        format == MESSAGE_FORMAT && (known.contains(&kind) || agents::is_known(kind))
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
@@ -43,16 +48,19 @@ impl Handler for Handlers {
             HAS => has(message, handling),
             STOP => stop(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
+            PROMPT => prompts::received(message, handling),
+            NOT_DELIVERED => prompts::not_delivered(message, handling),
             kind if agents::is_known(kind) => agents::handle(message, handling),
             _ => Ok(Outcome::NotUnderstood),
         }
     }
 
-    fn begin_work(&self, store: &mut Store, _config: &Config) {
+    fn begin_work(&self, store: &mut Store, config: &Config) {
         begin_to_follow(store);
         // The next step tries again.
         let _ = let_go(store);
         received::start_waiting(store);
+        prompts::begin_work(store, config);
     }
 }
 
@@ -75,6 +83,7 @@ fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreErro
 
 /// Another Machine does not know what a message from here means.
 fn not_understood(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+    prompts::not_understood(message, handling)?;
     let from = handling.machine_name(&message.from)?;
     let from = from.unwrap_or_else(|| "an unknown machine".to_string());
     let version = match &message.payload["program_version"] {

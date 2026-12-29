@@ -8,6 +8,7 @@ use super::boot::waiting_agent;
 use super::sessions::has_ended;
 use super::start::{item_label, worktree_branch};
 use crate::config::session_name;
+use crate::domain::dispatch::Dispatch;
 use crate::domain::{Board, FinalizeState, Item, ItemFinalize, ItemReview, Message, Status};
 use crate::herdr::client::HerdrError;
 use crate::herdr::{Herdr, WorktreeEntry};
@@ -92,6 +93,18 @@ pub enum Nowhere {
         key: String,
         session: String,
     },
+    /// Its agent works on another Machine.
+    AtMachine {
+        key: String,
+        machine: String,
+        /// Nobody knows its name any more if the item was unlinked.
+        agent: Option<String>,
+    },
+    /// Its agent is about to start on another Machine.
+    OnItsWay {
+        key: String,
+        machine: String,
+    },
 }
 
 impl Nowhere {
@@ -117,6 +130,23 @@ impl Nowhere {
                 "{}: its Herdr session {} has ended, and it has no worktree",
                 [key.clone(), session.clone()],
             ),
+            Self::AtMachine {
+                key,
+                machine,
+                agent: Some(agent),
+            } => Message::new(
+                "the agent of {} is on {}; run `herdr agent focus {}` there",
+                [key.clone(), machine.clone(), agent.clone()],
+            ),
+            Self::AtMachine {
+                key,
+                machine,
+                agent: None,
+            } => Message::new("the agent of {} is on {}", [key.clone(), machine.clone()]),
+            Self::OnItsWay { key, machine } => Message::new(
+                "{} has been dispatched to {}, where its agent has not started yet",
+                [key.clone(), machine.clone()],
+            ),
         }
     }
 }
@@ -133,8 +163,8 @@ struct Seat {
 
 impl Seat {
     /// The Finalizer or Reviewer while its round is under way, otherwise the
-    /// Developer Agent.
-    fn of(store: &Store, item: &Item) -> Result<Self, StoreError> {
+    /// Developer Agent. Only that one can be on another Machine.
+    fn of(store: &Store, item: &Item) -> Result<Self, FocusError> {
         let finalize = store.current_finalize(item.id)?;
         if let Some(finalize) = finalize.filter(ItemFinalize::is_pending) {
             return Ok(Self {
@@ -152,6 +182,9 @@ impl Seat {
                 workspace: review.reviewer_workspace,
                 elsewhere: store.other_session_of_review(review.id)?,
             });
+        }
+        if let Some(dispatch) = store.open_dispatch(item.id)? {
+            return Err(away(item, dispatch).into());
         }
         Ok(Self {
             agent: item.agent_name.clone().or_else(|| item.pane_id.clone()),
@@ -179,6 +212,20 @@ impl Seat {
             }
             _ => true,
         }
+    }
+}
+
+/// Why there is no jump to the agent of an item that is at another Machine.
+fn away(item: &Item, dispatch: Dispatch) -> Nowhere {
+    let key = item.key.clone();
+    if dispatch.is_starting() {
+        let machine = dispatch.machine;
+        return Nowhere::OnItsWay { key, machine };
+    }
+    Nowhere::AtMachine {
+        key,
+        machine: dispatch.machine,
+        agent: item.agent_name.clone(),
     }
 }
 

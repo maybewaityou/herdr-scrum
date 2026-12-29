@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 45;
+pub const SCHEMA_VERSION: i64 = 47;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -264,6 +264,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 45 {
         add_columns(conn, SCHEMA_V45_COLUMNS)?;
         conn.pragma_update(None, "user_version", 45)?;
+    }
+
+    if version < 47 {
+        conn.execute_batch(SCHEMA_V47)?;
+        conn.pragma_update(None, "user_version", 47)?;
     }
 
     Ok(())
@@ -1276,3 +1281,21 @@ const SCHEMA_V45_COLUMNS: &[(&str, &str, &str)] = &[
     ("received_dispatch", "told_status", "TEXT"),
     ("received_dispatch", "told_at", "TEXT"),
 ];
+
+/// v47 (M16) adds what the human has written on the Main Machine for agents of this computer,
+/// until these have it, in the order of `seq`. `id` is that of the `prompt` message, and
+/// `dispatch` that of the Dispatch that it belongs to.
+///
+/// It is not backed up or restored, for the same reason as the Dispatches. The Main Machine has
+/// no rows, so a copy of its board has none either.
+const SCHEMA_V47: &str = r#"
+CREATE TABLE IF NOT EXISTS received_prompt (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  dispatch TEXT NOT NULL,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  text TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_received_prompt_item ON received_prompt(item_id);
+"#;

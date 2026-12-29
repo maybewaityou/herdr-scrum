@@ -152,7 +152,12 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::AlreadyLinked { key, .. } => {
             format!("; unlink it first (`item unlink {key}`)")
         }
+        Refusal::DispatchStarting { key, .. } => {
+            format!("; `item show {key}` says when it has")
+        }
         Refusal::OnMainMachine { .. }
+        | Refusal::DispatchEnded { .. }
+        | Refusal::CodeElsewhere { .. }
         | Refusal::StartArchived { .. }
         | Refusal::ReviewArchived { .. }
         | Refusal::StartOutsideReady { .. }

@@ -18,7 +18,7 @@ use crate::domain::{Automation, EventKind, Status, TurnEvent};
 
 /// How long an event is news. Whoever turns notifications on, or looks at a
 /// board again after a while, does not get to hear all that has piled up.
-const NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
+pub(super) const NEWS_FOR: SignedDuration = SignedDuration::from_hours(24);
 
 /// SQL condition: nobody but the human is at work on the item `i`, or about to be.
 /// `?3` is whether Automatic Review is on.

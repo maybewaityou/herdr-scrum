@@ -75,6 +75,20 @@ pub enum Refusal {
     #[error("{key} is assigned to the machine {machine}, so it cannot be started here")]
     AssignedToMachine { key: String, machine: String },
 
+    /// It is on its way to the Machine, or an agent is being started there.
+    #[error("{key} has been dispatched to {machine}, where its agent has not started yet")]
+    DispatchStarting { key: String, machine: String },
+
+    #[error("{key} is not worked on at {machine} any more: its dispatch is over")]
+    DispatchEnded { key: String, machine: String },
+
+    /// Nothing has come back yet that could be shown here.
+    #[error(
+        "the code of {key} is still on {machine}; its commits come here with the Completion \
+         Report"
+    )]
+    CodeElsewhere { key: String, machine: String },
+
     #[error("{key} is {}; move it to Review before requesting a review", .status.label())]
     ReviewOutsideReview { key: String, status: Status },
 

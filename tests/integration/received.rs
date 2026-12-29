@@ -705,3 +705,42 @@ fn an_interrupted_start_is_told_and_leaves_no_agent_behind() {
     mini.step();
     assert_eq!(mini.answers().pop().as_deref(), Some("started 3"));
 }
+
+/// The main machine has a message for the agent, which only this computer can find.
+#[test]
+fn a_message_from_the_main_machine_gets_to_the_agent_that_was_started_here() {
+    let mini = Mini::new("");
+    let start = mini.start(1, "S-1");
+    mini.send(&start);
+    mini.step();
+    mini.run_tab();
+    let agent = mini.agents().pop().expect("an agent");
+    for (number, text) in ["commit first", "then go on"].iter().enumerate() {
+        let payload = json!({
+            "format": 1, "key": "S-1", "dispatch": start.id, "text": text,
+        });
+        mini.hub().put_message(signed(
+            mini.hub(),
+            &mini.machines.mac,
+            ("mac", "mini"),
+            &format!("0b0e5c1a-0000-4000-9000-{number:012}"),
+            "prompt",
+            &payload,
+            None,
+        ));
+    }
+    mini.step();
+    let start = format!("agent prompt {agent} ");
+    let got = || {
+        let calls = mini.calls(&start).into_iter();
+        calls.skip_while(|text| text != "commit first").collect()
+    };
+    wait_until("the agent has both", || {
+        let got: Vec<String> = got();
+        got.len() == 2
+    });
+    let got: Vec<String> = got();
+    assert_eq!(got, ["commit first", "then go on"]);
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1"], "nothing else to say");
+}
