@@ -125,12 +125,12 @@ herdr-scrum item archive S-1
 herdr-scrum item unarchive S-1
 herdr-scrum item list --include-archived
 
-# Edit fields, or open $EDITOR with no flags
+# Edit fields, or open your editor with no flags
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
 herdr-scrum item edit S-1 --difficulty easy
 herdr-scrum item edit S-1 --clear-difficulty
 herdr-scrum item edit S-1 --external-ref github:owner/repo#123
-herdr-scrum item edit S-1          # opens $VISUAL / $EDITOR / vi
+herdr-scrum item edit S-1          # opens your editor
 
 # Parent / subtask hierarchy (any item may be a parent)
 herdr-scrum item new "Add pagination" --parent S-3

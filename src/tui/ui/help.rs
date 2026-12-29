@@ -349,7 +349,11 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
             "General",
             &[
                 ("{}", &[Help], "show / hide this help"),
-                ("{}", &[Reload], "reload board"),
+                (
+                    "{} / {}",
+                    &[Reload, EditConfig],
+                    "reload board / edit the settings of this computer",
+                ),
                 ("Ctrl-Z", &[], "undo the last single-item move"),
                 ("Esc", &[], "clear the marks, then the filter, then quit"),
                 ("{}  Ctrl-C", &[Quit], "quit"),

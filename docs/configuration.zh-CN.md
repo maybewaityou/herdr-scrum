@@ -4,10 +4,12 @@
 
 ## 配置文件
 
-设置写在 `~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml` 里;设置了 `HERDR_PLUGIN_CONFIG_DIR` 时,在它指定的目录里。`herdr-scrum doctor` 会打印这个目录。文件还不存在时,自己新建一个。没有写的设置使用默认值。
+设置写在 `~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml` 里;设置了 `HERDR_PLUGIN_CONFIG_DIR` 时,在它指定的目录里。`herdr-scrum doctor` 会打印这个目录。没有写的设置使用默认值。
 
-- 只要有一个名称不认识或有别的错误,整个文件就无效。命令会给出警告,并且全部使用默认值;已经打开的看板保留原来的设置。`doctor` 会说明错在哪里。
-- 命令每次运行都会读取配置文件。`[ui]` 里的 `theme`、`locale`、`mouse`、`refresh_secs`、`columns` 和 `details` 只在打开看板时读取,其余设置在每次刷新时重新读取。
+在看板上按 `,`,会用[你的编辑器](board.zh-CN.md#使用编辑器)打开这个文件,关闭编辑器后改动马上生效。文件还不存在时,打开的是一份模板,最常用的设置都写在里面并且注释掉了;有改动才会留下这个文件。在[其他机器的看板](machines.zh-CN.md#在另一台机器上打开看板)上按 `,`,打开的也是你面前这台电脑的配置文件。
+
+- 只要有一个名称不认识或有别的错误,整个文件就无效。命令会给出警告,并且全部使用默认值;已经打开的看板保留原来的设置,并在各列上方说明错在哪一行,直到改好为止。`doctor` 也会说明错在哪里。
+- 命令每次运行都会读取配置文件。`[ui]` 里的 `theme`、`locale`、`mouse`、`refresh_secs`、`columns` 和 `details` 只在打开看板时读取,其余设置在每次刷新时重新读取。按 `,` 改了这几项时,看板会说明要重新打开才生效。
 
 ## 全部设置
 
@@ -32,6 +34,7 @@
 | `[sprint_planner]` `backend`、`command`、`args`、`timeout_secs` | 规划器运行什么命令 | [规划后端](sprints.zh-CN.md#规划后端) |
 | `[sprint_review]` `tag`、`tag_prefix` | 关闭冲刺时打 Git tag | [Sprint Review](sprints.zh-CN.md#sprint-review) |
 | `[wip_limits]` `in_progress`、`review`、`machines` | 移动、启动或解除阻塞时在途工作超过多少会警告,以及排队的工作项何时[启动](working-with-agents.zh-CN.md#排队启动) | [容量与 WIP 上限](sprints.zh-CN.md#容量与-wip-上限) |
+| `[machines.<name>]` `priority`、`assign` | 哪些机器接新的工作项 | [哪些机器接新的工作项](machines.zh-CN.md#哪些机器接新的工作项) |
 | `[facilitator]` `enabled`、`standup_at`、`approval_after_mins`、`impediment_after_hours` | 提醒与障碍升级 | [Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) |
 | `[notifications]` `enabled`、`command` | 桌面通知 | [通知](facilitator-and-notifications.zh-CN.md#通知) |
 | `[backup]` `dir`、`interval_hours`、`keep` | 自动备份 | [备份与恢复](commands.zh-CN.md#备份与恢复) |
@@ -98,7 +101,7 @@ diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 
 ## 按键
 
-`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`assign`、`follow_ups`、`boards`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
+`[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`assign`、`follow_ups`、`boards`、`edit_config`。已被其他动作占用的字符会被忽略;方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。只有 `,` 可以直接设给别的动作:这时 `edit_config` 没有按键,直到你给它另设一个。
 
 ```toml
 [keys]
@@ -113,6 +116,7 @@ review = "v"
 done = "d"
 filter = "/"
 reload = "r"
+edit_config = ","
 help = "?"
 quit = "q"
 ```

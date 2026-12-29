@@ -299,6 +299,19 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             machine,
             keymap.label(KeyAction::Assign)
         ),
+        Refusal::MachineExcluded { machine } => status_text!(
+            "{} gets no new items: `[machines.{}] assign = false` in config.toml",
+            machine,
+            machine
+        ),
+        Refusal::StartExcluded { key, machine } => status_text!(
+            "{} cannot be started on {}, which gets no new items: \
+             `[machines.{}] assign = false` in config.toml; press {} to choose another machine",
+            key,
+            machine,
+            machine,
+            keymap.label(KeyAction::Assign)
+        ),
         Refusal::MachineOffline {
             keys,
             machine,
@@ -859,8 +872,14 @@ mod tests {
     #[test]
     fn why_an_item_in_the_start_queue_was_given_up() {
         let left = Message::new(event_note::HAS_LEFT, ["mini".to_string()]);
+        let excluded = Message::new(event_note::EXCLUDED, ["mini", "mini"].map(str::to_string));
         let by_hub = Message::verbatim("mini has left the board");
         let cases = [
+            (
+                excluded,
+                "mini gets no new items: `[machines.mini] assign = false` in config.toml",
+                "不给 mini 分配新的工作项：配置里写了 `[machines.mini] assign = false`",
+            ),
             (left, "mini has left the board", "mini 已退出这块看板"),
             (by_hub, "mini has left the board", "mini has left the board"),
         ];

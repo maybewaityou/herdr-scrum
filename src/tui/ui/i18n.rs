@@ -392,6 +392,7 @@ translations! {
             "名称由 1 到 32 个小写字母、数字或连字符组成"
         }
         "(now)" => "（当前）",
+        "no new items" => "不分配",
         "new:" => "新机器：",
         "cancel the assignment" => "取消分配",
         "only machines that are registered with the hub; \
@@ -681,7 +682,7 @@ translations! {
         "dismiss it" => "标记为不处理",
         "next / previous action" => "下一个 / 上一个行动项",
         "requirements → sprint planner" => "需求 → 冲刺规划器",
-        "reload board" => "刷新看板",
+        "reload board / edit the settings of this computer" => "刷新看板 / 修改这台电脑的配置",
         "undo the last single-item move" => "撤销上一次单项移动",
         "clear the marks, then the filter, then quit" => "先清除标记，再清除过滤，都没有时退出",
         "quit" => "退出",
@@ -1459,6 +1460,17 @@ translations! {
         }
         "Review has {} item(s); the WIP limit is {}" => "“评审”有 {} 个工作项；WIP 上限是 {}",
         "config: {}; keeping the previous config" => "配置：{}；沿用之前的配置",
+        "config.toml, line {}: {}; keeping the previous config" => {
+            "config.toml 第 {} 行：{}；沿用之前的配置"
+        }
+        "config.toml, line {}: there is no setting `{}`; keeping the previous config" => {
+            "config.toml 第 {} 行：没有 `{}` 这个设置；沿用之前的配置"
+        }
+        "press {} to correct it" => "按 {} 修改",
+        "edit the config: {}" => "修改配置：{}",
+        "config read again" => "已重新读取配置",
+        "config unchanged" => "配置没有改动",
+        "reopen the board to apply: {}" => "重新打开看板后才生效：{}",
         "agent sync: {}" => "同步 Agent：{}",
         "agents: {}" => "读取 Agent：{}",
         "Automatic Review: {}" => "自动审核：{}",
@@ -1634,6 +1646,14 @@ translations! {
         "for {}" => "去 {}",
         "the hub does not know {} any more" => "同步服务上已经没有 {}",
         "the board is not shared with {} any more" => "这块看板已经不再和 {} 共享",
+        "{} gets no new items: `[machines.{}] assign = false` in config.toml" => {
+            "不给 {} 分配新的工作项：配置里写了 `[machines.{}] assign = false`"
+        }
+        "{} cannot be started on {}, which gets no new items: \
+         `[machines.{}] assign = false` in config.toml; press {} to choose another machine" => {
+            "{} 不能在 {} 上启动，不给它分配新的工作项：配置里写了 `[machines.{}] \
+             assign = false`；按 {} 可以换一台机器"
+        }
         "{} cannot be started on {}, which has been offline for {}" => {
             "{} 不能在 {} 上启动：这台机器已离线 {}"
         }

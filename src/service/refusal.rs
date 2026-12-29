@@ -12,7 +12,7 @@ use jiff::SignedDuration;
 
 use crate::config::session_name;
 use crate::domain::facilitator::format_lasted;
-use crate::domain::{Item, JoinedBoard, Message, Status};
+use crate::domain::{Item, JoinedBoard, Message, Status, event_note};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
@@ -84,6 +84,17 @@ pub enum Refusal {
          is not shared with other machines"
     )]
     AssignedButNotShared { key: String, machine: String },
+
+    /// The human wants nothing new there, see [`assign`](super::assign).
+    #[error("{}", Self::excluded(.machine))]
+    MachineExcluded { machine: String },
+
+    /// The item was assigned to it before that, or it is this computer.
+    #[error(
+        "{key} cannot be started on {machine}, which gets no new items: \
+         `[machines.{machine}] assign = false` in config.toml"
+    )]
+    StartExcluded { key: String, machine: String },
 
     /// Whoever dispatches an item wants it done now, and nobody would pick it up.
     #[error(
@@ -254,6 +265,14 @@ pub enum Refusal {
         branch: String,
         checkout: String,
     },
+}
+
+impl Refusal {
+    /// Why an Excluded Machine gets no item, also for the history of one that waited for it.
+    pub(super) fn excluded(machine: &str) -> Message {
+        let machine = machine.to_string();
+        Message::new(event_note::EXCLUDED, [machine.clone(), machine])
+    }
 }
 
 /// Whether a merge did not start because the item is not to be merged any more: somebody

@@ -9,7 +9,7 @@ use crate::commands::context::{Ctx, open_board};
 use crate::commands::refusal::with_advice;
 use crate::domain::{Board, Difficulty};
 use crate::service::{
-    SprintPlan, parse_plan, requirements_doc_path, save_requirements_doc,
+    SprintPlan, guard_plan_machines, parse_plan, requirements_doc_path, save_requirements_doc,
     validate_requirements_document,
 };
 
@@ -45,9 +45,7 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
     }
 
-    store
-        .guard_plan_machines(board.id, &plan.new_items(), &plan.reused_items())
-        .map_err(|error| with_advice(error.into()))?;
+    guard_plan_machines(&store, &board, config, &plan).map_err(with_advice)?;
 
     let active = store.current_sprint(board.id)?;
     match args.mode {

@@ -22,6 +22,7 @@ use super::{
 use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{Board, EventKind, Item, Message, Presence, QueuedStart, event_note};
+use crate::service::assign::guard_start_on;
 use crate::service::auto_review::{Notice, Progress};
 use crate::service::messages::Exchange;
 use crate::service::refusal::Refusal;
@@ -35,11 +36,12 @@ use crate::store::{Store, StoreError};
 pub(in crate::service) fn guard_queueable(
     store: &Store,
     board: &Board,
+    config: &Config,
     keys: &[String],
     on: Option<&str>,
 ) -> anyhow::Result<()> {
     let is_not_queued = |item: &Item| Ok(store.guard_start_not_queued(item)?);
-    let plan = plan_with(store, board, keys, on, true, is_not_queued)?;
+    let plan = plan_with(store, board, config, keys, on, true, is_not_queued)?;
     let Some(link) = store.hub()? else {
         return Ok(());
     };
@@ -246,7 +248,7 @@ fn dispatch_due(
     exchange: Option<&mut Exchange<'_>>,
     done: &mut Dispatched,
 ) -> anyhow::Result<()> {
-    give_up_unreachable(store, board, done)?;
+    give_up_unreachable(store, board, config, done)?;
     let mut parcels = Parcels {
         exchange,
         ..Parcels::default()
@@ -327,10 +329,12 @@ fn has_changed(error: &anyhow::Error) -> bool {
 }
 
 /// Leave the items to the human that no Machine can get any more, however long they wait: theirs
-/// was revoked or has left the board, or the board is not shared any more.
+/// was revoked, has left the board or is excluded by the settings, or the board is not shared any
+/// more.
 fn give_up_unreachable(
     store: &mut Store,
     board: &Board,
+    config: &Config,
     done: &mut Dispatched,
 ) -> anyhow::Result<()> {
     let mut queue = store.start_queue(board.id)?;
@@ -345,23 +349,26 @@ fn give_up_unreachable(
     for (key, queued) in queue {
         let name = queued.machine().unwrap_or_default();
         let machine = name.to_string();
+        let says = |why| Message::new(why, [name.to_string()]);
         let (why, error) = match &link {
             None => {
                 let key = key.clone();
                 let error = Refusal::AssignedButNotShared { key, machine };
-                (event_note::NOT_SHARED, error.into())
+                (says(event_note::NOT_SHARED), error.into())
             }
             Some(link) => match guard_registered(link, name) {
-                Err(error) => (event_note::NOT_REGISTERED, error.into()),
-                Ok(()) if store.has_joined(board.id, name)? => continue,
-                Ok(()) => {
+                Err(error) => (says(event_note::NOT_REGISTERED), error.into()),
+                Ok(()) if !store.has_joined(board.id, name)? => {
                     let error = not_joined(board, name, vec![key.clone()]);
-                    (event_note::HAS_LEFT, error)
+                    (says(event_note::HAS_LEFT), error)
                 }
+                Ok(()) => match guard_start_on(config, &key, name) {
+                    Err(refusal) => (Refusal::excluded(name), refusal.into()),
+                    Ok(()) => continue,
+                },
             },
         };
-        let note = Message::new(why, [name.to_string()]).to_string();
-        if store.fail_queued_start(queued.id, &note)? {
+        if store.fail_queued_start(queued.id, &why.to_string())? {
             done.results.push((key, Err(error)));
         }
     }

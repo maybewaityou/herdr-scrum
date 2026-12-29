@@ -266,6 +266,7 @@ TUI item actions mirror the CLI:
 | `report burndown` | `B` (chart for the active sprint, or the last closed one) |
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
 | — | `W` (swimlanes grouped by kind/label/agent/machine; `g` cycles the grouping) |
+| — | `,` (opens the [config file](configuration.md#the-file) of this computer in [your editor](#your-editor)) |
 
 Both have the same rules for a move, a start, a Rework and an acceptance. If one of them
 is in the way, the TUI says what you can do about it on the board. There is no `--force`
@@ -420,8 +421,13 @@ digits.
 
 ### Your editor
 
-`item edit` without flags opens `$VISUAL` / `$EDITOR` / `vi` on a simple template. The
-TUI `e` key does the same with terminal suspend/resume.
+`item edit` without flags opens your editor on a simple template. The TUI `e` key does the
+same with terminal suspend/resume.
+
+Your editor is what `$VISUAL` names, or else `$EDITOR`. An empty variable counts as not set. If
+neither is set, it is the first of `nvim`, `vim` and `vi` that is installed. A board that Herdr
+has started often lacks the variables, and looks for these where your shell finds them. This
+holds for everything that opens an editor.
 
 What you write in the editor is not lost if it cannot be saved: a field is wrong, the
 title is empty, the database refuses it or the editor exits with an error. The message
@@ -429,8 +435,7 @@ names the field and the file, which is in `unsaved/` in the state directory. Edi
 item again, with `item edit KEY` or `e`, and you go on from there, with the reason above
 your text. The full details of the item (`Enter`) show the reason and the file until
 then. To discard the text, empty the file. Once it is saved, the file is removed. In the
-forms of the board, your text stays in the form if the editor fails. An empty `$VISUAL`
-or `$EDITOR` counts as not set.
+forms of the board, your text stays in the form if the editor fails.
 
 ## What goes on in the background
 

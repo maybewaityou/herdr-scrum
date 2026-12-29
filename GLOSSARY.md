@@ -103,6 +103,14 @@ _Avoid_: Attention needed, alert, action required
 A computer of the human that is connected to the **Hub** under a name of its own. An item can be assigned to one, and its **Developer Agent** then works there. In Chinese it is 机器.
 _Avoid_: Worker, node, host, device
 
+**Machine Priority**:
+How early a **Machine** is to be considered when somebody chooses one for an item: 1 is the first and 5 the last, as for items, and without a setting it is 3. The human sets it on the **Main Machine**. So far it is only shown. In Chinese it is 机器优先级.
+_Avoid_: Weight, rank, order
+
+**Excluded Machine**:
+A **Machine** that gets no new items, because the human has said so in the settings of the **Main Machine** (`assign = false`). No item can be assigned to it or started on it. What is at work there goes on until it is Done or taken back. The interface says that it gets no new items. In Chinese it is 不分配的机器.
+_Avoid_: Disabled machine, paused machine, drained, blocked
+
 **Main Machine**:
 The one **Machine** on which a **Shared Board** can change, and on which its items are reviewed, accepted and merged. In Chinese it is 主机.
 _Avoid_: Server, master, primary
@@ -126,6 +134,10 @@ _Avoid_: Remote board, team board, public board
 **Board Copy**:
 A **Shared Board** as it was at one moment, which its **Main Machine** signs and gives to the **Hub** so that the other **Machines** can show it. Nothing in it can be changed. The interface just says copy. In Chinese it is 副本.
 _Avoid_: Snapshot, replica, mirror
+
+**Replaced Copy**:
+A **Board Copy** that is not the newest any more. The **Hub** keeps it for a few minutes, so that a **Machine** with a slow connection can finish getting it. In Chinese it is 换下来的副本.
+_Avoid_: Old copy, previous version, history
 
 **Joined Board**:
 A **Shared Board** that a **Machine** other than its **Main Machine** shows from a **Board Copy**, in its own clone of the repository. It is read-only there, and nothing happens to its items by itself. In Chinese it is 已加入的看板.

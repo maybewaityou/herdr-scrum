@@ -111,12 +111,12 @@ herdr-scrum item archive S-1
 herdr-scrum item unarchive S-1
 herdr-scrum item list --include-archived
 
-# 编辑字段;不带参数时打开 $EDITOR
+# 编辑字段;不带参数时打开你的编辑器
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
 herdr-scrum item edit S-1 --difficulty easy
 herdr-scrum item edit S-1 --clear-difficulty
 herdr-scrum item edit S-1 --external-ref github:owner/repo#123
-herdr-scrum item edit S-1          # 打开 $VISUAL / $EDITOR / vi
+herdr-scrum item edit S-1          # 打开你的编辑器
 
 # 父子 / 子任务层级(任意工作项都可作为父项)
 herdr-scrum item new "Add pagination" --parent S-3

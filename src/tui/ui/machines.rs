@@ -119,6 +119,18 @@ fn listed_label(view: &BoardView, name: &str) -> Option<String> {
     presence_label(view, name)
 }
 
+/// What the human wants of the Machine other than of all: its priority, written as that of an
+/// item is on the board, and that it gets no new items.
+fn settings_label(picker: &MachinePicker, name: &str) -> Option<String> {
+    let settings = picker.settings.get(name)?;
+    let priority = settings
+        .own_priority()
+        .map(|priority| format!("P{priority}"));
+    let excluded = (!settings.assign).then(|| tr("no new items").to_string());
+    let labels: Vec<String> = priority.into_iter().chain(excluded).collect();
+    (!labels.is_empty()).then(|| labels.join(" · "))
+}
+
 /// What there is to say below the names, and in which colour.
 fn note(view: &BoardView, picker: &MachinePicker) -> (String, Color) {
     let lost = view.hub.as_ref().filter(|hub| !hub.is_current(view.now));
@@ -200,6 +212,10 @@ pub(super) fn draw_machines(
                     let presence = format!("  {presence}");
                     line.push_span(Span::styled(presence, style.fg(muted_text())));
                 }
+                if let Some(settings) = settings_label(picker, name) {
+                    let settings = format!("  {settings}");
+                    line.push_span(Span::styled(settings, style.fg(yellow())));
+                }
                 if picker.current.contains(*name) {
                     let now = format!("  {}", tr("(now)"));
                     line.push_span(Span::styled(now, style.fg(muted_text())));
@@ -269,9 +285,9 @@ mod tests {
     use jiff::{SignedDuration, Timestamp};
 
     use crate::service::take_back::TakeBack;
-    use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::{draw, in_chinese};
 
     fn now() -> Timestamp {
         "2026-12-28T12:00:00Z".parse().expect("a time")
@@ -357,6 +373,30 @@ mod tests {
             ],
             "without a hub as ever"
         );
+    }
+
+    #[test]
+    fn the_list_says_what_the_human_wants_of_a_machine() {
+        let settings = "[machines.air]\npriority = 1\n[machines.mini]\npriority = 3\n\
+                        [machines.studio]\nassign = false\n\
+                        [machines.vps]\npriority = 5\nassign = false\n";
+        let config: crate::config::Config = toml::from_str(settings).expect("config");
+        let mut view = picking("air", Some(HubLink::sample(now())));
+        let picker = view.machine_picker.as_mut().expect("the list");
+        picker.settings = config.machines;
+        assert_eq!(
+            list(&view)[..4],
+            [
+                "▸ ▣ air  online  P1  (now)",
+                "▣ mini  this computer",
+                "▣ studio  offline 12m  no new items",
+                "▣ vps  not connected yet  P5 · no new items",
+            ]
+        );
+        let cells = in_chinese(|| screen_cells(120, 30, |frame| draw(frame, &view)));
+        let screen: String = cells.iter().flatten().map(String::as_str).collect();
+        let screen = screen.replace(' ', "");
+        assert!(screen.contains("▣studio离线12分钟不分配"), "{screen}");
     }
 
     /// `air` is online, and has had no live connection for so many seconds.

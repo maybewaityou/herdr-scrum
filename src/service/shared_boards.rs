@@ -124,9 +124,13 @@ pub(super) fn root_commit(repo: &Path, base: Option<&str>) -> anyhow::Result<Str
 /// This is a part of the step, so only one process at a time does it. In the middle of a copy,
 /// `exchange` goes on with the messages. What goes wrong with a copy is recorded for `hub
 /// status` and for the board. An error is about the Hub as a whole, or about the database.
+///
+/// `keeps_replaced` says whether the Hub keeps Replaced Copies for a while, see
+/// [`SharedBoard::pause_after`].
 pub(super) fn hand_over_copies(
     store: &mut Store,
     exchange: &mut Exchange<'_>,
+    keeps_replaced: bool,
 ) -> anyhow::Result<Option<Duration>> {
     let shared = store.shared_boards()?;
     if shared.is_empty() {
@@ -175,7 +179,8 @@ pub(super) fn hand_over_copies(
             next = next.min(wait.max(COPY_INTERVAL));
             continue;
         }
-        next = next.min(match hand_over_copy(store, &hub, exchange, &board) {
+        let handed_over = hand_over_copy(store, &hub, exchange, &board, keeps_replaced);
+        next = next.min(match handed_over {
             Ok(()) => COPY_INTERVAL,
             Err(error) => {
                 // The database may be busy, for example.
@@ -197,12 +202,14 @@ fn hand_over_copy(
     hub: &Hub,
     exchange: &mut Exchange<'_>,
     board: &SharedBoard,
+    keeps_replaced: bool,
 ) -> anyhow::Result<()> {
     if !store.may_differ_from_copy(board.board_id)? {
         return Ok(());
     }
     let version = store.data_version()?;
     let at = board.time_of_copy(Timestamp::now());
+    let time_left = hub.time_left();
     let copy = store.copy_of_board(board.board_id)?;
     let written = store.own_writes();
     let mut has_changed = false;
@@ -247,7 +254,11 @@ fn hand_over_copy(
         }
         // By a message, which this store has written like everything here.
         has_changed = store.own_writes() != written;
-        store.record_copy(board, at, &name, board.stays(at, file.len()))?;
+        // Without the messages that were passed on meanwhile, and without what an earlier attempt
+        // has sent of the same file.
+        let took = time_left.saturating_sub(hub.time_left());
+        let pause = board.pause_after(at, file.len(), took, keeps_replaced);
+        store.record_copy(board, at, &name, pause)?;
     }
     if !has_changed {
         store.remember_copy(board.board_id, version);
@@ -430,15 +441,26 @@ pub(super) mod tests {
     /// The step runs in two processes, and one of them does it for every event.
     #[test]
     fn two_copies_are_at_least_two_seconds_apart() {
+        assert_two_copies_are_apart(Duration::ZERO, SignedDuration::from_secs(2));
+    }
+
+    #[test]
+    fn after_a_copy_that_took_long_the_next_one_waits_four_times_as_long() {
+        let on_its_way = Duration::from_millis(600);
+        assert_two_copies_are_apart(on_its_way, SignedDuration::from_millis(4 * 600));
+    }
+
+    fn assert_two_copies_are_apart(on_its_way: Duration, least: SignedDuration) {
         let hub = TestHub::start();
+        hub.set_slow("blobs.put", on_its_way);
         let (mut mac, demo) = main_machine(&hub);
         hub.watch("demo", true);
         let mut other = Store::open(&mac.dir.path().join("scrum.db")).expect("open");
         while hub.copies("demo").len() < 2 {
             add_item(&mut other, &demo, "more");
-            assert_eq!(mac.check_in().expect("check in"), SOON);
+            assert!(mac.check_in().expect("check in") >= SOON);
             let next = hub::check_in(&mut other, &Config::default());
-            assert_eq!(next.expect("check in"), SOON);
+            assert!(next.expect("check in") >= SOON);
             sleep(Duration::from_millis(50));
         }
         let copies = hub.copies("demo");
@@ -452,8 +474,37 @@ pub(super) mod tests {
         };
         for pair in copies.windows(2) {
             let apart = made(&pair[1]).duration_since(made(&pair[0]));
-            assert!(apart >= SignedDuration::from_secs(2), "{apart}");
+            assert!(apart >= least, "{apart}");
         }
+    }
+
+    /// How long the next copy waits after one that was `on_its_way` for so long, and how long the
+    /// whole step took.
+    fn pause_after_a_copy(hub: &TestHub, on_its_way: Duration) -> (SignedDuration, Duration) {
+        let (mut mac, _) = main_machine(hub);
+        hub.watch("demo", true);
+        hub.set_slow("blobs.put", on_its_way);
+        let begun = Instant::now();
+        mac.check_in().expect("check in");
+        let took = begun.elapsed();
+        let shared = mac.store.shared_boards().expect("list").remove(0);
+        let [made, next] = [shared.copied_at, shared.next_copy_at].map(|at| at.expect("a time"));
+        (next.duration_since(made), took)
+    }
+
+    /// This is how the step learns what kind of a hub it is.
+    #[test]
+    fn only_a_hub_that_keeps_replaced_copies_changes_the_pause() {
+        let on_its_way = Duration::from_millis(600);
+        let hub = TestHub::start();
+        let (pause, took) = pause_after_a_copy(&hub, on_its_way);
+        let pause = pause.unsigned_abs();
+        assert!(pause >= on_its_way * 4 && pause <= took * 4, "{pause:?}");
+
+        let hub = TestHub::start();
+        hub.delete_replaced_copies();
+        let (pause, _) = pause_after_a_copy(&hub, on_its_way);
+        assert_eq!(pause, SignedDuration::from_secs(2));
     }
 
     /// The Background Timer and the Live Connection may get to it at the same moment.
@@ -473,7 +524,7 @@ pub(super) mod tests {
             });
             for process in processes {
                 let next = process.join().expect("no panic");
-                assert_eq!(next.expect("check in"), SOON);
+                assert!(next.expect("check in") >= SOON);
             }
         });
         assert_eq!(hub.copies("demo").len(), 1);
@@ -690,7 +741,7 @@ pub(super) mod tests {
         let board = Store::open(&mac.dir.path().join("scrum.db")).expect("open");
         let version = board.data_version().expect("version");
         for _ in 0..3 {
-            assert_eq!(mac.check_in().expect("check in"), SOON);
+            assert!(mac.check_in().expect("check in") >= SOON);
         }
         assert_eq!(board.data_version().expect("version"), version);
     }

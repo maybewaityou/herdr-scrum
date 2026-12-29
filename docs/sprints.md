@@ -319,8 +319,8 @@ current branch) as `sprint/<name>`, anchoring the Increment.
 points, velocity, remaining points at close, completed and returned items, every
 Rework and Impediment with its reason, and the time in each stage. The sections
 "What went well / What to improve / Action items" are for your notes. An existing
-file is not overwritten unless `--force`; `--edit` opens it in `$VISUAL` /
-`$EDITOR` when running in a terminal.
+file is not overwritten unless `--force`; `--edit` opens it in [your
+editor](board.md#your-editor) when running in a terminal.
 
 With `--draft` the planner backend (`[sprint_planner]`) drafts these notes from
 the board's records. It opens them in your editor and writes the document only
