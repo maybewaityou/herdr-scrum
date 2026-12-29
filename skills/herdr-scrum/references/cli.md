@@ -184,9 +184,9 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
 - `queued_start` in `item show --json`, and of every item in `item list --json` and
   `sprint current --json`, is `null` or has `agent`, `agent_args`, `herdr_socket`,
   `queued_at`, `starting_since` (`null` until its agent is being started), `waits_for` (keys
-  that are not Done) and `ahead` (the items before it that could take the next place). For
-  another machine it also has `machine` and `waits_until_online`, and `ahead` counts the items
-  before it that wait for the same machine. Once dispatched, the item has `dispatch` instead.
+  that are not Done) and `ahead` (the items before it that could take the next place, for
+  another machine those of the same one). For another machine it also has `machine` and
+  `waits_until_online`. Once dispatched, the item has `dispatch` instead.
 - With `--dry-run` nothing is started or queued.
 - `item unqueue` leaves the item in Ready and assigned, also if it was dispatched and its agent
   is not at work yet; `--json` prints `[{"key", "was_starting"}]`. The
@@ -742,7 +742,8 @@ in one SQLite transaction.
 
 ### Behaviour
 
-- New mode refuses when a sprint is already active; append mode requires one.
+- New mode refuses when a sprint is already active; append mode requires one. That sprint keeps
+  its goal and its dates: `goal` and `days` of the plan have no effect then.
 - On apply, the document is written before the transaction. If the document
   cannot be saved, nothing is created. If the transaction fails after the
   document is saved (for example a race with another process), the document

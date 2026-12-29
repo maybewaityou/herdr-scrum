@@ -351,11 +351,12 @@ the board, it can only be changed on its main machine: ask the user to go on the
      that have a `dispatch`: they are on their way to its `machine`. Items that have a
      `queued_start` already come before yours.
    - **Acceptance and merge.** An item only starts once everything it depends on is Done.
-     Without `[review] auto_done` that takes the user, who has to accept each of those items.
-     Without `[finalize] agent` the board does not merge what they accept: in `worktree` mode,
+     That needs nobody if `auto` and `auto_done` under `[review]` are both on. Otherwise the
+     user has to accept each of those items, or to start its review if only `auto_done` is on.
+     Without `[finalize] agent` the board does not merge what is accepted: in `worktree` mode,
      and for every item of another machine, they have to merge its branch before they accept
      it, or the next one starts without that work. `[boards.<slug>]` can have its own values
-     for both.
+     for all of these.
    - **Background timer.** If `installed` is `false`, an item can stay in the queue until
      somebody opens the board, and other machines take this computer for offline.
 
@@ -374,13 +375,16 @@ the board, it can only be changed on its main machine: ask the user to go on the
      the other one is Done. That one has to be in your table, in the start queue or under
      way already, or the item waits forever.
    - Propose a machine for each item: one that is `online` and has room, or the one that
-     has what the item needs. Items for a machine that is `offline` wait until it is back;
-     propose none for one that has `never_connected`. An item can depend on one that is done
-     on another machine.
+     has what the item needs. Only the user knows which tools are on which machine. Items for
+     a machine that is `offline` wait until it is back; propose none for one that has
+     `never_connected`. An item can depend on one that is done on another machine.
+   - Decide for the user what is easy to change later, such as a file format, and say so
+     below the table. Ask them before you show it only if the answer changes the split.
 
    Write a plan as in [the workflow above](#create-a-sprint-from-a-requirements-document),
    outside the repository, with the items in the order in which they should start. Check it
-   with `--dry-run`, and with `--mode append` if a sprint is active.
+   with `--dry-run`, and with `--mode append` if a sprint is active. Leave out `--doc`, which
+   saves a document in the repository, unless the user wants that.
 
 3. Show the user one table with every item: what it is, its points, its acceptance criteria,
    what it depends on, its machine, and when it starts. Below the table, say
@@ -392,8 +396,9 @@ the board, it can only be changed on its main machine: ask the user to go on the
 
    **Write nothing before the user confirms**: no item, no sprint, no machine, no file in
    the repository. **The user decides which machine does an item**; you only propose one.
-   "Yes, but 3 on `mac`" confirms the table with that change. If more changes than that,
-   show the new table and wait again. A question is no confirmation.
+   "Yes, but 3 on `mac`" confirms the table with that change: put it into the plan, and
+   check that with `--dry-run` again. If more changes than that, show the new table and wait
+   again. A question is no confirmation.
 
 4. After the confirmation, run `plan`, `item depend`, `item move --to ready` and
    `item start --queue`, in this order and for exactly what is in the table. This is the
@@ -475,7 +480,7 @@ herdr-scrum item start S-20 S-21 S-22 S-23 --queue --json
 | Question | Where |
 |---|---|
 | How far is it? | `sprint current --json`: `status` and `machine` of each item |
-| What does an item wait for? | its `queued_start`: `waits_for` are the items, `ahead` those before it in the queue; `waits_until_online` says that its `machine` is offline |
+| What does an item wait for? | its `queued_start`: `waits_for` are the items. If that is empty, it waits for room, with `ahead` others before it, or `waits_until_online` says that its `machine` is offline |
 | Is its agent about to start on another machine? | its `dispatch`, while `started_at` is `null` |
 | Why has an item not started? | `item show KEY --json`: the last `queued_start_failed`, `dispatch_failed` or `start_failed` in `events` |
 | Is a machine there? | `hub status --json` |
