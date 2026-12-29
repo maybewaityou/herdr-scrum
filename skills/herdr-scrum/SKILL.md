@@ -1,6 +1,6 @@
 ---
 name: herdr-scrum
-description: Drive a herdr-scrum board through its CLI. Inspect the active sprint, preview and create a sprint from a plan or requirements document, create or claim work items, move them from Ready to In Progress to Review, report blockers, and generate standup reports. Use when the user mentions the Scrum board, sprint, backlog, standup, requirements-to-sprint, or asks to file, claim, block, review, or update a work item (Scrum 看板、冲刺、站会、工作项、需求文档转冲刺).
+description: Drive a herdr-scrum board through its CLI. Inspect the active sprint, preview and create a sprint from a plan or requirements document, split requirements into items for one or several machines and queue them all after one confirmation, create or claim work items, move them from Ready to In Progress to Review, report blockers, and generate standup reports. Use when the user mentions the Scrum board, sprint, backlog, standup, requirements-to-sprint, or asks to file, claim, block, review, or update a work item (Scrum 看板、冲刺、站会、工作项、需求文档转冲刺、拆分需求、分配机器、排队启动).
 ---
 
 # herdr-scrum
@@ -321,6 +321,174 @@ Rules for `plan`:
   `--doc`; do not pass both.
 - `--dry-run` writes nothing. Use it every time before applying.
 
+### Split requirements and queue all the work
+
+Use this when the user says what they want and leaves it to you to split that into items
+and hand them out, on this computer or on several. They look at one table and confirm
+once. After that the board starts each item by itself. If `boards --json` has `joined` for
+the board, it can only be changed on its main machine: ask the user to go on there.
+
+1. Look at what there is:
+
+   ```bash
+   herdr-scrum hub status --json
+   herdr-scrum sprint current --json
+   herdr-scrum item list --json
+   herdr-scrum watch status --json
+   herdr-scrum doctor                # has the path of config.toml
+   ```
+
+   - **Machines.** `machines` has the name and the `state` of each. Another machine can
+     only get items of a board that is in `shared_boards` and that it has joined: those that
+     have are in its `base_branch.machines`. With `"connected": false`, or if no machine has
+     joined the board, everything is done on this computer: leave the machines out of the
+     plan and the table. All other steps are the same.
+   - **Room.** `[wip_limits]` in `config.toml` says how many items may be In Progress on a
+     machine: `in_progress`, or its own number in `[wip_limits.machines]`. Without a limit,
+     everything that waits for no other item starts at once. Count the items in
+     `in_progress` by their `machine`, where `null` is this computer. Items that have a
+     `queued_start` already come before yours.
+   - **Acceptance and merge.** An item only starts once everything it depends on is Done.
+     Without `[review] auto_done` that takes the user, who has to accept each of those items.
+     Without `[finalize] agent` the board does not merge what they accept: in `worktree` mode,
+     and for every item of another machine, they have to merge its branch before they accept
+     it, or the next one starts without that work. `[boards.<slug>]` can have its own values
+     for both.
+   - **Background timer.** If `installed` is `false`, an item can stay in the queue until
+     somebody opens the board, and other machines take this computer for offline.
+
+   Tell the user what is missing when you show the table. The settings, the timer and
+   sharing the board are up to them.
+
+2. Split the requirements:
+
+   - The user can accept each item by itself: it has a result to look at or to test, and
+     criteria that say how.
+   - Each description is complete. The agent gets the item, not your conversation, so
+     write down what was decided and what must not change.
+   - Items that are at work at the same time change different places, as far as possible.
+     Otherwise the one that is merged later runs into conflicts.
+   - An item depends on another only if it really needs its result, because it waits until
+     the other one is Done. That one has to be in your table, in the start queue or under
+     way already, or the item waits forever.
+   - Propose a machine for each item: one that is `online` and has room, or the one that
+     has what the item needs. Items for a machine that is `offline` wait until it is back;
+     propose none for one that has `never_connected`. An item can depend on one that is done
+     on another machine.
+
+   Write a plan as in [the workflow above](#create-a-sprint-from-a-requirements-document),
+   outside the repository, with the items in the order in which they should start. Check it
+   with `--dry-run`, and with `--mode append` if a sprint is active.
+
+3. Show the user one table with every item: what it is, its points, its acceptance criteria,
+   what it depends on, its machine, and when it starts. Below the table, say
+
+   - which sprint the items join and its goal, or the goal and the length of the new one;
+   - what you have decided for them in the descriptions, such as a file format;
+   - what starts at once after the confirmation, and in which order the rest follows;
+   - what they have to do in between, such as accepting an item that others wait for.
+
+   **Write nothing before the user confirms**: no item, no sprint, no machine, no file in
+   the repository. **The user decides which machine does an item**; you only propose one.
+   "Yes, but 3 on `mac`" confirms the table with that change. If more changes than that,
+   show the new table and wait again. A question is no confirmation.
+
+4. After the confirmation, run `plan`, `item depend`, `item move --to ready` and
+   `item start --queue`, in this order and for exactly what is in the table. This is the
+   request of the user that the [rules](#rules) ask for, also for `item start`.
+
+   - `plan --json` returns the new items with their keys in `items`, in the order of the
+     plan, and those with an `existing_key` in `reused`. The queue has the order of the keys
+     that you give to `item start`, so go by the table.
+   - `item start` returns once the agents that can start now have started, which can take
+     minutes. Raise the timeout of your tool.
+   - If a command fails, do not go on with the next one. Tell the user what is on the board
+     and what is missing. Do not use `--force`, and do not repeat a start that failed.
+
+5. Say what has started and what the others wait for, then end your turn. Do not wait for
+   the items, ask for their status again and again, or claim one. The board starts each as
+   soon as what it depends on is Done and its machine has room, also if your session has
+   ended.
+
+**Example.** The user says on `mac`, the main machine: "Customers should be able to download
+their orders as CSV, and get them by e-mail every month if they want that." The sprint
+`sprint-2` is active, nothing is in progress, and the limit is 2. A finalizer and the
+background timer are set up, and the user accepts the items. You show:
+
+| # | Item | Points | Done when | Depends on | Machine | Starts |
+|---|---|---|---|---|---|---|
+| 1 | Write orders as CSV | 2 | one line per order below a header; commas and quotes in names survive | – | `mac` | at once |
+| 2 | Setting for the monthly e-mail | 1 | it is off by default; a change is still there after a reload | – | `mini` | at once |
+| 3 | Download button on the orders page | 1 | the file has exactly the orders that the page shows | 1 | `mac` | after 1 |
+| 4 | Send the CSV every month | 3 | it goes out on the 1st, only with the setting on; a failed one is sent again | 1, 2 | `mini` | after 1 and 2 |
+
+> The four items join `sprint-2`, whose goal is "Orders leave the shop". The CSV has number,
+> date, name and total. If you confirm, 1 and 2 start at once, 3 as soon as you have accepted
+> 1, and 4 as soon as you have accepted 1 and 2. A finalizer merges what you accept. Is that
+> right, also the machines?
+
+This is the plan, `/tmp/orders-csv.json`, which `plan --dry-run` has accepted before:
+
+```json
+{
+  "items": [
+    {
+      "title": "Write orders as CSV", "points": 2, "machine": "mac",
+      "description": "A function that turns a list of orders into CSV: number, date, name, total. The orders page and a monthly e-mail will use it. No new library.",
+      "acceptance": "- one line per order below a header\n- commas and quotes in names survive"
+    },
+    {
+      "title": "Setting for the monthly e-mail", "points": 1, "machine": "mini",
+      "description": "A switch in the account settings: get my orders by e-mail every month. Only the setting, nothing is sent yet.",
+      "acceptance": "- it is off by default\n- a change is still there after a reload"
+    },
+    {
+      "title": "Download button on the orders page", "points": 1, "machine": "mac",
+      "description": "Use the function that writes orders as CSV. The filter of the page applies.",
+      "acceptance": "- the file has exactly the orders that the page shows"
+    },
+    {
+      "title": "Send the CSV every month", "points": 3, "machine": "mini",
+      "description": "Send the orders of the last month as CSV, with the function and the setting that exist for it.",
+      "acceptance": "- it goes out on the 1st, only with the setting on\n- a failed one is sent again"
+    }
+  ]
+}
+```
+
+After the user has said yes, these commands put everything on the board. The first one
+returns the keys S-20 to S-23:
+
+```bash
+herdr-scrum plan --from /tmp/orders-csv.json --mode append --json
+herdr-scrum item depend S-22 --on S-20 --json
+herdr-scrum item depend S-23 --on S-20 --json
+herdr-scrum item depend S-23 --on S-21 --json
+herdr-scrum item move --to ready --key S-20 --key S-21 --key S-22 --key S-23 --json
+herdr-scrum item start S-20 S-21 S-22 S-23 --queue --json
+```
+
+**Later**, when the user asks how it is going, look once and answer:
+
+| Question | Where |
+|---|---|
+| How far is it? | `sprint current --json`: `status` and `machine` of each item |
+| What does an item wait for? | its `queued_start`: `waits_for` are the items, `ahead` those before it in the queue |
+| Why has an item not started? | `item show KEY --json`: the last `queued_start_failed` or `start_failed` in `events` |
+| Is a machine there? | `hub status --json` |
+| Does something wait for the user? | `your_turn` in `boards --json` is how many; `y` on the board goes to each |
+
+These stay with the user, also after they have confirmed the table:
+
+- **Pushing.** The work gets as far as the Base Branch on the main machine. Push nothing
+  until the user asks for it.
+- **More items.** If something is missing, propose it in a new table. What becomes of the
+  follow-ups is up to them as well.
+- **What waits for them**: an item to accept, an agent with a question, a block, a start that
+  failed. Say what it is about, but do not answer, accept or start it again for them.
+- **Changes to what they confirmed**: `item unqueue`, `item take-back`, another machine,
+  another order.
+
 ### Report and clear a blocker
 
 ```bash
@@ -631,6 +799,8 @@ machine-readable view.
 | One item + history | `item show S-12 --json` |
 | Create | `item new "title" --kind task --points 3 --json` |
 | Preview a sprint plan | `plan --from plan.json --dry-run --json` |
+| Which machines there are | `hub status --json` |
+| Start confirmed items, now or as soon as they can | `item start S-1 S-2 --queue --json` |
 | Create sprint + items | `plan --from plan.json --doc doc.md --json` |
 | Claim | `item move S-12 in-progress --json` |
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
