@@ -82,7 +82,7 @@ The accepted items of a **Board** that wait to be merged, in the order in which 
 _Avoid_: Merge train, merge lock, backlog of merges
 
 **Start Queue**:
-The Ready items of a **Board** that a human wants done and whose agents start by themselves, each once everything it depends on is Done and its **Machine** has room. If that is another one, it also has to be Online, and the item is dispatched to it. The human puts them there; the program never does, and it never chooses a Machine for them. An item in it stays Ready, but it is not **Your Turn** unless its agent could not be started, which also takes it out of the queue. In Chinese it is 启动队列.
+The Ready items of a **Board** that a human wants done and whose agents start by themselves, each once everything it depends on is Done and its **Machine** has room. If that is another one, it also has to be Online, and the item is dispatched to it. The human puts them there; the program never does. For an item without a Machine there may be a **Queue's Choice**. An item in it stays Ready, but it is not **Your Turn** unless its agent could not be started, which also takes it out of the queue. In Chinese it is 启动队列.
 _Avoid_: Autostart, scheduler, backlog of starts
 
 **Check Round**:
@@ -108,11 +108,15 @@ A computer of the human that is connected to the **Hub** under a name of its own
 _Avoid_: Worker, node, host, device
 
 **Machine Priority**:
-How early a **Machine** is to be considered when somebody chooses one for an item: 1 is the first and 5 the last, as for items, and without a setting it is 3. The human sets it on the **Main Machine**. So far it is only shown. In Chinese it is 机器优先级.
+How early a **Machine** is to be considered when somebody chooses one for an item: 1 is the first and 5 the last, as for items, and without a setting it is 3. The human sets it on the **Main Machine**, and the **Queue's Choice** goes by it. In Chinese it is 机器优先级.
 _Avoid_: Weight, rank, order
 
+**Queue's Choice**:
+The **Machine** that the **Start Queue** finds for an item which the human has not given to one: by **Machine Priority**, among those that get new items, have joined the board, are Online and have room. It is made when the item is dispatched or started, and then stays. Until then the interface shows which one it would be now. The human asks for it in the settings or when they queue the item; otherwise the item starts on the **Main Machine**. In Chinese it is 由队列选机器.
+_Avoid_: Load balancing, scheduling, auto-assignment
+
 **Excluded Machine**:
-A **Machine** that gets no new items, because the human has said so in the settings of the **Main Machine** (`assign = false`). No item can be assigned to it or started on it. What is at work there goes on until it is Done or taken back. The interface says that it gets no new items. In Chinese it is 不分配的机器.
+A **Machine** that gets no new items, because the human has said so in the settings of the **Main Machine** (`assign = false`). No item can be assigned to it or started on it, and it is never the **Queue's Choice**. What is at work there goes on until it is Done or taken back. The interface says that it gets no new items. In Chinese it is 不分配的机器.
 _Avoid_: Disabled machine, paused machine, drained, blocked
 
 **Main Machine**:
@@ -166,6 +170,14 @@ _Avoid_: Checkpoint, snapshot, draft, partial report
 **Bundle**:
 The commits of a branch that another **Machine** lacks, in one file on its way there through the **Hub**. What arrives is checked and kept apart from the branches, so receiving it changes the work of nobody. In Chinese it is 提交包.
 _Avoid_: Patch, archive, package
+
+**Received Commits**:
+The commits on the **Base Branch** of a **Machine** that have come from the **Main Machine**. The program remembers which they are, so that after the history was rewritten there it can tell them from the human's own. In Chinese they are 来自主机的提交.
+_Avoid_: Synced commits, upstream commits, foreign commits
+
+**Hidden Change**:
+A change to a file that `git status` does not show, because the human has told Git so with `--skip-worktree` or `--assume-unchanged`. It counts as an uncommitted change if the **Main Machine** has changed the file too. In Chinese it is 藏起来的改动.
+_Avoid_: Ignored change, local override, invisible file
 
 **Offline**:
 The state of a **Machine** that the **Hub** has not heard from for two and a half minutes. It says nothing about the agents there, which may be at work. In Chinese it is 离线.

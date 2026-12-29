@@ -53,7 +53,17 @@ impl<'a> OtherSessions<'a> {
     }
 
     fn has_ended(&self, socket: &str) -> bool {
-        is_closed(socket) && *self.answers.get_or_init(|| self.herdr.workspaces().is_ok())
+        is_closed(socket) && self.answers()
+    }
+
+    /// Whether no agent can be started on this computer for what belongs to `socket`: that
+    /// session cannot be reached, nor can this one, which would take its place.
+    pub(super) fn is_unreachable(&self, socket: &str) -> bool {
+        is_closed(socket) && !self.answers()
+    }
+
+    fn answers(&self) -> bool {
+        *self.answers.get_or_init(|| self.herdr.workspaces().is_ok())
     }
 
     /// Whether this process may do what is up to the session `other`: that is `None` for

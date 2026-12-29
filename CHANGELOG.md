@@ -480,7 +480,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   cannot start there, it leaves the queue, you are told once, and the next one follows. The card,
   the details, `item show` and the dialog say what each item waits for. `item unqueue`, or `s`
   and `c` on the board, also calls off an item that was sent but has no agent yet; it stays
-  assigned. The queue never chooses a machine. The database moves to schema v49.
+  assigned. The database moves to schema v49.
 - The history in the details of an item says why a queued start has failed.
 - An item that is started again goes on with what somebody has already done on it, on every
   machine: the commits on its branch, and the changes that are not committed. Before, an agent
@@ -501,8 +501,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `$VISUAL` nor `$EDITOR` is set. It was always `vi`.
 - `[machines.NAME]` in the `config.toml` of the main machine says which machines get new items. With
   `assign = false`, no item can be assigned to that machine or started on it, and what waits for it
-  in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, is only
-  shown so far. `hub status`, `doctor` and the list of `M` show both.
+  in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, says which
+  machine the start queue chooses first. `hub status`, `doctor` and the list of `M` show both.
+- The start queue chooses the machine of items that have none, on a shared board on which a machine
+  has a `priority` or this computer has `assign = false`: the first by priority that is online and
+  has room, and with the same priority the one with the fewest items at work. `item start --queue
+  --anywhere` asks for that without such settings. If no machine fits, the item waits for the first
+  one that does. The card, the details, `item show`, the dialog and `--dry-run` say which machine it
+  would be now, and the history says which one the queue chose. An item that you have assigned to a
+  machine never goes to another one, and a start that fails is not tried elsewhere. The database
+  moves to schema v53.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
@@ -1155,6 +1163,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   took up to a minute, because the main machine waited for machines with a slow connection. These
   now finish the copy that they are getting and go on with the newest, also if one takes several
   attempts. This needs a hub that keeps replaced copies; with an older one, all is as before.
+- On another machine, a base branch that could not follow leaves nothing half done and says why in
+  three more cases. If writing the files fails in the middle, such as on a full disk, they are put
+  back, except for those that you have just changed. Changes that `git status` does not show
+  (`--skip-worktree`, `--assume-unchanged`) are named instead of an error of Git. After a rewrite
+  on the main machine, its commits no longer count as yours once Git has forgotten them after 30
+  days.
 - On a board in `worktree` mode, an item whose branch exists, but has no worktree, is not
   checked in the main checkout any more. That lacks its work, so the checks could pass for
   code that has nothing to do with the item. `item check` and accepting are refused now,

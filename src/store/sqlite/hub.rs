@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
 use super::joined_boards::leave_all;
+use super::machine_choice::stay_here;
 use super::messages::forget_messages;
 use super::{Store, parse_rfc3339, rfc3339};
 use crate::domain::{HubLink, HubStop, Machine};
@@ -222,6 +223,7 @@ impl Store {
         tx.execute("DELETE FROM machine", [])?;
         tx.execute("DELETE FROM shared_board", [])?;
         forget_messages(&tx, None)?;
+        stay_here(&tx, None)?;
         tx.commit()?;
         Ok(forgotten)
     }

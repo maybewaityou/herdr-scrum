@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
+use super::machine_choice::stay_here;
 use super::messages::forget_messages;
 use super::{Store, parse_rfc3339};
 use crate::domain::{Failure, SharedBoard};
@@ -87,6 +88,7 @@ impl Store {
         };
         tx.execute("DELETE FROM shared_board WHERE board_id = ?1", [board_id])?;
         forget_messages(&tx, Some(&shared.hub_id))?;
+        stay_here(&tx, Some(board_id))?;
         tx.commit()?;
         Ok(true)
     }

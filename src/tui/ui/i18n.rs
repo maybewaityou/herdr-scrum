@@ -1663,6 +1663,44 @@ translations! {
         "already queued for {} · waits for room there, {} ahead" => {
             "已经在排队，去 {} · 等那里有空位，前面 {} 项"
         }
+        // Those that the Start Queue chooses a Machine for.
+        "{}, chosen by the queue" => "{}（由队列选）",
+        "chosen by the queue, now {}" => "由队列选，现在会选 {}",
+        "chosen by the queue" => "由队列选",
+        "any → {}" => "由队列选 → {}",
+        "any machine" => "由队列选",
+        "queued to start · goes to {} next" => "排队等待启动 · 接下来去 {}",
+        "queued to start · next once a machine has room" => {
+            "排队等待启动 · 有机器空出位置就轮到它"
+        }
+        "queued to start · waits until a machine has room, {} ahead" => {
+            "排队等待启动 · 等机器有空位，前面 {} 项"
+        }
+        "queued to start · waits until a machine is online" => "排队等待启动 · 等机器上线",
+        "queued to start · no machine gets new items" => "排队等待启动 · 没有可选的机器",
+        "queued to start · waits for a machine" => "排队等待启动 · 等机器",
+        "already queued · goes to {} next" => "已经在排队 · 接下来去 {}",
+        "already queued · next once a machine has room" => {
+            "已经在排队 · 有机器空出位置就轮到它"
+        }
+        "already queued · waits until a machine has room, {} ahead" => {
+            "已经在排队 · 等机器有空位，前面 {} 项"
+        }
+        "already queued · waits until a machine is online" => "已经在排队 · 等机器上线",
+        "already queued · no machine gets new items" => "已经在排队 · 没有可选的机器",
+        "already queued · waits for a machine" => "已经在排队 · 等机器",
+        "goes to {} next" => "接下来去 {}",
+        "waits until a machine has room" => "等机器有空位",
+        "waits until a machine has room, {} ahead" => "等机器有空位，前面 {} 项",
+        "waits until a machine is online" | "once one is online" => "等机器上线",
+        "no machine gets new items" | "no machine to choose" => "没有可选的机器",
+        "waits for a machine" => "等机器",
+        "for a machine that the queue chooses" => "由队列选机器",
+        "the start queue chose {}" => "由队列选定 {}",
+        "Its agent starts by itself once every dependency is Done and a machine that gets new \
+         items is online and has room. The queue chooses that machine." => {
+            "所有依赖完成，并且有机器在线、有空位以后，Agent 会自动启动。机器由队列选。"
+        }
         "for {}, waits for {}" => "去 {}，等 {}",
         "waits until {} is online" => "等 {} 上线",
         "waits until {} has room" => "等 {} 有空位",
@@ -1696,6 +1734,10 @@ translations! {
          `[machines.{}] assign = false` in config.toml; press {} to choose another machine" => {
             "{} 不能在 {} 上启动，不给它分配新的工作项：配置里写了 `[machines.{}] \
              assign = false`；按 {} 可以换一台机器"
+        }
+        "{} cannot be queued: no machine gets new items that has joined the board, see \
+         `[machines.NAME] assign` in config.toml" => {
+            "{} 不能排队：加入了看板的机器都不分配新的工作项，见配置里的 `[machines.NAME] assign`"
         }
         "{} cannot be started on {}, which has been offline for {}" => {
             "{} 不能在 {} 上启动：这台机器已离线 {}"

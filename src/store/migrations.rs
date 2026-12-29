@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 52;
+pub const SCHEMA_VERSION: i64 = 53;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -305,6 +305,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         add_columns(conn, SCHEMA_V52_COLUMNS)?;
         conn.execute_batch(SCHEMA_V52)?;
         conn.pragma_update(None, "user_version", 52)?;
+    }
+
+    if version < 53 {
+        add_columns(conn, SCHEMA_V53_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 53)?;
     }
 
     Ok(())
@@ -1467,3 +1472,9 @@ CREATE TABLE IF NOT EXISTS progress_message (
 );
 CREATE INDEX IF NOT EXISTS idx_progress_message_dispatch ON progress_message(dispatch);
 "#;
+
+/// v53 (M16) records whether the Start Queue is to choose the Machine of an item. That was decided
+/// when the item was queued: those that wait since before that start on this computer. Like the
+/// rest of the table, this is not backed up or restored.
+const SCHEMA_V53_COLUMNS: &[(&str, &str, &str)] =
+    &[("queued_start", "anywhere", "INTEGER NOT NULL DEFAULT 0")];

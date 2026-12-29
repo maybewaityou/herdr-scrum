@@ -312,6 +312,11 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             machine,
             keymap.label(KeyAction::Assign)
         ),
+        Refusal::NoMachineToChoose { key } => status_text!(
+            "{} cannot be queued: no machine gets new items that has joined the board, see \
+             `[machines.NAME] assign` in config.toml",
+            key
+        ),
         Refusal::MachineOffline {
             keys,
             machine,

@@ -261,6 +261,13 @@ pub(super) fn draw_round_dialog(
     if let Some(machine) = round.machine() {
         fields.insert(0, ("Machine", machine.to_string()));
     }
+    let chosen = match round {
+        Round::Start(queued) => queued.chosen(),
+        _ => None,
+    };
+    if let Some(chosen) = &chosen {
+        fields.insert(0, ("Machine", translate(chosen)));
+    }
     let widths = fields.iter().map(|(label, _)| Span::raw(tr(label)).width());
     let label_width = widths.max().unwrap_or_default();
     for (label, value) in &fields {
@@ -282,6 +289,10 @@ pub(super) fn draw_round_dialog(
                     "Its agent starts by itself once every dependency is Done, and {} is online and has room.",
                     &[machine],
                 ),
+                None if chosen.is_some() => {
+                    tr("Its agent starts by itself once every dependency is Done and a machine that gets new items is online and has room. The queue chooses that machine.")
+                        .to_string()
+                }
                 None if is_start => {
                     tr("Its agent starts by itself once every dependency is Done and In Progress has room.")
                         .to_string()

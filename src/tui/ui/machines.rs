@@ -10,11 +10,11 @@ use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 use super::dialogs::selected_text;
 use super::i18n::{fill, lasted_label, tr, translate};
 use super::joined::clock;
-use super::theme::{machine_colors, muted_text, red, yellow};
+use super::theme::{gray, machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup, discard_question, draw_popup_list};
 use crate::domain::facilitator::{OfflineWork, offline_work};
-use crate::domain::{HubLink, Item, Presence};
+use crate::domain::{HubLink, Item, Presence, QueuedStart};
 use crate::tui::app::{BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog};
 
 /// Stands before the name of a Machine.
@@ -81,6 +81,23 @@ pub(super) fn machine_on_card(view: &BoardView, item: &Item, name: &str) -> Stri
     } else {
         machine
     }
+}
+
+/// The same for one that waits in the Start Queue, which chooses its Machine: the one that it
+/// would choose now, or has chosen. `None` if that is not up to the queue.
+pub(super) fn chosen_on_card(view: &BoardView, queued: &QueuedStart) -> Option<(String, Color)> {
+    let choice = queued.choice.as_ref()?;
+    Some(match &choice.now {
+        Some(name) => {
+            let text = if queued.is_starting() {
+                name.clone()
+            } else {
+                fill("any → {}", &[name])
+            };
+            (text, machine_color(view, name))
+        }
+        None => (tr("any machine").to_string(), gray()),
+    })
 }
 
 /// The Machines that have been Offline for so long that the Facilitator tells the human,
