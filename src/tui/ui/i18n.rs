@@ -405,6 +405,7 @@ translations! {
         // Where a machine is
         "this computer" => "这台电脑",
         "online" => "在线",
+        "online, up to 1m late" => "在线，最多晚一分钟",
         "offline {}" => "离线 {}",
         "{} offline {}: {}" => "{} 离线 {}：{}",
         "not connected yet" => "还没有连接过",

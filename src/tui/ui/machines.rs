@@ -14,7 +14,7 @@ use super::theme::{machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup, discard_question, draw_popup_list};
 use crate::domain::facilitator::{OfflineWork, offline_work};
-use crate::domain::{Item, Presence};
+use crate::domain::{HubLink, Item, Presence};
 use crate::tui::app::{BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog};
 
 /// Stands before the name of a Machine.
@@ -111,6 +111,16 @@ fn presence_label(view: &BoardView, name: &str) -> Option<String> {
     })
 }
 
+/// The same for the list, which also says of a Machine that is online if it is
+/// [late](HubLink::late_since).
+fn listed_label(view: &BoardView, name: &str) -> Option<String> {
+    let is_late = |hub: &HubLink| hub.late_since(name, view.now).is_some();
+    if view.hub.as_ref().is_some_and(is_late) {
+        return Some(tr("online, up to 1m late").to_string());
+    }
+    presence_label(view, name)
+}
+
 /// What there is to say below the names, and in which colour.
 fn note(view: &BoardView, picker: &MachinePicker) -> (String, Color) {
     let lost = view.hub.as_ref().filter(|hub| !hub.is_current(view.now));
@@ -188,7 +198,7 @@ pub(super) fn draw_machines(
         match choice {
             MachineChoice::Known(name) => {
                 line.push_span(named(name));
-                if let Some(presence) = presence_label(view, name) {
+                if let Some(presence) = listed_label(view, name) {
                     let presence = format!("  {presence}");
                     line.push_span(Span::styled(presence, style.fg(muted_text())));
                 }
@@ -261,7 +271,6 @@ mod tests {
 
     use jiff::{SignedDuration, Timestamp};
 
-    use crate::domain::{HubLink, Presence};
     use crate::service::take_back::TakeBack;
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
@@ -351,6 +360,27 @@ mod tests {
             ],
             "without a hub as ever"
         );
+    }
+
+    /// `air` is online, and has had no live connection for so many seconds.
+    fn without_live(seconds: i64) -> BoardView {
+        let mut link = HubLink::sample(now());
+        link.machines[0].without_live_since = Some(now() - SignedDuration::from_secs(seconds));
+        picking("air", Some(link))
+    }
+
+    #[test]
+    fn the_list_says_which_machine_is_late() {
+        let first = |view: &BoardView| list(view).swap_remove(0);
+        assert_eq!(first(&without_live(119)), "▸ ▣ air  online  (now)");
+        let late = without_live(120);
+        assert_eq!(first(&late), "▸ ▣ air  online, up to 1m late  (now)");
+        assert_eq!(list(&late)[1], "▣ mini  this computer");
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let cells = screen_cells(120, 30, |frame| draw(frame, &late));
+        TEST_LOCALE.set(None);
+        let screen: String = cells.concat().concat();
+        assert!(screen.contains("air  在线，最多晚一分钟"), "{screen}");
     }
 
     /// How it is about work that nobody has begun there, or that is over.
@@ -470,6 +500,11 @@ mod tests {
         assert!(!after(150));
         assert!(after(151), "the list is old");
         assert!(!after(3600));
+
+        let mut view = without_live(100);
+        view.hub.as_mut().expect("a hub").machines.truncate(1);
+        assert!(!view.advance_to(now() + SignedDuration::from_secs(19)));
+        assert!(view.advance_to(now() + SignedDuration::from_secs(20)));
 
         let mut view = picking("air", None);
         assert!(!view.advance_to(now() + SignedDuration::from_hours(1)));

@@ -1006,6 +1006,15 @@ fn dialogs(screens: &mut Screens) {
             view.hub = Some(hub);
         });
     }
+    screens.overlay(Modal::Machines, "without a live connection", |view| {
+        view.now = Timestamp::now();
+        let mut hub = hub(view.now);
+        hub.machines[0].without_live_since = Some(view.now - SignedDuration::from_mins(2));
+        let picker = view.machine_picker.as_mut().unwrap();
+        picker.known = hub.machines.iter().map(|it| it.name.clone()).collect();
+        picker.only_known = true;
+        view.hub = Some(hub);
+    });
     let offline = Presence::Offline(SignedDuration::from_mins(12));
     for status in Status::ALL {
         for presence in [Presence::Online, offline, Presence::Unknown] {

@@ -21,6 +21,8 @@ const PROTOCOL: &str = "1";
 const ONLINE_FOR: SignedDuration = SignedDuration::from_secs(150);
 /// A Machine that has a board open asks for its copy at least once in this time.
 const WANTED_FOR: SignedDuration = SignedDuration::from_secs(150);
+/// The file of a Replaced Copy can be got for this long.
+const REPLACED_FOR: SignedDuration = SignedDuration::from_secs(300);
 const LARGEST_REQUEST: usize = 1024 * 1024;
 const LARGEST_FILE: usize = 64 * 1024 * 1024;
 const CHUNK: usize = 512 * 1024;
@@ -75,6 +77,8 @@ struct State {
     damages: usize,
     /// Clean up all files before the next copy is set.
     cleans_up: bool,
+    /// Whether it is from before Replaced Copies were kept.
+    deletes_replaced: bool,
     fault: Option<Fault>,
     faults: VecDeque<Fault>,
     /// For the next requests for one procedure, after that many others.
@@ -85,6 +89,8 @@ struct State {
     /// Only for the event stream.
     stream_fault: Option<Fault>,
     streams: Vec<EventStream>,
+    /// Do not say which machines have one.
+    hides_live: bool,
     /// How many streams there have been.
     opened: usize,
     /// Do what the next request for this procedure asks for, but do not answer.
@@ -137,9 +143,23 @@ struct Board {
     copies: Vec<Copy>,
     /// By their SHA-256.
     files: BTreeMap<String, File>,
+    /// Which of them belong to Replaced Copies, and since when.
+    replaced: BTreeMap<String, Timestamp>,
 }
 
 impl Board {
+    /// Delete the files of the copies that were replaced so long ago.
+    fn forget_replaced(&mut self, now: Timestamp, kept_for: SignedDuration) {
+        let files = &mut self.files;
+        self.replaced.retain(|file, at| {
+            let stays = now.duration_since(*at) < kept_for;
+            if !stays {
+                files.remove(file);
+            }
+            stays
+        });
+    }
+
     fn is_wanted(&self, now: Timestamp) -> bool {
         self.asked_at
             .is_some_and(|at| now.duration_since(at) <= WANTED_FOR)
@@ -388,6 +408,21 @@ impl TestHub {
         self.state().cleans_up = true;
     }
 
+    /// Act like a version from before Replaced Copies were kept: delete the file of a copy as soon
+    /// as there is another one, and say nothing of `replacedCopySeconds`.
+    pub fn delete_replaced_copies(&self) {
+        self.state().deletes_replaced = true;
+    }
+
+    /// Act as if all copies that are replaced by now had been for as long as they are kept.
+    pub fn let_replaced_copies_expire(&self) {
+        for board in &mut self.state().boards {
+            for at in board.replaced.values_mut() {
+                *at -= REPLACED_FOR;
+            }
+        }
+    }
+
     /// The slugs of the Shared Boards, in the order in which they were shared.
     pub fn boards(&self) -> Vec<String> {
         let state = self.state();
@@ -413,7 +448,7 @@ impl TestHub {
         }
     }
 
-    /// The copies that the Hub got of a board, oldest first. A real one only keeps the last.
+    /// The copies that the Hub got of a board, oldest first. A real one only offers the last.
     pub fn copies(&self, slug: &str) -> Vec<Copy> {
         self.with_board(slug, |board| board.copies.clone())
     }
@@ -581,6 +616,11 @@ impl TestHub {
     /// Have the clock of the Hub be that far ahead of the real time.
     pub fn set_clock_ahead(&self, by: SignedDuration) {
         self.state().clock_ahead = by;
+    }
+
+    /// Answer like an older version, which does not say who has an event stream.
+    pub fn hide_live(&self, hides: bool) {
+        self.state().hides_live = hides;
     }
 
     /// Act as if this machine had last been heard from so long ago.
@@ -935,6 +975,9 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
     let caller = caller(state, request)?;
     let now = state.now();
     state.seen(caller, now);
+    for board in &mut state.boards {
+        board.forget_replaced(now, REPLACED_FOR);
+    }
     let input = request
         .input()
         .ok_or(Refusal(400, "BAD_REQUEST", Value::Null))?;
@@ -948,25 +991,35 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
             let machine = &mut state.machines[caller];
             machine.platform = Some(text("platform")?);
             machine.program_version = Some(text("programVersion")?);
-            Ok(json!({
+            let mut answer = json!({
                 "machineId": machine.id,
                 "name": machine.name,
                 "canInvite": is_first,
                 "serverTime": now.to_string(),
-            }))
+            });
+            if !state.deletes_replaced {
+                answer["replacedCopySeconds"] = json!(REPLACED_FOR.as_secs());
+            }
+            Ok(answer)
         }
         ("GET", "machines.list") => {
             let machines = state.machines.iter().map(|machine| {
                 let online = |at| now.duration_since(at) <= ONLINE_FOR;
-                json!({
+                let mut streams = state.streams.iter();
+                let mut data = json!({
                     "id": machine.id,
                     "name": machine.name,
                     "platform": machine.platform,
                     "programVersion": machine.program_version,
                     "lastSeenAt": machine.last_seen_at.map(|at| at.to_string()),
                     "online": machine.last_seen_at.is_some_and(online),
+                    "live": streams.any(|open| open.machine_id == machine.id),
                     "boardIds": boards_of(&state.boards, &machine.id),
-                })
+                });
+                if state.hides_live {
+                    data.as_object_mut().expect("an object").remove("live");
+                }
+                data
             });
             Ok(machines.collect())
         }
@@ -1077,6 +1130,7 @@ fn answer_about_boards(
                     asked_at: None,
                     copies: Vec::new(),
                     files: BTreeMap::new(),
+                    replaced: BTreeMap::new(),
                 });
                 state.boards.len() - 1
             }
@@ -1139,6 +1193,7 @@ fn answer_about_boards(
         "boards.setCopy" => {
             if std::mem::take(&mut state.cleans_up) {
                 board.files.clear();
+                board.replaced.clear();
             }
             let copy = Copy {
                 at: now,
@@ -1150,10 +1205,15 @@ fn answer_about_boards(
             if file.is_none_or(|file| !file.missing().is_empty()) {
                 return refused(412, "FILE_INCOMPLETE");
             }
-            // Of the one before, only what was said about it stays, for the tests.
+            // What was said about the ones before stays for the tests.
             let before = board.copies.last().map(|copy| copy.file.clone());
             if let Some(before) = before.filter(|before| *before != copy.file) {
-                board.files.remove(&before);
+                board.replaced.insert(before, now);
+            }
+            // The same content is in use again.
+            board.replaced.remove(&copy.file);
+            if state.deletes_replaced {
+                board.forget_replaced(now, SignedDuration::ZERO);
             }
             board.copies.push(copy);
             let event = json!({ "type": "copy", "boardId": board.id });

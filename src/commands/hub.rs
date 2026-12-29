@@ -5,7 +5,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::base_branches;
 use super::context::as_of;
-use super::watch::ago;
+use super::watch::{self, ago};
 use crate::cli::{
     HubArgs, HubCommand, HubConnectArgs, HubDisconnectArgs, HubNameArgs, HubReworkArgs,
     HubStatusArgs,
@@ -70,16 +70,38 @@ fn connect(args: HubConnectArgs) -> anyhow::Result<()> {
              have; run `herdr-scrum hub revoke NAME` for each of them, then invite it again"
         );
     }
-    let timer = BackgroundTimer::new().status();
+    let timer = install_connection();
     if !timer.works() {
         eprintln!("warning: {TIMER_WARNING}");
-    } else if !connection_works(&timer) {
-        println!(
-            "run `herdr-scrum watch install` again: this computer then stays connected to the \
-             hub, and changes arrive within seconds instead of a minute"
-        );
     }
     Ok(())
+}
+
+/// Install the Live Connection if it is missing next to a Background Timer, which was installed
+/// before there was a Hub. Whether there is to be a timer at all is up to the human.
+///
+/// This computer is connected in any case, so what goes wrong here is only a warning.
+fn install_connection() -> TimerStatus {
+    let timer = BackgroundTimer::new();
+    let status = timer.status();
+    if connection_works(&status) {
+        return status;
+    }
+    match timer.install_connection() {
+        Ok(true) => {
+            let status = timer.status();
+            watch::print_installed_connection(&status);
+            status
+        }
+        Ok(false) => status,
+        Err(error) => {
+            eprintln!(
+                "warning: the live connection could not be installed, so changes arrive once a \
+                 minute instead of within seconds; run `herdr-scrum watch install`: {error:#}"
+            );
+            status
+        }
+    }
 }
 
 /// The code from the standard input: one line that somebody pastes, or all of a pipe.
@@ -331,7 +353,20 @@ fn print_machines(link: &HubLink) {
             machine.program_version.as_deref().unwrap_or("-"),
             presence_text(link.presence(&machine.name, now)),
         );
+        if let Some(late) = late_text(link, &machine.name, now) {
+            println!("    {:<name$}  {late}", "");
+        }
     }
+}
+
+/// What there is to say about a Machine that is online, and late because it has no Live
+/// Connection: what it comes to, and what helps.
+pub(super) fn late_text(link: &HubLink, name: &str, now: Timestamp) -> Option<String> {
+    let lasted = ago(now.duration_since(link.late_since(name, now)?));
+    Some(format!(
+        "no live connection for {lasted}, so it is up to a minute late; \
+         run `herdr-scrum watch install` on {name}"
+    ))
 }
 
 /// Where a Machine is, in a few words.
@@ -368,6 +403,9 @@ fn status_json(status: Option<&HubStatus>) -> serde_json::Value {
                 "program_version": machine.program_version,
                 "state": state,
                 "last_seen_at": machine.last_seen_at.map(|at| at.to_string()),
+                "without_live_connection_since": link
+                    .late_since(&machine.name, now)
+                    .map(|at| at.to_string()),
             })
         })
     });
