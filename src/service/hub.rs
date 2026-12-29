@@ -17,6 +17,7 @@ use jiff::SignedDuration;
 use super::file_lock::FileLock;
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
+use super::messages::base::send_base_branches;
 use super::messages::stop::{end_unshared, give_up_all};
 use super::messages::{Exchange, Handler, Handlers};
 use super::notify::{notification_title, notify};
@@ -387,9 +388,9 @@ fn may_try_again(stop: HubStop) -> bool {
 }
 
 /// The step that keeps this computer up to date: say that it is online, see which other
-/// Machines are, exchange messages with them, give the Hub a copy of each Shared Board that
-/// one of them has open, and get the copies of those of others that are open here. Whoever does
-/// it again only repeats what does no harm.
+/// Machines are, exchange messages with them, send them the Base Branches of the Shared Boards,
+/// give the Hub a copy of each of these boards that one of them has open, and get the copies of
+/// those of others that are open here. Whoever does it again only repeats what does no harm.
 ///
 /// Returns how soon it has to be done again, `None` for as usual, after a minute. Only the
 /// Live Connection can keep to that.
@@ -439,10 +440,12 @@ pub(super) fn check_in_with(
             // the others from being done.
             let unshared = end_unshared(store, &hub, id);
             let messages = exchange.run(store);
+            // Somebody may just have said which commits are missing there.
+            let bases = send_base_branches(store, &mut exchange);
             let handed_over = hand_over_copies(store, &mut exchange);
             let fetched = fetch_copies(store, &mut exchange);
             unshared?;
-            let next = [messages?, handed_over?, fetched?];
+            let next = [messages?, bases?, handed_over?, fetched?];
             Ok(next.into_iter().flatten().min())
         }
         Err(error) => {

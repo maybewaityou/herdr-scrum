@@ -158,11 +158,14 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
     (they are refused while items are at another machine: report which, and take none back),
     and never `hub run`, which launchd or systemd runs. Run `boards share`, `boards unshare`,
     `boards join` and `boards leave` only when the user asks as well: sharing gives everything
-    on the board to the hub, where whoever runs it can read it.
+    on the board to the hub, where whoever runs it can read it, and the commits of the Base
+    Branch as well once another machine has joined.
     On a computer that has joined the board of another machine, commands that change something
     fail with `board X can only be changed on its main machine NAME`. Tell the user; do not run
     `boards leave` or use another board to get around it. Commands that only read work, with a
     `note:` on stderr that says from when the copy is.
+    The Base Branch there follows the main machine by itself. If it does not, `hub follow` says
+    why. Leave it to the user to commit, discard or reset something for that.
     A connection code is a key: do not write it into an item, a report or a file, and do not
     run `hub invite` where its output is recorded, but have the user run it.
 

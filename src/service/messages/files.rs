@@ -52,13 +52,6 @@ impl Files {
 
     /// Keep a file for a message that is written after this. `write` gets the path at which to
     /// write it, and returns its SHA-256, or `None` if there is nothing to send.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "S-113 is the first item that sends a file with a message"
-        )
-    )]
     pub fn keep<T>(
         &self,
         write: impl FnOnce(&Path) -> anyhow::Result<(T, Option<String>)>,
