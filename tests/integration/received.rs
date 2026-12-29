@@ -143,11 +143,14 @@ impl Mini {
         assert_eq!(status["messages"]["last_problem"], Value::Null, "{status}");
     }
 
-    /// What `mini` has said so far, except for how the agents are that it has started.
+    /// What `mini` has said so far, except for how the agents are that it has started and how far
+    /// they have come. When it looks for the latter does not depend on the steps here.
     fn said(&self) -> impl Iterator<Item = Message> {
+        let apart = ["agent", "progress"];
         let own = self.hub().machine_id("mini");
         let messages = self.hub().messages().into_iter();
-        messages.filter(move |message| message.from == own && message.kind != "agent")
+        messages
+            .filter(move |message| message.from == own && !apart.contains(&message.kind.as_str()))
     }
 
     /// That about the Dispatches, as `kind number`.

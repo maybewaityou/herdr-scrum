@@ -6,18 +6,21 @@
 //! gets a `stop` message. It records at once that the Dispatch is over, and lets go of the item
 //! once its agent is gone, which other processes see to.
 
+use jiff::Timestamp;
 use rusqlite::{Transaction, params};
 
 use super::agents::clear_link;
 use super::dispatches::{OPEN, map_dispatch, map_received, open_dispatch, stop_dispatch};
 use super::error::StoreError;
+use super::hub::hub_link;
 use super::items::{ITEM_COLUMNS_QUALIFIED, map_item, query_item};
 use super::messages::Handling;
 use super::reviews::guard_unattended;
+use super::sent_progress::LAST_IS_WANTED;
 use super::transitions::apply_transition;
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::{Dispatch, ReceivedDispatch, ReceivedStep, StopReason};
-use crate::domain::{EventKind, Incoming, Item, Message, Status, event_note};
+use crate::domain::{EventKind, Incoming, Item, Message, Presence, Status, event_note};
 
 /// An item that is at another Machine now, or on its way there.
 #[derive(Debug, Clone)]
@@ -42,20 +45,33 @@ pub(super) const UNSETTLED: &str = "(r.superseded_at IS NULL AND r.step = 'ended
 ///
 /// If the Machine has given back commits, the item stays in worktrees, because the branch that
 /// they are on is the one of its worktree. Without any, the settings of the board count again.
+///
+/// One that is online also tells how far the work has come by then. Nobody waits for one that is
+/// not: it may take days, and what it has told before is here.
 pub(super) fn take_back_in_tx(
     tx: &Transaction<'_>,
     item: &Item,
     open: &Dispatch,
 ) -> Result<(), StoreError> {
-    call_off(tx, item, open)?;
+    call_off(tx, item, open, is_online(tx, &open.machine)?)?;
     let unassign = "UPDATE item SET machine = NULL WHERE id = ?1";
     tx.execute(unassign, [item.id])?;
     Ok(())
 }
 
+fn is_online(tx: &Transaction<'_>, machine: &str) -> Result<bool, StoreError> {
+    let presence = hub_link(tx)?.map(|hub| hub.presence(machine, Timestamp::now()));
+    Ok(presence == Some(Presence::Online))
+}
+
 /// The same without a change to where the item is assigned.
-fn call_off(tx: &Transaction<'_>, item: &Item, open: &Dispatch) -> Result<(), StoreError> {
-    stop_dispatch(tx, item, open, StopReason::TakenBack)?;
+fn call_off(
+    tx: &Transaction<'_>,
+    item: &Item,
+    open: &Dispatch,
+    save: bool,
+) -> Result<(), StoreError> {
+    stop_dispatch(tx, item, open, StopReason::TakenBack, save)?;
     tx.execute(
         "UPDATE item SET updated_at = ?2,
                 always_worktree = always_worktree AND EXISTS (
@@ -149,7 +165,8 @@ impl Store {
         let Some(open) = open_dispatch(&tx, item.id)?.filter(Dispatch::is_starting) else {
             return Ok(None);
         };
-        call_off(&tx, item, &open)?;
+        // There is no work yet.
+        call_off(&tx, item, &open, false)?;
         record(&tx, item, &taken_back_from(&open))?;
         tx.commit()?;
         Ok(Some(open))
@@ -183,11 +200,12 @@ impl Store {
 impl Handling<'_> {
     /// Whether what the message begins has to wait, because the agent that has worked on the
     /// item for the last Dispatch is still to be stopped here, or what it has left is still to
-    /// be removed.
+    /// be sent to the Main Machine or to be removed.
     pub fn is_being_stopped(&self, message: &Incoming) -> Result<bool, StoreError> {
         let unsettled = format!(
-            "SELECT 1 FROM received_dispatch r JOIN item ON item.id = r.item_id
-             WHERE r.hub_board_id = ?1 AND r.key = ?2 AND {UNSETTLED}"
+            "SELECT 1 FROM received_dispatch r LEFT JOIN item ON item.id = r.item_id
+             WHERE r.hub_board_id = ?1 AND r.key = ?2 AND r.superseded_at IS NULL
+               AND ({UNSETTLED} OR {LAST_IS_WANTED})"
         );
         let mut stmt = self.0.prepare_cached(&unsettled)?;
         Ok(stmt.exists(params![message.board, message.key()])?)
