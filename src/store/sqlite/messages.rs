@@ -285,10 +285,6 @@ impl Store {
     /// it, or nothing if `change` returns an error.
     ///
     /// Whoever has written a message in it has to call `live_connection::wake` afterwards.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "S-113 is the first item that dispatches one")
-    )]
     pub fn in_one_transaction<T>(
         &mut self,
         change: impl FnOnce(&Handling<'_>) -> Result<T, StoreError>,

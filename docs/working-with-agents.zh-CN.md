@@ -46,6 +46,10 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 - 接受工作项(除非看板开启了[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance))、增加新的工作项和推送,也仍然由你决定。
 - [技能](../skills/herdr-scrum/SKILL.md#split-requirements-and-queue-all-the-work)里写明了 Agent 怎样做,并有一个用两台机器的例子。
 
+### 来自另一台机器的工作项
+
+这台电脑加入了另一台机器的看板时,那台机器可以让 Agent 在这里工作。工作项一到,它们就自己启动,不受上限限制,而且总有自己的 worktree。这台电脑要准备什么、以哪边的设置为准,见[让 Agent 在另一台机器上工作](machines.zh-CN.md#让-agent-在另一台机器上工作)。
+
 ## 工作区模式
 
 ```toml

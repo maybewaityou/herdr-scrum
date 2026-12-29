@@ -13,8 +13,8 @@ use crate::domain::{
     EventKind, FollowUp, Item, Rework, ReworkBy, Status, event_note, reworks_since_acceptance,
     short_commit,
 };
-use crate::herdr::Herdr;
 use crate::herdr::client::HerdrError;
+use crate::herdr::{Agent, Herdr};
 use crate::process;
 use crate::store::{NewAgentLink, NewReview, NewRework, Store, StoreError};
 
@@ -53,6 +53,9 @@ pub struct StartOptions {
     /// which is recorded by its name either way. An item whose branch exists goes on
     /// with that.
     pub from_commit: Option<String>,
+    /// The Base Branch on the Main Machine that has dispatched the item to this computer. Here,
+    /// a branch of this name may be older or missing: the agent merges what has come from there.
+    pub hub_base: Option<String>,
     /// How to prepare the worktree; the other modes do not use it.
     pub setup: SetupSettings,
     /// Custom task brief; `None` uses the built-in template in
@@ -77,6 +80,7 @@ impl Default for StartOptions {
             workspace_mode: WorkspaceMode::Shared,
             base_branch: None,
             from_commit: None,
+            hub_base: None,
             setup: SetupSettings::default(),
             prompt_template: None,
             language: AgentLanguage::English,
@@ -103,6 +107,7 @@ impl StartOptions {
             workspace_mode: config.workspace_mode_for(&board.slug),
             base_branch: config.base_branch_for(&board.slug),
             from_commit: None,
+            hub_base: None,
             setup: config.setup_for(&board.slug),
             prompt_template: config
                 .start_prompt_template()
@@ -415,7 +420,10 @@ fn launch(
     let repo = Path::new(repo_root);
     let base_branch = branch
         .as_deref()
-        .map(|branch| base_branch_for_start(repo, item, branch, options.base_branch.as_deref()))
+        .map(|branch| match &options.hub_base {
+            Some(base) => Ok(base.clone()),
+            None => base_branch_for_start(repo, item, branch, options.base_branch.as_deref()),
+        })
         .transpose()?;
     let wanted = options.from_commit.as_deref();
     let from_commit = commit_for_start(repo, item, branch.as_deref(), wanted)?;
@@ -1889,6 +1897,9 @@ pub(crate) fn close_start_target(herdr: &Herdr, target: &StartTarget) {
 /// An item's worktree is identified by a deterministic branch, so restarts
 /// reuse the checkout instead of piling up new ones.
 pub(crate) fn worktree_branch(board: &Board, item: &Item) -> String {
+    if let Some(branch) = &item.branch {
+        return branch.clone();
+    }
     format!(
         "scrum/{}/{}",
         branch_component(&board.slug),
@@ -2081,10 +2092,13 @@ fn linked_agent_alive(herdr: &Herdr, item: &Item) -> bool {
     let Ok(list) = herdr.agents() else {
         return true;
     };
-    list.agents.iter().any(|agent| {
-        (item.pane_id.is_some() && agent.pane_id == item.pane_id)
-            || (item.agent_name.is_some() && agent.name == item.agent_name)
-    })
+    list.agents.iter().any(|agent| is_agent_of(agent, item))
+}
+
+/// Whether this is the agent that `item` is linked to.
+pub(super) fn is_agent_of(agent: &Agent, item: &Item) -> bool {
+    (item.pane_id.is_some() && agent.pane_id == item.pane_id)
+        || (item.agent_name.is_some() && agent.name == item.agent_name)
 }
 
 pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<String> {
@@ -2193,10 +2207,15 @@ pub(super) fn finish_steps(
     base_branch: Option<&str>,
     options: &StartOptions,
 ) -> Vec<String> {
+    // Whether a Finalizer merges it is up to the Main Machine, and does not matter here.
+    let at_hub = options.hub_base.as_ref().map(|base| format!("hub/{base}"));
     let finish = Finish {
         mode,
         dod: &options.dod,
-        merged_into: base_branch.filter(|_| options.finalizer),
+        merged_into: match &at_hub {
+            Some(base) => Some(base),
+            None => base_branch.filter(|_| options.finalizer),
+        },
     };
     finish.steps(&own_command(), &board.slug, &item.key, &options.language)
 }
@@ -2397,6 +2416,7 @@ mod tests {
             goal_item: false,
             machine: None,
             always_worktree: false,
+            branch: None,
         }
     }
 

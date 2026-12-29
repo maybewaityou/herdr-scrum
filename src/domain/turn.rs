@@ -26,6 +26,7 @@ impl Automation {
         let mut kinds = vec![
             EventKind::Moved,
             EventKind::MoveUndone,
+            EventKind::TakenBack,
             EventKind::StartQueued,
             EventKind::StartUnqueued,
             EventKind::QueuedStartFailed,
@@ -275,6 +276,7 @@ mod tests {
         for kind in [
             EventKind::Moved,
             EventKind::MoveUndone,
+            EventKind::TakenBack,
             EventKind::StartQueued,
             EventKind::StartUnqueued,
             EventKind::ReviewRequested,
@@ -316,6 +318,7 @@ mod tests {
                 kind,
                 EventKind::Moved
                     | EventKind::MoveUndone
+                    | EventKind::TakenBack
                     | EventKind::StartQueued
                     | EventKind::StartUnqueued
                     | EventKind::AgentSync

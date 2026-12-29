@@ -107,6 +107,13 @@ starts each one by the rules [above](#items-that-start-by-themselves).
 - The [skill](../skills/herdr-scrum/SKILL.md#split-requirements-and-queue-all-the-work) says
   how the agent goes about it, and has an example with two machines.
 
+### Items from another machine
+
+If this computer has joined the board of another one, that one can have agents work here. They
+start by themselves as soon as the item arrives, without a limit and always in a worktree of
+their own. [Have agents work on another machine](machines.md#have-agents-work-on-another-machine)
+says what this computer needs for that, and which settings count.
+
 ## Workspace modes
 
 ```toml

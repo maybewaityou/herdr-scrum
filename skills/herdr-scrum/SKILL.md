@@ -148,11 +148,14 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 16. **The machine of an item is up to the human.** You may propose machines when you
     split requirements into items. Pass `--machine` or `--clear-machine`, or write `machine`
     into a plan, only with names that the user has given you or that `item list --json`
-    shows. Do not cancel an assignment to start or claim the item here.
+    shows. Do not cancel an assignment to start or claim the item here. Run `item take-back`
+    only when the user asks: it stops the agent that works on the item on another machine, and
+    the commits that it has not sent back stay there.
 
 17. **The connection to the hub is up to the human.** `hub status --json` says which machines
     there are, which are online and which one this computer is; use it to propose machines.
-    Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks,
+    Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks
+    (they are refused while items are at another machine: report which, and take none back),
     and never `hub run`, which launchd or systemd runs. Run `boards share`, `boards unshare`,
     `boards join` and `boards leave` only when the user asks as well: sharing gives everything
     on the board to the hub, where whoever runs it can read it, and the commits of the Base
@@ -161,6 +164,9 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
     fail with `board X can only be changed on its main machine NAME`. Tell the user; do not run
     `boards leave` or use another board to get around it. Commands that only read work, with a
     `note:` on stderr that says from when the copy is.
+    If you were started there on an item of that board, the commands of your brief work in your
+    worktree as always: `item show`, `item check`, `item block`, `item unblock` and `item move
+    KEY review`.
     The Base Branch there follows the main machine by itself. If it does not, `hub follow` says
     why. Leave it to the user to commit, discard or reset something for that.
     A connection code is a key: do not write it into an item, a report or a file, and do not
@@ -338,9 +344,10 @@ the board, it can only be changed on its main machine: ask the user to go on the
      `queued_start` already come before yours.
    - **Acceptance and merge.** An item only starts once everything it depends on is Done.
      Without `[review] auto_done` that takes the user, who has to accept each of those items.
-     Without `[finalize] agent` the board does not merge what they accept: in `worktree` mode
-     they have to merge the branch of an item before they accept it, or the next one starts
-     without that work. `[boards.<slug>]` can have its own values for both.
+     Without `[finalize] agent` the board does not merge what they accept: in `worktree` mode,
+     and for every item of another machine, they have to merge its branch before they accept
+     it, or the next one starts without that work. `[boards.<slug>]` can have its own values
+     for both.
    - **Background timer.** If `installed` is `false`, an item can stay in the queue until
      somebody opens the board, and other machines take this computer for offline.
 
@@ -473,7 +480,8 @@ These stay with the user, also after they have confirmed the table:
   follow-ups is up to them as well.
 - **What waits for them**: an item to accept, an agent with a question, a block, a start that
   failed. Say what it is about, but do not answer, accept or start it again for them.
-- **Changes to the queue**: `item unqueue`, another machine, another order.
+- **Changes to what they confirmed**: `item unqueue`, `item take-back`, another machine,
+  another order.
 
 ### Report and clear a blocker
 

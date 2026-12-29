@@ -6,7 +6,7 @@ use crate::domain::ScrumEvent;
 use crate::service::Round;
 use crate::tui::app::{
     BoardView, KeyAction, LinkField, MachinePicker, Modal, NewItemField, NoteAction, ReworkField,
-    SprintEditField, SprintField, SprintMode, StartField,
+    SprintEditField, SprintField, SprintMode, StartField, TakeBackDialog,
 };
 
 type Key<'a> = (&'a str, &'static str);
@@ -77,6 +77,10 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             let assign = has_choices.then_some([CHOOSE, ("⏎", "Assign")]);
             (assign.into_iter().flatten().collect(), CANCEL)
         }
+        Modal::TakeBack => match &view.take_back {
+            Some(TakeBackDialog { there: Some(_), .. }) => (vec![("y", "Take back")], NO),
+            _ => (Vec::new(), CLOSE),
+        },
         Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], CANCEL),
         Modal::StartForm => {
             let form = view.start_form.as_ref();
@@ -273,10 +277,11 @@ fn follow_up_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
 pub(super) mod tests {
     use super::*;
     use crate::domain::{
-        CfdPoint, GoalProgress, ItemReview, ReviewState, Sprint, SprintSnapshot, Status,
+        CfdPoint, GoalProgress, ItemReview, Presence, ReviewState, Sprint, SprintSnapshot, Status,
     };
     use crate::service::increment::SprintReview;
     use crate::service::retro::ProposedAction;
+    use crate::service::take_back::TakeBack;
     use crate::service::{ScopeChange, StandupReport};
     use crate::tui::app::{
         BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole, CloseSprintPreview,
@@ -291,7 +296,7 @@ pub(super) mod tests {
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 36] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 37] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -313,6 +318,7 @@ pub(super) mod tests {
         Modal::MovePicker,
         Modal::Dependencies,
         Modal::Machines,
+        Modal::TakeBack,
         Modal::Dropdown,
         Modal::StartForm,
         Modal::LinkForm,
@@ -522,6 +528,17 @@ pub(super) mod tests {
                 view.machine_picker = Some(MachinePicker::new(vec![key()], known, current));
                 "↑/↓ Choose  • ⏎ Assign  • Esc Cancel"
             }
+            Modal::TakeBack => {
+                view.take_back = Some(TakeBackDialog {
+                    item_key: key(),
+                    there: Some(TakeBack {
+                        machine: "主机".to_string(),
+                        branch: "工作/演示/7".to_string(),
+                        ..TakeBack::sample(view.items[0].clone(), Presence::Online, false)
+                    }),
+                });
+                "y Take back  • n/Esc Cancel"
+            }
             Modal::Dropdown => {
                 // Over the form that it belongs to.
                 open(view, Modal::NewItem);
@@ -588,6 +605,7 @@ pub(super) mod tests {
                     done_points: 5,
                     done_count: 2,
                     carryover_count: 1,
+                    elsewhere_count: 0,
                     archived_count: 1,
                     archived_points: 3,
                     goal: Some("上传可靠".to_string()),

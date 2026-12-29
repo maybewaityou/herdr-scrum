@@ -8,7 +8,9 @@ use super::Store;
 use super::boards::new_board;
 use super::delete_board::delete_rows;
 use super::error::StoreError;
+use super::items::count_own_items;
 use super::messages::forget_messages;
+use super::received::start_nothing;
 use crate::domain::JoinedBoard;
 
 /// A Shared Board that is to be joined, as the Hub lists it.
@@ -21,7 +23,7 @@ pub struct NewJoin<'a> {
     pub main_machine: &'a str,
 }
 
-fn map_joined_board(row: &Row<'_>) -> rusqlite::Result<JoinedBoard> {
+pub(super) fn map_joined_board(row: &Row<'_>) -> rusqlite::Result<JoinedBoard> {
     Ok(JoinedBoard {
         board_id: row.get("board_id")?,
         hub_id: row.get("hub_board_id")?,
@@ -65,6 +67,9 @@ fn leave(conn: &Connection, board_id: i64) -> Result<bool, StoreError> {
     let is_new: Option<bool> = conn
         .query_row(delete, [board_id], |row| row.get(0))
         .optional()?;
+    if is_new.is_some() {
+        start_nothing(conn, board_id)?;
+    }
     let is_empty: bool = conn.query_row(
         "SELECT NOT EXISTS (SELECT 1 FROM item WHERE board_id = ?1)
             AND NOT EXISTS (SELECT 1 FROM sprint WHERE board_id = ?1)
@@ -138,18 +143,16 @@ impl Store {
         }
         let board_id = match own {
             Some(board_id) => {
-                let (board, items) = tx
-                    .query_row(
-                        "SELECT slug, (SELECT COUNT(*) FROM item WHERE board_id = board.id)
-                         FROM board WHERE id = ?1",
-                        [board_id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
+                let board: String = tx
+                    .query_row("SELECT slug FROM board WHERE id = ?1", [board_id], |row| {
+                        row.get(0)
+                    })
                     .optional()?
                     .ok_or_else(|| StoreError::BoardNotFound(board_id.to_string()))?;
                 let is_joined = tx
                     .prepare("SELECT 1 FROM joined_board WHERE board_id = ?1")?
                     .exists([board_id])?;
+                let items = count_own_items(&tx, board_id)?;
                 if items > 0 && !is_joined {
                     return Err(StoreError::BoardHasItems { board, items });
                 }
@@ -310,11 +313,13 @@ mod tests {
         let mut store = store();
         let busy = board_with_everything(&mut store, "busy");
         store.leave_board(busy.id).expect("leave");
+        let archived = store.archive_item(busy.id, "S-2").expect("archive");
+        assert!(archived.archived_at.is_some());
         let before = contents(&store);
         let refused = store.join_board(Some(busy.id), repo(), SHOP);
         assert!(
-            matches!(&refused, Err(StoreError::BoardHasItems { board, items: 2 }) if board == "busy"),
-            "archived ones count as well: {refused:?}"
+            matches!(&refused, Err(StoreError::BoardHasItems { board, items: 1 }) if board == "busy"),
+            "archived ones count, and those from another Machine do not: {refused:?}"
         );
         assert_eq!(contents(&store), before);
 

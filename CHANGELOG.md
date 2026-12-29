@@ -346,6 +346,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   machine, also for `watch run` and the event hook. A copy that is damaged, older or wrongly
   signed is not used. One from a newer herdr-scrum is not opened, and the board names both
   versions. The database moves to schema v40. Boards that are not joined work as before.
+- A computer that has joined a board starts agents for the items that the main machine
+  dispatches to it. Each works in a worktree of its own, from the commit that the main machine
+  names, also where the clone is behind and `workspace_mode` is another one, and several start at
+  the same time. The Definition of Done, the language and the setup come from the main machine,
+  unless `[boards.<slug>.worktree]` there has its own setup; `[agent_args]` are always those of the
+  computer itself. The main machine hears that the agent has started, or why not: no open Herdr
+  session, a setup that failed, or a start that was interrupted. `item show`, `item check`, `item
+  block`, `item unblock` and `item move KEY review` work on the item there if the agent runs them,
+  although the board is read-only, and `sync` follows the agent. `docs/machines.md` says what a
+  computer needs before it gets items. The database moves to schema v43.
 - While another machine has a shared board open, the live connection sends the hub a signed
   copy within seconds whenever the board has changed, and without it the background timer does
   once a minute. The copy has only this board and no tokens, and an interrupted upload goes on
@@ -378,6 +388,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   these items, and the Facilitator sends one notification about them, once until the machine
   was back. The items keep their status, machine and place in the WIP limit, and are not your
   turn. While this computer does not reach the hub itself, it shows and reports nothing.
+- `item take-back KEY`, or `M` on the board, takes an item back from the machine that works on it,
+  also while that one is offline. The item is Ready and not assigned, so it can start here or go
+  to another machine. The other machine stops the agent once it hears of it, and keeps the
+  branch, the worktree and the commits that have not come back; late reports have no effect. The
+  board asks first, and says whether the machine is online and where the commits stay. Closing or
+  cancelling a sprint takes back what is not finished. While items are at another machine, `boards
+  unshare`, `hub revoke`, `hub disconnect` and `boards leave` are refused and name them. `hub
+  disconnect --force` is the way out when the main machine or the hub is gone for good.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 

@@ -8,8 +8,8 @@ use super::{App, clean_option};
 use crate::domain::{GoalProgress, Sprint, Status};
 use crate::herdr::Herdr;
 use crate::service::{
-    ScopeChange, ScopeSkip, apply_scope_change, refresh_workspace_summary, release_items,
-    scope_change,
+    ScopeChange, ScopeSkip, apply_scope_change, live_connection, refresh_workspace_summary,
+    release_items, scope_change,
 };
 use crate::store::SprintEdit;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -149,11 +149,12 @@ impl App {
 
         // Query the active sprint directly: the board may be showing a
         // historical sprint, whose item list must not affect this preview.
-        let items = match self
+        let items = self
             .store
-            .list_items_for_sprint(self.board.id, sprint.id, true)
-        {
-            Ok(items) => items,
+            .list_items_for_sprint(self.board.id, sprint.id, true);
+        let elsewhere = self.store.open_dispatches(self.board.id);
+        let (items, elsewhere) = match items.and_then(|items| Ok((items, elsewhere?))) {
+            Ok(both) => both,
             Err(error) => {
                 self.view.error(status_text!("close sprint: {}", error));
                 return;
@@ -163,6 +164,7 @@ impl App {
         let mut done_points = 0u32;
         let mut done_count = 0u32;
         let mut carryover_count = 0u32;
+        let mut elsewhere_count = 0u32;
         let mut archived_count = 0u32;
         let mut archived_points = 0u32;
         for item in &items {
@@ -178,7 +180,10 @@ impl App {
                     archived_count += 1;
                     archived_points += item.points.unwrap_or(0);
                 }
-                _ => carryover_count += 1,
+                _ => {
+                    carryover_count += 1;
+                    elsewhere_count += u32::from(elsewhere.contains_key(&item.id));
+                }
             }
         }
 
@@ -193,6 +198,7 @@ impl App {
             done_points,
             done_count,
             carryover_count,
+            elsewhere_count,
             archived_count,
             archived_points,
             goal: sprint.goal,
@@ -212,6 +218,7 @@ impl App {
             .close_sprint_with_goal(self.board.id, goal_met, None)
         {
             Ok(summary) => {
+                live_connection::wake(&self.store);
                 let herdr = Herdr::new();
                 let mode = self.workspace_mode();
                 let left_open = release_items(&herdr, &self.store, &summary.carryover, mode);

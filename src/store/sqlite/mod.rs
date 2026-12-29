@@ -36,6 +36,7 @@ mod machines;
 mod merge_queue;
 mod messages;
 mod metrics;
+mod received;
 mod relations;
 mod restore;
 mod reviews;
@@ -46,6 +47,7 @@ mod sprint_close;
 mod sprint_plan;
 mod sprints;
 mod start_queue;
+mod take_back;
 mod transitions;
 mod turns;
 mod upgrade_backup;
@@ -72,6 +74,7 @@ pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprint_plan::ReusedItem;
 pub use self::sprints::{SprintEdit, SprintFilter};
 pub use self::start_queue::{NewQueuedStart, NewStarts};
+pub use self::take_back::ItemElsewhere;
 #[cfg(test)]
 pub use self::test_support::{
     connect_to_sample_hub, dispatched_to_mini, link_in_session, received_from_mac,
@@ -275,6 +278,7 @@ mod tests {
             include_str!("machines.rs"),
             include_str!("messages.rs"),
             include_str!("metrics.rs"),
+            include_str!("received.rs"),
             include_str!("relations.rs"),
             include_str!("restore.rs"),
             include_str!("reviews.rs"),

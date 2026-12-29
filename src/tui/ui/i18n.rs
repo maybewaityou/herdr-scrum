@@ -99,6 +99,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::DependencyAdded => "添加依赖",
         EventKind::DependencyRemoved => "移除依赖",
         EventKind::MachineChanged => "分配机器",
+        EventKind::TakenBack => "收回",
         EventKind::Blocked => "阻塞",
         EventKind::Unblocked => "解除阻塞",
         EventKind::AgentSync => "同步 Agent",
@@ -827,6 +828,7 @@ translations! {
         "reviewer {} exited without a verdict" => "审核者 {} 没有给出结论就退出了",
         "the item was reported again" => "工作项又报告了完工",
         "{} ahead" => "前面 {} 项",
+        "dispatched again by the main machine of its board" => "看板的主机又派发了一次",
         "taken out of the Merge Queue" => "已从合并队列中移出",
         "waits for {}" => "等 {}",
         "waits until In Progress has room" => "等“进行中”有空位",
@@ -1036,6 +1038,9 @@ translations! {
         "Close {}?" => "关闭 {}?",
         "{} done item(s) · {} points counted as velocity" => "{} 个已完成项 · {} 点计入速率",
         "{} unfinished item(s) return to the backlog" => "{} 个未完成项返回 Backlog",
+        "{} of them are taken back from other machines, whose agents stop" => {
+            "其中 {} 个从其他机器收回，那里的 Agent 会停下"
+        }
         "{} archived item(s) stay archived ({} points)" => "{} 个已归档项保持归档({} 点)",
         "Current work" => "当前工作",
         "All items" => "全部工作项",
@@ -1107,6 +1112,8 @@ translations! {
         "assigned to {}" => "分配给 {}",
         "reassigned from {} to {}" => "从 {} 改派给 {}",
         "no longer assigned to {}" => "不再分配给 {}",
+        "taken back from {}" => "从 {} 收回",
+        "the main machine of the board took it back" => "看板的主机把它收回了",
         "the tab of {} stays open in the Herdr session {}"
         | "the tabs of {} stay open in the Herdr session {}" => {
             "{} 的标签页留在 Herdr 会话 {} 里，没有关闭"
@@ -1481,7 +1488,46 @@ translations! {
         "{} is linked to {} on this computer; unlink it first ({})" => {
             "{} 在这台电脑上关联了 {}；请先解除关联（按 {}）"
         }
-        "{} has been dispatched to {}" => "{} 已派发给机器 {}",
+        "{} has been dispatched to {}; take it back first (select it and press {})" => {
+            "{} 已派发给机器 {}；请先收回（选中它并按 {}）"
+        }
+        "{} is not at another machine" => "{} 不在别的机器上",
+        "{} is not at another machine any more." => "{} 已经不在别的机器上了。",
+        "Take back" => "收回",
+        "Take back {} from {}?" => "收回 {}（现在在 {} 上）？",
+        "take back: {}" => "收回：{}",
+        "{} stays where it is" => "{} 留在原处",
+        "{} is taken back from {}; it is Ready now" => "已收回 {}（原来在 {} 上）；它回到了“就绪”",
+        "{} is online, and the agent there is about to start." => "{} 在线，那里的 Agent 即将启动。",
+        "{} is online, and the agent there is at work." => "{} 在线，那里的 Agent 正在工作。",
+        "{} is online, and the agent there is blocked." => "{} 在线，那里的 Agent 被阻塞了。",
+        "{} is online, and the agent there has ended its work." => {
+            "{} 在线，那里的 Agent 已结束工作。"
+        }
+        "{} has been offline for {}. Whether the agent there is still at work is unknown." => {
+            "{} 已离线 {}，不知道那里的 Agent 是否还在工作。"
+        }
+        "Whether {} is online and the agent there is still at work is unknown." => {
+            "不知道 {} 是否在线，也不知道那里的 Agent 是否还在工作。"
+        }
+        "The agent is stopped. Its worktree and its branch stay on {}." => {
+            "Agent 会停下，它的 worktree 和分支留在 {} 上。"
+        }
+        "Once {} hears of this, it stops the agent. The worktree and the branch stay there. What the agent reports until then has no effect any more." => {
+            "{} 得知后会停下 Agent，worktree 和分支留在那里。在那之前，Agent 的报告不再起作用。"
+        }
+        "Commits since the last report have not come back. They stay on {}, on the branch {}. Those that were reported are on this computer too." => {
+            "上次报告之后的提交没有送回来，留在 {} 的分支 {} 上。报告过的提交这台电脑上也有。"
+        }
+        "No commits have come back so far. They stay on {}, on the branch {}." => {
+            "还没有送回来过提交，它们留在 {} 的分支 {} 上。"
+        }
+        "{} goes back to Ready. It can then be started here or on another machine." => {
+            "{} 回到“就绪”，之后可以在这台电脑或别的机器上启动。"
+        }
+        "{} leaves Review for Ready. If its result is good, accept it instead." => {
+            "{} 会离开“评审”，回到“就绪”。如果结果没有问题，请改为接受它。"
+        }
         "{} came from the main machine of its board, which accepts and merges it" => {
             "{} 是主机派发到这台电脑的，由主机接受并合并"
         }

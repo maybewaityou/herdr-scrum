@@ -224,7 +224,9 @@ read-only · main machine mac offline 5m · as of 14:02
 - It is also refused if this repository already has items on this computer, because you would
   not see them any more. The command says how many there are and how to make room: archive or
   delete that board, or move the items to another one.
-- `boards leave` deletes the copy and brings back what was there before.
+  Items that [came from the main machine](#have-agents-work-on-another-machine) do not count.
+- `boards leave` deletes the copy and brings back what was there before. Agents that the main
+  machine still waits for are not started any more.
 
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
 and charts. Each key and command that would change something is refused and says on which
@@ -232,8 +234,9 @@ machine to do it. Commands that only read, such as `item list`, `item show`, `st
 `report`, read the copy, and say on the standard error from when it is.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
-notifications, reminders and backups are up to the main machine alone. Keys, language, colours
-and WIP limits are those of the computer that you are looking at.
+notifications, reminders and backups are up to the main machine alone. The only agents there are
+those that [work for it](#have-agents-work-on-another-machine). Keys, language, colours and WIP
+limits are those of the computer that you are looking at.
 
 **How new it is.** While the board is open, a change on the main machine appears within seconds.
 What you have selected and opened stays as it is. The time in the header is that of the last
@@ -309,7 +312,107 @@ The reason is only known on the other machine, so ask there:
 - A machine gets at most 64 MB at once. If it lacks more, fetch the commits there with Git, and
   run `boards join` again, which tells the main machine what is there now.
 
+## Have agents work on another machine
+
+The main machine can dispatch an item to a computer that has [joined its
+board](#open-a-board-on-another-machine). That computer starts an agent on it by itself, and
+tells the main machine whether it has started. Reviews, merges and what is Done stay with the
+main machine.
+
+### Get a computer ready for it
+
+Before a computer gets its first item, make sure that it has:
+
+- **A clone of the repository** in which you have run `boards join`. It need not be up to date.
+- **The agent**, installed and logged in. Start it there once yourself, because some ask
+  something the first time.
+- **Herdr, open** in the session in which you have run `herdr-scrum watch install`. The agents
+  start in that session, whichever others are open.
+- **Its own [`[agent_args]`](working-with-agents.md#agent-kinds-and-arguments).** Those of the
+  main machine are never sent. Without the arguments that skip confirmation, the agent stops at
+  its first question and waits for somebody at that computer.
+- **The files that Git ignores** and the work needs, such as `.env`. Put them into the clone
+  there, and name them in [`.worktreeinclude`](working-with-agents.md#prepare-a-worktree), so that
+  every worktree gets them. The tools that the setup and the checks use have to be there as well.
+
+### How an item starts there
+
+- It always has a worktree of its own, whatever `workspace_mode` says there, and begins at the
+  commit that the main machine names, also where the branch `main` of that clone [is
+  older](#the-base-branch-on-every-machine). In the end the agent merges `hub/main`, which is
+  what has come from the main machine.
+- Several items start at the same time, each in its own tab. One whose setup is slow or fails does
+  not hold up the others, and the WIP limit there does not either.
+- The Definition of Done, the time limit of its checks, the language and the setup command come
+  from the main machine. Only `[agent_args]` and a custom brief are those of the computer itself.
+- If the setup has to be another one there, put it into the
+  [configuration](configuration.md) of that computer, under the name of the board. It then
+  replaces that of the main machine. A setup for all boards there does not:
+
+  ```toml
+  [boards.demo.worktree]
+  setup = "pnpm install --offline"
+  ```
+
+- The agent uses the same commands as always. `item show`, `item check`, `item block`, `item
+  unblock` and `item move KEY review` work on the item as that computer has it, as long as they
+  come from the pane of the agent or its worktree. Everybody else there sees the copy.
+
+### When it does not start
+
+The main machine hears that it has not started, and why: the Herdr session is not open, the setup
+has failed, with the end of its output, or the start was interrupted, for example because the
+computer was switched off. Nothing goes on there by itself then, and an agent that was only half
+started is closed.
+
+If the clone lacks commits that the work builds on, the main machine hears instead which ones are
+there, so that it can send the rest.
+
+If the main machine dispatches the item again, the new one counts. An earlier agent of the item is
+closed there, and the next one goes on with what is in the worktree.
+
+## Take an item back
+
+An item that another machine works on can come back at any time, also while that machine is
+offline:
+
+```bash
+herdr-scrum item take-back S-12
+```
+
+On the board, select the item and press `M`. The board first says whether the machine is
+online, whether the agent there is at work and where its commits stay.
+
+- **The item is Ready at once**, and not assigned any more. You can start it here or on another
+  machine. This also goes for an item in Review; if its result is good, accept it instead. While
+  a reviewer or a finalizer works on it, cancel that first.
+- **The other machine stops the agent** once it hears of this. That takes seconds with the
+  [live connection](facilitator-and-notifications.md#live-connection), and a minute or two
+  without it. If it is offline, it does so when it is back. What the agent reports until then has
+  no effect.
+- **Commits that have not come back stay there**, on the branch of the item, such as
+  `scrum/demo/s-12`, with its worktree and what is not committed in it. The command and the board
+  name the branch.
+- If commits have come back before, for example with a report, the next agent goes on with them:
+  it starts in a worktree on the same branch. If not, the item starts as the settings of the
+  board say.
+- When you [close or cancel a sprint](sprints.md#timebox-scope-and-flow), its unfinished items are
+  taken back as well. Moving an item to Ready or Backlog by hand does not take it back, and is
+  refused.
+
+**Before you end the connection.** On the main machine, `boards unshare`, `hub revoke` and
+`hub disconnect` are refused while items are at another machine, because they would wait for a
+report that never comes. So are `boards leave` and `hub disconnect` on that machine. The commands
+list the items, and what to run for them. For `hub revoke`, only those at the machine that you
+remove count.
+
+If the main machine or the hub is gone for good, nobody can take the items back. Then run
+`herdr-scrum hub disconnect --force` on the other machine: it stops the agents of these items and
+keeps their branches.
+
 ## Remove a machine
+
+[Take back](#take-an-item-back) the items that are at the machine first.
 
 On the first machine, `hub revoke` has the hub accept nothing any more from another one:
 

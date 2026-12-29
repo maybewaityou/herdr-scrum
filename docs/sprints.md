@@ -212,7 +212,8 @@ points; you pick the number with `item edit KEY --points N`.
 
 - **Close**: `sprint close` returns unfinished sprint items to the backlog and records
   velocity. Archived unfinished items are left archived (with their sprint and status
-  intact) and reported separately instead of being reopened.
+  intact) and reported separately instead of being reopened. Items that are at another machine
+  are [taken back](machines.md#take-an-item-back), also when the sprint is cancelled.
 - **Cancel**: `sprint cancel --reason "..."` ends the active sprint early when
   its goal became obsolete. Unfinished work returns to the backlog (with a
   `sprint_cancelled` event), Done work stays with the sprint, and the sprint

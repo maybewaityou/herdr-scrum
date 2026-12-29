@@ -75,9 +75,13 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
             agent,
             keymap.label(KeyAction::Unlink)
         ),
-        StoreError::Dispatched { key, machine } => {
-            status_text!("{} has been dispatched to {}", key, machine)
-        }
+        StoreError::Dispatched { key, machine } => status_text!(
+            "{} has been dispatched to {}; take it back first (select it and press {})",
+            key,
+            machine,
+            keymap.label(KeyAction::Assign)
+        ),
+        StoreError::NotDispatched(key) => status_text!("{} is not at another machine", key),
         StoreError::DecidedElsewhere(key) => status_text!(
             "{} came from the main machine of its board, which accepts and merges it",
             key
