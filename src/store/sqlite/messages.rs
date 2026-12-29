@@ -88,8 +88,8 @@ pub(super) fn send_in_tx(
     Ok(id)
 }
 
-/// Forget what was to be sent for a board, or for all, and what other Machines have said
-/// about it.
+/// Forget what was to be sent for a board, or for all, what other Machines have said about it,
+/// and how its Base Branch gets to them.
 pub(super) fn forget_messages(
     tx: &Transaction<'_>,
     hub_board_id: Option<&str>,
@@ -97,6 +97,8 @@ pub(super) fn forget_messages(
     for (table, those) in [
         ("outgoing_message", ""),
         ("machine_commits", ""),
+        ("sent_base", ""),
+        ("received_base", ""),
         ("incoming_message", "state = 'waiting' AND"),
     ] {
         let delete = format!("DELETE FROM {table} WHERE {those} (?1 IS NULL OR hub_board_id = ?1)");

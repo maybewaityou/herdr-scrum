@@ -3,6 +3,7 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 use anyhow::{Context, bail};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
+use super::base_branches;
 use super::context::as_of;
 use super::watch::ago;
 use crate::cli::{HubArgs, HubCommand, HubConnectArgs, HubNameArgs, HubStatusArgs};
@@ -25,6 +26,7 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::Invite(args) => invite(args),
         HubCommand::Revoke(args) => revoke(args),
         HubCommand::Disconnect => disconnect(),
+        HubCommand::Follow(args) => base_branches::run(args),
         HubCommand::Run => stay_connected(),
     }
 }
@@ -101,8 +103,12 @@ fn connection_works(timer: &TimerStatus) -> bool {
 fn status(args: HubStatusArgs) -> anyhow::Result<()> {
     let mut store = Store::open_default_for_reading().context("open scrum database")?;
     let status = hub::status(&mut store)?;
+    let config = Config::try_load().unwrap_or_default();
     if args.json {
-        let json = status_json(status.as_ref());
+        let mut json = status_json(status.as_ref());
+        if let Some(status) = &status {
+            add_base_branches(&mut json, status, &store, &config);
+        }
         println!("{}", serde_json::to_string_pretty(&json)?);
         return Ok(());
     }
@@ -133,13 +139,30 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
         }
         print_machines(link);
     }
-    print_shared_boards(&status.shared);
-    print_joined_boards(&status.joined);
+    print_shared_boards(&status.shared, &store, &config);
+    print_joined_boards(&status.joined, &store);
     Ok(())
 }
 
-/// When the Hub last got a copy of each board that is shared from here, and why not since.
-fn print_shared_boards(boards: &[SharedBoard]) {
+fn add_base_branches(
+    json: &mut serde_json::Value,
+    status: &HubStatus,
+    store: &Store,
+    config: &Config,
+) {
+    for (index, board) in status.shared.iter().enumerate() {
+        json["shared_boards"][index]["base_branch"] =
+            base_branches::json_elsewhere(store, board, config);
+    }
+    for (index, board) in status.joined.iter().enumerate() {
+        json["joined_boards"][index]["base_branch"] =
+            base_branches::json_here(store, &board.joined);
+    }
+}
+
+/// When the Hub last got a copy of each board that is shared from here, and why not since, and
+/// how far the other Machines are with its Base Branch.
+fn print_shared_boards(boards: &[SharedBoard], store: &Store, config: &Config) {
     if boards.is_empty() {
         return;
     }
@@ -157,11 +180,15 @@ fn print_shared_boards(boards: &[SharedBoard]) {
             let failed = ago(now.duration_since(problem.at));
             println!("    {:<slug$}  WARNING {failed} ago: {}", "", problem.text);
         }
+        for line in base_branches::lines_elsewhere(store, board, config) {
+            println!("    {:<slug$}  {line}", "");
+        }
     }
 }
 
-/// From when the copy is that this computer has of each board that it has joined.
-fn print_joined_boards(boards: &[JoinedStatus]) {
+/// From when the copy is that this computer has of each board that it has joined, and how far
+/// the Base Branch is here.
+fn print_joined_boards(boards: &[JoinedStatus], store: &Store) {
     if boards.is_empty() {
         return;
     }
@@ -181,6 +208,9 @@ fn print_joined_boards(boards: &[JoinedStatus]) {
         println!("    {name:<slug$}  on {main_machine}, {copy}");
         if let Some(trouble) = &board.trouble {
             println!("    {:<slug$}  WARNING {trouble}", "");
+        }
+        if let Some(line) = base_branches::line_here(store, &board.joined) {
+            println!("    {:<slug$}  {line}", "");
         }
     }
 }
