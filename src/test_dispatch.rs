@@ -82,7 +82,7 @@ fn item(conn: &Connection, key: &str) -> (i64, Option<String>) {
     found.unwrap_or_else(|error| panic!("the item {key}: {error}"))
 }
 
-fn is_started(conn: &Connection, item: i64) {
+fn is_started(conn: &Connection, item: i64, note: &str) {
     let start = "UPDATE item SET status = 'in_progress', agent_name = ?2, always_worktree = 1,
                                  base_branch = 'main'
                  WHERE id = ?1";
@@ -91,7 +91,7 @@ fn is_started(conn: &Connection, item: i64) {
         "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
          VALUES (?1, {NOW}, 'started', 'ready', 'in_progress', ?2)"
     );
-    conn.execute(&event, params![item, AGENT]).expect("history");
+    conn.execute(&event, params![item, note]).expect("history");
 }
 
 /// On the Main Machine: the item `key` of a Shared Board is at the Machine called `machine`,
@@ -134,7 +134,7 @@ pub fn dispatched(conn: &Connection, key: &str, machine: &str) -> TestDispatch {
     let assign = "UPDATE item SET machine = ?2 WHERE id = ?1";
     conn.execute(assign, params![item, machine])
         .expect("assign");
-    is_started(conn, item);
+    is_started(conn, item, &format!("{AGENT} on {machine}"));
     dispatch
 }
 
@@ -163,5 +163,5 @@ pub fn received(conn: &Connection, dispatch: &TestDispatch) {
     .expect("the dispatch");
     let link = "UPDATE item SET workspace_id = 'w1', pane_id = ?2 WHERE id = ?1";
     conn.execute(link, params![item, PANE]).expect("link");
-    is_started(conn, item);
+    is_started(conn, item, AGENT);
 }

@@ -39,6 +39,7 @@ diff_command = "git diff {base}...{branch}"   # 默认值
 - 默认命令显示接受后会合并的内容,因此不包含未提交的改动。
 - 只有以 `worktree` 模式启动的工作项才有可以比较的分支。worktree 移除后,不含 `{worktree}` 的命令仍然可用,改在主检出中运行。对于 Done 工作项,如果你的命令需要 worktree,`D` 会改用默认命令。
 - 对于由收尾 Agent 合并的 Done 工作项,`{base}` 和 `{branch}` 是那次合并的两个父提交,因此默认命令显示合并带进来的改动;分支本身这时已经删除。如果 `[finalize] merge_args` 让合并变成了快进,就没有合并提交可以依据,`D` 会提示这一点。
+- 工作项由[另一台机器](machines.zh-CN.md#查看那里的工作)上的 Agent 处理时,提交随它的完工报告送回。在那之前,`D` 会说明它们在哪台机器上。
 - 命令失败,或在两秒内结束时(diff 不满一屏时分页器会直接退出),窗格会等你按 Enter 再关闭。
 
 想逐行写评论,并把评论作为 Rework 退回,可以使用 [`plannotator-tui`](https://github.com/plannotator/plannotator-tui):

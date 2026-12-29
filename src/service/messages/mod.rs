@@ -12,12 +12,16 @@
 //! None waits for long either. Whoever handles one only writes to the database, see
 //! [`Handler`]. Files go in chunks, and between two of them everything else is passed on.
 
+mod agents;
 pub(super) mod base;
 pub(super) mod commits;
 pub(super) mod files;
 mod handlers;
+mod not_started;
+pub(super) mod prompts;
 mod report;
 mod start;
+mod started;
 pub(super) mod stop;
 #[cfg(test)]
 mod tests;
@@ -33,8 +37,9 @@ pub(super) use self::files::Files;
 pub(super) use self::handlers::Handlers;
 use super::hub::{LIMIT, SOON};
 use super::live_connection;
-use super::notify::{notification_title, notify};
+use super::notify::{Undelivered, announce, notification_title, notify};
 use crate::config::Config;
+use crate::domain::dispatch::START;
 use crate::domain::{
     Failure, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Outcome, Outgoing, Topic,
 };
@@ -78,6 +83,17 @@ pub(super) fn send(store: &mut Store, message: &NewMessage<'_>) -> Result<String
     let id = store.send_message(message)?;
     live_connection::wake(store);
     Ok(id)
+}
+
+/// Tell the human at once what the messages that were handled mean for them. Without this, it
+/// takes until the next sync if nobody has the board open. That sync also sends what could not
+/// be sent here, and says why if it cannot either.
+pub(super) fn announce_shared(store: &Store, config: &Config) {
+    for board in store.list_boards().unwrap_or_default() {
+        if let Ok(Some(_)) = store.shared_board(board.id) {
+            let _ = announce(store, &board, config, Undelivered::LeaveToSync);
+        }
+    }
 }
 
 /// Passes on the messages of this computer during one step. Only one process at a time does so.
@@ -258,10 +274,11 @@ impl<'a> Exchange<'a> {
             ),
             error => {
                 let text = format!("{what} to {to} was not sent: {error}");
-                self.tell(&text);
+                self.tell_unless_dispatch(message, &text);
                 text
             }
         };
+        prompts::refused(store, message, error)?;
         Ok(store.message_is_refused(&message.id, text)?)
     }
 
@@ -278,7 +295,7 @@ impl<'a> Exchange<'a> {
         let Some(file) = self.files.read(name)? else {
             let what = describe(&message.kind, message.key.as_deref());
             let text = format!("{what} was not sent: its file is not there any more");
-            self.tell(&text);
+            self.tell_unless_dispatch(message, &text);
             return Ok(store.message_is_refused(&message.id, text)?);
         };
         let hub = self.hub.within(EXCHANGE_LIMIT + LIMIT);
@@ -380,6 +397,13 @@ impl<'a> Exchange<'a> {
             self.tell(&text);
         }
         Ok(())
+    }
+
+    /// An item that was not dispatched after all is up to the human, who is told of that.
+    fn tell_unless_dispatch(&self, message: &Outgoing, text: &str) {
+        if message.kind != START {
+            self.tell(text);
+        }
     }
 
     /// Tell the human, once, what no later step repeats.

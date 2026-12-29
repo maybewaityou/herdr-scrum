@@ -10,7 +10,7 @@ use crate::test_dispatch::{self, TestDispatch, dispatched, received};
 use crate::test_hub::TestHub;
 use crate::watch::Home;
 
-fn database(home: &Home) -> Connection {
+pub fn database(home: &Home) -> Connection {
     Connection::open(home.path("state/scrum.db")).expect("open database")
 }
 
@@ -21,7 +21,7 @@ fn refused(home: &Home, args: &[&str]) -> String {
     String::from_utf8(output.stderr).expect("utf-8")
 }
 
-fn item(home: &Home, key: &str) -> Value {
+pub fn item(home: &Home, key: &str) -> Value {
     let shown = home.ok(&["item", "show", key, "--json"]);
     let shown: Value = serde_json::from_str(&shown).expect("json");
     shown["item"].clone()

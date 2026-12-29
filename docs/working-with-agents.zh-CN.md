@@ -4,7 +4,7 @@
 
 ## 启动工作项
 
-`item start` 要求工作项处于 **Ready** 状态,且看板关联了仓库。它为工作项打开一个标签页,在其中启动 Agent,并发送生成的[任务简报](#任务简报)。在哪个工作区、哪份检出里启动,由[工作区模式](#工作区模式)决定。分配给其他[机器](commands.zh-CN.md#机器)的工作项不能在这里启动。
+`item start` 要求工作项处于 **Ready** 状态,且看板关联了仓库。它为工作项打开一个标签页,在其中启动 Agent,并发送生成的[任务简报](#任务简报)。在哪个工作区、哪份检出里启动,由[工作区模式](#工作区模式)决定。分配给另一台机器的工作项,或者加了 `--on NAME` 时,[在那台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项)。
 
 使用 `--dry-run` 可以只查看提示词和标签而不改动任何东西。将工作项移回 Ready(或 Backlog/Cancelled)会清除其关联;在共享模式下,受管理的标签页也会关闭。若关联的 Agent 已不存在,该失效关联会被自动清除,而不会阻塞下一次启动。
 
@@ -163,11 +163,13 @@ Codex 的回答对整个仓库有效,包括所有工作项的 worktree,所以每
 
 `item prompt` 会向已关联到工作项的 Agent 发送后续消息,并记录一条 `prompted` 事件。`--from-file -` 从标准输入读取。工作项没有关联 Agent,或它的 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里时会失败;遇到 `agent_blocked` 或 `agent_prompt_stalled` 时**不会**自动重试,请先检查窗格再重发。TUI 的 `p` 键打开消息输入框,并在后台发送。没有送达时看板会说明原因,再按 `p` 可以取回写好的内容;直到这个工作项有消息送达,或者你退出看板。
 
+Agent 在[另一台机器上](machines.zh-CN.md#给那里的-agent-发消息)工作时,消息会发到那里,命令会说明是哪台机器,但不等 Agent 收到。
+
 `item prompt --capture`(可写作 `--capture 80`)还会在发送后读取 Agent 的最近输出(默认 40 行),记录为 `agent_output` 事件,上限 2 KB。`sync --capture` 会对每个状态发生变化的工作项做同样的事。捕获失败只会告警,不会让 prompt 或 sync 失败。两类事件都会出现在 TUI 详情浮层和 `item show --json` 中。
 
 ## 跳到工作项的 Agent
 
-`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里。
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里、在[另一台机器](machines.zh-CN.md#查看那里的工作)上。
 
 ## 工作项怎样跟随 Agent
 
@@ -176,6 +178,8 @@ Codex 的回答对整个仓库有效,包括所有工作项的 worktree,所以每
 Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
 
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
+
+工作项的 Agent 也可能在[另一台机器](machines.zh-CN.md#agent-在另一台机器上工作时)上。这时由那台机器说明它的状态,主机上的 `sync` 不会改动这个工作项。
 
 ## 多个 Herdr 会话
 

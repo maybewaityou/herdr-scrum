@@ -65,6 +65,9 @@ diff_command = "git diff {base}...{branch}"   # default
   commits that its merge joined, so the default shows what the merge brought in. The
   branch itself is gone by then. If `[finalize] merge_args` made it a fast-forward,
   there is no merge commit to go by, and `D` says so.
+- The commits of an item that an agent does on [another
+  machine](machines.md#look-at-the-work-there) come here with its Completion Report. Until
+  then `D` says on which machine they are.
 - The pane waits for Enter if the command fails or ends within two seconds, as a pager
   does when the diff fits on the screen.
 

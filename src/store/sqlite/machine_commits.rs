@@ -37,13 +37,6 @@ impl Handling<'_> {
 impl Store {
     /// The commits that a Machine has of a board, as far as it has said so: first the one that
     /// its Base Branch is at. Empty if it has not said anything.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "S-113 is the first item that sends commits to another Machine"
-        )
-    )]
     pub fn commits_of_machine(
         &self,
         hub_board_id: &str,

@@ -11,6 +11,7 @@ use anyhow::Context;
 use crate::config::WorkspaceMode;
 use crate::domain::{Board, Item, ItemFinalize, Status};
 use crate::herdr::{Agent, Herdr};
+use crate::service::live_connection;
 use crate::service::refresh_item_badges;
 use crate::service::sessions::gone_sessions;
 use crate::store::{AgentStateUpdate, AgentSyncChange, Store, StoreError};
@@ -115,16 +116,21 @@ pub fn sync_agents(
 /// Call [`begin`](Self::begin) before the change and [`finish`](Self::finish)
 /// after it. The agents are read first and the lock is held in between, so an
 /// event hook for anything they do later finds the wait settled.
+///
+/// That of an item at another Machine is not read here. What that has said last still holds,
+/// because it says so as soon as something changes.
 pub(super) struct HandBack {
-    /// `None` if none of the items has an agent.
+    /// `None` if none of the items has an agent on this computer.
     seen: Option<anyhow::Result<Observation>>,
 }
 
 impl HandBack {
     pub(super) fn begin(store: &Store, herdr: &Herdr, items: &[Item]) -> Self {
-        let any_agent = items
-            .iter()
-            .any(|item| item.pane_id.is_some() || item.agent_name.is_some());
+        let any_agent = items.iter().any(|item| {
+            // If the database does not say, the change that follows says why.
+            (item.pane_id.is_some() || item.agent_name.is_some())
+                && !matches!(store.open_dispatch(item.id), Ok(Some(_)))
+        });
         Self {
             seen: any_agent.then(|| Observation::new(store, herdr)),
         }
@@ -141,28 +147,25 @@ impl HandBack {
             .filter(|item| item.awaiting_agent_work)
             .map(|item| item.key.as_str())
             .collect();
-        let (Some(seen), Some(board_id)) = (self.seen, items.first().map(|item| item.board_id))
-        else {
+        let Some(board_id) = items.first().map(|item| item.board_id) else {
             return Vec::new();
         };
         if waiting.is_empty() {
             return Vec::new();
         }
 
-        let changes = seen.and_then(|seen| {
-            Ok(store.apply_agent_states_to_waiting(board_id, &waiting, &seen.updates)?)
-        });
+        let mut changes = store
+            .follow_told_states(board_id, &waiting)
+            .map_err(anyhow::Error::from);
+        if let Some(seen) = self.seen {
+            changes = changes.and_then(|mut changes| {
+                let updates = &seen?.updates;
+                changes.extend(store.apply_agent_states_to_waiting(board_id, &waiting, updates)?);
+                Ok(changes)
+            });
+        }
         let warnings = match changes {
-            Ok(changes) => changes
-                .iter()
-                .filter(|change| change.to == Status::Blocked)
-                .map(|change| {
-                    format!(
-                        "{} is Blocked: its agent is Waiting for Approval",
-                        change.key
-                    )
-                })
-                .collect(),
+            Ok(changes) => changes.iter().filter_map(back_again).collect(),
             Err(error) => vec![format!(
                 "cannot tell whether the agent of {} is working: {error:#}; \
                  if it is, run `sync` before it stops, or the board will miss that",
@@ -175,6 +178,26 @@ impl HandBack {
             }
         }
         warnings
+    }
+}
+
+/// Why an item did not stay In Progress. That its agent goes on is no news.
+fn back_again(change: &AgentSyncChange) -> Option<String> {
+    let on = change
+        .machine
+        .as_ref()
+        .map(|machine| format!(" on {machine}"));
+    let on = on.unwrap_or_default();
+    match change.to {
+        Status::Blocked => Some(format!(
+            "{} is Blocked: its agent{on} is Waiting for Approval",
+            change.key
+        )),
+        Status::Review => Some(format!(
+            "{} is in Review again: its agent{on} has exited",
+            change.key
+        )),
+        _ => None,
     }
 }
 
@@ -206,13 +229,18 @@ fn apply(
         aborted_finalizes: store.abort_stale_finalizes(board.id, updates)?,
         stopped_finalizes: store.record_stopped_finalizers(board.id, updates)?,
     };
+    let mut is_news = store.tell_agent_states(board.id, updates)?;
     for session in gone {
         let items = store.apply_gone_session(board.id, session)?;
         changes.items.extend(items);
+        is_news |= store.tell_gone_session(board.id, session)?;
         let reviews = store.abort_reviews_of_gone_session(board.id, session)?;
         changes.aborted_reviews.extend(reviews);
         let finalizes = store.abort_finalizes_of_gone_session(board.id, session)?;
         changes.aborted_finalizes.extend(finalizes);
+    }
+    if is_news {
+        live_connection::wake(store);
     }
     Ok(changes)
 }
@@ -252,7 +280,7 @@ pub fn refresh_changed_badges(
 }
 
 /// How the agent of each item of a board is doing, by the id of the item. `agents` are
-/// those of this Herdr session.
+/// those of this Herdr session. For an item at another Machine, it is what that has said last.
 ///
 /// An item whose agent is in another session has no status here, just like one whose agent
 /// is gone: the agent with the same pane id is somebody else's.
@@ -266,7 +294,8 @@ pub fn agent_statuses(
         .filter_map(|agent| Some((agent.pane_id.as_deref()?, agent.agent_status.as_deref()?)))
         .collect();
     let panes = store.panes_in_this_session(board.id)?.into_iter();
-    Ok(panes
-        .filter_map(|(item_id, pane)| Some((item_id, by_pane.get(&*pane)?.to_string())))
-        .collect())
+    let here =
+        panes.filter_map(|(item_id, pane)| Some((item_id, by_pane.get(&*pane)?.to_string())));
+    let elsewhere = store.told_agent_statuses(board.id)?;
+    Ok(here.chain(elsewhere).collect())
 }

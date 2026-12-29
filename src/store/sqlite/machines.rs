@@ -168,7 +168,7 @@ impl Store {
     }
 
     /// The keys of the items that are [being worked on](Item::is_being_worked_on) on each
-    /// Machine that has any.
+    /// Machine that has any, or that were dispatched there and are about to be.
     pub fn work_by_machine(
         &self,
         board_id: i64,
@@ -176,7 +176,10 @@ impl Store {
         let mut stmt = self.conn.prepare_cached(
             "SELECT machine, key FROM item
              WHERE board_id = ?1 AND machine IS NOT NULL AND archived_at IS NULL
-               AND status IN ('in_progress', 'blocked')
+               AND (status IN ('in_progress', 'blocked')
+                    OR EXISTS (SELECT 1 FROM dispatch d
+                               WHERE d.item_id = item.id AND d.ended_at IS NULL
+                                 AND d.started_at IS NULL))
              ORDER BY id",
         )?;
         let rows = stmt.query_map([board_id], |row| Ok((row.get(0)?, row.get(1)?)))?;

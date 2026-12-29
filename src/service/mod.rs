@@ -12,6 +12,7 @@ mod command_path;
 mod completion;
 mod delete_board;
 pub mod diff;
+mod dispatch;
 pub mod dod;
 pub mod edit;
 pub mod facilitator;
@@ -76,12 +77,18 @@ pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_rou
 pub use cleanup::cleanup_finished_rounds;
 pub use delete_board::{Backups, delete_board, guard_unused};
 pub use diff::show_diff;
+pub use dispatch::{
+    DispatchOptions, DispatchOutcome, StartPlan, dispatch_planned, guard_presence, plan_starts,
+    split_by_place,
+};
 pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
 pub use focus::{FocusError, focus_item};
 pub use follow_up::file_follow_up;
+pub use messages::prompts::{PassedOn, deliver_prompts};
 pub use moves::{
-    MoveOptions, MoveOutcome, move_many, move_one, report_completion, request_merge, unblock_item,
+    MoveOptions, MoveOutcome, block_item, move_many, move_one, report_completion, request_merge,
+    unblock_item,
 };
 pub use notify::{Undelivered, announce, your_turns};
 pub use overview::{BoardOverview, JoinedOverview, board_overview, joined_overview};
@@ -90,7 +97,11 @@ pub use planner::{
     run_turn, save_requirements_doc, validate_requirements_document,
 };
 pub use prepare::PreparationStep;
-pub use prompt::{PromptNotRecorded, PromptOutcome, prompt_item, truncate_output};
+#[cfg(test)]
+pub use prompt::prompt_item;
+pub use prompt::{
+    PromptNotRecorded, PromptOutcome, Prompted, agent_elsewhere, send_prompt, truncate_output,
+};
 pub use refusal::{NotStartable, Refusal, is_cancelled_start};
 pub use release::{LeftOpen, release_item, release_items};
 pub use repo_board::{
@@ -108,7 +119,7 @@ pub use standup::{
 };
 pub use start::{
     ReviewOptions, StartOptions, StartOutcome, StartUpdate, request_review, start_item,
-    start_items, startable_items, unknown_prompt_placeholders,
+    start_items, unknown_prompt_placeholders,
 };
 pub use start_queue::{
     QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts, start_claimed,

@@ -15,7 +15,7 @@ use super::{Exchange, LIMIT};
 use crate::domain::{
     Incoming, MESSAGE_FORMAT, NewMessage, Outcome, ReceivedBase, SentBase, SharedBoard,
 };
-use crate::hub::ListedBoard;
+use crate::hub::{ListedBoard, Withdrawn};
 use crate::service::base_branches::{BaseBranch, base_branch};
 use crate::service::bundle::{Packed, pack};
 use crate::store::{Handling, Store, StoreError};
@@ -185,8 +185,8 @@ fn replaces(
     }
     // If this process ends before there is a new one, the next step has to look again.
     store.doubt_sent_base(&sent.message)?;
-    let is_taken_back = exchange.hub.within(LIMIT).withdraw_message(&sent.message)?;
-    if says_the_same && !is_taken_back {
+    let withdrawn = exchange.hub.within(LIMIT).withdraw_message(&sent.message)?;
+    if says_the_same && withdrawn == Withdrawn::No {
         // It has it, and has not got any further with it. The same once more would not help.
         store.trust_sent_base(&sent.message)?;
         return Ok(false);

@@ -7,8 +7,8 @@
 `item start` requires a **Ready** item on a repo-backed board. It opens a tab for the
 item, starts the agent there and sends it the generated [task brief](#the-task-brief).
 The [workspace mode](#workspace-modes) decides in which workspace and checkout that
-happens. An item that is assigned to another [machine](commands.md#machines) cannot be
-started here.
+happens. An item that is assigned to another machine, or `--on NAME`, [starts
+there](machines.md#start-an-item-on-another-machine).
 
 Use `--dry-run` to inspect the prompt and labels without changing anything. Moving an
 item back to Ready (or Backlog/Cancelled) clears its link; in shared mode the managed
@@ -343,6 +343,9 @@ opens a form for the message and sends it in the background. If it does not arri
 the board says why, and `p` brings the text back until a message for that item has
 arrived or you quit the board.
 
+If the agent works on [another machine](machines.md#write-to-an-agent-there), the message
+goes there, and the command says where that is. It does not wait for the agent to get it.
+
 `item prompt --capture` (optionally `--capture 80`) also records the agent's
 recent output after delivery (default 40 lines) as an `agent_output` event,
 capped at 2 KB. `sync --capture` does the same for every item whose status
@@ -360,7 +363,8 @@ in, then to its workspace. If the workspace is closed as well but the item's
 worktree still exists, the worktree is opened again. When there is nowhere to go,
 the message says why: the item has not been started, for example, its worktree
 was removed after the merge, or it is worked on in
-[another Herdr session](#several-herdr-sessions).
+[another Herdr session](#several-herdr-sessions) or on [another
+machine](machines.md#look-at-the-work-there).
 
 ## How an item follows its agent
 
@@ -381,6 +385,10 @@ An item that you hand back to its agent, with `item move KEY in-progress`,
 `item unblock` or `item rework`, stays In Progress until the agent has worked on
 it and stopped, even if it had stopped before. If the agent is Waiting for
 Approval at that moment, the item becomes Blocked and the command says so.
+
+The agent of an item can also be on [another
+machine](machines.md#while-an-agent-works-on-another-machine). That machine then says how it is,
+and `sync` on the main machine leaves the item alone.
 
 ## Several Herdr sessions
 
