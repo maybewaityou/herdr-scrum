@@ -11,8 +11,8 @@ use crate::domain::{Message, Status, event_note};
 use crate::service::DispatchOutcome;
 use crate::store::connect_to_sample_hub;
 use crate::test_dispatch::TestDispatch;
-use crate::tui::app::WorkerUpdate;
-use crate::tui::ui;
+use crate::tui::app::{SpawnKind, StartResult, WorkerUpdate};
+use crate::tui::ui::{self, StatusText};
 
 /// A Shared Board on `mini` whose items S-1 to S-3 are Ready. `air` is Online, and S-1 and S-2
 /// are assigned to it. `studio` has been Offline for 12 minutes.
@@ -219,24 +219,25 @@ fn an_item_that_is_cancelled_while_it_starts_is_at_no_machine() {
     assert!(app.store.starting_dispatches().expect("look up").is_empty());
 }
 
+fn dispatched(key: &str, warning: Option<&str>) -> (String, Result<DispatchOutcome, String>) {
+    let outcome = DispatchOutcome {
+        key: key.to_string(),
+        machine: "air".to_string(),
+        dispatch: Some("d".to_string()),
+        agent: "claude".to_string(),
+        branch: format!("scrum/demo/{key}"),
+        base_branch: "main".to_string(),
+        base_commit: "1f0c5b0".to_string(),
+        setup: None,
+        dry_run: false,
+        warning: warning.map(str::to_string),
+    };
+    (key.to_string(), Ok(outcome))
+}
+
 #[test]
 fn the_board_says_what_has_become_of_the_dispatches() {
     let mut app = board();
-    let outcome = |key: &str, warning: Option<&str>| {
-        let outcome = DispatchOutcome {
-            key: key.to_string(),
-            machine: "air".to_string(),
-            dispatch: Some("d".to_string()),
-            agent: "claude".to_string(),
-            branch: format!("scrum/demo/{key}"),
-            base_branch: "main".to_string(),
-            base_commit: "1f0c5b0".to_string(),
-            setup: None,
-            dry_run: false,
-            warning: warning.map(str::to_string),
-        };
-        (key.to_string(), Ok(outcome))
-    };
     let failed = ("S-3".to_string(), Err("no such\nbranch".to_string()));
     let mut told = |results: Vec<_>| {
         let texts = both(&mut app, |app| {
@@ -249,7 +250,10 @@ fn the_board_says_what_has_become_of_the_dispatches() {
         (texts, app.view.status_is_error)
     };
     assert_eq!(
-        told(vec![outcome("S-1", None), outcome("S-2", Some("a note"))]),
+        told(vec![
+            dispatched("S-1", None),
+            dispatched("S-2", Some("a note"))
+        ]),
         (
             [
                 "dispatched to air: S-1, S-2 · a note".to_string(),
@@ -258,7 +262,7 @@ fn the_board_says_what_has_become_of_the_dispatches() {
             false
         )
     );
-    let (texts, is_error) = told(vec![outcome("S-1", None), failed]);
+    let (texts, is_error) = told(vec![dispatched("S-1", None), failed]);
     assert!(is_error);
     assert!(texts[0].starts_with("start S-3: no such"), "{}", texts[0]);
     assert!(
@@ -266,6 +270,78 @@ fn the_board_says_what_has_become_of_the_dispatches() {
         "{}",
         texts[0]
     );
+}
+
+/// S-1 and S-2 go to `air`, and the agent of S-3 starts on this computer. Neither result hides
+/// the other one.
+#[test]
+fn starts_here_and_elsewhere_are_reported_together() {
+    let begin = || {
+        let mut app = board();
+        for (key, kind) in [
+            ("S-1", SpawnKind::Dispatch),
+            ("S-2", SpawnKind::Dispatch),
+            ("S-3", SpawnKind::Start),
+        ] {
+            app.starting.insert(key.to_string(), kind);
+        }
+        app.view.info(StatusText::verbatim("starting"));
+        app
+    };
+    let tell = |app: &mut App, update| {
+        app.start_tx.send(update).expect("send");
+        app.poll_start_results();
+        (app.view.status.to_string(), app.view.status_is_error)
+    };
+    let elsewhere = || {
+        let failed = ("S-2".to_string(), Err("no such branch".to_string()));
+        WorkerUpdate::Dispatched {
+            results: vec![dispatched("S-1", None), failed],
+            warnings: Vec::new(),
+        }
+    };
+    let here = |outcome| {
+        WorkerUpdate::Finished(Box::new(StartResult {
+            key: "S-3".to_string(),
+            kind: SpawnKind::Start,
+            outcome,
+            warnings: Vec::new(),
+        }))
+    };
+    let started = || here(Ok(Some(outcome("S-3"))));
+    let first = "start S-2: no such branch · dispatched to air: S-1";
+    let all = format!("{first} · started S-3 as scrum-s-1");
+
+    // A setup here can take minutes.
+    let mut app = begin();
+    assert_eq!(tell(&mut app, elsewhere()), (first.to_string(), true));
+    assert_eq!(tell(&mut app, started()), (all.clone(), true));
+
+    let mut app = begin();
+    assert_eq!(tell(&mut app, started()), ("starting".to_string(), false));
+    assert_eq!(tell(&mut app, elsewhere()), (all.clone(), true));
+
+    // Whoever has something open sees it once, after that.
+    let mut app = begin();
+    app.view.help_open = true;
+    tell(&mut app, elsewhere());
+    tell(&mut app, started());
+    app.view.help_open = false;
+    app.view.info(StatusText::verbatim(""));
+    app.show_waiting_reports();
+    assert_eq!(app.view.status.to_string(), all);
+
+    // It was cancelled, and the status line says so already.
+    let mut app = begin();
+    let update = WorkerUpdate::Dispatched {
+        results: vec![dispatched("S-1", None), dispatched("S-2", None)],
+        warnings: Vec::new(),
+    };
+    let told = tell(&mut app, update);
+    assert_eq!(told, ("dispatched to air: S-1, S-2".to_string(), false));
+    app.view.info(StatusText::verbatim("S-3 is cancelled"));
+    let told = tell(&mut app, here(Ok(None)));
+    assert_eq!(told, ("S-3 is cancelled".to_string(), false));
 }
 
 /// The list of the Machines is a minute old at times.

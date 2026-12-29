@@ -30,6 +30,10 @@ use crate::tui::ui::{self, StatusText, status_text};
 pub(super) struct StartReport {
     /// Item key and agent name.
     started: Vec<(String, String)>,
+    /// The items that each other Machine was given.
+    dispatched: Vec<(String, Vec<String>)>,
+    /// Whether the status line has had those before all starts here were over.
+    is_told: bool,
     notes: Vec<StatusText>,
     left_open: LeftOpen,
     errors: Vec<StatusText>,
@@ -43,24 +47,59 @@ impl StartReport {
                     let note = status_text!("{} prompt warning: {}", key, error);
                     self.notes.push(note);
                 }
-                if let Some(warning) = outcome.warning.map(StatusText::verbatim)
-                    && !self.notes.contains(&warning)
-                {
-                    self.notes.push(warning);
+                if let Some(warning) = outcome.warning {
+                    self.note(StatusText::verbatim(warning));
                 }
                 self.left_open.append(outcome.left_open);
                 self.started.push((key, outcome.agent_name));
             }
             Ok(None) => {}
-            Err(error) => self
-                .errors
-                .push(status_text!("start {}: {}", key, shortened(&error))),
+            Err(error) => self.fail(&key, &error),
         }
+    }
+
+    fn add_dispatched(&mut self, key: String, outcome: Result<DispatchOutcome, String>) {
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => return self.fail(&key, &error),
+        };
+        if let Some(warning) = outcome.warning {
+            self.note(StatusText::verbatim(one_line(&warning)));
+        }
+        let mut machines = self.dispatched.iter_mut();
+        match machines.find(|it| it.0 == outcome.machine) {
+            Some((_, keys)) => keys.push(key),
+            None => self.dispatched.push((outcome.machine, vec![key])),
+        }
+    }
+
+    fn fail(&mut self, key: &str, error: &str) {
+        let error = status_text!("start {}: {}", key, shortened(error));
+        self.errors.push(error);
+    }
+
+    fn note(&mut self, note: StatusText) {
+        if !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+    }
+
+    /// The item that it is about, if it is only one.
+    fn only_item(&self) -> Option<&String> {
+        let started = self.started.iter().map(|(key, _)| key);
+        let mut keys = started.chain(self.dispatched.iter().flat_map(|(_, keys)| keys));
+        keys.next().filter(|_| keys.next().is_none())
     }
 
     /// Failures come first: the status line may cut off the end.
     fn message(&self) -> StatusText {
         let mut parts = self.errors.clone();
+        let dispatched = self.dispatched.iter();
+        parts.extend(
+            dispatched.map(|(machine, keys)| {
+                status_text!("dispatched to {}: {}", machine, keys.join(", "))
+            }),
+        );
         match self.started.as_slice() {
             [] => {}
             [(key, agent)] => parts.push(status_text!("started {} as {}", key, agent)),
@@ -299,6 +338,10 @@ impl App {
         }
     }
 
+    fn is_under_way(&self, kind: SpawnKind) -> bool {
+        self.starting.values().any(|other| *other == kind)
+    }
+
     /// Add one finished start to the report, and show the report once no
     /// other start is under way.
     fn finish_start(&mut self, key: String, outcome: Result<Option<StartOutcome>, String>) {
@@ -306,65 +349,57 @@ impl App {
         // grown.
         self.reload_requested = true;
         self.start_report.add(key, outcome);
-        if self.starting.values().any(|kind| *kind == SpawnKind::Start) {
+        if self.is_under_way(SpawnKind::Start) || self.is_under_way(SpawnKind::Dispatch) {
             return;
         }
 
         let report = std::mem::take(&mut self.start_report);
-        let failed = !report.errors.is_empty();
+        let has_dispatched = !report.dispatched.is_empty() && !report.is_told;
         // They were cancelled, which the status line says already.
-        if !failed && report.started.is_empty() {
+        if report.errors.is_empty() && report.started.is_empty() && !has_dispatched {
             return;
         }
-        if let [(key, _)] = report.started.as_slice() {
-            self.pending_select = Some(key.clone());
-        }
-        self.report(report.message(), failed);
+        self.show_start_report(&report);
     }
 
-    /// Say which items were given to other Machines, and why others were not.
+    /// Say which items were given to other Machines, and why others were not. A start on this
+    /// computer can take minutes more, and what is said about that then has this as well.
     fn finish_dispatch(
         &mut self,
         results: Vec<(String, Result<DispatchOutcome, String>)>,
         warnings: &[String],
     ) {
         self.reload_requested = true;
-        // Failures come first: the status line may cut off the end.
-        let mut errors: Vec<StatusText> = Vec::new();
-        let mut machines: Vec<(String, Vec<String>)> = Vec::new();
-        let mut notes: Vec<String> = Vec::new();
         for (key, result) in results {
             self.starting.remove(&key);
             self.view.pending.remove(&key);
-            let outcome = match result {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    let error = status_text!("start {}: {}", key, shortened(&error));
-                    errors.push(error);
-                    continue;
-                }
-            };
-            notes.extend(outcome.warning);
-            match machines.iter_mut().find(|it| it.0 == outcome.machine) {
-                Some((_, keys)) => keys.push(key),
-                None => machines.push((outcome.machine, vec![key])),
-            }
+            self.start_report.add_dispatched(key, result);
         }
-        let failed = !errors.is_empty();
-        if let ([], [(_, keys)]) = (&errors[..], &machines[..])
-            && let [key] = &keys[..]
-        {
+        for warning in warnings {
+            let warning = StatusText::verbatim(one_line(warning));
+            self.start_report.note(warning);
+        }
+        if self.is_under_way(SpawnKind::Dispatch) {
+            return;
+        }
+        let mut report = std::mem::take(&mut self.start_report);
+        if !self.is_under_way(SpawnKind::Start) {
+            self.show_start_report(&report);
+            return;
+        }
+        // While an overlay is open, both would wait for it to close.
+        if !self.is_left && !self.has_modal() {
+            self.show_start_report(&report);
+            report.is_told = true;
+        }
+        self.start_report = report;
+    }
+
+    fn show_start_report(&mut self, report: &StartReport) {
+        if let Some(key) = report.only_item() {
             self.pending_select = Some(key.clone());
         }
-        let mut parts = errors;
-        parts.extend(
-            machines.iter().map(|(machine, keys)| {
-                status_text!("dispatched to {}: {}", machine, keys.join(", "))
-            }),
-        );
-        let notes = notes.iter().chain(warnings);
-        parts.extend(notes.map(|note| StatusText::verbatim(one_line(note))));
-        self.report(StatusText::joined(&parts, " · "), failed);
+        self.report(report.message(), !report.errors.is_empty());
     }
 
     /// Ask how to start the marked items, or the selected one without marks.
