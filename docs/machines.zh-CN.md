@@ -32,13 +32,13 @@ Herdr、herdr-scrum 和你的 Agent 都装在 WSL 里,仓库也放在里面。
    herdr-scrum hub connect -
    ```
 
-3. 再运行下面的命令。以前装过后台定时任务,也要再运行一次:
+3. 再运行下面的命令。以前装过后台定时任务时不用运行:
 
    ```bash
    herdr-scrum watch install
    ```
 
-   [后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)每分钟告诉同步服务这台电脑还在;没有它,其他机器会看到这台电脑离线。连接了同步服务以后,这条命令还会装上[实时连接](facilitator-and-notifications.zh-CN.md#实时连接),其他机器的变化几秒内就会到达这里。
+   [后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)每分钟告诉同步服务这台电脑还在;没有它,其他机器会看到这台电脑离线。连接了同步服务以后,这条命令还会装上[实时连接](facilitator-and-notifications.zh-CN.md#实时连接),其他机器的变化几秒内就会到达这里。如果定时任务是先装好的,`hub connect` 刚才已经装上实时连接,并且说明了这一点。
 
 也可以用 `hub connect CODE`,但连接码会留在 shell 历史里。写 `-` 时从标准输入读,也可以来自管道,例如 `pbpaste |`。
 
@@ -65,12 +65,15 @@ hub: https://hub.example.com
   live connection: on for 3h
   messages: all sent
   machines:
+    air   macos-aarch64  0.4.0  online
+          no live connection for 3h, so it is up to a minute late; run `herdr-scrum watch install` on air
     mac   macos-aarch64  0.4.0  this computer
     mini  macos-aarch64  0.4.0  offline 12m
     vps   -              -      not connected yet
 ```
 
 - 同步服务两分半钟没有收到一台机器的消息,就认为它离线。它上面的 Agent 可能还在工作。
+- 在线但没有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)的机器,每分钟才询问一次同步服务。所以它最多晚一分钟显示变化,你在那里启动的工作项也开始得晚一些。这种情况持续两分钟以后,`hub status`、`doctor` 和看板上的 `M` 会说明。更新插件时连接会断开十几秒,这不会提示。在那台机器上运行 `herdr-scrum watch install`;之后仍然晚的话,那里的 `watch status` 会说明原因。旧版本的同步服务不知道谁有实时连接,这时什么都不提示。
 - `hub status` 当场询问同步服务。看板显示的是这台电脑最近一次得到的结果:有实时连接时最多晚几秒,只有后台定时任务时最多晚一分钟。超过两分半钟没有新结果时,显示`未知`。
 - `live connection` 一行说明这台电脑从什么时候起连着(`on`)或断开(`down`),或者没有程序在保持连接(`off`)。它下面一行是最近一次出的问题,这个问题可能已经过去。
 - `messages` 一行说明这台电脑的[消息](#机器之间的消息)是否都已交给同步服务。
@@ -80,7 +83,7 @@ hub: https://hub.example.com
 
 这台电脑连接以后,无论用 CLI、看板还是计划,工作项都只能分配给同步服务上登记过的机器。
 
-- 在看板上按 `M`,会列出你的所有机器,并说明哪些在线。
+- 在看板上按 `M`,会列出你的所有机器,并说明哪些在线,以及其中哪些[最多晚一分钟](#查看机器)。
 - 分配给这台电脑的工作项可以在这里启动,和没有分配时一样。分配给另一台机器的,会[在那里启动](#在另一台机器上启动工作项)。
 - 以前分配给其他名称的工作项保持不变,在卡片、详情、`item show` 和 `item list` 里会注明没有登记(`not registered`)。你撤销一台机器以后,它的工作项也是这样。
 - Agent 可以[把需求拆成工作项](working-with-agents.zh-CN.md#让-agent-拆分工作),并为每一项建议一台机器,全部由你确认一次。

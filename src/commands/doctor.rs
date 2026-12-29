@@ -1,4 +1,6 @@
-use super::hub::{clock_warning, timer_warning};
+use jiff::Timestamp;
+
+use super::hub::{clock_warning, late_text, timer_warning};
 use super::watch;
 use crate::cli;
 use crate::config;
@@ -144,6 +146,14 @@ fn report_hub(timer: &TimerStatus) {
     }
     if let Some(warning) = timer_warning(timer) {
         println!("hub: WARNING {warning}");
+    }
+    if let Some(link) = &status.link {
+        let now = Timestamp::now();
+        for machine in &link.machines {
+            if let Some(late) = late_text(link, &machine.name, now) {
+                println!("hub: WARNING {} has had {late}", machine.name);
+            }
+        }
     }
 }
 

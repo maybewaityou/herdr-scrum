@@ -43,14 +43,7 @@ fn install(timer: &BackgroundTimer) -> anyhow::Result<()> {
         status.scheduler
     );
     print_details(&status);
-    if let Some(connection) = &status.live_connection {
-        println!(
-            "installed the live connection: {} keeps this computer connected to the hub, so that \
-             changes arrive within seconds",
-            status.scheduler
-        );
-        print_connection_details(connection);
-    }
+    print_installed_connection(&status);
     if !config.facilitator_in_use() {
         println!(
             "the Facilitator is off; to get escalations and reminders, set `[facilitator] \
@@ -101,6 +94,18 @@ fn print_status(status: &TimerStatus) {
         if connection.installed {
             print_connection_details(connection);
         }
+    }
+}
+
+/// Say that the Live Connection was installed, also for `hub connect`.
+pub(super) fn print_installed_connection(status: &TimerStatus) {
+    if let Some(connection) = &status.live_connection {
+        println!(
+            "installed the live connection: {} keeps this computer connected to the hub, so that \
+             changes arrive within seconds",
+            status.scheduler
+        );
+        print_connection_details(connection);
     }
 }
 

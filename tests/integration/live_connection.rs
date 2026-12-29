@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 use crate::common::{herdr_scrum, wait_until, write_script};
@@ -86,12 +86,18 @@ fn the_connection_comes_and_goes_with_the_timer() {
     assert_eq!(mac.status().get("live_connection"), None);
     let timer_only = units(&mac);
 
-    let shown = mac.ok(&["hub", "connect", &hub.first_code("mac")]);
-    assert!(
-        shown.contains("run `herdr-scrum watch install` again"),
-        "{shown}"
-    );
+    // The timer goes on alone if the connection cannot be installed with it.
+    fs::write(mac.path("broken-hub"), "").expect("break the scheduler");
+    let output = mac.run(&["hub", "connect", &hub.first_code("mac")]);
+    assert!(output.status.success(), "it is connected: {output:?}");
+    let warned = String::from_utf8_lossy(&output.stderr).into_owned();
+    for part in ["could not be installed", "run `herdr-scrum watch install`"] {
+        assert!(warned.contains(part), "{warned}");
+    }
+    assert_eq!(hub_status(&mac)["problem"], Value::Null);
     assert_eq!(units(&mac), timer_only);
+    assert_eq!(mac.status()["problem"], Value::Null, "the timer works");
+    fs::remove_file(mac.path("broken-hub")).expect("repair it");
     let status = mac.ok(&["watch", "status"]);
     assert!(
         status.contains("\nlive connection: not installed"),
@@ -121,8 +127,17 @@ fn the_connection_comes_and_goes_with_the_timer() {
     let shown = mac.ok(&["watch", "status"]);
     assert!(shown.contains("\nlive connection: on ("), "{shown}");
     assert!(!mac.ok(&["doctor"]).contains("WARNING the live connection"));
+    let calls = || fs::read_to_string(mac.path("scheduler.log")).expect("calls");
+    let is_change = |line: &&str| {
+        ["boot", "enable --now", "disable"]
+            .iter()
+            .any(|it| line.contains(it))
+    };
+    let changes = || calls().lines().filter(is_change).count();
+    let before = changes();
     let shown = mac.ok(&["hub", "connect", &hub.first_code("mac-2")]);
-    assert!(!shown.contains("watch install"), "it is there: {shown}");
+    assert!(!shown.contains("live connection"), "it is there: {shown}");
+    assert_eq!(changes(), before, "it goes on as it is");
 
     // Such as after somebody unloaded it by hand.
     fs::remove_file(mac.path("loaded-hub")).expect("unload");
@@ -138,7 +153,6 @@ fn the_connection_comes_and_goes_with_the_timer() {
     assert_eq!(mac.status().get("live_connection"), None);
 
     mac.ok(&["hub", "connect", &hub.first_code("mac-3")]);
-    mac.ok(&["watch", "install"]);
     assert_eq!(
         mac.ok(&["watch", "uninstall"]),
         "removed the background timer and the live connection\n"
@@ -154,6 +168,148 @@ fn the_connection_comes_and_goes_with_the_timer() {
     assert_eq!(units(&mac), []);
     assert!(!mac.path("loaded").exists());
     assert_eq!(mac.status()["installed"], false);
+}
+
+#[test]
+fn hub_connect_installs_it_next_to_a_timer() {
+    let hub = TestHub::start();
+    // Without a timer, whether there is to be one is up to the human.
+    let mac = Home::new();
+    let output = mac.run(&["hub", "connect", &hub.first_code("mac")]);
+    assert!(output.status.success(), "{output:?}");
+    let reminded = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        reminded.contains("run `herdr-scrum watch install`"),
+        "{reminded}"
+    );
+    assert_eq!(units(&mac), []);
+    assert!(!mac.path("loaded-hub").exists() && !mac.path("loaded").exists());
+
+    let mac = Home::new();
+    mac.ok(&["watch", "install"]);
+    let timer_only = units(&mac);
+    // It has been there for months. The timer still runs, or it would not work.
+    let link = mac.path("state/watch/herdr-scrum");
+    let aged = Command::new("touch")
+        .args(["-h", "-t", "202601010000"])
+        .arg(&link)
+        .status();
+    assert!(aged.expect("run touch").success());
+    assert!(mac.tick().status.success());
+    let build = fs::read_link(&link).expect("a link");
+
+    let output = mac.run(&["hub", "connect", &hub.first_code("mac")]);
+    assert!(output.status.success(), "{output:?}");
+    let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        shown.contains("\ninstalled the live connection: "),
+        "{shown}"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(fs::read_link(&link).expect("a link"), build);
+    let both = units(&mac);
+    assert_eq!(both.len(), timer_only.len() + 1);
+    assert!(timer_only.iter().all(|unit| both.contains(unit)));
+    assert!(mac.path("loaded-hub").exists() && mac.path("loaded").exists());
+    assert_eq!(mac.connection_job().command[1..], ["hub", "run"]);
+    let connection = &mac.status()["live_connection"];
+    assert_eq!(connection["installed"], true);
+    assert_eq!(connection["problem"], Value::Null, "it has only just begun");
+
+    // One that somebody has unloaded by hand comes back.
+    fs::remove_file(mac.path("loaded-hub")).expect("unload");
+    let shown = mac.ok(&["hub", "connect", &hub.first_code("mac-2")]);
+    assert!(
+        shown.contains("\ninstalled the live connection: "),
+        "{shown}"
+    );
+    assert!(mac.path("loaded-hub").exists());
+    assert_eq!(units(&mac), both);
+}
+
+/// Make the time since when a machine is without a live connection longer, as if it had passed.
+fn let_pass(home: &Home, minutes: i64) {
+    let database = rusqlite::Connection::open(home.path("state/scrum.db")).expect("database");
+    let since: Option<String> = database
+        .query_row(
+            "SELECT without_live_since FROM machine WHERE name = 'mini'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("mini");
+    let Some(since) = since else { return };
+    let since: Timestamp = since.parse().expect("a time");
+    let earlier = (since - SignedDuration::from_mins(minutes)).to_string();
+    database
+        .execute(
+            "UPDATE machine SET without_live_since = ?1 WHERE name = 'mini'",
+            [earlier],
+        )
+        .expect("let it pass");
+}
+
+#[test]
+fn a_machine_without_one_is_shown_as_late() {
+    let hub = TestHub::start();
+    let mac = connected(&hub);
+    let mini = Home::new();
+    let code = mac.ok(&["hub", "invite", "mini"]);
+    mini.ok(&["hub", "connect", code.trim()]);
+    let since = || {
+        let machines = hub_status(&mac)["machines"].clone();
+        let machines = machines.as_array().expect("machines").clone();
+        assert_eq!(machines[1]["state"], "online", "that is no other state");
+        let since = |machine: &Value| machine["without_live_connection_since"].clone();
+        assert_eq!(since(&machines[0]), Value::Null, "this computer");
+        since(&machines[1])
+    };
+    let says = |args: &[&str]| {
+        let shown = mac.ok(args);
+        let late = |line: &&str| line.contains("up to a minute late");
+        shown.lines().find(late).map(str::to_string)
+    };
+    let says_nothing = || {
+        assert_eq!(since(), Value::Null);
+        assert_eq!(says(&["hub", "status"]), None);
+        assert_eq!(says(&["doctor"]), None);
+    };
+
+    // It may only be restarting after an update.
+    says_nothing();
+    let_pass(&mac, 1);
+    says_nothing();
+    let_pass(&mac, 11);
+    assert!(since().is_string());
+    let what = "no live connection for 12m, so it is up to a minute late; \
+                run `herdr-scrum watch install` on mini";
+    let listed = says(&["hub", "status"]).expect("a line");
+    assert_eq!(listed, format!("          {what}"));
+    let found = says(&["doctor"]).expect("a line");
+    assert_eq!(found, format!("hub: WARNING mini has had {what}"));
+    mac.ok(&["sync"]);
+    let sent = mac.notifications();
+    assert!(
+        !sent.contains("mini"),
+        "no reason to disturb anybody: {sent}"
+    );
+
+    // An older hub does not know.
+    hub.hide_live(true);
+    says_nothing();
+    let_pass(&mac, 12);
+    says_nothing();
+    hub.hide_live(false);
+    says_nothing();
+    let_pass(&mac, 12);
+    assert!(since().is_string());
+
+    let process = Process::start(mini.command(&["hub", "run"]));
+    wait_until("mini is connected", || since().is_null());
+    let_pass(&mac, 12);
+    says_nothing();
+    drop(process);
+    hub.close_streams();
+    says_nothing();
 }
 
 #[test]
