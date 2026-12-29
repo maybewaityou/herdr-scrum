@@ -11,7 +11,7 @@
 //! What goes wrong is recorded with the message, and the next step tries again after a pause.
 //! A human can also do so at once ([`take_in_by_hand`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
@@ -48,7 +48,7 @@ pub enum TakenIn {
 }
 
 /// A report that is not dealt with yet.
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ArrivedReport {
     /// The Machine that it is from.
     pub machine: String,
@@ -101,20 +101,29 @@ fn next_report_of(store: &Store, item: &Item) -> anyhow::Result<Option<Incoming>
     Ok(None)
 }
 
-/// The report for an item that is not dealt with yet, for whoever looks at the item.
-pub fn arrived_report(store: &Store, item: &Item) -> anyhow::Result<Option<ArrivedReport>> {
+/// The reports for the items of a board that are not dealt with yet, per item id, for whoever
+/// looks at the items.
+pub fn arrived_reports(
+    store: &Store,
+    board: &Board,
+) -> anyhow::Result<HashMap<i64, ArrivedReport>> {
+    let mut arrived = HashMap::new();
     // Only a file has messages.
     if store.path().is_none() {
-        return Ok(None);
+        return Ok(arrived);
     }
-    let Some(message) = next_report_of(store, item)? else {
-        return Ok(None);
-    };
-    Ok(Some(ArrivedReport {
-        machine: name_of(store, &message.from)?,
-        sent_at: message.sent_at,
-        problem: message.problem.map(|problem| problem.text),
-    }))
+    for message in next_reports(store)? {
+        let item = store.item_of_message(&message)?;
+        if let Some(item) = item.filter(|item| item.board_id == board.id) {
+            let report = ArrivedReport {
+                machine: name_of(store, &message.from)?,
+                sent_at: message.sent_at,
+                problem: message.problem.map(|problem| problem.text),
+            };
+            arrived.insert(item.id, report);
+        }
+    }
+    Ok(arrived)
 }
 
 /// Have the reports dealt with that have arrived, each in a tab of its own.

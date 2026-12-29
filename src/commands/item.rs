@@ -32,7 +32,7 @@ use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::{
     LeftOpen, MoveOptions, StartOptions, StartOutcome, StartUpdate, TakenIn, Undelivered, announce,
-    arrived_report, edit_item_interactive, focus_item, move_many, move_one, planner_cwd,
+    arrived_reports, edit_item_interactive, focus_item, move_many, move_one, planner_cwd,
     prompt_item, refresh_item_badges, refresh_workspace_summary, release_items, report_completion,
     rework_item, start_items, startable_items, take_in_arrived, take_in_by_hand, unblock_item,
 };
@@ -511,7 +511,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let review = store.current_review(item.id)?;
     let follow_ups = store.follow_ups_of_item(item.id)?;
     let origin = store.origin_of_item(item.id)?;
-    let arrived = arrived_report(&store, &item)?;
+    let arrived = arrived_reports(&store, &board)?.remove(&item.id);
     let verdicts = review.as_ref().map(|review| review.criteria.as_slice());
     let acceptance = Acceptance::read(item.acceptance.as_deref(), verdicts.unwrap_or_default());
     let dor = if config.dor_for(&board.slug).is_active() {

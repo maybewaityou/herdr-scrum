@@ -58,7 +58,9 @@ pub mod watch;
 mod wip_limits;
 pub mod worktree;
 
-pub use arrived_reports::{TakenIn, arrived_report, run as take_in_arrived, take_in_by_hand};
+pub use arrived_reports::{
+    ArrivedReport, TakenIn, arrived_reports, run as take_in_arrived, take_in_by_hand,
+};
 pub use backup::{auto_backup, automatic_backups, build_backup};
 pub use badges::{
     refresh_all_badges, refresh_board_badges, refresh_item_badges, refresh_workspace_summary,

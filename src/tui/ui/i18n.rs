@@ -778,6 +778,7 @@ translations! {
         "finalize" => "收尾",
         "start" => "启动",
         "Start Queue" => "启动队列",
+        "arrived from {}, on its way into Review" => "已从 {} 送到，正在进入审核",
         "archived" => "归档",
         "yes · Space + A restores" => "是 · 按 Space + A 恢复",
         "description" => "描述",

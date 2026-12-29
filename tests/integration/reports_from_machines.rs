@@ -604,3 +604,103 @@ fn a_late_report_changes_nothing_and_its_commits_are_kept() {
     machines.pass_on();
     assert_eq!(machines.take_ins().len(), 1);
 }
+
+#[test]
+fn what_the_merge_adds_is_tested_here() {
+    let config = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+    let machines = Machines::new(2, config);
+    let mac = &machines.mac;
+    for (at, file) in [(1, "first"), (2, "second")] {
+        machines.commit(at, file);
+        succeeded(machines.agent(at, &["item", "check", &key(at)]));
+        succeeded(machines.report(at));
+    }
+    machines.pass_on();
+    for take_in in machines.take_ins() {
+        run_tab(mac, &take_in);
+    }
+    let log = mac.path("herdr.log");
+    let brief = |at: usize| {
+        let before = fs::read_to_string(&log).expect("log").len();
+        mac.ok(&["item", "move", &key(at), "done"]);
+        let log = fs::read_to_string(&log).expect("log");
+        log[before..].to_string()
+    };
+    let [settled, again] = [
+        "do not test it again",
+        "Test even if it says Already up to date",
+    ];
+    let first = brief(1);
+    assert!(first.contains(settled) && !first.contains(again), "{first}");
+    let token = finalize_token_from_log(&log);
+    mac.ok(&["item", "finalize", "finish", "S-1", "--token", &token]);
+
+    // `mini` has checked the second one without the first.
+    let second = brief(2);
+    assert!(
+        second.contains(again) && !second.contains(settled),
+        "{second}"
+    );
+}
+
+#[test]
+fn a_report_during_the_merge_waits_until_it_is_over() {
+    let config = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+    let machines = Machines::new(1, config);
+    let mac = &machines.mac;
+    let approved = machines.commit(1, "work");
+    succeeded(machines.report(1));
+    machines.pass_on();
+    run_tab(mac, &machines.take_ins()[0]);
+    mac.ok(&["item", "move", "S-1", "done"]);
+
+    let late = machines.commit(1, "late");
+    succeeded(machines.report(1));
+    machines.pass_on();
+    let problem = show(mac, 1)["arrived_report"]["problem"].to_string();
+    assert!(problem.contains("is being merged"), "{problem}");
+    assert_eq!(machines.on_mac(1), approved);
+    assert!(!mac.notifications().contains("has to wait"));
+
+    let token = finalize_token_from_log(&mac.path("herdr.log"));
+    mac.ok(&["item", "finalize", "finish", "S-1", "--token", &token]);
+    let said = mac.ok(&["item", "take-in", "S-1"]);
+    assert!(said.contains("S-1 stays as it is"), "{said}");
+    let repo = mac.path("demo");
+    let kept = git(&repo, &["rev-parse", "refs/scrum/incoming/s-1-0b0e5c1a"]);
+    assert_eq!((status(mac, 1), kept), ("done".into(), late));
+    assert!(!repo.join("late").exists());
+}
+
+#[test]
+fn a_report_without_its_commit_is_of_no_use() {
+    let machines = Machines::new(1, "");
+    let mac = &machines.mac;
+    machines.commit(1, "work");
+    succeeded(machines.report(1));
+    machines.pass_on();
+    let other = "UPDATE incoming_message SET payload = json_set(payload, '$.commit', ?1)
+                 WHERE kind = 'report'";
+    let changed = database(mac).execute(other, [machines.base()]);
+    assert_eq!(changed.expect("change"), 1);
+
+    let said = run_tab(mac, &machines.take_ins()[0]);
+    assert!(said.contains("S-1 stays as it is"), "{said}");
+    assert_eq!(status(mac, 1), "in_progress");
+    let [note] = &events(mac, 1, "report_not_used")[..] else {
+        panic!("{:?}", show(mac, 1)["events"]);
+    };
+    let told = mac.notifications();
+    assert!(told.contains("have its agent report again"), "{told}");
+    assert!(told.contains(note), "{note} in {told}");
+
+    // It is not in the way of the next one.
+    let commit = machines.commit(1, "more");
+    succeeded(machines.report(1));
+    machines.pass_on();
+    run_tab(mac, &machines.take_ins()[1]);
+    assert_eq!(
+        (status(mac, 1), machines.on_mac(1)),
+        ("review".into(), commit)
+    );
+}
