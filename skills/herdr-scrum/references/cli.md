@@ -194,7 +194,8 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
   `--queue`.
 - A start that fails is not tried again: the item stays in Ready, leaves the queue and waits
   for the human. That is also so if an item it waits for is cancelled, archived or
-  transferred, or if its machine is revoked or leaves the board.
+  transferred, or if its machine is revoked, leaves the board or gets [no new
+  items](#machines) any more.
 - The history has `start_queued`, then `started`, `start_unqueued` or
   `queued_start_failed` with the reason; for another machine `dispatched`, `started` and
   `dispatch_failed`. A command that makes room prints `<key>: its turn to
@@ -210,9 +211,10 @@ the main machine of a [shared board](#hub) that the other one has joined.
 - The other machine gets the text of the item, the commit of the base branch here with the
   commits that it lacks, and the Definition of Done, `setup` and language of this computer.
 - The conditions are those of a start here. It is also refused if the machine is offline, has
-  not joined the board, or if the item is on its way already (`S-1 has been dispatched to mini;
-  take it back first`). Nothing is started then. With [`--queue`](#start-queue) an offline machine is
-  no obstacle: the item waits. `--agent-arg` is only for this computer.
+  not joined the board or gets [no new items](#machines), or if the item is on its way already
+  (`S-1 has been dispatched to mini; take it back first`). Nothing is started then. With
+  [`--queue`](#start-queue) an offline machine is no obstacle: the item waits. `--agent-arg` is
+  only for this computer.
 - The command does not wait for the agent. It prints `dispatched S-1 to mini; ...`, and with
   `--json` an object with `key`, `machine`, `dispatch`, `agent`, `branch`, `base_branch`,
   `base_commit`, `setup`, `dry_run` and `warning`.
@@ -378,6 +380,12 @@ machine](#start-on-another-machine).
   in a plan: `no machine named new is registered with the hub; there are: mac, mini`. Items
   of this computer can be started here. An item with a name that is not registered keeps it;
   the text of `item list` and `item show` says `(not registered)`, the JSON does not.
+- `[machines.NAME] assign = false` in the `config.toml` of the main machine keeps new items away
+  from a machine. No item can be assigned to it, also not in a plan, or started on it, also not
+  with `--force`; for the name of this computer that includes items without a machine. The
+  refusal says `mini gets no new items` and names the setting. What was assigned to it stays so,
+  what waits for it leaves the [start queue](#start-queue), and what is at work there goes on,
+  also with a Rework. Only the user changes this setting: tell them, or propose another machine.
 - Events are recorded as `machine_changed`, with a note such as `assigned to mini`,
   `reassigned from mini to studio` or `no longer assigned to studio`.
 - `item take-back KEY...` takes items back from the machine that works on them, whether or not
@@ -1296,8 +1304,10 @@ and returns:
 
 - `url`, `machine` (the name of this computer) and `can_invite` (whether it is the first
   machine, which alone can use `invite` and `revoke`).
-- `machines`: `name`, `this_computer`, `platform`, `program_version`, `last_seen_at` and
-  `state`: `online`, `offline`, `never_connected`, or `unknown` while the hub does not answer.
+- `machines`: `name`, `this_computer`, `platform`, `program_version`, `last_seen_at`,
+  `state`: `online`, `offline`, `never_connected`, or `unknown` while the hub does not answer;
+  and what [`[machines]`](#machines) in the `config.toml` of this computer says: `priority` (1
+  to 5) and `assign` (`false` if the machine gets no new items).
 - `problem`: `null`, or `kind` and `message`. The kinds are `unreachable`, `timed_out`,
   `unavailable` and `too_many_requests`, which may be over soon; `revoked` and
   `protocol_unsupported`, after which this computer stops asking by itself; and `certificate`,
@@ -1416,6 +1426,10 @@ review = 5                # on the whole board
 
 [wip_limits.machines]
 mini = 2                  # instead of in_progress, on this machine
+
+[machines.vps]
+priority = 5              # 1 (first) to 5 (last), 3 by default; only shown so far
+assign = false            # this machine gets no new items
 
 [backup]
 dir = "/path/to/backups"

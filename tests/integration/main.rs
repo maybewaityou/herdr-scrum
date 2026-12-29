@@ -24,6 +24,7 @@ mod docs;
 mod doctor;
 mod dod;
 mod ended_session;
+mod excluded_machines;
 mod facilitator;
 mod finalize;
 mod focus;

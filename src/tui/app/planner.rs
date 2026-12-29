@@ -7,7 +7,8 @@ use jiff::ZonedDateTime;
 use super::view::{ChatRole, PlannerPreview, PlannerView, SprintView};
 use super::{App, PlannerResult, PlannerTurn};
 use crate::service::{
-    PLAN_REQUEST, detect_workflow, parse_plan, planner_cwd, run_turn, save_requirements_doc,
+    PLAN_REQUEST, assignable_machines, detect_workflow, guard_plan_machines, parse_plan,
+    planner_cwd, run_turn, save_requirements_doc,
 };
 use crate::store::{ItemFilter, SprintFilter};
 use crate::tui::ui::status_text;
@@ -204,7 +205,7 @@ impl App {
             &self.view.sprints,
             config.sprint.forecast_sprints(),
         );
-        let machines = self.store.known_machines(self.board.id);
+        let machines = assignable_machines(&self.store, &self.board, &config);
         let machines: Vec<String> = machines.unwrap_or_default().into_iter().collect();
         let result_session = session.clone();
         let tx = self.planner_tx.clone();
@@ -249,9 +250,8 @@ impl App {
         }
 
         let plan = &preview.plan;
-        let (new, reused) = (plan.new_items(), plan.reused_items());
-        if let Err(error) = self.store.guard_plan_machines(self.board.id, &new, &reused) {
-            let reason = self.explain(&error.into());
+        if let Err(error) = guard_plan_machines(&self.store, &self.board, &self.config, plan) {
+            let reason = self.explain(&error);
             self.view.planner_preview = None;
             self.view.planner.note(
                 ChatRole::Error,
@@ -623,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_for_an_unknown_machine_leaves_nothing_behind() {
+    fn a_plan_for_an_unknown_or_excluded_machine_leaves_nothing_behind() {
         let repo = tempfile::tempdir().unwrap();
         let mut app = test_app();
         app.board.repo_root = Some(repo.path().display().to_string());
@@ -652,6 +652,17 @@ mod tests {
             message.text,
             "could not create the sprint: no machine named new is registered with the hub; \
              there are: air, mini, studio, vps"
+        );
+
+        app.config = toml::from_str("[machines.vps]\nassign = false\n").unwrap();
+        app.view.planner_preview = plan("vps");
+        app.accept_planner_plan();
+        assert!(!repo.path().join("docs").exists());
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
+        assert_eq!(
+            app.view.planner.messages.last().expect("a message").text,
+            "could not create the sprint: vps gets no new items: \
+             `[machines.vps] assign = false` in config.toml"
         );
 
         app.view.planner_preview = plan("air");

@@ -1,8 +1,8 @@
-use super::hub::{clock_warning, timer_warning};
+use super::hub::{clock_warning, settings_text, timer_warning};
 use super::watch;
 use crate::cli;
 use crate::config;
-use crate::domain::Board;
+use crate::domain::{Board, HubLink};
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::hub::{self, PROTOCOL};
 use crate::service::missing_repo;
@@ -61,7 +61,10 @@ pub fn run() -> anyhow::Result<()> {
         let described = watch::describe_connection(timer.scheduler, connection);
         println!("live connection: {described}");
     }
-    report_hub(&timer);
+    let link = report_hub(&timer);
+    if let Ok(config) = &loaded {
+        report_machines(config, link.as_ref());
+    }
     println!("state dir: {}", config::plugin_state_dir().display());
     println!("database: {}", config::db_path().display());
 
@@ -122,14 +125,18 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 /// Ask the Hub, if this computer is connected to one. Otherwise there is nothing to say.
-fn report_hub(timer: &TimerStatus) {
+/// Returns what is known about the Machines now.
+fn report_hub(timer: &TimerStatus) -> Option<HubLink> {
     let status = Store::open_default_for_reading()
         .map_err(anyhow::Error::from)
         .and_then(|mut store| hub::status(&mut store));
     let status = match status {
         Ok(Some(status)) => status,
-        Ok(None) => return,
-        Err(error) => return println!("hub: ERROR {error:#}"),
+        Ok(None) => return None,
+        Err(error) => {
+            println!("hub: ERROR {error:#}");
+            return None;
+        }
     };
     let url = &status.url;
     match (&status.problem, &status.link) {
@@ -144,6 +151,19 @@ fn report_hub(timer: &TimerStatus) {
     }
     if let Some(warning) = timer_warning(timer) {
         println!("hub: WARNING {warning}");
+    }
+    status.link
+}
+
+/// What `[machines]` says other than what holds for every Machine, and names that the Hub does
+/// not know, for example after a typo.
+fn report_machines(config: &config::Config, link: Option<&HubLink>) {
+    for (name, settings) in &config.machines {
+        if link.is_some_and(|link| link.machine(name).is_none()) {
+            println!("[machines.{name}]: WARNING the hub knows no machine with this name");
+        } else if let Some(settings) = settings_text(settings) {
+            println!("[machines.{name}]: OK ({settings})");
+        }
     }
 }
 

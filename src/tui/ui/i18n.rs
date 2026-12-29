@@ -392,6 +392,7 @@ translations! {
             "名称由 1 到 32 个小写字母、数字或连字符组成"
         }
         "(now)" => "（当前）",
+        "no new items" => "不分配",
         "new:" => "新机器：",
         "cancel the assignment" => "取消分配",
         "only machines that are registered with the hub; \
@@ -1626,6 +1627,14 @@ translations! {
         "for {}" => "去 {}",
         "the hub does not know {} any more" => "同步服务上已经没有 {}",
         "the board is not shared with {} any more" => "这块看板已经不再和 {} 共享",
+        "{} gets no new items: `[machines.{}] assign = false` in config.toml" => {
+            "不给 {} 分配新的工作项：配置里写了 `[machines.{}] assign = false`"
+        }
+        "{} cannot be started on {}, which gets no new items: \
+         `[machines.{}] assign = false` in config.toml; press {} to choose another machine" => {
+            "{} 不能在 {} 上启动，不给它分配新的工作项：配置里写了 `[machines.{}] \
+             assign = false`；按 {} 可以换一台机器"
+        }
         "{} cannot be started on {}, which has been offline for {}" => {
             "{} 不能在 {} 上启动：这台机器已离线 {}"
         }
