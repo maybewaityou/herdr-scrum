@@ -95,6 +95,7 @@ herdr-scrum item new "Build the installer" --machine mini
 herdr-scrum item edit S-1 --machine mini
 herdr-scrum item edit S-1 --clear-machine
 herdr-scrum item list --machine mini
+herdr-scrum item start S-1 --on mini   # start its agent there (see machines.md)
 
 # Connect your computers through a hub (see machines.md)
 herdr-scrum hub connect -          # paste the connection code
@@ -309,8 +310,8 @@ would close a cycle is refused, and the list names the item that already waits f
 ### Machines
 
 An item can be assigned to one of your machines, so that you see on the board which computer
-it is meant for. For now this only says where the item is to be done; the board does not send
-it there yet.
+it is meant for, and [starting it](machines.md#start-an-item-on-another-machine) starts its
+agent there.
 
 - `item new --machine NAME` and `item edit KEY --machine NAME` assign it, and
   `item edit KEY --clear-machine` cancels that. On the board, `M` does the same for the
@@ -323,10 +324,10 @@ it there yet.
   `item list` has a column `MACHINE` as soon as one of the listed items has one. With
   `--json`, `machine` is the name or `null`.
 - Each assignment, change and cancellation is in the history of the item.
-- An item that is assigned to another machine cannot be started here or put into the [start
-  queue](working-with-agents.md#items-that-start-by-themselves), not even with `--force`:
-  otherwise the board would name a machine that does not do the work. Cancel the assignment
-  first. For the same reason, an item that waits in the start queue or is linked to an agent
+- An item that is assigned to another machine never starts here by accident: it starts there,
+  or not at all if this computer is not connected to a hub. To do it here, cancel the
+  assignment or start it with `--on` and the name of this computer. An item that waits in the
+  [start queue](working-with-agents.md#items-that-start-by-themselves) or is linked to an agent
   here cannot be assigned to another machine. Moving it by hand is still possible.
 - A [plan](sprints.md#plan-a-sprint-from-a-file) can assign items as well, and an item keeps
   its machine in a backup and on [another board](#move-an-item-to-another-board).

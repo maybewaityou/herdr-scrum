@@ -299,9 +299,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   assignment. In the CLI that is `--machine NAME` for `item new` and `item edit`, and
   `item edit --clear-machine`; the items of a `plan` can have a `machine` as well. `/` and
   `item list --machine NAME` find the items of a machine, and the swimlanes can be grouped by
-  it. The history has every change. Nothing is sent to the machine yet. An assigned item
-  cannot be started or queued here, and `item list --ready` leaves it out, because it is to be
-  done elsewhere. A board without any assignment looks as before. The database moves to
+  it. The history has every change. `item list --ready` leaves an assigned item out, because it
+  is to be done elsewhere. A board without any assignment looks as before. The database moves to
   schema v35, in which existing items have no machine.
 - Your computers can know of each other through a hub, a small service that you run
   yourself. `hub connect CODE` connects this one (`-` reads the code from the standard
@@ -355,8 +354,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   seconds, also while a large copy is on its way. What cannot be handled yet only holds up
   messages about the same item. One that somebody has changed is dropped, and you are told
   once. `hub status` shows how many messages the hub does not have yet, since when, and what
-  went wrong last. Nothing is dispatched to other machines with this yet. The database moves to
-  schema v39.
+  went wrong last. The database moves to schema v39.
+- `item start S-12 --on mini` assigns an item to another machine that has joined the board and
+  starts its agent there. Items that are assigned already start on their machine with a plain
+  `item start` and with `s` on the board, also several at once; the dialog says where each of
+  them starts. The agent gets the text of the item, the commit that the base branch is at here,
+  and the Definition of Done, `setup` and language of this computer. Only the commits that the
+  other machine lacks are sent. The item stays Ready, with `▣ mini · starting` on its card,
+  until the agent is at work, and cannot be started twice. It is refused right away if the
+  machine is offline or has not joined the board. If nobody there picks it up within two
+  minutes, or the agent cannot start, the item stays Ready, it is your turn, and you are told
+  once why; nothing is tried again by itself. `item show --json` has the new field `dispatch`,
+  and so do the items of `item list --json` that have one. `--queue` is only for this computer.
+  Items that are not assigned to another machine start as before. The database moves to
+  schema v43.
 - The Base Branch of a shared board is the same on every machine that has joined it. New commits
   on the main machine, from merged items or your own, are in the other clones within seconds
   with the live connection, and within a few minutes without it. Each machine only gets what it

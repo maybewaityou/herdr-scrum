@@ -64,6 +64,7 @@ standup_at = "off"
 | 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged) 时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
 | 收尾 Agent [没有结果就停下](review-and-merge.zh-CN.md#收尾-agent-没有结果就停下) | `[notifications] enabled` |
 | [启动队列](working-with-agents.zh-CN.md#排队启动)里的工作项没能启动 | `[notifications] enabled` |
+| 工作项没能[在另一台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项) | `[notifications] enabled` |
 | [同步服务](machines.zh-CN.md#出问题时)不再接受这台电脑,或者两者之一版本太旧 | `[notifications] enabled` |
 | 机器之间的一条[消息](machines.zh-CN.md#机器之间的消息)在途中被改过、被同步服务拒绝,或者丢失了附带的文件 | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |

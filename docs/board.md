@@ -110,7 +110,9 @@ as the board has the same machines; only from the seventh machine on do some sha
 of them is red, yellow or green, because these colours stand for states. With a
 [hub](machines.md#assign-items), the card adds `not registered` if there is no such machine,
 and for how long it has been offline [while the item is being worked on
-there](machines.md#while-a-machine-is-offline). The details always say whether it is online.
+there](machines.md#while-a-machine-is-offline). `▣ mini · starting` is a Ready item [whose agent
+is being started there](machines.md#start-an-item-on-another-machine). The details always say
+whether the machine is online.
 
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.
@@ -232,6 +234,7 @@ TUI item actions mirror the CLI:
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
+| `item start --on NAME` | `M` to assign it, then `s` |
 | `item start --queue` | `s` as well: the dialog says [what starts now and what waits](working-with-agents.md#items-that-start-by-themselves) |
 | `item unqueue` | `s` while the item is queued or its agent is being started, then `c` |
 | `item review start` | `v` on a Review item (same agent/dry-run form); Automatic Review starts it too |
@@ -273,7 +276,8 @@ blocked item back to In Progress opens the same note prompt as `u`.
 In the TUI, `Space` marks or unmarks the selected card (`✓`); the header shows how many
 are marked, and the footer the keys for them. `m` with marks opens a batch move picker
 that only offers transitions legal for **every** marked item; blocking is excluded there
-(use `b` for a single item with a reason). `s` starts an agent on every marked item, while
+(use `b` for a single item with a reason). `s` starts an agent on every marked item, each on
+the [machine](machines.md#start-an-item-on-another-machine) that it is assigned to, while
 `m` to In Progress only changes the status. `A` archives all marked items and releases
 their managed tabs/badges; on an archived card it restores instead. Archiving a card that
 already entered the flow (Ready, In Progress, Blocked or Review) asks for confirmation,

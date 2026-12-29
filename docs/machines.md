@@ -9,7 +9,8 @@ This shows which of your machines are online, and makes sure that items are only
 [assigned](commands.md#machines) to machines that exist. You can also [share a
 board](#share-a-board) and [open it on the others](#open-a-board-on-another-machine), where it
 follows every change, and where the clone of the repository [has the latest
-commits](#the-base-branch-on-every-machine). A board that you do not share never leaves its
+commits](#the-base-branch-on-every-machine). You can also [start items
+there](#start-an-item-on-another-machine). A board that you do not share never leaves its
 computer. Without a hub everything works as before, and herdr-scrum sends no requests.
 
 ## Supported systems
@@ -107,6 +108,7 @@ knows, in the CLI, on the board and in a plan.
 
 - `M` on the board lists all your machines, and says which are online.
 - An item that is assigned to this computer can be started here, as if it were not assigned.
+  One that is assigned to another machine [starts there](#start-an-item-on-another-machine).
 - Items that were assigned to another name before keep it. They are marked `not registered`
   on the card, in the details, in `item show` and in `item list`. So are the items of a
   machine that you revoke.
@@ -306,6 +308,52 @@ The reason is only known on the other machine, so ask there:
   elsewhere stay there.
 - A machine gets at most 64 MB at once. If it lacks more, fetch the commits there with Git, and
   run `boards join` again, which tells the main machine what is there now.
+
+## Start an item on another machine
+
+```bash
+herdr-scrum item start S-12 --on mini   # assigns it to mini as well
+herdr-scrum item start S-12 S-14        # each on the machine that it is assigned to
+```
+
+On the board, `s` does the same for an item that is assigned to another machine, also for
+several that are marked: the dialog says on which machine each of them starts. You do this on
+the main machine of a [shared board](#share-a-board), and the other machine has to have
+[joined](#open-a-board-on-another-machine) it. Both need the background timer, or better the
+[live connection](facilitator-and-notifications.md#live-connection): run `herdr-scrum watch
+install` on each. `--on` with the name of this computer starts the item here.
+
+**What it starts with.** The text of the item, and the commit that your base branch is at on
+the main machine. The commits that the other machine lacks are sent along, so you need not
+push or pull anything. What is not committed, or only on another branch, stays here. The
+Definition of Done with the timeout of its checks, the `setup` of the worktree and the language
+are those that the main machine has for this board. Only the [arguments of the
+agent](working-with-agents.md#agent-kinds-and-arguments) are up to each machine. The agent always gets a
+worktree of its own there.
+
+**Until its agent works.** The item stays Ready, and its card says `▣ mini · starting`. The
+details and `item show` say for how long. It cannot be started a second time meanwhile, and
+by hand you can only cancel it: it goes to In Progress by itself as soon as `mini` says that the
+agent has started. The history has both.
+
+**When it cannot start.** The conditions are those of a start here. In addition, the machine has
+to be online and to have joined the board; otherwise nothing is sent, and the command says so
+right away. After that, the item stays Ready, it is [your turn](board.md#your-turn), and you are
+[told once](facilitator-and-notifications.md#notifications) why, if
+
+- nobody at `mini` picks it up within two minutes. It is taken back then, so that no agent
+  starts hours later;
+- `mini` cannot start the agent, for example because the `setup` fails there;
+- the hub refuses it, or the commits cannot be sent.
+
+Nothing is tried again by itself. Start the item once more when you have seen to the cause, or
+start it on another machine with `--on`. Only if `mini` turns out to lack commits that it had
+before, they are sent once more without you.
+
+**What does not work yet.** The [start
+queue](working-with-agents.md#items-that-start-by-themselves) is only for the computer that it
+is on, so `--queue` refuses items of other machines. A machine that lacks more than 64 MB of
+commits cannot get them this way: update its clone, and run `boards join` there again.
 
 ## Remove a machine
 
