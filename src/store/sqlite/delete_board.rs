@@ -143,7 +143,16 @@ pub(super) mod tests {
     use crate::store::{FirstStep, NewMerge, NewQueuedStart, NewReport};
 
     /// The tables whose rows are not those of a board. Deleting one leaves them alone.
-    pub(in super::super) const OF_NO_BOARD: [&str; 3] = ["hub", "machine", "unreachable_session"];
+    /// The messages are named after the board as the Hub knows it, and go when that is unshared,
+    /// which has to come first.
+    pub(in super::super) const OF_NO_BOARD: [&str; 6] = [
+        "hub",
+        "incoming_message",
+        "machine",
+        "machine_commits",
+        "outgoing_message",
+        "unreachable_session",
+    ];
 
     /// A board with at least one row in every table that has any. The foreign keys show which rows
     /// belong to it, so the ids need not be told from those of other boards.

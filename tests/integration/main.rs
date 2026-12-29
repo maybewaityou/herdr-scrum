@@ -33,6 +33,7 @@ mod live_board;
 mod live_connection;
 mod machines;
 mod merge_queue;
+mod messages;
 mod mouse;
 mod notifications;
 mod own_checks;

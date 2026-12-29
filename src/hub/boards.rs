@@ -24,6 +24,8 @@ pub struct ListedBoard {
     /// The first commit of its repository.
     pub root_commit: String,
     pub main_machine_id: String,
+    /// The Machines that have joined it, by their ids.
+    pub machine_ids: Vec<String>,
     /// Whether another Machine has the board open, or had until a moment ago.
     pub copy_wanted: bool,
 }
@@ -36,6 +38,13 @@ pub struct OfferedCopy {
     pub file: String,
     pub payload: String,
     pub signature: String,
+}
+
+impl ListedBoard {
+    /// Whether the Machine with this id takes part in it.
+    pub fn has(&self, machine_id: &str) -> bool {
+        self.main_machine_id == machine_id || self.machine_ids.iter().any(|id| id == machine_id)
+    }
 }
 
 impl Hub {
@@ -152,6 +161,7 @@ mod tests {
             name: "New".to_string(),
             root_commit: root.clone(),
             main_machine_id: me,
+            machine_ids: Vec::new(),
             copy_wanted: false,
         };
         for machine in [&main, &other] {
@@ -188,7 +198,7 @@ mod tests {
         assert!(main.boards().expect("list")[0].copy_wanted);
 
         let file = super::super::sha256(b"copy");
-        main.upload(&id, &file, b"copy").expect("upload");
+        main.upload(&id, &file, b"copy", || true).expect("upload");
         main.set_copy(&id, &file, "{}", "ab").expect("set");
         let offered = OfferedCopy {
             file,

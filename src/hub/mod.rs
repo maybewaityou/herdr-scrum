@@ -11,6 +11,7 @@ mod credentials;
 mod error;
 mod events;
 mod files;
+mod messages;
 mod secret;
 mod signature;
 
@@ -20,6 +21,7 @@ pub use code::{ConnectionCode, HubUrl};
 pub use credentials::Credentials;
 pub use error::HubError;
 pub use events::{Listener, ListenerEnded, Pace, Signal};
-pub use files::{Arrived, sha256};
+pub use files::{Arrived, LARGEST_FILE, is_sha256, sha256};
+pub use messages::{MESSAGES_AT_ONCE, Received};
 pub use secret::Secret;
-pub use signature::Signed;
+pub use signature::{SignatureError, Signed};

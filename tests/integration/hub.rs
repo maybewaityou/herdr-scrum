@@ -25,7 +25,7 @@ fn hub_status(home: &Home) -> Value {
 }
 
 /// What `hub.json` has, which nothing else may show.
-fn secrets(home: &Home) -> [String; 2] {
+pub fn secrets(home: &Home) -> [String; 2] {
     let text = fs::read_to_string(home.path("state/hub.json")).expect("hub.json");
     let file: Value = serde_json::from_str(&text).expect("json");
     ["token", "key"].map(|name| file[name].as_str().expect("a text").to_string())
@@ -127,7 +127,8 @@ fn the_first_machine_connects_and_adds_another_one() {
         shown,
         format!(
             "hub: {url}\n  this computer: mac\n\
-             \x20 live connection: off (`herdr-scrum watch install`)\n  machines:\n\
+             \x20 live connection: off (`herdr-scrum watch install`)\n\
+             \x20 messages: all sent\n  machines:\n\
              \x20   mac   {platform}  {version}  this computer\n\
              \x20   mini  {platform}  {version}  offline 12m\n\
              \x20   vps   -{blank}  -{gap}  not connected yet\n",
@@ -323,7 +324,7 @@ fn the_timer_says_that_this_computer_is_online_without_herdr_as_well() {
     assert_eq!(mac.status()["last_run"]["result"], "herdr_not_running");
     assert_eq!(
         hub.requests()[before..],
-        ["machines.checkIn", "machines.list"]
+        ["machines.checkIn", "machines.list", "messages.pending"]
     );
 }
 

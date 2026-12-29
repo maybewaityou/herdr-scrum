@@ -112,9 +112,14 @@ impl Store {
     pub fn may_differ_from_copy(&self, board_id: i64) -> Result<bool, StoreError> {
         let now = Position {
             others: self.data_version()?,
-            own: self.conn.total_changes(),
+            own: self.own_writes(),
         };
         Ok(self.copied.get(&board_id) != Some(&now))
+    }
+
+    /// How many rows this store has written so far.
+    pub fn own_writes(&self) -> u64 {
+        self.conn.total_changes()
     }
 
     /// Remember that the Hub has the board as it is now. `version` is [`Self::data_version`]
@@ -122,7 +127,7 @@ impl Store {
     pub fn remember_copy(&mut self, board_id: i64, version: i64) {
         let position = Position {
             others: version,
-            own: self.conn.total_changes(),
+            own: self.own_writes(),
         };
         self.copied.insert(board_id, position);
     }

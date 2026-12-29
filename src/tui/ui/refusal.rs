@@ -146,6 +146,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::BoardHasItems { .. }
         | StoreError::JoinedElsewhere { .. }
         | StoreError::NewerCopy(_)
+        | StoreError::MessageTooLong { .. }
         | StoreError::BoardSlugExists(_)
         | StoreError::BoardArchived(_)
         | StoreError::EmptyBoardName

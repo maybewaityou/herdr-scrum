@@ -8,6 +8,7 @@ use super::Store;
 use super::boards::new_board;
 use super::delete_board::delete_rows;
 use super::error::StoreError;
+use super::messages::forget_messages;
 use crate::domain::JoinedBoard;
 
 /// A Shared Board that is to be joined, as the Hub lists it.
@@ -75,6 +76,13 @@ fn leave(conn: &Connection, board_id: i64) -> Result<bool, StoreError> {
         delete_rows(conn, board_id)?;
     }
     Ok(is_new.is_some())
+}
+
+/// What the Hub calls the board that is joined in place of `board_id`.
+fn hub_id(conn: &Connection, board_id: i64) -> Result<Option<String>, StoreError> {
+    let mut stmt =
+        conn.prepare_cached("SELECT hub_board_id FROM joined_board WHERE board_id = ?1")?;
+    Ok(stmt.query_row([board_id], |row| row.get(0)).optional()?)
 }
 
 pub(super) fn leave_all(conn: &Connection) -> Result<(), StoreError> {
@@ -149,6 +157,11 @@ impl Store {
             }
             None => new_board(&tx, joins.slug, joins.name, Some(&repo.to_string_lossy()))?.0,
         };
+        // Its Main Machine has shared the board again, and the Hub calls it by another id now.
+        let before = hub_id(&tx, board_id)?;
+        if let Some(before) = before.filter(|before| before != joins.hub_id) {
+            forget_messages(&tx, Some(&before))?;
+        }
         tx.execute(
             "INSERT INTO joined_board
                (board_id, hub_board_id, slug, main_machine_id, main_machine, is_new)
@@ -175,9 +188,13 @@ impl Store {
     }
 
     /// Record that no board is joined any more in place of the own board `board_id`, which
-    /// goes as well if it was made for that and is empty. `false` if none was.
+    /// goes as well if it was made for that and is empty, and forget what was to be sent for
+    /// it. `false` if none was.
     pub fn leave_board(&mut self, board_id: i64) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
+        if let Some(hub_id) = hub_id(&tx, board_id)? {
+            forget_messages(&tx, Some(&hub_id))?;
+        }
         let was_joined = leave(&tx, board_id)?;
         tx.commit()?;
         Ok(was_joined)
@@ -188,7 +205,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::HubLink;
+    use crate::domain::{HubLink, NewMessage};
     use crate::store::migrations;
     use crate::store::sqlite::delete_board::tests::{board_with_everything, contents};
     use crate::store::sqlite::test_support::*;
@@ -233,6 +250,19 @@ mod tests {
             ("shop-2", Some("/code/shop"))
         );
 
+        let tell = |store: &mut Store, board: &str| {
+            let message = NewMessage {
+                board,
+                to: SHOP.main_machine_id,
+                kind: "has",
+                payload: serde_json::json!({}),
+                file: None,
+            };
+            store.send_message(&message).expect("send");
+            store.outgoing_messages().expect("list").len()
+        };
+        assert_eq!(tell(&mut store, "b_1"), 1);
+
         // Once more, after it was shared anew.
         let again = NewJoin {
             hub_id: "b_2",
@@ -242,6 +272,7 @@ mod tests {
         let joined = joined.expect("join");
         let found = store.joined_board(joined.board_id).expect("look up");
         assert_eq!(found.map(|board| board.hub_id).as_deref(), Some("b_2"));
+        assert_eq!(tell(&mut store, "b_2"), 1, "nobody wants the other one");
 
         assert!(store.leave_board(joined.board_id).expect("leave"));
         assert_eq!(contents(&store), before);

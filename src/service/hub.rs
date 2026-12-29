@@ -17,10 +17,11 @@ use jiff::SignedDuration;
 use super::file_lock::FileLock;
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
+use super::messages::{Exchange, Handler, Handlers};
 use super::notify::{notification_title, notify};
 use super::shared_boards::hand_over_copies;
 use crate::config::Config;
-use crate::domain::{HubLink, HubStop, Machine, SharedBoard};
+use crate::domain::{HubLink, HubStop, Machine, MessageStatus, SharedBoard};
 use crate::hub::{CheckedIn, ConnectionCode, Credentials, Hub, HubError, HubUrl, Secret};
 
 /// For `doctor`.
@@ -28,12 +29,13 @@ pub use crate::hub::PROTOCOL;
 use crate::store::Store;
 
 /// How long one command or one step of the Background Timer deals with the Hub at most.
-/// A Hub that does not answer must not hold up anything else. Only copies of boards have more
-/// time after that.
-const LIMIT: Duration = Duration::from_secs(5);
+/// A Hub that does not answer must not hold up anything else. Messages and copies of boards
+/// have more time after that.
+pub(super) const LIMIT: Duration = Duration::from_secs(5);
 
-/// How soon to come back to a step that another process is in the middle of.
-const SOON: Duration = Duration::from_secs(1);
+/// How soon to come back to a step that another process is in the middle of, or that has not
+/// had enough time.
+pub(super) const SOON: Duration = Duration::from_secs(1);
 
 /// With a larger difference between the clocks, the times that Machines tell each other
 /// are misleading.
@@ -54,6 +56,7 @@ pub struct HubStatus {
     /// By how much the clock of this computer is ahead, if that is too much.
     pub clock_ahead: Option<SignedDuration>,
     pub live: LiveStatus,
+    pub messages: MessageStatus,
 }
 
 /// What this computer may ask of the Hub by itself now.
@@ -321,9 +324,9 @@ fn may_try_again(stop: HubStop) -> bool {
 }
 
 /// The step that keeps this computer up to date: say that it is online, see which other
-/// Machines are, give the Hub a copy of each Shared Board that one of them has open, and get
-/// the copies of those of others that are open here.
-/// Whoever does it again only repeats what does no harm.
+/// Machines are, exchange messages with them, give the Hub a copy of each Shared Board that
+/// one of them has open, and get the copies of those of others that are open here. Whoever does
+/// it again only repeats what does no harm.
 ///
 /// Returns how soon it has to be done again, `None` for as usual, after a minute. Only the
 /// Live Connection can keep to that.
@@ -331,6 +334,15 @@ fn may_try_again(stop: HubStop) -> bool {
 /// Without a connection this does nothing. After an error that only the human can deal with
 /// it stops asking and tells them once; `herdr-scrum hub status` tries again.
 pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Duration>> {
+    check_in_with(store, config, &Handlers)
+}
+
+/// The step, with what the messages do that arrive.
+pub(super) fn check_in_with(
+    store: &mut Store,
+    config: &Config,
+    handler: &dyn Handler,
+) -> anyhow::Result<Option<Duration>> {
     if !matches!(Standing::of(store)?, Standing::Connected(_)) {
         return Ok(None);
     }
@@ -352,10 +364,14 @@ pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Dur
                 // The connection has just ended, or is another one now.
                 return Ok(None);
             }
-            // Neither has to wait until nothing is wrong with the other.
-            let handed_over = hand_over_copies(store, &hub, &credentials, id);
-            let fetched = fetch_copies(store, &hub, &credentials);
-            Ok([handed_over?, fetched?].into_iter().flatten().min())
+            let mut exchange = Exchange::new(store, &hub, &credentials, id, config, handler)?;
+            // Messages do not wait for copies. What is wrong with one of these does not keep
+            // the others from being done.
+            let messages = exchange.run(store);
+            let handed_over = hand_over_copies(store, &mut exchange);
+            let fetched = fetch_copies(store, &mut exchange);
+            let next = [messages?, handed_over?, fetched?];
+            Ok(next.into_iter().flatten().min())
         }
         Err(error) => {
             record_stop(store, link.as_ref(), &error);
@@ -412,6 +428,7 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
         problem,
         clock_ahead: clock_ahead.filter(|ahead| ahead.abs() > MAX_CLOCK_DIFFERENCE),
         live: live_connection::status(store),
+        messages: store.message_status()?,
     }))
 }
 
@@ -633,7 +650,7 @@ pub(crate) mod tests {
             assert_eq!(hub.requests().len(), before + 2, "{code}");
             assert_eq!(ask(&mut mac).problem, None);
             check_in(&mut mac.store, &config).expect("check in");
-            assert_eq!(hub.requests().len(), before + 6, "{code}");
+            assert_eq!(hub.requests().len(), before + 7, "{code}");
         }
     }
 

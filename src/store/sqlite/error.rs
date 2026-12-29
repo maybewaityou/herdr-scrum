@@ -69,6 +69,13 @@ pub enum StoreError {
     /// Its version of the database.
     #[error("the copy is from a newer version of herdr-scrum (database version {0})")]
     NewerCopy(i64),
+    /// The Hub would refuse it, so the change that it tells of is not made either.
+    #[error(
+        "this is too long to be sent to another machine: {size} KB, and at most {} KB are \
+         possible; shorten it",
+        crate::domain::LARGEST_PAYLOAD / 1024
+    )]
+    MessageTooLong { size: usize },
 
     #[error(
         "the board already has an active Product Goal ({0}); mark it achieved or abandoned first"

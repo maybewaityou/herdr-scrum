@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use super::file_lock::FileLock;
 use super::hub::{self, connection, lock_step, record_stop, refresh};
 use super::live_connection;
+use super::messages::Exchange;
+use super::messages::commits::tell_commits;
 use super::repo_board::{find_repo_board, git_root};
 use super::shared_boards::root_commit;
 use super::worktree::main_checkout;
@@ -425,6 +427,19 @@ pub fn join(
         // now, so that nothing from before is signed for it.
         files.remove_copy();
     }
+    let JoinedBoard {
+        hub_id,
+        slug,
+        main_machine_id,
+        main_machine,
+        ..
+    } = &joined;
+    tell_commits(store, config, hub_id, main_machine_id, slug, &repo).with_context(|| {
+        format!(
+            "board {slug} is joined, but {main_machine} was not told which commits are here; \
+             run this again"
+        )
+    })?;
     let own = store.board_by_id(joined.board_id)?;
     Ok(Joined {
         own: own.context("the board was just recorded")?,
@@ -537,34 +552,39 @@ pub(super) fn forget_copies(store: &Store) {
 /// Get the newest copy of every joined board that somebody has open. Returns how soon this
 /// wants to be asked again; `None` leaves it at a minute.
 ///
-/// This is a part of the step, so only one process at a time does it. What goes wrong with
-/// a copy is recorded for whoever shows the board. An error is about the database.
+/// This is a part of the step, so only one process at a time does it. In the middle of a copy,
+/// `exchange` goes on with the messages. What goes wrong with a copy is recorded for whoever
+/// shows the board. An error is about the database.
 pub(super) fn fetch_copies(
-    store: &Store,
-    hub: &Hub,
-    credentials: &Credentials,
+    store: &mut Store,
+    exchange: &mut Exchange<'_>,
 ) -> anyhow::Result<Option<Duration>> {
-    let hub = hub.within(COPY_LIMIT);
+    let hub = exchange.hub.within(COPY_LIMIT);
+    let key = &exchange.credentials.key;
     let mut next = None;
     for joined in store.joined_boards()? {
         let files = Files::of(store, joined.board_id);
         let Some(files) = files.filter(Files::is_open) else {
             continue;
         };
-        let wait = fetch_and_record(&files, &hub, &credentials.key, &joined)?;
+        let wait = fetch_and_record(&files, &hub, key, &joined, &mut || {
+            hub.meanwhile(|| exchange.keep_up(store));
+        })?;
         next = [next, wait].into_iter().flatten().min();
     }
     Ok(next)
 }
 
-/// Returns how soon another attempt may have more success.
+/// Returns how soon another attempt may have more success. `meanwhile` is called between the
+/// parts of a file.
 fn fetch_and_record(
     files: &Files,
     hub: &Hub,
     key: &Secret,
     joined: &JoinedBoard,
+    meanwhile: &mut dyn FnMut(),
 ) -> anyhow::Result<Option<Duration>> {
-    let (trouble, next) = match fetch(files, hub, key, joined) {
+    let (trouble, next) = match fetch(files, hub, key, joined, meanwhile) {
         Ok(()) => (None, None),
         Err(Failed::NotThrough) => (None, Some(GO_ON)),
         Err(Failed::Hub(HubError::NotJoined)) => (Some(CopyTrouble::NotJoined), None),
@@ -603,7 +623,13 @@ impl From<CopyTrouble> for Failed {
 
 /// Get the copy that the Hub has now, unless it is the one here. It only takes the place of
 /// that one after everything about it has turned out to be right.
-fn fetch(files: &Files, hub: &Hub, key: &Secret, joined: &JoinedBoard) -> Result<(), Failed> {
+fn fetch(
+    files: &Files,
+    hub: &Hub,
+    key: &Secret,
+    joined: &JoinedBoard,
+    meanwhile: &mut dyn FnMut(),
+) -> Result<(), Failed> {
     let mut gone: Option<OfferedCopy> = None;
     loop {
         // There is none before the Main Machine has learned that somebody waits for it.
@@ -614,7 +640,7 @@ fn fetch(files: &Files, hub: &Hub, key: &Secret, joined: &JoinedBoard) -> Result
             // It cannot be got, and asking for it on and on would not help.
             return Err(HubError::FileGone.into());
         }
-        match fetch_offered(files, hub, key, joined, offered.clone()) {
+        match fetch_offered(files, hub, key, joined, offered.clone(), meanwhile) {
             // There is a newer one, which can be replaced as well. But not for ever: see
             // `SharedBoard::stays`.
             Err(Failed::Hub(HubError::FileGone)) => gone = Some(offered),
@@ -629,6 +655,7 @@ fn fetch_offered(
     key: &Secret,
     joined: &JoinedBoard,
     offered: OfferedCopy,
+    meanwhile: &mut dyn FnMut(),
 ) -> Result<(), Failed> {
     let OfferedCopy {
         file,
@@ -653,7 +680,7 @@ fn fetch_offered(
     facts.guard_not_newer()?;
     let mut arrived = files.arrived(&head.file);
     let before = arrived.chunks;
-    let result = hub.go_on_with_download(&joined.hub_id, &head.file, &mut arrived);
+    let result = hub.go_on_with_download(&joined.hub_id, &head.file, &mut arrived, meanwhile);
     match &result {
         Err(HubError::FileGone) => {}
         Err(error) if error.is_temporary() => {
@@ -702,7 +729,8 @@ pub fn first_copy(
         // The Live Connection may be getting the same one.
         if let Some(_step) = lock_step(store, COPY_LIMIT)? {
             let hub = hub::hub(&credentials).within(COPY_LIMIT);
-            may_come |= fetch_and_record(&files, &hub, &credentials.key, joined)?.is_some();
+            let key = &credentials.key;
+            may_come |= fetch_and_record(&files, &hub, key, joined, &mut || {})?.is_some();
         }
         if let Some(here) = Received::read(&files.copy, &credentials.key, joined)? {
             return Ok(Some(here.made_at));
@@ -836,6 +864,7 @@ pub(crate) mod tests {
     use super::super::shared_boards::tests::{
         add_item, board, git, let_a_minute_pass, main_machine,
     };
+    use crate::domain::NewMessage;
     use crate::store::{ItemFilter, SprintFilter};
     use crate::test_hub::TestHub;
 
@@ -931,7 +960,7 @@ pub(crate) mod tests {
             };
             let signature = signed.sign(&Secret::new(key.to_string())).expect("sign");
             let id = &self.joined.hub_id;
-            hub.upload(id, &name, &file).expect("upload");
+            hub.upload(id, &name, &file, || true).expect("upload");
             hub.set_copy(id, &name, &payload, &signature).expect("set");
         }
 
@@ -952,6 +981,20 @@ pub(crate) mod tests {
 
     fn later() -> Timestamp {
         Timestamp::now() + Duration::from_secs(60)
+    }
+
+    /// It then only has to send what is missing.
+    #[test]
+    fn the_main_machine_learns_which_commits_are_where_the_board_was_joined() {
+        let mut both = Joining::new();
+        both.mini.check_in().expect("send");
+        both.mac.check_in().expect("take in");
+        let mini = both.hub.machine_id("mini");
+        let store = &both.mac.store;
+        let commits = store.commits_of_machine(&both.joined.hub_id, &mini);
+        let repo = both.demo.repo_root.as_deref().expect("a repository");
+        let head = git(Path::new(repo), &["rev-parse", "HEAD"]);
+        assert_eq!(commits.expect("read"), [head]);
     }
 
     #[test]
@@ -1218,7 +1261,7 @@ pub(crate) mod tests {
         let mut both = Joining::new();
         both.hub.set_chunk_size(1_000);
         both.check_in();
-        both.hub.delay("blobs.get", Duration::from_millis(60));
+        both.hub.set_slow("blobs.get", Duration::from_millis(60));
         let_a_minute_pass(&both.mac);
         add_item(&mut both.mac.store, &both.demo, "one");
         both.mac.check_in().expect("check in");
@@ -1258,14 +1301,14 @@ pub(crate) mod tests {
         both.mac.check_in().expect("check in");
         both.mini.check_in().expect("nobody has made one yet");
         both.mac.check_in().expect("check in");
-        both.hub.delay("blobs.get", Duration::from_millis(100));
+        both.hub.set_slow("blobs.get", Duration::from_millis(100));
 
         let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
         let (credentials, _) = connection(&mut both.mini.store).expect("connected");
         let mut steps = 0;
         loop {
             let hub = hub::hub(&credentials).within(Duration::from_millis(450));
-            let next = fetch_and_record(&files, &hub, &credentials.key, &both.joined);
+            let next = fetch_and_record(&files, &hub, &credentials.key, &both.joined, &mut || {});
             steps += 1;
             assert_eq!(both.trouble(), None, "it only takes its time");
             match next.expect("the disk is fine") {
@@ -1281,6 +1324,41 @@ pub(crate) mod tests {
         // At most the last one of each step did not arrive in time.
         assert!(both.hub.times("blobs.get").len() < chunks + steps);
         assert!(!files.part.exists());
+    }
+
+    #[test]
+    fn a_message_does_not_wait_until_a_copy_has_arrived() {
+        let mut both = Joining::new();
+        both.check_in();
+        add_item(&mut both.mac.store, &both.demo, "one");
+        let_a_minute_pass(&both.mac);
+        both.mac.check_in().expect("check in");
+        both.hub.set_chunk_size(500);
+        both.hub.set_slow("blobs.get", Duration::from_millis(250));
+        let database = both.mini.dir.path().join("scrum.db");
+        let main = both.joined.main_machine_id.clone();
+        thread::scope(|scope| {
+            let (hub, joined, mini) = (&both.hub, &both.joined, &mut both.mini);
+            let step = scope.spawn(|| mini.check_in().expect("check in"));
+            let wait_until = |done: &dyn Fn() -> bool| {
+                while !done() {
+                    assert!(!step.is_finished(), "it had to wait");
+                    thread::sleep(Duration::from_millis(5));
+                }
+            };
+            wait_until(&|| !hub.times("blobs.get").is_empty());
+            let message = NewMessage {
+                board: &joined.hub_id,
+                to: &main,
+                kind: "news",
+                payload: json!({ "format": 1 }),
+                file: None,
+            };
+            let mut another = Store::open(&database).expect("open");
+            another.send_message(&message).expect("write");
+            wait_until(&|| hub.messages().iter().any(|it| it.kind == "news"));
+        });
+        assert_eq!(both.titles().expect("a copy"), ["one"]);
     }
 
     #[test]

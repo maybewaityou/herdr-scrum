@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 
+use super::failure::Failure;
+
 /// The Hub gets no more than one copy of a board in this time.
 pub const COPY_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -16,8 +18,9 @@ const TIME_OF_CHUNK: u64 = 8;
 /// A connection that is up to `1 << SLOWEST` times as slow gets a whole copy as well.
 const SLOWEST: u32 = 3;
 
-/// However often it has failed, the next attempt is not further away than this.
-const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// The next copy may be due this long after the last one was made, whose time can be a little
+/// ahead of the clock. Whoever would have to wait longer has another time on the clock now.
+const CLOCK_IS_AHEAD: SignedDuration = SignedDuration::from_secs(60);
 
 /// A Shared Board of which this computer is the Main Machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,27 +36,19 @@ pub struct SharedBoard {
     /// When the next one may take its place, see [`Self::stays`].
     pub next_copy_at: Option<Timestamp>,
     /// Why there is no newer one although another Machine waits for it.
-    pub problem: Option<CopyProblem>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CopyProblem {
-    pub text: String,
-    pub at: Timestamp,
-    /// When the next attempt is due.
-    pub retry_at: Timestamp,
+    pub problem: Option<Failure>,
 }
 
 impl SharedBoard {
     /// How long to wait `now` before the next copy, if there is anything new.
     pub fn next_copy_in(&self, now: Timestamp) -> Duration {
         let (begun, due) = match (&self.problem, self.copied_at) {
-            (Some(problem), _) => (problem.at, problem.retry_at),
+            (Some(problem), _) => return problem.wait(now),
             (None, Some(at)) => (at, self.next_copy_at.unwrap_or(at + COPY_INTERVAL)),
             (None, None) => return Duration::ZERO,
         };
         // The clock has been set back since.
-        if begun.duration_since(now) > SignedDuration::from_secs(60) {
+        if begun.duration_since(now) > CLOCK_IS_AHEAD {
             return Duration::ZERO;
         }
         Duration::try_from(due.duration_since(now)).unwrap_or_default()
@@ -88,21 +83,9 @@ impl SharedBoard {
             .map_or(COPY_INTERVAL, |(enough, _)| Duration::from_secs(enough))
     }
 
-    /// The problem to record when a copy has failed `now` because of `text`. After what is
-    /// temporary the pauses begin short and double, as the protocol wants it.
-    pub fn failed(&self, now: Timestamp, text: String, is_temporary: bool) -> CopyProblem {
-        let before = self.problem.as_ref();
-        let last = before.map(|problem| problem.retry_at.duration_since(problem.at));
-        let next = match last.map(Duration::try_from) {
-            _ if !is_temporary => LONGEST_PAUSE,
-            Some(Ok(last)) => (last * 2).clamp(COPY_INTERVAL, LONGEST_PAUSE),
-            Some(Err(_)) | None => COPY_INTERVAL,
-        };
-        CopyProblem {
-            text,
-            at: now,
-            retry_at: now + next,
-        }
+    /// The problem to record when a copy has failed `now` because of `text`.
+    pub fn failed(&self, now: Timestamp, text: String, is_temporary: bool) -> Failure {
+        Failure::after(self.problem.as_ref(), now, text, is_temporary)
     }
 
     /// The time for a copy that is made `now`. Whoever gets it ignores one that is older
@@ -203,21 +186,12 @@ mod tests {
     }
 
     #[test]
-    fn the_pauses_after_a_failure_double_up_to_a_minute() {
+    fn after_a_failure_the_next_copy_waits_for_its_time() {
         let mut board = copied(0);
-        let mut now = at(100);
-        let mut pauses = Vec::new();
-        for _ in 0..7 {
-            board.problem = Some(board.failed(now, "slow".to_string(), true));
-            let pause = board.next_copy_in(now);
-            pauses.push(pause.as_secs());
-            now += pause;
-        }
-        assert_eq!(pauses, [2, 4, 8, 16, 32, 60, 60]);
-
-        board.problem = None;
-        let refused = board.failed(now, "too large".to_string(), false);
-        assert_eq!(refused.retry_at, now + Duration::from_secs(60));
+        board.problem = Some(board.failed(at(100), "slow".to_string(), true));
+        assert_eq!(board.next_copy_in(at(100)), Duration::from_secs(2));
+        board.problem = Some(board.failed(at(102), "slow".to_string(), true));
+        assert_eq!(board.next_copy_in(at(103)), Duration::from_secs(3));
     }
 
     #[test]

@@ -123,6 +123,10 @@ _Avoid_: Remote board, team board, public board
 A **Shared Board** as it was at one moment, which its **Main Machine** signs and gives to the **Hub** so that the other **Machines** can show it. Nothing in it can be changed. The interface just says copy. In Chinese it is 副本.
 _Avoid_: Snapshot, replica, mirror
 
+**Message**:
+What one **Machine** tells another about a **Shared Board** through the **Hub**, signed by the one that sends it. One of the two is always the **Main Machine**. Each takes effect once, or not at all if it comes too late. In Chinese it is 消息.
+_Avoid_: Event, command, notification
+
 **Dispatch**:
 What hands an item from the **Main Machine** to another **Machine**: its text, the commit to start from and the Definition of Done. It lasts until the item is Done or cancelled, is taken back or is dispatched again. What the **Machine** reports about an earlier one has no effect. In Chinese it is 派发.
 _Avoid_: Order, job, assignment

@@ -14,18 +14,20 @@ use jiff::Timestamp;
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use serde_json::json;
 
-use super::hub::{self, connection, record_stop};
+use super::hub::{self, LIMIT, connection, record_stop};
+use super::messages::Exchange;
 use super::repo_board::missing_repo;
 use super::worktree::configured_or_current_branch;
 use crate::config::Config;
 use crate::domain::{Board, COPY_INTERVAL, SharedBoard};
-use crate::hub::{COPY_FORMAT, Credentials, Hub, HubError, ListedBoard, Signed, sha256};
+use crate::hub::{COPY_FORMAT, Hub, HubError, ListedBoard, Signed, sha256};
 use crate::process;
 use crate::store::{Store, StoreError};
 
 /// How long all copies of one step may take. A Hub far away needs longer for a whole file
 /// than for a question, but the others must not take this Machine for Offline meanwhile. A
 /// copy that is not through by then goes on with the next step, unless the board has changed.
+/// Messages that are passed on meanwhile have time of their own.
 const COPY_LIMIT: Duration = Duration::from_secs(60);
 
 /// Higher ones take several times as long for a few percent.
@@ -114,20 +116,19 @@ pub(super) fn root_commit(repo: &Path, base: Option<&str>) -> anyhow::Result<Str
 /// Give the Hub a new copy of every Shared Board that another Machine has open and that has
 /// changed. Returns how soon this wants to be asked again; `None` leaves it at a minute.
 ///
-/// This is a part of the step, so only one process at a time does it. `me` is the id of this
-/// Machine. What goes wrong with a copy is recorded for `hub status`
-/// and for the board. An error is about the Hub as a whole, or about the database.
+/// This is a part of the step, so only one process at a time does it. In the middle of a copy,
+/// `exchange` goes on with the messages. What goes wrong with a copy is recorded for `hub
+/// status` and for the board. An error is about the Hub as a whole, or about the database.
 pub(super) fn hand_over_copies(
     store: &mut Store,
-    hub: &Hub,
-    credentials: &Credentials,
-    me: &str,
+    exchange: &mut Exchange<'_>,
 ) -> anyhow::Result<Option<Duration>> {
     let shared = store.shared_boards()?;
     if shared.is_empty() {
         return Ok(None);
     }
-    let listed = hub.boards()?;
+    let me = exchange.me;
+    let listed = exchange.hub.within(LIMIT).boards()?;
     let mut wanted = Vec::new();
     for board in shared {
         let is_it = |other: &&ListedBoard| other.id == board.hub_id && other.main_machine_id == me;
@@ -153,7 +154,7 @@ pub(super) fn hand_over_copies(
         return Ok(None);
     }
 
-    let hub = hub.within(COPY_LIMIT);
+    let hub = exchange.hub.within(COPY_LIMIT);
     let mut next = Duration::MAX;
     for id in wanted {
         // The human may have ended it while the copy of another board was on its way.
@@ -165,7 +166,7 @@ pub(super) fn hand_over_copies(
             next = next.min(wait.max(COPY_INTERVAL));
             continue;
         }
-        next = next.min(match hand_over_copy(store, &hub, credentials, me, &board) {
+        next = next.min(match hand_over_copy(store, &hub, exchange, &board) {
             Ok(()) => COPY_INTERVAL,
             Err(error) => {
                 // The database may be busy, for example.
@@ -185,8 +186,7 @@ pub(super) fn hand_over_copies(
 fn hand_over_copy(
     store: &mut Store,
     hub: &Hub,
-    credentials: &Credentials,
-    me: &str,
+    exchange: &mut Exchange<'_>,
     board: &SharedBoard,
 ) -> anyhow::Result<()> {
     if !store.may_differ_from_copy(board.board_id)? {
@@ -195,6 +195,8 @@ fn hand_over_copy(
     let version = store.data_version()?;
     let at = board.time_of_copy(Timestamp::now());
     let copy = store.copy_of_board(board.board_id)?;
+    let written = store.own_writes();
+    let mut has_changed = false;
     let file = compress_to_vec_zlib(&copy.database, COMPRESSION);
     let name = sha256(&file);
     if board.copied_sha256.as_ref() == Some(&name) {
@@ -213,24 +215,34 @@ fn hand_over_copy(
         let signed = Signed {
             kind: "copy",
             board_id: &board.hub_id,
-            from: me,
+            from: exchange.me,
             file: Some(&name),
             payload: &payload,
             ..Signed::default()
         };
-        let signature = signed.sign(&credentials.key)?;
-        hub.upload(&board.hub_id, &name, &file)?;
+        let signature = signed.sign(&exchange.credentials.key)?;
+        let mut upload = || {
+            hub.upload(&board.hub_id, &name, &file, || {
+                hub.meanwhile(|| exchange.keep_up(store));
+                true
+            })
+        };
+        upload()?;
         match hub.set_copy(&board.hub_id, &name, &payload, &signature) {
             // The Hub has cleaned up in between.
             Err(HubError::FileIncomplete) => {
-                hub.upload(&board.hub_id, &name, &file)?;
+                upload()?;
                 hub.set_copy(&board.hub_id, &name, &payload, &signature)?;
             }
             result => result?,
         }
+        // By a message, which this store has written like everything here.
+        has_changed = store.own_writes() != written;
         store.record_copy(board, at, &name, board.stays(at, file.len()))?;
     }
-    store.remember_copy(board.board_id, version);
+    if !has_changed {
+        store.remember_copy(board.board_id, version);
+    }
     Ok(())
 }
 
@@ -534,7 +546,10 @@ pub(super) mod tests {
         let before = hub.requests().len();
         assert_eq!(mac.check_in().expect("check in"), None);
         let asked = &hub.requests()[before..];
-        assert_eq!(asked, ["machines.checkIn", "machines.list"]);
+        assert_eq!(
+            asked,
+            ["machines.checkIn", "machines.list", "messages.pending"]
+        );
 
         share(&mut mac.store, &demo, &Config::default()).expect("share");
         assert_eq!(hub.boards(), ["demo"]);

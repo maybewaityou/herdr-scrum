@@ -235,6 +235,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 38)?;
     }
 
+    if version < 39 {
+        conn.execute_batch(SCHEMA_V39)?;
+        conn.pragma_update(None, "user_version", 39)?;
+    }
+
     if version < 40 {
         add_columns(conn, SCHEMA_V40_COLUMNS)?;
         conn.execute_batch(SCHEMA_V40)?;
@@ -1032,6 +1037,71 @@ CREATE TABLE IF NOT EXISTS shared_board (
 /// up and restored, and goes with an item to another board.
 const SCHEMA_V38_COLUMNS: &[(&str, &str, &str)] =
     &[("item", "always_worktree", "INTEGER NOT NULL DEFAULT 0")];
+
+/// v39 (M16) adds the messages between this computer and the other Machines.
+///
+/// `outgoing_message` has those that the Hub does not have yet, in the order of `seq`. A row
+/// is written together with the change that it tells of, and goes once the Hub has it. If
+/// the Hub refuses it for good, it stays as `refused` for a while, for `hub status`.
+/// `problem` is why the last attempt failed, at `failed_at`.
+///
+/// `incoming_message` has those that have arrived, in the order of `seq`. One is `waiting`,
+/// with its `payload`, until it has taken effect. What it changes is written together with its
+/// new state, and the row stays for a while, so that none takes effect twice. `at` is when the
+/// state was recorded. `note` says more about it, for one that is `waiting` why it could not
+/// be handled at `at`. The id of a `forged` one says nothing: whoever made it up may have taken
+/// that of another message.
+///
+/// `machine_commits` has what another Machine has last said about the commits it has, as a
+/// JSON array.
+///
+/// Boards and Machines are named here as the Hub names them. All of this is between this
+/// computer and the Hub, so none of it is backed up or restored.
+const SCHEMA_V39: &str = r#"
+CREATE TABLE IF NOT EXISTS outgoing_message (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  hub_board_id TEXT NOT NULL,
+  to_machine TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  key TEXT,
+  sent_at TEXT NOT NULL,
+  file TEXT,
+  payload TEXT NOT NULL,
+  refused INTEGER NOT NULL DEFAULT 0,
+  problem TEXT,
+  failed_at TEXT,
+  retry_at TEXT,
+  CHECK((problem IS NULL) = (failed_at IS NULL) AND (problem IS NULL) = (retry_at IS NULL)),
+  CHECK(NOT refused OR problem IS NOT NULL)
+);
+CREATE TABLE IF NOT EXISTS incoming_message (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL,
+  hub_board_id TEXT NOT NULL,
+  from_machine TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  key TEXT,
+  sent_at TEXT NOT NULL,
+  file TEXT,
+  payload TEXT,
+  state TEXT NOT NULL CHECK(state IN ('waiting','done','ignored','problem','forged')),
+  at TEXT NOT NULL,
+  note TEXT,
+  retry_at TEXT,
+  CHECK((state = 'waiting') = (payload IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_incoming_message
+  ON incoming_message(id) WHERE state <> 'forged';
+CREATE INDEX IF NOT EXISTS idx_incoming_message_state ON incoming_message(state);
+CREATE TABLE IF NOT EXISTS machine_commits (
+  hub_board_id TEXT NOT NULL,
+  machine_id TEXT NOT NULL,
+  commits TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (hub_board_id, machine_id)
+);
+"#;
 
 /// For a Machine that takes long to get a copy of a Shared Board, `next_copy_at` says when
 /// the next one may take its place at the Hub.
