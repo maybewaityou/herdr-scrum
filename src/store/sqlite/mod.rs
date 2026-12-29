@@ -51,7 +51,7 @@ mod test_support;
 
 pub use self::agents::{AgentStateUpdate, AgentSyncChange};
 pub use self::auto_review::{FirstStep, NextStep, TakeOver, Unmerged};
-pub use self::completion::NewReport;
+pub use self::completion::{IncomingReport, NewReport, RecordedReport};
 pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};

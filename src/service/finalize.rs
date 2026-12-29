@@ -840,7 +840,7 @@ fn delete_branch(repo: &Path, branch: &str, tested: &str) -> anyhow::Result<()> 
 
 /// Like [`git`], but waits up to two seconds for the index of the checkout. An
 /// editor locks it for a moment whenever it refreshes its Git status.
-fn git_once_unlocked(checkout: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+pub(super) fn git_once_unlocked(checkout: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
     for _ in 0..20 {
         match git(checkout, args) {
             Err(error) if error.to_string().contains("index.lock") => {
