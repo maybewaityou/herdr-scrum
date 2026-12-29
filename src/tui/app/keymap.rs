@@ -47,11 +47,12 @@ pub enum KeyAction {
     Depend,
     FollowUps,
     Assign,
+    EditConfig,
 }
 
 impl KeyAction {
     /// Whether the board of another Machine has this too: it changes nothing but what is on
-    /// the screen here.
+    /// the screen here, or the settings of this computer.
     pub fn only_shows(self) -> bool {
         match self {
             Self::Mark
@@ -72,7 +73,8 @@ impl KeyAction {
             | Self::Swimlane
             | Self::SprintReview
             | Self::Retro
-            | Self::FollowUps => true,
+            | Self::FollowUps
+            | Self::EditConfig => true,
             Self::NewItem
             | Self::Edit
             | Self::Move
@@ -148,7 +150,11 @@ pub struct Keymap {
     depend: char,
     follow_ups: char,
     assign: char,
+    edit_config: char,
 }
+
+/// No key sends this, so an action that is bound to it has none.
+const NO_KEY: char = '\0';
 
 impl Default for Keymap {
     fn default() -> Self {
@@ -197,6 +203,7 @@ impl Default for Keymap {
             depend: 'a',
             follow_ups: 'O',
             assign: 'M',
+            edit_config: ',',
         }
     }
 }
@@ -204,8 +211,10 @@ impl Default for Keymap {
 /// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     // First, because they came later than the others, the latest one on top: once
-    // they are bound elsewhere, an action that a user had on `M`, `o`, `O`, `a`, `y`, `i`,
-    // `w` or `T` before keeps that key.
+    // they are bound elsewhere, an action that a user had on `,`, `M`, `o`, `O`, `a`, `y`,
+    // `i`, `w` or `T` before keeps that key. For `,` they need not do that; see
+    // `Keymap::give_way`.
+    ("edit_config", KeyAction::EditConfig),
     ("assign", KeyAction::Assign),
     ("boards", KeyAction::Boards),
     ("follow_ups", KeyAction::FollowUps),
@@ -257,6 +266,7 @@ impl Keymap {
     /// already used by another action is ignored, so defaults stay reachable.
     pub fn from_config(keys: &std::collections::HashMap<String, String>) -> Self {
         let mut keymap = Self::default();
+        keymap.give_way(keys);
         for (name, action) in KEY_NAMES {
             let Some(value) = keys.get(*name) else {
                 continue;
@@ -273,6 +283,17 @@ impl Keymap {
             }
         }
         keymap
+    }
+
+    /// Leave `,` to the action that the user has bound to it, unless they have chosen it for
+    /// the config file. That one is used least, and has no key until they give it another.
+    fn give_way(&mut self, keys: &std::collections::HashMap<String, String>) {
+        let default = self.edit_config.to_string();
+        let is_default = |name: &str| keys.get(name) == Some(&default);
+        let is_taken = KEY_NAMES.iter().any(|(name, _)| is_default(name));
+        if is_taken && !is_default("edit_config") {
+            self.edit_config = NO_KEY;
+        }
     }
 
     /// All actions that `[keys]` can change, with their names there.
@@ -334,6 +355,7 @@ impl Keymap {
             KeyAction::Depend => self.depend,
             KeyAction::FollowUps => self.follow_ups,
             KeyAction::Assign => self.assign,
+            KeyAction::EditConfig => self.edit_config,
         }
     }
 
@@ -397,6 +419,7 @@ impl Keymap {
             KeyAction::Depend => self.depend = character,
             KeyAction::FollowUps => self.follow_ups = character,
             KeyAction::Assign => self.assign = character,
+            KeyAction::EditConfig => self.edit_config = character,
         }
     }
 }
@@ -454,6 +477,32 @@ mod tests {
         // Even one of the other late actions.
         let keys = [("rework", "i"), ("toggle_details", "x")];
         assert_eq!(bind(&keys, 'i'), Some(KeyAction::Rework));
+    }
+
+    #[test]
+    fn the_config_file_leaves_its_key_to_an_action_that_the_user_has_there() {
+        let bind = |keys: &[(&str, &str)]| {
+            let keys = keys
+                .iter()
+                .map(|(name, key)| (name.to_string(), key.to_string()));
+            Keymap::from_config(&keys.collect())
+        };
+        let (config, start) = (KeyAction::EditConfig, KeyAction::Start);
+        for (keys, action, key) in [
+            (&[][..], config, Some(",")),
+            (&[("start", ",")], start, None),
+            (&[("start", ","), ("edit_config", "x")], start, Some("x")),
+            // `e` is taken, so this is as if it was not there.
+            (&[("start", ","), ("edit_config", "e")], start, None),
+            // Both were chosen, and only one can have it.
+            (&[("start", ","), ("edit_config", ",")], config, Some(",")),
+            (&[("no_action", ",")], config, Some(",")),
+        ] {
+            let keymap = bind(keys);
+            assert_eq!(keymap.action_for(','), Some(action), "{keys:?}");
+            assert_eq!(keymap.key(config).as_deref(), key, "{keys:?}");
+        }
+        assert_eq!(bind(&[("edit_config", "x")]).action_for(','), None);
     }
 
     #[test]

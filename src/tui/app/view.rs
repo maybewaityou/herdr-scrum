@@ -1479,6 +1479,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "queued_start_failed"
             | "dispatched"
             | "dispatch_failed"
+            | "own_work_kept"
             | "taken_back"
             | "completion_reported"
             | "sprint_closed"

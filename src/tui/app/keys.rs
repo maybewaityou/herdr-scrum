@@ -85,6 +85,7 @@ impl App {
             KeyAction::ClearFilter => self.view.clear_filter(),
             KeyAction::YourTurn => self.select_next_turn(),
             KeyAction::Reload => self.reload_requested = true,
+            KeyAction::EditConfig => self.config_requested = true,
             KeyAction::Help => {
                 self.view.help_open = true;
                 self.view.help_scroll.set(0);

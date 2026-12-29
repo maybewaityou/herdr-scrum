@@ -11,7 +11,7 @@ use super::started::started;
 use super::stop::{let_go, stop};
 use super::{Handler, agents, prompts, start};
 use crate::config::Config;
-use crate::domain::dispatch::{NOT_STARTED, REWORK, START, STARTED, STOP};
+use crate::domain::dispatch::{NOT_STARTED, REWORK, START, START_WITH_CONTINUE, STARTED, STOP};
 use crate::domain::{
     Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, NewMessage, Outcome, PROMPT, REPORT,
 };
@@ -40,7 +40,11 @@ impl Handler for Handlers {
             PROMPT,
             NOT_DELIVERED,
         ];
-        format == MESSAGE_FORMAT && (known.contains(&kind) || agents::is_known(kind))
+        match format {
+            MESSAGE_FORMAT => known.contains(&kind) || agents::is_known(kind),
+            START_WITH_CONTINUE => kind == START,
+            _ => false,
+        }
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {

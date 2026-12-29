@@ -377,7 +377,8 @@ the board, it can only be changed on its main machine: ask the user to go on the
    - Propose a machine for each item: one that is `online` and has room, or the one that
      has what the item needs. Only the user knows which tools are on which machine. Items for
      a machine that is `offline` wait until it is back; propose none for one that has
-     `never_connected`. An item can depend on one that is done on another machine.
+     `never_connected` or `"assign": false`: the user wants nothing new there, and the commands
+     refuse it. An item can depend on one that is done on another machine.
    - Decide for the user what is easy to change later, such as a file format, and say so
      below the table. Ask them before you show it only if the answer changes the split.
 
@@ -688,6 +689,14 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 
 `--agent` is optional: it defaults to `[review] agent`, then
 `default_agent_kind`, then `claude`.
+
+### Earlier work
+
+If your brief says that an agent has already done a part of the item, do not start over. Look at
+that first, with the `git log`, `git status` and `git diff` commands from the brief: the commits
+are on your branch, and what was not committed is in your worktree. If the brief also names a
+reference with other work, such as `refs/scrum/kept/s-12-0b0e5c1a`, take over what is still
+needed from it, and mention in your summary what you left out.
 
 ### Rework
 

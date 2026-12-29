@@ -10,7 +10,7 @@ use crate::cli::{
     HubArgs, HubCommand, HubConnectArgs, HubDisconnectArgs, HubNameArgs, HubReworkArgs,
     HubStatusArgs,
 };
-use crate::config::Config;
+use crate::config::{Config, MachineConfig};
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{HubLink, JoinedBoard, MessageStatus, Presence, SharedBoard};
 use crate::output;
@@ -52,7 +52,7 @@ fn connect(args: HubConnectArgs) -> anyhow::Result<()> {
     let mut store = open()?;
     let hub::Connection { link, is_stranger } = hub::connect(&mut store, &code)?;
     println!("connected to the hub as {}", link.name);
-    print_machines(&link);
+    print_machines(&link, &Config::try_load().unwrap_or_default());
     if link.can_invite {
         println!("`herdr-scrum hub invite NAME` makes a connection code for another computer");
     }
@@ -136,7 +136,7 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
     let status = hub::status(&mut store)?;
     let config = Config::try_load().unwrap_or_default();
     if args.json {
-        let mut json = status_json(status.as_ref());
+        let mut json = status_json(status.as_ref(), &config);
         if let Some(status) = &status {
             add_base_branches(&mut json, status, &store, &config);
         }
@@ -168,7 +168,7 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
         } else {
             println!("  machines:");
         }
-        print_machines(link);
+        print_machines(link, &config);
     }
     print_shared_boards(&status.shared, &store, &config);
     print_joined_boards(&status.joined, &store);
@@ -316,7 +316,7 @@ pub(super) fn clock_warning(ahead: SignedDuration) -> String {
     )
 }
 
-fn print_machines(link: &HubLink) {
+fn print_machines(link: &HubLink, config: &Config) {
     let now = Timestamp::now();
     let widest = |text: fn(&crate::domain::Machine) -> &str| {
         let widths = link.machines.iter().map(|machine| text(machine).len());
@@ -327,16 +327,28 @@ fn print_machines(link: &HubLink) {
     let version = widest(|machine| machine.program_version.as_deref().unwrap_or("-"));
     for machine in &link.machines {
         println!(
-            "    {:<name$}  {:<platform$}  {:<version$}  {}",
+            "    {:<name$}  {:<platform$}  {:<version$}  {}{}",
             machine.name,
             machine.platform.as_deref().unwrap_or("-"),
             machine.program_version.as_deref().unwrap_or("-"),
             presence_text(link.presence(&machine.name, now)),
+            settings_text(&config.machine(&machine.name))
+                .map(|settings| format!("  {settings}"))
+                .unwrap_or_default(),
         );
         if let Some(late) = late_text(link, &machine.name, now) {
             println!("    {:<name$}  {late}", "");
         }
     }
+}
+
+/// What the human wants of a Machine other than of all, in a few words.
+pub(super) fn settings_text(settings: &MachineConfig) -> Option<String> {
+    let priority = settings.own_priority();
+    let priority = priority.map(|priority| format!("priority {priority}"));
+    let excluded = (!settings.assign).then(|| "no new items".to_string());
+    let texts: Vec<String> = priority.into_iter().chain(excluded).collect();
+    (!texts.is_empty()).then(|| texts.join(", "))
 }
 
 /// What there is to say about a Machine that is online, and late because it has no Live
@@ -361,7 +373,7 @@ pub(super) fn presence_text(presence: Presence) -> String {
     }
 }
 
-fn status_json(status: Option<&HubStatus>) -> serde_json::Value {
+fn status_json(status: Option<&HubStatus>, config: &Config) -> serde_json::Value {
     let Some(status) = status else {
         return serde_json::json!({ "connected": false });
     };
@@ -376,6 +388,7 @@ fn status_json(status: Option<&HubStatus>) -> serde_json::Value {
                 Presence::NeverConnected => "never_connected",
                 Presence::Unknown | Presence::NotRegistered => "unknown",
             };
+            let settings = config.machine(&machine.name);
             serde_json::json!({
                 "name": machine.name,
                 "this_computer": link.is_this(&machine.name),
@@ -383,6 +396,8 @@ fn status_json(status: Option<&HubStatus>) -> serde_json::Value {
                 "program_version": machine.program_version,
                 "state": state,
                 "last_seen_at": machine.last_seen_at.map(|at| at.to_string()),
+                "priority": settings.priority,
+                "assign": settings.assign,
                 "without_live_connection_since": link
                     .late_since(&machine.name, now)
                     .map(|at| at.to_string()),

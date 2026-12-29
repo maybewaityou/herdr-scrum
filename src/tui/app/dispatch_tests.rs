@@ -53,7 +53,7 @@ fn dispatch(app: &mut App) -> String {
     };
     let dispatched = app.store.in_one_transaction(|handling| {
         let dispatched = handling.dispatch(new)?;
-        handling.record_dispatch(&dispatched, "claude")?;
+        handling.record_dispatch(&dispatched, &start)?;
         Ok(dispatched)
     });
     let id = dispatched.expect("dispatch").id;
@@ -193,6 +193,46 @@ fn an_item_that_no_machine_could_get_is_refused() {
     );
 }
 
+/// The items were assigned before the human excluded their Machine, or are for this computer.
+#[test]
+fn an_item_does_not_start_on_an_excluded_machine() {
+    let mut app = board();
+    let settings = "[machines.air]\nassign = false\n[machines.mini]\nassign = false\n";
+    app.config = toml::from_str(settings).expect("config");
+    let english = |key: &str, machine: &str| {
+        format!(
+            "{key} cannot be started on {machine}, which gets no new items: `[machines.{machine}] \
+             assign = false` in config.toml; press M to choose another machine"
+        )
+    };
+    let chinese = |key: &str, machine: &str| {
+        format!(
+            "{key} 不能在 {machine} 上启动，不给它分配新的工作项：配置里写了 \
+             `[machines.{machine}] assign = false`；按 M 可以换一台机器"
+        )
+    };
+    for (key, machine) in [("S-1", "air"), ("S-3", "mini")] {
+        app.select_item(key);
+        let texts = both(&mut app, |app| {
+            press(app, KeyCode::Char('s'));
+            app.view.status.to_string()
+        });
+        assert_eq!(texts, [english(key, machine), chinese(key, machine)]);
+        assert!(app.view.status_is_error && app.view.start_form.is_none());
+    }
+
+    // It is excluded while the form is open.
+    app.config = Config::default();
+    app.select_item("S-1");
+    press(&mut app, KeyCode::Char('s'));
+    assert!(app.view.start_form.is_some());
+    app.config = toml::from_str(settings).expect("config");
+    confirm(&mut app);
+    let status = app.view.status.to_string();
+    assert_eq!(status, format!("start: {}", english("S-1", "air")));
+    assert_eq!(start_of(&app, "S-1"), "");
+}
+
 #[test]
 fn an_item_that_starts_elsewhere_says_so_and_cannot_be_started_again() {
     let mut app = board();
@@ -261,6 +301,7 @@ fn dispatched(key: &str, warning: Option<&str>) -> (String, Result<DispatchOutco
         base_commit: "1f0c5b0".to_string(),
         setup: None,
         dry_run: false,
+        earlier_work: None,
         warning: warning.map(str::to_string),
     };
     (key.to_string(), Ok(outcome))

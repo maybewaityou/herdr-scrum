@@ -55,7 +55,7 @@ impl Machines {
         machines
     }
 
-    fn clone_at_mini(&self) -> PathBuf {
+    pub fn clone_at_mini(&self) -> PathBuf {
         self.mac.path("clone")
     }
 
@@ -69,7 +69,7 @@ impl Machines {
     }
 
     /// Have `mini` send a message.
-    fn answer(&self, kind: &str, payload: &Value) {
+    pub fn answer(&self, kind: &str, payload: &Value) {
         self.sent.set(self.sent.get() + 1);
         send(&self.hub, &self.mac, self.sent.get(), kind, payload);
     }
@@ -113,7 +113,7 @@ impl Machines {
     }
 
     /// The only one.
-    fn start(&self) -> Message {
+    pub fn start(&self) -> Message {
         let mut starts = self.starts();
         assert_eq!(starts.len(), 1, "{starts:?}");
         starts.remove(0)
@@ -171,7 +171,7 @@ impl Machines {
 
     /// The item is up to the human, who has heard `why` exactly once, and nothing goes on.
     #[track_caller]
-    fn has_failed(&self, key: &str, why: &str) {
+    pub fn has_failed(&self, key: &str, why: &str) {
         let shown = self.show(key);
         assert_eq!(shown["item"]["status"], "ready");
         assert_eq!(shown["item"]["machine"], "mini");
@@ -268,6 +268,7 @@ fn an_item_starts_on_another_machine_with_the_settings_of_this_one() {
             "base_commit": commit,
             "setup": "pnpm install",
             "dry_run": false,
+            "earlier_work": null,
             "warning": null,
         })
     );

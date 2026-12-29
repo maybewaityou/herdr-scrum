@@ -34,9 +34,18 @@ pub const QUEUED_FOR: &str = "for {}";
 pub const HAS_LEFT: &str = "{} has left the board";
 pub const NOT_REGISTERED: &str = "the hub does not know {} any more";
 pub const NOT_SHARED: &str = "the board is not shared with {} any more";
+/// Why an item does not wait for its Machine any more: the human has excluded that one, whose
+/// name is in the setting once more.
+pub const EXCLUDED: &str = "{} gets no new items: `[machines.{}] assign = false` in config.toml";
 pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
 /// The Machine, and the Base Branch with the commit that it is at.
 pub const DISPATCHED: &str = "to {} from {} at {}";
+/// The same with the commit that the branch of the item is at, where the agent goes on.
+pub const DISPATCHED_WITH_WORK: &str = "to {} from {} at {}, with the earlier work up to {}";
+pub const DISPATCHED_WITH_CHANGES: &str =
+    "to {} from {} at {}, with the earlier work up to {} and its uncommitted changes";
+/// Where work on the item is kept, because the Main Machine has sent other work.
+pub const OWN_WORK_KEPT: &str = "what was only on this computer is kept at {}";
 pub const DISPATCHED_ONCE_MORE: &str = "to {} once more, with the commits that it lacked";
 /// The agent, and the Machine that it works on.
 pub const STARTED_ON: &str = "{} on {}";
@@ -102,9 +111,16 @@ impl EventKind {
                 HAS_LEFT,
                 NOT_REGISTERED,
                 NOT_SHARED,
+                EXCLUDED,
             ],
             Self::Started => vec![STARTED_ON],
-            Self::Dispatched => vec![DISPATCHED, DISPATCHED_ONCE_MORE],
+            Self::Dispatched => vec![
+                DISPATCHED_WITH_CHANGES,
+                DISPATCHED_WITH_WORK,
+                DISPATCHED,
+                DISPATCHED_ONCE_MORE,
+            ],
+            Self::OwnWorkKept => vec![OWN_WORK_KEPT],
             Self::DispatchFailed => vec![
                 NOT_STARTED,
                 NOT_PACKED,

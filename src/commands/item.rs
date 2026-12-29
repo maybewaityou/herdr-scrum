@@ -37,9 +37,10 @@ use crate::service::refine;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
     LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn, Undelivered,
-    announce, arrived_reports, block_item, edit_item_interactive, focus_item, move_many, move_one,
-    planner_cwd, refresh_item_badges, refresh_workspace_summary, release_items, report_completion,
-    rework_item, send_prompt, take_in_arrived, take_in_by_hand, unblock_item,
+    announce, arrived_reports, block_item, edit_item_interactive, focus_item, guard_assignable,
+    move_many, move_one, planner_cwd, refresh_item_badges, refresh_workspace_summary,
+    release_items, report_completion, rework_item, send_prompt, take_in_arrived, take_in_by_hand,
+    unblock_item, update_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -314,6 +315,7 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         machine: args.machine,
     };
 
+    guard_assignable(ctx.config, None, new.machine.as_deref())?;
     let mut item = store.create_item(board.id, &new, sprint_id)?;
     if let Some(parent) = args.parent.as_deref() {
         item = store.set_parent(board.id, &item.key, Some(parent))?;
@@ -1085,6 +1087,9 @@ pub(super) fn print_start(outcome: &StartOutcome) {
             println!("agent args: {}", outcome.agent_args.join(" "));
         }
         println!("mode: {}", outcome.workspace_mode);
+        if let Some(earlier_work) = &outcome.earlier_work {
+            println!("earlier: {earlier_work}");
+        }
         if let Some(warning) = &outcome.warning {
             println!("warning: {warning}");
         }
@@ -1108,6 +1113,9 @@ pub(super) fn print_start(outcome: &StartOutcome) {
         println!("agent args: {}", outcome.agent_args.join(" "));
     }
     println!("mode:      {}", outcome.workspace_mode);
+    if let Some(earlier_work) = &outcome.earlier_work {
+        println!("earlier:   {earlier_work}");
+    }
     if let Some(warning) = &outcome.warning {
         println!("warning:   {warning}");
     }
@@ -1485,7 +1493,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             spent_minutes,
             machine,
         };
-        let updated = store.update_item(board.id, &args.key, &edit)?;
+        let updated = update_item(&mut store, &board, ctx.config, &args.key, &edit)?;
         if has_parent_flags {
             store.set_parent(board.id, &updated.key, parent)?
         } else {
@@ -1496,7 +1504,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else if args.goal_item || args.no_goal_item {
         original
     } else {
-        edit_item_interactive(&mut store, &board, &args.key)?
+        edit_item_interactive(&mut store, &board, ctx.config, &args.key)?
     };
     let updated = if args.goal_item || args.no_goal_item {
         store.set_goal_item(board.id, &updated.key, args.goal_item)?
