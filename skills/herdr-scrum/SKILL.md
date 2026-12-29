@@ -555,6 +555,17 @@ move to Review. All its checks together keep the machine busy for minutes, so th
 In `shared` and `per-item` mode, run each listed check command yourself instead: without a
 commit, a result cannot be recorded for later.
 
+If the item was dispatched to this computer from the board's main machine, follow the steps for
+`worktree` mode, whatever the mode is, and report with `--summary` in the same way. The report
+is refused while something is not committed. It says `the Completion Report goes to NAME`: the
+commits, the results of the checks and the follow-ups go there by themselves, also if the hub
+cannot be reached at the moment, so do not push, copy or wait for anything. The item is
+reviewed and merged there.
+
+On the main machine, `item check S-12` fails with `S-12 is being worked on at NAME, so its
+checks run there` until that report has arrived. Do not run the checks in the main checkout
+instead: the work is not in it.
+
 What has passed on your commit does not run again. On some boards the rest runs as soon as
 you report: the command then prints `running the DoD checks in tab ...` or `the next sync
 starts the DoD checks`. Either way your report is saved and you are done; do not wait for
@@ -797,6 +808,7 @@ machine-readable view.
 | Finish | `item move S-12 review --summary "..." --json` (`--follow-up "..."` for what is left for later) |
 | What agents left for later | `follow-up list --json` |
 | Run the DoD checks, once before you finish | `item check S-12 --json` |
+| Is a report from another machine waiting, and why? | `item show S-12 --json` → `arrived_report` |
 | Request a review | `item review start S-12 --json` |
 | Return for Rework | `item rework S-12 "reason" --json` |
 | Record a review verdict | `item review finish S-12 --verdict approved --token ...` |

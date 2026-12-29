@@ -28,7 +28,7 @@ use crate::domain::{
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
 use crate::service::retro::{Retro, RetroNotes};
-use crate::service::{BoardOverview, KeptText, SprintPlan, StandupReport};
+use crate::service::{ArrivedReport, BoardOverview, KeptText, SprintPlan, StandupReport};
 use crate::tui::ui::{StatusText, joined_label, status_text};
 
 /// Which slice of items the board is showing.
@@ -484,6 +484,9 @@ pub struct BoardView {
     pub finalizes: HashMap<i64, ItemFinalize>,
     /// The place in the Start Queue per item id, also while the agent is being started.
     pub queued_starts: HashMap<i64, QueuedStart>,
+    /// The Completion Report from another machine per item id, until the item is in Review
+    /// with it.
+    pub arrived_reports: HashMap<i64, ArrivedReport>,
     /// The Dispatch per item id, for those that are at another Machine or on their way there.
     pub dispatches: HashMap<i64, Dispatch>,
     /// Latest check round per item id, open or finished. Only items in Review
@@ -1487,6 +1490,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "dod_check_interrupted"
             | "auto_review_stopped"
             | "tab_left_open"
+            | "report_not_used"
             | "prompt_not_delivered"
     ) {
         return None;

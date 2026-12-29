@@ -67,6 +67,7 @@ standup_at = "off"
 | 工作项没能[在另一台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项) | `[notifications] enabled` |
 | [同步服务](machines.zh-CN.md#出问题时)不再接受这台电脑,或者两者之一版本太旧 | `[notifications] enabled` |
 | 机器之间的一条[消息](machines.zh-CN.md#机器之间的消息)在途中被改过、被同步服务拒绝,或者丢失了附带的文件 | `[notifications] enabled` |
+| [其他机器做完的工作项](machines.zh-CN.md#其他机器做完的工作项)要等待,或者无法使用 | `[notifications] enabled` |
 | 你[发给另一台机器上的 Agent](machines.zh-CN.md#给那里的-agent-发消息) 的消息没有送到 | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |

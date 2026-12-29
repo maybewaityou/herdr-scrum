@@ -134,6 +134,9 @@ pub enum Outcome {
     /// It cannot take effect yet, for this reason. Every step tries again, and until then later
     /// messages about the same wait as well. Nothing was written because of it.
     Later(String),
+    /// Another process has it take effect, or is about to. Until then it waits like one that
+    /// cannot take effect yet, but nothing is wrong. That process records what goes wrong.
+    UnderWay,
 }
 
 /// How it goes with the messages of this computer.

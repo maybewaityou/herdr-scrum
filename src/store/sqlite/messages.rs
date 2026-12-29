@@ -263,7 +263,8 @@ impl Store {
     /// Have a waiting message take effect, and record in the same transaction that it has.
     /// `None` if it is not waiting any more.
     ///
-    /// If `handle` returns an error or [`Outcome::Later`], nothing that it did is kept.
+    /// If `handle` returns an error, [`Outcome::Later`] or [`Outcome::UnderWay`], nothing that it
+    /// did is kept.
     pub fn handle_message(
         &mut self,
         id: &str,
@@ -280,7 +281,7 @@ impl Store {
             Outcome::Ignored(why) => ("ignored", Some(why.as_str())),
             Outcome::NotUnderstood => ("problem", None),
             Outcome::Problem(text) => ("problem", Some(text.as_str())),
-            Outcome::Later(_) => return Ok(Some(outcome)),
+            Outcome::Later(_) | Outcome::UnderWay => return Ok(Some(outcome)),
         };
         handling.0.execute(
             "UPDATE incoming_message

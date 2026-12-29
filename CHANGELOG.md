@@ -413,6 +413,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
   these items, and the Facilitator sends one notification about them, once until the machine
   was back. The items keep their status, machine and place in the WIP limit, and are not your
   turn. While this computer does not reach the hub itself, it shows and reports nothing.
+- What an agent has finished on another machine comes back to the main machine by itself, where
+  the item is reviewed, accepted and merged like any other. The agent reports with `item move
+  KEY review --summary` as usual, once everything is committed, and can then end. The report
+  has the commits, the results of `item check` and the follow-ups, and waits while the hub does
+  not answer. On the main machine the commits go to the item's branch, in a worktree that is
+  prepared in a tab of its own, so that several reports do not wait for each other. This also
+  goes for boards in `shared` or `per-item` mode. Checks that have passed on the other machine
+  are not repeated for that commit, and the details say where they ran. While an item is at
+  another machine, `item check` is refused here and names it. If a report has to wait, the
+  details, `item show` (`arrived_report`) and a notification say why, and `item take-in KEY`
+  tries again at once. If the worktree cannot be prepared, the item is in Review and waits for
+  you. A report that comes after you have taken the item back changes nothing; the history says
+  where its commits are kept. The database moves to schema v46.
 - `item prompt` and `p` reach an agent that works on another machine. They return at once and say
   which machine it is, as in `sent to mini, where the agent of S-12 works`, and for how long it
   has been offline. The messages arrive there in their order, each of them once, even if a

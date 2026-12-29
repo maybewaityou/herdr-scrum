@@ -152,6 +152,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::AssignedToMachine { key, .. } => {
             format!("; `item edit {key} --clear-machine` cancels the assignment")
         }
+        Refusal::NeedsReport { key } => {
+            format!("; use `item move {key} review --summary \"...\"`")
+        }
         Refusal::AssignedButNotShared { key, .. } => format!(
             "; `boards share` shares it, and `item edit {key} --clear-machine` cancels the \
              assignment"
@@ -197,6 +200,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::RepositoryGone { .. }
         | Refusal::NotGit { .. }
         | Refusal::NeedsWorktree { .. }
+        | Refusal::NoWorktree { .. }
+        | Refusal::NotStartedYet { .. }
+        | Refusal::NotWaitedFor { .. }
         | Refusal::NoBaseBranch { .. }
         | Refusal::BaseBranchMissing { .. }
         | Refusal::BaseBranchGone { .. }

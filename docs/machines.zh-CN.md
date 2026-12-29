@@ -315,6 +315,32 @@ S-12: not delivered by mini, the agent is Waiting for Approval: 先提交再继�
 - **Agent。** `item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。
 - **改动。** 提交随[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)一起回到主机。从那时起,`D` 和平时一样[显示它们](review-and-merge.zh-CN.md#查看改动)。在那之前,它会说明代码在哪台机器上。
 
+## 其他机器做完的工作项
+
+其他机器上的 Agent 和这里的一样,用[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)交付:
+
+```bash
+herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试通过"
+```
+
+和在任何 worktree 里一样,改动要先全部提交。总结、提交、校验结果和[遗留事项](review-and-merge.zh-CN.md#遗留事项follow-up)随后在同一条[消息](#机器之间的消息)里交给主机。这时 Agent 就可以结束了,连不上同步服务时也一样。
+
+在主机上,Herdr 的一个标签页把提交放到工作项的分支上,并像启动新 Agent 时那样[准备好](working-with-agents.zh-CN.md#准备-worktree)它的 worktree。然后工作项进入 Review,之后的一切都和 Agent 在这里做的一样。
+
+- 几份报告互不等待。合并仍然[一次一项](review-and-merge.zh-CN.md#一次只合并一项)。
+- 即使看板的 `workspace_mode` 是 `shared` 或 `per-item`,这样的工作项也有自己的 worktree,也会合并。
+- 在那台机器上已经通过的校验,[在这里同样算数](review-and-merge.zh-CN.md#其他机器上的校验)。
+
+**需要等待时。** 例如主机上没有运行 Herdr,或者那里的 worktree 有未提交的改动,工作项就保持原样。详情和 `item show` 会说明原因,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。主机会自己再试,至少每一两分钟一次。想马上再试,就运行:
+
+```bash
+herdr-scrum item take-in S-12
+```
+
+**worktree 准备不了时**,工作项已在 Review,但不会继续:卡片显示「⚠ 需要你处理」,详情里有输出的结尾。排除原因以后,运行同一条命令。
+
+**来得太晚时**,也就是你已经[收回了工作项](#收回工作项),或者重新派了出去,报告不会改变任何东西。它记在工作项的历史里,并写明提交保存在哪里,例如 `refs/scrum/incoming/s-12-0b0e5c1a`。在 `git log` 和 `git merge` 里,它可以像分支名一样使用。
+
 ## 收回工作项
 
 另一台机器正在做的工作项随时可以收回,那台机器离线时也可以:

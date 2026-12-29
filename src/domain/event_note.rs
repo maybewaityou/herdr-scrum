@@ -47,6 +47,10 @@ pub const DISPATCHED_AGAIN: &str = "dispatched again by the main machine of its 
 pub const TAKEN_BACK: &str = "taken back from {}";
 /// The same on the Machine that has had the item.
 pub const TAKEN_BACK_BY: &str = "the main machine of the board took it back";
+/// A Completion Report for an earlier Dispatch: the Machine, the commit, where that is kept,
+/// and the summary.
+pub const LATE_REPORT: &str = "{} has reported {} for an earlier dispatch; it is kept at {}: {}";
+pub const UNUSABLE_REPORT: &str = "the report from {} cannot be used: {}";
 pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
 
 impl EventKind {
@@ -114,6 +118,7 @@ impl EventKind {
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
             Self::TakenBack => vec![TAKEN_BACK, TAKEN_BACK_BY],
             Self::TabLeftOpen => vec![LEFT_OPEN],
+            Self::ReportNotUsed => vec![LATE_REPORT, UNUSABLE_REPORT],
             Self::PromptNotDelivered => Undeliverable::NOTES.to_vec(),
             _ => Vec::new(),
         }

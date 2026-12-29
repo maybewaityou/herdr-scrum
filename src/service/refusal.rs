@@ -207,6 +207,27 @@ pub enum Refusal {
     #[error("{key} needs a worktree of its own, but {repo} is not a Git working tree")]
     NeedsWorktree { key: String, repo: String },
 
+    /// The main checkout holds something else than the work on it.
+    #[error(
+        "{key} has no worktree on this machine, so there is nothing to check or to report here"
+    )]
+    NoWorktree { key: String },
+
+    /// The Main Machine can only go on with a Completion Report and what comes with it.
+    #[error("{key} came from the main machine of its board, which needs a Completion Report")]
+    NeedsReport { key: String },
+
+    /// It came from the Main Machine, and its agent has not started yet.
+    #[error("no agent has started to work on {key} yet, so there is nothing to report")]
+    NotStartedYet { key: String },
+
+    /// It came from the Main Machine, which has ended the Dispatch.
+    #[error(
+        "the main machine does not wait for {key} from here any more; \
+         what was committed stays on its branch"
+    )]
+    NotWaitedFor { key: String },
+
     #[error(
         "no base branch: the main checkout of {repo} is not on a branch; \
          set [worktree] base_branch"

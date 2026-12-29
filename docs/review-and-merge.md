@@ -31,6 +31,10 @@ it only had a question, answer it; the agent can report from Review as well,
 which removes the mark. When an item goes back to In Progress, its report stays
 in the history only.
 
+An agent on another machine reports in the same way, and the item is then reviewed and merged
+on the main machine; see [What another machine has
+finished](machines.md#what-another-machine-has-finished).
+
 ## Looking at the changes
 
 `D` in the TUI shows what an item has changed, so that you can judge it before you
@@ -145,6 +149,17 @@ enforce = "block"
 
 The TUI refuses batch Done while DoD checks are enabled, so checks always run
 in the background for one item at a time.
+
+### Checks of another machine
+
+The checks of an item that is [at another machine](machines.md#what-another-machine-has-finished)
+run there, in the worktree of its agent. Until its report has arrived, `item check` is refused
+on the main machine and names the other one.
+
+- The results come with the report and count for its commit. The main machine does not repeat
+  what has passed, and the details and `item show` say where it ran: `check passed on mini`.
+- What has failed there, or did not run, runs on the main machine as for any other item.
+- If the merge brings in new commits, the finalizer tests again, as always.
 
 ## Agent review
 

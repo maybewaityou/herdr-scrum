@@ -14,6 +14,9 @@ use crate::common::{git, git_run, list_agent, list_agents, wait_until, with_git}
 use crate::dispatches::{database, item};
 use crate::joined_boards::Machines;
 use crate::messages::signed;
+use crate::reports_from_machines::{
+    CHECKS, commit_of_item, keep_herdr_log, ran, review_and_merge, run_tab, tab_commands,
+};
 use crate::test_dispatch::{TestDispatch, dispatched};
 use crate::test_hub::{Message, TestHub};
 use crate::watch::Home;
@@ -366,6 +369,10 @@ fn an_agent_starts_where_the_main_machine_says_and_works_with_the_data_of_this_c
     assert_eq!(mini.own("S-1", "status"), "blocked");
     succeeded(mini.at(&worktree, &["item", "unblock", "S-1"]));
     assert_eq!(mini.own("S-1", "status"), "in_progress");
+    // The main machine only gets what is committed.
+    git(&worktree, &["add", "."]);
+    git(&worktree, &["commit", "--quiet", "-m", "work"]);
+    let work = git(&worktree, &["rev-parse", "HEAD"]);
     let checked = mini.json_at(&worktree, &["item", "check", "S-1", "--json"]);
     assert_eq!(checked["passed"], true, "{checked}");
     let real = fs::canonicalize(&worktree).expect("a directory");
@@ -379,6 +386,14 @@ fn an_agent_starts_where_the_main_machine_says_and_works_with_the_data_of_this_c
     assert_eq!(mini.own("S-1", "status"), "review");
     let shown = mini.json_at(&worktree, &show);
     assert_eq!(shown["completion_report"]["summary"], "it works", "{shown}");
+    mini.step();
+    assert_eq!(
+        mini.answers(),
+        ["started 1", "blocked 1", "unblocked 1", "report 1"]
+    );
+    let report = mini.answer();
+    assert_eq!(report["commit"], work, "{report}");
+    assert_eq!(report["checks"][0]["passed"], true, "{report}");
     assert_eq!(mini.machines.mac.ok(&["export"]), before);
 }
 
@@ -806,6 +821,64 @@ fn a_start_on_the_main_machine_starts_an_agent_on_the_other_one() {
         assert!(brief.contains(part), "{part}: {brief}");
     }
     assert_eq!(mac.notifications(), told);
+}
+
+/// All of it: the human starts the item on `mac`, its agent works on `mini`, and the result is
+/// reviewed and merged on `mac`, although the board there works in the main checkout.
+#[test]
+fn an_item_that_is_started_on_another_machine_gets_through_to_done() {
+    let mini = Mini::with_mac(&format!(
+        "enabled = true\n[boards.demo]\nworkspace_mode = \"shared\"\n\
+         [review]\nauto = true\nauto_done = true\n\
+         [finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n{CHECKS}"
+    ));
+    let mac = &mini.machines.mac;
+    keep_herdr_log(mac);
+
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    mini.step_of_mac();
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["dispatch"]["machine"], "mini", "{shown}");
+
+    let worktree = mini.worktree(BRANCH);
+    fs::write(worktree.join("work"), "done\n").expect("write");
+    git(&worktree, &["add", "work"]);
+    git(&worktree, &["commit", "--quiet", "-m", "work"]);
+    let commit = git(&worktree, &["rev-parse", "HEAD"]);
+    succeeded(mini.at(&worktree, &["item", "check", "S-1"]));
+    let report = ["item", "move", "S-1", "review", "--summary", "it works"];
+    let follow_up = ["--follow-up", "it is slow"];
+    succeeded(mini.at(&worktree, &[&report[..], &follow_up].concat()));
+    mini.step();
+    assert_eq!(mini.answers().len(), 2, "{:?}", mini.answers());
+    // The agent exits before the report is taken in. An item without one would be in Review now.
+    let age = "UPDATE item SET updated_at = '2026-12-01T00:00:00Z'";
+    database(mini.home()).execute(age, []).expect("age");
+    list_agents(&mini.log, &[]);
+    mini.step();
+    let last = mini.hub().messages().pop().expect("a message");
+    assert_eq!(last.kind, "agent");
+    assert!(last.payload.contains("gone"), "{}", last.payload);
+    mini.step_of_mac();
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["arrived_report"]["machine"], "mini", "{shown}");
+    let take_in = tab_commands(mac).pop().expect("a tab");
+    let said = run_tab(mac, &take_in);
+    assert!(said.contains("S-1 is in Review"), "{said}");
+    mini.step_of_mac();
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "review");
+    assert_eq!(shown["completion_report"]["summary"], "it works");
+    assert_eq!(shown["follow_ups"][0]["text"], "it is slow");
+    assert_eq!(commit_of_item(mac, 1), commit);
+    assert_eq!(ran(mini.home()), "tests lint");
+
+    review_and_merge(mac, &commit);
 }
 
 /// `mini` has said that it has a commit, and then its clone was replaced by an older one.

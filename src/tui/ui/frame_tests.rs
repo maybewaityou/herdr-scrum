@@ -59,6 +59,7 @@ fn dod(text: &str) -> DodStatus {
         exit_code: Some(2),
         output: text.repeat(2),
         commit: None,
+        machine: None,
     };
     let entries = [entry(text.repeat(2)), entry(text.to_string())];
     let run = ("2026-12-10 08:00", &[failed][..]);

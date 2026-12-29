@@ -2667,6 +2667,7 @@ mod tests {
             exit_code: Some(i32::from(!passed)),
             output: "the cause".to_string(),
             commit: None,
+            machine: None,
         };
         let round = CheckRound {
             id: 1,
@@ -3043,6 +3044,7 @@ mod tests {
                     exit_code: Some(0),
                     output: String::new(),
                     commit: None,
+                    machine: None,
                 };
                 let record = ReviewRecord {
                     passed: Some(PassedChecks {

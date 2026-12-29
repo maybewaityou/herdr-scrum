@@ -10,7 +10,7 @@ use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCheckArgs, ItemCommand, ItemDependArgs,
     ItemEditArgs, ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs,
     ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs,
-    ItemTakeBackArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemTakeBackArgs, ItemTakeInArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
     Ctx, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board, resolve_board,
@@ -36,10 +36,10 @@ use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
-    LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, Undelivered, announce,
-    block_item, edit_item_interactive, focus_item, move_many, move_one, planner_cwd,
-    refresh_item_badges, refresh_workspace_summary, release_items, report_completion, rework_item,
-    send_prompt, unblock_item,
+    LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn, Undelivered,
+    announce, arrived_reports, block_item, edit_item_interactive, focus_item, move_many, move_one,
+    planner_cwd, refresh_item_badges, refresh_workspace_summary, release_items, report_completion,
+    rework_item, send_prompt, take_in_arrived, take_in_by_hand, unblock_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -53,6 +53,7 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Start(args) => start::start(args, ctx),
         ItemCommand::Unqueue(args) => start_queue::unqueue(args, ctx),
         ItemCommand::StartQueued(args) => start_queue::start_queued(args, ctx),
+        ItemCommand::TakeIn(args) => take_in(args, ctx),
         ItemCommand::Review(args) => crate::commands::review::run(args, ctx),
         ItemCommand::Check(args) => check(args, ctx),
         ItemCommand::Finalize(args) => crate::commands::finalize::run(args, ctx),
@@ -532,6 +533,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let review = store.current_review(item.id)?;
     let follow_ups = store.follow_ups_of_item(item.id)?;
     let origin = store.origin_of_item(item.id)?;
+    let arrived = arrived_reports(&store, &board)?.remove(&item.id);
     let verdicts = review.as_ref().map(|review| review.criteria.as_slice());
     let acceptance = Acceptance::read(item.acceptance.as_deref(), verdicts.unwrap_or_default());
     let dor = if config.dor_for(&board.slug).is_active() {
@@ -546,6 +548,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         let payload = serde_json::json!({
             "item": item,
             "completion_report": completion,
+            "arrived_report": arrived,
             "review": review,
             "criteria": acceptance.criteria().collect::<Vec<_>>(),
             "dod": dod,
@@ -596,6 +599,13 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(agent) = &item.agent_name {
         println!("  agent:       {agent}");
+    }
+    if let Some(arrived) = &arrived {
+        let state = match &arrived.problem {
+            Some(problem) => format!("{problem}; `item take-in {}` tries again now", item.key),
+            None => format!("has arrived from {} and is being taken in", arrived.machine),
+        };
+        println!("  report:      {state}");
     }
     if let Some(queued) = &queued_start {
         println!("  start:       {} ({})", queued.standing(), queued.agent);
@@ -708,10 +718,10 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 sources.push(format!("review {}", if met { "met" } else { "unmet" }));
             }
             if let Some(passed) = entry.check_passed {
-                sources.push(format!(
-                    "check {}",
-                    if passed { "passed" } else { "failed" }
-                ));
+                let passed = if passed { "passed" } else { "failed" };
+                let machine = entry.check_machine.as_deref();
+                let machine = machine.map(|machine| format!(" on {machine}"));
+                sources.push(format!("check {passed}{}", machine.unwrap_or_default()));
             }
             let sources = if sources.is_empty() {
                 String::new()
@@ -815,6 +825,37 @@ fn completion_summary(args: &ItemMoveArgs) -> anyhow::Result<Option<String>> {
     }
 }
 
+/// Bring the work of another Machine into Review, for a human or in the tab that was opened for
+/// it.
+fn take_in(args: ItemTakeInArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, ctx)?.board;
+    let (config, key) = (ctx.config, &args.key);
+    println!("taking in what another machine has done for {key}…");
+    let taken_in = match args.attempt {
+        Some(attempt) => take_in_arrived(&mut store, &board, config, key, attempt)?,
+        None => Some(take_in_by_hand(&mut store, &board, config, key)?),
+    };
+    let outcome = match taken_in {
+        Some(TakenIn::InReview(outcome)) => outcome,
+        Some(TakenIn::NotUsed(why)) => {
+            println!("{key} stays as it is: {why}");
+            return Ok(());
+        }
+        None => {
+            println!("nothing is left to take in for {key}");
+            return Ok(());
+        }
+    };
+    for warning in &outcome.warnings {
+        eprintln!("warning: {warning}");
+    }
+    warn_left_open(&outcome.left_open);
+    println!("{key} is in Review with its Completion Report");
+    print_notices(&outcome.review_notices, None, false);
+    Ok(())
+}
+
 fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let summary = completion_summary(&args)?;
     let mut store = Store::open_default().context("open scrum database")?;
@@ -910,7 +951,13 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             println!("{key}: {passed}/{} DoD checks passed", results.len());
         }
         for item in &outcome.items {
-            if summary.is_some() {
+            if let Some(machine) = &outcome.reported_to {
+                println!(
+                    "{} is finished here; the Completion Report goes to {machine} with the \
+                     commits, as soon as the hub can be reached",
+                    item.key
+                );
+            } else if summary.is_some() {
                 println!("{} is in Review; Completion Report saved", item.key);
                 if !args.follow_ups.is_empty() {
                     print_recorded(&item.key, &store.follow_ups_of_item(item.id)?);

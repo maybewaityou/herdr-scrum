@@ -28,6 +28,7 @@ use crate::domain::{
 use crate::tui::app::{BoardView, ItemDetailView, KeyAction, Lasted, SpawnKind};
 
 const NO_REPORT: &str = "none; the agent stopped without reporting completion";
+const TAKEN_IN_NOW: &str = "arrived from {}, on its way into Review";
 
 /// For the longest name of a field with its colon and a blank.
 const PANEL_LABEL_WIDTH: usize = 13;
@@ -73,6 +74,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(text) = queued_start_text(view, item.id) {
             lines.extend(field("start", &text, plain));
+        }
+        if let Some((text, waits)) = arrived_report_text(view, item.id) {
+            lines.extend(field("report", &text, if waits { warning } else { plain }));
         }
         if let Some(text) = dispatch_text(view, item) {
             lines.extend(field("start", &text, plain));
@@ -327,6 +331,12 @@ pub(super) fn draw_item_detail(
         detail_section(&mut lines, "Start Queue");
         lines.extend(section_text(&text, Style::default(), text_width));
     }
+    if let Some((text, waits)) = arrived_report_text(view, item.id) {
+        detail_section(&mut lines, "Completion Report");
+        let yellow = Style::default().fg(yellow());
+        let style = if waits { yellow } else { Style::default() };
+        lines.extend(section_text(&text, style, text_width));
+    }
     if let Some(text) = dispatch_text(view, item) {
         detail_section(&mut lines, "Dispatch");
         lines.extend(section_text(&text, Style::default(), text_width));
@@ -535,6 +545,16 @@ fn queued_start_text(view: &BoardView, item_id: i64) -> Option<String> {
     ))
 }
 
+/// How it goes with a report from another machine that the item is not in Review with yet, and
+/// whether something is wrong.
+fn arrived_report_text(view: &BoardView, item_id: i64) -> Option<(String, bool)> {
+    let report = view.arrived_reports.get(&item_id)?;
+    Some(match &report.problem {
+        Some(problem) => (problem.clone(), true),
+        None => (fill(TAKEN_IN_NOW, &[&report.machine]), false),
+    })
+}
+
 /// How the review of an item stands and who does it, and the Reviewer's note.
 fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
     let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
@@ -705,7 +725,7 @@ mod tests {
         DodItem, DodStatus, Enforce, FinalizeState, ItemEvent, ReviewState, Status, StopCause,
         Waiting,
     };
-    use crate::service::KeptText;
+    use crate::service::{ArrivedReport, KeptText};
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill};
@@ -1132,6 +1152,43 @@ mod tests {
     }
 
     #[test]
+    fn a_report_from_another_machine_is_in_both_detail_views_before_the_item_is_in_review() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let problem = "the report of S-1 from mini has to wait: Herdr is not running";
+        for (problem, locale, text) in [
+            (
+                None,
+                Locale::En,
+                "arrived from mini, on its way into Review",
+            ),
+            (None, Locale::Zh, "已从 mini 送到，正在进入审核"),
+            (Some(problem), Locale::En, problem),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let report = ArrivedReport {
+                machine: "mini".to_string(),
+                sent_at: "2026-12-28T10:00:00Z".to_string(),
+                problem: problem.map(str::to_string),
+            };
+            view.arrived_reports.insert(1, report);
+            view.item_detail = None;
+            let rows = panel(&view);
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 100);
+            assert!(rows[2].starts_with(&panel_label("report")), "{rows:#?}");
+            let squeeze = |text: &str| text.replace(' ', "");
+            for shown in [&rows.concat(), &overlay] {
+                assert!(squeeze(shown).contains(&squeeze(text)), "{shown}");
+            }
+        }
+    }
+
+    #[test]
     fn a_return_for_a_failed_merge_is_explained_in_both_detail_views() {
         let mut view = sample_view();
         view.selected_col = 1; // Ready column, where the sample item lives
@@ -1548,6 +1605,7 @@ mod tests {
             exit_code: Some(101),
             output: output.join("\n"),
             commit: Some("0123456789".to_string()),
+            machine: None,
         }];
         let entries = [DodItem {
             text: "tests pass".to_string(),

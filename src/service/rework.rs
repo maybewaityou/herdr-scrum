@@ -134,8 +134,8 @@ pub fn rework_item(
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-    let here = check_dir(board, &before, options.workspace_mode.for_item(&before))
-        .and_then(|dir| head(&dir));
+    let here = check_dir(board, &before, options.workspace_mode.for_item(&before));
+    let here = here.ok().flatten().and_then(|dir| head(&dir));
     let rework = NewRework {
         reason,
         commit: rework.commit.or(here.as_deref()),
@@ -349,11 +349,15 @@ pub(super) fn failed_checks(results: &[DodCheckResult], language: &AgentLanguage
 /// One failed check as a list entry, with the end of what it printed.
 pub(super) fn failed_check(result: &DodCheckResult, language: &AgentLanguage) -> String {
     let (text, command) = (result.text.trim(), &result.command);
-    let mut entry = match (language.is_chinese(), result.exit_code) {
-        (true, Some(code)) => format!("- {text}：`{command}` 以退出码 {code} 失败\n"),
-        (true, None) => format!("- {text}：`{command}` 没有运行完\n"),
-        (false, Some(code)) => format!("- {text}: `{command}` failed with exit code {code}\n"),
-        (false, None) => format!("- {text}: `{command}` did not finish\n"),
+    let mut entry = match (language.is_chinese(), result.exit_code, &result.machine) {
+        (true, Some(code), _) => format!("- {text}：`{command}` 以退出码 {code} 失败\n"),
+        (true, None, Some(machine)) => format!("- {text}：`{command}` 在 {machine} 上失败\n"),
+        (true, None, None) => format!("- {text}：`{command}` 没有运行完\n"),
+        (false, Some(code), _) => {
+            format!("- {text}: `{command}` failed with exit code {code}\n")
+        }
+        (false, None, Some(machine)) => format!("- {text}: `{command}` failed on {machine}\n"),
+        (false, None, None) => format!("- {text}: `{command}` did not finish\n"),
     };
     for line in result.output.trim_end().lines() {
         entry.push_str(format!("    {line}").trim_end());
@@ -804,6 +808,7 @@ mod tests {
             exit_code,
             output: output.to_string(),
             commit: None,
+            machine: None,
         };
         let results = [
             result("lint", Some(0), "fine"),

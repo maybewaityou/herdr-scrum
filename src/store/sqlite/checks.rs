@@ -8,9 +8,10 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::agents::{is_own_agent, other_server, round_on_this_server, round_server, this_server};
+use super::dispatches::open_dispatch;
 use super::error::StoreError;
 use super::goals::insert_dod_check;
 use super::items::query_item;
@@ -78,8 +79,19 @@ pub(super) fn request_check(
     )?)
 }
 
-/// Only what is In Progress or in Review can be checked.
-fn guard_checkable(item: &Item, caller_pane: Option<&str>) -> Result<(), StoreError> {
+/// Only what is In Progress or in Review can be checked, and only where the work is: that of an
+/// item at another Machine comes here with its Completion Report.
+fn guard_checkable(
+    conn: &Connection,
+    item: &Item,
+    caller_pane: Option<&str>,
+) -> Result<(), StoreError> {
+    if item.status != Status::Review
+        && let Some(dispatch) = open_dispatch(conn, item.id)?
+    {
+        let (key, machine) = (item.key.clone(), dispatch.machine);
+        return Err(StoreError::CheckedElsewhere { key, machine });
+    }
     // An agent may need approval to run `item check`, and has it by the time the
     // command runs, as in `block_item`.
     let was_approved = item.status == Status::Blocked
@@ -167,7 +179,7 @@ impl Store {
         item: &Item,
         caller_pane: Option<&str>,
     ) -> Result<(), StoreError> {
-        guard_checkable(item, caller_pane)
+        guard_checkable(&self.conn, item, caller_pane)
     }
 
     /// Ask for the checks of an item that is In Progress or in Review, for whoever runs
@@ -186,7 +198,7 @@ impl Store {
         if item.archived_at.is_some() {
             return Err(StoreError::ItemArchived(item.key));
         }
-        guard_checkable(&item, caller_pane)?;
+        guard_checkable(&tx, &item, caller_pane)?;
         if item.status == Status::Blocked {
             let (to, kind) = (Status::InProgress, EventKind::AgentSync);
             apply_transition(&tx, &item, to, None, kind, Some(AGENT_WORKING))?;
@@ -405,21 +417,29 @@ impl Store {
         item_id: i64,
         commit: &str,
     ) -> Result<Vec<DodCheckResult>, StoreError> {
+        let mut results = self.checks_on(item_id, commit)?;
+        results.retain(|result| result.passed);
+        Ok(results)
+    }
+
+    /// Results of checks on `commit`, those of the last run at the end.
+    pub fn checks_on(&self, item_id: i64, commit: &str) -> Result<Vec<DodCheckResult>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT payload_json FROM item_event
-             WHERE item_id = ?1 AND kind = 'dod_checked' AND payload_json IS NOT NULL",
+             WHERE item_id = ?1 AND kind = 'dod_checked' AND payload_json IS NOT NULL
+             ORDER BY id",
         )?;
         let payloads = stmt.query_map([item_id], |row| row.get::<_, String>(0))?;
-        let mut passed = Vec::new();
+        let mut on_commit = Vec::new();
         for payload in payloads {
             let results: Vec<DodCheckResult> = serde_json::from_str(&payload?).unwrap_or_default();
-            passed.extend(
+            on_commit.extend(
                 results
                     .into_iter()
-                    .filter(|result| result.passed && result.commit.as_deref() == Some(commit)),
+                    .filter(|result| result.commit.as_deref() == Some(commit)),
             );
         }
-        Ok(passed)
+        Ok(on_commit)
     }
 }
 
@@ -445,6 +465,7 @@ mod tests {
             exit_code: Some(i32::from(!passed)),
             output: String::new(),
             commit: commit.map(str::to_string),
+            machine: None,
         }
     }
 

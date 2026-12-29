@@ -79,6 +79,7 @@ Consequences for agents:
 | `item start <key>... [--agent KIND] [--on NAME] [--dry-run] [--force\|--queue] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue); with `--on`, on [another machine](#start-on-another-machine) |
 | `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
 | `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; exits with an error if one fails or the run has no result |
+| `item take-in <key>` | Try again at once to bring what [another machine has finished](#reports-from-other-machines) into Review; it also happens by itself |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round, or keep an item in Review that is about to be [accepted automatically](#automatic-acceptance) or waits in the [merge queue](#merge-queue) after that |
@@ -397,6 +398,41 @@ file, `-` from stdin; the two flags exclude each other.
 - Only a report since the item last entered In Progress counts. Older ones are
   still in `events`.
 - The review brief contains the current report, or says that there is none.
+
+### Reports from other machines
+
+An item that the board's main machine has dispatched to another [machine](#machines) is
+reported there with the same command, and reviewed and merged on the main machine.
+
+On the machine that works on it:
+
+- `item move <key> review` needs `--summary` or `--summary-file`, and the worktree of the item
+  must have no uncommitted changes. All its commits together can have up to 64 MB.
+- The summary, the commits, the last results of `item check` for the last commit and the
+  follow-ups are saved as one message and sent as soon as the [hub](#hub) answers. The
+  follow-ups are only listed on the main machine.
+- After another commit, the same command reports again. It fails if the main machine does not
+  wait for this item any more.
+
+On the main machine:
+
+- The report is taken in by itself, in a Herdr tab: the commits go to the item's branch, its
+  worktree is prepared, and the item moves to Review. It has a worktree and is merged whatever
+  the `workspace_mode` of the board is.
+- Until then, `arrived_report` in `item show --json` is `{"machine", "sent_at", "problem"}`,
+  otherwise `null`. `problem` is `null`, or says why the last attempt has failed. It is
+  repeated by itself; `item take-in <key>` does so at once, and exits with an error if it fails
+  again.
+- If the worktree cannot be prepared, the item is in Review and Automatic Review has stopped.
+  Once the cause is corrected, `item take-in <key>` prepares it again and goes on.
+- `item check <key>` fails until the report is in: `<key> is being worked on at mini, so its
+  checks run there`. Afterwards, `dod.entries[].check_machine` names the machine on which a
+  check ran, and is missing if that was this computer. What has passed there on the commit is not run
+  again. `check_failure` of a check that failed there has the `machine` as well, and
+  `exit_code` is `null`.
+- A report that comes after the item was taken back or dispatched again changes nothing, nor
+  does one whose commits are damaged. The event `report_not_used` says so, and for a late one
+  under which `refs/scrum/incoming/...` its commits are.
 
 ### Follow-ups
 
@@ -1391,6 +1427,8 @@ TUI.
 | `herdr-scrum: command not found` | Build with `cargo build --release` or install the Herdr plugin; set `HERDR_SCRUM_BIN` to the binary path. |
 | `board not found: X` | Run `boards --json` and use an existing `slug` or `id`. |
 | `transition error: cannot move ...` | Use the legal path; a backlog item needs `ready` before `in-progress`. |
+| `<key> is being worked on at NAME, so its checks run there` | Its agent on that machine runs them, and the results come with its report. Do not run them here instead. |
+| `the report of <key> from NAME has to wait: ...` | It is tried again by itself. Correct the cause if you can, then run `item take-in <key>`; otherwise tell the user. |
 | `board X can only be changed on its main machine NAME` | This computer only shows the board. Tell the user to make the change on that machine. |
 | `no active sprint` / `sprint` is `null` | There is no active sprint; use the backlog or ask the user to start one. |
 | `plan` fails with `<sprint> is active` | Close it first; starting and closing are human decisions. |

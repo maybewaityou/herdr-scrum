@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::finalize::git;
-use super::shell;
+use super::{Refusal, shell};
 use crate::config::{DodConfig, WorkspaceMode};
 use crate::domain::{Board, DodCheckResult, DodItem, DodStatus, EntryVerdict, Item, same_text};
 use crate::store::Store;
@@ -32,20 +32,34 @@ pub fn dod_status(store: &Store, dod: &DodConfig, item: &Item) -> anyhow::Result
     ))
 }
 
-/// Where an item's checks run: its linked worktree in `worktree` mode, else
-/// the board's repository.
-pub fn check_dir(board: &Board, item: &Item, mode: WorkspaceMode) -> Option<PathBuf> {
-    let repo = PathBuf::from(board.repo_root.as_deref()?);
+/// Where an item's checks run: its linked worktree in `worktree` mode, else the board's
+/// repository; `None` if the board has none.
+///
+/// An item that always has a worktree is never checked anywhere else. It may be worked on
+/// by another Machine, and a check of the main checkout would pass for code that has
+/// nothing to do with it.
+pub fn check_dir(
+    board: &Board,
+    item: &Item,
+    mode: WorkspaceMode,
+) -> Result<Option<PathBuf>, Refusal> {
+    let Some(repo) = board.repo_root.as_deref().map(PathBuf::from) else {
+        return Ok(None);
+    };
     if !repo.is_dir() {
-        return None;
+        return Ok(None);
     }
     if mode == WorkspaceMode::Worktree
         && let Some(path) = super::worktree::item_worktree_path(board, item)
         && path.is_dir()
     {
-        return Some(path);
+        return Ok(Some(path));
     }
-    Some(repo)
+    if item.always_worktree {
+        let key = item.key.clone();
+        return Err(Refusal::NoWorktree { key });
+    }
+    Ok(Some(repo))
 }
 
 /// The checks of an item, and which of them the checkout has passed as it is.
@@ -225,6 +239,7 @@ fn run_check(
         exit_code: status.and_then(|status| status.code()),
         output,
         commit,
+        machine: None,
     }
 }
 
@@ -440,6 +455,41 @@ mod tests {
         git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
         run(&mut work, &dod_with("echo new >> ../ran"), &repo);
         assert_eq!(runs(&repo), "lint\ntest\ntest\nnew\nlint\nnew\n");
+    }
+
+    #[test]
+    fn an_item_with_its_own_worktree_is_never_checked_in_the_main_checkout() {
+        let (_dir, repo) = repository();
+        let (mut store, board, item) = work_item();
+        let board = Board {
+            repo_root: Some(repo.display().to_string()),
+            ..board
+        };
+        let mode = WorkspaceMode::Shared;
+        let dir = |item: &Item| check_dir(&board, item, mode.for_item(item));
+        assert_eq!(dir(&item), Ok(Some(repo.clone())));
+
+        let marked = store.set_always_worktree(board.id, &item.key, true);
+        let marked = marked.expect("mark");
+        let key = item.key.clone();
+        assert_eq!(dir(&marked), Err(Refusal::NoWorktree { key }));
+        // Without a repository, there is nothing that could be mistaken for its work.
+        let nowhere = Board {
+            repo_root: None,
+            ..board.clone()
+        };
+        assert_eq!(
+            check_dir(&nowhere, &marked, WorkspaceMode::Worktree),
+            Ok(None)
+        );
+
+        // Its worktree is where it belongs, whatever the board does.
+        let worktree = repo.with_file_name("worktree");
+        let branch = crate::service::start::worktree_branch(&board, &marked);
+        let path = worktree.display().to_string();
+        git_ok(&repo, &["worktree", "add", "--quiet", "-b", &branch, &path]);
+        let found = dir(&marked).expect("a worktree").expect("a repository");
+        assert_eq!(found.canonicalize().ok(), worktree.canonicalize().ok());
     }
 
     #[test]

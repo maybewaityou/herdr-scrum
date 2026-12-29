@@ -271,6 +271,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 45)?;
     }
 
+    if version < 46 {
+        conn.execute_batch(SCHEMA_V46)?;
+        conn.pragma_update(None, "user_version", 46)?;
+    }
+
     if version < 47 {
         conn.execute_batch(SCHEMA_V47)?;
         conn.pragma_update(None, "user_version", 47)?;
@@ -1296,6 +1301,27 @@ const SCHEMA_V45_COLUMNS: &[(&str, &str, &str)] = &[
     ("received_dispatch", "told_status", "TEXT"),
     ("received_dispatch", "told_at", "TEXT"),
 ];
+
+/// v46 (M16) records the attempts of the Main Machine to take in a Completion Report from
+/// another one. The report itself is an `incoming_message`, which waits until an attempt has
+/// succeeded.
+///
+/// Neither a backup nor the copy of a board for other Machines has them: they are about
+/// processes and tabs of this computer, and the messages are not in there either.
+const SCHEMA_V46: &str = r#"
+CREATE TABLE IF NOT EXISTS report_attempt (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  message TEXT NOT NULL,
+  begun_at TEXT NOT NULL,
+  ended_at TEXT,
+  workspace_id TEXT,
+  tab_id TEXT,
+  herdr_socket TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_report_attempt
+  ON report_attempt(item_id) WHERE ended_at IS NULL;
+"#;
 
 /// v47 (M16) adds what the human has written on the Main Machine for agents of this computer,
 /// until these have it, in the order of `seq`. `id` is that of the `prompt` message, and

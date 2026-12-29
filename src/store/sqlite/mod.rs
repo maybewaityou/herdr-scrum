@@ -40,6 +40,7 @@ mod metrics;
 mod prompts;
 mod received;
 mod relations;
+mod report_attempts;
 mod restore;
 mod reviews;
 mod rework;

@@ -26,7 +26,7 @@ use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveState;
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
-use crate::service::{KeptText, PreparationStep, Round, StandupItem, parse_plan};
+use crate::service::{ArrivedReport, KeptText, PreparationStep, Round, StandupItem, parse_plan};
 use crate::store::Store;
 use crate::tui::app::{
     BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView, LinkField,
@@ -314,6 +314,7 @@ fn dod() -> DodStatus {
         exit_code,
         output: "第3行".to_string(),
         commit: None,
+        machine: None,
     };
     DodStatus::build(
         &[entry("测试通过"), entry("格式正确"), entry("文档更新")],
@@ -600,6 +601,14 @@ fn items(screens: &mut Screens) {
             view.queued_starts.insert(1, queued);
         });
     }
+    screens.item("arrived report", |view| {
+        let report = ArrivedReport {
+            machine: "甲".to_string(),
+            sent_at: day(0),
+            problem: None,
+        };
+        view.arrived_reports.insert(1, report);
+    });
     screens.item("not ready", |view| {
         let problems = [
             "no acceptance criteria",

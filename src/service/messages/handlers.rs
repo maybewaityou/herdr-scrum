@@ -5,12 +5,16 @@ use serde_json::Value;
 use super::base::{self, BASE};
 use super::commits::HAS;
 use super::not_started::{not_started, start_not_understood};
+use super::report::report;
 use super::started::started;
 use super::stop::{let_go, stop};
 use super::{Handler, agents, prompts, start};
 use crate::config::Config;
 use crate::domain::dispatch::{NOT_STARTED, START, STARTED, STOP};
-use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT};
+use crate::domain::{
+    Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT, REPORT,
+};
+use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
 use crate::service::received;
 use crate::store::{Handling, Store, StoreError};
@@ -27,6 +31,7 @@ impl Handler for Handlers {
             STARTED,
             NOT_STARTED,
             STOP,
+            REPORT,
             NOT_UNDERSTOOD,
             PROMPT,
             NOT_DELIVERED,
@@ -42,6 +47,10 @@ impl Handler for Handlers {
         // The Main Machine has to hear even of one that cannot count here.
         if message.kind == START {
             return start::handle(message, handling);
+        }
+        // A late one has commits that somebody may want to have.
+        if message.kind == REPORT {
+            return report(message, handling);
         }
         if !handling.is_current(message)? {
             return Ok(earlier_dispatch());
@@ -65,6 +74,7 @@ impl Handler for Handlers {
         // The next step tries again.
         let _ = let_go(store);
         received::start_waiting(store);
+        arrived_reports::begin(store, config);
         prompts::begin_work(store, config);
     }
 }

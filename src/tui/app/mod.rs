@@ -20,9 +20,9 @@ use crate::service::queue;
 use crate::service::retro::RetroDraft;
 use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
-    RunningBuild, StartOutcome, Undelivered, agent_statuses, announce, cleanup_finished_rounds,
-    exceeded_limits, refresh_changed_badges, refresh_workspace_summary, release_items, sync_agents,
-    unsaved_items, your_turns,
+    RunningBuild, StartOutcome, Undelivered, agent_statuses, announce, arrived_reports,
+    cleanup_finished_rounds, exceeded_limits, refresh_changed_badges, refresh_workspace_summary,
+    release_items, sync_agents, unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -674,6 +674,13 @@ impl App {
                 self.view.queued_starts = queue.collect();
             }
             Err(error) => problems.push(status_text!("start queue: {}", error)),
+        }
+        match arrived_reports(&self.store, &self.board) {
+            Ok(reports) => self.view.arrived_reports = reports,
+            Err(error) => problems.push(status_text!(
+                "completion reports: {}",
+                format_args!("{error:#}")
+            )),
         }
         match self.store.open_dispatches(self.board.id) {
             Ok(dispatches) => self.view.dispatches = dispatches,

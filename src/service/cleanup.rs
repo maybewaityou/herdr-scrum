@@ -18,7 +18,7 @@ use anyhow::Context;
 use jiff::Timestamp;
 
 use super::auto_review::{forget_runner, is_at_work, is_running};
-use super::{board_pane, merge_queue, start_queue};
+use super::{arrived_reports, board_pane, merge_queue, start_queue};
 use crate::domain::{Board, CheckState};
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -105,6 +105,22 @@ pub fn cleanup_finished_rounds(
             store
                 .clear_queued_start_tab(entry)
                 .context("clear the tab of the Start Queue")?;
+            closed += 1;
+        }
+    }
+
+    for (attempt, workspace, tab) in store
+        .unused_report_tabs(board.id)
+        .context("list the tabs that took in reports")?
+    {
+        if arrived_reports::is_at_work(store, attempt) {
+            continue;
+        }
+        touched_workspaces.extend(workspace);
+        if close_tab(herdr, Some(&tab)) {
+            store
+                .forget_report_attempt(attempt)
+                .context("forget the tab that took in a report")?;
             closed += 1;
         }
     }

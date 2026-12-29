@@ -42,7 +42,7 @@ pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptanc
 pub use base_branch::{ReceivedBase, SentBase};
 pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
-pub use completion::Completion;
+pub use completion::{Completion, REPORT, ReportPayload, ReportedCheck};
 pub use dod::{
     CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, Enforce, parse_dod_verdicts,
 };

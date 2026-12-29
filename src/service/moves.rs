@@ -23,10 +23,13 @@ use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_work
 use super::dod::Checks;
 use super::finalize::{FinalizeOptions, Merge, request_finalize};
 use super::live_connection;
+use super::messages::name_of;
 use super::notify::{Undelivered, announce};
 use super::queue;
+use super::received;
 use super::refusal::Refusal;
 use super::release::{LeftOpen, release_managed_tab};
+use super::report_back::report_back;
 use super::start::StartOutcome;
 use super::sync::HandBack;
 use super::wip_limits::{ExceededLimit, exceeded_by_move};
@@ -67,6 +70,9 @@ pub struct MoveOutcome {
     pub review_notices: Vec<Notice>,
     /// What the items had in another Herdr session.
     pub left_open: LeftOpen,
+    /// The Main Machine that the report goes to and that goes on with the item, if this
+    /// computer is not it.
+    pub reported_to: Option<String>,
 }
 
 impl MoveOutcome {
@@ -91,6 +97,8 @@ pub fn move_one(
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     let unguarded = options.force || options.undo;
     guard_blockers(store, board, &before.key, target, unguarded)?;
+
+    guard_reported(store, &before, target)?;
 
     let mut outcome = MoveOutcome::default();
     if enters_ready(&before, target) && !options.undo {
@@ -275,8 +283,15 @@ pub fn report_completion(
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
-    let after = store.report_completion(board.id, key, report, caller_pane)?;
     let mut outcome = MoveOutcome::default();
+    if let Some(received) = store.received_dispatch(before.id)? {
+        let after = report_back(store, board, &before, &received, report, caller_pane)?;
+        outcome.reported_to = Some(name_of(store, &received.main_machine)?);
+        // Whatever else follows from a report happens there.
+        settle_move(store, board, config, before, after, options, &mut outcome);
+        return Ok(outcome);
+    }
+    let after = store.report_completion(board.id, key, report, caller_pane)?;
     // Also when it already is in Review: the agent went on and reports again.
     request_auto_review(store, board, config, &after, &mut outcome);
     after_report(store, board, config, before, after, options, &mut outcome);
@@ -404,6 +419,21 @@ pub(super) fn settle_move(
     outcome.items.push(after);
 }
 
+/// An item that the Main Machine still waits for only gets into Review with a report, which is
+/// all that the other one hears of it.
+fn guard_reported(store: &Store, item: &Item, target: Status) -> anyhow::Result<()> {
+    if target != Status::Review || item.status == Status::Review {
+        return Ok(());
+    }
+    match received::current(store, item)? {
+        Some(_) => {
+            let key = item.key.clone();
+            Err(Refusal::NeedsReport { key }.into())
+        }
+        None => Ok(()),
+    }
+}
+
 /// Move several items to one status in a single transaction.
 ///
 /// Every guard runs before anything moves, so a rejected item leaves the
@@ -437,6 +467,7 @@ pub fn move_many(
             .get_item(board.id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.clone()))?;
         guard_blockers(store, board, &item.key, target, options.force)?;
+        guard_reported(store, &item, target)?;
         before.push(item);
     }
 
@@ -636,7 +667,9 @@ fn dod_gate(
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
         match super::dod::check_dir(board, item, config.workspace_mode_of(board, item)) {
-            Some(dir) => {
+            Err(refusal) if dod.enforce == Enforce::Block => return Err(refusal.into()),
+            Err(refusal) => outcome.warn([refusal.to_string()]),
+            Ok(Some(dir)) => {
                 let checks = Checks::plan(store, dod, item, dir)?;
                 // A human may take over while the checks of Automatic Review run.
                 let mut wanted = || match options.accepting {
@@ -652,7 +685,7 @@ fn dod_gate(
                 }
                 outcome.dod_checks.push((item.key.clone(), results));
             }
-            None => outcome.warn([format!(
+            Ok(None) => outcome.warn([format!(
                 "{}: Definition of Done checks skipped; the board has no repository checkout",
                 item.key
             )]),
@@ -755,6 +788,7 @@ pub(super) mod tests {
     use crate::config::{DodConfig, NotificationsConfig, ReviewConfig};
     use crate::domain::agent_message::ToldStatus;
     use crate::domain::{ChosenAgent, DodItem, ItemKind, NewItem};
+    use crate::service::bundle::tests::{commit, git, identify, path};
     use crate::service::{agent_statuses, notify};
     use crate::store::{dispatched_to_mini, received_from_mac};
     use crate::test_script::write_script;
@@ -782,8 +816,23 @@ pub(super) mod tests {
         }
     }
 
+    /// Make `repo` a repository in which the item `key` has a worktree with one commit.
+    fn work_on(repo: &std::path::Path, key: &str) {
+        let git = |args: &[&str]| git(repo, args);
+        git(&["init", "-q", "-b", "main"]);
+        identify(repo);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        let worktree = repo.join("../worktree");
+        let branch = format!("scrum/demo/{}", key.to_lowercase());
+        git(&["worktree", "add", "-q", "-b", &branch, path(&worktree)]);
+        commit(&worktree, "work");
+    }
+
     fn setup(repo: &std::path::Path) -> (Store, Board, Item) {
-        let mut store = Store::open_in_memory().expect("store");
+        setup_in(Store::open_in_memory().expect("store"), repo)
+    }
+
+    fn setup_in(mut store: Store, repo: &std::path::Path) -> (Store, Board, Item) {
         let board = store
             .get_or_create_board("demo", "Demo", Some(repo))
             .expect("board");
@@ -856,8 +905,13 @@ pub(super) mod tests {
     #[test]
     fn an_item_from_another_machine_is_not_judged_accepted_or_announced_here() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let (mut store, board, own) = setup(dir.path());
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).expect("mkdir");
+        // The report takes its commits along in a file next to the database.
+        let store = Store::open(&dir.path().join("scrum.db")).expect("store");
+        let (mut store, board, own) = setup_in(store, &repo);
         let received = received_from_mac(&mut store, &board).key;
+        work_on(&repo, &received);
         let log = dir.path().join("notified");
         let notifier = dir.path().join("notifier");
         let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", log.display());
@@ -952,10 +1006,13 @@ pub(super) mod tests {
     #[test]
     fn an_item_at_another_machine_is_judged_and_accepted_here() {
         let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).expect("mkdir");
         let mut store = Store::open_in_memory().expect("store");
-        let board = store.get_or_create_board("demo", "Demo", Some(dir.path()));
+        let board = store.get_or_create_board("demo", "Demo", Some(&repo));
         let board = board.expect("board");
         let key = dispatched_to_mini(&mut store, &board).key;
+        work_on(&repo, &key);
         let config = Config {
             review: ReviewConfig {
                 auto: Some(true),
