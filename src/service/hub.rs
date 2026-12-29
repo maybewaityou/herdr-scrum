@@ -1,16 +1,21 @@
 //! The connection of this computer to the Hub (ADR 0005): connecting and disconnecting,
-//! adding other Machines, and what is asked of the Hub every minute.
+//! adding other Machines, and the step that keeps this one up to date. The Background
+//! Timer does that step every minute, and the [Live Connection](super::live_connection)
+//! also as soon as there is something new.
 //!
 //! What is secret is in a file next to the database, see [`Credentials`]. The rest is in
 //! the database, where the guards and the board find it. Without that file there is no
 //! connection, and nothing here sends a request.
 
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 use jiff::SignedDuration;
 
+use super::file_lock::FileLock;
+use super::live_connection::{self, LiveStatus};
 use super::notify::{notification_title, notify};
 use crate::config::Config;
 use crate::domain::{HubLink, HubStop, Machine};
@@ -23,6 +28,9 @@ use crate::store::Store;
 /// How long one command or one step of the Background Timer deals with the Hub at most.
 /// A Hub that does not answer must not hold up anything else.
 const LIMIT: Duration = Duration::from_secs(5);
+
+/// How soon to come back to a step that another process is in the middle of.
+const SOON: Duration = Duration::from_secs(1);
 
 /// With a larger difference between the clocks, the times that Machines tell each other
 /// are misleading.
@@ -38,6 +46,34 @@ pub struct HubStatus {
     pub problem: Option<HubError>,
     /// By how much the clock of this computer is ahead, if that is too much.
     pub clock_ahead: Option<SignedDuration>,
+    pub live: LiveStatus,
+}
+
+/// What this computer may ask of the Hub by itself now.
+#[derive(Debug)]
+pub(super) enum Standing {
+    NotConnected,
+    /// Nothing, until the human has done something about this.
+    Stopped(HubStop),
+    Connected(Credentials),
+}
+
+impl Standing {
+    pub(super) fn of(store: &mut Store) -> anyhow::Result<Self> {
+        let Some(credentials) = credentials(store)? else {
+            return Ok(Self::NotConnected);
+        };
+        let stop = store.hub()?.and_then(|link| link.stopped);
+        Ok(match stop.filter(|stop| !may_try_again(*stop)) {
+            Some(stop) => Self::Stopped(stop),
+            None => Self::Connected(credentials),
+        })
+    }
+}
+
+/// Whether the database at `database` belongs to a computer that is connected to a Hub.
+pub(super) fn is_connected(database: &Path) -> bool {
+    Credentials::path(database).exists()
 }
 
 /// A connection that was just made.
@@ -145,6 +181,8 @@ pub fn connect(store: &mut Store, text: &str) -> anyhow::Result<Connection> {
     credentials
         .save(&path)
         .with_context(|| format!("write {}", path.display()))?;
+    // What was wrong with the token before is over.
+    live_connection::forget(store);
     store.connect_hub(&me.machine_id, &me.name, me.can_invite, &machines)?;
     Ok(Connection {
         link: store.hub()?.context("the connection was just recorded")?,
@@ -159,6 +197,7 @@ pub fn disconnect(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
     if let Some(path) = credentials_path(store) {
         Credentials::remove(&path).with_context(|| format!("remove {}", path.display()))?;
     }
+    live_connection::forget(store);
     store.forget_hub()?;
     Ok(link)
 }
@@ -268,23 +307,30 @@ fn may_try_again(stop: HubStop) -> bool {
     }
 }
 
-/// What every Machine does once a minute: say that it is online, and see which others are.
+/// The step that keeps this computer up to date: say that it is online, and see which
+/// other Machines are. Whoever does it again only repeats what does no harm.
+///
+/// Returns how soon it has to be done again, `None` for as usual, after a minute. Only the
+/// Live Connection can keep to that.
 ///
 /// Without a connection this does nothing. After an error that only the human can deal with
 /// it stops asking and tells them once; `herdr-scrum hub status` tries again.
-pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<()> {
-    let Some(credentials) = credentials(store)? else {
-        return Ok(());
+pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Duration>> {
+    if !matches!(Standing::of(store)?, Standing::Connected(_)) {
+        return Ok(None);
+    }
+    // One process after the other, so that the second finds what the first has done.
+    let Some(_step) = lock_step(store, LIMIT * 2)? else {
+        return Ok(Some(SOON));
+    };
+    let Standing::Connected(credentials) = Standing::of(store)? else {
+        return Ok(None);
     };
     let link = store.hub()?;
-    let stop = link.as_ref().and_then(|link| link.stopped);
-    if stop.is_some_and(|stop| !may_try_again(stop)) {
-        return Ok(());
-    }
     match contact(&hub(&credentials)) {
         Ok((me, machines)) => {
             store.record_hub_contact(&me.machine_id, &me.name, me.can_invite, &machines)?;
-            Ok(())
+            Ok(None)
         }
         Err(error) => {
             record_stop(store, link.as_ref(), &error);
@@ -294,6 +340,22 @@ pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<()> {
                 let _ = notify(&config.notifications, &notification_title(None), &text);
             }
             Err(error.into())
+        }
+    }
+}
+
+/// Wait for another process to finish its step. `None` if that takes longer than `limit`.
+fn lock_step(store: &Store, limit: Duration) -> anyhow::Result<Option<FileLock>> {
+    let path = store.path().context("the connection belongs to a file")?;
+    let path = path.with_extension("hub-step.lock");
+    let lock = File::create(&path)
+        .map_err(TryLockError::Error)
+        .and_then(|file| FileLock::exclusive_within(file, limit));
+    match lock {
+        Ok(lock) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("lock {}", path.display()))
         }
     }
 }
@@ -321,6 +383,7 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
         link: store.hub()?,
         problem,
         clock_ahead: clock_ahead.filter(|ahead| ahead.abs() > MAX_CLOCK_DIFFERENCE),
+        live: live_connection::status(store),
     }))
 }
 
@@ -360,7 +423,7 @@ mod tests {
             credentials.key.expose().to_string()
         }
 
-        fn check_in(&mut self) -> anyhow::Result<()> {
+        fn check_in(&mut self) -> anyhow::Result<Option<Duration>> {
             check_in(&mut self.store, &Config::default())
         }
 
@@ -544,6 +607,57 @@ mod tests {
             check_in(&mut mac.store, &config).expect("check in");
             assert_eq!(hub.requests().len(), before + 6, "{code}");
         }
+    }
+
+    /// The Background Timer and the Live Connection may both get to it at the same moment.
+    #[test]
+    fn processes_do_the_step_one_after_the_other() {
+        let hub = TestHub::start();
+        let mac = Computer::first(&hub, "mac");
+        let calls = mac.dir.path().join("calls");
+        let notifier = mac.dir.path().join("notifier");
+        write_script(
+            &notifier,
+            format!("#!/bin/sh\necho told >> '{}'\n", calls.display()),
+        );
+        let config = Config {
+            notifications: NotificationsConfig {
+                enabled: true,
+                command: Some(notifier.display().to_string()),
+            },
+            ..Config::default()
+        };
+        hub.fail(Some(Fault::Error {
+            code: "MACHINE_REVOKED".to_string(),
+            status: 401,
+            data: serde_json::Value::Null,
+        }));
+        let before = hub.requests().len();
+        let start = std::sync::Barrier::new(6);
+        let refused = std::thread::scope(|scope| {
+            let processes = [(); 6].map(|()| {
+                scope.spawn(|| {
+                    let mut store = Store::open(&mac.dir.path().join("scrum.db")).expect("store");
+                    start.wait();
+                    check_in(&mut store, &config).is_err()
+                })
+            });
+            let results = processes.map(|process| process.join().expect("no panic"));
+            results.into_iter().filter(|refused| *refused).count()
+        });
+        assert_eq!(refused, 1);
+        assert_eq!(hub.requests().len(), before + 1);
+        assert_eq!(fs::read_to_string(&calls).expect("told"), "told\n");
+    }
+
+    #[test]
+    fn a_step_that_takes_long_is_not_waited_for_without_end() {
+        let mac = Computer::new();
+        let lock = || lock_step(&mac.store, Duration::from_millis(1)).expect("a file");
+        let step = lock().expect("nobody else is at it");
+        assert!(lock().is_none());
+        drop(step);
+        assert!(lock().is_some());
     }
 
     #[test]

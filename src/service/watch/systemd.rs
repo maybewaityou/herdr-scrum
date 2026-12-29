@@ -1,13 +1,15 @@
-//! The Background Timer as a systemd timer of the user (Linux).
+//! The Background Timer as a systemd timer of the user, and the Live Connection as a service
+//! (Linux).
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use super::{Job, call};
+use super::{Job, RESTART_SECS, Task, call};
 use crate::config;
 use crate::process;
 
 const DESCRIPTION: &str = "herdr-scrum: sync all boards and run the Facilitator";
+const OF_THE_CONNECTION: &str = "herdr-scrum: stay connected to the hub";
 
 pub(super) fn path(name: &str, kind: &str) -> PathBuf {
     config::xdg_config_home().join(format!("systemd/user/{name}.{kind}"))
@@ -35,17 +37,35 @@ pub(super) fn service(job: &Job) -> String {
         .iter()
         .map(|(name, value)| format!("Environment={}\n", quote(&format!("{name}={value}"))))
         .collect();
-    format!(
-        "[Unit]\n\
-         Description={DESCRIPTION}\n\
-         \n\
-         [Service]\n\
-         Type=oneshot\n\
-         KillMode=process\n\
-         ExecStart={} watch run\n\
-         {env}",
-        quote(&job.program.to_string_lossy())
-    )
+    let program = quote(&job.program.to_string_lossy());
+    let [command, subcommand] = job.task.args();
+    match job.task {
+        Task::Timer => format!(
+            "[Unit]\n\
+             Description={DESCRIPTION}\n\
+             \n\
+             [Service]\n\
+             Type=oneshot\n\
+             KillMode=process\n\
+             ExecStart={program} {command} {subcommand}\n\
+             {env}"
+        ),
+        // Without `StartLimitIntervalSec=0`, systemd gives up after some restarts.
+        Task::Connection => format!(
+            "[Unit]\n\
+             Description={OF_THE_CONNECTION}\n\
+             StartLimitIntervalSec=0\n\
+             \n\
+             [Service]\n\
+             Restart=always\n\
+             RestartSec={RESTART_SECS}\n\
+             KillMode=process\n\
+             ExecStart={program} {command} {subcommand}\n\
+             {env}\n\
+             [Install]\n\
+             WantedBy=default.target\n"
+        ),
+    }
 }
 
 fn quote(text: &str) -> String {
@@ -56,27 +76,47 @@ fn quote(text: &str) -> String {
     format!("\"{text}\"")
 }
 
-pub(super) fn load(name: &str) -> anyhow::Result<()> {
-    reload()?;
-    systemctl(&["enable", "--now", &format!("{name}.timer")])
+/// The unit that is enabled.
+fn enabled(task: Task, name: &str) -> String {
+    match task {
+        Task::Timer => format!("{name}.timer"),
+        Task::Connection => format!("{name}.service"),
+    }
 }
 
-pub(super) fn unload(name: &str) -> anyhow::Result<()> {
-    if !path(name, "timer").exists() {
+pub(super) fn load(task: Task, name: &str) -> anyhow::Result<()> {
+    reload()?;
+    systemctl(&["enable", "--now", &enabled(task, name)])
+}
+
+pub(super) fn unload(task: Task, name: &str) -> anyhow::Result<()> {
+    let is_installed = match task {
+        Task::Timer => path(name, "timer").exists(),
+        Task::Connection => path(name, "service").exists(),
+    };
+    if !is_installed {
         return Ok(());
     }
-    systemctl(&["disable", "--now", &format!("{name}.timer")])?;
-    systemctl(&["stop", &format!("{name}.service")])
+    systemctl(&["disable", "--now", &enabled(task, name)])?;
+    match task {
+        Task::Timer => systemctl(&["stop", &format!("{name}.service")]),
+        Task::Connection => Ok(()),
+    }
 }
 
 pub(super) fn reload() -> anyhow::Result<()> {
     systemctl(&["daemon-reload"])
 }
 
-pub(super) fn is_loaded(name: &str) -> bool {
+pub(super) fn is_loaded(task: Task, name: &str) -> bool {
+    // A service that waits to be started again is not active.
+    let question = match task {
+        Task::Timer => "is-active",
+        Task::Connection => "is-enabled",
+    };
     process::status(
         Command::new("systemctl")
-            .args(["--user", "is-active", "--quiet", &format!("{name}.timer")])
+            .args(["--user", question, "--quiet", &enabled(task, name)])
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     )
@@ -91,17 +131,35 @@ fn systemctl(args: &[&str]) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn values_cannot_break_the_unit() {
-        let job = Job {
+    fn job(task: Task) -> Job {
+        Job {
+            task,
             program: r#"/home/a "b" 100%/herdr-scrum"#.into(),
             env: vec![("PATH", r"/usr/bin:/a\b c".to_string())],
             log: "/tmp/output.log".into(),
-        };
-        let service = service(&job);
+        }
+    }
+
+    #[test]
+    fn values_cannot_break_the_unit() {
+        for (task, command) in [(Task::Timer, "watch run"), (Task::Connection, "hub run")] {
+            let service = service(&job(task));
+            for expected in [
+                &format!(r#"ExecStart="/home/a \"b\" 100%%/herdr-scrum" {command}"#),
+                r#"Environment="PATH=/usr/bin:/a\\b c""#,
+            ] {
+                assert!(service.contains(expected), "no {expected} in {service}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_connection_is_always_started_again() {
+        let service = service(&job(Task::Connection));
         for expected in [
-            r#"ExecStart="/home/a \"b\" 100%%/herdr-scrum" watch run"#,
-            r#"Environment="PATH=/usr/bin:/a\\b c""#,
+            "[Unit]\nDescription=herdr-scrum: stay connected to the hub\nStartLimitIntervalSec=0\n",
+            "\n[Service]\nRestart=always\nRestartSec=10\n",
+            "\n\n[Install]\nWantedBy=default.target\n",
         ] {
             assert!(service.contains(expected), "no {expected} in {service}");
         }

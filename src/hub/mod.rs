@@ -8,10 +8,12 @@ mod client;
 mod code;
 mod credentials;
 mod error;
+mod events;
 mod secret;
 
 pub use client::{CheckedIn, Hub, PROTOCOL};
 pub use code::{ConnectionCode, HubUrl};
 pub use credentials::Credentials;
 pub use error::HubError;
+pub use events::{Listener, ListenerEnded, Pace, Signal};
 pub use secret::Secret;

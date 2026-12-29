@@ -11,15 +11,19 @@ use crate::common::{
     fake_herdr, herdr_scrum, path_with_git, wait_until, write_config, write_script,
 };
 
-/// Stands in for `launchctl` and `systemctl`: remembers whether the timer is
-/// loaded, and refuses what the real ones refuse.
+/// Stands in for `launchctl` and `systemctl`: remembers whether the timer (`loaded`) and
+/// the live connection (`loaded-hub`) are loaded, and refuses what the real ones refuse.
 const FAKE_SCHEDULER: &str = r#"#!/bin/sh
-loaded="$HOME/loaded"
 echo "$(basename "$0") $*" >> "$HOME/scheduler.log"
+for unit; do :; done
+case "$(basename "$unit")" in
+  *.scrum.hub*) loaded="$HOME/loaded-hub"; broken="$HOME/broken-hub" ;;
+  *) loaded="$HOME/loaded"; broken="$HOME/broken" ;;
+esac
 case "$*" in
-  "print "*|*is-active*) [ -e "$loaded" ] || exit 1 ;;
+  "print "*|*is-active*|*is-enabled*) [ -e "$loaded" ] || exit 1 ;;
   bootstrap*|*"enable --now"*)
-    if [ -e "$HOME/broken" ]; then echo "no session" >&2; exit 5; fi
+    if [ -e "$broken" ]; then echo "no session" >&2; exit 5; fi
     [ -e "$loaded" ] && { echo "already loaded" >&2; exit 5; }
     touch "$loaded" ;;
   bootout*|*"disable --now"*) rm "$loaded" ;;
@@ -32,9 +36,9 @@ pub struct Home {
 }
 
 /// How the scheduler would start the job.
-struct Job {
-    command: Vec<String>,
-    env: BTreeMap<String, String>,
+pub struct Job {
+    pub command: Vec<String>,
+    pub env: BTreeMap<String, String>,
 }
 
 impl Home {
@@ -110,20 +114,32 @@ impl Home {
     fn job(&self) -> Job {
         let unit = PathBuf::from(self.status()["unit"].as_str().expect("unit"));
         assert!(unit.starts_with(self.temp.path()), "{unit:?}");
-        read_job(&unit)
+        read_job(&unit, false)
     }
 
-    /// Do what the scheduler does every minute.
-    pub fn tick(&self) -> Output {
-        let job = self.job();
-        Command::new(&job.command[0])
+    /// The same for the live connection, which always runs.
+    pub fn connection_job(&self) -> Job {
+        let status = self.status();
+        let unit = status["live_connection"]["unit"].as_str().expect("unit");
+        assert!(Path::new(unit).starts_with(self.temp.path()), "{unit}");
+        read_job(Path::new(unit), true)
+    }
+
+    /// Start a job as the scheduler does.
+    pub fn start(&self, job: &Job) -> Command {
+        let mut command = Command::new(&job.command[0]);
+        command
             .args(&job.command[1..])
             .current_dir("/")
             .env_clear()
             .env("HOME", self.temp.path())
-            .envs(&job.env)
-            .output()
-            .expect("run the job")
+            .envs(&job.env);
+        command
+    }
+
+    /// Do what the scheduler does every minute.
+    pub fn tick(&self) -> Output {
+        self.start(&self.job()).output().expect("run the job")
     }
 
     pub fn notifications(&self) -> String {
@@ -132,7 +148,7 @@ impl Home {
 }
 
 #[cfg(target_os = "macos")]
-fn read_job(unit: &Path) -> Job {
+fn read_job(unit: &Path, always: bool) -> Job {
     let output = Command::new("plutil")
         .args(["-convert", "json", "-o", "-"])
         .arg(unit)
@@ -140,7 +156,14 @@ fn read_job(unit: &Path) -> Job {
         .expect("run plutil");
     assert!(output.status.success(), "not a plist: {output:?}");
     let plist: Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(plist["StartInterval"], 60);
+    if always {
+        assert_eq!(plist["KeepAlive"], true);
+        assert_eq!(plist["ThrottleInterval"], 10);
+        assert_eq!(plist.get("StartInterval"), None);
+    } else {
+        assert_eq!(plist["StartInterval"], 60);
+        assert_eq!(plist.get("KeepAlive"), None);
+    }
     Job {
         command: serde_json::from_value(plist["ProgramArguments"].clone()).expect("command"),
         env: serde_json::from_value(plist["EnvironmentVariables"].clone()).expect("env"),
@@ -148,10 +171,18 @@ fn read_job(unit: &Path) -> Job {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_job(unit: &Path) -> Job {
-    let timer = fs::read_to_string(unit).expect("timer");
-    assert!(timer.contains("OnCalendar=minutely"), "{timer}");
-    let service = fs::read_to_string(unit.with_extension("service")).expect("service");
+fn read_job(unit: &Path, always: bool) -> Job {
+    let service = if always {
+        let service = fs::read_to_string(unit).expect("service");
+        for line in ["\nRestart=always\n", "\nRestartSec=10\n"] {
+            assert!(service.contains(line), "{service}");
+        }
+        service
+    } else {
+        let timer = fs::read_to_string(unit).expect("timer");
+        assert!(timer.contains("OnCalendar=minutely"), "{timer}");
+        fs::read_to_string(unit.with_extension("service")).expect("service")
+    };
     let values = |key: &str| -> Vec<String> {
         let lines = service.lines().filter_map(|line| line.strip_prefix(key));
         lines.map(|value| value.replace('"', "")).collect()

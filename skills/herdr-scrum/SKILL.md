@@ -152,7 +152,8 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 
 17. **The connection to the hub is up to the human.** `hub status --json` says which machines
     there are, which are online and which one this computer is; use it to propose machines.
-    Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks.
+    Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks,
+    and never `hub run`, which launchd or systemd runs.
     A connection code is a key: do not write it into an item, a report or a file, and do not
     run `hub invite` where its output is recorded, but have the user run it.
 

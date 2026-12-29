@@ -1,0 +1,822 @@
+//! The Live Connection: a process that stays connected to the Hub, so that what happens on
+//! other Machines arrives here within seconds. launchd or systemd keeps it running, next to
+//! the Background Timer; see [`super::watch`].
+//!
+//! It only knows when. What there is to do then is [`hub::check_in`], which the Background
+//! Timer does as well. So nothing depends on this process: without it, everything only
+//! takes up to a minute longer.
+
+use std::collections::HashMap;
+use std::fs::{self, File, TryLockError};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use super::file_lock::FileLock;
+use super::hub::{self, Standing};
+use crate::config::Config;
+use crate::domain::HubStop;
+use crate::hub::{Credentials, HubError, Listener, ListenerEnded, Pace as StreamPace, Signal};
+use crate::store::Store;
+
+/// The Background Timer leaves out a step that was done this recently. That is a little
+/// more than the minute between two of them, and little enough for the Hub, to which a
+/// Machine is Offline after two and a half.
+const JUST_DONE: SignedDuration = SignedDuration::from_secs(75);
+
+/// How often what happens. Tests are in more of a hurry.
+#[derive(Debug, Clone, Copy)]
+struct Pace {
+    /// From one step to the next if nothing asks for one earlier.
+    minute: Duration,
+    /// Even if many events come, the Hub is not asked more often than this.
+    least: Duration,
+    /// How often to look whether the connection has changed or this build was replaced.
+    look: Duration,
+    stream: StreamPace,
+}
+
+impl Pace {
+    const REAL: Self = Self {
+        minute: Duration::from_secs(60),
+        least: Duration::from_secs(1),
+        look: Duration::from_secs(5),
+        stream: StreamPace::REAL,
+    };
+}
+
+/// Why the process ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// This computer is not connected to a Hub.
+    NotConnected,
+    /// It was, and somebody has ended that meanwhile.
+    Disconnected,
+    /// Another process does this already.
+    AlreadyRuns,
+    /// There is another build to go on with.
+    Replaced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveState {
+    /// The process does not run.
+    Off,
+    Connected,
+    Disconnected,
+}
+
+/// How the Live Connection is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveStatus {
+    pub state: LiveState,
+    /// Since when it is connected or not.
+    pub since: Option<Timestamp>,
+    /// What went wrong last, and when. That may be over.
+    pub last_problem: Option<(Timestamp, String)>,
+}
+
+/// What the process leaves for the others in a file. It is not in the database because an
+/// open board would load everything again with each change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Record {
+    connected: bool,
+    /// Since when that is so.
+    since: Option<String>,
+    problem: Option<String>,
+    problem_at: Option<String>,
+    /// When a step last succeeded.
+    stepped_at: Option<String>,
+}
+
+impl Record {
+    fn path(database: &Path) -> PathBuf {
+        database.with_file_name("hub-connection.json")
+    }
+
+    fn load(database: &Path) -> Self {
+        let text = fs::read_to_string(Self::path(database)).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    fn save(&self, database: &Path) -> io::Result<()> {
+        // A reader never finds half a file.
+        let path = Self::path(database);
+        let new = path.with_extension("json.new");
+        fs::write(&new, serde_json::to_string(self)?)?;
+        fs::rename(&new, &path)
+    }
+
+    fn set_connected(&mut self, connected: bool) {
+        if self.connected != connected || self.since.is_none() {
+            self.connected = connected;
+            self.since = Some(now());
+        }
+    }
+
+    fn set_problem(&mut self, problem: String) {
+        self.problem = Some(problem);
+        self.problem_at = Some(now());
+    }
+
+    fn has_just_stepped(&self) -> bool {
+        time(self.stepped_at.as_deref()).is_some_and(|at| {
+            let age = Timestamp::now().duration_since(at);
+            // The clock may have been set back since.
+            !age.is_negative() && age < JUST_DONE
+        })
+    }
+}
+
+fn now() -> String {
+    Timestamp::now().to_string()
+}
+
+fn time(text: Option<&str>) -> Option<Timestamp> {
+    text?.parse().ok()
+}
+
+fn lock_path(database: &Path) -> PathBuf {
+    database.with_extension("hub.lock")
+}
+
+/// Shows that the process runs: the system releases the lock with it, however it ends.
+/// `None` if there is one already.
+fn hold(database: &Path) -> io::Result<Option<FileLock>> {
+    let file = File::create(lock_path(database))?;
+    // Whoever looks whether it runs has the lock for a moment.
+    match FileLock::exclusive_within(file, Duration::from_secs(1)) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+/// Whether the process runs for the database at `database`.
+pub(super) fn runs(database: &Path) -> bool {
+    File::open(lock_path(database))
+        .is_ok_and(|file| matches!(FileLock::try_shared(file), Err(TryLockError::WouldBlock)))
+}
+
+pub(super) fn status_at(database: &Path) -> LiveStatus {
+    if !runs(database) {
+        return LiveStatus {
+            state: LiveState::Off,
+            since: None,
+            last_problem: None,
+        };
+    }
+    let record = Record::load(database);
+    let state = if record.connected {
+        LiveState::Connected
+    } else {
+        LiveState::Disconnected
+    };
+    LiveStatus {
+        state,
+        since: time(record.since.as_deref()),
+        last_problem: time(record.problem_at.as_deref()).zip(record.problem),
+    }
+}
+
+pub(super) fn status(store: &Store) -> LiveStatus {
+    // Only a database in memory has no path, and that is never connected.
+    status_at(store.path().unwrap_or(Path::new("")))
+}
+
+/// Leave nothing behind about a connection that is over.
+pub(super) fn forget(store: &Store) {
+    if let Some(database) = store.path() {
+        // At worst it shows an old problem later on.
+        let _ = fs::remove_file(Record::path(database));
+    }
+}
+
+/// The step as the Background Timer does it: not if the Live Connection has just done it.
+pub fn check_in_unless_done(store: &mut Store, config: &Config) -> anyhow::Result<()> {
+    let is_done = store
+        .path()
+        .is_some_and(|database| runs(database) && Record::load(database).has_just_stepped());
+    if is_done {
+        return Ok(());
+    }
+    hub::check_in(store, config).map(|_| ())
+}
+
+/// Stay connected to the Hub, and do the step whenever there may be something new.
+///
+/// This goes on for as long as this computer is connected to a Hub and `is_replaced` says no.
+/// When only the human can help, it does not end, because it would only be started again: it
+/// waits without asking the Hub, and goes on once `hub connect` or `hub status` has helped.
+///
+/// `say` gets what is worth a line in the log.
+pub fn run(
+    store: &mut Store,
+    config: impl Fn() -> Config,
+    is_replaced: impl Fn() -> bool,
+    say: impl FnMut(&str),
+) -> anyhow::Result<End> {
+    let step = |store: &mut Store| hub::check_in(store, &config());
+    keep_connected(store, Pace::REAL, step, is_replaced, say)
+}
+
+fn keep_connected(
+    store: &mut Store,
+    pace: Pace,
+    mut step: impl FnMut(&mut Store) -> anyhow::Result<Option<Duration>>,
+    is_replaced: impl Fn() -> bool,
+    say: impl FnMut(&str),
+) -> anyhow::Result<End> {
+    let database = store.path().map(Path::to_path_buf);
+    let Some(database) = database.filter(|database| hub::is_connected(database)) else {
+        return Ok(End::NotConnected);
+    };
+    let Some(_alone) = hold(&database).context("lock the live connection")? else {
+        return Ok(End::AlreadyRuns);
+    };
+    let mut keeper = Keeper::new(database, pace, say);
+    loop {
+        if is_replaced() {
+            return Ok(End::Replaced);
+        }
+        if !keeper.look(store) {
+            forget(store);
+            return Ok(End::Disconnected);
+        }
+        keeper.save();
+        let is_due = keeper.listen()?;
+        // Before the step, which takes a while if the Hub is slow.
+        keeper.save();
+        if is_due {
+            keeper.finish_step(step(store));
+        }
+    }
+}
+
+/// What the process has in mind between two steps.
+struct Keeper<Say> {
+    database: PathBuf,
+    pace: Pace,
+    record: Record,
+    /// The record as it is in the file.
+    saved: Option<Record>,
+    log: Log<Say>,
+    /// Those that were used last.
+    credentials: Option<Credentials>,
+    /// `None` while only the human can help.
+    listener: Option<Listener>,
+    stopped: Option<HubStop>,
+    /// When the next step is due, and when it may be at the earliest.
+    due: Instant,
+    free: Instant,
+}
+
+const STREAM: &str = "not connected to the hub";
+const STEP: &str = "hub";
+const STOPPED: &str = "stopped";
+const DATABASE: &str = "database";
+const FILE: &str = "cannot write hub-connection.json";
+
+impl<Say: FnMut(&str)> Keeper<Say> {
+    fn new(database: PathBuf, pace: Pace, say: Say) -> Self {
+        let mut record = Record::load(&database);
+        // Whatever was connected has ended without saying so.
+        record.set_connected(false);
+        Self {
+            database,
+            pace,
+            record,
+            saved: None,
+            log: Log {
+                say,
+                last: HashMap::new(),
+            },
+            credentials: None,
+            listener: None,
+            stopped: None,
+            due: Instant::now(),
+            free: Instant::now(),
+        }
+    }
+
+    /// Connect as it is wanted now. `false` if this computer is not to be connected at all.
+    fn look(&mut self, store: &mut Store) -> bool {
+        match Standing::of(store) {
+            Ok(Standing::NotConnected) => return false,
+            Ok(Standing::Stopped(stop)) => {
+                if self.stopped.replace(stop) != Some(stop) {
+                    self.listener = None;
+                    let reason = HubError::from(stop).to_string();
+                    self.log.problem(STOPPED, &reason);
+                    self.record.set_connected(false);
+                    self.record.set_problem(reason);
+                }
+            }
+            Ok(Standing::Connected(credentials)) => {
+                self.stopped = None;
+                self.log.is_over(STOPPED);
+                self.log.is_over(DATABASE);
+                self.connect(credentials);
+            }
+            // Such as a database that is busy. What was so before goes on.
+            Err(error) => self.log.problem(DATABASE, &format!("{error:#}")),
+        }
+        true
+    }
+
+    fn connect(&mut self, credentials: Credentials) {
+        let is_new = self.credentials.as_ref() != Some(&credentials);
+        if self.listener.is_some() && !is_new {
+            return;
+        }
+        if is_new && self.credentials.is_some() {
+            // What was wrong with the token before says nothing about this one.
+            self.record = Record::default();
+            self.record.set_connected(false);
+        }
+        let stream = self.pace.stream;
+        let listener = Listener::start(&credentials.url, &credentials.token, stream);
+        self.listener = Some(listener);
+        self.credentials = Some(credentials);
+        // It begins with a step as soon as it is connected.
+        self.due = Instant::now() + self.pace.minute;
+    }
+
+    /// Listen until something happens, but not for long. Returns whether the step is due.
+    fn listen(&mut self) -> Result<bool, ListenerEnded> {
+        let Some(listener) = &self.listener else {
+            thread::sleep(self.pace.look);
+            return Ok(false);
+        };
+        let mut limit = self.due.saturating_duration_since(Instant::now());
+        limit = limit.min(self.pace.look);
+        while let Some(signal) = listener.wait(limit)? {
+            // What has come meanwhile leads to the same step.
+            limit = Duration::ZERO;
+            match signal {
+                Signal::Connected => {
+                    self.record.set_connected(true);
+                    self.log.is_over(STREAM);
+                    (self.log.say)("connected to the hub");
+                    self.due = self.due.min(self.free);
+                }
+                Signal::News => self.due = self.due.min(self.free),
+                Signal::Lost(error) => {
+                    if error.stop().is_some() {
+                        // The step finds out as well, and knows what is to be done.
+                        self.due = self.due.min(self.free);
+                    }
+                    let error = error.to_string();
+                    self.log.problem(STREAM, &error);
+                    self.record.set_connected(false);
+                    self.record.set_problem(error);
+                }
+            }
+        }
+        Ok(self.due <= Instant::now())
+    }
+
+    /// Plan the next step after this one, which is `Ok` with how soon that has to be.
+    fn finish_step(&mut self, done: anyhow::Result<Option<Duration>>) {
+        let now = Instant::now();
+        let Pace { minute, least, .. } = self.pace;
+        self.free = now + least;
+        self.due = now + minute;
+        match done {
+            Ok(soon) => {
+                if let Some(soon) = soon {
+                    self.due = now + soon.clamp(least, minute);
+                }
+                self.record.stepped_at = Some(self::now());
+                self.log.is_over(STEP);
+            }
+            Err(error) => {
+                let error = format!("{error:#}");
+                self.log.problem(STEP, &error);
+                self.record.set_problem(error);
+            }
+        }
+    }
+
+    fn save(&mut self) {
+        if self.saved.as_ref() == Some(&self.record) {
+            return;
+        }
+        match self.record.save(&self.database) {
+            Ok(()) => self.log.is_over(FILE),
+            Err(error) => self.log.problem(FILE, &error.to_string()),
+        }
+        // If that failed, the next change is another chance.
+        self.saved = Some(self.record.clone());
+    }
+}
+
+/// Says what goes wrong once, and again only after it was something else or was over.
+struct Log<Say> {
+    say: Say,
+    last: HashMap<&'static str, String>,
+}
+
+impl<Say: FnMut(&str)> Log<Say> {
+    fn problem(&mut self, of: &'static str, problem: &str) {
+        if self.last.get(of).map(String::as_str) != Some(problem) {
+            (self.say)(&format!("{of}: {problem}"));
+            self.last.insert(of, problem.to_string());
+        }
+    }
+
+    fn is_over(&mut self, of: &'static str) {
+        self.last.remove(of);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{Receiver, channel};
+    use std::thread::Scope;
+
+    use serde_json::json;
+
+    use crate::domain::HubLink;
+    use crate::test_hub::{Fault, STREAM, TestHub};
+
+    /// More than any machine needs.
+    const LONG: Duration = Duration::from_secs(60);
+
+    /// Fast, except for what is not to happen in a test.
+    const PACE: Pace = Pace {
+        minute: LONG,
+        least: Duration::from_millis(5),
+        look: Duration::from_millis(20),
+        stream: StreamPace {
+            answer: LONG,
+            silence: LONG,
+            first_pause: Duration::from_millis(5),
+            longest_pause: Duration::from_millis(20),
+        },
+    };
+
+    /// A computer that is connected to a stand-in for the Hub.
+    struct Computer {
+        dir: tempfile::TempDir,
+        hub: TestHub,
+        is_replaced: AtomicBool,
+    }
+
+    /// The process, as a thread.
+    struct Running<'scope> {
+        end: Option<thread::ScopedJoinHandle<'scope, End>>,
+        /// Gets a message after each step.
+        steps: Receiver<()>,
+        stop: &'scope AtomicBool,
+    }
+
+    impl Drop for Running<'_> {
+        fn drop(&mut self) {
+            // The test would wait for it, and never say what is wrong.
+            if thread::panicking() {
+                self.stop.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    impl Running<'_> {
+        #[track_caller]
+        fn wait_for_a_step(&self) {
+            self.steps.recv_timeout(LONG).expect("a step");
+        }
+
+        fn end(mut self) -> End {
+            let end = self.end.take().expect("it was not asked before");
+            end.join().expect("no panic")
+        }
+    }
+
+    impl Computer {
+        fn new() -> Self {
+            let computer = Self {
+                dir: tempfile::tempdir().expect("tempdir"),
+                hub: TestHub::start(),
+                is_replaced: AtomicBool::new(false),
+            };
+            computer.connect("mac");
+            computer
+        }
+
+        fn connect(&self, name: &str) {
+            hub::connect(&mut self.store(), &self.hub.first_code(name)).expect("connect");
+        }
+
+        fn store(&self) -> Store {
+            Store::open(&self.dir.path().join("scrum.db")).expect("store")
+        }
+
+        fn link(&self) -> HubLink {
+            self.store().hub().expect("hub").expect("a connection")
+        }
+
+        fn status(&self) -> LiveStatus {
+            status(&self.store())
+        }
+
+        fn problem(&self) -> String {
+            let problem = self.status().last_problem;
+            problem.map(|(_, problem)| problem).unwrap_or_default()
+        }
+
+        #[track_caller]
+        fn wait_until(&self, what: &str, mut is_so: impl FnMut() -> bool) {
+            let begun = Instant::now();
+            while !is_so() {
+                assert!(begun.elapsed() < LONG, "not {what}: {:?}", self.status());
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        /// Run the process with this step.
+        fn run_with<'scope, 'env>(
+            &'env self,
+            scope: &'scope Scope<'scope, 'env>,
+            pace: Pace,
+            mut step: impl FnMut(&mut Store) -> anyhow::Result<Option<Duration>> + Send + 'scope,
+        ) -> Running<'scope> {
+            let (tell, steps) = channel();
+            let end = scope.spawn(move || {
+                let step = |store: &mut Store| {
+                    let done = step(store);
+                    let _ = tell.send(());
+                    done
+                };
+                let is_replaced = || self.is_replaced.load(Ordering::Relaxed);
+                keep_connected(&mut self.store(), pace, step, is_replaced, |_| {}).expect("run")
+            });
+            Running {
+                end: Some(end),
+                steps,
+                stop: &self.is_replaced,
+            }
+        }
+
+        /// Run it with the real step.
+        fn run<'scope, 'env>(
+            &'env self,
+            scope: &'scope Scope<'scope, 'env>,
+            pace: Pace,
+        ) -> Running<'scope> {
+            self.run_with(scope, pace, |store| {
+                hub::check_in(store, &Config::default())
+            })
+        }
+
+        fn stop(&self) {
+            self.is_replaced.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// What this computer has to do is done when it connects, after each event and every
+    /// minute.
+    #[test]
+    fn a_step_follows_whatever_may_have_brought_something_new() {
+        let mac = Computer::new();
+        thread::scope(|scope| {
+            let running = mac.run(scope, PACE);
+            running.wait_for_a_step();
+            assert_eq!(mac.status().state, LiveState::Connected);
+
+            hub::invite(&mut mac.store(), "mini").expect("invite");
+            let online = |name: &str| mac.link().machine(name).is_some_and(|it| it.online);
+            assert!(!online("mini"));
+            mac.hub.last_seen("mini", SignedDuration::ZERO);
+            mac.wait_until("mini online", || online("mini"));
+            mac.hub.last_seen("mini", SignedDuration::from_mins(3));
+            mac.wait_until("mini offline", || !online("mini"));
+
+            // Whatever came in between has to be asked for.
+            while running.steps.try_recv().is_ok() {}
+            mac.hub.close_streams();
+            running.wait_for_a_step();
+            mac.stop();
+            assert_eq!(running.end(), End::Replaced);
+        });
+
+        let mac = Computer::new();
+        mac.hub.fail_streams(Some(Fault::Text(404, "")));
+        thread::scope(|scope| {
+            let minute = Duration::from_millis(50);
+            let running = mac.run(scope, Pace { minute, ..PACE });
+            for _ in 0..3 {
+                running.wait_for_a_step();
+            }
+            assert_eq!(mac.status().state, LiveState::Disconnected);
+            assert!(mac.problem().contains("HTTP 404"));
+            mac.stop();
+        });
+    }
+
+    #[test]
+    fn a_step_can_ask_for_the_next_one() {
+        let mac = Computer::new();
+        thread::scope(|scope| {
+            let soon = Duration::from_millis(100);
+            let mut times = Vec::new();
+            let (tell, all) = channel();
+            let _running = mac.run_with(scope, PACE, move |_| {
+                times.push(Instant::now());
+                if times.len() < 4 {
+                    return Ok(Some(soon));
+                }
+                tell.send(times.clone()).expect("tell");
+                Ok(None)
+            });
+            let times = all
+                .recv_timeout(LONG / 2)
+                .expect("long before the minute is over");
+            for pair in times.windows(2) {
+                assert!(pair[1] - pair[0] >= soon);
+            }
+            mac.stop();
+        });
+    }
+
+    #[test]
+    fn many_events_do_not_lead_to_as_many_steps() {
+        let mac = Computer::new();
+        thread::scope(|scope| {
+            let least = Duration::from_millis(300);
+            let running = mac.run_with(scope, Pace { least, ..PACE }, |_| Ok(None));
+            running.wait_for_a_step();
+            let begun = Instant::now();
+            for _ in 0..50 {
+                mac.hub.send(&json!({"type": "message"}));
+            }
+            running.wait_for_a_step();
+            thread::sleep(least / 2);
+            let more = running.steps.try_iter().count();
+            // One for all of them, or two if the first came in between.
+            let time_for = begun.elapsed().as_millis() / least.as_millis();
+            assert!(more as u128 <= time_for, "{more} in {:?}", begun.elapsed());
+            mac.stop();
+        });
+    }
+
+    #[test]
+    fn it_stops_when_only_the_human_can_help_and_goes_on_after_that() {
+        let mac = Computer::new();
+        thread::scope(|scope| {
+            let running = mac.run(scope, PACE);
+            running.wait_for_a_step();
+
+            for (code, status, says) in [
+                ("MACHINE_REVOKED", 401, "hub connect CODE"),
+                ("PROTOCOL_UNSUPPORTED", 400, "does not speak version 1"),
+            ] {
+                mac.wait_until("connected", || mac.status().state == LiveState::Connected);
+                mac.hub.fail(Some(Fault::Error {
+                    code: code.to_string(),
+                    status,
+                    data: json!({"min":1,"max":1}),
+                }));
+                mac.hub.close_streams();
+                mac.wait_until("stopped", || {
+                    mac.link().stopped.is_some() && mac.problem().contains(says)
+                });
+                assert_eq!(mac.status().state, LiveState::Disconnected);
+                // One that was just under way may still arrive.
+                thread::sleep(PACE.look * 5);
+                let asked = mac.hub.requests().len();
+                thread::sleep(PACE.look * 10);
+                assert_eq!(mac.hub.requests().len(), asked, "{code}");
+
+                mac.hub.fail(None);
+                hub::status(&mut mac.store()).expect("status");
+            }
+            mac.wait_until("connected", || mac.status().state == LiveState::Connected);
+
+            // The old token is revoked, which is of no interest with the new one.
+            mac.connect("mac-2");
+            mac.wait_until("connected as another machine", || {
+                mac.status().state == LiveState::Connected && mac.problem().is_empty()
+            });
+            assert_eq!(mac.link().stopped, None);
+            assert_eq!(mac.hub.streams(), 1);
+
+            hub::disconnect(&mut mac.store()).expect("disconnect");
+            assert_eq!(running.end(), End::Disconnected);
+        });
+        assert_eq!(mac.status().state, LiveState::Off);
+        assert!(!Record::path(&mac.dir.path().join("scrum.db")).exists());
+        let mut store = mac.store();
+        let ended = keep_connected(&mut store, PACE, |_| Ok(None), || false, |_| {});
+        assert_eq!(ended.expect("run"), End::NotConnected);
+    }
+
+    #[test]
+    fn there_is_only_one_and_the_timer_leaves_the_step_to_it() {
+        let mac = Computer::new();
+        let timer = || check_in_unless_done(&mut mac.store(), &Config::default());
+        let steps = || mac.hub.times("machines.checkIn").len();
+        let before = steps();
+        timer().expect("a step");
+        assert_eq!(steps(), before + 1, "nobody else does it");
+
+        thread::scope(|scope| {
+            let running = mac.run(scope, PACE);
+            running.wait_for_a_step();
+            let done =
+                |store: &Store| Record::load(store.path().expect("a path")).has_just_stepped();
+            mac.wait_until("recorded", || done(&mac.store()));
+            for _ in 0..20 {
+                // Looking whether it runs must not be in its way.
+                assert!(runs(&mac.dir.path().join("scrum.db")));
+            }
+            assert_eq!(mac.run(scope, PACE).end(), End::AlreadyRuns);
+            let before = steps();
+            timer().expect("nothing to do");
+            assert_eq!(steps(), before);
+            assert_eq!(mac.hub.times(STREAM).len(), 1);
+            mac.stop();
+            running.end();
+        });
+        // Although the last step was only just now.
+        let before = steps();
+        timer().expect("a step");
+        assert_eq!(steps(), before + 1);
+    }
+
+    /// One that hangs or cannot reach the Hub is no reason to be taken for Offline.
+    #[test]
+    fn only_a_recent_step_counts() {
+        let ago = |seconds: i64| Record {
+            stepped_at: Some((Timestamp::now() - SignedDuration::from_secs(seconds)).to_string()),
+            ..Record::default()
+        };
+        assert!(ago(1).has_just_stepped());
+        assert!(ago(70).has_just_stepped());
+        assert!(!ago(80).has_just_stepped());
+        assert!(!ago(-3600).has_just_stepped(), "the clock was set back");
+        assert!(!Record::default().has_just_stepped());
+    }
+
+    #[test]
+    fn it_says_since_when_it_is_not_connected() {
+        let mac = Computer::new();
+        let database = mac.dir.path().join("scrum.db");
+        let long_ago = "2026-12-28T12:00:00Z";
+        let mut record = Record {
+            connected: true,
+            since: Some(long_ago.to_string()),
+            ..Record::default()
+        };
+        // The process before was killed: nobody knows when, only that it was.
+        record.save(&database).expect("save");
+        assert_eq!(mac.status().state, LiveState::Off);
+        let keeper = Keeper::new(database.clone(), PACE, |_: &str| {});
+        assert_ne!(keeper.record.since, record.since);
+
+        record.connected = false;
+        record.save(&database).expect("save");
+        let mut keeper = Keeper::new(database.clone(), PACE, |_: &str| {});
+        keeper.finish_step(Err(anyhow::anyhow!("no network")));
+        keeper.save();
+        let _runs = hold(&database).expect("lock").expect("alone");
+        let status = mac.status();
+        assert_eq!(status.state, LiveState::Disconnected);
+        assert_eq!(status.since, long_ago.parse().ok(), "it goes on");
+        assert_eq!(mac.problem(), "no network");
+    }
+
+    #[test]
+    fn the_log_has_each_problem_once() {
+        let mut said = Vec::new();
+        let mut log = Log {
+            say: |text: &str| said.push(text.to_string()),
+            last: HashMap::new(),
+        };
+        for problem in ["down", "down", "slow", "down"] {
+            log.problem(STEP, problem);
+        }
+        log.problem(DATABASE, "down");
+        log.is_over(STEP);
+        log.problem(STEP, "down");
+        log.problem(DATABASE, "down");
+        assert_eq!(
+            said,
+            [
+                "hub: down",
+                "hub: slow",
+                "hub: down",
+                "database: down",
+                "hub: down"
+            ]
+        );
+    }
+}

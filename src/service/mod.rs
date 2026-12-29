@@ -20,6 +20,7 @@ pub mod focus;
 mod follow_up;
 pub mod hub;
 pub mod increment;
+pub mod live_connection;
 pub mod merge_queue;
 pub mod moves;
 pub mod notify;

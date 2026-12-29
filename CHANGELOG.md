@@ -315,6 +315,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   synced the boards. A hub that does not answer costs it 5 seconds at most. `doctor` finds a
   hub that cannot be reached, a revoked token, versions that do not fit and clocks that
   differ by more than 5 minutes.
+- What happens on another machine reaches this computer within seconds instead of a minute:
+  a process, the live connection, stays connected to the hub. An open board shows at once
+  when a machine goes online or offline. `watch install` installs it next to the background
+  timer if this computer is connected, so run it again after `hub connect`; `watch status`
+  and `doctor` show whether it runs, and `hub status` since when it is connected and what
+  went wrong last. It connects again by itself, moves to the new version after an update, and
+  `hub disconnect` and `watch uninstall` remove it. Without it, the timer does the same every
+  minute.
 - The token and the signing key are only in `hub.json` in the state directory, which only
   your user can read, and in no backup, log or output. Without a connection, herdr-scrum
   sends no requests. The database moves to schema v36 for the list of the machines.
