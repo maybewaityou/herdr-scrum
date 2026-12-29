@@ -89,6 +89,24 @@ waits for, and confirming it queues those. Nothing is ever started that you have
 - `item start --queue --dry-run` shows the prompts of what would start now and what the
   others would wait for.
 
+### Have an agent split the work
+
+You need not write the items yourself. Tell an agent that has the [skill](#agent-skill) what
+you want, in the repository and, with [several machines](machines.md), on the main machine of
+the board. It splits that into items and shows you one table: what each item is, when it is
+done, what it depends on, which machine does it, and when it starts. Nothing is on the board
+until you confirm.
+
+Then the agent creates the items and queues all of them, and you can close it. The board
+starts each one by the rules [above](#items-that-start-by-themselves).
+
+- Which machine does an item is your decision. The agent only proposes one.
+- Accepting the items, unless the board has [Automatic
+  Acceptance](review-and-merge.md#automatic-acceptance), adding further ones and pushing stay
+  with you as well.
+- The [skill](../skills/herdr-scrum/SKILL.md#split-requirements-and-queue-all-the-work) says
+  how the agent goes about it, and has an example with two machines.
+
 ### Items from another machine
 
 If this computer has joined the board of another one, that one can have agents work here. They
@@ -458,10 +476,11 @@ The `startup` hook reapplies badges to every board after a server restart.
 
 `skills/herdr-scrum/` is a portable [Agent Skill][agent-skills] that teaches a
 coding agent how to work the board through the CLI: read the active sprint,
-file and claim items, report blockers, move finished work to Review, and build
-a standup. It follows the same rules as the board — above all, **Done is a
-human decision** unless the board opts into `review.auto_done`; an independent
-reviewer records a verdict and never moves the item to Done itself.
+file and claim items, [split what you want into items](#have-an-agent-split-the-work),
+report blockers, move finished work to Review, and build a standup. It follows the
+same rules as the board — above all, **Done is a human decision** unless the board
+opts into `review.auto_done`; an independent reviewer records a verdict and never
+moves the item to Done itself.
 
 Install it with the [`skills` CLI][skills-cli], which indexes public
 repositories containing `skills/<name>/SKILL.md`, detects installed agents, and

@@ -112,6 +112,8 @@ knows, in the CLI, on the board and in a plan.
 - Items that were assigned to another name before keep it. They are marked `not registered`
   on the card, in the details, in `item show` and in `item list`. So are the items of a
   machine that you revoke.
+- An agent can [split what you want into items](working-with-agents.md#have-an-agent-split-the-work)
+  and propose a machine for each. You confirm all of it once.
 
 ### While a machine is offline
 
