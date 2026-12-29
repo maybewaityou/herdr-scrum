@@ -5,17 +5,19 @@ use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
 use super::forms::{
-    Dropdown, DropdownTarget, PlannedStart, PromptForm, StartField, StartForm, StartMode,
+    Dropdown, DropdownTarget, PlannedOutcome, PlannedStart, PromptForm, StartField, StartForm,
+    StartMode,
 };
 use super::view::PromptPreview;
 use super::{App, KeyAction, Keymap, SpawnKind, StartResult, WorkerUpdate};
-use crate::domain::{Item, QueuedStart, Status};
+use crate::domain::{Item, Message, QueuedStart, Status, short_commit};
 use crate::herdr::Herdr;
 use crate::service::{
-    LeftOpen, MoveOptions, MoveOutcome, PreparationStep, PromptNotRecorded, PromptOutcome,
-    QueuedAgent, ReviewOptions, StartOptions, StartOutcome, StartUpdate, is_cancelled_start,
-    move_one, preview_new_starts, prompt_item, queue_new_starts, refresh_item_badges,
-    request_review, start_claimed, start_item,
+    DispatchOptions, DispatchOutcome, LeftOpen, MoveOptions, MoveOutcome, NotStartable,
+    PreparationStep, PromptNotRecorded, PromptOutcome, QueuedAgent, ReviewOptions, StartOptions,
+    StartOutcome, StartPlan, StartUpdate, dispatch_planned, guard_presence, is_cancelled_start,
+    move_one, plan_starts, preview_new_starts, prompt_item, queue_new_starts, refresh_item_badges,
+    request_review, split_by_place, start_claimed, start_item,
 };
 use crate::store::{NewStarts, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -90,19 +92,37 @@ fn one_line(error: &str) -> String {
     error.replace('\n', " · ")
 }
 
+/// What confirming the form comes to.
+struct Starts {
+    /// Of the items for this computer.
+    here: NewStarts,
+    /// The items that are assigned to other Machines.
+    elsewhere: StartPlan,
+}
+
 /// What the form says about its items.
-fn planned(starts: NewStarts) -> Vec<PlannedStart> {
-    let new = starts.queued.into_iter();
-    let new = new.map(|(item, queued)| (item.key, queued, false));
-    let kept = starts.kept.into_iter();
-    let kept = kept.map(|(key, queued)| (key, queued, true));
-    new.chain(kept)
-        .map(|(key, queued, is_kept)| PlannedStart {
-            key,
-            queued,
-            is_kept,
-        })
+fn planned(starts: Starts) -> Vec<PlannedStart> {
+    let new = starts.here.queued.into_iter();
+    let new = new.map(|(item, queued)| (item.key, PlannedOutcome::Queued(queued)));
+    let elsewhere = starts.elsewhere.places().filter_map(|(key, machine)| {
+        let machine = PlannedOutcome::Elsewhere(machine?.to_string());
+        Some((key.to_string(), machine))
+    });
+    let kept = starts.here.kept.into_iter();
+    let kept = kept.map(|(key, queued)| (key, PlannedOutcome::Kept(queued)));
+    new.chain(elsewhere)
+        .chain(kept)
+        .map(|(key, outcome)| PlannedStart { key, outcome })
         .collect()
+}
+
+/// Both, or everything that is wrong with either.
+fn both<A, B>(first: anyhow::Result<A>, second: anyhow::Result<B>) -> anyhow::Result<(A, B)> {
+    match (first, second) {
+        (Ok(first), Ok(second)) => Ok((first, second)),
+        (Err(error), Ok(_)) | (Ok(_), Err(error)) => Err(error),
+        (Err(first), Err(second)) => Err(NotStartable::join([first, second]).into()),
+    }
 }
 
 /// What the worker that accepted an item has to say.
@@ -206,6 +226,9 @@ impl App {
                     self.pending_select = Some(key);
                     self.reload_requested = true;
                 }
+                Ok(WorkerUpdate::Dispatched { results, warnings }) => {
+                    self.finish_dispatch(results, &warnings);
+                }
                 Ok(WorkerUpdate::Finished(result)) => {
                     self.starting.remove(&result.key);
                     self.view.pending.remove(&result.key);
@@ -299,6 +322,51 @@ impl App {
         self.report(report.message(), failed);
     }
 
+    /// Say which items were given to other Machines, and why others were not.
+    fn finish_dispatch(
+        &mut self,
+        results: Vec<(String, Result<DispatchOutcome, String>)>,
+        warnings: &[String],
+    ) {
+        self.reload_requested = true;
+        // Failures come first: the status line may cut off the end.
+        let mut errors: Vec<StatusText> = Vec::new();
+        let mut machines: Vec<(String, Vec<String>)> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        for (key, result) in results {
+            self.starting.remove(&key);
+            self.view.pending.remove(&key);
+            let outcome = match result {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    let error = status_text!("start {}: {}", key, shortened(&error));
+                    errors.push(error);
+                    continue;
+                }
+            };
+            notes.extend(outcome.warning);
+            match machines.iter_mut().find(|it| it.0 == outcome.machine) {
+                Some((_, keys)) => keys.push(key),
+                None => machines.push((outcome.machine, vec![key])),
+            }
+        }
+        let failed = !errors.is_empty();
+        if let ([], [(_, keys)]) = (&errors[..], &machines[..])
+            && let [key] = &keys[..]
+        {
+            self.pending_select = Some(key.clone());
+        }
+        let mut parts = errors;
+        parts.extend(
+            machines.iter().map(|(machine, keys)| {
+                status_text!("dispatched to {}: {}", machine, keys.join(", "))
+            }),
+        );
+        let notes = notes.iter().chain(warnings);
+        parts.extend(notes.map(|note| StatusText::verbatim(one_line(note))));
+        self.report(StatusText::joined(&parts, " · "), failed);
+    }
+
     /// Ask how to start the marked items, or the selected one without marks.
     pub(super) fn open_start_form(&mut self) {
         if self.guard_read_only() {
@@ -324,8 +392,8 @@ impl App {
                 return;
             }
         };
-        if starts.queued.is_empty() {
-            self.nothing_to_start(&starts.kept);
+        if starts.here.queued.is_empty() && starts.elsewhere.is_empty() {
+            self.nothing_to_start(&starts.here.kept);
             return;
         }
         self.view.start_form = Some(StartForm {
@@ -367,10 +435,36 @@ impl App {
         keys
     }
 
-    /// Which of these items would start now, what the others would wait for, and which are
-    /// in the Start Queue already.
-    fn start_plan(&mut self, keys: &[String], agent: &QueuedAgent) -> anyhow::Result<NewStarts> {
-        preview_new_starts(&mut self.store, &self.board, &self.config, keys, agent)
+    /// Which of these items would start now and where, what the others would wait for, and
+    /// which are in the Start Queue already.
+    fn start_plan(&mut self, keys: &[String], agent: &QueuedAgent) -> anyhow::Result<Starts> {
+        self.sort_starts(keys, |app, here| {
+            preview_new_starts(&mut app.store, &app.board, &app.config, here, agent)
+        })
+    }
+
+    /// Have `queue` see to the items that are started from the Start Queue of this computer,
+    /// provided that nothing stands in the way of the others. Those are not dispatched yet.
+    ///
+    /// Asking the Hub would hold up the board, so this goes by what it has said last. The
+    /// worker that dispatches them asks.
+    fn sort_starts(
+        &mut self,
+        keys: &[String],
+        queue: impl FnOnce(&mut Self, &[String]) -> anyhow::Result<NewStarts>,
+    ) -> anyhow::Result<Starts> {
+        let (here, elsewhere) = split_by_place(&self.store, &self.board, keys, None)?;
+        let elsewhere = plan_starts(&self.store, &self.board, &elsewhere, None, false)
+            .and_then(|plan| guard_presence(&self.store, &plan).map(|()| plan));
+        let here = if elsewhere.is_ok() {
+            queue(self, &here)
+        } else {
+            // Only what is wrong with them.
+            let agent = QueuedAgent::from_config(&self.config, None);
+            preview_new_starts(&mut self.store, &self.board, &self.config, &here, &agent)
+        };
+        let (here, elsewhere) = both(here, elsewhere)?;
+        Ok(Starts { here, elsewhere })
     }
 
     /// Leave out the items of the form that were in the Start Queue already and have been
@@ -390,7 +484,7 @@ impl App {
         };
         let was_queued = |key: &str| {
             let mut plan = form.plan.iter();
-            plan.any(|planned| planned.is_kept && planned.key == key)
+            plan.any(|planned| planned.is_kept() && planned.key == key)
         };
         let left = form.item_keys.iter();
         let left = left.filter(|key| !was_queued(key) || can_start(key));
@@ -518,19 +612,23 @@ impl App {
         }
 
         // Something may have changed the items while the form was open.
-        let (store, board, config) = (&mut self.store, &self.board, &self.config);
-        let NewStarts { queued, kept } =
-            match queue_new_starts(store, board, config, &form.item_keys, &agent) {
-                Ok(starts) => starts,
-                Err(error) => {
-                    self.start_failed(&error);
-                    return;
-                }
-            };
+        let starts = self.sort_starts(&form.item_keys, |app, here| {
+            queue_new_starts(&mut app.store, &app.board, &app.config, here, &agent)
+        });
+        let Starts {
+            here: NewStarts { queued, kept },
+            elsewhere,
+        } = match starts {
+            Ok(starts) => starts,
+            Err(error) => {
+                self.start_failed(&error);
+                return;
+            }
+        };
         self.view.start_form = None;
         // The cards say what the others wait for once they are read again.
         self.reload_requested = true;
-        if queued.is_empty() {
+        if queued.is_empty() && elsewhere.is_empty() {
             self.nothing_to_start(&kept);
             return;
         }
@@ -553,6 +651,14 @@ impl App {
                 agent.kind
             ));
         }
+        for (machine, items) in elsewhere.elsewhere() {
+            let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
+            parts.push(status_text!(
+                "dispatching {} to {}…",
+                keys.join(", "),
+                machine
+            ));
+        }
         if !waiting.is_empty() {
             let waiting = waiting.join(", ");
             parts.push(status_text!("queued to start by itself: {}", waiting));
@@ -563,6 +669,9 @@ impl App {
             parts.push(status_text!("in the start queue already: {}", kept));
         }
         self.view.info(StatusText::joined(&parts, " · "));
+        if !elsewhere.is_empty() {
+            self.dispatch(elsewhere, agent.kind);
+        }
         if starting.is_empty() {
             return;
         }
@@ -571,6 +680,41 @@ impl App {
         let (board, config) = (self.board.clone(), self.config.clone());
         let report = self.worker_report(SpawnKind::Start);
         std::thread::spawn(move || start_claimed(&board, &config, &queued, report));
+    }
+
+    /// Have a worker give the items to their Machines: it asks the Hub, and packs commits.
+    fn dispatch(&mut self, plan: StartPlan, agent: String) {
+        let keys: Vec<&str> = plan.places().map(|(key, _)| key).collect();
+        self.mark_starting(&keys, SpawnKind::Dispatch);
+        let (board, config) = (self.board.clone(), self.config.clone());
+        let (tx, keymap) = (self.start_tx.clone(), self.view.keymap.clone());
+        std::thread::spawn(move || {
+            let options = DispatchOptions {
+                agent: Some(agent),
+                ..DispatchOptions::default()
+            };
+            let dispatched =
+                Store::open_default()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|mut store| {
+                        dispatch_planned(&mut store, &board, &config, &plan, &options)
+                    });
+            let explain = |error| ui::explain(&error, &keymap);
+            let (results, warnings) = match dispatched {
+                Ok(dispatched) => {
+                    let results = dispatched.results.into_iter();
+                    let results = results.map(|(key, result)| (key, result.map_err(explain)));
+                    (results.collect(), dispatched.warnings)
+                }
+                // It is about all of them.
+                Err(error) => {
+                    let why = explain(error);
+                    let keys = plan.places().map(|(key, _)| key.to_string());
+                    (keys.map(|key| (key, Err(why.clone()))).collect(), vec![])
+                }
+            };
+            let _ = tx.send(WorkerUpdate::Dispatched { results, warnings });
+        });
     }
 
     fn start_failed(&mut self, error: &anyhow::Error) {
@@ -584,7 +728,10 @@ impl App {
         form: &StartForm,
         agent: &QueuedAgent,
     ) -> anyhow::Result<(Vec<String>, Option<String>)> {
-        let NewStarts { queued, kept } = self.start_plan(&form.item_keys, agent)?;
+        let Starts {
+            here: NewStarts { queued, kept },
+            elsewhere,
+        } = self.start_plan(&form.item_keys, agent)?;
         let kind = Some(agent.kind.clone());
         let options = StartOptions {
             dry_run: true,
@@ -602,6 +749,27 @@ impl App {
             let report = &mut |_| {};
             let outcome = start_item(&mut self.store, &self.board, item, &options, report)?;
             prompts.push(outcome.prompt);
+            warning = warning.or(outcome.warning);
+        }
+        let dry_run = DispatchOptions {
+            agent: Some(agent.kind.clone()),
+            dry_run: true,
+            ..DispatchOptions::default()
+        };
+        let (store, board, config) = (&mut self.store, &self.board, &self.config);
+        for (key, outcome) in dispatch_planned(store, board, config, &elsewhere, &dry_run)?.results
+        {
+            let outcome = outcome?;
+            let plan = Message::new(
+                "starts now on {}, on branch {} from {} at {}",
+                [
+                    outcome.machine,
+                    outcome.branch,
+                    outcome.base_branch,
+                    short_commit(&outcome.base_commit).to_string(),
+                ],
+            );
+            prompts.push(format!("{key}: {}", ui::translate(&plan)));
             warning = warning.or(outcome.warning);
         }
         for (key, queued) in &kept {

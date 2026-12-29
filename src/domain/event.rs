@@ -58,6 +58,11 @@ pub enum EventKind {
     /// The item left the Start Queue because its agent did not start, or because an item
     /// that it waited for will not be Done; the note says why.
     QueuedStartFailed,
+    /// A human has given the item to another Machine; the note says to which. It stays Ready
+    /// until its agent has started there.
+    Dispatched,
+    /// No agent has started at the Machine that the item was dispatched to; the note says why.
+    DispatchFailed,
     Linked,
     Unlinked,
     Ranked,
@@ -137,6 +142,8 @@ impl EventKind {
         EventKind::StartQueued,
         EventKind::StartUnqueued,
         EventKind::QueuedStartFailed,
+        EventKind::Dispatched,
+        EventKind::DispatchFailed,
         EventKind::Linked,
         EventKind::Unlinked,
         EventKind::Ranked,
@@ -196,6 +203,8 @@ impl EventKind {
             EventKind::StartQueued => "start_queued",
             EventKind::StartUnqueued => "start_unqueued",
             EventKind::QueuedStartFailed => "queued_start_failed",
+            EventKind::Dispatched => "dispatched",
+            EventKind::DispatchFailed => "dispatch_failed",
             EventKind::Linked => "linked",
             EventKind::Unlinked => "unlinked",
             EventKind::Ranked => "ranked",

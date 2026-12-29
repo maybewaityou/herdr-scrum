@@ -17,6 +17,7 @@ use super::forms::{
 use super::keymap::Keymap;
 use super::machines::MachinePicker;
 use super::targets::Targets;
+use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
     DodStatus, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine, Message,
@@ -482,6 +483,8 @@ pub struct BoardView {
     pub finalizes: HashMap<i64, ItemFinalize>,
     /// The place in the Start Queue per item id, also while the agent is being started.
     pub queued_starts: HashMap<i64, QueuedStart>,
+    /// The Dispatch per item id, for those that are at another Machine or on their way there.
+    pub dispatches: HashMap<i64, Dispatch>,
     /// Latest check round per item id, open or finished. Only items in Review
     /// have one.
     pub checks: HashMap<i64, CheckRound>,
@@ -888,6 +891,12 @@ impl BoardView {
     pub fn stopped_finalize(&self, item: &Item) -> Option<&ItemFinalize> {
         let finalize = self.finalizes.get(&item.id);
         finalize.filter(|round| round.has_stopped() && !self.pending.contains_key(&item.key))
+    }
+
+    /// The Dispatch of a Ready item, for as long as nobody knows whether its agent has started.
+    pub fn starting_elsewhere(&self, item: &Item) -> Option<&Dispatch> {
+        let dispatch = self.dispatches.get(&item.id);
+        dispatch.filter(|dispatch| dispatch.is_starting())
     }
 
     /// The Automatic Review of an item, while it says more than the checks and
@@ -1455,6 +1464,8 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "unblocked"
             | "agent_sync"
             | "machine_changed"
+            | "dispatched"
+            | "dispatch_failed"
             | "completion_reported"
             | "sprint_closed"
             | "review_approved"

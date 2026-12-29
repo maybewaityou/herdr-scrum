@@ -78,6 +78,14 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Some(linked @ StoreError::WorkedOnHere { key, .. }) => {
             return Some(format!("{linked}; unlink it first (`item unlink {key}`)"));
         }
+        Some(dispatched @ StoreError::Dispatched { key, .. }) => {
+            return Some(format!(
+                "{dispatched}; `item show {key}` says how that stands"
+            ));
+        }
+        Some(not_shared @ StoreError::BoardNotShared(_)) => {
+            return Some(format!("{not_shared}; run `boards share` first"));
+        }
         Some(unknown @ StoreError::MachineNotRegistered { name, .. }) => {
             return Some(format!(
                 "{unknown}\n`hub invite {name}` on the first machine adds it"
@@ -143,6 +151,22 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         },
         Refusal::AssignedToMachine { key, .. } => {
             format!("; `item edit {key} --clear-machine` cancels the assignment")
+        }
+        Refusal::AssignedButNotShared { key, .. } => format!(
+            "; `boards share` shares it, and `item edit {key} --clear-machine` cancels the \
+             assignment"
+        ),
+        Refusal::QueueElsewhere { key, .. } => {
+            format!("; `item start {key}` without --queue starts it there now")
+        }
+        Refusal::MachineOffline { .. } => {
+            "; start it again once that is back, or on another machine (`--on NAME`)".to_string()
+        }
+        Refusal::MachineNeverConnected { machine, .. } => {
+            format!("; `hub invite {machine}` has printed it, and `hub connect CODE` there uses it")
+        }
+        Refusal::MachineNotJoined { .. } => {
+            "; run `boards join` over there, in its clone of the repository".to_string()
         }
         Refusal::AlreadyLinked { key, .. } => {
             format!("; unlink it first (`item unlink {key}`)")

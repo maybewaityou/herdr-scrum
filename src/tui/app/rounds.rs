@@ -38,8 +38,25 @@ impl App {
         }
     }
 
-    /// The same for the start of its agent, also while it waits for its turn.
+    /// The same for the start of its agent, also while it waits for its turn, or if that is
+    /// under way at another Machine.
     pub(super) fn show_start(&mut self, item: &Item) -> bool {
+        match self.store.open_dispatch(item.id) {
+            Ok(Some(dispatch)) if dispatch.is_starting() => {
+                let (key, machine) = (&item.key, &dispatch.machine);
+                self.view.info(status_text!(
+                    "{} is starting on {} already; it goes to In Progress once its agent works",
+                    key,
+                    machine
+                ));
+                return true;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.view.error(status_text!("start: {}", error));
+                return true;
+            }
+        }
         match self.store.queued_start(item) {
             Ok(queued) => self.show_round(item, queued.map(Round::Start)),
             Err(error) => {

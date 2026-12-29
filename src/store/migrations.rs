@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 42;
+pub const SCHEMA_VERSION: i64 = 43;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -254,6 +254,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 42 {
         conn.execute_batch(SCHEMA_V42)?;
         conn.pragma_update(None, "user_version", 42)?;
+    }
+
+    if version < 43 {
+        add_columns(conn, SCHEMA_V43_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 43)?;
     }
 
     Ok(())
@@ -1240,3 +1245,13 @@ CREATE TABLE IF NOT EXISTS received_base (
   problem TEXT
 );
 "#;
+
+/// v43 (M16) records what a Dispatch waits for until its agent has started: `sent_at` is when the
+/// Hub got the `start` message, from which on the Machine has some time to pick it up, and
+/// `lacks_commits` says that the Machine has answered that its Bundle was not enough. `agent` is
+/// the kind that was asked for, because the item is dispatched once more then.
+const SCHEMA_V43_COLUMNS: &[(&str, &str, &str)] = &[
+    ("dispatch", "sent_at", "TEXT"),
+    ("dispatch", "lacks_commits", "INTEGER NOT NULL DEFAULT 0"),
+    ("dispatch", "agent", "TEXT"),
+];

@@ -18,7 +18,9 @@ use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
 use crate::service::{BoardOverview, JoinedOverview};
 use crate::store::Store;
-use crate::tui::app::{BoardView, JoinedView, ListedBoard, PlannedStart, RetroView};
+use crate::tui::app::{
+    BoardView, JoinedView, ListedBoard, PlannedOutcome, PlannedStart, RetroView,
+};
 use crate::tui::ui::StatusText;
 use crate::tui::ui::theme::selection_bg;
 
@@ -236,16 +238,15 @@ pub(super) fn starting(item_id: i64) -> QueuedStart {
 pub(super) fn planned(key: &str, queued: QueuedStart) -> PlannedStart {
     PlannedStart {
         key: key.to_string(),
-        queued,
-        is_kept: false,
+        outcome: PlannedOutcome::Queued(queued),
     }
 }
 
 /// One that has.
 pub(super) fn kept(key: &str, queued: QueuedStart) -> PlannedStart {
     PlannedStart {
-        is_kept: true,
-        ..planned(key, queued)
+        key: key.to_string(),
+        outcome: PlannedOutcome::Kept(queued),
     }
 }
 

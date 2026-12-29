@@ -25,6 +25,7 @@ use super::start::{
 };
 use super::wip_limits::limit_here;
 use crate::config::{self, Config};
+use crate::domain::dispatch::Dispatch;
 use crate::domain::{Board, Item, QueuedStart};
 use crate::herdr::Herdr;
 use crate::store::{NewQueuedStart, NewStarts, Store, StoreError};
@@ -129,9 +130,21 @@ fn request<'a>(
 }
 
 fn guard_queueable(store: &Store, board: &Board, keys: &[String]) -> anyhow::Result<()> {
+    let is_connected = store.hub()?.is_some();
     load_items(store, board, keys, |item| {
+        if let Some(open) = store.open_dispatch(item.id)?.filter(Dispatch::is_starting) {
+            let (key, machine) = (item.key.clone(), open.machine);
+            return Err(StoreError::Dispatched { key, machine }.into());
+        }
         // Waiting for the dependencies is what the queue is for.
-        guard_start(store, board, item, true)?;
+        guard_start(store, board, item, true).map_err(|error| match error.downcast_ref() {
+            // It can be started there, only not from the queue.
+            Some(Refusal::AssignedToMachine { key, machine }) if is_connected => {
+                let (key, machine) = (key.clone(), machine.clone());
+                Refusal::QueueElsewhere { key, machine }.into()
+            }
+            _ => error,
+        })?;
         Ok(store.guard_start_not_queued(item)?)
     })?;
     Ok(())

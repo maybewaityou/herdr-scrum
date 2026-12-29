@@ -137,7 +137,7 @@ pub enum Outcome {
         not(test),
         expect(
             dead_code,
-            reason = "S-113 is the first item whose messages may have to wait"
+            reason = "S-121 is the first item whose messages may have to wait"
         )
     )]
     Later(String),

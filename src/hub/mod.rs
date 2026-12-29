@@ -22,6 +22,6 @@ pub use credentials::Credentials;
 pub use error::HubError;
 pub use events::{Listener, ListenerEnded, Pace, Signal};
 pub use files::{Arrived, LARGEST_FILE, is_sha256, sha256};
-pub use messages::{MESSAGES_AT_ONCE, Received};
+pub use messages::{MESSAGES_AT_ONCE, Received, Withdrawn};
 pub use secret::Secret;
 pub use signature::{SignatureError, Signed};

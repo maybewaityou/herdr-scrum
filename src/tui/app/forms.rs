@@ -240,22 +240,44 @@ pub enum StartMode {
 #[derive(Debug, Clone)]
 pub struct PlannedStart {
     pub key: String,
-    pub queued: QueuedStart,
-    /// It was in the Start Queue before the form, which changes nothing about it.
-    pub is_kept: bool,
+    pub outcome: PlannedOutcome,
+}
+
+#[derive(Debug, Clone)]
+pub enum PlannedOutcome {
+    /// It gets into the Start Queue of this computer, and out of it at once if it can start.
+    Queued(QueuedStart),
+    /// It was in there before the form, which changes nothing about it.
+    Kept(QueuedStart),
+    /// It is dispatched to the Machine with this name.
+    Elsewhere(String),
 }
 
 impl PlannedStart {
     /// Whether confirming the form starts its agent.
     pub fn starts_now(&self) -> bool {
-        !self.is_kept && self.queued.is_starting()
+        match &self.outcome {
+            PlannedOutcome::Queued(queued) => queued.is_starting(),
+            PlannedOutcome::Kept(_) => false,
+            PlannedOutcome::Elsewhere(_) => true,
+        }
+    }
+
+    pub fn is_kept(&self) -> bool {
+        matches!(self.outcome, PlannedOutcome::Kept(_))
+    }
+
+    pub fn is_elsewhere(&self) -> bool {
+        matches!(self.outcome, PlannedOutcome::Elsewhere(_))
     }
 
     pub fn outlook(&self) -> Message {
-        if self.is_kept {
-            self.queued.already()
-        } else {
-            self.queued.outlook()
+        match &self.outcome {
+            PlannedOutcome::Queued(queued) => queued.outlook(),
+            PlannedOutcome::Kept(queued) => queued.already(),
+            PlannedOutcome::Elsewhere(machine) => {
+                Message::new("starts now on {}", [machine.clone()])
+            }
         }
     }
 }
@@ -281,7 +303,7 @@ impl StartForm {
 
     /// The items that confirming the form is about.
     pub fn keys_to_start(&self) -> Vec<&str> {
-        let new = self.plan.iter().filter(|planned| !planned.is_kept);
+        let new = self.plan.iter().filter(|planned| !planned.is_kept());
         let new: Vec<&str> = new.map(|planned| planned.key.as_str()).collect();
         if new.is_empty() {
             return self.item_keys.iter().map(String::as_str).collect();

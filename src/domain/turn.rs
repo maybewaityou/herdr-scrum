@@ -21,7 +21,7 @@ pub struct Automation {
 
 impl Automation {
     /// The events that decide whose turn it is on an item in Review or Blocked, or on a
-    /// Ready one that a human has queued to be started.
+    /// Ready one that a human has queued or dispatched to be started.
     pub fn decisive(self) -> Vec<EventKind> {
         let mut kinds = vec![
             EventKind::Moved,
@@ -29,6 +29,8 @@ impl Automation {
             EventKind::StartQueued,
             EventKind::StartUnqueued,
             EventKind::QueuedStartFailed,
+            EventKind::Dispatched,
+            EventKind::DispatchFailed,
             EventKind::Blocked,
             EventKind::AgentSync,
             EventKind::ReviewRequested,
@@ -116,7 +118,9 @@ impl TurnEvent {
                 }
                 _ => None,
             },
-            EventKind::QueuedStartFailed => Some(with_note("it was not started")),
+            EventKind::QueuedStartFailed | EventKind::DispatchFailed => {
+                Some(with_note("it was not started"))
+            }
             EventKind::Blocked => Some(with_note("blocked")),
             // It is accepted next, or an event says why not. The settings do not
             // tell: they may have changed since the approval.
@@ -318,6 +322,7 @@ mod tests {
                     | EventKind::MoveUndone
                     | EventKind::StartQueued
                     | EventKind::StartUnqueued
+                    | EventKind::Dispatched
                     | EventKind::AgentSync
                     | EventKind::ReviewRequested
                     | EventKind::FinalizeQueued

@@ -153,7 +153,7 @@ pub struct StartOutcome {
     pub left_open: LeftOpen,
 }
 
-/// An agent may start on an item that is Ready and, unless `force`, waits for
+/// An agent may start here on an item that is Ready and, unless `force`, waits for
 /// no other item.
 pub(super) fn guard_start(
     store: &Store,
@@ -161,15 +161,42 @@ pub(super) fn guard_start(
     item: &Item,
     force: bool,
 ) -> anyhow::Result<()> {
+    guard_ready(item)?;
+    guard_assignment(store, item)?;
+    guard_free(store, board, item, force)
+}
+
+fn guard_ready(item: &Item) -> Result<(), Refusal> {
     let key = item.key.clone();
     if item.archived_at.is_some() {
-        return Err(Refusal::StartArchived { key }.into());
+        return Err(Refusal::StartArchived { key });
     }
     if item.status != Status::Ready {
         let status = item.status;
-        return Err(Refusal::StartOutsideReady { key, status }.into());
+        return Err(Refusal::StartOutsideReady { key, status });
     }
-    guard_assignment(store, item)?;
+    Ok(())
+}
+
+/// [`guard_start`] for an agent on whichever Machine: here if the item is to be assigned to
+/// this one, or on another one.
+pub(super) fn guard_start_anywhere(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    force: bool,
+) -> anyhow::Result<()> {
+    guard_ready(item)?;
+    if let Some(open) = store.open_dispatch(item.id)? {
+        let (key, machine) = (item.key.clone(), open.machine);
+        return Err(StoreError::Dispatched { key, machine }.into());
+    }
+    guard_free(store, board, item, force)
+}
+
+/// Nobody is starting the item just now and, unless `force`, it waits for no other one.
+fn guard_free(store: &Store, board: &Board, item: &Item, force: bool) -> anyhow::Result<()> {
+    let key = item.key.clone();
     if store
         .queued_start(item)?
         .is_some_and(|queued| queued.is_starting())
@@ -201,23 +228,11 @@ fn guard_turn(store: &Store, board: &Board, item: &Item, turn: i64) -> anyhow::R
     guard_blockers(store, board, &item.key, Status::InProgress, false)
 }
 
-/// Load the items for `keys`, provided that every one of them may start.
+/// Load the items for `keys`, provided that the `guard` lets all of them pass.
 ///
 /// Checking them all before the first agent starts keeps one wrong key from
 /// leaving half a batch running. The error is [`NotStartable`], with every item
 /// that may not start.
-pub fn startable_items(
-    store: &Store,
-    board: &Board,
-    keys: &[String],
-    force: bool,
-) -> anyhow::Result<Vec<Item>> {
-    load_items(store, board, keys, |item| {
-        guard_start(store, board, item, force)
-    })
-}
-
-/// Load the items for `keys`, provided that the `guard` lets all of them pass.
 pub(super) fn load_items(
     store: &Store,
     board: &Board,
@@ -465,34 +480,8 @@ fn launch(
         store.unqueue_start(queued.id, Some(event_note::STARTED_BY_HUMAN))?;
     }
 
-    // A link only blocks a start while its agent is still alive. A workspace
-    // that was closed (or an agent that exited) leaves a stale link behind;
-    // clear it so the item can be restarted instead of dead-ending here.
     let item_key = item.key.clone();
-    let mut item = item.clone();
-    let mut left_open = LeftOpen::default();
-    if item.agent_name.is_some() || item.pane_id.is_some() || item.tab_id.is_some() {
-        if let Some(socket) = store.other_session_of_item(item.id)? {
-            // Over there it may even be alive. It is not asked, and its tab stays.
-            left_open.add(&herdr, &item, &socket);
-        } else {
-            if linked_agent_alive(&herdr, &item) {
-                let or_none = |name: Option<String>| name.unwrap_or_else(|| "-".to_string());
-                return Err(Refusal::AlreadyLinked {
-                    key: item.key,
-                    agent: or_none(item.agent_name),
-                    pane: or_none(item.pane_id),
-                }
-                .into());
-            }
-            clear_item_badges(&herdr, store, &item, requested);
-            if let Some(tab_id) = item.tab_id.as_deref() {
-                // Shared mode leaves the tab behind when its agent exits.
-                let _ = close_tab(&herdr, tab_id);
-            }
-        }
-        item = store.unlink_item(board.id, &item.key)?;
-    }
+    let (mut item, left_open) = clear_stale_link(store, &herdr, board, item, requested)?;
     close_waiting(&herdr, board, &item);
 
     let agent_name = unique_agent_name(&agent_name_base("scrum", board, &item), &herdr)?;
@@ -673,6 +662,45 @@ fn launch(
         warning: warning.or(prepared.warning.take()),
         left_open,
     })
+}
+
+/// Unlink `item` from an earlier agent, so that it can be started again. Refused if that is
+/// still alive. Also returns what stays open of it in another Herdr session.
+///
+/// A link only blocks a start while its agent is still alive. A workspace
+/// that was closed (or an agent that exited) leaves a stale link behind;
+/// clear it so the item can be restarted instead of dead-ending here.
+pub(super) fn clear_stale_link(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    mode: WorkspaceMode,
+) -> anyhow::Result<(Item, LeftOpen)> {
+    let mut left_open = LeftOpen::default();
+    if item.agent_name.is_none() && item.pane_id.is_none() && item.tab_id.is_none() {
+        return Ok((item.clone(), left_open));
+    }
+    if let Some(socket) = store.other_session_of_item(item.id)? {
+        // Over there it may even be alive. It is not asked, and its tab stays.
+        left_open.add(herdr, item, &socket);
+    } else {
+        if linked_agent_alive(herdr, item) {
+            let or_none = |name: &Option<String>| name.clone().unwrap_or_else(|| "-".to_string());
+            return Err(Refusal::AlreadyLinked {
+                key: item.key.clone(),
+                agent: or_none(&item.agent_name),
+                pane: or_none(&item.pane_id),
+            }
+            .into());
+        }
+        clear_item_badges(herdr, store, item, mode);
+        if let Some(tab_id) = item.tab_id.as_deref() {
+            // Shared mode leaves the tab behind when its agent exits.
+            let _ = close_tab(herdr, tab_id);
+        }
+    }
+    Ok((store.unlink_item(board.id, &item.key)?, left_open))
 }
 
 /// Prepare the worktree that `target` was opened for.
@@ -1915,7 +1943,7 @@ fn branch_component(value: &str) -> String {
 
 /// True when `repo` is inside a Git working tree (a bare repository has no
 /// working tree, so worktrees cannot be checked out from it).
-fn is_git_worktree(repo: &Path) -> bool {
+pub(super) fn is_git_worktree(repo: &Path) -> bool {
     process::output(
         Command::new("git")
             .arg("-C")
