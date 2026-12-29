@@ -77,7 +77,7 @@ herdr-scrum doctor                  # is everything set up?
 | [Reports](docs/reports.md) | standup, burndown, cumulative flow, velocity, Impediments |
 | [Working with agents](docs/working-with-agents.md) | starting them, [workspace modes](docs/working-with-agents.md#workspace-modes), worktree setup, task brief, messages, [Agent Skill](docs/working-with-agents.md#agent-skill) |
 | [Review and merge](docs/review-and-merge.md) | seeing the changes, [Definition of Done](docs/review-and-merge.md#definition-of-done), review, Rework, merge, [doing it without you](docs/review-and-merge.md#automatic-review) |
-| [Several machines](docs/machines.md) | [supported systems](docs/machines.md#supported-systems), connecting your computers, which are online, [what to do when it fails](docs/machines.md#when-something-is-wrong) |
+| [Several machines](docs/machines.md) | [supported systems](docs/machines.md#supported-systems), connecting your computers, which are online, [sharing a board](docs/machines.md#share-a-board), [what to do when it fails](docs/machines.md#when-something-is-wrong) |
 | [Facilitator and notifications](docs/facilitator-and-notifications.md) | reminders, [what you are told](docs/facilitator-and-notifications.md#notifications), [background timer](docs/facilitator-and-notifications.md#background-timer) |
 | [Configuration](docs/configuration.md) | [every setting](docs/configuration.md#all-settings), settings for one board, theme, language, keys |
 | [Updating and going back](docs/updating.md) | update, version, [an older version](docs/updating.md#go-back-to-an-older-version), uninstall |

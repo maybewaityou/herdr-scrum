@@ -6,9 +6,10 @@ You can connect your computers to each other through a small service that you ru
 yourself, the hub. It is the project `herdr-scrum-hub`, whose README says how to run it.
 
 For now this shows which of your machines are online, and makes sure that items are only
-[assigned](commands.md#machines) to machines that exist. Your boards stay on this computer,
-and nothing is sent to another one yet. Without a hub everything works as before, and
-herdr-scrum sends no requests.
+[assigned](commands.md#machines) to machines that exist. You can also [share a
+board](#share-a-board), but the other machines cannot open it yet. A board that you do not
+share never leaves its computer. Without a hub everything works as before, and herdr-scrum
+sends no requests.
 
 ## Supported systems
 
@@ -99,6 +100,52 @@ knows, in the CLI, on the board and in a plan.
   on the card, in the details, in `item show` and in `item list`. So are the items of a
   machine that you revoke.
 
+## Share a board
+
+```bash
+herdr-scrum boards share          # the board of this repository, or name one: share demo
+herdr-scrum boards unshare
+```
+
+The computer on which you share a board is its main machine: the board stays there, and only
+there can it change. The others get to see a copy. `boards`, the
+[header](board.md#the-header) and the [list of all boards](board.md#all-boards) say which
+boards are shared.
+
+- The hub learns the name of the board and the first commit of its repository, by which the
+  other machines will find their own clone. So the board needs a repository with a commit,
+  and a shallow clone is not enough.
+- Only one of your machines can share a board of the same name.
+- After `boards rename`, run `boards share` again to give the hub the new name.
+
+**What a copy contains.** Everything about this board: its items with their texts and
+history, comments, reports, reviews and sprints, and the paths of its repository and
+worktrees. It has nothing of your other boards, no files of the repository, and none of the
+tokens with which reviewers and finalizers answer. The copy is signed, so that a machine
+notices if somebody has changed it, but it is not encrypted: whoever runs the hub can read
+it.
+
+**When it is sent.** Only while another machine has the board open, and only if the board
+has changed since the last copy. The [background
+timer](facilitator-and-notifications.md#background-timer) does it, so a change arrives
+within about a minute. The board and the commands never wait for that.
+
+**When it does not get through.** The header says `shared, copy failed`, and `hub status`
+says why:
+
+```console
+  shared boards:
+    demo  last copy 12m ago
+          WARNING 40s ago: the hub did not answer in time; check the network and whether the hub runs
+```
+
+The timer tries again, and only sends the parts of a copy that are still missing.
+
+**When you no longer want it.** `boards unshare` has the hub delete its copy. If the hub does
+not answer, the board stays shared, and the command says so. Do this before you [delete the
+board](commands.md#delete-a-board), which is refused otherwise, and before `hub disconnect`:
+that only ends it on this computer, and the hub keeps the copy until you revoke the machine.
+
 ## Remove a machine
 
 On the first machine, `hub revoke` has the hub accept nothing any more from another one:
@@ -136,7 +183,8 @@ for a hub on the same computer, because the token would cross the network unencr
 | The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
 
 - A hub that does not answer never holds up your boards: the background timer syncs them
-  first, and then gives the hub 5 seconds.
+  first, and then gives the hub 5 seconds, and 20 more if there are copies of [shared
+  boards](#share-a-board) to send.
 - When only you can solve it, because the machine was revoked or a version is too old, the
   timer stops asking and [tells you once](facilitator-and-notifications.md#notifications). It
   goes on after `hub connect`, `hub status` or an update has helped.

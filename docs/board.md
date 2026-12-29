@@ -62,6 +62,10 @@ sprint without any points counts its items instead, such as `3/5 items`. If the 
 is too narrow for everything, the dates of the sprint go first, then the Product Goal,
 and then the names of the board and the sprint.
 
+`shared` after the name of the board means that you [share it with your other
+machines](machines.md#share-a-board), and `shared, copy failed` that they do not get to see
+its latest state.
+
 ### Columns
 
 The Backlog column has the items that are not in a sprint yet. An item in the
@@ -171,7 +175,8 @@ you cancel a review or a merge, the item waits for you as before.
 These are the numbers that each board shows once it is open. Boards with something for you
 come first, and `•` marks the one you are on. Enter changes to the selected board, Esc
 stays. When something waits for you on another board, the header says how many items do,
-such as `other boards: 2 (o)`.
+such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-board) has
+`shared` behind its numbers, or `copy failed`.
 
 - The change happens in the same pane, and settings under `[boards.<slug>]` apply to the
   board you are on. The shortcut in the repository of the new board now brings this pane,

@@ -153,6 +153,8 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 17. **The connection to the hub is up to the human.** `hub status --json` says which machines
     there are, which are online and which one this computer is; use it to propose machines.
     Run `hub connect`, `hub invite`, `hub revoke` and `hub disconnect` only when the user asks.
+    The same goes for `boards share` and `boards unshare`: sharing gives everything on the
+    board to the hub, where whoever runs it can read it.
     A connection code is a key: do not write it into an item, a report or a file, and do not
     run `hub invite` where its output is recorded, but have the user run it.
 

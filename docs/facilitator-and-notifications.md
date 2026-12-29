@@ -120,8 +120,9 @@ This has launchd (macOS) or a systemd user timer (Linux) run a short process eve
 minute, from now on and after every login. It syncs all boards like
 `sync --all-boards`, with automatic backups, and runs the Facilitator on the boards
 that have it on. If this computer is connected to a [hub](machines.md), it then says that
-the computer is online and asks for the others. It reads the configuration each time, so
-changes apply at once.
+the computer is online, asks for the others and sends the copies of [shared
+boards](machines.md#share-a-board) that somebody is looking at. It reads the configuration
+each time, so changes apply at once.
 
 - You install it once. Plugin updates move it to the new version.
 - `watch status` shows whether it works, when it last ran and where its output is:

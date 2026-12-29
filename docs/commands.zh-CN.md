@@ -88,6 +88,8 @@ herdr-scrum hub status             # 哪些机器在线
 herdr-scrum hub invite mini        # 给另一台电脑的连接码
 herdr-scrum hub revoke mini
 herdr-scrum hub disconnect
+herdr-scrum boards share           # 让其他电脑看到这块看板
+herdr-scrum boards unshare
 
 # 截止日与时间跟踪(日期 YYYY-MM-DD,时间以分钟计)
 herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
@@ -313,7 +315,7 @@ keep = 7                   # 1..=100
 - 没有设置时没有备份,看板无法恢复。命令会在询问之前说明。
 - `--with-backups` 不写备份,并把这个看板的自动备份一起删掉。你用 `backup --out` 写的文件会保留;[升级之前](updating.zh-CN.md#退回旧版本)整个数据库的备份也会保留,其中仍有这个看板。
 
-有工作项关联着 Agent,正在校验、审核、合并,或者在[合并队列](review-and-merge.zh-CN.md#一次只合并一项)里等待时,命令会拒绝;有一份没能保存的内容正在编辑器里打开时也会拒绝。命令会逐一列出原因。配置文件无法读取时同样会拒绝,因为这时不知道备份目录在哪里。
+有工作项关联着 Agent,正在校验、审核、合并,或者在[合并队列](review-and-merge.zh-CN.md#一次只合并一项)里等待时,命令会拒绝;有一份没能保存的内容正在编辑器里打开时也会拒绝。命令会逐一列出原因。配置文件无法读取时同样会拒绝,因为这时不知道备份目录在哪里。[共享看板](machines.zh-CN.md#共享看板)要先运行 `boards unshare` 才能删除。
 
 如果有窗口正开着这个看板,它会[说明看板已被删除](board.zh-CN.md#所有看板);正在同步它的 [`sync --watch`](facilitator-and-notifications.zh-CN.md#sync---watch) 会结束。
 

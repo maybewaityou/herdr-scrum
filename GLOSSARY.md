@@ -119,6 +119,10 @@ _Avoid_: Invitation link, password, pairing code
 A **Board** that the human has chosen to show on other **Machines**. Any other board never leaves its computer. In Chinese it is 共享看板.
 _Avoid_: Remote board, team board, public board
 
+**Board Copy**:
+A **Shared Board** as it was at one moment, which its **Main Machine** signs and gives to the **Hub** so that the other **Machines** can show it. Nothing in it can be changed. The interface just says copy. In Chinese it is 副本.
+_Avoid_: Snapshot, replica, mirror
+
 **Dispatch**:
 What hands an item from the **Main Machine** to another **Machine**: its text, the commit to start from and the Definition of Done. It lasts until the item is Done or cancelled, is taken back or is dispatched again. What the **Machine** reports about an earlier one has no effect. In Chinese it is 派发.
 _Avoid_: Order, job, assignment

@@ -87,7 +87,7 @@ command = "my-notifier"
 herdr-scrum watch install
 ```
 
-安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。这台电脑连接了[同步服务](machines.zh-CN.md)时,它接着告诉同步服务这台电脑在线,并取得其他机器的情况。每次都会重新读取配置,所以改动马上生效。
+安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。这台电脑连接了[同步服务](machines.zh-CN.md)时,它接着告诉同步服务这台电脑在线,取得其他机器的情况,并发送有人正在看的[共享看板](machines.zh-CN.md#共享看板)的副本。每次都会重新读取配置,所以改动马上生效。
 
 - 只需安装一次。插件更新后,它会改用新版本。
 - `watch status` 显示它是否正常、上次什么时候运行、输出在哪里:macOS 是日志文件,Linux 是 journal。如果它不正常,`watch status` 和 `doctor` 会说明原因。

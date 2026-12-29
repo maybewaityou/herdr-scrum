@@ -318,6 +318,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The token and the signing key are only in `hub.json` in the state directory, which only
   your user can read, and in no backup, log or output. Without a connection, herdr-scrum
   sends no requests. The database moves to schema v36 for the list of the machines.
+- `boards share` shares a board with your other machines through the hub, and `boards
+  unshare` ends that and has the hub delete what it has. `boards`, the header and the list of
+  all boards say which ones are shared. The other machines cannot open them yet.
+- While another machine has a shared board open, the background timer sends the hub a signed
+  copy whenever the board has changed. It has only this board and no tokens, and an
+  interrupted upload goes on where it stopped. `hub status` shows when the last copy arrived
+  and why one did not. Boards that are not shared never leave the computer, and a slow hub
+  never holds up the board or a command. The database moves to schema v37.
 
 ### Changed
 
