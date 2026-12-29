@@ -682,7 +682,7 @@ translations! {
         "dismiss it" => "标记为不处理",
         "next / previous action" => "下一个 / 上一个行动项",
         "requirements → sprint planner" => "需求 → 冲刺规划器",
-        "reload board" => "刷新看板",
+        "reload board / edit the settings of this computer" => "刷新看板 / 修改这台电脑的配置",
         "undo the last single-item move" => "撤销上一次单项移动",
         "clear the marks, then the filter, then quit" => "先清除标记，再清除过滤，都没有时退出",
         "quit" => "退出",
@@ -1453,6 +1453,17 @@ translations! {
         }
         "Review has {} item(s); the WIP limit is {}" => "“评审”有 {} 个工作项；WIP 上限是 {}",
         "config: {}; keeping the previous config" => "配置：{}；沿用之前的配置",
+        "config.toml, line {}: {}; keeping the previous config" => {
+            "config.toml 第 {} 行：{}；沿用之前的配置"
+        }
+        "config.toml, line {}: there is no setting `{}`; keeping the previous config" => {
+            "config.toml 第 {} 行：没有 `{}` 这个设置；沿用之前的配置"
+        }
+        "press {} to correct it" => "按 {} 修改",
+        "edit the config: {}" => "修改配置：{}",
+        "config read again" => "已重新读取配置",
+        "config unchanged" => "配置没有改动",
+        "reopen the board to apply: {}" => "重新打开看板后才生效：{}",
         "agent sync: {}" => "同步 Agent：{}",
         "agents: {}" => "读取 Agent：{}",
         "Automatic Review: {}" => "自动审核：{}",

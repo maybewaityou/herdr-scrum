@@ -473,6 +473,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and `c` on the board, also calls off an item that was sent but has no agent yet; it stays
   assigned. The queue never chooses a machine. The database moves to schema v49.
 - The history in the details of an item says why a queued start has failed.
+- `,` on the board opens the config file of this computer in your editor, also on the board of
+  another machine. What you have changed counts as soon as you are back. If there is a mistake
+  in the file, the board keeps the settings it has and says in which line it is; if a setting
+  only counts when the board opens, such as the theme, it says that too. Without a file you get
+  a template, which is only kept if you change it. `edit_config` under `[keys]` changes the key;
+  if you had bound another action to `,`, that one keeps it. For this and for everything else
+  that opens an editor, the first of `nvim`, `vim` and `vi` that is installed opens if neither
+  `$VISUAL` nor `$EDITOR` is set. It was always `vi`.
 - `[machines.NAME]` in the `config.toml` of the main machine says which machines get new items. With
   `assign = false`, no item can be assigned to that machine or started on it, and what waits for it
   in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, is only

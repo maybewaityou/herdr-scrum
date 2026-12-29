@@ -22,8 +22,8 @@ use crate::config::home_dir;
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
 use crate::service::{
-    BoardPane, RepoBoard, change_board_in_pane, edit_item_interactive, edit_text_interactive,
-    give_up_board_in_pane, leave_board_pane, show_board_pane,
+    BoardPane, RepoBoard, change_board_in_pane, edit_config_interactive, edit_item_interactive,
+    edit_text_interactive, give_up_board_in_pane, leave_board_pane, show_board_pane,
 };
 use crate::store::Store;
 use crate::tui::app::App;
@@ -244,6 +244,12 @@ fn do_what_was_asked_for(
                 .view
                 .error(status_text!("text edit: {}", format_args!("{error:#}"))),
         }
+    }
+    if let Some(path) = app.take_config_request() {
+        suspend_terminal(terminal, input)?;
+        let edited = edit_config_interactive(&path);
+        resume_terminal(terminal, mouse)?;
+        app.config_edited(edited);
     }
     if app.reload_requested {
         app.reload_requested = false;

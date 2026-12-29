@@ -21,8 +21,10 @@ pub enum ConfigError {
     #[error("parse {path}: {source}")]
     Parse {
         path: String,
+        /// Where in the file the mistake is, counted from 1, if that is known.
+        line: Option<usize>,
         #[source]
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
     #[error("start prompt template: {0}")]
     StartTemplate(String),
@@ -32,6 +34,21 @@ pub enum ConfigError {
         #[source]
         source: std::io::Error,
     },
+}
+
+impl ConfigError {
+    /// The name in the file that is no setting, if that is what is wrong.
+    pub fn unknown_setting(&self) -> Option<&str> {
+        let Self::Parse { source, .. } = self else {
+            return None;
+        };
+        // What serde says about a field that `deny_unknown_fields` rejects.
+        let (name, _) = source
+            .message()
+            .strip_prefix("unknown field `")?
+            .split_once('`')?;
+        Some(name)
+    }
 }
 
 /// How `item start` arranges Herdr workspaces.
@@ -587,6 +604,25 @@ impl UiConfig {
         }
     }
 
+    /// What is not as in `opened_with`, by the names in the file, among the settings that
+    /// a board only reads when it opens.
+    pub fn waiting_since(&self, opened_with: &Self) -> Vec<&'static str> {
+        let then = opened_with;
+        let settings = [
+            ("theme", self.theme() != then.theme()),
+            ("locale", self.locale() != then.locale()),
+            ("mouse", self.mouse_enabled() != then.mouse_enabled()),
+            ("columns", self.columns() != then.columns()),
+            ("details", self.details != then.details),
+            (
+                "refresh_secs",
+                self.refresh_interval() != then.refresh_interval(),
+            ),
+        ];
+        let waiting = settings.into_iter().filter(|(_, differs)| *differs);
+        waiting.map(|(name, _)| name).collect()
+    }
+
     /// The command behind the board's diff key. `service::diff` expands its
     /// placeholders.
     pub fn diff_command(&self) -> &str {
@@ -1125,9 +1161,13 @@ impl Config {
                 });
             }
         };
-        toml::from_str(&raw).map_err(|source| ConfigError::Parse {
+        toml::from_str(&raw).map_err(|source: toml::de::Error| ConfigError::Parse {
             path: path.display().to_string(),
-            source,
+            line: source.span().and_then(|span| {
+                let before = raw.as_bytes().get(..span.start)?;
+                Some(before.iter().filter(|byte| **byte == b'\n').count() + 1)
+            }),
+            source: Box::new(source),
         })
     }
 
@@ -1839,6 +1879,58 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "workspace_modee = \"shared\"\n").expect("write");
         assert!(Config::load_from(&path).is_err());
+    }
+
+    #[test]
+    fn a_mistake_in_the_file_has_a_line() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        for (text, line, unknown) in [
+            ("workspace_modee = \"shared\"\n", 1, Some("workspace_modee")),
+            (
+                "# 说明\n\n[ui]\nmouse = true\ntheem = \"dark\"\n",
+                5,
+                Some("theem"),
+            ),
+            ("[boards.api.review]\nagnet = \"x\"\n", 2, Some("agnet")),
+            ("[ui]\nmouse = \"yes\"\n[keys]\n", 2, None),
+            ("[ui]\n\nmouse =\n", 3, None),
+            ("[ui]\nmouse = true\nmouse = false", 3, None),
+            ("[ui]\ncolumns = [\"ready\"", 2, None),
+        ] {
+            std::fs::write(&path, text).expect("write");
+            let error = Config::load_from(&path).expect_err("must fail");
+            assert_eq!(error.unknown_setting(), unknown, "{text}");
+            let ConfigError::Parse { line: found, .. } = error else {
+                panic!("{error}");
+            };
+            assert_eq!(found, Some(line), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_waits_until_the_board_opens_again_is_named() {
+        let ui = |toml: &str| toml::from_str::<UiConfig>(toml).expect("config");
+        let opened_with = ui("theme = \"dark\"\n");
+        for (now, waiting) in [
+            ("theme = \"dark\"\nlocale = \"en\"\nmouse = true", vec![]),
+            ("theme = \"dark\"\ndiff_command = \"delta\"", vec![]),
+            ("", vec!["theme"]),
+            (
+                "locale = \"zh\"\nmouse = false\ncolumns = [\"ready\"]\ndetails = true\n\
+                 refresh_secs = 5",
+                vec![
+                    "theme",
+                    "locale",
+                    "mouse",
+                    "columns",
+                    "details",
+                    "refresh_secs",
+                ],
+            ),
+        ] {
+            assert_eq!(ui(now).waiting_since(&opened_with), waiting, "{now}");
+        }
     }
 
     #[test]

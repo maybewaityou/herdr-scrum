@@ -23,6 +23,7 @@ mod dispatching;
 mod docs;
 mod doctor;
 mod dod;
+mod edit_config;
 mod ended_session;
 mod excluded_machines;
 mod facilitator;

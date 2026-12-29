@@ -146,6 +146,7 @@ impl App {
         // These belong to the window and not to a board.
         next.config = self.config.clone();
         next.config_path = self.config_path.clone();
+        next.opened_with = self.opened_with.clone();
         next.running_build = self.running_build.clone();
         next.view.take_window_from(&self.view);
         next.scroll = self.scroll.take();

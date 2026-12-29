@@ -244,6 +244,24 @@ fn assert_only_shown(app: &App, what: &str) {
     assert!(!said.contains("read-only database"), "{what}: {said}");
 }
 
+/// The settings are those of this computer, whose board it is does not matter.
+#[test]
+fn the_config_of_this_computer_can_be_edited_on_the_board_of_another_machine() {
+    let busy = Busy::new();
+    let mut app = open_here(&busy.both, Config::default());
+    let path = busy.both.mini.dir.path().join("config.toml");
+    app.config_path = Some(path.clone());
+    press(&mut app, KeyCode::Char(','));
+    assert_eq!(app.take_config_request(), Some(path.clone()));
+    std::fs::write(&path, "[keys]\nhelp = \"K\"\n").expect("write config");
+    app.config_edited(Ok(true));
+    app.reload_if_changed();
+    assert!(app.is_joined());
+    assert_eq!(app.view.status, "config read again");
+    press(&mut app, KeyCode::Char('K'));
+    assert_eq!(app.view.active_modal(), Some(Modal::Help));
+}
+
 const REFUSED: [&str; 2] = ["main machine mac", "主机 mac 上"];
 
 /// A new action does not compile until somebody has decided in [`KeyAction::only_shows`]
