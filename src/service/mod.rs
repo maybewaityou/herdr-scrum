@@ -61,6 +61,7 @@ pub mod start_queue;
 pub mod sync;
 pub mod take_back;
 mod unsaved;
+pub(crate) mod warnings;
 pub mod watch;
 mod wip_limits;
 pub mod worktree;

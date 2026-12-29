@@ -23,7 +23,7 @@ use super::refusal::Refusal;
 use super::start::{ensure_worktree, worktree_branch};
 use super::worktree::{CREATION_LIMIT, hold_worktrees, item_worktree_path};
 use crate::config::{Config, SetupSettings};
-use crate::domain::{Board, Completion, Item, Status, ensure_transition, short_commit};
+use crate::domain::{Board, Completion, Item, Message, Status, ensure_transition, short_commit};
 use crate::process;
 use crate::store::{IncomingReport, NewReport, RecordedReport, Store, StoreError};
 
@@ -92,7 +92,7 @@ pub fn take_in(
     };
     let unprepared = unprepared.as_deref();
     let mut outcome = moves::report_incoming(store, board, config, key, report, unprepared)?;
-    outcome.warn(warnings);
+    outcome.warn(warnings.into_iter().map(Message::verbatim));
     Ok(outcome)
 }
 

@@ -21,26 +21,13 @@ pub struct ExceededLimit {
 impl ExceededLimit {
     /// For whoever has just moved an item there.
     pub fn warning(&self) -> Message {
-        let [count, limit] = [self.count, self.limit].map(|number| number.to_string());
-        if let Some(machine) = self.machine.clone() {
-            let template = if self.includes_dispatched {
-                "{} has {} item(s) In Progress or on their way; the WIP limit there is {}"
-            } else {
-                "In Progress has {} item(s) on {}; the WIP limit there is {}"
-            };
-            let values = if self.includes_dispatched {
-                [machine, count, limit]
-            } else {
-                [count, machine, limit]
-            };
-            return Message::new(template, values);
-        }
-        let template = if self.status == Status::Review {
-            "Review has {} item(s); the WIP limit is {}"
-        } else {
-            "In Progress has {} item(s); the WIP limit is {}"
-        };
-        Message::new(template, [count, limit])
+        super::warnings::wip_limit(
+            self.status,
+            self.machine.as_deref(),
+            self.count,
+            self.limit,
+            self.includes_dispatched,
+        )
     }
 }
 

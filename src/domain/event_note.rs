@@ -5,7 +5,7 @@
 use super::auto_review::values_in;
 use super::{
     Assignment, AutoReview, CheckRound, EventKind, ItemFinalize, Message, QueuedStart, StopCause,
-    Undeliverable, agent_sync,
+    Undeliverable, Value, agent_sync,
 };
 
 pub const VERDICT: &str = "reviewer {}";
@@ -149,7 +149,8 @@ impl EventKind {
         let mut templates = self.note_templates().into_iter();
         templates.find_map(|template| {
             let values = values_in(template, note)?;
-            Some(Message { template, values })
+            let values = values.into_iter().map(Value::Text).collect();
+            Some(Message::parts(template, values))
         })
     }
 }
@@ -164,7 +165,8 @@ mod tests {
             for template in kind.note_templates() {
                 let count = template.matches("{}").count();
                 let values: Vec<String> = (1..=count).map(|value| value.to_string()).collect();
-                let note = Message { template, values };
+                let values = values.into_iter().map(Value::Text).collect();
+                let note = Message::parts(template, values);
                 let read = kind.read_note(&note.to_string());
                 assert_eq!(read, Some(note), "{kind}: {template}");
             }

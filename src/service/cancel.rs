@@ -298,7 +298,7 @@ pub struct CancelledRound {
     pub round: Round,
     /// `false` if it was over before, and nothing has changed.
     pub cancelled: bool,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
 }
 
 /// Cancel the `round` that a human has seen, as [`cancel_review`] and [`cancel_merge`]
@@ -311,7 +311,7 @@ pub fn cancel_round(
     key: &str,
     mut round: Round,
 ) -> anyhow::Result<CancelledRound> {
-    let mut warnings = Vec::new();
+    let mut warnings: Vec<Message> = Vec::new();
     let cancelled = match &round {
         Round::Review(review) => {
             let cancelled = store.cancel_review_round(review.id, None, None)?;

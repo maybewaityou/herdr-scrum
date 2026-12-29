@@ -37,7 +37,7 @@ use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, req
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckState, Enforce, EventKind, FinalizeState, Item,
-    ItemFinalize, ItemReview, ReviewState, ReworkBy, Status, StopCause, automatic_reworks,
+    ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, Status, StopCause, automatic_reworks,
     short_commit,
 };
 use crate::herdr::Herdr;
@@ -154,7 +154,7 @@ impl fmt::Display for Notice {
 #[derive(Debug, Default)]
 pub struct Progress {
     pub notices: Vec<Notice>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
 }
 
 impl Progress {
@@ -166,9 +166,10 @@ impl Progress {
     fn add(&mut self, key: &str, notice: anyhow::Result<Option<Notice>>) {
         match notice {
             Ok(notice) => self.notices.extend(notice),
-            Err(error) => self
-                .warnings
-                .push(format!("{key}: Automatic Review: {error:#}")),
+            Err(error) => {
+                let warning = super::warnings::auto_review_step_failed(key, &format!("{error:#}"));
+                self.warnings.push(warning);
+            }
         }
     }
 }

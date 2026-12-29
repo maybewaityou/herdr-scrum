@@ -9,8 +9,8 @@ use crate::commands::follow_up::print_recorded;
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
-    Acceptance, Enforce, EntryVerdict, ItemReview, ReviewVerdict, complete_verdicts, hanging,
-    parse_dod_verdicts, short_commit,
+    Acceptance, Enforce, EntryVerdict, ItemReview, Message, ReviewVerdict, complete_verdicts,
+    hanging, parse_dod_verdicts, short_commit,
 };
 use crate::herdr::{Herdr, own_pane_id};
 use crate::output;
@@ -117,14 +117,14 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
-    let mut warnings = Vec::new();
+    let mut warnings: Vec<Message> = Vec::new();
     let acceptance = Acceptance::read(before.acceptance.as_deref(), &[]);
     let criteria = match &args.criteria_json {
         Some(_) if acceptance.is_empty() => {
-            warnings.push(format!(
+            warnings.push(Message::verbatim(format!(
                 "--criteria-json ignored: {} has no acceptance criteria",
                 before.key
-            ));
+            )));
             Vec::new()
         }
         Some(raw) => acceptance
@@ -142,10 +142,10 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let dod = config.dod_for(&board.slug);
     let dod_verdicts = match &args.dod_json {
         Some(raw) if dod.is_empty() => {
-            warnings.push(format!(
+            warnings.push(Message::verbatim(format!(
                 "--dod-json ignored: no Definition of Done is configured ({} bytes)",
                 raw.len()
-            ));
+            )));
             Vec::new()
         }
         Some(raw) => parse_dod_verdicts(raw, &dod.items).map_err(|error| anyhow!(error))?,
@@ -161,7 +161,7 @@ fn finish(args: ReviewFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         if dod.enforce == Enforce::Block {
             return Err(anyhow!("{problem}; the verdict was not recorded"));
         }
-        warnings.push(problem);
+        warnings.push(Message::verbatim(problem));
     }
 
     let auto_done = config.review_for(&board.slug).auto_done;

@@ -1,6 +1,6 @@
 //! TUI translations, chosen once before the first draw.
 
-use crate::domain::{EventKind, ItemEvent, ItemFinalize, Message, Status, Wording};
+use crate::domain::{EventKind, ItemEvent, ItemFinalize, Message, Status, Value, Wording};
 use crate::tui::app::Lasted;
 
 /// Localized label for a status, for use in TUI messages.
@@ -21,9 +21,28 @@ pub fn fill(template: &'static str, values: &[impl AsRef<str>]) -> String {
     output
 }
 
-/// A message from the service, in the language of the TUI.
+/// A message from the service, in the language of the TUI. Values that are
+/// messages of their own are translated with it; the others stay as they are.
 pub fn translate(message: &Message) -> String {
-    fill(message.template, &message.values)
+    let mut parts = tr(message.template).split("{}");
+    let mut output = parts.next().unwrap_or_default().to_string();
+    let mut values = message.values.iter();
+    for part in parts {
+        match values.next() {
+            Some(Value::Text(text)) => output.push_str(text),
+            Some(Value::Message(message)) => output.push_str(&translate(message)),
+            Some(Value::Joined {
+                separator,
+                messages,
+            }) => {
+                let texts: Vec<String> = messages.iter().map(translate).collect();
+                output.push_str(&texts.join(separator));
+            }
+            None => output.push_str("{}"),
+        }
+        output.push_str(part);
+    }
+    output
 }
 
 /// For the reports that the service writes: the TUI shows them in its own language.
@@ -1435,6 +1454,46 @@ translations! {
         "agent sync: {}" => "同步 Agent：{}",
         "agents: {}" => "读取 Agent：{}",
         "Automatic Review: {}" => "自动审核：{}",
+        // Warnings after a move, a Rework or an acceptance
+        "{} worktree has uncommitted changes ({}); commit them before Review so the reviewer diff and finalize merge include them" => {
+            "{} 的 worktree 里有未提交的改动（{}）；请在移到“评审”前提交，这样审核者的改动和收尾合并才会包含它们"
+        }
+        "{} is not ready: {}" => "{} 未就绪：{}",
+        "{} is not ready: {} (Definition of Ready bypassed with --force)" => {
+            "{} 未就绪：{}（已用 --force 跳过就绪定义）"
+        }
+        "{}: Definition of Done gate bypassed with --force (recorded)" => {
+            "{}：已用 --force 跳过完成定义校验（已记录）"
+        }
+        "{}: Definition of Done checks skipped; the board has no repository checkout" => {
+            "{}：已跳过完成定义校验；看板没有仓库检出目录"
+        }
+        "{} does not meet the Definition of Done:\n  - {}" => {
+            "{} 不满足完成定义：\n  - {}"
+        }
+        "{}: Automatic Review did not start: {}" => {
+            "{}：自动审核没有启动：{}"
+        }
+        "{}: Automatic Review: {}" => "{}：自动审核：{}",
+        "notifications: {}" => "通知：{}",
+        "notification: {}" => "通知失败：{}",
+        "Merge Queue: {}" => "合并队列：{}",
+        "Start Queue: {}" => "启动队列：{}",
+        "{} is Blocked: its agent is Waiting for Approval" => {
+            "{} 已阻塞：它的 Agent 正在等待你确认"
+        }
+        "{} is Blocked: its agent on {} is Waiting for Approval" => {
+            "{} 已阻塞：它在 {} 上的 Agent 正在等待你确认"
+        }
+        "{} is in Review again: its agent has exited" => {
+            "{} 又回到了“评审”：它的 Agent 已退出"
+        }
+        "{} is in Review again: its agent on {} has exited" => {
+            "{} 又回到了“评审”：它在 {} 上的 Agent 已退出"
+        }
+        "cannot tell whether the agent of {} is working: {}; if it is, run `sync` before it stops, or the board will miss that" => {
+            "无法判断 {} 的 Agent 是否正在工作：{}；如果它正在工作，请在它停下前运行 `sync`，否则看板会错过"
+        }
         "timebox: {}" => "时间盒：{}",
         "product goal: {}" => "产品目标：{}",
         "sprints: {}" => "冲刺列表：{}",

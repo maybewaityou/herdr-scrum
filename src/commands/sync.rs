@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::cli::SyncArgs;
 use crate::commands::context::{Ctx, resolve_board};
 use crate::config::{Config, WorkspaceMode};
-use crate::domain::{Board, EventKind, Status};
+use crate::domain::{Board, EventKind, Message, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::output;
 use crate::service::auto_review::{self, Notice};
@@ -175,7 +175,7 @@ struct SyncOutcome {
     /// What Automatic Review and the Merge Queue did on the board.
     review_notices: Vec<Notice>,
     /// Non-fatal notices, for example uncommitted worktree changes entering Review.
-    warnings: Vec<String>,
+    warnings: Vec<Message>,
     /// The active sprint ran past its timebox (or was auto-closed).
     timebox: Option<TimeboxOutcome>,
 }
@@ -197,7 +197,7 @@ fn finish_sync(
     // Release tabs of rounds that just reached a terminal state. Done before
     // badge refresh so an emptied shared workspace is not written to again.
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
-        warnings.push(format!("round cleanup: {error:#}"));
+        warnings.push(Message::verbatim(format!("round cleanup: {error:#}")));
     }
     let mut progress = auto_review::advance(store, &herdr, board, config, agents)?;
     progress.append(queue::advance(store, &herdr, board, config));
@@ -209,13 +209,13 @@ fn finish_sync(
     let timebox = match enforce_timebox(store, board, config, ZonedDateTime::now().date()) {
         Ok(timebox) => timebox,
         Err(error) => {
-            warnings.push(format!("timebox: {error:#}"));
+            warnings.push(Message::verbatim(format!("timebox: {error:#}")));
             None
         }
     };
     if let Some(TimeboxOutcome::Closed(summary)) = &timebox {
         let left_open = release_items(&herdr, store, &summary.carryover, mode);
-        warnings.extend(left_open.messages().iter().map(ToString::to_string));
+        warnings.extend(left_open.messages());
     }
     let badged = refresh_board_badges(store, board, mode)?;
     Ok(SyncOutcome {
@@ -240,7 +240,7 @@ fn finish_received(
     let mode = config.workspace_mode_for(&board.slug);
     let mut warnings = review_warnings(store, board, &changes.items, mode);
     if let Err(error) = cleanup_finished_rounds(store, &Herdr::new(), board) {
-        warnings.push(format!("round cleanup: {error:#}"));
+        warnings.push(Message::verbatim(format!("round cleanup: {error:#}")));
     }
     let badged = refresh_board_badges(store, board, mode)?;
     Ok(SyncOutcome {
@@ -261,7 +261,7 @@ pub(super) fn review_warnings(
     board: &Board,
     changes: &[AgentSyncChange],
     mode: WorkspaceMode,
-) -> Vec<String> {
+) -> Vec<Message> {
     changes
         .iter()
         .filter(|change| change.to == Status::Review)
