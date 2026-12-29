@@ -13,6 +13,10 @@ const LIST_IS_OLD: SignedDuration = SignedDuration::from_secs(150);
 /// A list with nothing new in it is recorded no more often than this.
 const LIST_IS_RECENT: SignedDuration = SignedDuration::from_secs(30);
 
+/// A Machine that is online may be without a Live Connection for this long before the human
+/// hears of it. An update of the plugin interrupts it for some seconds.
+const SHORT_BREAK: SignedDuration = SignedDuration::from_mins(2);
+
 /// The name of a Machine as somebody wrote it, or what is wrong with it.
 pub fn machine_name(text: &str) -> Result<String, DomainError> {
     let name = text.trim();
@@ -34,6 +38,9 @@ pub struct Machine {
     pub program_version: Option<String>,
     pub last_seen_at: Option<Timestamp>,
     pub online: bool,
+    /// Since when it has been online without a Live Connection, as far as this computer has
+    /// heard. `None` also if the Hub does not say whether it has one.
+    pub without_live_since: Option<Timestamp>,
 }
 
 /// The connection of this computer to the Hub, without what is secret about it.
@@ -93,7 +100,8 @@ impl HubLink {
 
     /// Whether the Hub, which is asked `now`, has nothing to say that is worth recording: it
     /// said the same a moment ago, except for when it last heard from a Machine that is
-    /// online. All open boards load everything again whenever something is recorded.
+    /// online, and since when one is without a Live Connection, which [`Self::go_on`] knows
+    /// better. All open boards load everything again whenever something is recorded.
     pub fn is_the_same(
         &self,
         name: &str,
@@ -103,6 +111,7 @@ impl HubLink {
     ) -> bool {
         let without_time = |machine: &Machine| Machine {
             last_seen_at: machine.last_seen_at.filter(|_| !machine.online),
+            without_live_since: machine.without_live_since.map(|_| Timestamp::UNIX_EPOCH),
             ..machine.clone()
         };
         let is_recent =
@@ -115,6 +124,39 @@ impl HubLink {
                 .iter()
                 .map(without_time)
                 .eq(machines.iter().map(without_time))
+    }
+
+    /// The Machines as the Hub has listed them `now`, after this list: one that was without a
+    /// Live Connection then as well has been so since that time.
+    ///
+    /// If the list before is old, nobody knows what was in between, and the time starts anew.
+    pub fn go_on(&self, machines: &[Machine], now: Timestamp) -> Vec<Machine> {
+        let known = if self.is_current(now) {
+            self.machines.as_slice()
+        } else {
+            &[]
+        };
+        let earlier = |machine: &Machine| {
+            let before = known.iter().find(|before| before.id == machine.id)?;
+            // The clock may have been set back.
+            before.without_live_since.filter(|since| *since <= now)
+        };
+        let mut machines = machines.to_vec();
+        for machine in &mut machines {
+            if machine.without_live_since.is_some() {
+                machine.without_live_since = earlier(machine).or(machine.without_live_since);
+            }
+        }
+        machines
+    }
+
+    /// Since when another Machine that is online has been without a Live Connection, if that is
+    /// more than a [short break](SHORT_BREAK). Until it has one, it is up to a minute late.
+    pub fn late_since(&self, name: &str, now: Timestamp) -> Option<Timestamp> {
+        let since = self.machine(name)?.without_live_since?;
+        let is_late = self.presence(name, now) == Presence::Online
+            && now.duration_since(since) >= SHORT_BREAK;
+        is_late.then_some(since)
     }
 
     pub fn presence(&self, name: &str, now: Timestamp) -> Presence {
@@ -203,6 +245,7 @@ mod tests {
         assert!(!same(2, &|machines| machines[0].online = false));
         assert!(!same(2, &|machines| machines[2].last_seen_at = Some(now)));
         assert!(!same(2, &|machines| machines.truncate(3)));
+        assert!(!same(2, &|machines| machines[0].without_live_since = Some(now)));
 
         assert!(!link.is_the_same("other", true, &link.machines, now));
         assert!(!link.is_the_same("mini", false, &link.machines, now));
@@ -211,6 +254,55 @@ mod tests {
             ..link.clone()
         };
         assert!(!stopped.is_the_same("mini", true, &link.machines, now));
+    }
+
+    #[test]
+    fn a_machine_is_late_after_two_minutes_without_a_live_connection() {
+        let begun: Timestamp = "2026-12-28T12:00:00Z".parse().expect("a time");
+        let at = |seconds| begun + SignedDuration::from_secs(seconds);
+        /// What the Hub says at that moment: `air` and this computer are online without one.
+        fn listed(now: Timestamp) -> Vec<Machine> {
+            let mut machines = HubLink::sample(now).machines;
+            for machine in machines.iter_mut().filter(|machine| machine.online) {
+                machine.without_live_since = Some(now);
+            }
+            machines
+        }
+        let hear = |link: &mut HubLink, now, machines: &[Machine]| {
+            link.machines = link.go_on(machines, now);
+            link.listed_at = Some(now);
+        };
+        let mut link = HubLink::sample(begun);
+        for seconds in [0, 60, 119] {
+            assert_eq!(link.late_since("air", at(seconds)), None);
+            hear(&mut link, at(seconds), &listed(at(seconds)));
+        }
+        assert_eq!(link.late_since("air", at(119)), None);
+        assert_eq!(link.late_since("air", at(120)), Some(begun));
+        assert_eq!(link.presence("air", at(120)), Presence::Online);
+        for name in ["mini", "studio", "vps", "old"] {
+            assert_eq!(link.late_since(name, at(120)), None, "{name}");
+        }
+        assert_eq!(link.late_since("air", at(270)), None, "the list is old");
+        let mut offline = link.clone();
+        offline.machines[0].online = false;
+        assert_eq!(offline.late_since("air", at(120)), None);
+
+        // It has one again, and then another break.
+        let mut back = link.clone();
+        hear(&mut back, at(180), &HubLink::sample(at(180)).machines);
+        assert_eq!(back.late_since("air", at(180)), None);
+        hear(&mut back, at(240), &listed(at(240)));
+        assert_eq!(back.late_since("air", at(359)), None);
+        assert_eq!(back.late_since("air", at(360)), Some(at(240)));
+
+        // This computer slept. The other one may have had a connection all the time.
+        let mut slept = link.clone();
+        hear(&mut slept, at(3600), &listed(at(3600)));
+        assert_eq!(slept.late_since("air", at(3719)), None);
+        // The clock was set back, and must not have to catch up first.
+        hear(&mut link, at(-3600), &listed(at(-3600)));
+        assert_eq!(link.late_since("air", at(-3480)), Some(at(-3600)));
     }
 
     #[test]
