@@ -675,45 +675,60 @@ impl Team {
     }
 }
 
-/// The example of the skill: four items that depend on each other, two for each computer, from
-/// one `item start --queue` until everything is merged.
+/// The example that the skill has for splitting requirements: the plan as it is there, and the
+/// commands in this order, each without the name of the program.
+fn example_of_the_skill() -> (Value, Vec<Vec<String>>) {
+    let skill = include_str!("../../skills/herdr-scrum/SKILL.md");
+    let (_, example) = skill.split_once("This is the plan, ").expect("the plan");
+    let block = |language: &str| {
+        let (_, rest) = example
+            .split_once(&format!("```{language}\n"))
+            .expect("a block");
+        rest.split_once("```").expect("its end").0
+    };
+    let commands = block("bash").lines().map(|line| {
+        let words = line.strip_prefix("herdr-scrum ").expect("a command");
+        words.split(' ').map(str::to_string).collect()
+    });
+    (json_of(block("json")), commands.collect())
+}
+
+/// Four items that depend on each other, two for each computer, go from the plan in the skill
+/// and one `item start --queue` until everything is merged.
 #[test]
-fn the_items_of_two_machines_follow_each_other_until_all_are_merged() {
+fn the_example_of_the_skill_goes_from_the_plan_until_everything_is_merged() {
     let mut team = Team::new(
         "enabled = true\n[wip_limits]\nin_progress = 2\n\
          [finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n\
          [boards.demo]\nworkspace_mode = \"worktree\"\n",
     );
     let mac = &team.machines.mac;
-    let plan = json!({ "items": [
-        { "title": "Write orders as CSV", "points": 2, "machine": "mac" },
-        { "title": "Setting for the monthly e-mail", "points": 1, "machine": "mini" },
-        { "title": "Download button on the orders page", "points": 1, "machine": "mac" },
-        { "title": "Send the CSV every month", "points": 3, "machine": "mini" },
-    ]});
-    fs::write(mac.path("plan.json"), plan.to_string()).expect("write");
-    let from = mac.path("plan.json");
-    let from = from.to_str().expect("UTF-8");
-    let planned = json_of(&mac.ok(&["plan", "--from", from, "--mode", "append", "--json"]));
-    let keys = ["S-3", "S-4", "S-5", "S-6"];
-    let created = planned["items"].as_array().expect("items").iter();
-    assert_eq!(created.map(|it| &it["key"]).collect::<Vec<_>>(), keys);
-    for (key, on) in [("S-5", "S-3"), ("S-6", "S-3"), ("S-6", "S-4")] {
-        mac.ok(&["item", "depend", key, "--on", on, "--json"]);
+    let (plan, commands) = example_of_the_skill();
+    let file = mac.path("plan.json");
+    fs::write(&file, plan.to_string()).expect("write");
+    let file = file.to_str().expect("UTF-8");
+    let keys = ["S-20", "S-21", "S-22", "S-23"];
+    for _ in 3..20 {
+        mac.ok(&["item", "new", "done before"]);
     }
-    let ready = keys.iter().flat_map(|key| ["--key", key]);
-    let ready: Vec<_> = ["item", "move", "--to", "ready"]
-        .into_iter()
-        .chain(ready)
-        .collect();
-    mac.ok(&ready);
-    let started = mac.ok(&[&["item", "start"], &keys[..], &["--queue", "--json"]].concat());
-    let started = json_of(&started);
+    mac.ok(&["plan", "--from", file, "--mode", "append", "--dry-run"]);
+    let said = commands.iter().map(|command| {
+        let path = |word: &'_ String| word.starts_with("/tmp/");
+        let words = command
+            .iter()
+            .map(|word| if path(word) { file } else { word });
+        json_of(&mac.ok(&words.collect::<Vec<_>>()))
+    });
+    let said: Vec<_> = said.collect();
+    let planned = said[0]["items"].as_array().expect("items").iter();
+    assert_eq!(planned.map(|it| &it["key"]).collect::<Vec<_>>(), keys);
+    let started = said.last().expect("the start");
+    assert_eq!(started[0]["key"], "S-20");
     assert_eq!(started[1]["machine"], "mini");
-    assert_eq!(started[1]["dry_run"], false);
+    assert_eq!(started[2]["queued_start"]["waits_for"], json!(["S-20"]));
     assert_eq!(
         started[3]["queued_start"]["waits_for"],
-        json!(["S-3", "S-4"])
+        json!(["S-20", "S-21"])
     );
 
     team.go_on();
@@ -721,35 +736,35 @@ fn the_items_of_two_machines_follow_each_other_until_all_are_merged() {
     let waits = [
         "in_progress",
         "in_progress",
-        "waits for S-3",
-        "waits for S-3, S-4",
+        "waits for S-20",
+        "waits for S-20, S-21",
     ];
     assert_eq!(states(&team), waits);
-    team.finish("mini", "S-4", "setting");
-    team.finish("mac", "S-3", "csv");
+    team.finish("mini", "S-21", "setting");
+    team.finish("mac", "S-20", "csv");
     // Only what was accepted and merged counts.
     assert_eq!(
         states(&team),
-        ["review", "review", "waits for S-3", "waits for S-3, S-4"]
+        ["review", "review", "waits for S-20", "waits for S-20, S-21"]
     );
-    team.accept("S-3");
+    team.accept("S-20");
     assert_eq!(
         states(&team),
-        ["done", "review", "in_progress", "waits for S-4"]
+        ["done", "review", "in_progress", "waits for S-21"]
     );
-    assert!(team.worktree("mac", "S-5").join("csv").exists());
-    team.accept("S-4");
+    assert!(team.worktree("mac", "S-22").join("csv").exists());
+    team.accept("S-21");
     assert_eq!(
         states(&team),
         ["done", "done", "in_progress", "in_progress"]
     );
-    let worktree = team.worktree("mini", "S-6");
+    let worktree = team.worktree("mini", "S-23");
     assert!(worktree.join("csv").exists() && worktree.join("setting").exists());
 
-    team.finish("mini", "S-6", "mail");
-    team.accept("S-6");
-    team.finish("mac", "S-5", "button");
-    team.accept("S-5");
+    team.finish("mini", "S-23", "mail");
+    team.accept("S-23");
+    team.finish("mac", "S-22", "button");
+    team.accept("S-22");
     assert_eq!(states(&team), ["done"; 4]);
     let merged = git(
         &team.machines.mac.path("demo"),
@@ -760,5 +775,5 @@ fn the_items_of_two_machines_follow_each_other_until_all_are_merged() {
     }
     let starts = team.machines.hub.messages().into_iter();
     let starts: Vec<_> = starts.filter(|it| it.kind == "start").collect();
-    assert_eq!(starts.iter().map(key).collect::<Vec<_>>(), ["S-4", "S-6"]);
+    assert_eq!(starts.iter().map(key).collect::<Vec<_>>(), ["S-21", "S-23"]);
 }

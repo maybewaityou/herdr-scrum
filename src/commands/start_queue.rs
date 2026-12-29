@@ -30,7 +30,7 @@ enum Queued<'a> {
     Dispatched(Box<DispatchOutcome>),
     Waits {
         key: &'a str,
-        queued_start: QueuedStart,
+        queued_start: Box<QueuedStart>,
     },
 }
 
@@ -116,7 +116,8 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                     Some(_) if !args.dry_run => store.queued_start_by_id(queued.id)?,
                     _ => None,
                 }
-                .unwrap_or_else(|| queued.clone()),
+                .unwrap_or_else(|| queued.clone())
+                .into(),
             }),
         }
     }
