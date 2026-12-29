@@ -60,4 +60,21 @@ impl Hub {
         self.repeat("messages.ack", &Request::Mutation(json!({ "ids": ids })))
             .map(|_| ())
     }
+
+    /// Take a message back. `false` if the other Machine has it already.
+    ///
+    /// It is as good as taken back if the Hub does not know it: it never came there, or has
+    /// become void since.
+    pub fn withdraw_message(&self, id: &str) -> Result<bool, HubError> {
+        #[derive(Deserialize)]
+        struct Data {
+            withdrawn: bool,
+        }
+
+        match self.ask("messages.withdraw", &Request::Mutation(json!({ "id": id }))) {
+            Ok(Data { withdrawn }) => Ok(withdrawn),
+            Err(HubError::Refused { code, .. }) if code == "NOT_FOUND" => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
 }

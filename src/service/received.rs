@@ -16,14 +16,12 @@ use super::bundle::{self, Bundle, BundleError, Destination};
 use super::finalize::{branch_is_merged, rev_parse};
 use super::incoming::move_branch;
 use super::live_connection;
-use super::messages::commits::{commits, has};
+use super::messages::commits::{commits_of, has};
 use super::messages::files::Files;
 use super::refusal::{Refusal, is_cancelled_start};
 use super::start::{StartOptions, StartOutcome, agent_name_base, start_queued, worktree_branch};
 use super::start_queue::{self, end_interrupted, is_interrupted};
-use super::worktree::{
-    CREATION_LIMIT, configured_or_current_branch, hold_worktrees, item_worktree_path,
-};
+use super::worktree::{CREATION_LIMIT, hold_worktrees, item_worktree_path};
 use crate::config::{self, Config, DodConfig, WorkspaceMode, session_name};
 use crate::domain::dispatch::{ReceivedDispatch, StartPayload};
 use crate::domain::{Board, Item, QueuedStart, short_commit};
@@ -178,7 +176,8 @@ pub(super) fn take_turn(
     }
     let note = format!("{error:#}");
     if let Some(BundleError::MissingCommits(_)) = error.downcast_ref()
-        && let Ok(commits) = commits_here(board, &dispatch.start.base.branch)
+        && let Ok(repo) = start_queue::repository(board)
+        && let Ok(commits) = commits_of(repo, &dispatch.start.base.branch)
     {
         let main_machine = (dispatch.board.as_str(), dispatch.main_machine.as_str());
         let has = has(main_machine, &commits, Some(&dispatch.id));
@@ -301,15 +300,6 @@ fn place_branch(board: &Board, item: &Item, repo: &Path, commit: &str) -> anyhow
         );
     }
     Ok(())
-}
-
-/// Commits that the Main Machine can leave out of a Bundle for this computer.
-fn commits_here(board: &Board, base: &str) -> anyhow::Result<Vec<String>> {
-    let repo = start_queue::repository(board)?;
-    commits(repo, base).or_else(|_| {
-        // This clone may lack the Base Branch.
-        commits(repo, &configured_or_current_branch(repo, None)?)
-    })
 }
 
 /// What follows once a process is done with the start of an agent here: the Main Machine hears
@@ -528,7 +518,7 @@ mod tests {
             matches!(error.downcast_ref(), Some(BundleError::MissingCommits(_))),
             "{error:#}"
         );
-        let here = commits_here(&clones.board, "main").expect("the commits here");
+        let here = commits_of(&clones.mini, "main").expect("the commits here");
         assert!(here.contains(&newer), "{here:?}");
     }
 }
