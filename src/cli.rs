@@ -1389,6 +1389,9 @@ pub enum HubCommand {
     Revoke(HubNameArgs),
     /// Forget the hub, with the token and the key of this computer
     Disconnect,
+    /// Have the base branches here follow those of the main machines now; this computer does it
+    /// by itself as well
+    Follow(HubFollowArgs),
     /// Stay connected to the hub; launchd or systemd runs this
     Run,
     /// Hand what has arrived from the main machine to the agent of an item
@@ -1414,6 +1417,12 @@ pub struct HubConnectArgs {
 pub struct HubStatusArgs {
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HubFollowArgs {
+    /// Slug of a joined board (default: all of them)
+    pub board: Option<String>,
 }
 
 #[derive(Debug, Args)]

@@ -2,10 +2,14 @@
 
 use serde_json::Value;
 
+use super::base::{self, BASE};
 use super::commits::HAS;
-use super::{Handler, prompts};
+use super::{Handler, prompts, start};
 use crate::config::Config;
+use crate::domain::dispatch::START;
 use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT};
+use crate::service::base_branches::begin_to_follow;
+use crate::service::received;
 use crate::store::{Handling, Store, StoreError};
 
 /// Those that this build knows.
@@ -13,15 +17,21 @@ pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        format == MESSAGE_FORMAT && matches!(kind, HAS | NOT_UNDERSTOOD | PROMPT | NOT_DELIVERED)
+        let known = [BASE, HAS, START, NOT_UNDERSTOOD, PROMPT, NOT_DELIVERED];
+        format == MESSAGE_FORMAT && known.contains(&kind)
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+        // The Main Machine has to hear even of one that cannot count here.
+        if message.kind == START {
+            return start::handle(message, handling);
+        }
         if !handling.is_current(message)? {
             let why = "it belongs to an earlier dispatch";
             return Ok(Outcome::Ignored(why.to_string()));
         }
         match message.kind.as_str() {
+            BASE => base::handle(message, handling),
             HAS => has(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
             PROMPT => prompts::received(message, handling),
@@ -31,6 +41,8 @@ impl Handler for Handlers {
     }
 
     fn begin_work(&self, store: &mut Store, config: &Config) {
+        begin_to_follow(store);
+        received::start_waiting(store);
         prompts::begin_work(store, config);
     }
 }

@@ -36,6 +36,10 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 - 不需要打开看板;关掉 Herdr 或重启电脑也不会改变队列。空出位置的命令会接着启动下一项,在工作项旁边的 Herdr 标签页里进行,做完自动关闭。没有命令会注意到的情况,例如 Agent 的窗格被关掉,由下一次同步处理,例如[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)的同步。有几个 Herdr 会话时,见[工作项在哪个会话里启动](#多个-herdr-会话)。
 - `item start --queue --dry-run` 显示现在会启动的工作项的提示词,以及其余各在等什么。
 
+### 来自另一台机器的工作项
+
+这台电脑加入了另一台机器的看板时,那台机器可以让 Agent 在这里工作。工作项一到,它们就自己启动,不受上限限制,而且总有自己的 worktree。这台电脑要准备什么、以哪边的设置为准,见[让 Agent 在另一台机器上工作](machines.zh-CN.md#让-agent-在另一台机器上工作)。
+
 ## 工作区模式
 
 ```toml
@@ -61,6 +65,8 @@ worktree 模式下审核 diff 与 finalize 合并都以 commit 为准,因此内�
 ## 基础分支
 
 新的工作项分支从该工作项的**基础分支(Base Branch)**切出,与主检出停在哪个分支无关。基础分支依次取 `[boards.<slug>.worktree] base_branch`、全局的 `[worktree] base_branch`、主检出的当前分支。启动时会把它记录在工作项上,审核 diff 和 finalize 合并都使用记录的分支,所以之后修改配置只影响后来启动的工作项。只要工作项分支还在,重新启动就沿用原来的基础分支。`item show` 和 TUI 详情会显示它。该分支在本地不存在,或者没有配置而主检出处于 detached HEAD 时,启动会被拒绝。`shared` 与 `per-item` 模式没有需要合并的分支,因此也没有基础分支。
+
+显示这块看板的其他电脑,会自动[得到这个分支的新提交](machines.zh-CN.md#每台机器上的基础分支)。
 
 ## 准备 worktree
 

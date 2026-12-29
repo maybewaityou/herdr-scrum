@@ -93,18 +93,18 @@ command = "my-notifier"
 herdr-scrum watch install
 ```
 
-安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。这台电脑连接了[同步服务](machines.zh-CN.md)时,它接着告诉同步服务这台电脑在线,取得其他机器的情况,收发消息,并发送有人正在看的[共享看板](machines.zh-CN.md#共享看板)的副本。[属于其他机器](machines.zh-CN.md#在另一台机器上打开看板)的看板它不处理,只在它们在这里打开着时取得副本。每次都会重新读取配置,所以改动马上生效。
+安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。这台电脑连接了[同步服务](machines.zh-CN.md)时,它接着告诉同步服务这台电脑在线,取得其他机器的情况,收发消息,并发送有人正在看的[共享看板](machines.zh-CN.md#共享看板)的副本。[属于其他机器](machines.zh-CN.md#在另一台机器上打开看板)的看板它不处理,只在它们在这里打开着时取得副本,并启动和同步在这台电脑上[替它们工作](machines.zh-CN.md#让-agent-在另一台机器上工作)的 Agent。每次都会重新读取配置,所以改动马上生效。
 
 - 只需安装一次。插件更新后,它会改用新版本。
 - `watch status` 显示它是否正常、上次什么时候运行、输出在哪里:macOS 是日志文件,Linux 是 journal。如果它不正常,`watch status` 和 `doctor` 会说明原因。
 - Herdr 没有运行时,它不处理看板。这期间到点的站会摘要会在当天晚些时候补发。
-- 它只询问一个 Herdr 会话:你在哪个会话里安装,就是哪个;在 Herdr 之外安装、又没有设置 `HERDR_SESSION` 时是默认会话。Facilitator 会检查所有会话的工作项。
+- 它只询问一个 Herdr 会话:你在哪个会话里安装,就是哪个;在 Herdr 之外安装、又没有设置 `HERDR_SESSION` 时是默认会话。替其他机器工作的 Agent 也在这个会话里启动。Facilitator 会检查所有会话的工作项。
 - 它按安装时那个 shell 的 `PATH` 查找 `herdr`、`git` 和你的通知命令。如果其中之一换了位置,重新运行 `watch install`。
 - 在 Linux 上,用户定时器只在你登录期间运行;用 `loginctl enable-linger` 可以让它一直运行。
 
 ### 实时连接
 
-定时任务每分钟询问一次[同步服务](machines.zh-CN.md)。有了实时连接,其他机器上发生的事,例如一台机器上线或离线,或者它的看板在这里打开着而有了改动,这台电脑几秒内就能知道。这台电脑连接了同步服务时,`watch install` 会把它和定时任务一起装上;所以 `hub connect` 之后要再运行一次。没有同步服务时,一切和以前一样。
+定时任务每分钟询问一次[同步服务](machines.zh-CN.md)。有了实时连接,其他机器上发生的事,例如一台机器上线或离线,它的看板在这里打开着而有了改动,或者它的[基础分支](machines.zh-CN.md#每台机器上的基础分支)有了新提交,这台电脑几秒内就能知道。这台电脑连接了同步服务时,`watch install` 会把它和定时任务一起装上;所以 `hub connect` 之后要再运行一次。没有同步服务时,一切和以前一样。
 
 它是由 launchd 或 systemd 保持运行的一个进程:`herdr-scrum hub run`。它对同步服务做的事和定时任务一样,只是更早。它在运行时,定时任务就把这件事留给它;它没有运行时,仍由定时任务来做。
 

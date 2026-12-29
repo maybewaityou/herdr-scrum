@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn a_database_from_before_gets_the_table_and_keeps_the_rest() {
         let (mut store, _, dispatch) = other_machine();
-        let before = "DROP TABLE received_prompt; PRAGMA user_version = 41;";
+        let before = "DROP TABLE received_prompt; PRAGMA user_version = 43;";
         store
             .conn
             .execute_batch(before)

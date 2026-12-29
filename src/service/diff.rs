@@ -470,9 +470,6 @@ mod tests {
         desk.config.ui.diff_command = Some("cd {worktree} && lazygit".to_string());
         let (cwd, command) = command(&desk).expect("command");
         assert_eq!(cwd, desk.repo());
-        assert!(
-            command.contains(&format!("'main'...'{branch}'")),
-            "{command}"
-        );
+        assert_eq!(command, format!("git diff main...{branch}"));
     }
 }

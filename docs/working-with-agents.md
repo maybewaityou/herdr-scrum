@@ -89,6 +89,13 @@ waits for, and confirming it queues those. Nothing is ever started that you have
 - `item start --queue --dry-run` shows the prompts of what would start now and what the
   others would wait for.
 
+### Items from another machine
+
+If this computer has joined the board of another one, that one can have agents work here. They
+start by themselves as soon as the item arrives, without a limit and always in a worktree of
+their own. [Have agents work on another machine](machines.md#have-agents-work-on-another-machine)
+says what this computer needs for that, and which settings count.
+
 ## Workspace modes
 
 ```toml
@@ -159,6 +166,9 @@ restart keeps it for as long as the item's branch exists. `item show` and the
 TUI details show it. The start is refused if the branch does not exist locally,
 or if none is configured and the main checkout is on a detached HEAD. In
 `shared` and `per-item` mode there is no Base Branch, because nothing is merged.
+
+Other computers that show the board of this one [get the new commits of this
+branch](machines.md#the-base-branch-on-every-machine) by themselves.
 
 ## Prepare a worktree
 

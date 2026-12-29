@@ -12,10 +12,12 @@
 //! None waits for long either. Whoever handles one only writes to the database, see
 //! [`Handler`]. Files go in chunks, and between two of them everything else is passed on.
 
+pub(super) mod base;
 pub(super) mod commits;
-mod files;
+pub(super) mod files;
 mod handlers;
 pub(super) mod prompts;
+mod start;
 #[cfg(test)]
 mod tests;
 
@@ -26,7 +28,7 @@ use anyhow::Context;
 use jiff::Timestamp;
 use serde_json::json;
 
-use self::files::Files;
+pub(super) use self::files::Files;
 pub(super) use self::handlers::Handlers;
 use super::hub::{LIMIT, SOON};
 use super::live_connection;

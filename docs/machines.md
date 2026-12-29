@@ -8,8 +8,9 @@ yourself, the hub. It is the project `herdr-scrum-hub`, whose README says how to
 This shows which of your machines are online, and makes sure that items are only
 [assigned](commands.md#machines) to machines that exist. You can also [share a
 board](#share-a-board) and [open it on the others](#open-a-board-on-another-machine), where it
-follows every change. A board that you do not share never leaves its computer. Without a hub
-everything works as before, and herdr-scrum sends no requests.
+follows every change, and where the clone of the repository [has the latest
+commits](#the-base-branch-on-every-machine). A board that you do not share never leaves its
+computer. Without a hub everything works as before, and herdr-scrum sends no requests.
 
 ## Supported systems
 
@@ -147,7 +148,8 @@ history, comments, reports, reviews and sprints, and the paths of its repository
 worktrees. It has nothing of your other boards, no files of the repository, and none of the
 tokens with which reviewers and finalizers answer. The copy is signed, so that a machine
 notices if somebody has changed it, but it is not encrypted: whoever runs the hub can read
-it.
+it. The same goes for the commits of the [Base Branch](#the-base-branch-on-every-machine),
+which the hub gets once another machine has joined the board.
 
 **When it is sent.** Only while another machine has the board open, and only if the board
 has changed since the last copy. The [live
@@ -220,7 +222,9 @@ read-only · main machine mac offline 5m · as of 14:02
 - It is also refused if this repository already has items on this computer, because you would
   not see them any more. The command says how many there are and how to make room: archive or
   delete that board, or move the items to another one.
-- `boards leave` deletes the copy and brings back what was there before.
+  Items that [came from the main machine](#have-agents-work-on-another-machine) do not count.
+- `boards leave` deletes the copy and brings back what was there before. Agents that the main
+  machine still waits for are not started any more.
 
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
 and charts. Each key and command that would change something is refused and says on which
@@ -228,8 +232,9 @@ machine to do it. Commands that only read, such as `item list`, `item show`, `st
 `report`, read the copy, and say on the standard error from when it is.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
-notifications, reminders and backups are up to the main machine alone. Keys, language, colours
-and WIP limits are those of the computer that you are looking at.
+notifications, reminders and backups are up to the main machine alone. The only agents there are
+those that [work for it](#have-agents-work-on-another-machine). Keys, language, colours and WIP
+limits are those of the computer that you are looking at.
 
 **How new it is.** While the board is open, a change on the main machine appears within seconds.
 What you have selected and opened stays as it is. The time in the header is that of the last
@@ -246,6 +251,123 @@ not used.
 **With different versions.** A copy from an older herdr-scrum can be opened, which changes nothing
 on the main machine. One from a newer version cannot: the board names both versions, and goes on
 once you have [updated](updating.md) this computer.
+
+## The Base Branch on every machine
+
+Once a machine has [opened a shared board](#open-a-board-on-another-machine), its clone gets
+every new commit on the [Base Branch](working-with-agents.md#base-branch) of the main machine:
+those of merged items and those that you make there yourself. The branch of the same name then
+moves on to the same commit, and so do the files of a checkout that is on it.
+
+This happens by itself, within seconds if both computers have the [live
+connection](facilitator-and-notifications.md#live-connection), and otherwise within a few
+minutes. A machine that was off gets all that it has missed at once. Nothing is fetched from
+GitHub or pushed to it.
+
+**Nothing of yours is overwritten.** The branch of the other machine stays as it is while
+
+- a checkout that is on it has uncommitted changes, or untracked files where new ones belong;
+- a merge, rebase or cherry-pick on it is not finished;
+- it has commits that the main machine does not have;
+- it has commits that are not on the branch of the main machine any more, because the history
+  was rewritten there;
+- there is no such branch.
+
+The commits arrive all the same. With the branch `main` they are at `hub/main`, where you can
+look at them and merge them. Once nothing is in the way any more, the branch follows within a
+minute, or at once with this command, which also says what is in the way:
+
+```bash
+herdr-scrum hub follow            # or name the board: hub follow demo
+```
+
+After a rewritten history it is up to you what to keep. `git log hub/main..main` lists what is
+only on this machine. If you need none of it, run `git reset --keep hub/main` with `main`
+checked out.
+
+**How far each machine is.** `hub status` on the main machine says it for all that have joined
+the board, as far as they have told:
+
+```console
+  shared boards:
+    demo  last copy 12m ago
+          main on air: up to date
+          main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why
+```
+
+The reason is only known on the other machine, so ask there:
+
+```console
+  joined boards:
+    demo  on mac, as of 14:02
+          main is 1 commit behind and stays as it is: /Users/me/demo has uncommitted changes; what has arrived is at hub/main
+```
+
+- Which branch it is depends on the settings of the main machine. Without a `base_branch`, it
+  is the one that the main checkout is on, so set one if you switch branches there.
+- The branch only goes from the main machine to the others. Commits that you make on it
+  elsewhere stay there.
+- A machine gets at most 64 MB at once. If it lacks more, fetch the commits there with Git, and
+  run `boards join` again, which tells the main machine what is there now.
+
+## Have agents work on another machine
+
+The main machine can dispatch an item to a computer that has [joined its
+board](#open-a-board-on-another-machine). That computer starts an agent on it by itself, and
+tells the main machine whether it has started. Reviews, merges and what is Done stay with the
+main machine.
+
+### Get a computer ready for it
+
+Before a computer gets its first item, make sure that it has:
+
+- **A clone of the repository** in which you have run `boards join`. It need not be up to date.
+- **The agent**, installed and logged in. Start it there once yourself, because some ask
+  something the first time.
+- **Herdr, open** in the session in which you have run `herdr-scrum watch install`. The agents
+  start in that session, whichever others are open.
+- **Its own [`[agent_args]`](working-with-agents.md#agent-kinds-and-arguments).** Those of the
+  main machine are never sent. Without the arguments that skip confirmation, the agent stops at
+  its first question and waits for somebody at that computer.
+- **The files that Git ignores** and the work needs, such as `.env`. Put them into the clone
+  there, and name them in [`.worktreeinclude`](working-with-agents.md#prepare-a-worktree), so that
+  every worktree gets them. The tools that the setup and the checks use have to be there as well.
+
+### How an item starts there
+
+- It always has a worktree of its own, whatever `workspace_mode` says there, and begins at the
+  commit that the main machine names, also where the branch `main` of that clone [is
+  older](#the-base-branch-on-every-machine). In the end the agent merges `hub/main`, which is
+  what has come from the main machine.
+- Several items start at the same time, each in its own tab. One whose setup is slow or fails does
+  not hold up the others, and the WIP limit there does not either.
+- The Definition of Done, the time limit of its checks, the language and the setup command come
+  from the main machine. Only `[agent_args]` and a custom brief are those of the computer itself.
+- If the setup has to be another one there, put it into the
+  [configuration](configuration.md) of that computer, under the name of the board. It then
+  replaces that of the main machine. A setup for all boards there does not:
+
+  ```toml
+  [boards.demo.worktree]
+  setup = "pnpm install --offline"
+  ```
+
+- The agent uses the same commands as always. `item show`, `item check`, `item block`, `item
+  unblock` and `item move KEY review` work on the item as that computer has it, as long as they
+  come from the pane of the agent or its worktree. Everybody else there sees the copy.
+
+### When it does not start
+
+The main machine hears that it has not started, and why: the Herdr session is not open, the setup
+has failed, with the end of its output, or the start was interrupted, for example because the
+computer was switched off. Nothing goes on there by itself then, and an agent that was only half
+started is closed.
+
+If the clone lacks commits that the work builds on, the main machine hears instead which ones are
+there, so that it can send the rest.
+
+If the main machine dispatches the item again, the new one counts. An earlier agent of the item is
+closed there, and the next one goes on with what is in the worktree.
 
 ## Remove a machine
 

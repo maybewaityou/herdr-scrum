@@ -111,7 +111,7 @@ impl Home {
     }
 
     /// What the installed files tell the scheduler to run.
-    fn job(&self) -> Job {
+    pub fn job(&self) -> Job {
         let unit = PathBuf::from(self.status()["unit"].as_str().expect("unit"));
         assert!(unit.starts_with(self.temp.path()), "{unit:?}");
         read_job(&unit, false)

@@ -674,6 +674,7 @@ in one SQLite transaction.
 | `hub revoke NAME` | Remove another machine; only when the user asks |
 | `hub disconnect` | Delete the token and the key of this computer, and remove the live connection; only when the user asks |
 | `hub run` | The live connection, which launchd or systemd runs; agents must not run it |
+| `hub follow [BOARD]` | On a machine that has joined a board: have the Base Branch here follow the main machine now, or say why it stays as it is; happens by itself every minute |
 | `badges` | Publish Herdr pane/workspace tokens |
 | `boards [--archived] [--json]` | List active (or archived) boards with sprint, progress and what waits for the human (read-only) |
 | `boards rename <name> [--json]` | Rename a board's display name |
@@ -1169,9 +1170,12 @@ and returns:
 - `shared_boards`: the boards that this computer shares, each with `board` (its slug),
   `last_copy_at` (when the hub last got a copy, or `null`) and `problem` (`message` and `at`,
   or `null`): why the last copy did not get through. This computer tries again by itself.
+  `base_branch` says how far the [Base Branch](#hub-follow) is on the machines that have joined
+  the board, and is `null` if none has.
 - `joined_boards`: the boards of other machines that this computer shows, each with `board`
   (its slug), `main_machine`, `as_of` (from when the copy here is, or `null`) and `problem`
-  (a text or `null`): why there is no newer one.
+  (a text or `null`): why there is no newer one. `base_branch` says how far the [Base
+  Branch](#hub-follow) is here, and is `null` until the main machine has sent it.
 
 `boards share` needs a connection and a repository that has a commit and is not a shallow
 clone. The hub only gets a copy while another machine has the board open. No command waits
@@ -1186,11 +1190,42 @@ none comes. `--json` prints the fields of `joined_boards`; that of `boards leave
 
 A joined board is read-only. Commands that read use its copy, also with `--json`, and print a
 `note:` on stderr with its time. The copy is only renewed while the board is open on the screen,
-so it can be old. Commands that change something fail and name the main machine. `sync`, `watch
-run` and the event hook leave the board alone.
+so it can be old. Commands that change something fail and name the main machine.
+
+The main machine can dispatch items of such a board to this computer, which starts their agents by
+itself. If you are one of them, use the commands of your brief as always, in your worktree: `item
+show`, `item check`, `item block`, `item unblock` and `item move KEY review` work on your item as
+this computer has it. From anywhere else, `item show` prints the copy. Any other change fails, also
+for you. `sync`, `watch run` and the event hook only follow these agents, and leave everything else
+of the board to the main machine.
 
 No output has the token or the key. They are in `hub.json` in the state directory: do not
 read or copy that file.
+
+#### `hub follow`
+
+New commits on the Base Branch of the main machine go to every machine that has joined the
+board, by themselves and within seconds or minutes. The branch there is fast-forwarded if that
+takes nothing away from the user. Otherwise it stays as it is, and the commits are at
+`hub/BRANCH` (`refs/remotes/hub/BRANCH`). Do not reset the branch or discard changes to make it
+follow; tell the user the reason.
+
+Only `hub status --json` has `base_branch`; other commands that print the fields of a shared or
+joined board leave it out.
+
+On the main machine, `base_branch` in `shared_boards` has `branch`, `commit` (where it is
+there), `problem` (a text or `null`: why there is no branch to send) and `machines`, each with
+`machine`, `behind` (how many commits it lacks), `has_arrived` (whether it has them all, wherever
+its branch is) and `state`:
+
+- `up_to_date` or `behind`;
+- `own_commits`: it has commits that are not here, and `behind` is `null`;
+- `rewritten`: it has commits that the branch here does not contain any more.
+
+On the other machine, `base_branch` in `joined_boards` has `branch`, `commit` (where it is on
+the main machine), `state`, `behind`, `reason` (why the branch stays as it is, or `null`) and
+`problem` (what went wrong the last time, or `null`). `state` can be `not_arrived` as well: the
+commits are not here yet, and `behind` is `null`.
 
 ### `watch`
 

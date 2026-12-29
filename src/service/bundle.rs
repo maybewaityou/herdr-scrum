@@ -6,15 +6,6 @@
 //! other Machine, and what happens with the commits there, is up to the caller. The protocol
 //! of the Hub says what the messages about it contain.
 
-// It has to go as soon as nothing here is unused any more: the compiler insists on that.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "S-113 is the first item that passes commits to another Machine"
-    )
-)]
-
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -98,6 +89,13 @@ pub enum Destination<'a> {
     /// What the Main Machine has on the branch with this name.
     Branch(&'a str),
     /// What another Machine has done for the item with this key.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "S-115 is the first item that gets commits from another Machine"
+        )
+    )]
     Item(&'a str),
 }
 
@@ -301,7 +299,7 @@ pub(super) fn directory_in(objects: &Path) -> anyhow::Result<TempDir> {
 }
 
 /// Whether the commit is here, with everything that it consists of and its whole history.
-fn has(repo: &Path, commit: &str) -> anyhow::Result<bool> {
+pub(super) fn has(repo: &Path, commit: &str) -> anyhow::Result<bool> {
     if !is_commit_id(commit) {
         return Ok(false);
     }
@@ -366,7 +364,7 @@ fn sha256_of(file: &Path) -> io::Result<String> {
 }
 
 /// Whether `text` is the full id of a commit, in a repository that uses SHA-1 or SHA-256.
-fn is_commit_id(text: &str) -> bool {
+pub(super) fn is_commit_id(text: &str) -> bool {
     let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
     matches!(text.len(), 40 | 64) && text.bytes().all(is_digit)
 }

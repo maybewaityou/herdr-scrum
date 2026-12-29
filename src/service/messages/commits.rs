@@ -24,8 +24,9 @@ const FURTHEST: usize = 4096;
 /// Tell the Machine `main_machine` which commits the Base Branch has here, in the clone `repo`
 /// for the board `slug`. The Hub knows that board as `hub_board_id`.
 ///
-/// This has to happen when this computer joins the board, and whenever new commits have
-/// arrived. It only writes the message: nobody waits for the Hub.
+/// This has to happen when this computer joins the board. After that,
+/// [`crate::service::base_branches`] does it. It only writes the message: nobody waits for the
+/// Hub.
 pub fn tell_commits(
     store: &mut Store,
     config: &Config,
@@ -35,19 +36,38 @@ pub fn tell_commits(
     repo: &Path,
 ) -> anyhow::Result<()> {
     let base = configured_or_current_branch(repo, config.base_branch_for(slug).as_deref())?;
-    let message = NewMessage {
+    tell(store, hub_board_id, main_machine, &commits_of(repo, &base)?)
+}
+
+/// Tell the Machine `main_machine` that these commits are here, see [`commits_of`].
+pub fn tell(
+    store: &mut Store,
+    hub_board_id: &str,
+    main_machine: &str,
+    commits: &[String],
+) -> anyhow::Result<()> {
+    send(store, &has((hub_board_id, main_machine), commits, None))?;
+    Ok(())
+}
+
+/// What is said to a Main Machine about the `commits` that are here. `dispatch` is the one whose
+/// Bundle builds on others.
+pub fn has<'a>(
+    (hub_board_id, main_machine): (&'a str, &'a str),
+    commits: &[String],
+    dispatch: Option<&str>,
+) -> NewMessage<'a> {
+    NewMessage {
         board: hub_board_id,
         to: main_machine,
         kind: HAS,
         payload: json!({
             "format": MESSAGE_FORMAT,
-            "commits": commits(repo, &base)?,
-            "dispatch": null,
+            "commits": commits,
+            "dispatch": dispatch,
         }),
         file: None,
-    };
-    send(store, &message)?;
-    Ok(())
+    }
 }
 
 /// Commits that are here: first the one that the branch is at, then the one that was last
@@ -55,13 +75,22 @@ pub fn tell_commits(
 ///
 /// The human may have commits on the branch that the Main Machine does not know. Then it
 /// builds on the newest of the others that it does.
-fn commits(repo: &Path, branch: &str) -> anyhow::Result<Vec<String>> {
+///
+/// Without such a branch, it begins with what was received for it, or else with whatever is
+/// checked out: that also tells what need not be sent.
+pub fn commits_of(repo: &Path, branch: &str) -> anyhow::Result<Vec<String>> {
+    let arrived = Destination::Branch(branch).reference();
+    let own = format!("refs/heads/{branch}");
+    let start = [&own, &arrived]
+        .into_iter()
+        .find(|reference| rev_parse(repo, reference).is_some());
+    let start = start.map_or("HEAD", String::as_str);
     let count = format!("--max-count={}", FURTHEST + 1);
     let output = process::output(Command::new("git").arg("-C").arg(repo).args([
         "rev-list",
         "--first-parent",
         &count,
-        &format!("refs/heads/{branch}"),
+        start,
         "--",
     ]))
     .context("run git")?;
@@ -79,7 +108,7 @@ fn commits(repo: &Path, branch: &str) -> anyhow::Result<Vec<String>> {
         .map(|it| it.to_string())
         .into_iter()
         .collect();
-    commits.extend(rev_parse(repo, &Destination::Branch(branch).reference()));
+    commits.extend(rev_parse(repo, &arrived));
     commits.extend(distances.filter_map(|distance| history.get(distance).map(|it| it.to_string())));
     let mut seen = HashSet::new();
     commits.retain(|commit| seen.insert(commit.clone()));

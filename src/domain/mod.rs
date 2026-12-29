@@ -2,6 +2,7 @@ pub mod acceptance;
 pub mod agent_sync;
 pub mod assignment;
 pub mod auto_review;
+pub mod base_branch;
 pub mod board;
 pub mod check;
 pub mod completion;
@@ -36,6 +37,7 @@ pub use agent_sync::{
 };
 pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
+pub use base_branch::{ReceivedBase, SentBase};
 pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
 pub use completion::Completion;

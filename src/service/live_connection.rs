@@ -3,9 +3,9 @@
 //! the Background Timer; see [`super::watch`].
 //!
 //! It only knows when: as soon as the Hub has something new, or this computer has and
-//! somebody calls [`wake`]. What there is to do then is [`hub::check_in`], which the
-//! Background Timer does as well. So nothing depends on this process: without it,
-//! everything only takes up to a minute longer.
+//! somebody calls [`wake`] or the Base Branch of a Shared Board has moved. What there is to do
+//! then is [`hub::check_in`], which the Background Timer does as well. So nothing depends on
+//! this process: without it, everything only takes up to a minute longer.
 
 use std::collections::HashMap;
 use std::fs::{self, File, TryLockError};
@@ -18,6 +18,7 @@ use anyhow::Context;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use super::base_branches::BaseWatch;
 use super::file_lock::FileLock;
 use super::hub::{self, Standing};
 use crate::config::Config;
@@ -249,13 +250,16 @@ pub fn run(
     say: impl FnMut(&str),
 ) -> anyhow::Result<End> {
     let step = |store: &mut Store| hub::check_in(store, &config());
-    keep_connected(store, Pace::REAL, step, is_replaced, say)
+    let mut bases = BaseWatch::default();
+    let has_news = |store: &Store| bases.has_news(store, &config);
+    keep_connected(store, Pace::REAL, step, has_news, is_replaced, say)
 }
 
 fn keep_connected(
     store: &mut Store,
     pace: Pace,
     mut step: impl FnMut(&mut Store) -> anyhow::Result<Option<Duration>>,
+    mut has_news: impl FnMut(&Store) -> bool,
     is_replaced: impl Fn() -> bool,
     say: impl FnMut(&str),
 ) -> anyhow::Result<End> {
@@ -274,6 +278,9 @@ fn keep_connected(
         if !keeper.look(store) {
             forget(store);
             return Ok(End::Disconnected);
+        }
+        if has_news(store) {
+            keeper.due = keeper.due.min(keeper.free);
         }
         keeper.save();
         let is_due = keeper.listen()?;
@@ -605,7 +612,15 @@ mod tests {
                     done
                 };
                 let is_replaced = || self.is_replaced.load(Ordering::Relaxed);
-                keep_connected(&mut self.store(), pace, step, is_replaced, |_| {}).expect("run")
+                keep_connected(
+                    &mut self.store(),
+                    pace,
+                    step,
+                    |_| false,
+                    is_replaced,
+                    |_| {},
+                )
+                .expect("run")
             });
             Running {
                 end: Some(end),
@@ -763,7 +778,6 @@ mod tests {
         let store = mac.store();
         let wake_often = || (0..50).for_each(|_| wake(&store));
         thread::scope(|scope| {
-            // Long enough for all the calls.
             let least = Duration::from_secs(1);
             let (tell, begun) = channel();
             let (go_on, may_end) = channel();
@@ -781,10 +795,17 @@ mod tests {
             wake_often();
             end_step();
             wait_for_a_step();
-            end_step();
-            // Between two steps.
-            wake_often();
-            wait_for_a_step();
+            // Between two steps. This computer may be too busy for all the calls in that time,
+            // but not every time.
+            let is_in_time = (0..10).any(|_| {
+                let ended = Instant::now();
+                end_step();
+                wake_often();
+                let is_in_time = ended.elapsed() < least;
+                wait_for_a_step();
+                is_in_time
+            });
+            assert!(is_in_time);
             end_step();
             let more = begun.recv_timeout(least * 3 / 2);
             assert!(more.is_err(), "nobody has called again");
@@ -872,7 +893,7 @@ mod tests {
             assert!(!path(&mac.dir.path().join("scrum.db")).exists());
         }
         let mut store = mac.store();
-        let ended = keep_connected(&mut store, PACE, |_| Ok(None), || false, |_| {});
+        let ended = keep_connected(&mut store, PACE, |_| Ok(None), |_| false, || false, |_| {});
         assert_eq!(ended.expect("run"), End::NotConnected);
     }
 

@@ -15,6 +15,7 @@ use crate::store::migrations;
 
 mod agents;
 mod auto_review;
+mod base_branches;
 mod boards;
 mod checks;
 mod completion;
@@ -36,6 +37,7 @@ mod merge_queue;
 mod messages;
 mod metrics;
 mod prompts;
+mod received;
 mod relations;
 mod restore;
 mod reviews;
@@ -276,6 +278,7 @@ mod tests {
             include_str!("machines.rs"),
             include_str!("messages.rs"),
             include_str!("metrics.rs"),
+            include_str!("received.rs"),
             include_str!("relations.rs"),
             include_str!("restore.rs"),
             include_str!("reviews.rs"),
