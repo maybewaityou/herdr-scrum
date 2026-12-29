@@ -216,7 +216,7 @@ fn an_item_follows_what_it_depends_on_with_the_commits_of_that() {
 
 #[test]
 fn an_item_waits_until_its_machine_is_back_and_nobody_has_to_do_anything() {
-    let machines = with_limits("[facilitator]\nenabled = true\nstandup_at = \"\"");
+    let machines = with_limits("[facilitator]\nenabled = true\nstandup_at = \"off\"");
     let Machines { hub, mac, .. } = &machines;
     hub.last_seen("mini", SignedDuration::from_mins(5));
     let queued = mac.run(&["item", "start", "S-1", "--queue"]);
