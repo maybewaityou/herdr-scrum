@@ -1098,7 +1098,9 @@ timestamped full-board backup once the interval elapses, keeping the newest
 
 The last step of every `sync` is the Facilitator, on boards that have it on: it may
 notify the human and record `escalated` events, also about a Reviewer or Finalizer that
-is waiting for approval. With `--json` its lines go to stderr.
+is waiting for approval. It also reports a [machine](#machines) that has been offline for 30
+minutes while items are In Progress or Blocked on it, once and without an event. With
+`--json` its lines go to stderr.
 A sync only judges agents of the Herdr session it runs in; items whose agent was
 started in another session stay as they are. A Reviewer or Finalizer belongs to the
 session it was started from, which can be another one than that of the item. Outside
