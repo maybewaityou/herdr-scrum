@@ -238,7 +238,7 @@ warning: there may be newer changes: mac has been offline for 5m
 
 **不会覆盖你的内容。** 遇到下面的情况,另一台机器上的分支保持原样:
 
-- 停在这个分支上的检出有未提交的改动,或者有未跟踪的文件占着新文件的位置;
+- 停在这个分支上的检出有未提交的改动,或者有未跟踪的文件占着新文件的位置。[`git status` 不显示的改动](#hidden-changes)也算在内;
 - 这个分支上有没做完的 merge、rebase 或 cherry-pick;
 - 它有主机上没有的提交;
 - 主机改写了历史,它的一些提交已经不在主机的分支上;
@@ -250,7 +250,16 @@ warning: there may be newer changes: mac has been offline for 5m
 herdr-scrum hub follow            # 也可以写明看板:hub follow demo
 ```
 
-历史被改写以后,保留什么由你决定。`git log hub/main..main` 列出只在这台机器上的提交。如果都不需要了,就在 `main` 上运行 `git reset --keep hub/main`。
+历史被改写以后,保留什么由你决定。`git log hub/main..main` 列出只在这台机器上的提交。如果都不需要了,就在 `main` 上运行 `git reset --keep hub/main`。其中有几个是你自己的提交,几个月以后 `hub status` 仍然说得准,那时 Git 早已忘了 `hub/main` 以前在哪里。
+
+<a id="hidden-changes"></a>**`git status` 不显示的改动。** 你用 `git update-index --skip-worktree` 或 `--assume-unchanged` 藏起了一个文件时,你对它的改动会保留;只要主机没有改这个文件,分支照常跟上。主机也改了它,分支就保持原样,原因里会写明是哪个文件。`git ls-files -v` 用 `S` 或小写字母标出这样的文件。想让分支跟上,先让 Git 重新显示这个文件,再提交、贮藏或撤销你的改动:
+
+```bash
+git update-index --no-skip-worktree config.local
+git update-index --no-assume-unchanged config.local
+```
+
+**文件写到一半失败时,**例如磁盘满了,或者 Git LFS 断了网,所有内容都会恢复原样,一分钟后再试。你在这期间改的内容不会动。如果有文件连恢复也失败了,原因里会说明那不是你的改动,并给出用 `git stash` 把它们收起来的命令。
 
 **每台机器到了哪里。** 在主机上,`hub status` 按各台机器告诉它的情况,列出所有加入了这块看板的机器:
 

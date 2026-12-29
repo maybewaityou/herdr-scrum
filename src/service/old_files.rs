@@ -1,0 +1,634 @@
+//! What a checkout has where Git is about to write, so that it can be put back if Git fails in
+//! the middle.
+//!
+//! To look at the files costs next to nothing, and most of the time that is all. Their content
+//! is in the old commit, from where Git writes it once more if it comes to that.
+
+use std::collections::BTreeSet;
+use std::fs::{self, File, Metadata};
+use std::io::{self, Read};
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::{Path, PathBuf};
+
+/// The name of a directory, see [`OldFiles::look`].
+pub(super) const WRITTEN: &str = "written";
+
+/// The files of one checkout that Git is about to replace, remove or add.
+#[derive(Debug)]
+pub(super) struct OldFiles<'a> {
+    checkout: &'a Path,
+    /// A temporary one, where [`WRITTEN`] is.
+    directory: &'a Path,
+    /// Relative to the checkout, as all paths here.
+    places: Vec<Place<'a>>,
+    /// Those that Git makes on the way.
+    new_directories: BTreeSet<&'a Path>,
+}
+
+#[derive(Debug)]
+struct Place<'a> {
+    path: &'a Path,
+    /// Whether only the new commit has it.
+    is_added: bool,
+    before: Found,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Nothing,
+    Directory,
+    File(Identity),
+}
+
+/// Tells a file from any other that is there later, and also whether it was changed: where it
+/// is on the disk, its size and its two dates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Identity {
+    file: (u64, u64),
+    size: u64,
+    dates: [(i64, i64); 2],
+}
+
+impl Identity {
+    fn of(found: &Metadata) -> Self {
+        Self {
+            file: (found.dev(), found.ino()),
+            size: found.size(),
+            dates: [
+                (found.mtime(), found.mtime_nsec()),
+                (found.ctime(), found.ctime_nsec()),
+            ],
+        }
+    }
+}
+
+/// How it went to put everything back.
+#[derive(Debug, Default)]
+pub(super) struct PutBack {
+    /// Whether there was anything to put back.
+    pub has_changed: bool,
+    /// What could not be put back.
+    pub left: Vec<PathBuf>,
+}
+
+impl PutBack {
+    fn note(&mut self, path: &Path, outcome: io::Result<()>) {
+        self.has_changed = true;
+        if outcome.is_err() {
+            self.left.push(path.to_path_buf());
+        }
+    }
+}
+
+/// An old file that is not there any more.
+struct Lost<'a> {
+    path: &'a Path,
+    /// What Git has written there, if it has got that far.
+    instead: Option<Identity>,
+}
+
+impl<'a> OldFiles<'a> {
+    /// `changed` are the paths that the old commit has and that are different or gone in the
+    /// new one, and `added` those that only the new one has.
+    ///
+    /// Once it comes to putting them back, `directory` has to have a directory [`WRITTEN`] with
+    /// the files of the new commit, exactly as Git writes them: they tell what is from Git and
+    /// what from the human.
+    pub fn look(
+        checkout: &'a Path,
+        (changed, added): (&'a [PathBuf], &'a [PathBuf]),
+        directory: &'a Path,
+    ) -> Self {
+        let mut new_directories = BTreeSet::new();
+        let mut places = Vec::new();
+        let paths = changed.iter().map(|path| (path, false));
+        for (path, is_added) in paths.chain(added.iter().map(|path| (path, true))) {
+            let path = path.as_path();
+            let before = find(checkout, path).unwrap_or(Found::Nothing);
+            if before == Found::Nothing {
+                let parents = path.ancestors().skip(1);
+                // The last one is the checkout itself.
+                new_directories.extend(parents.take_while(|it| !is_directory(&checkout.join(it))));
+            }
+            places.push(Place {
+                path,
+                is_added,
+                before,
+            });
+        }
+        Self {
+            checkout,
+            directory,
+            places,
+            new_directories,
+        }
+    }
+
+    pub fn checkout(&self) -> &'a Path {
+        self.checkout
+    }
+
+    pub fn paths(&self) -> Vec<PathBuf> {
+        let paths = self.places.iter().map(|place| place.path.to_path_buf());
+        paths.collect()
+    }
+
+    /// Put back what was there, once. A file only changes if it is what Git has written: what
+    /// the human has changed in the meantime stays.
+    ///
+    /// `write` has Git write these files of the old commit to an empty directory, and says
+    /// whether it could.
+    pub fn put_back(&self, write: impl Fn(&[&Path], &Path) -> bool) -> PutBack {
+        let mut result = PutBack::default();
+        self.remove_new_files(&mut result);
+        let lost = self.lost_files(&mut result);
+        if lost.is_empty() {
+            return result;
+        }
+        // The disk may be full. Nothing is compared with these files from here on.
+        let _ = fs::remove_dir_all(self.directory.join(WRITTEN));
+
+        let paths: Vec<&Path> = lost.iter().map(|lost| lost.path).collect();
+        let directory = self.directory.join("old");
+        let write = |paths: &[&Path]| {
+            let _ = fs::remove_dir_all(&directory);
+            fs::create_dir(&directory).is_ok() && write(paths, &directory)
+        };
+        let has_all = write(&paths);
+        for lost in &lost {
+            // One that fails is not to keep back the others.
+            let outcome = if has_all || write(&[lost.path]) {
+                self.put_back_file(lost, &directory.join(lost.path))
+            } else {
+                Err(io::ErrorKind::Other.into())
+            };
+            result.note(lost.path, outcome);
+        }
+        result
+    }
+
+    /// A new directory can be where a file was, so these have to go before anything comes back.
+    fn remove_new_files(&self, result: &mut PutBack) {
+        for place in &self.places {
+            let file = self.checkout.join(place.path);
+            let is_new = place.is_added || !matches!(place.before, Found::File(_));
+            if is_new && self.is_as_written(place.path) {
+                result.note(place.path, fs::remove_file(file));
+            } else if place.before == Found::Nothing
+                && is_directory(&self.directory.join(WRITTEN).join(place.path))
+                && fs::remove_dir(file).is_ok()
+            {
+                // Git has made it for a submodule.
+                result.has_changed = true;
+            }
+        }
+        // From the inside to the outside. One stays if the human has put something into it.
+        for directory in self.new_directories.iter().rev() {
+            result.has_changed |= fs::remove_dir(self.checkout.join(directory)).is_ok();
+        }
+        // An empty one that was where a file belongs, or that of a submodule.
+        for place in &self.places {
+            if place.before == Found::Directory
+                && find(self.checkout, place.path) == Some(Found::Nothing)
+            {
+                let made = fs::create_dir_all(self.checkout.join(place.path));
+                result.note(place.path, made);
+            }
+        }
+    }
+
+    /// The files that have to come back. Those that have no place any more are noted as left.
+    fn lost_files(&self, result: &mut PutBack) -> Vec<Lost<'a>> {
+        let mut lost = Vec::new();
+        // What is at the path of an added file belongs to an old one, if anything does: on some
+        // disks `a` and `A` are the same file.
+        for place in self.places.iter().filter(|place| !place.is_added) {
+            let Found::File(before) = place.before else {
+                continue;
+            };
+            let path = place.path;
+            let instead = match find(self.checkout, path) {
+                Some(Found::Nothing) => None,
+                // The human has put something into it, or a file where a directory was.
+                Some(Found::Directory) if fs::remove_dir(self.checkout.join(path)).is_ok() => None,
+                Some(Found::Directory) | None => {
+                    result.note(path, Err(io::ErrorKind::AlreadyExists.into()));
+                    continue;
+                }
+                Some(Found::File(now)) if self.is_new(path, before, now) => Some(now),
+                Some(Found::File(_)) => continue,
+            };
+            lost.push(Lost { path, instead });
+        }
+        lost
+    }
+
+    fn put_back_file(&self, lost: &Lost<'_>, old: &Path) -> io::Result<()> {
+        let file = self.checkout.join(lost.path);
+        let Some(instead) = lost.instead else {
+            fs::create_dir_all(file.parent().unwrap_or(self.checkout))?;
+            return match link_or_copy(old, &file) {
+                // The human has just made a new one.
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+                outcome => outcome,
+            };
+        };
+        if find(self.checkout, lost.path) != Some(Found::File(instead)) {
+            // They have just changed it.
+            return Ok(());
+        }
+        // This way it is never missing. It does not work from one disk to another.
+        fs::rename(old, &file).or_else(|_| {
+            fs::remove_file(&file)?;
+            link_or_copy(old, &file)
+        })
+    }
+
+    /// Whether Git has written the file that is there `now`.
+    ///
+    /// The old one can be the beginning of the new one, so what is in it does not always tell.
+    /// Neither does the identity: a disk soon uses the number of a file again, and the dates
+    /// of two files are the same if they are made within a few milliseconds.
+    fn is_new(&self, path: &Path, before: Identity, now: Identity) -> bool {
+        let written = self.directory.join(WRITTEN).join(path);
+        let is_complete = || {
+            written
+                .symlink_metadata()
+                .is_ok_and(|it| it.size() == now.size)
+        };
+        self.is_as_written(path) && (now != before || is_complete())
+    }
+
+    /// Whether this is a file with what Git has written there. If the disk is full, that is
+    /// only the beginning of it.
+    fn is_as_written(&self, path: &Path) -> bool {
+        let written = self.directory.join(WRITTEN).join(path);
+        matches!(find(self.checkout, path), Some(Found::File(_)))
+            && is_beginning(&self.checkout.join(path), &written).unwrap_or(false)
+    }
+}
+
+/// What is at `path`. `None` if a directory on the way there is none.
+fn find(checkout: &Path, path: &Path) -> Option<Found> {
+    match taken_place(checkout, path) {
+        None => Some(Found::Nothing),
+        Some(place) if place != path => None,
+        Some(_) => Some(match checkout.join(path).symlink_metadata() {
+            Ok(found) if found.is_dir() => Found::Directory,
+            Ok(found) => Found::File(Identity::of(&found)),
+            Err(_) => Found::Nothing,
+        }),
+    }
+}
+
+/// Where something is that stands in the way of `path`, or belongs to a file that goes away:
+/// at `path` itself, or at a directory on the way there that is none.
+pub(super) fn taken_place<'a>(checkout: &Path, path: &'a Path) -> Option<&'a Path> {
+    let on_the_way: Vec<&Path> = path.ancestors().collect();
+    // From the outside to the inside. The last ancestor of a relative path is empty.
+    for place in on_the_way.into_iter().rev().skip(1) {
+        let found = checkout.join(place).symlink_metadata().ok()?;
+        if place == path || !found.is_dir() {
+            return Some(place);
+        }
+    }
+    None
+}
+
+/// Whether it is one itself, and not just a link to one.
+fn is_directory(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|found| found.is_dir())
+}
+
+/// Give a file or a symbolic link a second name, or make a copy where that is not possible, such
+/// as on another disk. It fails if there is something at `to`.
+fn link_or_copy(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::hard_link(from, to) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => copy(from, to),
+        outcome => outcome,
+    }
+}
+
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    let found = from.symlink_metadata()?;
+    if found.is_symlink() {
+        return symlink(fs::read_link(from)?, to);
+    }
+    let mut copy = File::create_new(to)?;
+    let copied = io::copy(&mut File::open(from)?, &mut copy)
+        .and_then(|_| copy.set_permissions(found.permissions()));
+    copied.inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
+}
+
+/// Whether both are files of the same kind, and `whole` begins with what is in `part`.
+fn is_beginning(part: &Path, whole: &Path) -> io::Result<bool> {
+    let (found, expected) = (part.symlink_metadata()?, whole.symlink_metadata()?);
+    if found.file_type() != expected.file_type() {
+        return Ok(false);
+    }
+    if found.is_symlink() {
+        return Ok(fs::read_link(part)? == fs::read_link(whole)?);
+    }
+    // Some disks do not know this, and say the same about every file.
+    let is_executable = |it: &Metadata| it.mode() & 0o111 != 0;
+    let has_other_mode =
+        found.dev() == expected.dev() && is_executable(&found) != is_executable(&expected);
+    if !found.is_file() || has_other_mode || found.len() > expected.len() {
+        return Ok(false);
+    }
+    let (mut part, mut whole) = (File::open(part)?, File::open(whole)?);
+    let (mut some, mut same) = ([0; 16 * 1024], [0; 16 * 1024]);
+    loop {
+        let length = part.read(&mut some)?;
+        if length == 0 {
+            return Ok(true);
+        }
+        match whole.read_exact(&mut same[..length]) {
+            Ok(()) if some[..length] == same[..length] => {}
+            Err(error) if error.kind() != io::ErrorKind::UnexpectedEof => return Err(error),
+            // The human is writing to it now.
+            _ => return Ok(false),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt;
+
+    use tempfile::TempDir;
+
+    use crate::service::bundle::tests::everything_in;
+
+    /// A checkout, and what Git writes there of the old and the new commit.
+    struct Trial {
+        dir: TempDir,
+        checkout: PathBuf,
+    }
+
+    impl Trial {
+        /// Each file has its own name as its content, with `old` or `new` before it.
+        fn new(old: &[&str], new: &[&str]) -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let checkout = dir.path().join("checkout");
+            fs::create_dir(&checkout).expect("mkdir");
+            for file in old {
+                write(&checkout.join(file), &format!("old {file}"));
+            }
+            let trial = Self { dir, checkout };
+            fs::create_dir(trial.temporary().join(WRITTEN)).expect("mkdir");
+            for file in new {
+                trial.will_write(file);
+            }
+            trial
+        }
+
+        fn temporary(&self) -> &Path {
+            self.dir.path()
+        }
+
+        fn will_write(&self, file: &str) {
+            let place = self.temporary().join(WRITTEN).join(file);
+            write(&place, &format!("new {file}"));
+        }
+
+        /// What is there after `git` has been at it and all is put back, and how that went.
+        fn put_back(&self, changed: &[&str], added: &[&str], git: impl FnOnce(&Path)) -> PutBack {
+            self.put_back_with(changed, added, git, |_| true)
+        }
+
+        /// The same if Git can write only some of the old files again.
+        fn put_back_with(
+            &self,
+            changed: &[&str],
+            added: &[&str],
+            git: impl FnOnce(&Path),
+            can_write: impl Fn(&Path) -> bool,
+        ) -> PutBack {
+            let [changed, added] =
+                [changed, added].map(|it| it.iter().map(PathBuf::from).collect::<Vec<_>>());
+            let paths = (&changed[..], &added[..]);
+            let files = OldFiles::look(&self.checkout, paths, self.temporary());
+            git(&self.checkout);
+            files.put_back(|paths, to| {
+                assert!(!self.temporary().join(WRITTEN).exists(), "takes up room");
+                paths.iter().all(|path| {
+                    write(&to.join(path), &format!("old {}", path.display()));
+                    can_write(path)
+                })
+            })
+        }
+    }
+
+    fn write(file: &Path, content: &str) {
+        fs::create_dir_all(file.parent().expect("a directory")).expect("mkdir");
+        fs::write(file, content).expect("write");
+    }
+
+    /// As Git does it: the old file goes first.
+    fn replace(file: &Path, content: &str) {
+        fs::remove_file(file).expect("remove");
+        write(file, content);
+    }
+
+    fn read(file: &Path) -> String {
+        fs::read_to_string(file).expect("read")
+    }
+
+    const NOTHING: [PathBuf; 0] = [];
+
+    #[test]
+    fn everything_is_as_it_was_wherever_git_stopped() {
+        let old = ["a", "b", "goes", "deep/down/goes", "stays"];
+        for stopped_after in 0..=6 {
+            let trial = Trial::new(&old, &["a", "b", "new/one", "new/two"]);
+            write(&trial.checkout.join("notes"), "mine");
+            fs::create_dir(trial.checkout.join("empty")).expect("mkdir");
+            let before = everything_in(&trial.checkout);
+
+            let changed = ["a", "b", "deep/down/goes", "goes"];
+            let result = trial.put_back(&changed, &["new/one", "new/two"], |checkout| {
+                let steps: [&dyn Fn(); 6] = [
+                    &|| fs::remove_file(checkout.join("goes")).expect("remove"),
+                    &|| fs::remove_dir_all(checkout.join("deep")).expect("remove"),
+                    &|| replace(&checkout.join("a"), "new a"),
+                    // The disk is full.
+                    &|| replace(&checkout.join("b"), "ne"),
+                    &|| write(&checkout.join("new/one"), "new new/one"),
+                    &|| write(&checkout.join("new/two"), ""),
+                ];
+                steps.iter().take(stopped_after).for_each(|step| step());
+            });
+
+            assert!(everything_in(&trial.checkout) == before, "{stopped_after}");
+            assert_eq!(result.left, NOTHING);
+            assert_eq!(result.has_changed, stopped_after > 0);
+        }
+    }
+
+    #[test]
+    fn what_the_human_has_changed_meanwhile_stays() {
+        let trial = Trial::new(&["a", "b", "goes"], &["a", "b", "new/one", "new/two"]);
+        let changed = ["a", "b", "goes"];
+
+        let result = trial.put_back(&changed, &["new/one", "new/two"], |checkout| {
+            // Instead of what Git has written, after it, and where Git has not been.
+            replace(&checkout.join("a"), "mine");
+            fs::write(checkout.join("b"), "old b, and mine").expect("write");
+            replace(&checkout.join("goes"), "mine");
+            write(&checkout.join("new/one"), "new new/one, and mine");
+            write(&checkout.join("new/two"), "new new/two");
+            write(&checkout.join("new/three"), "mine");
+        });
+
+        assert!(result.has_changed);
+        assert_eq!(result.left, NOTHING);
+        let content = |file: &str| read(&trial.checkout.join(file));
+        assert_eq!(content("a"), "mine");
+        assert_eq!(content("b"), "old b, and mine");
+        assert_eq!(content("goes"), "mine");
+        assert_eq!(content("new/one"), "new new/one, and mine");
+        assert_eq!(content("new/three"), "mine");
+        assert!(!trial.checkout.join("new/two").exists());
+    }
+
+    /// Such as a changelog.
+    #[test]
+    fn a_file_that_only_gets_longer_is_not_taken_for_a_new_one() {
+        let trial = Trial::new(&["a"], &["b"]);
+        write(
+            &trial.temporary().join(WRITTEN).join("a"),
+            "old a, and more",
+        );
+
+        let result = trial.put_back(&["a"], &["b"], |_| ());
+
+        assert!(!result.has_changed);
+        assert_eq!(read(&trial.checkout.join("a")), "old a");
+    }
+
+    /// While Git writes the old files once more.
+    #[test]
+    fn what_the_human_changes_at_the_last_moment_stays() {
+        let trial = Trial::new(&["a", "goes"], &["a"]);
+        let git = |checkout: &Path| {
+            replace(&checkout.join("a"), "new a");
+            fs::remove_file(checkout.join("goes")).expect("remove");
+        };
+
+        let result = trial.put_back_with(&["a", "goes"], &[], git, |path| {
+            write(&trial.checkout.join(path), "mine");
+            true
+        });
+
+        assert_eq!(result.left, NOTHING);
+        assert_eq!(read(&trial.checkout.join("a")), "mine");
+        assert_eq!(read(&trial.checkout.join("goes")), "mine");
+    }
+
+    #[test]
+    fn a_directory_and_a_file_change_places() {
+        let trial = Trial::new(&["one", "two/file"], &["one/file", "two", "three"]);
+        fs::create_dir(trial.checkout.join("three")).expect("mkdir");
+        let before = everything_in(&trial.checkout);
+
+        let added = ["one/file", "three", "two"];
+        let result = trial.put_back(&["one", "two/file"], &added, |checkout| {
+            fs::remove_file(checkout.join("one")).expect("remove");
+            write(&checkout.join("one/file"), "new one/file");
+            fs::remove_dir_all(checkout.join("two")).expect("remove");
+            write(&checkout.join("two"), "new two");
+            fs::remove_dir(checkout.join("three")).expect("remove");
+            write(&checkout.join("three"), "new three");
+        });
+
+        assert!(everything_in(&trial.checkout) == before);
+        assert_eq!(result.left, NOTHING);
+    }
+
+    #[test]
+    fn what_has_no_place_any_more_is_named() {
+        let trial = Trial::new(&["one", "two/file"], &["one/file", "two"]);
+
+        let changed = ["one", "two/file"];
+        let result = trial.put_back(&changed, &["one/file", "two"], |checkout| {
+            fs::remove_file(checkout.join("one")).expect("remove");
+            write(&checkout.join("one/file"), "new one/file");
+            write(&checkout.join("one/notes"), "mine");
+            fs::remove_dir_all(checkout.join("two")).expect("remove");
+            write(&checkout.join("two"), "mine");
+        });
+
+        assert_eq!(result.left, changed.map(PathBuf::from));
+        assert!(!trial.checkout.join("one/file").exists());
+        assert_eq!(read(&trial.checkout.join("one/notes")), "mine");
+        assert_eq!(read(&trial.checkout.join("two")), "mine");
+    }
+
+    #[test]
+    fn a_file_that_git_cannot_write_again_does_not_keep_back_the_others() {
+        let trial = Trial::new(&["a", "b", "c"], &["a", "b", "c"]);
+        let tried = RefCell::new(Vec::new());
+        let git = |checkout: &Path| {
+            for file in ["a", "b", "c"] {
+                replace(&checkout.join(file), &format!("new {file}"));
+            }
+        };
+
+        let result = trial.put_back_with(&["a", "b", "c"], &[], git, |path| {
+            tried.borrow_mut().push(path.to_path_buf());
+            path != Path::new("b")
+        });
+
+        assert_eq!(result.left, [PathBuf::from("b")]);
+        assert!(result.has_changed);
+        let content = ["a", "b", "c"].map(|file| read(&trial.checkout.join(file)));
+        assert_eq!(content, ["old a", "new b", "old c"]);
+        // All at once first.
+        let tried = tried.into_inner();
+        assert_eq!(tried, ["a", "b", "a", "b", "c"].map(PathBuf::from));
+    }
+
+    #[test]
+    fn a_name_that_changed_only_its_case_comes_back() {
+        let trial = Trial::new(&["first"], &["First"]);
+
+        let result = trial.put_back(&["first"], &["First"], |checkout| {
+            fs::remove_file(checkout.join("first")).expect("remove");
+            write(&checkout.join("First"), "new First");
+        });
+
+        assert_eq!(result.left, NOTHING);
+        let names = fs::read_dir(&trial.checkout).expect("directory");
+        let names: Vec<_> = names
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["first"]);
+        assert_eq!(read(&trial.checkout.join("first")), "old first");
+    }
+
+    /// Where a file cannot have a second name.
+    #[test]
+    fn a_copy_is_like_the_file_and_overwrites_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let [file, link, to] = ["file", "link", "to"].map(|name| dir.path().join(name));
+        fs::write(&file, "content").expect("write");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o750)).expect("chmod");
+        symlink("nowhere", &link).expect("link");
+        for from in [&file, &link] {
+            copy(from, &to).expect("copy");
+            assert!(is_beginning(from, &to).expect("compare"));
+            assert!(is_beginning(&to, from).expect("compare"));
+            let [one, other] = [from, &to].map(|it| it.symlink_metadata().expect("metadata"));
+            assert_eq!(one.mode(), other.mode());
+            copy(from, &to).expect_err("there is something");
+            fs::remove_file(&to).expect("remove");
+        }
+        assert!(!is_beginning(&file, &link).expect("compare"));
+    }
+}
