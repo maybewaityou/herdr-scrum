@@ -37,4 +37,4 @@
 
 ## 卸载
 
-卸载插件之前,先用 `herdr-scrum watch uninstall` 移除[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)。
+卸载插件之前,先用 `herdr-scrum watch uninstall` 移除[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)。这台电脑连接了[同步服务](machines.zh-CN.md#移除机器)时,再运行 `herdr-scrum hub disconnect`。

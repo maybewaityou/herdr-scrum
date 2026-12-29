@@ -79,6 +79,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | The merge of an accepted item failed, unless the item [goes back to its agent](review-and-merge.md#unmerged) for it, or [Automatic Acceptance](review-and-merge.md#automatic-acceptance) could not accept an approved one | `[notifications] enabled` |
 | A Finalizer [stopped without a result](review-and-merge.md#when-a-finalizer-stops-without-a-result) | `[notifications] enabled` |
 | An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
+| The [hub](machines.md#when-something-is-wrong) does not accept this computer any more, or one of the two is too old | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 
@@ -118,13 +119,15 @@ herdr-scrum watch install
 This has launchd (macOS) or a systemd user timer (Linux) run a short process every
 minute, from now on and after every login. It syncs all boards like
 `sync --all-boards`, with automatic backups, and runs the Facilitator on the boards
-that have it on. It reads the configuration each time, so changes apply at once.
+that have it on. If this computer is connected to a [hub](machines.md), it then says that
+the computer is online and asks for the others. It reads the configuration each time, so
+changes apply at once.
 
 - You install it once. Plugin updates move it to the new version.
 - `watch status` shows whether it works, when it last ran and where its output is:
   in a log file on macOS, in the journal on Linux. If it does not work, `watch
   status` and `doctor` say why.
-- While Herdr is not running, it does nothing. A standup digest that became due in
+- While Herdr is not running, it leaves the boards alone. A standup digest that became due in
   the meantime follows later the same day.
 - It asks one Herdr session, the one you install it from, or the default session if
   you do so outside Herdr without `HERDR_SESSION`. The Facilitator looks at the items

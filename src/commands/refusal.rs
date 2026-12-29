@@ -77,6 +77,11 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Some(linked @ StoreError::WorkedOnHere { key, .. }) => {
             return Some(format!("{linked}; unlink it first (`item unlink {key}`)"));
         }
+        Some(unknown @ StoreError::MachineNotRegistered { name, .. }) => {
+            return Some(format!(
+                "{unknown}\n`hub invite {name}` on the first machine adds it"
+            ));
+        }
         Some(in_use @ StoreError::BoardInUse { .. }) => {
             return Some(format!(
                 "{in_use}\nwait until that is over, or end it first: close the editor, or use \

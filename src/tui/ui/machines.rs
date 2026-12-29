@@ -7,11 +7,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
 use super::dialogs::selected_text;
-use super::i18n::{fill, tr};
-use super::theme::{machine_colors, muted_text, red};
+use super::i18n::{fill, lasted_label, tr};
+use super::theme::{machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup, discard_question, draw_popup_list};
-use crate::tui::app::{BoardView, MachineChoice, MachinePicker, Modal};
+use crate::domain::Presence;
+use crate::tui::app::{BoardView, Lasted, MachineChoice, MachinePicker, Modal};
 
 /// Stands before the name of a Machine.
 pub(super) const MACHINE_MARK: &str = "▣ ";
@@ -48,6 +49,56 @@ fn hash(name: &str) -> u64 {
     })
 }
 
+/// The name of a Machine and, with a connection to the Hub, where it is.
+pub(super) fn machine_state(view: &BoardView, name: &str) -> String {
+    match presence_label(view, name) {
+        Some(presence) => format!("{name} · {presence}"),
+        None => name.to_string(),
+    }
+}
+
+/// What a card says about the Machine `name`: only what is wrong with the assignment.
+pub(super) fn machine_on_card(view: &BoardView, name: &str) -> String {
+    let presence = view.hub.as_ref().map(|hub| hub.presence(name, view.now));
+    match presence {
+        Some(Presence::NotRegistered) => machine_state(view, name),
+        _ => name.to_string(),
+    }
+}
+
+fn presence_label(view: &BoardView, name: &str) -> Option<String> {
+    let presence = view.hub.as_ref()?.presence(name, view.now);
+    Some(match presence {
+        Presence::Here => tr("this computer").to_string(),
+        Presence::Online => tr("online").to_string(),
+        Presence::Offline(lasted) => fill("offline {}", &[lasted_label(Lasted::of(lasted))]),
+        Presence::NeverConnected => tr("not connected yet").to_string(),
+        Presence::Unknown => tr("unknown").to_string(),
+        Presence::NotRegistered => tr("not registered").to_string(),
+    })
+}
+
+/// What there is to say below the names, and in which colour.
+fn note(view: &BoardView, picker: &MachinePicker) -> (String, Color) {
+    let lost = view.hub.as_ref().filter(|hub| !hub.is_current(view.now));
+    if let Some(at) = lost.and_then(|hub| hub.listed_at) {
+        let lasted = lasted_label(Lasted::of(view.now.duration_since(at)));
+        let text = "no contact with the hub for {}; `herdr-scrum hub status` says why";
+        return (fill(text, &[lasted]), yellow());
+    }
+    let rule = if picker.only_known {
+        "only machines that are registered with the hub; `herdr-scrum hub invite NAME` adds one"
+    } else {
+        "a name has 1 to 32 lowercase letters, digits or hyphens"
+    };
+    let color = if picker.is_refused() {
+        red()
+    } else {
+        muted_text()
+    };
+    (tr(rule).to_string(), color)
+}
+
 pub(super) fn draw_machines(
     frame: &mut Frame,
     view: &BoardView,
@@ -58,12 +109,7 @@ pub(super) fn draw_machines(
     const WIDTH: u16 = 60;
 
     let width = usize::from(WIDTH.min(area.width).saturating_sub(2));
-    let rule = tr("a name has 1 to 32 lowercase letters, digits or hyphens");
-    let color = if picker.is_refused() {
-        red()
-    } else {
-        muted_text()
-    };
+    let (rule, color) = note(view, picker);
     let rule = wrapped([Line::styled(rule, Style::default().fg(color))], width);
     // All names count, so that the popup keeps its size while one is typed. One row is for
     // a new name, or for none.
@@ -109,6 +155,10 @@ pub(super) fn draw_machines(
         match choice {
             MachineChoice::Known(name) => {
                 line.push_span(named(name));
+                if let Some(presence) = presence_label(view, name) {
+                    let presence = format!("  {presence}");
+                    line.push_span(Span::styled(presence, style.fg(muted_text())));
+                }
                 if picker.current.contains(*name) {
                     let now = format!("  {}", tr("(now)"));
                     line.push_span(Span::styled(now, style.fg(muted_text())));
@@ -139,6 +189,143 @@ pub(super) fn draw_machines(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use jiff::{SignedDuration, Timestamp};
+
+    use crate::domain::HubLink;
+    use crate::tui::ui::draw;
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
+    use crate::tui::ui::test_support::*;
+
+    fn now() -> Timestamp {
+        "2026-12-28T12:00:00Z".parse().expect("a time")
+    }
+
+    /// An item that is assigned to `name`, with the list of the Machines on it.
+    fn picking(name: &str, hub: Option<HubLink>) -> BoardView {
+        let mut view = sample_view();
+        view.items[0].machine = Some(name.to_string());
+        view.machines = [name.to_string()].into();
+        view.now = now();
+        let known = ["air", "mini", "studio", "vps"].map(str::to_string);
+        let picker = MachinePicker::new(
+            vec!["S-1".to_string()],
+            known.into(),
+            [name.to_string()].into(),
+        );
+        view.machine_picker = Some(MachinePicker {
+            only_known: hub.is_some(),
+            ..picker
+        });
+        view.hub = hub;
+        view
+    }
+
+    /// What is inside the frame of the list, without the input.
+    fn list(view: &BoardView) -> Vec<String> {
+        let cells = screen_cells(120, 30, |frame| draw(frame, view));
+        // The popup is 60 columns wide and in the middle.
+        let rows = cells.iter().map(|row| row[30..90].concat());
+        let rows = rows.skip_while(|row| !row.starts_with("╭ Assign"));
+        let rows = rows.skip(2).take_while(|row| !row.starts_with('╰'));
+        rows.map(|row| row.trim_matches(['│', ' ']).to_string())
+            .collect()
+    }
+
+    #[test]
+    fn the_list_says_where_each_machine_is() {
+        let connected = |change: fn(&mut HubLink)| {
+            let mut link = HubLink::sample(now());
+            change(&mut link);
+            picking("air", Some(link))
+        };
+        let rule = [
+            "only machines that are registered with the hub;",
+            "`herdr-scrum hub invite NAME` adds one",
+        ];
+        assert_eq!(
+            list(&connected(|_| {})),
+            [
+                "▸ ▣ air  online  (now)",
+                "▣ mini  this computer",
+                "▣ studio  offline 12m",
+                "▣ vps  not connected yet",
+                "cancel the assignment",
+                rule[0],
+                rule[1],
+            ]
+        );
+        // The Hub was not reached for two hours, so nobody knows who is there now.
+        let lost = connected(|link| link.listed_at = Some(now() - SignedDuration::from_hours(2)));
+        assert_eq!(
+            list(&lost),
+            [
+                "▸ ▣ air  unknown  (now)",
+                "▣ mini  this computer",
+                "▣ studio  unknown",
+                "▣ vps  not connected yet",
+                "cancel the assignment",
+                "no contact with the hub for 2h; `herdr-scrum hub status`",
+                "says why",
+            ]
+        );
+        assert_eq!(
+            list(&picking("air", None)),
+            [
+                "▸ ▣ air  (now)",
+                "▣ mini",
+                "▣ studio",
+                "▣ vps",
+                "cancel the assignment",
+                "a name has 1 to 32 lowercase letters, digits or hyphens",
+            ],
+            "without a hub as ever"
+        );
+    }
+
+    #[test]
+    fn a_card_only_says_that_its_machine_is_not_registered() {
+        let link = Some(HubLink::sample(now()));
+        for (hub, name, card, details) in [
+            (&link, "studio", "studio", "studio · offline 12m"),
+            (&link, "mini", "mini", "mini · this computer"),
+            (&link, "old", "old · not registered", "old · not registered"),
+            (&None, "old", "old", "old"),
+        ] {
+            let view = picking(name, hub.clone());
+            assert_eq!(machine_on_card(&view, name), card);
+            assert_eq!(machine_state(&view, name), details);
+        }
+        let view = picking("old", link);
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let texts = ["air", "studio", "vps", "mini", "old"].map(|name| machine_state(&view, name));
+        TEST_LOCALE.set(None);
+        assert_eq!(
+            texts,
+            [
+                "air · 在线",
+                "studio · 离线 12分钟",
+                "vps · 还没有连接过",
+                "mini · 这台电脑",
+                "old · 没有登记"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_board_is_drawn_again_when_a_machine_goes_offline_or_stays_so() {
+        let mut view = picking("air", Some(HubLink::sample(now())));
+        let mut after = |seconds| view.advance_to(now() + SignedDuration::from_secs(seconds));
+        assert!(!after(59));
+        assert!(after(60), "offline for 13 minutes");
+        assert!(after(120));
+        assert!(!after(150));
+        assert!(after(151), "the list is old");
+        assert!(!after(3600));
+
+        let mut view = picking("air", None);
+        assert!(!view.advance_to(now() + SignedDuration::from_hours(1)));
+    }
 
     fn colors_of(names: &[&str]) -> Vec<usize> {
         let color = |name: &&str| color_of(name, names.iter().copied(), 6);

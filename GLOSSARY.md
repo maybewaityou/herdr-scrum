@@ -107,6 +107,14 @@ _Avoid_: Server, master, primary
 The service through which **Machines** see the same **Board** and pass **Dispatches**, reports and commits to each other. It keeps and forwards them, and decides nothing. In Chinese it is 同步服务.
 _Avoid_: Server, backend, cloud
 
+**First Machine**:
+The **Machine** that made the key with which all of them sign what they send each other. Only it can add and remove others. There is one at a time, and it need not be a **Main Machine**. In Chinese it is 第一台机器.
+_Avoid_: Admin, owner, root machine
+
+**Connection Code**:
+What makes a computer a **Machine**, in one text to paste: the address of the **Hub**, the name of the **Machine**, its token and the signing key. Whoever has it can act as that **Machine**. The code of the **First Machine** comes from the **Hub**, which never sees the key, so it has none. In Chinese it is 连接码.
+_Avoid_: Invitation link, password, pairing code
+
 **Shared Board**:
 A **Board** that the human has chosen to show on other **Machines**. Any other board never leaves its computer. In Chinese it is 共享看板.
 _Avoid_: Remote board, team board, public board

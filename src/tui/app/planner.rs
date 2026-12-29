@@ -248,6 +248,18 @@ impl App {
             return;
         }
 
+        let plan = &preview.plan;
+        let (new, reused) = (plan.new_items(), plan.reused_items());
+        if let Err(error) = self.store.guard_plan_machines(self.board.id, &new, &reused) {
+            let reason = self.explain(&error.into());
+            self.view.planner_preview = None;
+            self.view.planner.note(
+                ChatRole::Error,
+                status_text!("could not create the sprint: {}", reason),
+            );
+            return;
+        }
+
         let name = format!("sprint-{}", ZonedDateTime::now().strftime("%Y-%m-%d"));
 
         // Persist the requirements document before touching SQLite. If the
@@ -355,6 +367,7 @@ mod tests {
     use jiff::ZonedDateTime;
 
     use crate::domain::{ItemKind, Status};
+    use crate::store::connect_to_sample_hub;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{ChatRole, PlannerPreview, new_planner_session};
     use crate::tui::app::{PlannerResult, PlannerTurn};
@@ -606,6 +619,43 @@ mod tests {
         let doc = repo.path().join("docs/requirements").join(name);
         assert_eq!(std::fs::read_to_string(doc).unwrap(), "# Spec\n\nBody\n");
         assert!(app.view.status.contains("requirements: docs/requirements/"));
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_plan_for_an_unknown_machine_leaves_nothing_behind() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut app = test_app();
+        app.board.repo_root = Some(repo.path().display().to_string());
+        connect_to_sample_hub(&mut app.store);
+        let plan = |machine: &str| {
+            let text = format!(
+                r##"{{"goal":"ship it","days":7,"requirements":"# Spec","items":[
+                    {{"title":"Do it","machine":"{machine}"}}]}}"##
+            );
+            let plan = crate::service::parse_plan(&text, 14).expect("plan");
+            Some(PlannerPreview {
+                plan,
+                scroll: Default::default(),
+            })
+        };
+        app.view.planner_open = true;
+        app.view.planner_preview = plan("new");
+        app.accept_planner_plan();
+
+        assert!(!repo.path().join("docs").exists());
+        assert!(app.store.current_sprint(app.board.id).unwrap().is_none());
+        assert!(app.view.planner_preview.is_none() && app.view.planner_open);
+        let message = app.view.planner.messages.last().expect("a message");
+        assert_eq!(message.role, ChatRole::Error);
+        assert_eq!(
+            message.text,
+            "could not create the sprint: no machine named new is registered with the hub; \
+             there are: air, mini, studio, vps"
+        );
+
+        app.view.planner_preview = plan("air");
+        app.accept_planner_plan();
         assert!(app.store.current_sprint(app.board.id).unwrap().is_some());
     }
 

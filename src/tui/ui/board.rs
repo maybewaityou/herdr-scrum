@@ -13,7 +13,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use super::boards::work_elsewhere;
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
-use super::machines::{MACHINE_MARK, machine_color};
+use super::machines::{MACHINE_MARK, machine_color, machine_on_card};
 use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
 use super::wrap::{clamped, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
@@ -434,7 +434,10 @@ fn card_lines(
         CARD_INDENT
     };
     let machine = item.machine.as_ref();
-    let machine = machine.map(|name| (MACHINE_MARK, name.clone(), machine_color(view, name)));
+    let machine = machine.map(|name| {
+        let color = machine_color(view, name);
+        (MACHINE_MARK, machine_on_card(view, name), color)
+    });
     for (mark, text, color) in machine.into_iter().chain(card_states(view, item)) {
         let style = style.fg(color);
         let first = Span::styled(format!("{indent}{mark}"), style);

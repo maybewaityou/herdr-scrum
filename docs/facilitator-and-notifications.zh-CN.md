@@ -60,6 +60,7 @@ standup_at = "off"
 | 接受后合并失败([自动退回给 Agent](review-and-merge.zh-CN.md#unmerged) 时不通知),或[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)没能接受审核通过的工作项 | `[notifications] enabled` |
 | 收尾 Agent [没有结果就停下](review-and-merge.zh-CN.md#收尾-agent-没有结果就停下) | `[notifications] enabled` |
 | [启动队列](working-with-agents.zh-CN.md#排队启动)里的工作项没能启动 | `[notifications] enabled` |
+| [同步服务](machines.zh-CN.md#出问题时)不再接受这台电脑,或者两者之一版本太旧 | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
 
@@ -86,11 +87,11 @@ command = "my-notifier"
 herdr-scrum watch install
 ```
 
-安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。每次都会重新读取配置,所以改动马上生效。
+安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。这台电脑连接了[同步服务](machines.zh-CN.md)时,它接着告诉同步服务这台电脑在线,并取得其他机器的情况。每次都会重新读取配置,所以改动马上生效。
 
 - 只需安装一次。插件更新后,它会改用新版本。
 - `watch status` 显示它是否正常、上次什么时候运行、输出在哪里:macOS 是日志文件,Linux 是 journal。如果它不正常,`watch status` 和 `doctor` 会说明原因。
-- Herdr 没有运行时,它什么都不做。这期间到点的站会摘要会在当天晚些时候补发。
+- Herdr 没有运行时,它不处理看板。这期间到点的站会摘要会在当天晚些时候补发。
 - 它只询问一个 Herdr 会话:你在哪个会话里安装,就是哪个;在 Herdr 之外安装、又没有设置 `HERDR_SESSION` 时是默认会话。Facilitator 会检查所有会话的工作项。
 - 它按安装时那个 shell 的 `PATH` 查找 `herdr`、`git` 和你的通知命令。如果其中之一换了位置,重新运行 `watch install`。
 - 在 Linux 上,用户定时器只在你登录期间运行;用 `loginctl enable-linger` 可以让它一直运行。

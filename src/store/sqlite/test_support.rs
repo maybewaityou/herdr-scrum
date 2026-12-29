@@ -8,7 +8,7 @@ use super::Store;
 use super::agents::this_server;
 use super::finalize::NewFinalize;
 use super::reviews::NewReview;
-use crate::domain::{Board, Item, ItemFinalize, ItemKind, ItemReview, NewItem, Status};
+use crate::domain::{Board, HubLink, Item, ItemFinalize, ItemKind, ItemReview, NewItem, Status};
 
 pub(super) fn store() -> Store {
     Store::open_in_memory().expect("in-memory store")
@@ -25,6 +25,15 @@ pub(super) fn board(store: &mut Store) -> Board {
     store
         .get_or_create_board("demo", "Demo", None)
         .expect("board")
+}
+
+/// Connect to the Hub as in [`HubLink::sample`].
+pub fn connect_to_sample_hub(store: &mut Store) {
+    let link = HubLink::sample(jiff::Timestamp::now());
+    let (id, name) = (&link.machine_id, &link.name);
+    store
+        .connect_hub(id, name, link.can_invite, &link.machines)
+        .expect("connect");
 }
 
 pub(super) fn new_item(title: &str, points: Option<u32>) -> NewItem {

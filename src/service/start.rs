@@ -161,7 +161,7 @@ pub(super) fn guard_start(
         let status = item.status;
         return Err(Refusal::StartOutsideReady { key, status }.into());
     }
-    guard_assignment(item)?;
+    guard_assignment(store, item)?;
     if store
         .queued_start(item)?
         .is_some_and(|queued| queued.is_starting())
@@ -171,11 +171,15 @@ pub(super) fn guard_start(
     guard_blockers(store, board, &item.key, Status::InProgress, force)
 }
 
-/// No agent of this computer may work on an item that is assigned to a Machine.
-pub(super) fn guard_assignment(item: &Item) -> anyhow::Result<()> {
+/// No agent of this computer may work on an item that is assigned to another Machine.
+/// Which one this is, only the connection to the Hub says.
+pub(super) fn guard_assignment(store: &Store, item: &Item) -> anyhow::Result<()> {
     let Some(machine) = item.machine.clone() else {
         return Ok(());
     };
+    if store.is_this_machine(&machine)? {
+        return Ok(());
+    }
     let key = item.key.clone();
     Err(Refusal::AssignedToMachine { key, machine }.into())
 }
@@ -367,7 +371,7 @@ fn guard_launch(
             if rework.by == ReworkBy::AutomaticReview {
                 store.guard_returning(item)?;
             }
-            guard_assignment(item)?;
+            guard_assignment(store, item)?;
             guard_rework(store, board, item, force)
         }
         Occasion::ByHand => guard_start(store, board, item, force),
@@ -571,11 +575,12 @@ fn launch(
     };
     // A human may have taken it out of the queue, or assigned it, while the agent booted.
     let still_wanted = || match occasion {
-        // One in the queue cannot be assigned.
+        // One in the queue cannot be assigned to another Machine.
         Occasion::Turn(turn) => guard_turn(store, board, &item, turn),
         Occasion::ByHand | Occasion::Rework(_) => {
             let now = store.get_item(board.id, &item.key)?;
-            now.as_ref().map_or(Ok(()), guard_assignment)
+            now.as_ref()
+                .map_or(Ok(()), |now| guard_assignment(store, now))
         }
     };
     let booted = boot.start().and_then(|()| still_wanted());

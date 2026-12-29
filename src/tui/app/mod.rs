@@ -349,6 +349,7 @@ impl App {
         self.view.no_items = items.is_empty() && !self.store.has_items(self.board.id)?;
         self.view.refresh_items(items);
         self.view.machines = self.store.assigned_machines(self.board.id)?;
+        self.view.hub = self.store.hub()?;
         self.view.unsaved = unsaved_items(&unsaved_dir(), &self.board, &self.view.items);
         let sprint = self.view.viewed_sprint();
         let progress = sprint.map(|sprint| self.store.sprint_progress(sprint));

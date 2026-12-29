@@ -1,8 +1,6 @@
 pub mod migrations;
 pub mod sqlite;
 
-#[cfg(test)]
-pub use sqlite::link_in_session;
 pub use sqlite::{
     AgentStateUpdate, AgentSyncChange, EntryVerdicts, FirstStep, ItemDependency, ItemEdit,
     ItemFilter, ItemTiming, NewAgentLink, NewFinalize, NewMerge, NewQueuedStart, NewReport,
@@ -10,3 +8,5 @@ pub use sqlite::{
     RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter, Store, StoreError,
     TakeOver, Unmerged,
 };
+#[cfg(test)]
+pub use sqlite::{connect_to_sample_hub, link_in_session};

@@ -27,8 +27,8 @@ esac
 "#;
 
 /// A home directory with one board, `demo`, that has the Facilitator on.
-struct Home {
-    temp: tempfile::TempDir,
+pub struct Home {
+    pub temp: tempfile::TempDir,
 }
 
 /// How the scheduler would start the job.
@@ -38,7 +38,7 @@ struct Job {
 }
 
 impl Home {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let home = Self {
             temp: tempfile::tempdir().expect("tempdir"),
         };
@@ -61,17 +61,17 @@ impl Home {
         home
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub fn path(&self, name: &str) -> PathBuf {
         self.temp.path().join(name)
     }
 
     /// The notifier is on PATH, but only on that of the user.
-    fn configure(&self, config: &str) {
+    pub fn configure(&self, config: &str) {
         let notifications = "[notifications]\ncommand = \"notifier\"\n";
         write_config(&self.path("config"), &format!("{notifications}{config}\n"));
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    pub fn command(&self, args: &[&str]) -> Command {
         let mut command = herdr_scrum();
         command
             .args(args)
@@ -92,17 +92,17 @@ impl Home {
         command
     }
 
-    fn run(&self, args: &[&str]) -> Output {
+    pub fn run(&self, args: &[&str]) -> Output {
         self.command(args).output().expect("run herdr-scrum")
     }
 
-    fn ok(&self, args: &[&str]) -> String {
+    pub fn ok(&self, args: &[&str]) -> String {
         let output = self.run(args);
         assert!(output.status.success(), "{args:?}: {output:?}");
         String::from_utf8(output.stdout).expect("utf-8")
     }
 
-    fn status(&self) -> Value {
+    pub fn status(&self) -> Value {
         serde_json::from_str(&self.ok(&["watch", "status", "--json"])).expect("json")
     }
 
@@ -114,7 +114,7 @@ impl Home {
     }
 
     /// Do what the scheduler does every minute.
-    fn tick(&self) -> Output {
+    pub fn tick(&self) -> Output {
         let job = self.job();
         Command::new(&job.command[0])
             .args(&job.command[1..])
@@ -126,7 +126,7 @@ impl Home {
             .expect("run the job")
     }
 
-    fn notifications(&self) -> String {
+    pub fn notifications(&self) -> String {
         fs::read_to_string(self.path("notifications")).unwrap_or_default()
     }
 }

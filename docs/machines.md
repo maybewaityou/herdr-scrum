@@ -1,0 +1,142 @@
+# Several machines
+
+[← README](../README.md) · **English** | [简体中文](machines.zh-CN.md)
+
+You can connect your computers to each other through a small service that you run
+yourself, the hub. It is the project `herdr-scrum-hub`, whose README says how to run it.
+
+For now this shows which of your machines are online, and makes sure that items are only
+[assigned](commands.md#machines) to machines that exist. Your boards stay on this computer,
+and nothing is sent to another one yet. Without a hub everything works as before, and
+herdr-scrum sends no requests.
+
+## Supported systems
+
+| System | |
+|---|---|
+| macOS | supported |
+| Linux | supported, with systemd for the background timer |
+| Windows | in WSL 2, as on Linux; nobody has tried it on a real Windows computer yet |
+
+In WSL 2, systemd has to be on, because the background timer needs it. Put this into
+`/etc/wsl.conf`, then run `wsl --shutdown` in Windows and open the distribution again:
+
+```ini
+[boot]
+systemd=true
+```
+
+Install Herdr, herdr-scrum and your agents inside WSL, and keep the repositories there.
+
+## Connect the first machine
+
+1. On the web page of the hub, register the first machine. That gives you a connection
+   code, which starts with `hsc1.`.
+2. On that computer, run this and paste the code:
+
+   ```bash
+   herdr-scrum hub connect -
+   ```
+
+3. Install the [background timer](facilitator-and-notifications.md#background-timer), if you
+   have not yet. Every minute it tells the hub that this computer is there; without it, the
+   others see it as offline.
+
+   ```bash
+   herdr-scrum watch install
+   ```
+
+`hub connect CODE` works as well, but leaves the code in the history of your shell. With
+`-` it is read from the standard input, also from a pipe such as `pbpaste |`.
+
+The first machine makes the key with which your machines will sign what they send each
+other. Only this machine can add and remove others. If you lose it, register another first
+machine on the web page; the hub then no longer accepts the old one. The new one has another
+key, so `hub revoke` and `hub invite` each of the others again.
+
+## Add another machine
+
+On the first machine, choose a name of 1 to 32 lowercase letters, digits or hyphens:
+
+```bash
+herdr-scrum hub invite mini
+```
+
+This prints the connection code of `mini`. **The code is a key**: whoever has it can connect
+as `mini`. It is only shown once, so pass it on in a way that nobody else can read, such as
+your password manager, and do not keep it. `herdr-scrum hub invite mini | pbcopy` puts it
+into the clipboard without showing it.
+
+On the other computer, run `herdr-scrum hub connect -`, paste the code, and install the
+background timer as above. If the code got lost, run `hub revoke mini` and invite it again.
+
+## See your machines
+
+```console
+$ herdr-scrum hub status
+hub: https://hub.example.com
+  this computer: mac
+  machines:
+    mac   macos-aarch64  0.4.0  this computer
+    mini  macos-aarch64  0.4.0  offline 12m
+    vps   -              -      not connected yet
+```
+
+- A machine is offline when the hub has not heard from it for two and a half minutes. Its
+  agents may still be at work.
+- `hub status` asks the hub at that moment. The board shows what the background timer heard
+  last, and `unknown` if that was more than two and a half minutes ago.
+- `--json` has the same for programs. Neither shows the token or the key.
+
+## Assign items
+
+Once this computer is connected, an item can only be assigned to a machine that the hub
+knows, in the CLI, on the board and in a plan.
+
+- `M` on the board lists all your machines, and says which are online.
+- An item that is assigned to this computer can be started here, as if it were not assigned.
+- Items that were assigned to another name before keep it. They are marked `not registered`
+  on the card, in the details, in `item show` and in `item list`. So are the items of a
+  machine that you revoke.
+
+## Remove a machine
+
+On the first machine, `hub revoke` has the hub accept nothing any more from another one:
+
+```bash
+herdr-scrum hub revoke mini
+```
+
+On any machine, `hub disconnect` deletes its token and its key. It does not tell the hub,
+which goes on listing the machine until you revoke it:
+
+```bash
+herdr-scrum hub disconnect
+```
+
+## The token and the key
+
+Both are only in the file `hub.json` in the state directory, next to the database, and only
+your user can read it. They are not in the database, in backups, in logs or in any output.
+A backup of a board does not contain the connection either.
+
+The hub needs an `https` address with a certificate that browsers accept. `http` only works
+for a hub on the same computer, because the token would cross the network unencrypted.
+
+## When something is wrong
+
+`herdr-scrum doctor` and `herdr-scrum hub status` ask the hub and say what is wrong:
+
+| What they say | What to do |
+|---|---|
+| The hub cannot be reached, or did not answer in time | Check the network, and whether the hub runs. The background timer tries again every minute. |
+| The certificate of the hub is not valid | Renew it, or correct the clock of this computer. |
+| The hub does not accept this computer any more | It was revoked. Get a new code and run `hub connect` again. |
+| herdr-scrum or the hub is too old | Update the one that is named, then run `hub status`. |
+| The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
+
+- A hub that does not answer never holds up your boards: the background timer syncs them
+  first, and then gives the hub 5 seconds.
+- When only you can solve it, because the machine was revoked or a version is too old, the
+  timer stops asking and [tells you once](facilitator-and-notifications.md#notifications). It
+  goes on after `hub connect`, `hub status` or an update has helped.

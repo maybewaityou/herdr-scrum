@@ -75,6 +75,11 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
             agent,
             keymap.label(KeyAction::Unlink)
         ),
+        StoreError::MachineNotRegistered { name, registered } => status_text!(
+            "no machine named {} is registered with the hub; there are: {}",
+            name,
+            registered.join(", ")
+        ),
         StoreError::ReviewAlreadyPending(key) | StoreError::PendingReviewBlocksFinalize(key) => {
             status_text!(
                 "{} is being reviewed already; wait for the verdict, \
