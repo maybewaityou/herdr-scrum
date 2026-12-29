@@ -416,6 +416,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   tries again at once. If the worktree cannot be prepared, the item is in Review and waits for
   you. A report that comes after you have taken the item back changes nothing; the history says
   where its commits are kept. The database moves to schema v46.
+- `item prompt` and `p` reach an agent that works on another machine. They return at once and say
+  which machine it is, as in `sent to mini, where the agent of S-12 works`, and for how long it
+  has been offline. The messages arrive there in their order, each of them once, even if a
+  computer is switched off in between. If the agent cannot get one, because it is Waiting for
+  Approval, has exited or its Herdr session is not open, the board and a notification say so,
+  the history has the reason (`prompt_not_delivered`), and `p` brings the text back; it is not
+  sent again by itself. `item focus` and `f` say on which machine the agent is and how to get to
+  it there, and `D` that the code is still there until its commits have come. For agents on this
+  computer nothing changes. The database moves to schema v47.
 - `item take-back KEY`, or `M` on the board, takes an item back from the machine that works on it,
   also while that one is offline. The item is Ready and not assigned, so it can start here or go
   to another machine. The other machine stops the agent once it hears of it, and keeps the

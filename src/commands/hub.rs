@@ -14,6 +14,7 @@ use crate::config::Config;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{HubLink, JoinedBoard, MessageStatus, Presence, SharedBoard};
 use crate::output;
+use crate::service::deliver_prompts;
 use crate::service::finished_elsewhere::{self, CleanedUp, Kept};
 use crate::service::hub::{self, HubStatus, NotStopped};
 use crate::service::joined_boards::JoinedStatus;
@@ -35,6 +36,7 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::CleanUp => clean_up(),
         HubCommand::Rework(args) => rework(&args),
         HubCommand::Run => stay_connected(),
+        HubCommand::Deliver(args) => deliver_prompts(&mut open()?, args.item),
     }
 }
 

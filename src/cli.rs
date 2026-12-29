@@ -1439,6 +1439,15 @@ pub enum HubCommand {
     Rework(HubReworkArgs),
     /// Stay connected to the hub; launchd or systemd runs this
     Run,
+    /// Hand what has arrived from the main machine to the agent of an item
+    #[command(hide = true)]
+    Deliver(HubDeliverArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HubDeliverArgs {
+    /// The id of the item in the database
+    pub item: i64,
 }
 
 #[derive(Debug, Args)]

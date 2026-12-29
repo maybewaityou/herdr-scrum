@@ -2,19 +2,19 @@
 
 use serde_json::{Value, json};
 
-use super::Handler;
-use super::agents;
 use super::base::{self, BASE};
 use super::commits::HAS;
 use super::not_started::{not_started, start_not_understood};
 use super::report::report;
 use super::rework::rework;
-use super::start;
 use super::started::started;
 use super::stop::{let_go, stop};
+use super::{Handler, agents, prompts, start};
 use crate::config::Config;
 use crate::domain::dispatch::{NOT_STARTED, REWORK, START, STARTED, STOP};
-use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Outcome, REPORT};
+use crate::domain::{
+    Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, NewMessage, Outcome, PROMPT, REPORT,
+};
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
 use crate::service::finished_elsewhere;
@@ -27,11 +27,20 @@ pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        let is_known = matches!(
-            kind,
-            BASE | HAS | START | STARTED | NOT_STARTED | REWORK | STOP | REPORT | NOT_UNDERSTOOD
-        );
-        format == MESSAGE_FORMAT && (is_known || agents::is_known(kind))
+        let known = [
+            BASE,
+            HAS,
+            START,
+            STARTED,
+            NOT_STARTED,
+            REWORK,
+            STOP,
+            REPORT,
+            NOT_UNDERSTOOD,
+            PROMPT,
+            NOT_DELIVERED,
+        ];
+        format == MESSAGE_FORMAT && (known.contains(&kind) || agents::is_known(kind))
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
@@ -58,6 +67,8 @@ impl Handler for Handlers {
             STOP => stop(message, handling),
             REWORK => rework(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
+            PROMPT => prompts::received(message, handling),
+            NOT_DELIVERED => prompts::not_delivered(message, handling),
             kind if agents::is_known(kind) => agents::handle(message, handling),
             _ => Ok(Outcome::NotUnderstood),
         }
@@ -96,6 +107,7 @@ impl Handler for Handlers {
         received::start_waiting(store);
         received_rework::begin(store);
         arrived_reports::begin(store, config);
+        prompts::begin_work(store, config);
     }
 }
 
@@ -128,6 +140,7 @@ fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreErro
 /// Another Machine does not know what a message from here means.
 fn not_understood(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
     start_not_understood(message, handling)?;
+    prompts::not_understood(message, handling)?;
     let from = handling.machine_name(&message.from)?;
     let from = from.unwrap_or_else(|| "an unknown machine".to_string());
     let version = match &message.payload["program_version"] {

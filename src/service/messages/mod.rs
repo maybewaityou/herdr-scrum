@@ -18,6 +18,7 @@ pub(super) mod commits;
 pub(super) mod files;
 mod handlers;
 mod not_started;
+pub(super) mod prompts;
 mod report;
 mod rework;
 mod start;
@@ -289,6 +290,7 @@ impl<'a> Exchange<'a> {
                 text
             }
         };
+        prompts::refused(store, message, error)?;
         Ok(store.message_is_refused(&message.id, text)?)
     }
 

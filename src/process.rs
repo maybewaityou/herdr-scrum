@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
 /// Like [`Command::spawn`], but only one process is started at a time.
 ///
@@ -45,14 +45,20 @@ pub fn status(command: &mut Command) -> io::Result<ExitStatus> {
 /// Have this program run with `args`, in a process of its own that may outlive this one.
 /// Nobody waits for it, or sees what it prints.
 pub fn begin_apart(args: &[&str]) -> io::Result<()> {
-    let mut command = Command::new(std::env::current_exe()?);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0);
-    let mut child = spawn(&mut command)?;
+    start_detached(Command::new(std::env::current_exe()?).args(args))
+}
+
+/// Start `command` without any input or output, and leave it alone: it goes on when this
+/// process ends or gets a signal from its terminal.
+pub fn start_detached(command: &mut Command) -> io::Result<()> {
+    let mut child = spawn(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0),
+    )?;
+    // Until somebody has asked how it has ended, the system keeps it in its list.
     std::thread::spawn(move || child.wait());
     Ok(())
 }
@@ -120,6 +126,12 @@ impl Running {
     /// Kill it, but not what it has started.
     pub fn kill(&mut self) {
         let _ = self.child.kill();
+        let _ = self.wait();
+    }
+
+    /// Kill it with all that it has started. It has to have a process group of its own.
+    pub fn kill_group(&mut self) {
+        let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
         let _ = self.wait();
     }
 }
@@ -216,7 +228,7 @@ mod tests {
     use super::*;
 
     use std::io::Write;
-    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::os::unix::process::ExitStatusExt;
     use std::path::Path;
     use std::time::Instant;
 
@@ -352,6 +364,27 @@ mod tests {
                 assert!(run.join().expect("run").success(), "it was alone");
             }
         });
+    }
+
+    #[test]
+    fn a_detached_process_is_on_its_own_and_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Its output would have to go somewhere, and it cannot wait for any input.
+        let script =
+            "echo out; cat; echo $$ >new; mv new pid; until [ -e go ]; do sleep 0.01; done";
+        let started = Instant::now();
+        start_detached(sh(script).current_dir(dir.path())).expect("start");
+        let pid = loop {
+            if let Some(pid) = pid_in(&dir.path().join("pid")) {
+                break pid;
+            }
+            assert!(started.elapsed() < LONG, "it did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // A signal from the terminal goes to the group of this process.
+        assert_eq!(rustix::process::getpgid(Some(pid)).expect("its group"), pid);
+        std::fs::write(dir.path().join("go"), "").expect("let it end");
+        assert_gone(pid);
     }
 
     /// The unit tests as well: they run next to each other in one process.

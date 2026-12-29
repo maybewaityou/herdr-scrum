@@ -299,6 +299,32 @@ herdr-scrum item take-in S-12
 
 **来得太晚时**,也就是你已经[收回了工作项](#收回工作项),或者重新派了出去,报告不会改变任何东西。它记在工作项的历史里,并写明提交保存在哪里,例如 `refs/scrum/incoming/s-12-0b0e5c1a`。在 `git log` 和 `git merge` 里,它可以像分支名一样使用。
 
+### 给那里的 Agent 发消息
+
+不管 Agent 在哪台机器上工作,主机上的 `item prompt` 和 `p` 都能给它发消息:
+
+```console
+$ herdr-scrum item prompt S-12 "先提交再继续"
+sent to mini, where the agent of S-12 works
+```
+
+- 消息在主机上记下以后,命令马上结束。对方离线时会说明离线了多久,等它恢复以后再送到:`sent to mini, which has been offline for 3h 20m; the agent of S-12 gets it once that machine is back`。这台电脑自己连不上同步服务时,消息先留在这里。
+- 几条消息按你发出的顺序送到,每条只送一次。
+- 那里的 Agent 还没有启动,或者这次派发已经结束时,会被拒绝。
+
+Agent 正在等待审批、已经退出,或者那里没有打开的 Herdr 会话时,消息无法交给它。那台机器会报告原因,不会自动重试。工作项历史里有原因和消息的开头;开启了[通知](facilitator-and-notifications.zh-CN.md#通知)时,你也会收到通知:
+
+```text
+S-12: not delivered by mini, the agent is Waiting for Approval: 先提交再继续
+```
+
+看板开着时也会提示;在这个工作项上按 `p` 可以取回原文,再发一次。`maybe not delivered` 表示那台机器送到一半时被中断,Agent 可能已经收到,重发之前先到那里看一下。
+
+### 查看那里的工作
+
+- **Agent。** `item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。
+- **改动。** 提交随[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)一起回到主机。从那时起,`D` 和平时一样[显示它们](review-and-merge.zh-CN.md#查看改动)。在那之前,它会说明代码在哪台机器上。
+
 ## 收回工作项
 
 另一台机器正在做的工作项随时可以收回,那台机器离线时也可以:
