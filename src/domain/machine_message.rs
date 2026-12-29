@@ -133,13 +133,6 @@ pub enum Outcome {
     Problem(String),
     /// It cannot take effect yet, for this reason. Every step tries again, and until then later
     /// messages about the same wait as well. Nothing was written because of it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "S-113 is the first item whose messages may have to wait"
-        )
-    )]
     Later(String),
 }
 

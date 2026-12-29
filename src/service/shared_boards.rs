@@ -17,6 +17,7 @@ use serde_json::json;
 use super::hub::{self, LIMIT, connection, record_stop};
 use super::messages::Exchange;
 use super::repo_board::missing_repo;
+use super::take_back::guard_nothing_elsewhere;
 use super::worktree::configured_or_current_branch;
 use crate::config::Config;
 use crate::domain::{Board, COPY_INTERVAL, SharedBoard};
@@ -65,11 +66,14 @@ pub fn share(store: &mut Store, board: &Board, config: &Config) -> anyhow::Resul
 }
 
 /// Have the Hub delete what it has of a board, and give it nothing any more. `false` if the
-/// board was not shared.
+/// board was not shared. Refused while another Machine has an item of it, whose report could
+/// not come any more.
 pub fn unshare(store: &mut Store, board: &Board) -> anyhow::Result<bool> {
     let Some(shared) = store.shared_board(board.id)? else {
         return Ok(false);
     };
+    let refused = format!("board {} cannot be unshared yet", board.slug);
+    guard_nothing_elsewhere(store, &refused, |there| there.item.board_id == board.id)?;
     let (credentials, link) = connection(store)?;
     match hub::hub(&credentials).unshare_board(&shared.hub_id) {
         Ok(()) => {}

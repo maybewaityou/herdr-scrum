@@ -47,6 +47,7 @@ mod sprint_close;
 mod sprint_plan;
 mod sprints;
 mod start_queue;
+mod take_back;
 mod transitions;
 mod turns;
 mod upgrade_backup;
@@ -73,6 +74,7 @@ pub use self::sprint_close::SprintCloseSummary;
 pub use self::sprint_plan::ReusedItem;
 pub use self::sprints::{SprintEdit, SprintFilter};
 pub use self::start_queue::{NewQueuedStart, NewStarts};
+pub use self::take_back::ItemElsewhere;
 #[cfg(test)]
 pub use self::test_support::{
     connect_to_sample_hub, dispatched_to_mini, link_in_session, received_from_mac,

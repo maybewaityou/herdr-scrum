@@ -64,6 +64,7 @@ mod step_time;
 mod stopped_finalizer;
 mod sync;
 mod tables;
+mod take_back;
 mod theme;
 mod unmerged;
 mod unread_output;

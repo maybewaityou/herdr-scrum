@@ -128,6 +128,7 @@ TUI 的工作项操作与 CLI 对应:
 | `item new` | `n` |
 | `item edit` | `e` |
 | `item edit --machine` / `--clear-machine` | `M`(也可处理所有标记项;选一台机器、输入新机器的名称(连接了[同步服务](machines.zh-CN.md#分配工作项)时不能),或取消分配) |
+| `item take-back` | 选中的工作项[在另一台机器上](machines.zh-CN.md#收回工作项)时按 `M`,会先确认 |
 | `item move` | `m`(只列出合法流转) |
 | `item move --to`(批量) | Space 标记后,`m` 一起移动 |
 | `item archive`(批量) | `A` 归档所有已标记项 |
