@@ -381,6 +381,7 @@ translations! {
         "this computer" => "这台电脑",
         "online" => "在线",
         "offline {}" => "离线 {}",
+        "{} offline {}: {}" => "{} 离线 {}：{}",
         "not connected yet" => "还没有连接过",
         "unknown" => "未知",
         "not registered" => "没有登记",

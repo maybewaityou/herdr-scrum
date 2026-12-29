@@ -1,19 +1,22 @@
 //! The Facilitator's rules: when an Impediment or a Waiting for Approval is
-//! escalated, when the daily standup digest is due, and which Sprint event
-//! reminders a board needs.
+//! escalated, when the human is told that a Machine with work on it is Offline,
+//! when the daily standup digest is due, and which Sprint event reminders a
+//! board needs.
 //!
 //! The rules are pure (data in, decisions out) so they can be tested without
 //! SQLite, Herdr or the clock. The Facilitator only ever acts on these
 //! decisions by notifying the human and recording its own events and marks;
 //! it never changes the board (ADR 0001).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use super::{BlockedBy, EventKind, Item, ItemEvent, Sprint, SprintState, Status};
+use super::{
+    BlockedBy, EventKind, HubLink, Item, ItemEvent, Presence, Sprint, SprintState, Status,
+};
 
 /// An Impediment is escalated again at most this often while it lasts.
 pub const IMPEDIMENT_REPEAT_EVERY: SignedDuration = SignedDuration::from_hours(24);
@@ -147,6 +150,94 @@ pub fn format_lasted(lasted: SignedDuration) -> String {
         (0, h, m) => format!("{h}h {m}m"),
         (d, 0, _) => format!("{d}d"),
         (d, h, _) => format!("{d}d {h}h"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Machines that are Offline
+// ---------------------------------------------------------------------------
+
+/// A Machine with work on it may be Offline for this long before the human is told.
+pub const OFFLINE_AFTER: SignedDuration = SignedDuration::from_mins(30);
+
+/// How long the Facilitator has to have seen a Machine Offline before it says so.
+///
+/// While the Hub does not run, it hears from nobody. Once it is back, every Machine seems
+/// to have been Offline all that time, until it has reported again. That takes a minute.
+const OFFLINE_SEEN_FOR: SignedDuration = SignedDuration::from_mins(2);
+
+/// A Machine that is Offline while items are being worked on there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OfflineWork<'a> {
+    pub machine: &'a str,
+    /// When the Hub last heard from it.
+    pub since: Timestamp,
+    /// How long ago that was.
+    pub lasted: SignedDuration,
+    /// The items there.
+    pub keys: &'a [String],
+}
+
+/// The Machines among those in `work` that are Offline `now`, by name. `work` has the keys
+/// of the items that are being worked on on each Machine.
+///
+/// If this computer has not heard from the Hub lately, it does not know of any.
+pub fn offline_work<'a>(
+    work: &'a BTreeMap<String, Vec<String>>,
+    hub: &'a HubLink,
+    now: Timestamp,
+) -> impl Iterator<Item = OfflineWork<'a>> {
+    work.iter().filter_map(move |(name, keys)| {
+        let Presence::Offline(lasted) = hub.presence(name, now) else {
+            return None;
+        };
+        Some(OfflineWork {
+            machine: name,
+            since: hub.machine(name)?.last_seen_at?,
+            lasted,
+            keys,
+        })
+    })
+}
+
+/// What the Facilitator does about an [`OfflineWork`], with the value of the mark that it
+/// leaves for that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfflineStep {
+    /// Remember that it was seen.
+    Note(String),
+    /// Tell the human.
+    Tell(String),
+}
+
+impl OfflineWork<'_> {
+    const TOLD: &'static str = "told";
+
+    /// Whether it has lasted long enough for the human to hear of it.
+    pub fn is_too_long(&self) -> bool {
+        self.lasted >= OFFLINE_AFTER
+    }
+
+    pub fn mark_key(&self) -> String {
+        format!("offline:{}", self.machine)
+    }
+
+    /// What to do `now`, given the `mark` that an earlier sync has left.
+    ///
+    /// The human is told once until the Machine is back. The mark says since when it was
+    /// Offline, so it does not count any more once the Hub has heard from the Machine.
+    pub fn step(&self, mark: Option<&str>, now: Timestamp) -> Option<OfflineStep> {
+        let since = self.since.to_string();
+        let mark = mark.and_then(|mark| mark.split_once(' '));
+        let seen = mark.filter(|(of, _)| *of == since).map(|(_, seen)| seen);
+        if seen == Some(Self::TOLD) {
+            return None;
+        }
+        let Some(seen_at) = seen.and_then(|at| at.parse::<Timestamp>().ok()) else {
+            return Some(OfflineStep::Note(format!("{since} {now}")));
+        };
+        let is_due = self.is_too_long() && now.duration_since(seen_at) >= OFFLINE_SEEN_FOR;
+        is_due.then(|| OfflineStep::Tell(format!("{since} {}", Self::TOLD)))
     }
 }
 
@@ -414,6 +505,89 @@ mod tests {
             None,
             "never repeated within the same wait"
         );
+    }
+
+    /// `studio` was last heard from at `seen`, and works on S-1 and S-4.
+    fn offline_studio(seen: &str) -> (BTreeMap<String, Vec<String>>, HubLink) {
+        let mut hub = HubLink::sample(ts("2026-12-28T12:00:00Z"));
+        hub.machines[2].last_seen_at = Some(ts(seen));
+        let keys = |keys: &[&str]| keys.iter().map(ToString::to_string).collect();
+        let work = [
+            ("air", keys(&["S-2"])),
+            ("mini", keys(&["S-3"])),
+            ("old", keys(&["S-5"])),
+            ("studio", keys(&["S-1", "S-4"])),
+            ("vps", keys(&["S-6"])),
+        ];
+        (
+            work.map(|(name, keys)| (name.to_string(), keys)).into(),
+            hub,
+        )
+    }
+
+    #[test]
+    fn only_a_machine_that_is_known_to_be_offline_has_work_that_is() {
+        let (work, hub) = offline_studio("2026-12-28T11:31:00Z");
+        let offline = |now: &str| offline_work(&work, &hub, ts(now)).collect::<Vec<_>>();
+        // Neither this computer nor one that is online, unknown or not connected yet.
+        let expected = OfflineWork {
+            machine: "studio",
+            since: ts("2026-12-28T11:31:00Z"),
+            lasted: SignedDuration::from_mins(29),
+            keys: &work["studio"],
+        };
+        assert_eq!(offline("2026-12-28T12:00:00Z"), [expected]);
+        assert!(!expected.is_too_long());
+        assert!(offline("2026-12-28T12:01:00Z")[0].is_too_long());
+        // This computer has not reached the Hub since.
+        assert_eq!(offline("2026-12-28T12:02:31Z"), []);
+    }
+
+    /// Whether the human is told by a sync at each of these times, one after the other.
+    /// `studio` was last heard from at the time next to it.
+    fn syncs(times: &[(&str, &str)]) -> Vec<bool> {
+        let at = |time: &str| format!("2026-12-28T{time}:00Z");
+        let mut mark: Option<String> = None;
+        let mut told = Vec::new();
+        for (now, seen) in times {
+            let (work, mut hub) = offline_studio(&at(seen));
+            let now = ts(&at(now));
+            hub.listed_at = Some(now);
+            let studio = offline_work(&work, &hub, now).next().expect("offline");
+            let step = studio.step(mark.as_deref(), now);
+            told.push(matches!(step, Some(OfflineStep::Tell(_))));
+            if let Some(OfflineStep::Note(value) | OfflineStep::Tell(value)) = step {
+                mark = Some(value);
+            }
+        }
+        told
+    }
+
+    #[test]
+    fn a_machine_that_stays_offline_is_reported_once_until_it_was_back() {
+        let first = [
+            ("11:03", "11:00"),
+            ("11:29", "11:00"),
+            ("11:30", "11:00"),
+            ("11:31", "11:00"),
+            ("23:00", "11:00"),
+        ];
+        assert_eq!(syncs(&first), [false, false, true, false, false]);
+        // It was back for a moment, which no sync has seen.
+        let again = [("23:05", "23:01"), ("23:30", "23:01"), ("23:31", "23:01")];
+        let all = [&first[..], &again].concat();
+        assert_eq!(syncs(&all)[5..], [false, false, true]);
+    }
+
+    /// Otherwise the human would hear that every Machine was away, when it was the Hub.
+    #[test]
+    fn a_machine_gets_time_to_report_after_the_hub_was_away() {
+        let away = [("12:00", "11:00"), ("12:01", "11:00")];
+        assert_eq!(syncs(&away), [false, false]);
+        let never_back = [&away[..], &[("12:02", "11:00"), ("12:03", "11:00")]].concat();
+        assert_eq!(syncs(&never_back), [false, false, true, false]);
+        let back = [&away[..], &[("12:20", "12:02"), ("12:31", "12:02")]].concat();
+        assert_eq!(syncs(&back), [false, false, false, false]);
     }
 
     #[test]
