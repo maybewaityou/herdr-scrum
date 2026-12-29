@@ -63,6 +63,17 @@ pub const DISPATCHED_AGAIN: &str = "dispatched again by the main machine of its 
 pub const TAKEN_BACK: &str = "taken back from {}";
 /// The same on the Machine that has had the item.
 pub const TAKEN_BACK_BY: &str = "the main machine of the board took it back";
+/// Where the work of another Machine is once its item was taken back: the Machine, the branch of
+/// the item, and the commit that it is at. With what was not committed, the ref that keeps it.
+pub const PROGRESS_ON_BRANCH: &str = "the work from {} is on the branch {}, at {}";
+pub const PROGRESS_WITH_CHANGES: &str =
+    "the work from {} is on the branch {}, at {}; what was not committed is kept at {}";
+/// The branch stays as it is, and the work is only at the ref of the item: the Machine, the ref
+/// and the branch. The other one also says what went wrong.
+pub const PROGRESS_APART: &str = "the work from {} is kept at {}; the branch {} stays as it is, because it has commits that are \
+     not part of that work";
+pub const PROGRESS_NOT_ON_BRANCH: &str =
+    "the work from {} is kept at {}; the branch {} stays as it is: {}";
 /// Why an item is Done or cancelled on the Machine that has had it.
 pub const ENDED_BY: &str = "the main machine of the board says so";
 /// The same if something of it stays there: what, and why.
@@ -152,6 +163,12 @@ impl EventKind {
             Self::Moved => vec![DISPATCHED_AGAIN, ENDED_BUT_KEPT, ENDED_BY],
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
             Self::TakenBack => vec![TAKEN_BACK, TAKEN_BACK_BY],
+            Self::ProgressSaved => vec![
+                PROGRESS_WITH_CHANGES,
+                PROGRESS_ON_BRANCH,
+                PROGRESS_APART,
+                PROGRESS_NOT_ON_BRANCH,
+            ],
             Self::TabLeftOpen => vec![LEFT_OPEN],
             Self::ReportNotUsed => vec![LATE_REPORT, UNUSABLE_REPORT],
             Self::PromptNotDelivered => Undeliverable::NOTES.to_vec(),

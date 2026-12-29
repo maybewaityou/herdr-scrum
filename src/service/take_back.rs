@@ -2,7 +2,8 @@
 //! connection to the others before that.
 //!
 //! The Main Machine decides alone and at once, whether or not the other one can be reached. What
-//! that one does when it hears of it is in `messages::stop`.
+//! that one does when it hears of it is in `messages::stop`. The work that is saved on this
+//! computer gets on the branch of the item, see `saved_progress`.
 
 use std::collections::BTreeMap;
 
@@ -13,8 +14,10 @@ use super::auto_review::Progress;
 use super::badges::refresh_workspace_summary;
 use super::live_connection;
 use super::queue;
+use super::saved_progress;
 use super::start::worktree_branch;
 use crate::config::Config;
+use crate::domain::dispatch::SavedProgress;
 use crate::domain::{Board, Item, Message, Presence, Status};
 use crate::herdr::Herdr;
 use crate::store::{ItemElsewhere, Store, StoreError};
@@ -27,8 +30,10 @@ pub struct TakeBack {
     pub presence: Presence,
     /// The branch of the item, which has the same name on both computers.
     pub branch: String,
-    /// Whether commits have come back from there.
+    /// Whether a Completion Report has come from there.
     pub has_reported: bool,
+    /// What has come from there since then.
+    pub saved: Option<SavedProgress>,
 }
 
 impl TakeBack {
@@ -46,12 +51,17 @@ impl TakeBack {
             machine: dispatch.machine,
             presence,
             has_reported: dispatch.reported_at.is_some(),
+            saved: store.saved_progress(item.id)?,
         }))
     }
 
     /// What the human has to know before they do it, one sentence or two for each point.
-    /// `lasted` puts a duration into words.
-    pub fn consequences(&self, lasted: impl Fn(SignedDuration) -> String) -> Vec<Message> {
+    /// `lasted` puts a duration into words, and `local` a time.
+    pub fn consequences(
+        &self,
+        lasted: impl Fn(SignedDuration) -> String,
+        local: impl Fn(Timestamp) -> String,
+    ) -> Vec<Message> {
         let Self {
             item,
             machine,
@@ -90,12 +100,36 @@ impl TakeBack {
                 [machine.clone()],
             )
         };
-        let commits = Message::new(
-            if self.has_reported {
-                "Commits since the last report have not come back. They stay on {}, on the \
-                 branch {}. Those that were reported are on this computer too."
+        let here = match &self.saved {
+            Some(saved) if saved.changes.is_some() => Message::new(
+                "What the agent had done by {} is on this computer, with what was not committed \
+                 then.",
+                [local(saved.at)],
+            ),
+            Some(saved) if saved.changes_left_out => Message::new(
+                "What the agent had committed by {} is on this computer. What was not committed \
+                 was too large to send, so it is only on {}.",
+                [local(saved.at), machine.clone()],
+            ),
+            Some(saved) => Message::new(
+                "What the agent had done by {} is on this computer. All of it was committed.",
+                [local(saved.at)],
+            ),
+            None if self.has_reported => Message::new(
+                "What was reported is on this computer. Nothing has come since.",
+                [],
+            ),
+            None => Message::new(
+                "Nothing of what the agent has done is saved on this computer so far.",
+                [],
+            ),
+        };
+        let missing = Message::new(
+            if is_online {
+                "{} is asked for what is missing here when the agent is stopped. That also stays \
+                 there, on the branch {}."
             } else {
-                "No commits have come back so far. They stay on {}, on the branch {}."
+                "What is missing here stays on {}, on the branch {}."
             },
             [machine.clone(), branch.clone()],
         );
@@ -107,7 +141,7 @@ impl TakeBack {
             },
             [item.key.clone()],
         );
-        vec![there, agent, commits, item]
+        vec![there, agent, here, missing, item]
     }
 }
 
@@ -118,12 +152,15 @@ pub struct TakenBack {
     pub items: Vec<Item>,
     /// How each of them was before.
     pub from: Vec<TakeBack>,
+    /// What has become of the work that was saved here, by the keys of the items.
+    pub saved: Vec<(String, Message)>,
     /// Others may have waited for room in In Progress.
     pub progress: Progress,
 }
 
 /// Take items back from the Machines that they are at, all of them or none. They are Ready
 /// then, and not assigned. This does not wait for the other Machines, which may be Offline.
+/// What is saved here of their work gets on the branches of the items.
 pub fn take_back(
     store: &mut Store,
     board: &Board,
@@ -138,14 +175,22 @@ pub fn take_back(
         let there = TakeBack::of(store, board, &item)?;
         from.push(there.ok_or(StoreError::NotDispatched(item.key))?);
     }
-    let items = store.take_back(board.id, keys)?;
+    let mut items = store.take_back(board.id, keys)?;
     live_connection::wake(store);
+    let saved = saved_progress::bring_back(store, &items);
+    if !saved.is_empty() {
+        items = keys
+            .iter()
+            .filter_map(|key| store.get_item(board.id, key).transpose())
+            .collect::<Result<_, _>>()?;
+    }
     let mode = config.workspace_mode_for(&board.slug);
     refresh_workspace_summary(&Herdr::new(), store, board, mode);
     let progress = queue::go_on(store, board, config);
     Ok(TakenBack {
         items,
         from,
+        saved,
         progress,
     })
 }
@@ -253,19 +298,29 @@ pub mod tests {
                 presence,
                 branch: "scrum/demo/s-1".to_string(),
                 has_reported,
+                saved: None,
             }
         }
     }
 
-    fn consequences(status: Status, presence: Presence, has_reported: bool) -> Vec<String> {
+    /// What the question about an item says that is in `status`.
+    fn asked(status: Status, there: impl FnOnce(Item) -> TakeBack) -> Vec<String> {
         let mut store = Store::open_in_memory().expect("store");
         let board = store.get_or_create_board("demo", "Demo", None);
         let board = board.expect("board").id;
         let new = new_item("work");
         let item = store.create_item(board, &new, None).expect("item");
-        let there = TakeBack::sample(Item { status, ..item }, presence, has_reported);
-        let points = there.consequences(|time| format!("{}m", time.as_mins()));
+        let points = there(Item { status, ..item }).consequences(
+            |time| format!("{}m", time.as_mins()),
+            |at| at.strftime("%H:%M").to_string(),
+        );
         points.iter().map(Message::to_string).collect()
+    }
+
+    fn consequences(status: Status, presence: Presence, has_reported: bool) -> Vec<String> {
+        asked(status, |item| {
+            TakeBack::sample(item, presence, has_reported)
+        })
     }
 
     #[test]
@@ -275,7 +330,9 @@ pub mod tests {
             [
                 "mini is online, and the agent there is at work.",
                 "The agent is stopped. Its worktree and its branch stay on mini.",
-                "No commits have come back so far. They stay on mini, on the branch scrum/demo/s-1.",
+                "Nothing of what the agent has done is saved on this computer so far.",
+                "mini is asked for what is missing here when the agent is stopped. That also \
+                 stays there, on the branch scrum/demo/s-1.",
                 "S-1 goes back to Ready. It can then be started here or on another machine.",
             ]
         );
@@ -287,8 +344,8 @@ pub mod tests {
                  unknown.",
                 "Once mini hears of this, it stops the agent. The worktree and the branch stay \
                  there. What the agent reports until then has no effect any more.",
-                "Commits since the last report have not come back. They stay on mini, on the \
-                 branch scrum/demo/s-1. Those that were reported are on this computer too.",
+                "What was reported is on this computer. Nothing has come since.",
+                "What is missing here stays on mini, on the branch scrum/demo/s-1.",
                 "S-1 leaves Review for Ready. If its result is good, accept it instead.",
             ]
         );
@@ -297,6 +354,42 @@ pub mod tests {
             let points = consequences(Status::Blocked, presence, false);
             assert!(points[0].contains("is unknown"), "{points:?}");
             assert!(points[1].starts_with("Once mini hears"), "{points:?}");
+        }
+    }
+
+    #[test]
+    fn the_human_reads_from_when_the_saved_work_is_and_what_is_not_in_it() {
+        for (changes, changes_left_out, expected) in [
+            (
+                Some("c2"),
+                false,
+                "What the agent had done by 08:30 is on this computer, with what was not \
+                 committed then.",
+            ),
+            (
+                None,
+                false,
+                "What the agent had done by 08:30 is on this computer. All of it was committed.",
+            ),
+            (
+                None,
+                true,
+                "What the agent had committed by 08:30 is on this computer. What was not \
+                 committed was too large to send, so it is only on mini.",
+            ),
+        ] {
+            // The last report does not matter if something has come since.
+            for has_reported in [false, true] {
+                let points = asked(Status::InProgress, |item| TakeBack {
+                    saved: Some(SavedProgress {
+                        changes: changes.map(str::to_string),
+                        changes_left_out,
+                        ..SavedProgress::sample(&item)
+                    }),
+                    ..TakeBack::sample(item, Presence::Online, has_reported)
+                });
+                assert_eq!(points[2], expected);
+            }
         }
     }
 
@@ -313,6 +406,7 @@ pub mod tests {
             (there.machine.as_str(), there.presence, there.has_reported),
             ("mini", Presence::NeverConnected, false)
         );
+        assert_eq!(there.saved, None);
         assert_eq!(
             there.branch,
             format!("scrum/demo/{}", dispatch.key.to_lowercase())

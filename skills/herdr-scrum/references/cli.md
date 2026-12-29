@@ -407,10 +407,22 @@ machine](#start-on-another-machine).
   `reassigned from mini to studio` or `no longer assigned to studio`.
 - `item take-back KEY...` takes items back from the machine that works on them, whether or not
   it is online: `S-1 is taken back from mini`. They are Ready and not assigned then, with the
-  event `taken_back`. That machine stops its agent once it hears of it, and commits that it has
-  not sent back stay there, on the branch that the output names. Only the user decides this. With
+  event `taken_back`. That machine stops its agent once it hears of it, and keeps its worktree
+  and its branch, which the output names. Only the user decides this. With
   `--json` it returns the item, or a list for several. If one of them is not at another machine
   (`S-1 is not at another machine`), or is being reviewed or merged, none is taken back.
+- `saved_progress` in `item show --json` says how far the work at another machine is saved here,
+  which is updated every few minutes. It is `null` or
+  `{"dispatch", "machine", "at", "commit", "changes", "changes_left_out", "last"}`: `at` is when
+  it was like this, `commit` the last commit there, and `changes` a commit on top of it with what
+  was not committed, or `null`. `changes_left_out` is `true` if that was too large and is only on
+  the other machine. `refs/scrum/saved/s-1` is at `changes`, or else at `commit`. It is also
+  `null` on the copy of the board of another machine.
+- When an item is taken back, `commit` goes on its branch here, unless that has other commits. A
+  machine that is online sends its last state after that (`last` is `true`), which nothing waits
+  for. The event `progress_saved` says each time what became of it. The next agent goes on with
+  the branch and with `changes`, wherever the item is started. Once somebody has started the
+  item again, or it is reported, Done or cancelled, `saved_progress` is `null`.
 - Until then `S-1 has been dispatched to mini; take it back first` refuses to assign or archive
   the item, to move it to another board, or to Ready or Backlog. `sprint close` and `sprint
   cancel` take back what is not finished.
@@ -1345,6 +1357,10 @@ and returns:
 - `messages`: what this computer and the others tell each other: `unsent` (how many messages
   the hub does not have yet), `oldest_unsent_at` (or `null`) and `last_problem` (`null`, or
   `at` and `message`), which may be over. They are sent again by themselves.
+- `progress_not_sent` and `progress_not_saved`: a text for each item whose
+  [unfinished work](#machines) could not go to its main machine, or could not be saved on this
+  one. Often a file is too large that does not belong into the repository. The rest of the work
+  on the item is not affected.
 - `clock_ahead_seconds`: how far the clock of this computer is ahead, only if the difference
   is more than 5 minutes; otherwise `null`.
 - `shared_boards`: the boards that this computer shares, each with `board` (its slug),

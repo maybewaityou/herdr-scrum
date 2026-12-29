@@ -11,6 +11,8 @@ use crate::domain::Board;
 
 const ON_THE_BOARD: &str = "board_id = ?1";
 const ON_AN_ITEM: &str = "item_id IN (SELECT id FROM item WHERE board_id = ?1)";
+const ABOUT_A_RECEIVED_ONE: &str = "dispatch IN (SELECT r.id FROM received_dispatch r
+     JOIN item i ON i.id = r.item_id WHERE i.board_id = ?1)";
 
 /// Every table with rows of a board, and which of them are those of the board `?1`.
 /// A row comes before the one that it refers to.
@@ -21,6 +23,9 @@ pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("item_check", ON_AN_ITEM),
     ("queued_start", ON_AN_ITEM),
     ("dispatch", ON_AN_ITEM),
+    ("saved_progress", ON_AN_ITEM),
+    ("sent_progress", ABOUT_A_RECEIVED_ONE),
+    ("progress_message", ABOUT_A_RECEIVED_ONE),
     // One that has no item here yet belongs to no board of this computer.
     ("received_dispatch", ON_AN_ITEM),
     ("report_attempt", ON_AN_ITEM),
@@ -217,6 +222,10 @@ pub(super) mod tests {
                    SELECT id, 'm-{slug}', '', '', 'w9:t2' FROM new_item;
                  INSERT INTO received_prompt (id, dispatch, item_id, text, received_at)
                    SELECT 'p-{slug}', 'd-{slug}', id, 'go on', '' FROM new_item;
+                 INSERT INTO saved_progress (item_id, state, dispatch, commit_id, left_out, at, last)
+                   SELECT id, 'over', 'd-{slug}', '', 0, '', 0 FROM new_item;
+                 INSERT INTO sent_progress (dispatch) VALUES ('d-{slug}');
+                 INSERT INTO progress_message (id, dispatch) VALUES ('w-{slug}', 'd-{slug}');
                  INSERT INTO product_goal (board_id, text, created_at) VALUES ({id}, 'win', '');
                  INSERT INTO facilitator_mark VALUES ({id}, 'standup', 'today', '');
                  INSERT INTO board_workspace VALUES ({id}, 'socket', 'w9');
