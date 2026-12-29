@@ -247,6 +247,49 @@ not used.
 on the main machine. One from a newer version cannot: the board names both versions, and goes on
 once you have [updated](updating.md) this computer.
 
+## What another machine has finished
+
+An agent on another machine hands in its work like one here, with a [Completion
+Report](review-and-merge.md#completion-report):
+
+```bash
+herdr-scrum --board my-repo item move S-12 review --summary "Added a retry; tests pass"
+```
+
+Everything has to be committed, as in every worktree. The summary, the commits, the results of
+the checks and the [follow-ups](review-and-merge.md#follow-ups) then go to the main machine in
+one [message](#messages-between-machines). The agent can end after that, also while the hub is
+out of reach.
+
+On the main machine, a tab in Herdr brings the commits to the branch of the item, in a worktree
+that is [prepared](working-with-agents.md#prepare-a-worktree) like that of a new agent. Then the
+item is in Review, and all that follows is as if its agent had worked here.
+
+- Several reports do not wait for each other. Merges still go [one at a
+  time](review-and-merge.md#one-merge-at-a-time).
+- The item has a worktree and is merged also if the `workspace_mode` of the board is `shared`
+  or `per-item`.
+- Checks that have passed on the other machine [count here as
+  well](review-and-merge.md#checks-of-another-machine).
+
+**When it has to wait.** If Herdr does not run on the main machine, for example, or the worktree
+there has changes that are not committed, the item stays where it is. The details and `item
+show` say why, you are [told once](facilitator-and-notifications.md#notifications), and the main
+machine tries again by itself, at least every minute or two. To try at once:
+
+```bash
+herdr-scrum item take-in S-12
+```
+
+**When the worktree cannot be prepared**, the item is in Review, but nothing goes on: the card
+says `⚠ needs you`, and the details have the end of the output. Correct the cause and run the
+same command.
+
+**When it comes too late**, because you have taken the item back or given it out again
+meanwhile, the report changes nothing. It is in the history of the item, with the place of its
+commits, such as `refs/scrum/incoming/s-12-0b0e5c1a`. `git log` and `git merge` take that like
+the name of a branch.
+
 ## Remove a machine
 
 On the first machine, `hub revoke` has the hub accept nothing any more from another one:

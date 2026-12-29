@@ -87,6 +87,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | An item from the [start queue](working-with-agents.md#items-that-start-by-themselves) could not be started | `[notifications] enabled` |
 | The [hub](machines.md#when-something-is-wrong) does not accept this computer any more, or one of the two is too old | `[notifications] enabled` |
 | A [message](machines.md#messages-between-machines) between your machines was changed on its way, refused by the hub, or has lost its file | `[notifications] enabled` |
+| What [another machine has finished](machines.md#what-another-machine-has-finished) has to wait, or cannot be used | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 | A machine that works on items has been offline for 30 minutes | `[facilitator] enabled` |

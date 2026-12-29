@@ -66,6 +66,7 @@ standup_at = "off"
 | [启动队列](working-with-agents.zh-CN.md#排队启动)里的工作项没能启动 | `[notifications] enabled` |
 | [同步服务](machines.zh-CN.md#出问题时)不再接受这台电脑,或者两者之一版本太旧 | `[notifications] enabled` |
 | 机器之间的一条[消息](machines.zh-CN.md#机器之间的消息)在途中被改过、被同步服务拒绝,或者丢失了附带的文件 | `[notifications] enabled` |
+| [其他机器做完的工作项](machines.zh-CN.md#其他机器做完的工作项)要等待,或者无法使用 | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
 | 有工作项正在进行的机器离线满 30 分钟 | `[facilitator] enabled` |
