@@ -893,8 +893,6 @@ pub fn watch(store: &Store, joined: &JoinedBoard) -> io::Result<CopyWatch> {
 pub(crate) mod tests {
     use super::*;
 
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     use miniz_oxide::deflate::compress_to_vec_zlib;
     use serde_json::json;
 
@@ -1303,28 +1301,29 @@ pub(crate) mod tests {
         let mut both = Joining::new();
         both.hub.set_chunk_size(1_000);
         both.check_in();
-        both.hub.set_slow("blobs.get", Duration::from_millis(60));
         let_a_minute_pass(&both.mac);
         add_item(&mut both.mac.store, &both.demo, "one");
         both.mac.check_in().expect("check in");
 
-        let is_over = AtomicBool::new(false);
         let (mac, demo, mini) = (&mut both.mac, &both.demo, &mut both.mini);
-        let asked = both.hub.times("boards.getCopy").len();
+        let hub = &both.hub;
+        let asked = hub.times("boards.getCopy").len();
+        hub.hold("blobs.get");
         let next = thread::scope(|scope| {
-            scope.spawn(|| {
-                // The last one stays, as one always does in the end.
-                for title in ["two", "three", "four"] {
-                    thread::sleep(Duration::from_millis(200));
-                    let_a_minute_pass(mac);
-                    add_item(&mut mac.store, demo, title);
-                    mac.check_in().expect("check in");
-                    assert!(!is_over.load(Ordering::Relaxed), "none was replaced");
+            let step = scope.spawn(|| mini.check_in().expect("check in"));
+            // The last one stays, as one always does in the end.
+            for title in ["two", "three", "four"] {
+                while !hub.holds("blobs.get") {
+                    assert!(!step.is_finished(), "it has to ask for the new one");
+                    thread::sleep(Duration::from_millis(5));
                 }
-            });
-            let next = mini.check_in().expect("check in");
-            is_over.store(true, Ordering::Relaxed);
-            next
+                let_a_minute_pass(mac);
+                add_item(&mut mac.store, demo, title);
+                mac.check_in().expect("check in");
+                hub.let_through("blobs.get");
+            }
+            hub.stop_holding("blobs.get");
+            step.join().expect("no panic")
         });
         assert_eq!(next, None);
         assert_eq!(
