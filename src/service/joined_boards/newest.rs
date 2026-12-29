@@ -287,7 +287,7 @@ impl Sought<'_> {
     fn fetch(&mut self, hub: &Hub, key: &Secret) -> Result<(), CopyDoubt> {
         let trouble = match fetch(&self.files, hub, key, self.joined, &mut || {}) {
             Ok(()) => None,
-            // The Main Machine may just have replaced the one that was on its way.
+            // The Hub may be one that deletes a copy as soon as there is another one.
             Err(Failed::NotThrough | Failed::Hub(HubError::FileGone)) => {
                 self.verdict = Some(Err(CopyDoubt::NotInTime));
                 None
@@ -580,13 +580,11 @@ mod tests {
         both.watch = None;
         let last = |both: &Joining| both.hub.copies("demo").pop().expect("a copy");
         let old = last(&both);
-        let its_file = both.hub.file("demo", &old.file);
         let_a_minute_pass(&both.mac);
         add_item(&mut both.mac.store, &both.demo, "one");
         both.mac.check_in().expect("check in");
         let next = last(&both);
         assert_ne!(next, old);
-        both.hub.replace_file("demo", &old.file, &its_file);
         both.hub.offer("demo", old);
         both.hub.watch("demo", false);
         let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");

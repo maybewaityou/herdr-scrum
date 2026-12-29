@@ -9,6 +9,10 @@ use super::failure::Failure;
 /// The Hub gets no more than one copy of a board in this time.
 pub const COPY_INTERVAL: Duration = Duration::from_secs(2);
 
+/// From the beginning of one copy to that of the next, there is this many times as long as the
+/// first one took. So copies fill a slow connection for no more than a quarter of the time.
+const TIMES_AS_LONG: u32 = 4;
+
 /// The Hub passes a file on in chunks of this size, as the protocol says.
 const CHUNK: usize = 512 * 1024;
 
@@ -18,8 +22,8 @@ const TIME_OF_CHUNK: u64 = 8;
 /// A connection that is up to `1 << SLOWEST` times as slow gets a whole copy as well.
 const SLOWEST: u32 = 3;
 
-/// The next copy may be due this long after the last one was made, whose time can be a little
-/// ahead of the clock. Whoever would have to wait longer has another time on the clock now.
+/// The time of the last copy can be a little ahead of the clock. If it is by more than this, the
+/// clock has been set back since.
 const CLOCK_IS_AHEAD: SignedDuration = SignedDuration::from_secs(60);
 
 /// A Shared Board of which this computer is the Main Machine.
@@ -33,7 +37,7 @@ pub struct SharedBoard {
     pub copied_at: Option<Timestamp>,
     /// What is in that copy.
     pub copied_sha256: Option<String>,
-    /// When the next one may take its place, see [`Self::stays`].
+    /// When the next one may take its place, see [`Self::pause_after`].
     pub next_copy_at: Option<Timestamp>,
     /// Why there is no newer one although another Machine waits for it.
     pub problem: Option<Failure>,
@@ -47,23 +51,40 @@ impl SharedBoard {
             (None, Some(at)) => (at, self.next_copy_at.unwrap_or(at + COPY_INTERVAL)),
             (None, None) => return Duration::ZERO,
         };
-        // The clock has been set back since.
         if begun.duration_since(now) > CLOCK_IS_AHEAD {
             return Duration::ZERO;
         }
         Duration::try_from(due.duration_since(now)).unwrap_or_default()
     }
 
-    /// How long a copy of `size` bytes that is made `at` stays before the next one may take
-    /// its place.
+    /// How long after a copy of `size` bytes that was made `at` the next one may take its place.
+    /// To hand it over took `took`.
     ///
-    /// The Hub deletes a copy as soon as it has another one, even if a Machine is in the
-    /// middle of getting it. That Machine begins anew then, so while the board changes all
-    /// the time, one with a slow connection would never have a whole copy. Therefore a copy
-    /// stays now and then until even that one has asked for its last chunk. The slower the
-    /// connection, the rarer is a copy that stays for long enough: the others wait for the
-    /// next one meanwhile. Most boards fit into a single chunk, and need none of this.
-    pub fn stays(&self, at: Timestamp, size: usize) -> Duration {
+    /// If the Hub `keeps_replaced` copies for a while, whoever is in the middle of getting one
+    /// can finish it, however soon there is another one.
+    pub fn pause_after(
+        &self,
+        at: Timestamp,
+        size: usize,
+        took: Duration,
+        keeps_replaced: bool,
+    ) -> Duration {
+        if keeps_replaced {
+            COPY_INTERVAL.max(took * TIMES_AS_LONG)
+        } else {
+            self.stays(at, size)
+        }
+    }
+
+    /// The same for a Hub from before Replaced Copies were kept.
+    ///
+    /// It deletes a copy as soon as it has another one, even if a Machine is in the middle of
+    /// getting it. That Machine begins anew then, so while the board changes all the time, one
+    /// with a slow connection would never have a whole copy. Therefore a copy stays now and
+    /// then until even that one has asked for its last chunk. The slower the connection, the
+    /// rarer is a copy that stays for long enough: the others wait for the next one meanwhile.
+    /// Most boards fit into a single chunk, and need none of this.
+    fn stays(&self, at: Timestamp, size: usize) -> Duration {
         let chunks_before_last = size.saturating_sub(1) / CHUNK;
         let Some(last) = self.copied_at.filter(|_| chunks_before_last > 0) else {
             return COPY_INTERVAL;
@@ -123,8 +144,58 @@ mod tests {
         }
     }
 
+    /// The longest time between two copies of a board of two chunks that changes every second for
+    /// two hours. To hand one over takes `took`.
+    fn longest_pause(took: Duration, keeps_replaced: bool) -> i64 {
+        let mut board = SharedBoard::default();
+        let mut longest = 0;
+        let mut second = 0;
+        while second < 2 * 60 * 60 {
+            let pause = board.pause_after(at(second), 2 * CHUNK, took, keeps_replaced);
+            board.copied_at = Some(at(second));
+            board.next_copy_at = Some(at(second) + pause);
+            let made = second;
+            second += took.as_secs().max(1) as i64;
+            while !board.next_copy_in(at(second)).is_zero() {
+                second += 1;
+            }
+            longest = longest.max(second - made);
+        }
+        longest
+    }
+
+    #[test]
+    fn a_board_that_changes_all_the_time_is_seen_within_seconds() {
+        for (millis, longest) in [(0, 2), (400, 2), (500, 2), (1_000, 4), (1_500, 6)] {
+            let took = Duration::from_millis(millis);
+            assert_eq!(longest_pause(took, true), longest, "{took:?}");
+            assert_eq!(longest_pause(took, false), 64, "{took:?}, an older hub");
+        }
+    }
+
+    #[test]
+    fn a_copy_that_took_long_is_followed_by_a_pause_of_four_times_as_long() {
+        let board = copied(0);
+        let pause = |took| board.pause_after(at(9), CHUNK, Duration::from_secs(took), true);
+        assert_eq!(
+            [0, 1, 7, 60].map(|took| pause(took).as_secs()),
+            [2, 4, 28, 240]
+        );
+        // Its time is that of the beginning.
+        let next = SharedBoard {
+            copied_at: Some(at(9)),
+            next_copy_at: Some(at(9) + pause(60)),
+            ..SharedBoard::default()
+        };
+        assert_eq!(next.next_copy_in(at(9 + 60)), Duration::from_secs(180));
+        // As ever with a hub from before that.
+        let pause = board.pause_after(at(9), CHUNK, Duration::from_secs(60), false);
+        assert_eq!(pause, COPY_INTERVAL);
+    }
+
     /// Whether somebody who takes this long to get to the last chunk ever has a whole copy,
-    /// and when. They begin with the newest copy, and anew whenever there is another one.
+    /// and when, if the Hub deletes a Replaced Copy at once. They begin with the newest copy, and
+    /// anew whenever there is another one.
     /// The board has something new every `pause` seconds.
     fn first_whole_copy(size: usize, takes: i64, pause: i64) -> Option<i64> {
         // For 9 chunks with 12 KB per second. The others have it much sooner.

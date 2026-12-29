@@ -45,8 +45,9 @@ fn a_command_shows_what_has_just_changed_on_the_main_machine() {
     // What is wrong with what `command` says right after `change`, which has it show `shows`.
     let problem = |change: &[&str], command: &[&str], shows: &str| {
         forget_the_last_question(&machines);
-        // Two copies are never closer together, and by then nobody is waiting for one.
+        // By then the main machine knows that nobody is waiting for a copy.
         sleep(Duration::from_millis(2_500));
+        mac.wait_until_a_copy_may_follow();
         mac.ok(change);
         let [shown, says] = texts(mini.run(command));
         let is_right = if command == ["boards"] {

@@ -47,8 +47,8 @@ const COPY_LIMIT: Duration = Duration::from_secs(60);
 /// How soon to try again after what is temporary.
 const RETRY: Duration = Duration::from_secs(5);
 
-/// How soon to go on with a copy that takes longer than one step has for it. The Main Machine
-/// may replace it any moment, so there is no time to lose.
+/// How soon to go on with a copy that takes longer than one step has for it. The Hub only keeps
+/// it for a while once there is another one, so there is no time to lose.
 const GO_ON: Duration = Duration::from_secs(1);
 
 /// How often to look for the first copy.
@@ -120,6 +120,21 @@ struct Head {
     signature: String,
 }
 
+impl From<OfferedCopy> for Head {
+    fn from(offered: OfferedCopy) -> Self {
+        let OfferedCopy {
+            file,
+            payload,
+            signature,
+        } = offered;
+        Self {
+            file,
+            payload,
+            signature,
+        }
+    }
+}
+
 /// The copy of a Shared Board, open in memory.
 pub struct OpenedCopy {
     /// It has nothing but the board, and cannot be written to.
@@ -163,7 +178,7 @@ pub struct CopyStamp([Option<(SystemTime, u64)>; 2]);
 /// the id that the Hub gives is a text from elsewhere.
 struct Files {
     copy: PathBuf,
-    /// What has arrived of the next one.
+    /// What has arrived of the next one, see [`PartHead`].
     part: PathBuf,
     /// Why there is no newer one. It is not in the database because all open boards would
     /// load everything again.
@@ -233,31 +248,37 @@ impl Files {
     }
 }
 
-/// The first line of a file with what has arrived of a copy, before the bytes.
+/// The first line of a file with what has arrived of a copy, before the bytes. By the time that
+/// the rest is here, the Hub may offer another one, so it has all that belongs to this one.
 #[derive(Debug, Serialize, Deserialize)]
 struct PartHead {
-    file: String,
+    copy: Head,
     chunks: usize,
 }
 
 impl Files {
-    /// What has arrived of `file` by now. It begins anew if that is of no use.
-    fn arrived(&self, file: &str) -> Arrived {
-        let read = || {
-            let contents = fs::read(&self.part).ok()?;
-            let end = contents.iter().position(|byte| *byte == b'\n')?;
-            let head: PartHead = serde_json::from_slice(&contents[..end]).ok()?;
-            (head.file == file).then(|| Arrived {
-                chunks: head.chunks,
-                bytes: contents[end + 1..].to_vec(),
-            })
+    /// The copy that has begun to arrive, and what there is of it by now. `None` if that is of no
+    /// use.
+    fn begun(&self) -> Option<(Head, Arrived)> {
+        let contents = fs::read(&self.part).ok()?;
+        let end = contents.iter().position(|byte| *byte == b'\n')?;
+        let head: PartHead = serde_json::from_slice(&contents[..end]).ok()?;
+        let arrived = Arrived {
+            chunks: head.chunks,
+            bytes: contents[end + 1..].to_vec(),
         };
-        read().unwrap_or_default()
+        Some((head.copy, arrived))
     }
 
-    fn keep(&self, file: &str, arrived: &Arrived) -> io::Result<()> {
+    /// What has arrived of `file` by now.
+    fn arrived(&self, file: &str) -> Arrived {
+        let begun = self.begun().filter(|(head, _)| head.file == file);
+        begun.map(|(_, arrived)| arrived).unwrap_or_default()
+    }
+
+    fn keep(&self, copy: &Head, arrived: &Arrived) -> io::Result<()> {
         let head = PartHead {
-            file: file.to_string(),
+            copy: copy.clone(),
             chunks: arrived.chunks,
         };
         let mut contents = serde_json::to_vec(&head)?;
@@ -659,8 +680,11 @@ impl From<CopyTrouble> for Failed {
     }
 }
 
-/// Get the copy that the Hub has now, unless it is the one here. It only takes the place of
-/// that one after everything about it has turned out to be right.
+/// Get the copy that the Hub has now, unless it is the one here.
+///
+/// If another one has begun to arrive in an earlier step, that comes first, and those in between
+/// are left out. Otherwise a Machine that needs several steps for a copy would never have a
+/// whole one while the board changes all the time.
 fn fetch(
     files: &Files,
     hub: &Hub,
@@ -668,43 +692,74 @@ fn fetch(
     joined: &JoinedBoard,
     meanwhile: &mut dyn FnMut(),
 ) -> Result<(), Failed> {
-    let mut gone: Option<OfferedCopy> = None;
-    loop {
-        // There is none before the Main Machine has learned that somebody waits for it.
-        let Some(offered) = files.ask(hub, joined)? else {
-            return Ok(());
-        };
-        if gone.as_ref() == Some(&offered) {
-            // It cannot be got, and asking for it on and on would not help.
-            return Err(HubError::FileGone.into());
-        }
-        match fetch_offered(files, hub, key, joined, offered.clone(), meanwhile) {
-            // There is a newer one, which can be replaced as well. But not for ever: see
-            // `SharedBoard::stays`.
-            Err(Failed::Hub(HubError::FileGone)) => gone = Some(offered),
-            result => return result,
-        }
-    }
+    // This comes first in every step, so that the Main Machine goes on with new ones.
+    let Some(offered) = files.ask(hub, joined)? else {
+        // There is none before it has learned that somebody waits for it.
+        return Ok(());
+    };
+    let begun = files.begun().map(|(head, _)| head);
+    let Some(begun) = begun.filter(|begun| begun.file != offered.file) else {
+        return fetch_newest(files, hub, key, joined, offered, meanwhile);
+    };
+    let has_arrived = match fetch_one(files, hub, key, joined, begun, meanwhile) {
+        Ok(()) => true,
+        Err(Failed::NotThrough) => return Err(Failed::NotThrough),
+        // The Hub does not keep it any longer.
+        Err(Failed::Hub(HubError::FileGone)) => false,
+        Err(Failed::Hub(error)) if error.is_temporary() => return Err(error.into()),
+        // Whatever is wrong with it, the newest one may be right.
+        Err(_) => false,
+    };
+    let _ = fs::remove_file(&files.part);
+    let newest = files.ask(hub, joined).map_err(Failed::from);
+    let fetched = newest.and_then(|newest| match newest {
+        Some(newest) => fetch_newest(files, hub, key, joined, newest, meanwhile),
+        None => Ok(()),
+    });
+    fetched.map_err(|failed| match failed {
+        // The time was up after a whole copy had arrived, and that is no trouble.
+        Failed::Hub(error) if has_arrived && error.is_temporary() => Failed::NotThrough,
+        failed => failed,
+    })
 }
 
-fn fetch_offered(
+/// Get the copy that the Hub has just `offered`, or the next one if it does not have that any
+/// more.
+fn fetch_newest(
     files: &Files,
     hub: &Hub,
     key: &Secret,
     joined: &JoinedBoard,
-    offered: OfferedCopy,
+    mut offered: OfferedCopy,
     meanwhile: &mut dyn FnMut(),
 ) -> Result<(), Failed> {
-    let OfferedCopy {
-        file,
-        payload,
-        signature,
-    } = offered;
-    let head = Head {
-        file,
-        payload,
-        signature,
-    };
+    loop {
+        let head = offered.clone().into();
+        match fetch_one(files, hub, key, joined, head, meanwhile) {
+            Err(Failed::Hub(HubError::FileGone)) => {}
+            result => return result,
+        }
+        // There is a newer one, which can be gone as well before it is here. But not for ever:
+        // see `SharedBoard::pause_after` on a Hub that does not keep Replaced Copies.
+        match files.ask(hub, joined)? {
+            None => return Ok(()),
+            // It cannot be got, and asking for it on and on would not help.
+            Some(newest) if newest == offered => return Err(HubError::FileGone.into()),
+            Some(newest) => offered = newest,
+        }
+    }
+}
+
+/// Get this copy, unless it is the one here. It only takes the place of that one after
+/// everything about it has turned out to be right, and if it is newer.
+fn fetch_one(
+    files: &Files,
+    hub: &Hub,
+    key: &Secret,
+    joined: &JoinedBoard,
+    head: Head,
+    meanwhile: &mut dyn FnMut(),
+) -> Result<(), Failed> {
     // One that cannot be used is as good as none.
     let here = Received::read(&files.copy, key, joined).ok().flatten();
     if here.as_ref().is_some_and(|here| here.head == head) {
@@ -724,7 +779,7 @@ fn fetch_offered(
         Err(error) if error.is_temporary() => {
             if arrived.chunks > before {
                 // At worst it begins anew.
-                let _ = files.keep(&head.file, &arrived);
+                let _ = files.keep(&head, &arrived);
                 return Err(Failed::NotThrough);
             }
         }
@@ -903,7 +958,7 @@ pub(crate) mod tests {
     };
     use crate::domain::NewMessage;
     use crate::store::{ItemFilter, SprintFilter};
-    use crate::test_hub::TestHub;
+    use crate::test_hub::{Fault, TestHub};
 
     /// Another Machine of the user, with a clone of the repository of `demo`.
     fn mini(mac: &mut Computer, demo: &Board) -> (Computer, PathBuf) {
@@ -1296,10 +1351,167 @@ pub(crate) mod tests {
         assert_eq!(both.titles().expect("a copy"), ["one"]);
     }
 
-    /// The hub deletes the file of a copy as soon as there is another one.
-    #[test]
-    fn a_copy_that_is_replaced_on_its_way_is_followed_by_the_new_one() {
+    /// The next copy of the board, with one more item.
+    fn change(mac: &mut Computer, demo: &Board, title: &str) {
+        let_a_minute_pass(mac);
+        add_item(&mut mac.store, demo, title);
+        mac.check_in().expect("check in");
+    }
+
+    /// How many chunks of 1000 bytes the newest copy has.
+    fn chunks(hub: &TestHub) -> usize {
+        let copy = hub.copies("demo").pop().expect("a copy");
+        hub.file("demo", &copy.file).len().div_ceil(1_000)
+    }
+
+    /// A board whose next copy with the item `one` is ready for the other Machine, in many chunks.
+    fn ready_to_arrive() -> Joining {
         let mut both = Joining::new();
+        both.hub.set_chunk_size(1_000);
+        both.check_in();
+        change(&mut both.mac, &both.demo, "one");
+        assert!(chunks(&both.hub) > 4);
+        both
+    }
+
+    /// Get copies until `count` more chunks have arrived and the network fails, or all of them.
+    fn fetch_chunks(both: &mut Joining, count: Option<usize>) -> Option<Duration> {
+        let fault = count.map(|_| Fault::Disconnect);
+        let count = count.unwrap_or_default();
+        both.hub.fail_after(count, "blobs.get", fault);
+        let (credentials, _) = connection(&mut both.mini.store).expect("connected");
+        let hub = hub::hub(&credentials).within(COPY_LIMIT).without_retries();
+        let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
+        let key = &credentials.key;
+        let next = fetch_and_record(&files, &hub, key, &both.joined, &mut || {});
+        assert_eq!(both.trouble(), None, "it only takes its time");
+        next.expect("the disk is fine")
+    }
+
+    #[test]
+    fn a_copy_on_its_way_arrives_whole_although_there_are_newer_ones() {
+        let mut both = ready_to_arrive();
+        let first = chunks(&both.hub);
+        let (mac, demo, mini, hub) = (&mut both.mac, &both.demo, &mut both.mini, &both.hub);
+        let asked = || ["boards.getCopy", "blobs.get"].map(|name| hub.times(name).len());
+        let before = asked();
+        hub.hold("blobs.get");
+        thread::scope(|scope| {
+            let step = scope.spawn(|| mini.check_in().expect("check in"));
+            for title in ["two", "three", "four"] {
+                while !hub.holds("blobs.get") {
+                    assert!(!step.is_finished(), "it has several chunks");
+                    thread::sleep(Duration::from_millis(5));
+                }
+                change(mac, demo, title);
+                hub.let_through("blobs.get");
+            }
+            hub.stop_holding("blobs.get");
+            assert_eq!(step.join().expect("no panic"), None);
+        });
+        assert_eq!(asked(), [before[0] + 1, before[1] + first]);
+        assert_eq!(both.titles().expect("a copy"), ["one"]);
+        assert_eq!(both.trouble(), None);
+
+        // Nobody needs those in between.
+        both.mini.check_in().expect("check in");
+        let last = chunks(&both.hub);
+        let asked = both.hub.times("blobs.get").len();
+        assert_eq!(asked, before[1] + first + last);
+        let all = ["one", "two", "three", "four"];
+        assert_eq!(both.titles().expect("a copy"), all);
+    }
+
+    /// The network of this Machine is so slow that there is a newer copy in every step.
+    #[test]
+    fn a_copy_that_takes_several_steps_is_finished_before_a_newer_one() {
+        let mut both = ready_to_arrive();
+        let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
+        let file_here = || Head::of_file(&files.copy).expect("a copy").file;
+        let before = both.hub.times("blobs.get").len();
+        let (mut arrived, mut seen) = (vec![file_here()], vec![0]);
+        let mut steps = 0;
+        while seen.len() < 4 {
+            assert_eq!(fetch_chunks(&mut both, Some(3)), Some(GO_ON));
+            steps += 1;
+            assert!(steps < 100, "it never has a whole one: {seen:?}");
+            if arrived.last() != Some(&file_here()) {
+                arrived.push(file_here());
+                seen.push(both.titles().expect("a copy").len());
+            }
+            change(&mut both.mac, &both.demo, "more");
+        }
+        assert_eq!(seen[1], 1, "the one that had begun: {seen:?}");
+        assert!(seen.is_sorted(), "never an older one: {seen:?}");
+        assert!(seen[2] > 2, "without those in between: {seen:?}");
+
+        // The network is better now, and the board quiet.
+        arrived.extend(files.begun().map(|(head, _)| head.file));
+        assert_eq!(fetch_chunks(&mut both, None), None);
+        assert_eq!(both.titles().expect("a copy").len(), steps + 1);
+        arrived.push(file_here());
+        arrived.dedup();
+        // No chunk was got twice. In each step before, one more was asked for in vain.
+        let chunks = |file: &String| both.hub.file("demo", file).len().div_ceil(1_000);
+        let expected: usize = arrived[1..].iter().map(chunks).sum();
+        let asked = both.hub.times("blobs.get").len() - before;
+        assert_eq!(asked - steps, expected);
+    }
+
+    #[test]
+    fn a_step_that_ends_after_a_whole_copy_goes_on_soon_with_the_newest() {
+        let mut both = ready_to_arrive();
+        let rest = chunks(&both.hub) - 1;
+        assert_eq!(fetch_chunks(&mut both, Some(1)), Some(GO_ON));
+        change(&mut both.mac, &both.demo, "two");
+        // Nothing of the newest one arrives.
+        assert_eq!(fetch_chunks(&mut both, Some(rest)), Some(GO_ON));
+        assert_eq!(both.titles().expect("a copy"), ["one"]);
+        assert_eq!(fetch_chunks(&mut both, None), None);
+        assert_eq!(both.titles().expect("a copy"), ["one", "two"]);
+    }
+
+    #[test]
+    fn a_copy_that_the_hub_does_not_keep_any_longer_is_given_up() {
+        let mut both = ready_to_arrive();
+        assert_eq!(fetch_chunks(&mut both, Some(2)), Some(GO_ON));
+        change(&mut both.mac, &both.demo, "two");
+        both.hub.let_replaced_copies_expire();
+        let before = both.hub.times("blobs.get").len();
+        assert_eq!(fetch_chunks(&mut both, None), None);
+        assert_eq!(both.titles().expect("a copy"), ["one", "two"]);
+        // It is asked for once more in vain, and the newest one from its beginning.
+        let asked = both.hub.times("blobs.get").len() - before;
+        assert_eq!(asked, 1 + chunks(&both.hub));
+        let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
+        assert!(!files.part.exists());
+    }
+
+    #[test]
+    fn what_has_begun_to_arrive_does_not_take_the_place_of_a_newer_copy() {
+        let mut both = ready_to_arrive();
+        assert_eq!(fetch_chunks(&mut both, Some(2)), Some(GO_ON));
+        let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
+        let begun = fs::read(&files.part).expect("a part");
+        change(&mut both.mac, &both.demo, "two");
+        fs::remove_file(&files.part).expect("remove");
+        assert_eq!(fetch_chunks(&mut both, None), None);
+        assert_eq!(both.titles().expect("a copy"), ["one", "two"]);
+
+        fs::write(&files.part, begun).expect("write");
+        change(&mut both.mac, &both.demo, "three");
+        let before = both.hub.times("blobs.get").len();
+        assert_eq!(fetch_chunks(&mut both, None), None);
+        assert_eq!(both.titles().expect("a copy"), ["one", "two", "three"]);
+        let asked = both.hub.times("blobs.get").len() - before;
+        assert_eq!(asked, chunks(&both.hub), "nothing of the old one");
+    }
+
+    /// As with a hub from before Replaced Copies were kept.
+    #[test]
+    fn a_copy_that_is_deleted_on_its_way_is_followed_by_the_new_one() {
+        let mut both = Joining::new();
+        both.hub.delete_replaced_copies();
         both.hub.set_chunk_size(1_000);
         both.check_in();
         let_a_minute_pass(&both.mac);
