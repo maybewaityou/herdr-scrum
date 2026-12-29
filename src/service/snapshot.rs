@@ -203,7 +203,7 @@ impl Snapshot {
         let sizes = paths.filter_map(|path| {
             let path = worktree.join(OsStr::from_bytes(path));
             let file = path.symlink_metadata().ok()?;
-            file.is_file().then(|| file.len())
+            file.is_file().then_some(file.len())
         });
         Ok(sizes.sum())
     }

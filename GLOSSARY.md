@@ -140,8 +140,12 @@ What hands an item from the **Main Machine** to another **Machine**: its text, t
 _Avoid_: Order, job, assignment
 
 **Take Back**:
-Ending a **Dispatch** so that the item is Ready on its **Main Machine** again and can be started anywhere. The human does it for one item, or for all that are not finished by closing the **Sprint**. The other **Machine** stops the agent once it hears of it, and keeps the commits that have not come back. In Chinese it is 收回.
+Ending a **Dispatch** so that the item is Ready on its **Main Machine** again and can be started anywhere. The human does it for one item, or for all that are not finished by closing the **Sprint**. The commits of its **Saved Progress** then go on the branch of the item. The other **Machine** stops the agent once it hears of it, sends the last state if it was online, and keeps everything itself. In Chinese it is 收回.
 _Avoid_: Recall, revoke, withdraw, reclaim
+
+**Saved Progress**:
+How far the work on an item at another **Machine** had come at one moment, as its **Main Machine** keeps it: the commits, and what was not committed yet. There is only the newest one, apart from the branch of the item, and a **Completion Report** ends it. In Chinese it is 存下的进度.
+_Avoid_: Checkpoint, snapshot, draft, partial report
 
 **Bundle**:
 The commits of a branch that another **Machine** lacks, in one file on its way there through the **Hub**. What arrives is checked and kept apart from the branches, so receiving it changes the work of nobody. In Chinese it is 提交包.

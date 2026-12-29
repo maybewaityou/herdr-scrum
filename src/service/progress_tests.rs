@@ -490,6 +490,16 @@ fn a_machine_that_is_online_sends_its_last_changes_when_the_item_is_taken_back()
     assert_eq!(awaited(&pair), None);
     assert_eq!(pair.history().len(), 2);
     assert_eq!(pair.item().status, Status::Ready);
+    // As the documentation says how to have it in a worktree.
+    let place = worktree(&pair.mac);
+    git(
+        &repo(&pair.mac),
+        &["worktree", "add", "-q", path(&place), BRANCH],
+    );
+    git(&place, &["cherry-pick", "--no-commit", SAVED]);
+    let draft = fs::read_to_string(place.join("draft"));
+    assert_eq!(draft.expect("the draft"), "nearly");
+    assert_eq!(pair.branch(), Some(second.clone()));
     // That was the last one, and `mini` keeps everything.
     pair.write("draft", "changed by somebody");
     assert_eq!(pair.tell_later(), 0);

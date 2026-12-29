@@ -461,6 +461,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   cancelling a sprint takes back what is not finished. While items are at another machine, `boards
   unshare`, `hub revoke`, `hub disconnect` and `boards leave` are refused and name them. `hub
   disconnect --force` is the way out when the main machine or the hub is gone for good.
+- What an agent on another machine has not finished yet is saved on the main machine every few
+  minutes, also what is not committed, so that the work can go on elsewhere if that machine goes
+  away. The agent does not notice: its branch, its files and what it has staged stay as they are,
+  and no Git hook runs. The details, `item show` (`saved_progress`) and the question before
+  `item take-back` say from when it is and whether something was not committed. When you take the
+  item back, or close or cancel its sprint, the saved commits go on its branch, and a machine
+  that is online then sends its last state as well. Files that Git ignores are never sent, and no
+  more than 16 MB at a time; `hub status` says what was left out. Both machines need this version.
+  The database moves to schema v51.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 - `item start --queue`, and `s` on the board, take items that other machines work on, also
