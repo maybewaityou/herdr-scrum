@@ -1,10 +1,10 @@
 use anyhow::{Context, bail};
-use jiff::{SignedDuration, Timestamp, ZonedDateTime};
+use jiff::{Timestamp, ZonedDateTime};
 
 use super::sync::sync_all_once;
 use crate::cli::{WatchArgs, WatchCommand};
 use crate::config::{self, Config};
-use crate::domain::facilitator::format_lasted;
+pub(super) use crate::domain::facilitator::format_age as ago;
 use crate::herdr::HerdrError;
 use crate::service::live_connection::{self, LiveState};
 use crate::service::watch::{BackgroundTimer, ConnectionStatus, LastRun, RunResult, TimerStatus};
@@ -157,15 +157,6 @@ pub(super) fn describe(status: &TimerStatus) -> String {
         }
     };
     format!("on ({}, every minute; {last_run})", status.scheduler)
-}
-
-/// An age that can be less than a minute.
-pub(super) fn ago(age: SignedDuration) -> String {
-    if age.as_secs() < 60 {
-        format!("{}s", age.as_secs().max(0))
-    } else {
-        format_lasted(age)
-    }
 }
 
 /// What the timer runs. Nobody watches, so it only prints what is new, and

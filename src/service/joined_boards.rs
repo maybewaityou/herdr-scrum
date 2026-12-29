@@ -3,10 +3,13 @@
 //!
 //! A copy is a file next to the database. The step that every Machine does at least once a
 //! minute gets a new one while somebody has the board open, see [`super::hub::check_in`].
-//! Whoever shows a board only reads that file, so it never waits for the network.
+//! Whoever shows a board only reads that file, so it never waits for the network. A command
+//! that reads one gets the newest copy first, and waits for that a little, see [`newest`].
+
+mod newest;
 
 use std::fs::{self, File, TryLockError};
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -15,6 +18,8 @@ use anyhow::{Context, bail};
 use jiff::Timestamp;
 use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 use serde::{Deserialize, Serialize};
+
+pub use self::newest::{CopyDoubt, get_newest};
 
 use super::file_lock::FileLock;
 use super::hub::{self, connection, lock_step, record_stop, refresh};
@@ -165,6 +170,8 @@ struct Files {
     trouble: PathBuf,
     /// Locked by those who have the board open.
     open: PathBuf,
+    /// Since when this computer asks the Hub for the copies, see [`newest::Asked`].
+    asked: PathBuf,
 }
 
 fn directory(store: &Store) -> Option<PathBuf> {
@@ -181,6 +188,7 @@ impl Files {
             part: file("part"),
             trouble: file("json"),
             open: file("open"),
+            asked: file("asked"),
         })
     }
 
@@ -190,7 +198,7 @@ impl Files {
     }
 
     fn remove_copy(&self) {
-        for path in [&self.copy, &self.part, &self.trouble] {
+        for path in [&self.copy, &self.part, &self.trouble, &self.asked] {
             // The next copy replaces what is left, and no other board accepts it.
             let _ = fs::remove_file(path);
         }
@@ -271,6 +279,14 @@ fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
 }
 
 impl Head {
+    /// That of the copy in the file at `path`, as it is written there.
+    fn of_file(path: &Path) -> Option<Self> {
+        let mut line = Vec::new();
+        let file = File::open(path).ok()?;
+        BufReader::new(file).read_until(b'\n', &mut line).ok()?;
+        serde_json::from_slice(&line).ok()
+    }
+
     /// Check that the Main Machine has signed this, and return what it says.
     fn facts(&self, key: &Secret, joined: &JoinedBoard) -> Result<Facts, CopyTrouble> {
         let signed = Signed {
@@ -597,17 +613,13 @@ fn fetch_and_record(
     joined: &JoinedBoard,
     meanwhile: &mut dyn FnMut(),
 ) -> anyhow::Result<Option<Duration>> {
-    let (trouble, next) = match fetch(files, hub, key, joined, meanwhile) {
-        Ok(()) => (None, None),
-        Err(Failed::NotThrough) => (None, Some(GO_ON)),
-        Err(Failed::Hub(HubError::NotJoined)) => (Some(CopyTrouble::NotJoined), None),
-        Err(Failed::Hub(HubError::DamagedFile)) => (Some(CopyTrouble::Damaged), None),
-        Err(Failed::Hub(error)) => {
-            let next = error.is_temporary().then_some(RETRY);
-            (Some(CopyTrouble::Other(error.to_string())), next)
-        }
-        Err(Failed::Copy(trouble)) => (Some(trouble), None),
+    let result = fetch(files, hub, key, joined, meanwhile);
+    let next = match &result {
+        Err(Failed::NotThrough) => Some(GO_ON),
+        Err(Failed::Hub(error)) if error.is_temporary() => Some(RETRY),
+        _ => None,
     };
+    let trouble = result.err().and_then(Failed::trouble);
     files
         .record(trouble.as_ref())
         .with_context(|| format!("write {}", files.trouble.display()))?;
@@ -620,6 +632,19 @@ enum Failed {
     /// Nothing is wrong. A part of the file has arrived, and the rest has to wait for the
     /// next step.
     NotThrough,
+}
+
+impl Failed {
+    /// What to tell whoever shows the board.
+    fn trouble(self) -> Option<CopyTrouble> {
+        match self {
+            Self::NotThrough => None,
+            Self::Hub(HubError::NotJoined) => Some(CopyTrouble::NotJoined),
+            Self::Hub(HubError::DamagedFile) => Some(CopyTrouble::Damaged),
+            Self::Hub(error) => Some(CopyTrouble::Other(error.to_string())),
+            Self::Copy(trouble) => Some(trouble),
+        }
+    }
 }
 
 impl From<HubError> for Failed {
@@ -646,7 +671,7 @@ fn fetch(
     let mut gone: Option<OfferedCopy> = None;
     loop {
         // There is none before the Main Machine has learned that somebody waits for it.
-        let Some(offered) = hub.copy(&joined.hub_id)? else {
+        let Some(offered) = files.ask(hub, joined)? else {
             return Ok(());
         };
         if gone.as_ref() == Some(&offered) {
@@ -909,7 +934,8 @@ pub(crate) mod tests {
         pub demo: Board,
         pub mini: Computer,
         pub joined: JoinedBoard,
-        _watch: CopyWatch,
+        /// `None` once the board is closed again.
+        pub watch: Option<CopyWatch>,
     }
 
     impl Joining {
@@ -925,7 +951,7 @@ pub(crate) mod tests {
                 demo,
                 mini,
                 joined,
-                _watch: watch,
+                watch: Some(watch),
             }
         }
 
@@ -938,7 +964,7 @@ pub(crate) mod tests {
         }
 
         /// The titles of the items on the board that is shown on `mini`.
-        fn titles(&self) -> Option<Vec<String>> {
+        pub fn titles(&self) -> Option<Vec<String>> {
             let copy = open_copy(&self.mini.store, &self.joined).expect("open");
             let copy = copy?;
             let everything = ItemFilter {
@@ -1159,10 +1185,10 @@ pub(crate) mod tests {
         let Joining {
             hub,
             mut mini,
-            _watch,
+            watch,
             ..
         } = both;
-        drop(_watch);
+        drop(watch);
         assert_eq!(mini.check_in().expect("check in"), None);
         assert_eq!(hub.times("boards.getCopy").len(), asked);
     }

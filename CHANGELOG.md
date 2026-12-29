@@ -284,6 +284,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   cancelled, it stays Ready, leaves the queue and is your turn, and you are notified once with
   the reason. The queue is in the database, which moves to schema v33, and needs no open
   board. Without `--queue`, `item start` works as before, and its error names the option.
+- The Agent Skill says how an agent splits what you want into items: it proposes a machine for
+  each, shows you one table, writes nothing before you confirm, and then queues all of them at
+  once. The board starts them from there, so the agent need not stay. It works without a hub as
+  well.
 - The mouse selects everywhere, not only cards, and a double click does what Enter does
   there. A click on the title of a column or below its cards returns to the card you had
   selected in it. In an overlay, it selects an entry or a field. A double click opens the
@@ -341,6 +345,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   machine, also for `watch run` and the event hook. A copy that is damaged, older or wrongly
   signed is not used. One from a newer herdr-scrum is not opened, and the board names both
   versions. The database moves to schema v40. Boards that are not joined work as before.
+- Commands that read a joined board, such as `item list` and `item show`, and `boards` get its
+  newest copy first, whether or not the board is open there. The first one in a while waits up
+  to 3 seconds for the main machine to make one. On stderr they say that the board is up to date,
+  or from when it is and why there may be newer changes, such as `mac has been offline for 5m`.
+  They do not wait for a main machine that is offline or a hub that is out of reach. Output with
+  `--json` stays the same, and commands on other boards send no requests.
 - A computer that has joined a board starts agents for the items that the main machine
   dispatches to it. Each works in a worktree of its own, from the commit that the main machine
   names, also where the clone is behind and `workspace_mode` is another one, and several start at
