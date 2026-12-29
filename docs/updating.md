@@ -7,7 +7,8 @@
 `herdr plugin update` upgrades the plugins that were installed from GitHub. Every `herdr
 plugin update` installs into a new directory and then moves the
 [link to the CLI](../README.md#install) along. The
-[background timer](facilitator-and-notifications.md#background-timer) follows an update as
+[background timer](facilitator-and-notifications.md#background-timer) and the
+[live connection](facilitator-and-notifications.md#live-connection) follow an update as
 well. Herdr builds each version from source; there is no option to skip that.
 
 To see whether an update has arrived, run `herdr-scrum --version`. It shows the commit

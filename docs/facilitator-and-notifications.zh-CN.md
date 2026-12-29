@@ -96,6 +96,17 @@ herdr-scrum watch install
 - 它按安装时那个 shell 的 `PATH` 查找 `herdr`、`git` 和你的通知命令。如果其中之一换了位置,重新运行 `watch install`。
 - 在 Linux 上,用户定时器只在你登录期间运行;用 `loginctl enable-linger` 可以让它一直运行。
 
+### 实时连接
+
+定时任务每分钟询问一次[同步服务](machines.zh-CN.md)。有了实时连接,其他机器上发生的事,例如一台机器上线或离线,这台电脑几秒内就能知道。这台电脑连接了同步服务时,`watch install` 会把它和定时任务一起装上;所以 `hub connect` 之后要再运行一次。没有同步服务时,一切和以前一样。
+
+它是由 launchd 或 systemd 保持运行的一个进程:`herdr-scrum hub run`。它对同步服务做的事和定时任务一样,只是更早。它在运行时,定时任务就把这件事留给它;它没有运行时,仍由定时任务来做。
+
+- 连接断开,或一分钟没有收到任何内容时,它会自己重新连接。两次尝试之间,开始时等一秒,之后逐渐延长,最长一分钟。
+- 更新以后,它几秒内就会结束,由 launchd 或 systemd 启动新版本。
+- `watch status` 显示它是否在运行、日志在哪里;[`hub status`](machines.zh-CN.md#查看机器) 显示它是否连着,以及最近一次出了什么问题。
+- `hub disconnect` 和 `watch uninstall` 会移除它。在 Linux 上,要让它在你没有登录时也运行,同样需要打开 linger。
+
 ### `sync --watch`
 
 `sync --watch` 在运行期间做同样的事,间隔由你选(默认 10 秒;`--interval 5s`、`1m`、`1h`),并显示发生了什么:它会报告上次轮询之后由 Agent 引起的所有变化,包括钩子或 TUI 抢先写入的。输出已经没有人读时(例如 `sync --watch | head`),它就会结束,看板没有变化时也一样。看板被[删除](commands.zh-CN.md#删除看板)后,它会在下一次轮询时说明这一点,并以状态码 1 结束;要同步同一个仓库的新看板,需要重新运行 `sync --watch`。加上 `--all-boards` 时,它会继续同步现有的看板。

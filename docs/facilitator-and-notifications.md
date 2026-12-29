@@ -137,6 +137,25 @@ changes apply at once.
 - On Linux, user timers only run while you are logged in, unless you enable
   lingering with `loginctl enable-linger`.
 
+### Live connection
+
+The timer asks the [hub](machines.md) once a minute. With the live connection, this computer
+also hears within seconds when something happens on another machine, for example when one
+goes online or offline. `watch install` installs it next to the timer if this computer is
+connected to a hub; after `hub connect`, run it again. Without a hub nothing changes.
+
+It is a process that launchd or systemd keeps running, `herdr-scrum hub run`. It does what
+the timer does with the hub, only earlier. The timer then leaves that to it, and takes over
+when it does not run.
+
+- When the connection breaks, or nothing has come for a minute, it connects again by itself.
+  Between two attempts it waits for a second at first, and for up to a minute later on.
+- After an update it ends within seconds, and launchd or systemd starts the new version.
+- `watch status` shows whether it runs and where its log is, and [`hub
+  status`](machines.md#see-your-machines) whether it is connected and what went wrong last.
+- `hub disconnect` and `watch uninstall` remove it. On Linux it also needs lingering to run
+  while you are not logged in.
+
 ### `sync --watch`
 
 `sync --watch` does the same while it runs, on an interval of your choice (default 10s;
