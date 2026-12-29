@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use ureq::BodyReader;
+use ureq::http::Response;
 use ureq::http::header::CONTENT_TYPE;
 
 use super::client::{Hub, PROTOCOL, Pauses};
@@ -87,17 +88,18 @@ impl Hub {
             .build()
             .call();
         let response = response.map_err(|error| self.failed(&error))?;
-        let kind = response.headers().get(CONTENT_TYPE);
+        let (head, body) = response.into_parts();
+        let kind = head.headers.get(CONTENT_TYPE);
         let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
         if !kind.starts_with("text/event-stream") {
-            let status = response.status().as_u16();
+            let status = head.status.as_u16();
             // An error, or an answer to something else.
-            self.data_of(response)?;
+            self.data_of(Response::from_parts(head, body))?;
             return Err(HubError::NotAHub(format!("HTTP {status}")));
         }
         Ok(Events {
             hub: self,
-            reader: BufReader::new(response.into_body().into_reader()),
+            reader: BufReader::new(body.into_reader()),
         })
     }
 
