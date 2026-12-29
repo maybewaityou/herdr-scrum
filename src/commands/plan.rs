@@ -45,6 +45,10 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
     }
 
+    store
+        .guard_plan_machines(board.id, &plan.new_items(), &plan.reused_items())
+        .map_err(|error| with_advice(error.into()))?;
+
     let active = store.current_sprint(board.id)?;
     match args.mode {
         PlanMode::New => {

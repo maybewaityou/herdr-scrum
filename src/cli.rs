@@ -47,6 +47,8 @@ pub enum Command {
     Sync(SyncArgs),
     /// Let launchd or systemd sync all boards every minute and run the Facilitator
     Watch(WatchArgs),
+    /// Connect this computer to a hub, and manage the machines that share it
+    Hub(HubArgs),
     /// Refresh workspace/pane metadata badges
     Badges,
     /// Export the board as Markdown, JSON, CSV or HTML
@@ -1366,6 +1368,47 @@ pub enum WatchCommand {
 pub struct WatchStatusArgs {
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HubArgs {
+    #[command(subcommand)]
+    pub command: HubCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HubCommand {
+    /// Connect this computer with a connection code
+    Connect(HubConnectArgs),
+    /// Ask the hub now, and list its machines
+    Status(HubStatusArgs),
+    /// Make the connection code of another computer; it is shown only once
+    Invite(HubNameArgs),
+    /// Have the hub accept nothing any more from another machine
+    Revoke(HubNameArgs),
+    /// Forget the hub, with the token and the key of this computer
+    Disconnect,
+}
+
+#[derive(Debug, Args)]
+pub struct HubConnectArgs {
+    // Not checked here: the error would repeat the code.
+    /// The connection code, or `-` to read it from stdin, which keeps it out of the shell
+    /// history
+    pub code: String,
+}
+
+#[derive(Debug, Args)]
+pub struct HubStatusArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HubNameArgs {
+    /// Name of the machine: up to 32 lowercase letters, digits or hyphens
+    #[arg(value_parser = machine_name)]
+    pub name: String,
 }
 
 #[derive(Debug, Default, Args)]

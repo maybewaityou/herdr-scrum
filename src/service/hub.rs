@@ -1,0 +1,626 @@
+//! The connection of this computer to the Hub (ADR 0005): connecting and disconnecting,
+//! adding other Machines, and what is asked of the Hub every minute.
+//!
+//! What is secret is in a file next to the database, see [`Credentials`]. The rest is in
+//! the database, where the guards and the board find it. Without that file there is no
+//! connection, and nothing here sends a request.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, anyhow, bail};
+use jiff::SignedDuration;
+
+use super::notify::{notification_title, notify};
+use crate::config::Config;
+use crate::domain::{HubLink, HubStop, Machine};
+use crate::hub::{CheckedIn, ConnectionCode, Credentials, Hub, HubError, HubUrl, Secret};
+
+/// For `doctor`.
+pub use crate::hub::PROTOCOL;
+use crate::store::Store;
+
+/// How long one command or one step of the Background Timer deals with the Hub at most.
+/// A Hub that does not answer must not hold up anything else.
+const LIMIT: Duration = Duration::from_secs(5);
+
+/// With a larger difference between the clocks, the times that Machines tell each other
+/// are misleading.
+const MAX_CLOCK_DIFFERENCE: SignedDuration = SignedDuration::from_mins(5);
+
+/// What a check of the connection found.
+#[derive(Debug)]
+pub struct HubStatus {
+    pub url: HubUrl,
+    /// As it is now, or was when the Hub last answered. `None` if it never has.
+    pub link: Option<HubLink>,
+    /// Why there is no answer now.
+    pub problem: Option<HubError>,
+    /// By how much the clock of this computer is ahead, if that is too much.
+    pub clock_ahead: Option<SignedDuration>,
+}
+
+/// A connection that was just made.
+#[derive(Debug)]
+pub struct Connection {
+    pub link: HubLink,
+    /// The other Machines have the key of an earlier first machine, and this one could not
+    /// know it.
+    pub is_stranger: bool,
+}
+
+/// A code for another computer.
+#[derive(Debug)]
+pub struct Invitation {
+    pub code: String,
+    /// The address in it leads to this computer only.
+    pub is_local: bool,
+}
+
+/// Where the credentials are. A database in memory has none.
+fn credentials_path(store: &Store) -> Option<PathBuf> {
+    store.path().map(Credentials::path)
+}
+
+fn load(path: &Path) -> anyhow::Result<Option<Credentials>> {
+    Credentials::load(path).with_context(|| {
+        format!(
+            "read {}; `herdr-scrum hub disconnect` removes it",
+            path.display()
+        )
+    })
+}
+
+/// The credentials of this computer, if it is connected to a Hub.
+///
+/// If somebody has removed the file, the connection is over, and the guards must not go on
+/// with what the database says about it.
+fn credentials(store: &mut Store) -> anyhow::Result<Option<Credentials>> {
+    let Some(path) = credentials_path(store) else {
+        return Ok(None);
+    };
+    let credentials = load(&path)?;
+    if credentials.is_none() && store.hub()?.is_some() {
+        store.forget_hub()?;
+    }
+    Ok(credentials)
+}
+
+/// The credentials and what is known about the connection, for a command that needs one.
+fn connection(store: &mut Store) -> anyhow::Result<(Credentials, HubLink)> {
+    match (credentials(store)?, store.hub()?) {
+        (Some(credentials), Some(link)) => Ok((credentials, link)),
+        _ => bail!(
+            "this computer is not connected to a hub; `herdr-scrum hub connect CODE` connects it"
+        ),
+    }
+}
+
+fn hub(credentials: &Credentials) -> Hub {
+    Hub::new(&credentials.url, &credentials.token, LIMIT)
+}
+
+/// Say that this computer is online, and get the list of the Machines.
+fn contact(hub: &Hub) -> Result<(CheckedIn, Vec<Machine>), HubError> {
+    Ok((hub.check_in()?, hub.machines()?))
+}
+
+/// Connect this computer to a Hub with the connection code `text`.
+///
+/// A new code for the same Hub replaces the token, for example after the old one was
+/// revoked. Everything else would lose the signing key, which exists nowhere else on the
+/// first Machine, so the human has to disconnect first.
+pub fn connect(store: &mut Store, text: &str) -> anyhow::Result<Connection> {
+    let path = credentials_path(store).ok_or_else(|| anyhow!("there is no database yet"))?;
+    let code = ConnectionCode::parse(text)?;
+    let before = load(&path)?;
+    if let Some(before) = &before
+        && (before.url != code.url || code.key.as_ref().is_some_and(|key| *key != before.key))
+    {
+        bail!(
+            "this computer is already connected to {}; run `herdr-scrum hub disconnect` first",
+            before.url
+        );
+    }
+
+    let known_key = code.key.or(before.map(|before| before.key));
+    let hub = Hub::new(&code.url, &code.token, LIMIT);
+    let (me, machines) = contact(&hub).with_context(|| format!("connect to {}", code.url))?;
+    let is_stranger = known_key.is_none() && machines.len() > 1;
+    let key = match known_key {
+        Some(key) => key,
+        // Another key than that of the others would make this Machine a stranger to them.
+        None if !me.can_invite => bail!(
+            "this connection code has no signing key, and this is not the first machine; \
+             run `herdr-scrum hub invite {}` on the first one and use that code",
+            me.name
+        ),
+        None => Secret::new_key().context("make a signing key")?,
+    };
+    let credentials = Credentials {
+        url: code.url,
+        token: code.token,
+        key,
+    };
+    credentials
+        .save(&path)
+        .with_context(|| format!("write {}", path.display()))?;
+    store.connect_hub(&me.machine_id, &me.name, me.can_invite, &machines)?;
+    Ok(Connection {
+        link: store.hub()?.context("the connection was just recorded")?,
+        is_stranger,
+    })
+}
+
+/// End the connection of this computer, and return what it was. The Hub is not asked: it
+/// goes on listing this Machine until the first one revokes it.
+pub fn disconnect(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
+    let link = store.hub()?;
+    if let Some(path) = credentials_path(store) {
+        Credentials::remove(&path).with_context(|| format!("remove {}", path.display()))?;
+    }
+    store.forget_hub()?;
+    Ok(link)
+}
+
+/// Register another Machine and make its connection code. This is the only time that the
+/// code can be seen.
+pub fn invite(store: &mut Store, name: &str) -> anyhow::Result<Invitation> {
+    let (credentials, link) = connection(store)?;
+    guard_first(&link)?;
+    let hub = hub(&credentials);
+    let known = refresh(store, &link, &hub)?;
+    let taken = || {
+        anyhow!(
+            "the hub already has a machine named {name}; choose another name, or run \
+             `herdr-scrum hub revoke {name}` first, for example to make a new code for it"
+        )
+    };
+    if known.iter().any(|machine| machine.name == name) {
+        return Err(taken());
+    }
+    let invited = hub.invite(name).map_err(|error| {
+        if error == HubError::MachineNameTaken {
+            return taken();
+        }
+        let is_unclear = error.is_temporary();
+        let error = anyhow::Error::from(error);
+        if is_unclear {
+            // The answer had the token, and nobody can ask for it again.
+            error.context(format!(
+                "{name} may be registered without a code; if `herdr-scrum hub status` lists it, \
+                 run `herdr-scrum hub revoke {name}` before the next attempt"
+            ))
+        } else {
+            error
+        }
+    })?;
+    // It can be chosen for items from now on. If this fails, that takes a minute longer.
+    let _ = refresh(store, &link, &hub);
+    let is_local = credentials.url.is_loopback();
+    let code = ConnectionCode {
+        url: credentials.url,
+        name: name.to_string(),
+        token: invited.token,
+        key: Some(credentials.key),
+    };
+    Ok(Invitation {
+        code: code.encode(),
+        is_local,
+    })
+}
+
+/// Have the Hub accept nothing any more from the Machine `name`.
+pub fn revoke(store: &mut Store, name: &str) -> anyhow::Result<()> {
+    let (credentials, link) = connection(store)?;
+    guard_first(&link)?;
+    if link.is_this(name) {
+        bail!(
+            "{name} is this computer, which cannot revoke itself; \
+             `herdr-scrum hub disconnect` ends its connection"
+        );
+    }
+    let hub = hub(&credentials);
+    let machines = refresh(store, &link, &hub)?;
+    let machine = machines.iter().find(|machine| machine.name == name);
+    let machine = machine.ok_or_else(|| {
+        let names: Vec<&str> = machines.iter().map(|machine| &*machine.name).collect();
+        anyhow!(
+            "the hub has no machine named {name}; there are: {}",
+            names.join(", ")
+        )
+    })?;
+    hub.revoke(&machine.id)?;
+    let _ = refresh(store, &link, &hub);
+    Ok(())
+}
+
+fn guard_first(link: &HubLink) -> anyhow::Result<()> {
+    if !link.can_invite {
+        return Err(HubError::NotFirstMachine.into());
+    }
+    Ok(())
+}
+
+/// Get the list of the Machines for a command, and record it.
+fn refresh(store: &mut Store, link: &HubLink, hub: &Hub) -> anyhow::Result<Vec<Machine>> {
+    let machines = hub
+        .machines()
+        .inspect_err(|error| record_stop(store, Some(link), error))?;
+    store.record_hub_contact(&link.machine_id, &link.name, link.can_invite, &machines)?;
+    Ok(machines)
+}
+
+/// Take down that asking again is of no use, if that is so.
+fn record_stop(store: &mut Store, link: Option<&HubLink>, error: &HubError) {
+    if let (Some(link), Some(stop)) = (link, error.stop()) {
+        // Without it, the Background Timer finds out for itself.
+        let _ = store.stop_hub(&link.machine_id, stop);
+    }
+}
+
+/// Whether the Hub is to be asked again although there was a reason to stop.
+fn may_try_again(stop: HubStop) -> bool {
+    match stop {
+        HubStop::Revoked => false,
+        // This build may speak a version that the Hub knows.
+        HubStop::Protocol(version) => version != PROTOCOL,
+    }
+}
+
+/// What every Machine does once a minute: say that it is online, and see which others are.
+///
+/// Without a connection this does nothing. After an error that only the human can deal with
+/// it stops asking and tells them once; `herdr-scrum hub status` tries again.
+pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<()> {
+    let Some(credentials) = credentials(store)? else {
+        return Ok(());
+    };
+    let link = store.hub()?;
+    let stop = link.as_ref().and_then(|link| link.stopped);
+    if stop.is_some_and(|stop| !may_try_again(stop)) {
+        return Ok(());
+    }
+    match contact(&hub(&credentials)) {
+        Ok((me, machines)) => {
+            store.record_hub_contact(&me.machine_id, &me.name, me.can_invite, &machines)?;
+            Ok(())
+        }
+        Err(error) => {
+            record_stop(store, link.as_ref(), &error);
+            if error.stop().is_some() && config.notifications.enabled {
+                let text = error.to_string();
+                // The log has it as well.
+                let _ = notify(&config.notifications, &notification_title(None), &text);
+            }
+            Err(error.into())
+        }
+    }
+}
+
+/// Ask the Hub now, whatever happened before, and record what it says. `None` if this
+/// computer is not connected.
+pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
+    let Some(credentials) = credentials(store)? else {
+        return Ok(None);
+    };
+    let (problem, clock_ahead) = match contact(&hub(&credentials)) {
+        Ok((me, machines)) => {
+            // Not only an update: `connect` may have failed after it had written the file.
+            store.connect_hub(&me.machine_id, &me.name, me.can_invite, &machines)?;
+            (None, Some(me.clock_ahead))
+        }
+        Err(error) => {
+            let link = store.hub()?;
+            record_stop(store, link.as_ref(), &error);
+            (Some(error), None)
+        }
+    };
+    Ok(Some(HubStatus {
+        url: credentials.url,
+        link: store.hub()?,
+        problem,
+        clock_ahead: clock_ahead.filter(|ahead| ahead.abs() > MAX_CLOCK_DIFFERENCE),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::fs;
+
+    use crate::config::NotificationsConfig;
+    use crate::test_hub::{Fault, TestHub, contents};
+    use crate::test_script::write_script;
+
+    /// A computer of its own, with a directory for its database.
+    struct Computer {
+        dir: tempfile::TempDir,
+        store: Store,
+    }
+
+    impl Computer {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = Store::open(&dir.path().join("scrum.db")).expect("store");
+            Self { dir, store }
+        }
+
+        fn first(hub: &TestHub, name: &str) -> Self {
+            let mut computer = Self::new();
+            connect(&mut computer.store, &hub.first_code(name)).expect("connect");
+            computer
+        }
+
+        fn key(&mut self) -> String {
+            let credentials = credentials(&mut self.store)
+                .expect("read")
+                .expect("connected");
+            credentials.key.expose().to_string()
+        }
+
+        fn check_in(&mut self) -> anyhow::Result<()> {
+            check_in(&mut self.store, &Config::default())
+        }
+
+        fn names(&self) -> Vec<String> {
+            let machines = self.store.hub().expect("hub").expect("a link").machines;
+            machines.into_iter().map(|machine| machine.name).collect()
+        }
+    }
+
+    fn error<T: std::fmt::Debug>(result: anyhow::Result<T>) -> String {
+        format!("{:#}", result.expect_err("refused"))
+    }
+
+    #[test]
+    fn the_first_machine_makes_the_key_and_passes_it_on() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        assert_eq!(mac.key().len(), 64);
+        let invitation = invite(&mut mac.store, "mini").expect("invite");
+        assert!(invitation.is_local);
+        assert_eq!(contents(&invitation.code)["key"], mac.key());
+        assert_eq!(mac.names(), ["mac", "mini"], "it can be chosen at once");
+
+        let mut mini = Computer::new();
+        let made = connect(&mut mini.store, &invitation.code).expect("connect");
+        let link = made.link;
+        assert!(!made.is_stranger);
+        assert_eq!((&*link.name, link.can_invite), ("mini", false));
+        assert_eq!(mini.key(), mac.key());
+        for refused in [
+            error(invite(&mut mini.store, "vps")),
+            error(revoke(&mut mini.store, "mac")),
+        ] {
+            assert!(refused.contains("only the first machine"), "{refused}");
+        }
+        assert!(error(invite(&mut mac.store, "mini")).contains("already has a machine"));
+        assert!(error(revoke(&mut mac.store, "mac")).contains("cannot revoke itself"));
+        let unknown = error(revoke(&mut mac.store, "vps"));
+        assert!(unknown.ends_with("there are: mac, mini"), "{unknown}");
+
+        // The key never goes to the hub, so it cannot tell it to anybody.
+        revoke(&mut mac.store, "mini").expect("revoke");
+        assert_eq!(mac.names(), ["mac"]);
+        assert!(error(mini.check_in()).contains("was revoked"));
+    }
+
+    #[test]
+    fn a_second_machine_needs_the_key_of_the_first() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        let invitation = invite(&mut mac.store, "mini").expect("invite");
+        let mut code = contents(&invitation.code);
+        code.as_object_mut().expect("an object").remove("key");
+
+        let mut mini = Computer::new();
+        let refused = error(connect(&mut mini.store, &crate::test_hub::code(&code)));
+        assert!(refused.contains("has no signing key"), "{refused}");
+        assert_eq!(mini.store.hub().expect("hub"), None);
+        assert!(credentials(&mut mini.store).expect("read").is_none());
+    }
+
+    #[test]
+    fn a_new_code_replaces_the_token_and_nothing_else() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        let key = mac.key();
+        // Such as after a loss of the old one. The key is not in this code.
+        connect(&mut mac.store, &hub.first_code("mac-2")).expect("connect again");
+        assert_eq!(mac.key(), key);
+        assert_eq!(mac.store.hub().unwrap().unwrap().name, "mac-2");
+
+        let other = TestHub::start();
+        let refused = error(connect(&mut mac.store, &other.first_code("mac")));
+        assert!(refused.contains("hub disconnect"), "{refused}");
+        assert_eq!(other.requests(), [""; 0]);
+        disconnect(&mut mac.store).expect("disconnect");
+        connect(&mut mac.store, &other.first_code("mac-3")).expect("connect");
+        assert_ne!(mac.key(), key);
+    }
+
+    /// The first machine was lost, and with it the key that the others have.
+    #[test]
+    fn another_first_machine_is_a_stranger_to_the_others() {
+        let hub = TestHub::start();
+        let mut old = Computer::first(&hub, "mac");
+        invite(&mut old.store, "mini").expect("invite");
+        let mut new = Computer::new();
+        let made = connect(&mut new.store, &hub.first_code("mac")).expect("connect");
+        assert!(made.link.can_invite && made.is_stranger);
+        assert_ne!(new.key(), old.key());
+        assert!(error(old.check_in()).contains("was revoked"));
+        assert_eq!(new.names(), ["mac", "mini"]);
+    }
+
+    /// The hub has registered the machine, but nobody has its token.
+    #[test]
+    fn an_invitation_without_an_answer_can_be_made_again() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        hub.lose_answer("machines.invite");
+        let lost = error(invite(&mut mac.store, "mini"));
+        assert!(
+            lost.contains("run `herdr-scrum hub revoke mini` before"),
+            "{lost}"
+        );
+        assert_eq!(hub.machines(), ["mac", "mini"]);
+        let taken = error(invite(&mut mac.store, "mini"));
+        assert!(
+            taken.contains("already has a machine named mini"),
+            "{taken}"
+        );
+        revoke(&mut mac.store, "mini").expect("revoke");
+        invite(&mut mac.store, "mini").expect("invite");
+    }
+
+    #[test]
+    fn a_failed_attempt_to_connect_leaves_nothing_behind() {
+        let hub = TestHub::start();
+        let code = hub.first_code("mac");
+        let mut mac = Computer::new();
+        let error_of = |fault| Fault::Error {
+            code: String::from(fault),
+            status: 401,
+            data: serde_json::Value::Null,
+        };
+        hub.fail_once(error_of("MACHINE_REVOKED"));
+        let refused = error(connect(&mut mac.store, &code));
+        assert!(refused.contains("new connection code"), "{refused}");
+        assert!(!refused.contains("token-1"), "{refused}");
+        assert_eq!(mac.store.hub().expect("hub"), None);
+        let files = fs::read_dir(mac.dir.path()).expect("files");
+        let names = files.map(|file| file.expect("a file").file_name());
+        assert!(names.into_iter().all(|name| name != "hub.json"));
+        connect(&mut mac.store, &code).expect("the code is still good");
+    }
+
+    /// Asking every minute would change nothing, and nobody watches the timer.
+    #[test]
+    fn what_only_the_human_can_solve_stops_the_timer_and_is_announced_once() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        let calls = mac.dir.path().join("calls");
+        let notifier = mac.dir.path().join("notifier");
+        write_script(
+            &notifier,
+            format!("#!/bin/sh\necho \"$1|$2\" >> '{}'\n", calls.display()),
+        );
+        let config = Config {
+            notifications: NotificationsConfig {
+                enabled: true,
+                command: Some(notifier.display().to_string()),
+            },
+            ..Config::default()
+        };
+        for (code, http, says) in [
+            ("MACHINE_REVOKED", 401, "hub connect CODE"),
+            ("PROTOCOL_UNSUPPORTED", 400, "update herdr-scrum"),
+        ] {
+            let _ = fs::remove_file(&calls);
+            hub.fail(Some(Fault::Error {
+                code: code.to_string(),
+                status: http,
+                data: serde_json::json!({"min":1,"max":1}),
+            }));
+            let before = hub.requests().len();
+            let refused = error(check_in(&mut mac.store, &config));
+            assert!(refused.contains(says), "{refused}");
+            check_in(&mut mac.store, &config).expect("it does not ask any more");
+            assert_eq!(hub.requests().len(), before + 1, "{code}");
+            let announced = fs::read_to_string(&calls).expect("announced");
+            assert_eq!(announced, format!("herdr-scrum|{refused}\n"));
+
+            // The human can have it ask, and with an answer it goes on.
+            let ask = |mac: &mut Computer| status(&mut mac.store).unwrap().unwrap();
+            assert!(ask(&mut mac).problem.is_some());
+            assert_eq!(hub.requests().len(), before + 2, "{code}");
+            hub.fail(None);
+            check_in(&mut mac.store, &config).expect("still stopped");
+            assert_eq!(hub.requests().len(), before + 2, "{code}");
+            assert_eq!(ask(&mut mac).problem, None);
+            check_in(&mut mac.store, &config).expect("check in");
+            assert_eq!(hub.requests().len(), before + 6, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_build_with_another_protocol_tries_again_by_itself() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        let link = mac.store.hub().expect("hub").expect("a link");
+        let older = HubStop::Protocol(PROTOCOL - 1);
+        mac.store.stop_hub(&link.machine_id, older).expect("stop");
+        mac.check_in().expect("check in");
+        let link = mac.store.hub().expect("hub").expect("a link");
+        assert_eq!(link.stopped, None);
+    }
+
+    #[test]
+    fn what_is_temporary_changes_nothing_that_is_known() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        invite(&mut mac.store, "mini").expect("invite");
+        let before = mac.store.hub().expect("hub");
+        let requests = hub.requests().len();
+        hub.fail(Some(Fault::Text(503, "")));
+        assert!(error(mac.check_in()).contains("HTTP 503"));
+        assert!(hub.requests().len() > requests + 1, "it tried again");
+        assert_eq!(mac.store.hub().expect("hub"), before);
+        // The next minute is another chance.
+        hub.fail(None);
+        mac.check_in().expect("check in");
+    }
+
+    #[test]
+    fn clocks_that_differ_by_more_than_five_minutes_are_reported() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        for (minutes, reported) in [(0, None), (4, None), (6, Some(-6)), (-7, Some(7))] {
+            hub.set_clock_ahead(SignedDuration::from_mins(minutes));
+            let status = status(&mut mac.store).expect("status").expect("connected");
+            let ahead = status.clock_ahead;
+            let ahead = ahead.map(|ahead| ahead.round(jiff::Unit::Minute).unwrap().as_mins());
+            assert_eq!(ahead, reported, "{minutes}");
+        }
+    }
+
+    #[test]
+    fn the_connection_is_what_the_file_says() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        // As if the database could not be written at the end of `connect`.
+        mac.store.forget_hub().expect("forget");
+        let link = status(&mut mac.store).expect("status").expect("connected");
+        assert_eq!(link.link.expect("a link").name, "mac");
+
+        fs::remove_file(mac.dir.path().join("hub.json")).expect("remove");
+        mac.check_in().expect("nothing to do");
+        assert_eq!(mac.store.hub().expect("hub"), None);
+    }
+
+    #[test]
+    fn without_a_connection_nothing_is_asked() {
+        let hub = TestHub::start();
+        let mut mac = Computer::first(&hub, "mac");
+        let link = disconnect(&mut mac.store).expect("disconnect");
+        assert_eq!(link.expect("the connection").name, "mac");
+        let requests = hub.requests().len();
+        assert!(disconnect(&mut mac.store).expect("again").is_none());
+        mac.check_in().expect("nothing to do");
+        assert!(status(&mut mac.store).expect("status").is_none());
+        for refused in [
+            error(invite(&mut mac.store, "mini")),
+            error(revoke(&mut mac.store, "mini")),
+        ] {
+            assert!(refused.contains("not connected to a hub"), "{refused}");
+        }
+        assert_eq!(hub.requests().len(), requests);
+
+        let mut in_memory = Store::open_in_memory().expect("store");
+        check_in(&mut in_memory, &Config::default()).expect("nothing to do");
+        assert!(status(&mut in_memory).expect("status").is_none());
+    }
+}

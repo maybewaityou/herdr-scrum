@@ -2,13 +2,42 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use super::error::StoreError;
+use super::hub::hub_link;
 use super::items::query_item;
+use super::sprint_plan::ReusedItem;
 use super::start_queue::guard_not_queued;
 use super::{Store, now_rfc3339};
-use crate::domain::{EventKind, Item, Message, event_note, machine_name};
+use crate::domain::{EventKind, HubLink, Item, Message, NewItem, event_note, machine_name};
+
+/// Whether items can be assigned to `name`: with a connection to the Hub only if it has a
+/// Machine with that name.
+///
+/// An assignment from before that, or to a Machine that was revoked since, stays as it is.
+fn guard_registered(hub: Option<&HubLink>, name: &str) -> Result<(), StoreError> {
+    let Some(hub) = hub.filter(|hub| hub.machine(name).is_none()) else {
+        return Ok(());
+    };
+    let registered = hub.machines.iter().map(|machine| machine.name.clone());
+    Err(StoreError::MachineNotRegistered {
+        name: name.to_string(),
+        registered: registered.collect(),
+    })
+}
+
+/// [`guard_registered`] for items that are about to be created.
+pub(super) fn guard_new_items<'a>(
+    conn: &Connection,
+    machines: impl Iterator<Item = Option<&'a str>>,
+) -> Result<(), StoreError> {
+    let hub = hub_link(conn)?;
+    for name in machines.flatten() {
+        guard_registered(hub.as_ref(), name)?;
+    }
+    Ok(())
+}
 
 /// Assign `item` to `machine`, or to none, and record that in its history.
 pub(super) fn assign_in_tx(
@@ -21,7 +50,12 @@ pub(super) fn assign_in_tx(
     if item.machine == machine {
         return Ok(());
     }
-    if machine.is_some() {
+    let hub = hub_link(tx)?;
+    if let Some(name) = &machine {
+        guard_registered(hub.as_ref(), name)?;
+    }
+    let is_elsewhere = |name: &String| !hub.as_ref().is_some_and(|hub| hub.is_this(name));
+    if machine.as_ref().is_some_and(is_elsewhere) {
         // The board would name a Machine on which nobody works on the item.
         guard_not_queued(tx, item)?;
         if let Some(agent) = item.linked_to() {
@@ -87,6 +121,25 @@ impl Store {
         Ok(())
     }
 
+    /// Whether the items of a plan can go to the Machines that it names, before anything of
+    /// it is written.
+    pub fn guard_plan_machines(
+        &self,
+        board_id: i64,
+        new: &[NewItem],
+        reused: &[ReusedItem],
+    ) -> Result<(), StoreError> {
+        let mut names: Vec<_> = new.iter().map(|item| item.machine.clone()).collect();
+        for ReusedItem { key, machine } in reused {
+            let item = self.get_item(board_id, key)?;
+            // An assignment that stays as it is.
+            if item.is_none_or(|item| item.machine != *machine) {
+                names.push(machine.clone());
+            }
+        }
+        guard_new_items(&self.conn, names.iter().map(Option::as_deref))
+    }
+
     /// The Machines that items of the board are assigned to, archived items included.
     pub fn assigned_machines(&self, board_id: i64) -> Result<BTreeSet<String>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
@@ -96,8 +149,13 @@ impl Store {
         Ok(names.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Those, and the ones that only the history of the board still knows.
+    /// The Machines to choose from for an item: those that the Hub knows, or without a
+    /// connection to it those that the board has or had.
     pub fn known_machines(&self, board_id: i64) -> Result<BTreeSet<String>, StoreError> {
+        if let Some(hub) = self.hub()? {
+            let machines = hub.machines.into_iter();
+            return Ok(machines.map(|machine| machine.name).collect());
+        }
         let mut names = self.assigned_machines(board_id)?;
         let kind = EventKind::MachineChanged;
         let mut stmt = self.conn.prepare(
@@ -118,10 +176,9 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{DomainError, Status};
-    use crate::store::NewQueuedStart;
-    use crate::store::sqlite::sprint_plan::ReusedItem;
+    use crate::domain::{DomainError, ItemKind, Status};
     use crate::store::sqlite::test_support::*;
+    use crate::store::{ItemEdit, NewQueuedStart};
 
     fn keys(keys: &[&str]) -> Vec<String> {
         keys.iter().map(ToString::to_string).collect()
@@ -306,6 +363,125 @@ mod tests {
         let created = &created[0].key;
         assert_eq!(history(&store, board.id, created), ["assigned to vps"]);
         assert_eq!(history(&store, board.id, "S-1"), ["assigned to mini"]);
+    }
+
+    fn is_not_registered<T>(result: Result<T, StoreError>, expected: &str) -> bool {
+        matches!(result, Err(StoreError::MachineNotRegistered { name, registered })
+            if name == expected && registered == ["air", "mini", "studio", "vps"])
+    }
+
+    #[test]
+    fn with_a_hub_only_its_machines_get_items() {
+        let mut store = store();
+        let board = board(&mut store);
+        let assigned_to = |name: &str| NewItem {
+            machine: Some(name.to_string()),
+            ..new_item("work", None)
+        };
+        for name in ["old", "older"] {
+            store
+                .create_item(board.id, &assigned_to(name), None)
+                .expect("item");
+        }
+        connect_to_sample_hub(&mut store);
+        let known = names(store.known_machines(board.id).unwrap());
+        assert_eq!(known, ["air", "mini", "studio", "vps"]);
+
+        let refused = store.create_item(board.id, &assigned_to("new"), None);
+        assert!(is_not_registered(refused, "new"));
+        let both = keys(&["S-1", "S-2"]);
+        // One of them has it already, the other one does not.
+        let refused = store.assign_items(board.id, &both, Some("old"));
+        assert!(is_not_registered(refused, "old"));
+        let edit = ItemEdit {
+            title: "work".to_string(),
+            kind: ItemKind::Task,
+            priority: 2,
+            points: None,
+            description: None,
+            acceptance: None,
+            labels: Vec::new(),
+            external_ref: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            machine: Some(Some("new".to_string())),
+        };
+        let refused = store.update_item(board.id, "S-1", &edit);
+        assert!(is_not_registered(refused, "new"));
+
+        let reuse = |machine: &str| ReusedItem {
+            key: "S-1".to_string(),
+            machine: Some(machine.to_string()),
+        };
+        for (new, reused, name) in [
+            (vec![assigned_to("new")], vec![], "new"),
+            (vec![assigned_to("air")], vec![reuse("new")], "new"),
+        ] {
+            let refused = store.guard_plan_machines(board.id, &new, &reused);
+            assert!(is_not_registered(refused, name));
+            let refused = store.start_sprint_with_plan(board.id, "s1", 7, None, &new, &reused);
+            assert!(is_not_registered(refused, name));
+        }
+        assert!(store.list_sprints(board.id).expect("sprints").is_empty());
+
+        // What is assigned to such a name stays so, and does not keep a plan from it.
+        assert_eq!(machine(&store, board.id, "S-1").as_deref(), Some("old"));
+        assert_eq!(machine(&store, board.id, "S-2").as_deref(), Some("older"));
+        let one = keys(&["S-1"]);
+        store
+            .assign_items(board.id, &one, Some("old"))
+            .expect("the same");
+        let (new, reused) = ([assigned_to("air")], [reuse("old")]);
+        store
+            .guard_plan_machines(board.id, &new, &reused)
+            .expect("a plan");
+        store
+            .start_sprint_with_plan(board.id, "s1", 7, None, &new, &reused)
+            .expect("plan");
+        store
+            .assign_items(board.id, &both, Some("vps"))
+            .expect("assign");
+
+        store.forget_hub().expect("disconnect");
+        store
+            .assign_items(board.id, &both, Some("new"))
+            .expect("any name, as before");
+    }
+
+    /// Its name says where the work goes on, and that is here.
+    #[test]
+    fn an_item_that_is_worked_on_here_is_assigned_to_this_computer_only() {
+        let mut store = store();
+        let board = board(&mut store);
+        let [queued, linked] = [(); 2].map(|()| ready_item(&mut store, board.id));
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: None,
+        };
+        store
+            .queue_starts(board.id, std::slice::from_ref(&queued), request)
+            .expect("queue");
+        store
+            .start_item_link(board.id, &linked, "w1", "w1:p1", None, "dev")
+            .expect("start");
+        connect_to_sample_hub(&mut store);
+
+        let both = [queued.clone(), linked.clone()];
+        for key in &both {
+            let one = std::slice::from_ref(key);
+            let refused = store.assign_items(board.id, one, Some("air"));
+            assert!(matches!(
+                refused,
+                Err(StoreError::WaitsToBeStarted { .. } | StoreError::WorkedOnHere { .. })
+            ));
+        }
+        store
+            .assign_items(board.id, &both, Some("mini"))
+            .expect("this computer");
+        assert_eq!(machine(&store, board.id, &queued).as_deref(), Some("mini"));
+        assert_eq!(machine(&store, board.id, &linked).as_deref(), Some("mini"));
     }
 
     #[test]

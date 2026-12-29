@@ -24,6 +24,7 @@ mod facilitator;
 mod finalize;
 mod focus;
 mod follow_ups;
+mod hub;
 mod import_export;
 mod increment;
 mod items;
@@ -62,3 +63,6 @@ mod unsaved;
 mod version;
 mod waiting_at_start;
 mod watch;
+
+#[path = "../../src/test_hub.rs"]
+mod test_hub;

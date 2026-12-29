@@ -1,8 +1,10 @@
+use super::hub::{clock_warning, timer_warning};
 use super::watch;
 use crate::cli;
 use crate::config;
 use crate::domain::Board;
 use crate::herdr::{Herdr, PluginContext};
+use crate::service::hub::{self, PROTOCOL};
 use crate::service::missing_repo;
 use crate::service::watch::{BackgroundTimer, has_watcher};
 use crate::store::Store;
@@ -55,6 +57,7 @@ pub fn run() -> anyhow::Result<()> {
     {
         report_idle_facilitator(config);
     }
+    report_hub(timer.works());
     println!("state dir: {}", config::plugin_state_dir().display());
     println!("database: {}", config::db_path().display());
 
@@ -112,6 +115,32 @@ pub fn run() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Ask the Hub, if this computer is connected to one. Otherwise there is nothing to say.
+fn report_hub(timer_works: bool) {
+    let status = Store::open_default_for_reading()
+        .map_err(anyhow::Error::from)
+        .and_then(|mut store| hub::status(&mut store));
+    let status = match status {
+        Ok(Some(status)) => status,
+        Ok(None) => return,
+        Err(error) => return println!("hub: ERROR {error:#}"),
+    };
+    let url = &status.url;
+    match (&status.problem, &status.link) {
+        (Some(problem), _) => println!("hub: ERROR {problem} ({url})"),
+        (None, link) => println!(
+            "hub: OK ({url}; this computer is {}; protocol version {PROTOCOL})",
+            link.as_ref().map_or("unknown", |link| &link.name)
+        ),
+    }
+    if let Some(ahead) = status.clock_ahead {
+        println!("hub: WARNING {}", clock_warning(ahead));
+    }
+    if !timer_works && let Some(warning) = timer_warning() {
+        println!("hub: WARNING {warning}");
+    }
 }
 
 /// Validate `[dod]` and every `[boards.<slug>.dod]` override.

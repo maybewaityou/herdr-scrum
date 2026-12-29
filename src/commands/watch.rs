@@ -6,6 +6,7 @@ use crate::cli::{WatchArgs, WatchCommand};
 use crate::config::{self, Config};
 use crate::domain::facilitator::format_lasted;
 use crate::herdr::HerdrError;
+use crate::service::hub;
 use crate::service::watch::{BackgroundTimer, LastRun, RunResult, TimerStatus};
 use crate::store::Store;
 
@@ -69,6 +70,13 @@ fn print_status(status: &TimerStatus) {
     if status.installed {
         print_details(status);
     }
+    let hub_error = status
+        .last_run
+        .as_ref()
+        .and_then(|run| run.hub_error.as_ref());
+    if let Some(error) = hub_error {
+        println!("  hub:  WARNING {error}");
+    }
 }
 
 fn print_details(status: &TimerStatus) {
@@ -115,17 +123,25 @@ fn run_once(timer: &BackgroundTimer) -> anyhow::Result<()> {
     let log_size = timer.log_size();
 
     let result = sync_once();
-    let run = match &result {
+    let mut run = match &result {
         Ok(()) => LastRun::now(RunResult::Ok, None),
         Err(error) if herdr_is_not_running(error) => LastRun::now(RunResult::HerdrNotRunning, None),
         Err(error) => LastRun::now(RunResult::Failed, Some(format!("{error:#}"))),
     };
-    let known = timer.last_run().and_then(|last| last.error);
+    // Last, so that a hub that does not answer holds up no board.
+    run.hub_error = check_in().err().map(|error| format!("{error:#}"));
+    let last = timer.last_run();
+    let (known, known_hub) = last.map_or((None, None), |last| (last.error, last.hub_error));
     timer.record(&run).context("record the run")?;
-    if let Some(error) = &run.error
-        && known.as_ref() != Some(error)
-    {
-        eprintln!("sync: {error}");
+    for (what, error, known) in [
+        ("sync", &run.error, known),
+        ("hub", &run.hub_error, known_hub),
+    ] {
+        if let Some(error) = error
+            && known.as_ref() != Some(error)
+        {
+            eprintln!("{what}: {error}");
+        }
     }
     // The lines that a sync prints do not say when. The journal does, but the
     // log file of launchd does not.
@@ -142,6 +158,16 @@ fn sync_once() -> anyhow::Result<()> {
     let config = Config::try_load()?;
     let mut store = Store::open_default().context("open scrum database")?;
     sync_all_once(&mut store, &config)
+}
+
+/// Also without Herdr, and whatever a sync has to say: this computer is there.
+fn check_in() -> anyhow::Result<()> {
+    let config = Config::try_load().unwrap_or_default();
+    let Ok(mut store) = Store::open_default_for_reading() else {
+        // The sync has said so, and without the database nobody knows of a connection.
+        return Ok(());
+    };
+    hub::check_in(&mut store, &config)
 }
 
 fn herdr_is_not_running(error: &anyhow::Error) -> bool {

@@ -3,8 +3,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp};
 use ratatui::layout::Size;
 
 use super::PendingOperation;
@@ -19,8 +19,8 @@ use super::machines::MachinePicker;
 use super::targets::Targets;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
-    DodStatus, FollowUp, Item, ItemEvent, ItemFinalize, ItemReview, Message, QueuedStart,
-    ReviewState, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, Status,
+    DodStatus, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine, Message,
+    Presence, QueuedStart, ReviewState, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{BoardOverview, KeptText, SprintPlan, StandupReport};
@@ -411,8 +411,12 @@ pub enum Lasted {
 
 impl Lasted {
     fn between(since: Timestamp, now: Timestamp) -> Self {
+        Self::of(now.duration_since(since))
+    }
+
+    pub fn of(lasted: SignedDuration) -> Self {
         // The clock may have been set back.
-        match now.duration_since(since).as_mins().max(0) {
+        match lasted.as_mins().max(0) {
             minutes @ ..60 => Self::Minutes(minutes),
             minutes @ 60..1440 => Self::Hours(minutes / 60),
             minutes => Self::Days(minutes / 1440),
@@ -485,6 +489,8 @@ pub struct BoardView {
     /// The Machines that items of the board are assigned to, in this view or not. Their
     /// colours depend on all of them.
     pub machines: BTreeSet<String>,
+    /// The connection of this computer to the Hub, which knows all Machines there are.
+    pub hub: Option<HubLink>,
     pub filter: String,
     pub filter_mode: bool,
     /// The column that the human was in before the filter being typed selected
@@ -893,6 +899,17 @@ impl BoardView {
         let before = std::mem::replace(&mut self.now, now);
         // A step of the Preparation shows its seconds.
         self.pending.values().any(|pending| pending.step.is_some())
+            || self.hub.as_ref().is_some_and(|hub| {
+                let shown = |at| {
+                    let machines = hub.machines.iter();
+                    let presence = |machine: &Machine| match hub.presence(&machine.name, at) {
+                        Presence::Offline(lasted) => (Presence::Unknown, Some(Lasted::of(lasted))),
+                        presence => (presence, None),
+                    };
+                    machines.map(presence).collect::<Vec<_>>()
+                };
+                shown(before) != shown(now)
+            })
             || self.status_since.keys().any(|id| {
                 let since = self.step_since(*id);
                 since.is_some_and(|since| {

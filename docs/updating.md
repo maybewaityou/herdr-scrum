@@ -61,4 +61,5 @@ longer need them.
 
 Before you uninstall the plugin, remove the
 [background timer](facilitator-and-notifications.md#background-timer) with `herdr-scrum
-watch uninstall`.
+watch uninstall`. If this computer is connected to a [hub](machines.md#remove-a-machine), run
+`herdr-scrum hub disconnect` as well.

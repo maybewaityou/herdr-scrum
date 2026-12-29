@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::slice;
 
 use anyhow::{Context, anyhow};
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use serde::Serialize;
 
 use crate::cli::{
@@ -13,6 +13,7 @@ use crate::cli::{
 };
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::follow_up::{print_follow_up, print_recorded};
+use crate::commands::hub::presence_text;
 use crate::commands::refusal::{with_advice, with_start_advice};
 use crate::commands::start_queue;
 use crate::commands::sync::print_notices;
@@ -367,12 +368,14 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         store.list_items(board.id, filter)?
     };
     let queue = start_queue_of(&store, &board)?;
+    let hub = store.hub()?;
     if args.ready {
         // A human has already decided who works on those in the queue.
         items.retain(|item| !queue.contains_key(&item.id));
         // Nobody can start those of another machine here.
         if args.machine.is_none() {
-            items.retain(|item| item.machine.is_none());
+            let is_here = |name: &String| hub.as_ref().is_some_and(|hub| hub.is_this(name));
+            items.retain(|item| item.machine.as_ref().is_none_or(is_here));
         }
     }
     if let Some(machine) = &args.machine {
@@ -446,7 +449,16 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     // Who has one computer never sees this column.
-    let machine_column = |name: &str| match widest_machine(&items) {
+    let machine = |item: &Item| {
+        let name = item.machine.as_deref()?;
+        Some(match &hub {
+            Some(hub) if hub.machine(name).is_none() => format!("{name} (not registered)"),
+            _ => name.to_string(),
+        })
+    };
+    let widest = items.iter().filter_map(machine).map(|name| name.len());
+    let widest = widest.max().map(|widest| widest.max("MACHINE".len()));
+    let machine_column = |name: &str| match widest {
         Some(width) => format!("{name:<width$} "),
         None => String::new(),
     };
@@ -470,19 +482,12 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             item.priority_label(),
             item.points_label(),
             line.start(),
-            machine_column(item.machine.as_deref().unwrap_or_default()),
+            machine_column(&machine(item).unwrap_or_default()),
             item.title
         );
     }
 
     Ok(())
-}
-
-/// How wide the column with the machines of `items` is, if there are any.
-fn widest_machine(items: &[Item]) -> Option<usize> {
-    let names = items.iter().filter_map(|item| item.machine.as_deref());
-    let widest = names.map(str::len).max()?;
-    Some(widest.max("MACHINE".len()))
 }
 
 fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -558,7 +563,11 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!("  labels:      {}", item.labels.join(", "));
     }
     if let Some(machine) = &item.machine {
-        println!("  machine:     {machine}");
+        let presence = store
+            .hub()?
+            .map(|hub| hub.presence(machine, Timestamp::now()));
+        let presence = presence.map(|presence| format!(" ({})", presence_text(presence)));
+        println!("  machine:     {machine}{}", presence.unwrap_or_default());
     }
     if let Some(agent) = &item.agent_name {
         println!("  agent:       {agent}");

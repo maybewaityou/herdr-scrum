@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use jiff::{ToSpan, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 
 use super::details::draw_details;
 use super::draw;
@@ -15,9 +15,9 @@ use super::test_support::*;
 use crate::domain::{
     AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
     DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
-    FollowUpState, GoalOutcome, GoalProgress, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview,
-    Message, QueuedStart, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress,
-    SprintSnapshot, SprintState, StartState, Status, StopCause,
+    FollowUpState, GoalOutcome, GoalProgress, HubLink, Item, ItemEvent, ItemFinalize, ItemKind,
+    ItemReview, Message, QueuedStart, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint,
+    SprintProgress, SprintSnapshot, SprintState, StartState, Status, StopCause,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -104,6 +104,8 @@ impl Screens {
 fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     let item = view.items[0].clone();
     overlay.items = view.items.clone();
+    overlay.now = view.now;
+    overlay.hub = view.hub.clone();
     overlay.events = view.events.clone();
     overlay.agent_status = view.agent_status.clone();
     overlay.reviews = view.reviews.clone();
@@ -170,6 +172,17 @@ fn item(id: i64, status: Status) -> Item {
 }
 
 /// S-1 waits for S-2, blocks S-3 and is between them in the hierarchy.
+/// Machines that are here, online, offline and not connected yet.
+fn hub(listed_at: Timestamp) -> HubLink {
+    let mut hub = HubLink::sample(listed_at);
+    let names = ["笔记本", "主机", "工作站", "服务器"];
+    for (machine, name) in hub.machines.iter_mut().zip(names) {
+        machine.name = name.to_string();
+    }
+    hub.name = "主机".to_string();
+    hub
+}
+
 fn board() -> BoardView {
     let mut items = vec![
         item(1, Status::Ready),
@@ -440,6 +453,13 @@ fn items(screens: &mut Screens) {
     }
     for kind in ItemKind::ALL {
         screens.item(kind.as_str(), |view| view.items[0].kind = kind);
+    }
+    for name in ["主机", "笔记本", "工作站", "服务器", "旧机器"] {
+        screens.item(format!("assigned to {name}"), |view| {
+            view.now = Timestamp::now();
+            view.hub = Some(hub(view.now));
+            view.items[0].machine = text(name);
+        });
     }
     screens.item("archived", |view| {
         view.show_archived = true;
@@ -804,6 +824,17 @@ fn forms(screens: &mut Screens) {
 }
 
 fn dialogs(screens: &mut Screens) {
+    for (name, minutes) in [("connected", 0), ("without contact", 10)] {
+        screens.overlay(Modal::Machines, name, |view| {
+            view.now = Timestamp::now();
+            let hub = hub(view.now - SignedDuration::from_mins(minutes));
+            let picker = view.machine_picker.as_mut().unwrap();
+            let names = hub.machines.iter().map(|machine| machine.name.clone());
+            picker.known = names.collect();
+            picker.only_known = true;
+            view.hub = Some(hub);
+        });
+    }
     screens.overlay(Modal::PendingArchive, "many", |view| {
         let active = Status::BOARD.map(|status| ("S-1".to_string(), status));
         view.pending_archive.as_mut().unwrap().active = active.into();
