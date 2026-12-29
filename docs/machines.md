@@ -42,7 +42,7 @@ Install Herdr, herdr-scrum and your agents inside WSL, and keep the repositories
    herdr-scrum hub connect -
    ```
 
-3. Then run this, also if you have installed the background timer before:
+3. Then run this, unless you have installed the background timer before:
 
    ```bash
    herdr-scrum watch install
@@ -51,7 +51,8 @@ Install Herdr, herdr-scrum and your agents inside WSL, and keep the repositories
    The [background timer](facilitator-and-notifications.md#background-timer) tells the hub
    every minute that this computer is there; without it, the others see it as offline. The
    [live connection](facilitator-and-notifications.md#live-connection), which comes with it
-   once there is a hub, brings changes here within seconds.
+   once there is a hub, brings changes here within seconds. If the timer was there first, `hub
+   connect` has just installed the live connection, and says so.
 
 `hub connect CODE` works as well, but leaves the code in the history of your shell. With
 `-` it is read from the standard input, also from a pipe such as `pbpaste |`.
@@ -86,6 +87,8 @@ hub: https://hub.example.com
   live connection: on for 3h
   messages: all sent
   machines:
+    air   macos-aarch64  0.4.0  online
+          no live connection for 3h, so it is up to a minute late; run `herdr-scrum watch install` on air
     mac   macos-aarch64  0.4.0  this computer
     mini  macos-aarch64  0.4.0  offline 12m
     vps   -              -      not connected yet
@@ -93,6 +96,13 @@ hub: https://hub.example.com
 
 - A machine is offline when the hub has not heard from it for two and a half minutes. Its
   agents may still be at work.
+- A machine that is online without a [live
+  connection](facilitator-and-notifications.md#live-connection) asks the hub only once a minute.
+  So it shows changes up to a minute late, and items that you start there begin later. Once that
+  has lasted for two minutes, `hub status`, `doctor` and `M` on the board say so. An update of the
+  plugin, which interrupts the connection for some seconds, is not reported. Run `herdr-scrum
+  watch install` on that machine; if it is still late then, `watch status` there says why. An
+  older version of the hub does not know who has a live connection, so nothing is said.
 - `hub status` asks the hub at that moment. The board shows what this computer heard last.
   That is at most seconds old with the live connection, and a minute with only the background
   timer. After two and a half minutes without news it shows `unknown`.
@@ -107,7 +117,8 @@ hub: https://hub.example.com
 Once this computer is connected, an item can only be assigned to a machine that the hub
 knows, in the CLI, on the board and in a plan.
 
-- `M` on the board lists all your machines, and says which are online.
+- `M` on the board lists all your machines, and says which are online and which of these are [up
+  to a minute late](#see-your-machines).
 - An item that is assigned to this computer can be started here, as if it were not assigned.
   One that is assigned to another machine [starts there](#start-an-item-on-another-machine).
 - Items that were assigned to another name before keep it. They are marked `not registered`
