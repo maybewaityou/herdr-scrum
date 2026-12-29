@@ -169,8 +169,9 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
     Branch as well once another machine has joined.
     On a computer that has joined the board of another machine, commands that change something
     fail with `board X can only be changed on its main machine NAME`. Tell the user; do not run
-    `boards leave` or use another board to get around it. Commands that only read work, with a
-    `note:` on stderr that says from when the copy is.
+    `boards leave` or use another board to get around it. Commands that only read get the newest
+    copy first and work as always. Their `note:` on stderr says `up to date`, or `only as of`
+    with the reason in a `warning:`; then say so if you report what they show.
     If you were started there on an item of that board, the commands of your brief work in your
     worktree as always: `item show`, `item check`, `item block`, `item unblock` and `item move
     KEY review`.

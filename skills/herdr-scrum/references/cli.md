@@ -1246,8 +1246,8 @@ and returns:
   Branch](#hub-follow) is here, and is `null` until the main machine has sent it.
 
 `boards share` needs a connection and a repository that has a commit and is not a shallow
-clone. The hub only gets a copy while another machine has the board open. No command waits
-for that, so do not wait for a copy either.
+clone. The hub only gets a copy while another machine has the board open or has just read it with
+a command. No command on this computer waits for that, so do not wait for a copy either.
 
 `boards join` runs in a clone of the repository on another machine and finds the board by the
 first commit. It fails in another repository, in a shallow clone (`git fetch --unshallow`
@@ -1256,9 +1256,17 @@ the user to decide. It waits up to 75 seconds for the first copy, and succeeds w
 none comes. `--json` prints the fields of `joined_boards`; that of `boards leave` has `board` and
 `was_joined`.
 
-A joined board is read-only. Commands that read use its copy, also with `--json`, and print a
-`note:` on stderr with its time. The copy is only renewed while the board is open on the screen,
-so it can be old. Commands that change something fail and name the main machine.
+A joined board is read-only. Commands that read it, and `boards`, get the newest copy first, also
+with `--json`. The first one in two and a half minutes can take 3 seconds longer for that; there is
+no need to run it twice. On stderr they print a `note:` with one of these:
+
+- `up to date: nothing has changed there since TIME`: you see what is on the main machine, except
+  for changes of the last two seconds.
+- `only as of TIME`, followed by a `warning:` that says why there may be newer changes, such as
+  `mac has been offline for 5m` or that the hub cannot be reached. The command still succeeds.
+
+`boards` has no note: it says `up to date` or `only as of TIME` for each of these boards, and
+prints the warning. Commands that change something fail and name the main machine.
 
 The main machine can dispatch items of such a board to this computer, which starts their agents by
 itself. If you are one of them, use the commands of your brief as always, in your worktree: `item
