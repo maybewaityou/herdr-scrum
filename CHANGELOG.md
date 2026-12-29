@@ -1093,6 +1093,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A command that reads a joined board keeps what the hub has already told it when its three
   seconds are over in the middle of the next question. It only said then that the hub did not
   answer in time.
+- A command that reads a joined board no longer calls it up to date when its three seconds are
+  over while the newest copy is still on its way. It says now that the copy takes longer.
 
 ## [0.3.0] - 2026-12-26
 

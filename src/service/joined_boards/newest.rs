@@ -214,20 +214,23 @@ impl Files {
         Ok(offered)
     }
 
+    /// Whether the copy here is the one that the Hub had last, if it had any.
+    fn has_latest(&self, asked: &Asked) -> bool {
+        let here = || Head::of_file(&self.copy).map(|here| here.file);
+        asked.latest.is_none() || here() == asked.latest
+    }
+
     /// The verdict without a question, if the Live Connection gets every new copy at once because
     /// the board is open. `None` if it does not, or if that is not certain.
     fn followed(&self, joined: &JoinedBoard, link: &HubLink) -> Option<Verdict> {
         let now = Timestamp::now();
         let asked = self.asked()?;
-        let has_latest = || {
-            let here = Head::of_file(&self.copy);
-            here.is_some_and(|here| Some(here.file) == asked.latest)
-        };
         let is_followed = self.is_open()
             && link.is_current(now)
             && asked.is_wanted(now)
             && asked.is_enough(now)
-            && has_latest();
+            && asked.latest.is_some()
+            && self.has_latest(&asked);
         if !is_followed {
             return None;
         }
@@ -316,9 +319,15 @@ impl Sought<'_> {
             self.verdict = Some(Err(CopyDoubt::NotInTime));
             return;
         };
-        let verdict = asked.verdict(self.joined, machines, me, now);
+        // The time may have been up while a new one was on its way.
+        let is_here = self.files.has_latest(&asked);
+        let verdict = if is_here {
+            asked.verdict(self.joined, machines, me, now)
+        } else {
+            Err(CopyDoubt::NotInTime)
+        };
         let is_offline = matches!(verdict, Err(CopyDoubt::MainIsOffline { .. }));
-        if !may_wait || is_offline || asked.is_enough(now) {
+        if !may_wait || is_offline || (is_here && asked.is_enough(now)) {
             self.verdict = Some(verdict);
         }
     }
@@ -407,7 +416,7 @@ mod tests {
     use crate::service::file_lock::FileLock;
     use crate::service::joined_boards::tests::Joining;
     use crate::service::shared_boards::tests::{add_item, let_a_minute_pass};
-    use crate::test_hub::{Fault, TestHub};
+    use crate::test_hub::{Copy, Fault, TestHub};
 
     const MINUTE: i64 = 60;
 
@@ -526,12 +535,17 @@ mod tests {
         add_item(&mut both.mac.store, &both.demo, "one");
         let begun = Instant::now();
         let doubt = newest(&mut both);
-        let took = begun.elapsed();
+        let ended = Instant::now();
         assert!(
             matches!(doubt, Some(CopyDoubt::MainIsSilent { .. })),
             "{doubt:?}"
         );
-        assert!(took > Duration::from_secs(2) && took < LIMIT + Duration::from_secs(1));
+        // It asks until there is no time for another round, however long one takes here. The
+        // last one has begun after the last question but one.
+        let asked = both.hub.times("boards.getCopy");
+        let before_last = asked.iter().rev().nth(1).unwrap_or(&begun);
+        assert!((ended - begun) + POLL + (ended - *before_last) >= LIMIT);
+        assert!(ended - begun < 3 * LIMIT);
         assert_eq!(both.titles(), None);
 
         // Its Background Timer comes by. The next command need not wait.
@@ -542,61 +556,92 @@ mod tests {
         assert_eq!(both.titles().expect("a copy"), ["one"]);
     }
 
-    /// The second question is answered too late.
+    /// The second question is never answered.
     #[test]
     fn what_was_found_out_before_the_time_was_up_still_holds() {
         let mut both = Joining::new();
         both.watch = None;
-        let (hub, mini, joined) = (&both.hub, &mut both.mini, &both.joined);
-        let rounds = || hub.times("machines.list").len();
-        let before = rounds();
+        both.hub.hold("boards.getCopy");
+        both.hub.let_through("boards.getCopy");
         let begun = Instant::now();
-        let doubt = thread::scope(|scope| {
-            scope.spawn(|| {
-                while rounds() == before {
-                    thread::sleep(Duration::from_millis(5));
-                }
-                hub.set_slow("boards.getCopy", 2 * LIMIT);
-            });
-            get_newest(&mut mini.store, std::slice::from_ref(joined)).remove(0)
-        });
+        let doubt = newest(&mut both);
         assert!(
             matches!(doubt, Some(CopyDoubt::MainIsSilent { .. })),
             "{doubt:?}"
         );
-        assert!(begun.elapsed() < LIMIT + Duration::from_secs(1));
+        assert!(begun.elapsed() < 3 * LIMIT);
+    }
+
+    /// `mini` has a copy, and nobody has asked for another one for long. Returns the next one,
+    /// with the item `one`, which the Hub only has once the test offers it.
+    fn with_the_next_copy() -> (Joining, Copy) {
+        let mut both = Joining::new();
+        both.check_in();
+        both.watch = None;
+        let last = |both: &Joining| both.hub.copies("demo").pop().expect("a copy");
+        let old = last(&both);
+        let its_file = both.hub.file("demo", &old.file);
+        let_a_minute_pass(&both.mac);
+        add_item(&mut both.mac.store, &both.demo, "one");
+        both.mac.check_in().expect("check in");
+        let next = last(&both);
+        assert_ne!(next, old);
+        both.hub.replace_file("demo", &old.file, &its_file);
+        both.hub.offer("demo", old);
+        both.hub.watch("demo", false);
+        let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
+        std::fs::remove_file(&files.asked).expect("remove");
+        (both, next)
+    }
+
+    /// The Hub has it at the second question, and the time is up before it is here.
+    #[test]
+    fn a_copy_that_is_still_on_its_way_is_not_taken_for_the_one_that_is_here() {
+        let (mut both, next) = with_the_next_copy();
+        let (hub, mini, joined) = (&both.hub, &mut both.mini, &both.joined);
+        hub.hold("blobs.get");
+        hub.hold("boards.getCopy");
+        hub.let_through("boards.getCopy");
+        let doubt = thread::scope(|scope| {
+            let joined = std::slice::from_ref(joined);
+            let command = scope.spawn(|| get_newest(&mut mini.store, joined).remove(0));
+            while !hub.holds("boards.getCopy") {
+                assert!(!command.is_finished(), "it does not wait");
+                thread::sleep(Duration::from_millis(5));
+            }
+            hub.offer("demo", next);
+            hub.stop_holding("boards.getCopy");
+            command.join().expect("no panic")
+        });
+        assert_eq!(doubt, Some(CopyDoubt::NotInTime));
+        assert_eq!(both.titles().expect("the old copy"), [""; 0]);
     }
 
     /// The first one has asked a moment ago, and the main machine is about to send a copy.
     #[test]
     fn a_command_that_runs_next_to_another_one_waits_for_the_same_copy() {
-        let mut both = Joining::new();
-        both.check_in();
-        both.watch = None;
-        both.hub.watch("demo", false);
-        let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
-        std::fs::remove_file(&files.asked).expect("remove");
-        let_a_minute_pass(&both.mac);
-        add_item(&mut both.mac.store, &both.demo, "one");
-
+        let (both, next) = with_the_next_copy();
         let path = both.mini.dir.path().join("scrum.db");
-        let (mac, joined) = (&mut both.mac, &both.joined);
+        let (hub, joined) = (&both.hub, std::slice::from_ref(&both.joined));
+        let before = questions(hub);
+        let ask = || {
+            let mut store = Store::open(&path).expect("open");
+            get_newest(&mut store, joined).remove(0)
+        };
         let doubts = thread::scope(|scope| {
-            let commands = [0, 300].map(|later| {
-                let path = &path;
-                scope.spawn(move || {
-                    thread::sleep(Duration::from_millis(later));
-                    let mut store = Store::open(path).expect("open");
-                    get_newest(&mut store, std::slice::from_ref(joined)).remove(0)
-                })
-            });
+            let wait_for = |count: usize| {
+                while questions(hub) < before + count {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            };
+            let first = scope.spawn(ask);
+            wait_for(1);
+            let second = scope.spawn(ask);
             // The second one has got the old copy by then.
-            while questions(&both.hub) < 4 {
-                thread::sleep(Duration::from_millis(5));
-            }
-            thread::sleep(Duration::from_millis(500));
-            mac.check_in().expect("check in");
-            commands.map(|command| command.join().expect("no panic"))
+            wait_for(4);
+            hub.offer("demo", next);
+            hub.last_seen("mac", SignedDuration::ZERO);
+            [first, second].map(|command| command.join().expect("no panic"))
         });
         assert_eq!(doubts, [None, None]);
         assert_eq!(both.titles().expect("a copy"), ["one"]);
