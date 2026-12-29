@@ -362,8 +362,15 @@ fn joined_boards() -> Vec<(String, Change)> {
             Box::new(|view| hub(view).machines[0].online = false),
         ),
         (
-            "without the process",
+            "with only the timer",
             Box::new(|view| joined(view).live.state = LiveState::Off),
+        ),
+        (
+            "without both",
+            Box::new(|view| {
+                joined(view).live.state = LiveState::Off;
+                joined(view).timer_runs = false;
+            }),
         ),
         (
             "revoked",

@@ -87,6 +87,7 @@ pub(super) fn show_joined(view: &mut BoardView, main_machine: &str) {
             since: Some(view.now - SignedDuration::from_hours(1)),
             last_problem: None,
         },
+        timer_runs: true,
         hub: Some(hub),
     });
 }

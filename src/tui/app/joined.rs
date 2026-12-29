@@ -12,6 +12,7 @@ use crate::domain::{Board, JoinedBoard};
 use crate::service::joined_boards::{
     self, CopyOnHand, CopyStamp, CopyTrouble, CopyWatch, OpenedCopy, main_machine_link,
 };
+use crate::service::watch::has_run_lately;
 use crate::service::{BoardOverview, joined_overview, live_connection};
 use crate::store::{Store, StoreError};
 use crate::tui::ui::{StatusText, status_text};
@@ -222,6 +223,7 @@ impl App {
             made_at: it.copy,
             trouble: trouble.or_else(|| joined_boards::trouble(&it.local, &it.joined)),
             live: live_connection::status(&it.local),
+            timer_runs: has_run_lately(&it.local),
             hub: it.local.hub().ok().flatten(),
         })
     }

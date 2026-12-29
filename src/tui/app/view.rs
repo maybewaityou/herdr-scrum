@@ -439,6 +439,8 @@ pub struct JoinedView {
     pub trouble: Option<CopyTrouble>,
     /// How the Live Connection is that gets them.
     pub live: LiveStatus,
+    /// Whether the Background Timer runs, which does so once a minute without that.
+    pub timer_runs: bool,
     /// The connection of this computer. [`BoardView::hub`] is that of the Main Machine.
     pub hub: Option<HubLink>,
 }
