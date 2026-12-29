@@ -9,8 +9,8 @@ use super::error::StoreError;
 use super::relations::ItemDependency;
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    BlockedBy, Board, FollowUp, FollowUpState, GoalOutcome, Item, ItemEvent, ProductGoal,
-    ProductGoalState, Sprint, SprintState, Status,
+    BlockedBy, Board, Difficulty, FollowUp, FollowUpState, GoalOutcome, Item, ItemEvent,
+    ProductGoal, ProductGoalState, Sprint, SprintState, Status,
 };
 use crate::store::migrations::BY_HUMAN_BEFORE_V29;
 
@@ -232,11 +232,11 @@ impl Store {
                     labels, external_ref, created_at, updated_at, completed_at,
                     archived_at, rank, due_on, estimate_minutes, spent_minutes,
                     awaiting_agent_work, goal_item, base_branch, machine,
-                    always_worktree)
+                    always_worktree, difficulty)
                  VALUES
                    (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                     ?10, NULL, NULL, NULL, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                    ?19, ?20, ?21, 0, ?22, ?23, ?24, ?25)",
+                    ?19, ?20, ?21, 0, ?22, ?23, ?24, ?25, ?26)",
                 params![
                     board_id,
                     item.key,
@@ -262,7 +262,8 @@ impl Store {
                     item.goal_item,
                     item.base_branch,
                     item.machine,
-                    item.always_worktree
+                    item.always_worktree,
+                    item.difficulty.map(Difficulty::as_str)
                 ],
             )?;
             item_ids.insert(item.key.clone(), tx.last_insert_rowid());

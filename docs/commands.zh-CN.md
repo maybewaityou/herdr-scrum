@@ -26,6 +26,7 @@ herdr-scrum --board demo board
 
 # 工作项
 herdr-scrum item new "Fix login timeout" --points 3
+herdr-scrum item new "Make the sync safe to repeat" --points 5 --difficulty hard
 herdr-scrum item new "Write spike notes" --kind spike --sprint backlog
 herdr-scrum item list
 herdr-scrum item list --status review --json
@@ -72,8 +73,9 @@ herdr-scrum item move --to ready --key S-1 --key S-2
 herdr-scrum item rank S-2 --top
 herdr-scrum item rank S-2 --after S-1
 
-# 过滤:类型、标签(可重复)、优先级、全文、数量上限
+# 过滤:类型、标签(可重复)、优先级、难度、全文、数量上限
 herdr-scrum item list --kind bug --label api --priority 2 --text timeout --limit 20
+herdr-scrum item list --difficulty easy
 herdr-scrum item list --overdue
 
 # 把工作项分配给其他机器(名称:小写字母、数字、连字符)
@@ -111,6 +113,8 @@ herdr-scrum item list --include-archived
 
 # 编辑字段;不带参数时打开 $EDITOR
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
+herdr-scrum item edit S-1 --difficulty easy
+herdr-scrum item edit S-1 --clear-difficulty
 herdr-scrum item edit S-1 --external-ref github:owner/repo#123
 herdr-scrum item edit S-1          # 打开 $VISUAL / $EDITOR / vi
 
@@ -245,6 +249,22 @@ herdr-scrum doctor
 
 `item new` 默认加入当前活跃冲刺(`--sprint auto`);使用 `--sprint backlog` 可将工作项保留在产品 Backlog 中。
 
+### 难度
+
+工作项可以标明有多难做对,点数则说明工作量有多大:改动很多但一看就会的是简单,并发代码里很短的一处改动可能是困难。
+
+| 难度 | 什么时候用 |
+|---|---|
+| `easy`(简单) | 一看就知道怎么改 |
+| `medium`(中等) | 做法清楚,需要写代码和测试 |
+| `hard`(困难) | 要先设计、跨多个模块,或者涉及并发、迁移、协议 |
+
+- `item new` 和 `item edit` 用 `--difficulty` 设置,`item edit KEY --clear-difficulty` 清除。[看板的表单](board.zh-CN.md#表单)和[计划](sprints.zh-CN.md#根据文件规划冲刺)也可以。用[规划器](sprints.zh-CN.md#冲刺规划器)或技能拆分需求的 Agent 会给每一项标上难度。
+- 可以不填。没有标明的工作项按中等看待,所以 `item list --difficulty medium` 也列出它们。
+- `item show`、详情和导出都写明难度,[卡片](board.zh-CN.md#卡片)标出简单和困难的。列出的工作项里有标明难度的,`item list` 才有 `DIFF` 一列。加 `--json` 时,只有标明了难度的工作项才有 `difficulty` 字段。
+- 难度不影响点数、容量、速率、报表和工作项的次序。
+- [备份](#备份与恢复)和[转移到另一个看板](#转移到另一个看板)之后,难度还在。
+
 ### 移动与排序
 
 状态机是严格的:`Ready → In Progress → Review → Done`。
@@ -253,7 +273,7 @@ herdr-scrum doctor
 
 ### 过滤列表
 
-`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、`--machine`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
+`item list` 支持 `--kind`、`--label`(可重复,必须全部匹配)、`--priority`、[`--difficulty`](#难度)、`--machine`、`--text`(key、标题、描述、验收、外部引用、标签)与 `--limit`。
 
 `item list --ready` 列出可以在这里着手做的 Ready 项:[阻塞项](#依赖)都已完成,不在[启动队列](working-with-agents.zh-CN.md#排队启动)里,也没有分配给其他[机器](#机器)。同时加上 `--machine` 时,列出分配给那台机器的。`--status ready` 列出全部 Ready 项。`START` 列对启动队列里的工作项显示 `queued`,正在启动它的 Agent 时显示 `starting`;加 `--json` 时,每一项都有与 `item show --json` 相同的 `queued_start`,不在队列里时是 `null`。`sprint current --json` 的每一项也有。
 
@@ -286,7 +306,7 @@ herdr-scrum doctor
 
 ### 转移到另一个看板
 
-`item transfer` 把工作项复制或移动到另一个看板。新工作项落在目标看板的产品 Backlog 中,保留 kind、标题、描述、验收标准、优先级、点数、标签、外部引用、截止日、估时、实际耗时与所分配的机器。链接、事件、依赖、父子关系和冲刺归属**不会**被复制。`--copy` 保留源工作项;不带 `--copy` 时源工作项会被归档(历史保留)并记录 `moved_to_board` 事件。目标看板必须存在且未归档。
+`item transfer` 把工作项复制或移动到另一个看板。新工作项落在目标看板的产品 Backlog 中,保留 kind、标题、描述、验收标准、优先级、点数、难度、标签、外部引用、截止日、估时、实际耗时与所分配的机器。链接、事件、依赖、父子关系和冲刺归属**不会**被复制。`--copy` 保留源工作项;不带 `--copy` 时源工作项会被归档(历史保留)并记录 `moved_to_board` 事件。目标看板必须存在且未归档。
 
 ### 截止日与时间
 

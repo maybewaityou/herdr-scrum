@@ -114,6 +114,7 @@ file instead of a chat:
       "kind": "story",
       "priority": 1,
       "points": 3,
+      "difficulty": "medium",
       "labels": ["api"],
       "description": "What to do",
       "acceptance": "- How to verify it\n- One list item per criterion",
@@ -135,6 +136,8 @@ file instead of a chat:
   Cancelled items cannot be reused.
 - Set `"machine": "mini"` to assign an item to a [machine](commands.md#machines), also one
   that is reused. Without it, a new item has no machine and a reused one keeps its own.
+- `"difficulty"` is `easy`, `medium` or `hard`, see [Difficulty](commands.md#difficulty). A
+  reused item keeps its own without it, and has none any more with `"none"`.
 - `--dry-run` validates and prints the preview without writing anything,
   including which items would be reused.
 - Without `--dry-run`, the document is written first, then the sprint and every
@@ -194,11 +197,11 @@ Ready warns (`warn`) or is refused (`block`); in the CLI, `--force` bypasses and
 a `dor_bypassed` event.
 
 `item refine KEY` asks the sprint planner's headless backend (read-only) to
-complete the acceptance criteria, estimate the points and, when the item is
-too large, propose a split. It shows the proposal and asks before writing
+complete the acceptance criteria, estimate the points, judge the
+[difficulty](commands.md#difficulty) and, when the item is too large, propose a split. It shows the proposal and asks before writing
 (`--apply` writes without asking; `--json` prints it for review). The question is on
 stderr, so you can still answer it with `| tee proposal.txt`; without a
-terminal nothing is asked or written. Accepted acceptance criteria and points
+terminal nothing is asked or written. Accepted acceptance criteria, points and difficulty
 replace the item's, a suggested description only fills a missing one, and split
 items are created in the backlog as children of the refined item. `--from FILE`
 applies a hand-written refinement JSON without calling the planner.

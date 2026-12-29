@@ -17,6 +17,7 @@ mod command_path;
 mod common;
 mod completion;
 mod delete_board;
+mod difficulty;
 mod dispatch_queue;
 mod dispatches;
 mod dispatching;

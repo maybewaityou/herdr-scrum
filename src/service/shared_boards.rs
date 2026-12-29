@@ -305,6 +305,7 @@ pub(super) mod tests {
             acceptance: None,
             priority: 3,
             points: None,
+            difficulty: None,
             labels: Vec::new(),
             external_ref: None,
             workspace_id: None,

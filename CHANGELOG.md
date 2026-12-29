@@ -469,6 +469,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and `c` on the board, also calls off an item that was sent but has no agent yet; it stays
   assigned. The queue never chooses a machine. The database moves to schema v49.
 - The history in the details of an item says why a queued start has failed.
+- An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
+  in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
+  list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
+  database moves to schema v51.
 
 ### Changed
 

@@ -24,9 +24,9 @@ use crate::commands::{start, start_queue};
 use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
-    Acceptance, AcceptancePart, Board, Completion, Item, ItemEvent, ItemFinalize, ItemKind,
-    Message, NewItem, Presence, QueuedStart, ReviewState, ReworkBy, Status, automatic_acceptance,
-    hanging, short_commit,
+    Acceptance, AcceptancePart, Board, Completion, Difficulty, Item, ItemEvent, ItemFinalize,
+    ItemKind, Message, NewItem, Presence, QueuedStart, ReviewState, ReworkBy, Status,
+    automatic_acceptance, hanging, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
@@ -160,6 +160,10 @@ fn confirm(question: &str, refinement: &refine::Refinement, item: &Item) -> anyh
     if let Some(points) = refinement.points {
         println!("  points:      {} → {points}", item.points_label());
     }
+    if let Some(difficulty) = refinement.difficulty {
+        let before = item.difficulty.map_or("-", Difficulty::as_str);
+        println!("  difficulty:  {before} → {difficulty}");
+    }
     if let Some(acceptance) = &refinement.acceptance {
         println!("  acceptance:\n{}", indent(acceptance));
     }
@@ -167,11 +171,14 @@ fn confirm(question: &str, refinement: &refine::Refinement, item: &Item) -> anyh
         println!("  description (only if missing):\n{}", indent(description));
     }
     for child in &refinement.split {
-        let points = child
-            .points
-            .map(|points| format!(" ({points}pt)"))
-            .unwrap_or_default();
-        println!("  split:       {}{points}", child.title);
+        let points = child.points.map(|points| format!("{points}pt"));
+        let difficulty = child.difficulty.map(|difficulty| difficulty.to_string());
+        let size: Vec<String> = points.into_iter().chain(difficulty).collect();
+        let size = match size.is_empty() {
+            true => String::new(),
+            false => format!(" ({})", size.join(", ")),
+        };
+        println!("  split:       {}{size}", child.title);
     }
     if let Some(notes) = &refinement.notes {
         println!("  notes:       {notes}");
@@ -301,6 +308,7 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         acceptance: args.accept,
         priority: args.priority,
         points: args.points,
+        difficulty: args.difficulty.map(Into::into),
         labels: args.labels,
         external_ref: args.external_ref,
         workspace_id,
@@ -412,6 +420,10 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(priority) = args.priority {
         items.retain(|item| item.priority == priority);
     }
+    if let Some(difficulty) = args.difficulty {
+        let difficulty: Difficulty = difficulty.into();
+        items.retain(|item| item.assumed_difficulty() == difficulty);
+    }
     for label in &args.labels {
         items.retain(|item| {
             item.labels
@@ -486,25 +498,33 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         Some(width) => format!("{name:<width$} "),
         None => String::new(),
     };
+    // Neither does whoever says nothing about how hard the items are.
+    let has_difficulty = items.iter().any(|item| item.difficulty.is_some());
+    let difficulty_column = |name: &str| match has_difficulty {
+        true => format!("{name:<6} "),
+        false => String::new(),
+    };
     println!(
-        "{:<6} {:<11} {:<12} {:<4} {:<6} {:<8} {}TITLE",
+        "{:<6} {:<11} {:<12} {:<4} {:<6} {}{:<8} {}TITLE",
         "KEY",
         "KIND",
         "STATUS",
         "PRI",
         "PTS",
+        difficulty_column("DIFF"),
         "START",
         machine_column("MACHINE")
     );
     for line in &listed {
         let item = line.item;
         println!(
-            "{:<6} {:<11} {:<12} {:<4} {:<6} {:<8} {}{}",
+            "{:<6} {:<11} {:<12} {:<4} {:<6} {}{:<8} {}{}",
             item.key,
             item.kind.as_str(),
             item.status.label(),
             item.priority_label(),
             item.points_label(),
+            difficulty_column(item.difficulty.map_or("", Difficulty::as_str)),
             line.start(),
             machine_column(&machine(item).unwrap_or_default()),
             item.title
@@ -1400,6 +1420,8 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         || args.accept.is_some()
         || !args.labels.is_empty()
         || args.clear_points
+        || args.difficulty.is_some()
+        || args.clear_difficulty
         || args.clear_desc
         || args.clear_accept
         || args.clear_labels
@@ -1426,6 +1448,11 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             None
         } else {
             args.points.or(item.points)
+        };
+        let difficulty = if args.clear_difficulty {
+            None
+        } else {
+            args.difficulty.map(Into::into).or(item.difficulty)
         };
         let description = if args.clear_desc {
             None
@@ -1476,6 +1503,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             kind: args.kind.map(Into::into).unwrap_or(item.kind),
             priority: args.priority.unwrap_or(item.priority),
             points,
+            difficulty,
             description,
             acceptance,
             labels,
@@ -1729,13 +1757,15 @@ fn print_item(item: &Item) {
     let goal = if item.goal_item { " · ◎ goal" } else { "" };
     let machine = item.machine.as_deref();
     let machine = machine.map(|name| format!(" · ▣ {name}"));
+    let difficulty = item.difficulty.map(|difficulty| format!(" · {difficulty}"));
     println!(
-        "{} [{}] {} · {} · {}{goal}{}",
+        "{} [{}] {} · {} · {}{}{goal}{}",
         item.key,
         item.kind.as_str(),
         item.status.label(),
         item.priority_label(),
         item.points_label(),
+        difficulty.unwrap_or_default(),
         machine.unwrap_or_default()
     );
     println!("  {}", item.title);

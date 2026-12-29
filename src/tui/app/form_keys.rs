@@ -665,7 +665,7 @@ mod tests {
     fn text_from_the_editor_is_asked_about_as_well() {
         let mut app = test_app();
         app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
-        for _ in 0..6 {
+        for _ in 0..7 {
             app.handle_key(KeyCode::Tab, KeyModifiers::NONE);
         }
         app.handle_key(KeyCode::Enter, KeyModifiers::NONE);

@@ -7,7 +7,7 @@ use jiff::civil::Date;
 
 use super::unsaved::{UnsavedText, editor_command};
 use crate::config::unsaved_dir;
-use crate::domain::{Board, Item, ItemKind, machine_name};
+use crate::domain::{Board, Difficulty, Item, ItemKind, machine_name};
 use crate::store::{ItemEdit, Store};
 
 /// Let the human edit the item and save it. A text that cannot be saved is kept, and the
@@ -66,6 +66,7 @@ fn changed_fields(before: &str, now: &str) -> Vec<&'static str> {
         ("kind", before.kind != now.kind),
         ("priority", before.priority != now.priority),
         ("points", before.points != now.points),
+        ("difficulty", before.difficulty != now.difficulty),
         ("labels", before.labels != now.labels),
         ("external_ref", before.external_ref != now.external_ref),
         ("due_on", before.due_on != now.due_on),
@@ -99,6 +100,7 @@ pub fn render_template(item: &Item) -> String {
          kind: {kind}\n\
          priority: {priority}\n\
          points: {points}\n\
+         difficulty: {difficulty}\n\
          labels: {labels}\n\
          external_ref: {external_ref}\n\
          due_on: {due_on}\n\
@@ -115,6 +117,7 @@ pub fn render_template(item: &Item) -> String {
         kind = item.kind.as_str(),
         priority = item.priority,
         points = points,
+        difficulty = item.difficulty.map(Difficulty::as_str).unwrap_or_default(),
         labels = item.labels.join(", "),
         external_ref = item.external_ref.as_deref().unwrap_or(""),
         due_on = item.due_on.as_deref().unwrap_or(""),
@@ -138,6 +141,7 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
     let mut kind = ItemKind::Task;
     let mut priority = 3;
     let mut points = None;
+    let mut difficulty = None;
     let mut labels = Vec::new();
     let mut external_ref = None;
     let mut due_on = None;
@@ -189,6 +193,10 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
                     "points" => match given.map(str::parse).transpose() {
                         Ok(value @ (None | Some(0..=100))) => points = value,
                         _ => wrong("a number from 0 to 100"),
+                    },
+                    "difficulty" => match given.map(str::parse).transpose() {
+                        Ok(value) => difficulty = value,
+                        Err(_) => wrong(&format!("one of {}, or empty", Difficulty::names())),
                     },
                     "labels" => {
                         labels = value
@@ -245,6 +253,7 @@ pub fn parse_template(text: &str) -> anyhow::Result<ItemEdit> {
         kind,
         priority,
         points,
+        difficulty,
         description: section_text(&description),
         acceptance: section_text(&acceptance),
         labels,
@@ -285,6 +294,7 @@ mod tests {
             status: Status::Ready,
             priority: 2,
             points: Some(3),
+            difficulty: None,
             sprint_id: None,
             workspace_id: None,
             pane_id: None,
@@ -319,6 +329,7 @@ mod tests {
         assert_eq!(edit.kind, item.kind);
         assert_eq!(edit.priority, item.priority);
         assert_eq!(edit.points, item.points);
+        assert_eq!(edit.difficulty, item.difficulty);
         assert_eq!(edit.description, item.description);
         assert_eq!(edit.acceptance, item.acceptance);
         assert_eq!(edit.labels, item.labels);
@@ -373,6 +384,31 @@ mod tests {
     }
 
     #[test]
+    fn the_difficulty_can_be_set_changed_and_cleared() {
+        let mut item = item();
+        let without = render_template(&item);
+        // The human sees that there is such a field before anybody has filled it in.
+        assert!(without.contains("\ndifficulty: \n"), "{without}");
+        assert_eq!(parse_template(&without).expect("parse").difficulty, None);
+
+        item.difficulty = Some(Difficulty::Hard);
+        let with = render_template(&item);
+        assert!(with.contains("\ndifficulty: hard\n"), "{with}");
+        let parsed = parse_template(&with).expect("parse");
+        assert_eq!(parsed.difficulty, Some(Difficulty::Hard));
+        assert_eq!(changed_fields(&without, &with), ["difficulty"]);
+        for none in ["", "-"] {
+            let text = format!("title: t\ndifficulty: {none}\n");
+            assert_eq!(parse_template(&text).expect("parse").difficulty, None);
+        }
+        let error = parse_template("title: t\ndifficulty: tricky\n").expect_err("a name");
+        assert_eq!(
+            error.to_string(),
+            "difficulty must be one of easy, medium, hard, or empty, not \"tricky\""
+        );
+    }
+
+    #[test]
     fn external_ref_round_trips_through_the_template() {
         let mut value = item();
         value.external_ref = Some("github:o/r#7".to_string());
@@ -424,6 +460,7 @@ mod tests {
             acceptance: item.acceptance,
             priority: item.priority,
             points: item.points,
+            difficulty: item.difficulty,
             labels: item.labels,
             external_ref: None,
             workspace_id: None,
@@ -467,6 +504,26 @@ mod tests {
         let description = item.description.as_deref();
         assert_eq!(description, Some("Session expires after an hour."));
         assert_eq!(std::fs::read_dir(&unsaved).unwrap().count(), 0);
+    }
+
+    /// This is what `e` on the board does as well.
+    #[test]
+    fn the_editor_sets_changes_and_clears_the_difficulty() {
+        let (root, mut store, board) = desk();
+        let unsaved = root.path().join("unsaved");
+        for (from, to, expected) in [
+            ("", "easy", Some(Difficulty::Easy)),
+            ("easy", "hard", Some(Difficulty::Hard)),
+            ("hard", "", None),
+        ] {
+            let editor = replacing(
+                &format!("^difficulty: {from}$"),
+                &format!("difficulty: {to}"),
+            );
+            let item = edit_item(&mut store, &board, "S-1", &unsaved, &editor).expect("save");
+            assert_eq!(item.difficulty, expected, "{from:?} to {to:?}");
+            assert_eq!(item.points, Some(3));
+        }
     }
 
     #[test]

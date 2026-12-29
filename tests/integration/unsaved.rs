@@ -191,10 +191,10 @@ fn the_board_goes_on_from_an_item_that_was_not_saved() {
 #[test]
 fn a_form_keeps_what_an_editor_that_failed_left() {
     let desk = Desk::new();
-    // Enter on the description, the sixth field after the title, opens the editor. The
+    // Enter on the description, the seventh field after the title, opens the editor. The
     // second time it opens with what the first one left.
     let editor = "echo again >> \"$1\"\nexit 3";
-    let keys = format!("nWalrus\t\t\t\t\t\t\r{CURSOR}\r{CURSOR}\x03");
+    let keys = format!("nWalrus\t\t\t\t\t\t\t\r{CURSOR}\r{CURSOR}\x03");
     let output = run_in_terminal(desk.command(&["board"], editor), &keys);
     assert!(output.contains("your text is in the form"), "{output}");
     assert_eq!(desk.seen(), "again");

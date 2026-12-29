@@ -7,7 +7,7 @@ use jiff::ZonedDateTime;
 use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::{Ctx, open_board};
 use crate::commands::refusal::with_advice;
-use crate::domain::Board;
+use crate::domain::{Board, Difficulty};
 use crate::service::{
     SprintPlan, parse_plan, requirements_doc_path, save_requirements_doc,
     validate_requirements_document,
@@ -201,15 +201,18 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         created.len(),
         created.iter().filter_map(|item| item.points).sum::<u32>()
     );
+    let has_difficulty = created.iter().any(|item| item.difficulty.is_some());
+    let difficulty_column = difficulty_column(has_difficulty);
     for item in &created {
         let machine = item.machine.as_deref();
         let machine = machine.map(|name| format!("  ▣ {name}"));
         println!(
-            "  {:<6} {:<11} {:<4} {:<5} {}{}",
+            "  {:<6} {:<11} {:<4} {:<5} {}{}{}",
             item.key,
             item.kind.as_str(),
             item.priority_label(),
             item.points_label(),
+            difficulty_column(item.difficulty.map(Difficulty::as_str)),
             item.title,
             machine.unwrap_or_default()
         );
@@ -244,6 +247,15 @@ fn read_plan(from: &str) -> anyhow::Result<String> {
     std::fs::read_to_string(from).with_context(|| format!("read plan file {from}"))
 }
 
+/// What to print for an item, or as the heading. A plan that says nothing about how hard its
+/// items are has no such column.
+fn difficulty_column(is_shown: bool) -> impl Fn(Option<&str>) -> String {
+    move |difficulty| match is_shown {
+        true => format!("{:<6} ", difficulty.unwrap_or("-")),
+        false => String::new(),
+    }
+}
+
 fn mode_label(mode: PlanMode) -> &'static str {
     match mode {
         PlanMode::New => "new",
@@ -264,7 +276,7 @@ fn print_preview(
             .items
             .iter()
             .map(|item| {
-                serde_json::json!({
+                let mut shown = serde_json::json!({
                     "kind": item.kind.as_str(),
                     "title": item.title,
                     "description": item.description,
@@ -275,7 +287,11 @@ fn print_preview(
                     "existing_key": item.existing_key,
                     "goal_item": item.goal_item,
                     "machine": item.machine,
-                })
+                });
+                if let Some(difficulty) = item.difficulty_label() {
+                    shown["difficulty"] = difficulty.into();
+                }
+                shown
             })
             .collect();
         let payload = serde_json::json!({
@@ -312,7 +328,16 @@ fn print_preview(
         plan.items.len(),
         plan.total_points()
     );
-    println!("{:<3} {:<11} {:<4} {:<5} TITLE", "#", "KIND", "PRI", "PTS");
+    let has_difficulty = plan.items.iter().any(|item| item.difficulty.is_some());
+    let difficulty_column = difficulty_column(has_difficulty);
+    println!(
+        "{:<3} {:<11} {:<4} {:<5} {}TITLE",
+        "#",
+        "KIND",
+        "PRI",
+        "PTS",
+        difficulty_column(Some("DIFF"))
+    );
     for (index, item) in plan.items.iter().enumerate() {
         let reuse = item
             .existing_key
@@ -322,13 +347,14 @@ fn print_preview(
         let machine = item.machine.as_deref();
         let machine = machine.map(|name| format!("  ▣ {name}"));
         println!(
-            "{:<3} {:<11} {:<4} {:<5} {}{}{}",
+            "{:<3} {:<11} {:<4} {:<5} {}{}{}{}",
             index + 1,
             item.kind.as_str(),
             item.priority,
             item.points
                 .map(|points| points.to_string())
                 .unwrap_or_else(|| "-".to_string()),
+            difficulty_column(item.difficulty_label()),
             item.title,
             reuse,
             machine.unwrap_or_default()

@@ -41,6 +41,7 @@ fn is_possible(start: &StartPayload) -> bool {
         title: item.title.clone(),
         priority: item.priority,
         points: item.points,
+        difficulty: None,
         description: None,
         acceptance: None,
         labels: Vec::new(),
