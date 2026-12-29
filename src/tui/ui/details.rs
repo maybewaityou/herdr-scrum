@@ -75,11 +75,11 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(text) = queued_start_text(view, item.id) {
             lines.extend(field("start", &text, plain));
         }
-        if let Some(text) = dispatch_text(view, item) {
-            lines.extend(field("start", &text, plain));
-        }
         if let Some((text, waits)) = arrived_report_text(view, item.id) {
             lines.extend(field("report", &text, if waits { warning } else { plain }));
+        }
+        if let Some(text) = dispatch_text(view, item) {
+            lines.extend(field("start", &text, plain));
         }
         if item.archived_at.is_some() {
             lines.extend(field("archived", tr("yes · Space + A restores"), muted));
@@ -331,15 +331,15 @@ pub(super) fn draw_item_detail(
         detail_section(&mut lines, "Start Queue");
         lines.extend(section_text(&text, Style::default(), text_width));
     }
-    if let Some(text) = dispatch_text(view, item) {
-        detail_section(&mut lines, "Dispatch");
-        lines.extend(section_text(&text, Style::default(), text_width));
-    }
     if let Some((text, waits)) = arrived_report_text(view, item.id) {
         detail_section(&mut lines, "Completion Report");
         let yellow = Style::default().fg(yellow());
         let style = if waits { yellow } else { Style::default() };
         lines.extend(section_text(&text, style, text_width));
+    }
+    if let Some(text) = dispatch_text(view, item) {
+        detail_section(&mut lines, "Dispatch");
+        lines.extend(section_text(&text, Style::default(), text_width));
     }
     if let Some(description) = &item.description {
         detail_section(&mut lines, "Description");

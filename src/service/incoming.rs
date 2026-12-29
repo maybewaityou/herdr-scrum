@@ -1029,6 +1029,26 @@ esac
     }
 
     #[test]
+    fn what_was_taken_back_does_not_move_the_branch() {
+        let mut machines = Machines::new(PLAIN);
+        commit(&machines.other, "feature", "done");
+        let done = machines.send();
+        let key = ["S-1".to_string()];
+        let taken_back = machines.store.take_back(machines.board.id, &key);
+        taken_back.expect("take back");
+        let refused = machines.take_in(&done, &message("m-1"));
+        let refused = refused.expect_err("nobody waits for it");
+        let reason = refused.downcast_ref::<StoreError>();
+        assert!(
+            matches!(reason, Some(StoreError::DispatchOver(_))),
+            "{refused:#}"
+        );
+        assert_eq!(git(&machines.main, &["branch", "--list", BRANCH]), "");
+        assert_eq!(machines.item().status, Status::Ready);
+        assert_eq!(machines.reports(), 0);
+    }
+
+    #[test]
     fn only_one_process_takes_in_the_work_for_an_item() {
         let mut machines = Machines::new(PLAIN);
         commit(&machines.other, "feature", "done");
