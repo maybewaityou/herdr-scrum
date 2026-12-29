@@ -16,8 +16,8 @@ use jiff::Timestamp;
 
 use super::{
     DispatchOptions, DispatchOutcome, Dispatched, NotItsTurn, Order, Parcels, Turn, absent,
-    ask_hub, dispatch, not_joined, not_startable, plan_with, send_dispatched, somebody_listens,
-    worktree_branch,
+    ask_hub, dispatch, guard_registered, keys_of, not_joined, not_startable, plan_with,
+    send_dispatched, somebody_listens, worktree_branch,
 };
 use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
@@ -48,7 +48,7 @@ pub(in crate::service) fn guard_queueable(
         if link.presence(machine, Timestamp::now()) == Presence::NeverConnected {
             problems.extend(absent(&link, machine, &items));
         } else if !store.has_joined(board.id, machine)? {
-            problems.push(not_joined(board, machine, &items));
+            problems.push(not_joined(board, machine, keys_of(&items)));
         }
     }
     not_startable(problems.into_iter())
@@ -195,7 +195,7 @@ fn dispatch_due(
     exchange: Option<&mut Exchange<'_>>,
     done: &mut Dispatched,
 ) -> anyhow::Result<()> {
-    give_up_unreachable(store, board)?;
+    give_up_unreachable(store, board, done)?;
     let mut parcels = Parcels {
         exchange,
         ..Parcels::default()
@@ -277,7 +277,11 @@ fn has_changed(error: &anyhow::Error) -> bool {
 
 /// Leave the items to the human that no Machine can get any more, however long they wait: theirs
 /// was revoked or has left the board, or the board is not shared any more.
-fn give_up_unreachable(store: &mut Store, board: &Board) -> Result<(), StoreError> {
+fn give_up_unreachable(
+    store: &mut Store,
+    board: &Board,
+    done: &mut Dispatched,
+) -> anyhow::Result<()> {
     let mut queue = store.start_queue(board.id)?;
     queue.retain(|(_, queued)| queued.machine().is_some());
     if queue.is_empty() {
@@ -287,16 +291,28 @@ fn give_up_unreachable(store: &mut Store, board: &Board) -> Result<(), StoreErro
         Some(_) => store.hub()?,
         None => None,
     };
-    for (_, queued) in queue {
-        let machine = queued.machine().unwrap_or_default();
-        let why = match &link {
-            None => event_note::NOT_SHARED,
-            Some(link) if link.machine(machine).is_none() => event_note::NOT_REGISTERED,
-            Some(_) if !store.has_joined(board.id, machine)? => event_note::HAS_LEFT,
-            Some(_) => continue,
+    for (key, queued) in queue {
+        let name = queued.machine().unwrap_or_default();
+        let machine = name.to_string();
+        let (why, error) = match &link {
+            None => {
+                let key = key.clone();
+                let error = Refusal::AssignedButNotShared { key, machine };
+                (event_note::NOT_SHARED, error.into())
+            }
+            Some(link) => match guard_registered(link, name) {
+                Err(error) => (event_note::NOT_REGISTERED, error.into()),
+                Ok(()) if store.has_joined(board.id, name)? => continue,
+                Ok(()) => {
+                    let error = not_joined(board, name, vec![key.clone()]);
+                    (event_note::HAS_LEFT, error)
+                }
+            },
         };
-        let note = Message::new(why, [machine.to_string()]);
-        store.fail_queued_start(queued.id, &note.to_string())?;
+        let note = Message::new(why, [name.to_string()]).to_string();
+        if store.fail_queued_start(queued.id, &note)? {
+            done.results.push((key, Err(error)));
+        }
     }
     Ok(())
 }

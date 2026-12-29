@@ -146,10 +146,11 @@ fn escalate(
             format_lasted(escalation.lasted)
         );
         store.record_item_event(board.id, &item.key, EventKind::Escalated, Some(&note))?;
+        let machine = store.open_dispatch(item.id)?.map(|there| there.machine);
         notices.push(notice(
             board,
             NoticeKind::Escalation,
-            escalation_text(&item, &escalation),
+            escalation_text(&item, &escalation, machine.as_deref()),
         ));
     }
     for wait in store.waiting_agents(board.id)? {
@@ -178,7 +179,7 @@ fn escalate(
 }
 
 /// Tell the human of the Machines that have been Offline for too long while items of the
-/// board are being worked on there. The items stay as they are, and so does their history.
+/// board are being worked on there, or wait to be started there. The items stay as they are, and so does their history.
 fn report_offline_machines(
     store: &mut Store,
     board: &Board,
@@ -189,8 +190,9 @@ fn report_offline_machines(
         return Ok(());
     };
     let work = store.work_by_machine(board.id)?;
+    let waiting = store.queued_by_machine(board.id)?;
     let marks = store.facilitator_marks(board.id)?;
-    for offline in offline_work(&work, &hub, now) {
+    for offline in offline_work(&work, &waiting, &hub, now) {
         let key = offline.mark_key();
         let mark = marks.get(&key).map(String::as_str);
         match offline.step(mark, now) {
@@ -208,25 +210,34 @@ fn report_offline_machines(
 }
 
 fn offline_text(offline: &OfflineWork<'_>) -> String {
+    let (keys, waiting) = (offline.keys.join(", "), offline.waiting.join(", "));
+    let work = match (keys.is_empty(), waiting.is_empty()) {
+        (_, true) => format!("works on {keys}"),
+        (true, false) => format!("is to start {waiting}"),
+        (false, false) => format!("works on {keys} and is to start {waiting}"),
+    };
     format!(
-        "{}, which works on {}, has been offline for {}; check whether it is on and connected",
+        "{}, which {work}, has been offline for {}; check whether it is on and connected",
         offline.machine,
-        offline.keys.join(", "),
         format_lasted(offline.lasted)
     )
 }
 
-/// Says how long it has lasted and what the human can do.
-fn escalation_text(item: &Item, escalation: &Escalation) -> String {
+/// Says how long it has lasted and what the human can do. The agent is at another `machine`,
+/// if there is one.
+fn escalation_text(item: &Item, escalation: &Escalation, machine: Option<&str>) -> String {
     let lasted = format_lasted(escalation.lasted);
     match escalation.kind {
         EscalationKind::WaitingForApproval => format!(
-            "{} {} has been waiting for approval for {lasted}{}; answer its prompt in Herdr",
+            "{} {} has been waiting for approval for {lasted}{}; answer its prompt in Herdr{}",
             item.key,
             item.title,
             item.agent_name
                 .as_deref()
                 .map(|agent| format!(" (agent {agent})"))
+                .unwrap_or_default(),
+            machine
+                .map(|machine| format!(" on {machine}"))
                 .unwrap_or_default()
         ),
         EscalationKind::Impediment => format!(
@@ -370,10 +381,11 @@ fn notice(board: &Board, kind: NoticeKind, body: String) -> Notice {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::domain::agent_message::ToldStatus;
     use crate::domain::{HubLink, ItemKind, NewItem};
     use crate::service::notify::your_turns;
     use crate::service::wip_limits::exceeded_limits;
-    use crate::store::received_from_mac;
+    use crate::store::{NewQueuedStart, dispatched_to_mini, received_from_mac};
     use jiff::SignedDuration;
 
     fn settings() -> FacilitatorSettings {
@@ -468,6 +480,33 @@ mod tests {
             Status::Blocked,
             "the Facilitator never moves items"
         );
+    }
+
+    /// It can only be answered in front of that computer.
+    #[test]
+    fn an_approval_wait_at_another_machine_is_escalated_with_its_name() {
+        let (mut store, board) = fixture();
+        let dispatched = dispatched_to_mini(&mut store, &board);
+        let there = store.get_item(board.id, &dispatched.key).unwrap().unwrap();
+        let now = Timestamp::now();
+        let dispatch = store.open_dispatch(there.id).unwrap().expect("a dispatch");
+        let told = store
+            .in_one_transaction(|handling| handling.agent_is(&dispatch, ToldStatus::Blocked, now));
+        told.expect("handle");
+        let escalations = |store: &mut Store, after: i64| -> Vec<String> {
+            let notices = run(store, &board, now + SignedDuration::from_mins(after));
+            let notices = notices.into_iter();
+            let escalations = notices.filter(|it| it.kind == NoticeKind::Escalation);
+            escalations.map(|notice| notice.body).collect()
+        };
+        assert_eq!(escalations(&mut store, 5), [""; 0]);
+        let expected = format!(
+            "{} {} has been waiting for approval for 11m (agent scrum-demo-s-1); \
+             answer its prompt in Herdr on mini",
+            there.key, there.title
+        );
+        assert_eq!(escalations(&mut store, 11), [expected]);
+        assert_eq!(escalations(&mut store, 12), [""; 0], "once is enough");
     }
 
     /// The Main Machine does, and nobody plans a Sprint for a board that only has such items.
@@ -653,6 +692,50 @@ mod tests {
         assert!(told[0].starts_with("air, which works on S-3, "), "{told:?}");
         hear_from_hub(&mut store, 0, 40);
         assert_eq!(told_of_machines(&mut store, &board).len(), 1);
+    }
+
+    #[test]
+    fn a_machine_that_items_wait_for_in_the_start_queue_is_reported_as_well() {
+        let (mut store, board) = fixture();
+        let ready = &IN_PROGRESS[..1];
+        let items: [(&str, &[Status]); 4] = [
+            ("studio", ready),
+            ("studio", ready),
+            ("studio", ready),
+            ("studio", IN_PROGRESS),
+        ];
+        assign(&mut store, &board, &items);
+        store
+            .add_dependency(board.id, "S-3", "S-4")
+            .expect("depend");
+        hear_from_hub(&mut store, 0, 29);
+        let claude = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: None,
+        };
+        // S-1 is just Ready, and S-3 does not wait for the Machine yet.
+        let keys = ["S-2", "S-3"].map(str::to_string);
+        store.queue_starts(board.id, &keys, claude).expect("queue");
+        let told = told_of_machines(&mut store, &board);
+        let expected = "studio, which works on S-4 and is to start S-2, has been offline for 31m; \
+                        check whether it is on and connected";
+        assert_eq!(told, [expected]);
+        // It waits, and nobody has to do anything about the item.
+        assert_eq!(store.start_queue(board.id).expect("queue").len(), 2);
+
+        hear_from_hub(&mut store, 0, 0);
+        for status in [Status::Review, Status::Done] {
+            store.move_item(board.id, "S-4", status).expect("move");
+        }
+        hear_from_hub(&mut store, 0, 31);
+        let told = told_of_machines(&mut store, &board);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with("studio, which is to start S-2, S-3, has"),
+            "{told:?}"
+        );
+        assert_eq!(told_of_machines(&mut store, &board), [""; 0]);
     }
 
     #[test]

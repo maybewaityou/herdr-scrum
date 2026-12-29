@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::Handler;
+use super::agents;
 use super::base::{self, BASE};
 use super::commits::HAS;
 use super::not_started::{not_started, start_not_understood};
@@ -27,7 +28,7 @@ impl Handler for Handlers {
             kind,
             BASE | HAS | START | STARTED | NOT_STARTED | STOP | REPORT | NOT_UNDERSTOOD
         );
-        format == MESSAGE_FORMAT && is_known
+        format == MESSAGE_FORMAT && (is_known || agents::is_known(kind))
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
@@ -53,6 +54,7 @@ impl Handler for Handlers {
             NOT_STARTED => not_started(message, handling),
             STOP => stop(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
+            kind if agents::is_known(kind) => agents::handle(message, handling),
             _ => Ok(Outcome::NotUnderstood),
         }
     }

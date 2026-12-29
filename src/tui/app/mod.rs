@@ -377,6 +377,7 @@ impl App {
         self.view.machines = self.store.assigned_machines(self.board.id)?;
         self.view.hub = self.store.hub()?;
         self.view.work_by_machine = self.store.work_by_machine(self.board.id)?;
+        self.view.queued_by_machine = self.store.queued_by_machine(self.board.id)?;
         self.view.shared = self.store.shared_board(self.board.id)?;
         // What is kept here was written about a board of this computer.
         if !self.is_joined() {

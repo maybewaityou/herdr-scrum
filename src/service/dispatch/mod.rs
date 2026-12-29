@@ -246,13 +246,13 @@ fn guard_machines(store: &mut Store, board: &Board, plan: &StartPlan) -> anyhow:
         }
         let machine = link.machine(name)?;
         let has_joined = on_hub.as_ref().is_some_and(|board| board.has(&machine.id));
-        (!has_joined).then(|| not_joined(board, name, &items))
+        (!has_joined).then(|| not_joined(board, name, keys_of(&items)))
     }))
 }
 
-fn not_joined(board: &Board, machine: &str, items: &[Item]) -> anyhow::Error {
+fn not_joined(board: &Board, machine: &str, keys: Vec<String>) -> anyhow::Error {
     Refusal::MachineNotJoined {
-        keys: keys_of(items),
+        keys,
         machine: machine.to_string(),
         board: board.slug.clone(),
     }

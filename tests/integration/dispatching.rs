@@ -19,19 +19,19 @@ use crate::screen::Screen;
 use crate::test_hub::{Fault, Message, TestHub};
 use crate::watch::Home;
 
-const AGENT: &str = "scrum-demo-s-1";
+pub const AGENT: &str = "scrum-demo-s-1";
 
 /// The computer `mac` with the board `demo`, whose items S-1 to S-3 are Ready, and a clone of
 /// its repository as `mini` has it, which is Online and has joined the board.
-struct Machines {
-    hub: TestHub,
-    mac: Home,
+pub struct Machines {
+    pub hub: TestHub,
+    pub mac: Home,
     /// How many messages `mini` has sent.
     sent: Cell<usize>,
 }
 
 impl Machines {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let hub = TestHub::start();
         let mac = main_machine(&hub);
         hub.last_seen("mini", SignedDuration::ZERO);
@@ -60,7 +60,7 @@ impl Machines {
     }
 
     /// Commit something on `main` here, and return the commit.
-    fn commit(&self, name: &str) -> String {
+    pub fn commit(&self, name: &str) -> String {
         let repo = self.mac.path("demo");
         fs::write(repo.join(name), name).expect("write");
         git(&repo, &["add", name]);
@@ -75,7 +75,7 @@ impl Machines {
     }
 
     /// The same about a Dispatch, and handle it here.
-    fn answer_to(&self, start: &Message, kind: &str, more: &Value) {
+    pub fn answer_to(&self, start: &Message, kind: &str, more: &Value) {
         let mut payload = json!({ "format": 1, "key": key(start), "dispatch": start.id });
         let more = more.as_object().expect("an object").clone();
         payload.as_object_mut().expect("an object").extend(more);
@@ -90,13 +90,13 @@ impl Machines {
         self.tick();
     }
 
-    fn tick(&self) {
+    pub fn tick(&self) {
         let output = self.mac.tick();
         assert!(output.status.success(), "{output:?}");
     }
 
     /// Run a command that starts an agent on this computer as well.
-    fn start_here(&self, args: &[&str]) -> String {
+    pub fn start_here(&self, args: &[&str]) -> String {
         let mut command = self.mac.command(args);
         let output = command
             .env("FAKE_HERDR_LOG", self.mac.path("herdr.log"))
@@ -107,7 +107,7 @@ impl Machines {
     }
 
     /// The `start` messages that the hub has got.
-    fn starts(&self) -> Vec<Message> {
+    pub fn starts(&self) -> Vec<Message> {
         let messages = self.hub.messages().into_iter();
         messages.filter(|it| it.kind == "start").collect()
     }
@@ -120,13 +120,13 @@ impl Machines {
     }
 
     /// `mini` gets all messages for it.
-    fn pick_up(&self) {
+    pub fn pick_up(&self) {
         let mini = self.hub.machine_id("mini");
         self.hub
             .change_messages(|it| it.is_taken |= it.to == mini && !it.is_withdrawn);
     }
 
-    fn database(&self) -> Connection {
+    pub fn database(&self) -> Connection {
         Connection::open(self.mac.path("state/scrum.db")).expect("open database")
     }
 
@@ -137,7 +137,7 @@ impl Machines {
     }
 
     /// Everything about dispatches has happened that much earlier.
-    fn wait(&self, minutes: i64) {
+    pub fn wait(&self, minutes: i64) {
         let earlier = |column: &str| {
             format!("{column} = strftime('%Y-%m-%dT%H:%M:%SZ', {column}, '-{minutes} minutes')")
         };
@@ -146,12 +146,12 @@ impl Machines {
         self.database().execute(&update, []).expect("age");
     }
 
-    fn show(&self, key: &str) -> Value {
+    pub fn show(&self, key: &str) -> Value {
         let shown = self.mac.ok(&["item", "show", key, "--json"]);
         serde_json::from_str(&shown).expect("json")
     }
 
-    fn status(&self, key: &str) -> String {
+    pub fn status(&self, key: &str) -> String {
         let shown = self.show(key);
         shown["item"]["status"]
             .as_str()
@@ -160,7 +160,7 @@ impl Machines {
     }
 
     /// The notes of this kind of event in the history of an item.
-    fn history(&self, key: &str, kind: &str) -> Vec<String> {
+    pub fn history(&self, key: &str, kind: &str) -> Vec<String> {
         let shown = self.show(key);
         let events = shown["events"].as_array().expect("events").iter();
         let events = events.filter(|event| event["kind"] == kind);
@@ -195,14 +195,14 @@ impl Machines {
     }
 
     /// How many items it is the turn of the human for.
-    fn waiting_for_the_human(&self) -> usize {
+    pub fn waiting_for_the_human(&self) -> usize {
         let boards = self.mac.ok(&["boards", "--json"]);
         let boards: Value = serde_json::from_str(&boards).expect("json");
         let turns = boards[0]["your_turn"].as_u64().expect("a number");
         usize::try_from(turns).expect("a few")
     }
 
-    fn refused(&self, args: &[&str]) -> String {
+    pub fn refused(&self, args: &[&str]) -> String {
         let output = self.mac.run(args);
         assert!(!output.status.success(), "{args:?}: {output:?}");
         text(&output.stderr)
@@ -213,11 +213,11 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).expect("utf-8")
 }
 
-fn payload(message: &Message) -> Value {
+pub fn payload(message: &Message) -> Value {
     serde_json::from_str(&message.payload).expect("json")
 }
 
-fn key(start: &Message) -> String {
+pub fn key(start: &Message) -> String {
     payload(start)["key"].as_str().expect("a key").to_string()
 }
 
@@ -476,8 +476,8 @@ fn an_item_that_cannot_start_there_says_why_and_stays_as_it_was() {
     hub.last_seen("mini", SignedDuration::from_hours(5));
     refused(
         &start,
-        "S-1, S-2 cannot be started on mini, which has been offline for 5h; start it again once \
-         that is back, or on another machine (`--on NAME`)",
+        "S-1, S-2 cannot be started on mini, which has been offline for 5h; `item start --queue` \
+         waits until it is back, and `--on NAME` starts it on another machine",
     );
     hub.last_seen("mini", SignedDuration::ZERO);
     hub.leave("demo", "mini");
@@ -507,14 +507,10 @@ fn an_item_that_cannot_start_there_says_why_and_stays_as_it_was() {
     mac.ok(&["item", "depend", "S-1", "--on", "S-3"]);
     refused(
         &start,
-        "S-1 is blocked by S-3; finish those first or pass --force",
+        "S-1 is blocked by S-3; finish those first or pass --force\n`item start --queue` starts \
+         an item with open dependencies by itself once they are Done",
     );
     mac.ok(&["item", "edit", "S-1", "--machine", "mini"]);
-    refused(
-        &["item", "start", "S-1", "--queue"],
-        "S-1 is assigned to the machine mini, and the start queue is only for this computer so \
-         far; `item start S-1` without --queue starts it there now",
-    );
     assigned(&json!("mini"));
 
     mac.ok(&["boards", "unshare"]);

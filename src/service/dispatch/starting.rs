@@ -19,7 +19,6 @@ use crate::domain::dispatch::{Base, DispatchEnd};
 use crate::domain::{Item, Message, event_note};
 use crate::hub::{Hub, HubError, Withdrawn};
 use crate::service::messages::Exchange;
-use crate::service::notify::{Undelivered, announce};
 use crate::service::start::default_agent_kind;
 use crate::service::worktree::base_branch_for_start;
 use crate::store::{Starting, Store, StoreError};
@@ -196,16 +195,4 @@ fn replace(
         handling.record_dispatch_again(&dispatched, &agent)
     });
     Ok(unless_over(dispatched)?)
-}
-
-/// Tell the human what has become of the items that were dispatched. The next sync would do so
-/// as well, but the Live Connection hears of it first.
-pub fn announce_news(store: &Store, config: &Config) -> anyhow::Result<()> {
-    for shared in store.shared_boards()? {
-        if let Some(board) = store.board_by_id(shared.board_id)? {
-            // As everywhere, a notifier that does not work keeps nobody from their work.
-            let _ = announce(store, &board, config, Undelivered::Drop);
-        }
-    }
-    Ok(())
 }
