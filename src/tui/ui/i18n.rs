@@ -1598,6 +1598,7 @@ translations! {
         "nothing new since the last report" => "上次报告之后没有新的",
         "nothing saved so far" => "还没有存下的进度",
         "{} was asked for the rest" => "已请 {} 把其余的送来",
+        "{}; {}" => "{}；{}",
         "dispatches: {}" => "派发：{}",
         "dispatching {} to {}…" => "正在把 {} 派发给 {}…",
         "dispatched to {}: {}" => "已派发给 {}：{}",

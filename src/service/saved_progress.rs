@@ -30,7 +30,7 @@ use super::messages::files::Files;
 use super::start::worktree_branch;
 use super::start_queue::repository;
 use crate::domain::dispatch::{Dispatch, SavedProgress};
-use crate::domain::{Board, Failure, Item, Message, Value, event_note, short_commit};
+use crate::domain::{Board, Failure, Item, Message, event_note, short_commit};
 use crate::process;
 use crate::store::{ArrivedProgress, ProgressElsewhere, Store, StoreError};
 
@@ -72,7 +72,7 @@ pub fn standing(
     };
     let awaited = Message::new("{} was asked for the rest", [machine.clone()]);
     Some(match saved {
-        Some(saved) => Message::parts("{}", vec![Value::joined(vec![saved, awaited], "; ")]),
+        Some(saved) => Message::parts("{}; {}", vec![saved.into(), awaited.into()]),
         None => awaited,
     })
 }

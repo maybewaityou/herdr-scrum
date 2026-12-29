@@ -746,16 +746,20 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
+    use jiff::{Timestamp, tz::TimeZone};
+
     use super::{auto_review_text, draw_details, draw_item_detail, format_timestamp, panel_label};
+    use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
         DodItem, DodStatus, Enforce, FinalizeState, ItemEvent, ReviewState, Status, StopCause,
         Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
+    use crate::store::ProgressElsewhere;
     use crate::tui::app::{BoardView, ItemDetailView};
     use crate::tui::ui::draw;
-    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill};
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill, in_chinese};
     use crate::tui::ui::test_support::*;
 
     /// Everything in the panel, as if it were high enough.
@@ -777,6 +781,127 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect()
+    }
+
+    #[test]
+    fn the_details_say_how_far_the_work_at_another_machine_is_saved() {
+        let started = |reported_at| Dispatch {
+            started_at: Some(Timestamp::now()),
+            reported_at,
+            ..dispatch_to("mini")
+        };
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let saved = SavedProgress {
+            at: view.now,
+            ..SavedProgress::sample(&view.items[0])
+        };
+        let clock = view.now.to_zoned_datetime(TimeZone::system());
+        let clock = clock.strftime("%H:%M");
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: Default::default(),
+        });
+        let shown = |view: &BoardView| {
+            let texts = [panel(view).join("\n"), render(view, 60)];
+            // Wide characters take two cells.
+            texts.map(|text| text.replace(' ', ""))
+        };
+        let expect = |view: &BoardView, texts: [&str; 2]| {
+            let [en, zh] = texts.map(|text| text.replace("{}", &clock.to_string()));
+            for text in shown(view) {
+                assert!(text.contains(&en.replace(' ', "")), "no {en:?} in {text}");
+            }
+            for text in in_chinese(|| shown(view)) {
+                assert!(text.contains(&zh.replace(' ', "")), "no {zh:?} in {text}");
+            }
+        };
+        let is_silent = |view: &BoardView| {
+            let texts = shown(view).join("\n").to_lowercase();
+            assert!(!texts.contains("saved"), "{texts}");
+        };
+        is_silent(&view);
+
+        view.dispatches.insert(1, started(None));
+        expect(&view, ["nothing saved so far", "还没有存下的进度"]);
+        view.dispatches.insert(1, started(Some(view.now)));
+        expect(
+            &view,
+            ["nothing new since the last report", "上次报告之后没有新的"],
+        );
+        let elsewhere = |saved: &SavedProgress| ProgressElsewhere {
+            saved: Some(saved.clone()),
+            awaited_from: None,
+        };
+        view.elsewhere.insert(1, elsewhere(&saved));
+        expect(
+            &view,
+            [
+                "saved as of {}, with what was not committed",
+                "已存到 {}，包括没有提交的改动",
+            ],
+        );
+        let committed = SavedProgress {
+            changes: None,
+            ..saved.clone()
+        };
+        view.elsewhere.insert(1, elsewhere(&committed));
+        expect(
+            &view,
+            [
+                "saved as of {}; everything was committed",
+                "已存到 {}；当时全部都已提交",
+            ],
+        );
+        let left_out = SavedProgress {
+            changes_left_out: true,
+            ..committed
+        };
+        view.elsewhere.insert(1, elsewhere(&left_out));
+        expect(
+            &view,
+            [
+                "saved as of {}; what was not committed is only on mini",
+                "已存到 {}；没有提交的改动只在 mini 上",
+            ],
+        );
+
+        // It was just taken back.
+        view.dispatches.clear();
+        let asked = |saved| ProgressElsewhere {
+            saved,
+            awaited_from: Some("mini".to_string()),
+        };
+        view.elsewhere.insert(1, asked(None));
+        expect(
+            &view,
+            ["mini was asked for the rest", "已请 mini 把其余的送来"],
+        );
+        view.elsewhere.insert(1, asked(Some(saved.clone())));
+        expect(
+            &view,
+            [
+                "saved as of {}, with what was not committed; mini was asked for the rest",
+                "已存到 {}，包括没有提交的改动；已请 mini 把其余的送来",
+            ],
+        );
+    }
+
+    /// Its copy does not have what its Main Machine has saved, so nothing can be said.
+    #[test]
+    fn the_board_of_another_machine_does_not_say_what_is_saved_there() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let dispatch = Dispatch {
+            started_at: Some(Timestamp::now()),
+            ..dispatch_to("mini")
+        };
+        view.dispatches.insert(1, dispatch);
+        assert!(panel(&view).join("\n").contains("nothing saved so far"));
+        show_joined(&mut view, "mac");
+        let shown = panel(&view).join("\n");
+        assert!(!shown.contains("nothing saved so far"), "{shown}");
     }
 
     #[test]

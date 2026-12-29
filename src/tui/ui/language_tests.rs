@@ -12,7 +12,7 @@ use super::draw;
 use super::i18n::{Locale, TEST_LOCALE, tr};
 use super::modal_hints::tests::{MODALS, open};
 use super::test_support::*;
-use crate::domain::dispatch::Dispatch;
+use crate::domain::dispatch::{Dispatch, SavedProgress};
 use crate::domain::{
     AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
     DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
@@ -31,7 +31,7 @@ use crate::service::standup::{Block, StandupGoal};
 use crate::service::{
     ArrivedReport, KeptText, PreparationStep, Recipient, Round, StandupItem, parse_plan,
 };
-use crate::store::Store;
+use crate::store::{ProgressElsewhere, Store};
 use crate::tui::app::{
     BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView, LinkField,
     ListedBoard, Modal, NewItemField, NewItemForm, NoteAction, PendingOperation, RetroView,
@@ -316,6 +316,31 @@ fn starting_elsewhere() -> [Round; 3] {
         round(Some(now), false),
         round(None, false),
     ]
+}
+
+/// What is saved here of an item at another Machine, and which one was asked for the rest.
+fn saved_elsewhere() -> Vec<(String, Option<SavedProgress>, Option<String>)> {
+    let saved = |changes: Option<&str>, changes_left_out| {
+        Some(SavedProgress {
+            machine: "甲".to_string(),
+            changes: changes.map(str::to_string),
+            changes_left_out,
+            ..SavedProgress::sample(&item(1, Status::InProgress))
+        })
+    };
+    let all = [
+        ("nothing saved", None),
+        ("saved with changes", saved(Some("2"), false)),
+        ("saved without changes", saved(None, false)),
+        ("saved, changes left out", saved(None, true)),
+    ];
+    let both = all.into_iter().flat_map(|(name, saved)| {
+        [None, text("甲")].map(|from| {
+            let name = format!("{name}, asked: {}", from.is_some());
+            (name, saved.clone(), from)
+        })
+    });
+    both.collect()
 }
 
 fn check_round(state: CheckState) -> CheckRound {
@@ -644,6 +669,24 @@ fn items(screens: &mut Screens) {
         };
         view.arrived_reports.insert(1, report);
     });
+    for (name, saved, awaited_from) in saved_elsewhere() {
+        for reported_at in [None, Some(jiff::Timestamp::now())] {
+            let name = format!("{name}, reported: {}", reported_at.is_some());
+            screens.item(name, |view| {
+                let dispatch = Dispatch {
+                    started_at: Some(jiff::Timestamp::now()),
+                    reported_at,
+                    ..dispatch_to("甲")
+                };
+                view.dispatches.insert(1, dispatch);
+                let elsewhere = ProgressElsewhere {
+                    saved: saved.clone(),
+                    awaited_from: awaited_from.clone(),
+                };
+                view.elsewhere.insert(1, elsewhere);
+            });
+        }
+    }
     screens.item("not ready", |view| {
         let problems = [
             "no acceptance criteria",
@@ -1028,6 +1071,12 @@ fn dialogs(screens: &mut Screens) {
                 });
             }
         }
+    }
+    for (name, saved, _) in saved_elsewhere() {
+        screens.overlay(Modal::TakeBack, &name, |view| {
+            let there = view.take_back.as_mut().unwrap().there.as_mut().unwrap();
+            there.saved = saved;
+        });
     }
     screens.overlay(Modal::TakeBack, "not there any more", |view| {
         view.take_back.as_mut().unwrap().there = None;
