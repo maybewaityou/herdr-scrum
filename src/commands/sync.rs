@@ -211,6 +211,7 @@ fn finish_sync(
 
 /// Entering Review in worktree mode only merges what was committed; warn
 /// (without blocking) when the item's checkout still has uncommitted work.
+/// `mode` is that of the board.
 pub(super) fn review_warnings(
     store: &Store,
     board: &Board,
@@ -221,7 +222,9 @@ pub(super) fn review_warnings(
         .iter()
         .filter(|change| change.to == Status::Review)
         .filter_map(|change| store.get_item(board.id, &change.key).ok().flatten())
-        .filter_map(|item| uncommitted_review_warning(board, &item, Status::Review, mode))
+        .filter_map(|item| {
+            uncommitted_review_warning(board, &item, Status::Review, mode.for_item(&item))
+        })
         .collect()
 }
 

@@ -86,7 +86,7 @@ impl LeftOpen {
 }
 
 /// Remove the badges of `items` that are no longer worked on, and close the tabs
-/// that they have in the board's shared workspace.
+/// that they have in the board's shared workspace. `configured` is the mode of the board.
 ///
 /// Best effort: what caused it must succeed even when Herdr is down.
 pub fn release_items(
@@ -97,13 +97,14 @@ pub fn release_items(
 ) -> LeftOpen {
     let mut left_open = LeftOpen::default();
     for item in items {
+        let configured = configured.for_item(item);
         release_item(herdr, store, item, configured, &mut left_open);
     }
     left_open
 }
 
-/// [`release_items`] for one of several items that come one after the other. `left_open`
-/// has what those before it left open.
+/// [`release_items`] for one of several items that come one after the other. `configured`
+/// is the mode of this item, and `left_open` has what those before it left open.
 pub fn release_item(
     herdr: &Herdr,
     store: &Store,

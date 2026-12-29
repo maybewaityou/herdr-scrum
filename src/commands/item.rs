@@ -119,7 +119,7 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &Herdr::new(),
         &store,
         &updated,
-        ctx.config.workspace_mode_for(&board.slug),
+        ctx.config.workspace_mode_of(&board, &updated),
     );
     if args.json {
         println!(
@@ -1255,7 +1255,7 @@ fn link(args: ItemLinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &Herdr::new(),
         &store,
         &item,
-        ctx.config.workspace_mode_for(&board.slug),
+        ctx.config.workspace_mode_of(&board, &item),
     );
 
     if args.json {
@@ -1419,7 +1419,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         &Herdr::new(),
         &store,
         &updated,
-        ctx.config.workspace_mode_for(&board.slug),
+        ctx.config.workspace_mode_of(&board, &updated),
     );
 
     if args.json {
@@ -1443,8 +1443,9 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     // It makes room for another one.
     start_queue::go_on(&mut store, &board, ctx.config, args.json);
     let herdr = Herdr::new();
-    let mode = ctx.config.workspace_mode_for(&board.slug);
+    let mode = ctx.config.workspace_mode_of(&board, &item);
     refresh_item_badges(&herdr, &store, &item, mode);
+    let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {

@@ -3,6 +3,8 @@ use serde::{Deserialize, Deserializer};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use crate::domain::{Board, Item};
+
 pub const PLUGIN_ID: &str = "maybewaityou.scrum";
 
 /// Minimum Herdr version this plugin supports; must match `herdr-plugin.toml`.
@@ -60,6 +62,16 @@ impl WorkspaceMode {
             Self::Shared => "shared",
             Self::PerItem => "per-item",
             Self::Worktree => "worktree",
+        }
+    }
+
+    /// How `item` is worked on if its board has this mode: one that is marked always has a
+    /// worktree of its own.
+    pub fn for_item(self, item: &Item) -> Self {
+        if item.always_worktree {
+            Self::Worktree
+        } else {
+            self
         }
     }
 
@@ -1102,8 +1114,13 @@ impl Config {
         self.agent_args.get(kind).cloned().unwrap_or_default()
     }
 
+    /// How `item` of `board` is worked on. Whatever is about a single item asks this one.
+    pub fn workspace_mode_of(&self, board: &Board, item: &Item) -> WorkspaceMode {
+        self.workspace_mode_for(&board.slug).for_item(item)
+    }
+
     /// Workspace mode for a board: `[boards.<slug>] workspace_mode`, else the
-    /// global one.
+    /// global one. An item can differ from it, see [`Self::workspace_mode_of`].
     pub fn workspace_mode_for(&self, board_slug: &str) -> WorkspaceMode {
         self.boards
             .get(board_slug)
@@ -1769,6 +1786,40 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = Config::load_from(&dir.path().join("missing.toml")).expect("default");
         assert_eq!(config.workspace_mode_for("any"), WorkspaceMode::Shared);
+    }
+
+    #[test]
+    fn an_item_that_always_has_a_worktree_does_not_go_by_its_board() {
+        let config: Config = toml::from_str(
+            "workspace_mode = \"per-item\"\n[boards.docs]\nworkspace_mode = \"shared\"\n",
+        )
+        .expect("config");
+        // As a backup of an earlier version has it.
+        let mut item: Item = serde_json::from_value(serde_json::json!({
+            "id": 1, "board_id": 1, "key": "S-1", "kind": "task", "title": "t",
+            "description": null, "acceptance": null, "status": "ready", "priority": 3,
+            "points": null, "sprint_id": null, "workspace_id": null, "pane_id": null,
+            "tab_id": null, "agent_name": null, "blocked_by": null, "labels": [],
+            "external_ref": null, "created_at": "", "updated_at": "", "completed_at": null
+        }))
+        .expect("item");
+        let [docs, api] = ["docs", "api"].map(|slug| Board {
+            id: 1,
+            slug: slug.to_string(),
+            name: slug.to_string(),
+            repo_root: None,
+            workspace_id: None,
+            created_at: String::new(),
+            archived_at: None,
+        });
+
+        let modes = |item: &Item| [&docs, &api].map(|it| config.workspace_mode_of(it, item));
+        assert_eq!(
+            modes(&item),
+            [WorkspaceMode::Shared, WorkspaceMode::PerItem]
+        );
+        item.always_worktree = true;
+        assert_eq!(modes(&item), [WorkspaceMode::Worktree; 2]);
     }
 
     #[test]

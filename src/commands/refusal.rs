@@ -150,6 +150,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::NoRepository { .. }
         | Refusal::RepositoryGone { .. }
         | Refusal::NotGit { .. }
+        | Refusal::NeedsWorktree { .. }
         | Refusal::NoBaseBranch { .. }
         | Refusal::BaseBranchMissing { .. }
         | Refusal::BaseBranchGone { .. }

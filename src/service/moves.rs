@@ -223,9 +223,9 @@ pub fn unblock_item(
     let mut after = store.unblock_item(board.id, key, note, caller_pane)?;
     let warnings = hand_back.finish(store, slice::from_mut(&mut after));
 
-    let mode = config.workspace_mode_for(&board.slug);
+    let mode = config.workspace_mode_of(board, &after);
     refresh_item_badges(&herdr, store, &after, mode);
-    refresh_workspace_summary(&herdr, store, board, mode);
+    refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     let mut outcome = MoveOutcome::default();
     outcome.warn(warnings);
     outcome.items.push(after);
@@ -319,10 +319,10 @@ pub(super) fn settle_move(
 ) {
     if !options.skip_herdr {
         let herdr = Herdr::new();
-        let mode = config.workspace_mode_for(&board.slug);
+        let mode = config.workspace_mode_of(board, &after);
         let left_open = &mut outcome.left_open;
         apply_link_side_effects(&herdr, store, Some(&before), &after, mode, left_open);
-        refresh_workspace_summary(&herdr, store, board, mode);
+        refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }
     push_flow_warnings(store, board, config, &[before], after.status, outcome);
     outcome.items.push(after);
@@ -390,13 +390,13 @@ pub fn move_many(
     }
     if !options.skip_herdr {
         let herdr = Herdr::new();
-        let mode = config.workspace_mode_for(&board.slug);
         for item in &moved {
+            let mode = config.workspace_mode_of(board, item);
             let previous = before.iter().find(|candidate| candidate.key == item.key);
             let left_open = &mut outcome.left_open;
             apply_link_side_effects(&herdr, store, previous, item, mode, left_open);
         }
-        refresh_workspace_summary(&herdr, store, board, mode);
+        refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }
     push_flow_warnings(store, board, config, &before, target, &mut outcome);
     outcome.items = moved;
@@ -558,7 +558,7 @@ fn dod_gate(
     }
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
-        match super::dod::check_dir(board, item, config.workspace_mode_for(&board.slug)) {
+        match super::dod::check_dir(board, item, config.workspace_mode_of(board, item)) {
             Some(dir) => {
                 let checks = Checks::plan(store, dod, item, dir)?;
                 // A human may take over while the checks of Automatic Review run.
@@ -666,8 +666,8 @@ pub(super) fn push_flow_warnings(
         let warnings = exceeded.iter().map(ExceededLimit::warning);
         outcome.warnings.extend(warnings);
     }
-    let mode = config.workspace_mode_for(&board.slug);
     for item in before {
+        let mode = config.workspace_mode_of(board, item);
         outcome.warn(uncommitted_review_warning(board, item, target, mode));
     }
 }

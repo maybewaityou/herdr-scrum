@@ -266,7 +266,7 @@ impl App {
             }
             match self.store.archive_item(self.board.id, key) {
                 Ok(item) => {
-                    let mode = self.workspace_mode();
+                    let mode = self.workspace_mode_of(&before);
                     release_item(&herdr, &self.store, &before, mode, &mut left_open);
                     if item.workspace_id.is_some()
                         || item.tab_id.is_some()

@@ -168,8 +168,9 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             return Err(error).context("finish finalize");
         }
     };
-    let mode = ctx.config.workspace_mode_for(&board.slug);
+    let mode = ctx.config.workspace_mode_of(&board, &outcome.item);
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
+    let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
