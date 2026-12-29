@@ -10,6 +10,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -18,6 +19,10 @@ use serde_json::{Value, json};
 
 const PROTOCOL: &str = "1";
 const ONLINE_FOR: SignedDuration = SignedDuration::from_secs(150);
+const PING_EVERY: Duration = Duration::from_secs(20);
+const STREAMS_AT_ONCE: usize = 3;
+/// The procedure that answers with events for as long as it is connected.
+pub const STREAM: &str = "events.stream";
 
 /// What the Hub does instead of answering a request.
 #[derive(Debug, Clone)]
@@ -51,13 +56,26 @@ struct State {
     registered: usize,
     fault: Option<Fault>,
     faults: VecDeque<Fault>,
+    /// Only for the event stream.
+    stream_fault: Option<Fault>,
+    streams: Vec<EventStream>,
+    /// How many streams there have been.
+    opened: usize,
     /// Do what the next request for this procedure asks for, but do not answer.
     lost: Option<String>,
     clock_ahead: SignedDuration,
     requests: Vec<String>,
+    /// When each of them came.
+    asked_at: Vec<Instant>,
     /// Connections that never get an answer.
     silent: Vec<TcpStream>,
     is_closing: bool,
+}
+
+struct EventStream {
+    number: usize,
+    machine_id: String,
+    connection: TcpStream,
 }
 
 struct Machine {
@@ -77,7 +95,57 @@ impl State {
 
     fn revoke(&mut self, is_meant: impl Fn(&Machine) -> bool) {
         let revoked = self.machines.extract_if(.., |machine| is_meant(machine));
-        self.revoked.extend(revoked.map(|machine| machine.id));
+        let revoked: Vec<_> = revoked.map(|machine| machine.id).collect();
+        for id in revoked {
+            let error = stream_error("MACHINE_REVOKED", 401);
+            self.end_streams(&error, |of| of == id);
+            self.send_presence(&id, false);
+            self.revoked.push(id);
+        }
+    }
+
+    /// End the streams of those that `is_meant` accepts with this.
+    fn end_streams(&mut self, last: &str, is_meant: impl Fn(&str) -> bool) {
+        self.streams.retain_mut(|open| {
+            let ends = is_meant(&open.machine_id);
+            if ends {
+                // Whoever has gone does not need it.
+                let _ = chunk(&mut open.connection, last);
+                let _ = chunk(&mut open.connection, "");
+            }
+            !ends
+        });
+    }
+
+    fn send_presence(&mut self, id: &str, online: bool) {
+        let event = json!({ "type": "machine", "machineId": id, "online": online });
+        self.send(&event, |to| to != id);
+    }
+
+    /// Send an event to those that `is_meant` accepts, by the ids of their machines.
+    fn send(&mut self, event: &Value, is_meant: impl Fn(&str) -> bool) {
+        let text = format!("data: {}\n\n\n", json!({ "json": event }));
+        // Whoever cannot be reached has gone.
+        self.streams
+            .retain_mut(|to| !is_meant(&to.machine_id) || chunk(&mut to.connection, &text).is_ok());
+    }
+
+    /// Take down when a machine was last heard from, and tell the others if it is online
+    /// or offline since.
+    fn seen(&mut self, machine: usize, at: Timestamp) {
+        let now = self.now();
+        let is_online =
+            |at: Option<Timestamp>| at.is_some_and(|at| now.duration_since(at) <= ONLINE_FOR);
+        let machine = &mut self.machines[machine];
+        let before = is_online(machine.last_seen_at.replace(at));
+        let online = is_online(Some(at));
+        if before != online {
+            let id = machine.id.clone();
+            self.send_presence(&id, online);
+            if !online {
+                self.end_streams(RETURN, |of| of == id);
+            }
+        }
     }
 
     fn register(&mut self, name: &str, is_first: bool) -> &Machine {
@@ -155,6 +223,31 @@ impl TestHub {
         self.state().faults.push_back(fault);
     }
 
+    /// Fail like this whenever somebody wants the event stream, and nothing else.
+    pub fn fail_streams(&self, fault: Option<Fault>) {
+        self.state().stream_fault = fault;
+    }
+
+    /// End all event streams, as before a restart.
+    pub fn end_streams(&self) {
+        self.state().end_streams(RETURN, |_| true);
+    }
+
+    /// Close all event streams without a word, as in a crash.
+    pub fn close_streams(&self) {
+        self.state().streams.clear();
+    }
+
+    /// Send this event to all machines that are connected.
+    pub fn send(&self, event: &Value) {
+        self.state().send(event, |_| true);
+    }
+
+    /// How many event streams are open, as far as this side knows.
+    pub fn streams(&self) -> usize {
+        self.state().streams.len()
+    }
+
     /// Do what the next request for `procedure` asks for, and have its answer get lost.
     pub fn lose_answer(&self, procedure: &str) {
         self.state().lost = Some(procedure.to_string());
@@ -169,8 +262,8 @@ impl TestHub {
     pub fn last_seen(&self, name: &str, ago: SignedDuration) {
         let mut state = self.state();
         let at = state.now() - ago;
-        let machine = state.machines.iter_mut().find(|other| other.name == name);
-        machine.expect("a machine").last_seen_at = Some(at);
+        let machine = state.machines.iter().position(|other| other.name == name);
+        state.seen(machine.expect("a machine"), at);
     }
 
     /// The names of the machines, in the order in which they were registered.
@@ -183,6 +276,14 @@ impl TestHub {
     pub fn requests(&self) -> Vec<String> {
         self.state().requests.clone()
     }
+
+    /// When this procedure was called.
+    pub fn times(&self, procedure: &str) -> Vec<Instant> {
+        let state = self.state();
+        let all = state.requests.iter().zip(&state.asked_at);
+        let meant = all.filter(|(name, _)| *name == procedure);
+        meant.map(|(_, at)| *at).collect()
+    }
 }
 
 impl Drop for TestHub {
@@ -190,6 +291,7 @@ impl Drop for TestHub {
         if let Ok(mut state) = self.state.lock() {
             state.is_closing = true;
             state.silent.clear();
+            state.streams.clear();
         }
         // It only looks at that with the next connection.
         let _ = TcpStream::connect(self.address);
@@ -245,7 +347,27 @@ fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
     let request = read(&stream)?;
     let mut shared = state.lock().expect("the state");
     shared.requests.push(request.procedure.clone());
-    let fault = shared.faults.pop_front().or_else(|| shared.fault.clone());
+    shared.asked_at.push(Instant::now());
+    let mut fault = shared.faults.pop_front().or_else(|| shared.fault.clone());
+    if request.procedure == STREAM {
+        fault = fault.or_else(|| shared.stream_fault.clone());
+        let refused = match &fault {
+            None => listener(&shared, &request).map_err(|Refusal(status, code, _)| (status, code)),
+            Some(Fault::Error { code, status, .. }) => Err((*status, code.as_str())),
+            Some(Fault::Message(_)) => Err((400, "BAD_REQUEST")),
+            Some(Fault::Text(..) | Fault::Silence | Fault::Disconnect) => Ok(0),
+        };
+        match (refused, &fault) {
+            (Err((status, code)), _) => return refuse_stream(stream, status, code),
+            (Ok(caller), None) => {
+                let number = open_stream(&mut shared, caller, stream)?;
+                drop(shared);
+                keep_awake(state, number);
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
     let (status, body) = match fault {
         Some(Fault::Silence) => {
             shared.silent.push(stream);
@@ -280,6 +402,82 @@ fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
     )
 }
 
+fn chunk(connection: &mut TcpStream, text: &str) -> std::io::Result<()> {
+    write!(connection, "{:x}\r\n{text}\r\n", text.len())
+}
+
+/// Also for a stream that is refused: the error is in the stream, not in the status.
+fn begin_stream(connection: &mut TcpStream) -> std::io::Result<()> {
+    write!(
+        connection,
+        "HTTP/1.1 200 Status\r\ncontent-type: text/event-stream\r\n\
+         transfer-encoding: chunked\r\n\r\n"
+    )?;
+    chunk(connection, "event: connected\ndata: {}\n\n\n")
+}
+
+/// The last event of a stream that the Hub ends, as before a restart.
+const RETURN: &str = "event: return\ndata: \n\n\n";
+
+/// The last event of a stream that ends with an error. What only the protocol knows, such as
+/// `MACHINE_REVOKED`, is the `appCode`; the `code` is the general one that belongs to it.
+fn stream_error(code: &str, status: u16) -> String {
+    let general = match (status, code) {
+        (_, "MACHINE_REVOKED") => "UNAUTHORIZED",
+        (_, "PROTOCOL_UNSUPPORTED") => "BAD_REQUEST",
+        _ => code,
+    };
+    let mut data = json!({ "code": general, "httpStatus": status, "path": STREAM });
+    if general != code {
+        data["appCode"] = json!(code);
+    }
+    let error = json!({ "json": { "message": "no", "code": -32001, "data": data } });
+    format!("event: serialized-error\ndata: {error}\n\n\n")
+}
+
+fn refuse_stream(mut connection: TcpStream, status: u16, code: &str) -> std::io::Result<()> {
+    begin_stream(&mut connection)?;
+    chunk(&mut connection, &stream_error(code, status))?;
+    chunk(&mut connection, "")
+}
+
+/// Returns the number of the stream.
+fn open_stream(
+    state: &mut State,
+    caller: usize,
+    mut connection: TcpStream,
+) -> std::io::Result<usize> {
+    begin_stream(&mut connection)?;
+    chunk(
+        &mut connection,
+        "data: {\"json\":{\"type\":\"hello\"}}\n\n\n",
+    )?;
+    state.opened += 1;
+    let machine_id = state.machines[caller].id.clone();
+    state.streams.push(EventStream {
+        number: state.opened,
+        machine_id,
+        connection,
+    });
+    Ok(state.opened)
+}
+
+/// Send a ping now and then, for as long as the stream is open.
+fn keep_awake(state: &Mutex<State>, number: usize) {
+    loop {
+        thread::sleep(PING_EVERY);
+        let mut state = state.lock().expect("the state");
+        let is_open = |state: &State| state.streams.iter().any(|open| open.number == number);
+        if !is_open(&state) {
+            return;
+        }
+        let ping = "data: {\"json\":{\"type\":\"ping\"}}\n\n\n";
+        state
+            .streams
+            .retain_mut(|open| open.number != number || chunk(&mut open.connection, ping).is_ok());
+    }
+}
+
 fn refused(code: &str, message: &str, data: &Value) -> String {
     json!({"code": code, "message": message, "data": data}).to_string()
 }
@@ -294,7 +492,9 @@ fn read(stream: &TcpStream) -> std::io::Result<Request> {
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let mut request = Request {
         method,
-        procedure: path.replace("/api/v1/std/", ""),
+        procedure: path
+            .replace("/api/v1/std/", "")
+            .replace("/api/v1/trpc/", ""),
         query: query.to_string(),
         headers: Vec::new(),
         body: String::new(),
@@ -330,8 +530,8 @@ fn decode(text: &str) -> String {
     String::from_utf8(bytes).expect("utf-8")
 }
 
-/// Do what a request asks for. Every machine is only known by its token.
-fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
+/// The machine that sends a request. It is only known by its token.
+fn caller(state: &State, request: &Request) -> Result<usize, Refusal> {
     if request.header("x-hub-protocol") != PROTOCOL {
         let supported = json!({"min":1,"max":1});
         return Err(Refusal(400, "PROTOCOL_UNSUPPORTED", supported));
@@ -340,9 +540,25 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
     let token = token.filter(|token| token.starts_with("hub_"));
     let token = token.ok_or(Refusal(401, "UNAUTHORIZED", Value::Null))?;
     let caller = state.machines.iter().position(|m| m.token == token);
-    let caller = caller.ok_or(Refusal(401, "MACHINE_REVOKED", Value::Null))?;
+    caller.ok_or(Refusal(401, "MACHINE_REVOKED", Value::Null))
+}
+
+/// The machine that wants the event stream. That does not count as being heard from.
+fn listener(state: &State, request: &Request) -> Result<usize, Refusal> {
+    let caller = caller(state, request)?;
+    let id = &state.machines[caller].id;
+    let open = state.streams.iter().filter(|open| open.machine_id == *id);
+    if open.count() >= STREAMS_AT_ONCE {
+        return Err(Refusal(429, "TOO_MANY_REQUESTS", Value::Null));
+    }
+    Ok(caller)
+}
+
+/// Do what a request asks for.
+fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
+    let caller = caller(state, request)?;
     let now = state.now();
-    state.machines[caller].last_seen_at = Some(now);
+    state.seen(caller, now);
     let input = request
         .input()
         .ok_or(Refusal(400, "BAD_REQUEST", Value::Null))?;

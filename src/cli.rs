@@ -1354,9 +1354,10 @@ pub struct WatchArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum WatchCommand {
-    /// Install the background timer; plugin updates keep it
+    /// Install the background timer, and the live connection if there is a hub; plugin
+    /// updates keep both
     Install,
-    /// Stop and remove the background timer
+    /// Stop and remove the background timer and the live connection
     Uninstall,
     /// Show whether the background timer works and when it last ran
     Status(WatchStatusArgs),
@@ -1388,6 +1389,8 @@ pub enum HubCommand {
     Revoke(HubNameArgs),
     /// Forget the hub, with the token and the key of this computer
     Disconnect,
+    /// Stay connected to the hub; launchd or systemd runs this
+    Run,
 }
 
 #[derive(Debug, Args)]

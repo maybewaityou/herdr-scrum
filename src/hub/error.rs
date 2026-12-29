@@ -149,6 +149,19 @@ impl HubError {
     }
 }
 
+/// The error that a stop was recorded for, as far as that is still known.
+impl From<HubStop> for HubError {
+    fn from(stop: HubStop) -> Self {
+        match stop {
+            HubStop::Revoked => Self::Revoked,
+            HubStop::Protocol(_) => Self::ProtocolUnsupported {
+                min: None,
+                max: None,
+            },
+        }
+    }
+}
+
 /// Which side is too old, and what to do then. The other computers may need the same.
 fn protocol_advice(min: &Option<u32>, max: &Option<u32>) -> String {
     match (min, max) {

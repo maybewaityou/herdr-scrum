@@ -6,7 +6,7 @@ use crate::domain::Board;
 use crate::herdr::{Herdr, PluginContext};
 use crate::service::hub::{self, PROTOCOL};
 use crate::service::missing_repo;
-use crate::service::watch::{BackgroundTimer, has_watcher};
+use crate::service::watch::{BackgroundTimer, TimerStatus, has_watcher};
 use crate::store::Store;
 
 pub fn run() -> anyhow::Result<()> {
@@ -57,7 +57,11 @@ pub fn run() -> anyhow::Result<()> {
     {
         report_idle_facilitator(config);
     }
-    report_hub(timer.works());
+    if let Some(connection) = &timer.live_connection {
+        let described = watch::describe_connection(timer.scheduler, connection);
+        println!("live connection: {described}");
+    }
+    report_hub(&timer);
     println!("state dir: {}", config::plugin_state_dir().display());
     println!("database: {}", config::db_path().display());
 
@@ -118,7 +122,7 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 /// Ask the Hub, if this computer is connected to one. Otherwise there is nothing to say.
-fn report_hub(timer_works: bool) {
+fn report_hub(timer: &TimerStatus) {
     let status = Store::open_default_for_reading()
         .map_err(anyhow::Error::from)
         .and_then(|mut store| hub::status(&mut store));
@@ -138,7 +142,7 @@ fn report_hub(timer_works: bool) {
     if let Some(ahead) = status.clock_ahead {
         println!("hub: WARNING {}", clock_warning(ahead));
     }
-    if !timer_works && let Some(warning) = timer_warning() {
+    if let Some(warning) = timer_warning(timer) {
         println!("hub: WARNING {warning}");
     }
 }

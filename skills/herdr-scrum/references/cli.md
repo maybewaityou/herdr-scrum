@@ -659,14 +659,15 @@ in one SQLite transaction.
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history and follow-ups (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
-| `watch install\|uninstall` | Set up or remove the background timer; a human decides that |
-| `watch status [--json]` | Whether the background timer works and when it last ran (read-only) |
+| `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |
+| `watch status [--json]` | Whether the background timer and the live connection work, and when the timer last ran (read-only) |
 | `watch run` | What the background timer runs; agents must not run it |
 | `hub status [--json]` | The machines that are connected through a hub, and whether this one can reach it (read-only) |
 | `hub connect CODE\|-` | Connect this computer; `-` reads the code from stdin; only when the user asks |
 | `hub invite NAME` | Register another machine and print its connection code, once; leave it to the user |
 | `hub revoke NAME` | Remove another machine; only when the user asks |
-| `hub disconnect` | Delete the token and the key of this computer; only when the user asks |
+| `hub disconnect` | Delete the token and the key of this computer, and remove the live connection; only when the user asks |
+| `hub run` | The live connection, which launchd or systemd runs; agents must not run it |
 | `badges` | Publish Herdr pane/workspace tokens |
 | `boards [--archived] [--json]` | List active (or archived) boards with sprint, progress and what waits for the human (read-only) |
 | `boards rename <name> [--json]` | Rename a board's display name |
@@ -1143,9 +1144,11 @@ and returns:
   `state`: `online`, `offline`, `never_connected`, or `unknown` while the hub does not answer.
 - `problem`: `null`, or `kind` and `message`. The kinds are `unreachable`, `timed_out`,
   `unavailable` and `too_many_requests`, which may be over soon; `revoked` and
-  `protocol_unsupported`, after which the background timer stops asking; and `certificate`,
+  `protocol_unsupported`, after which this computer stops asking by itself; and `certificate`,
   `not_a_hub` and `refused`. The command succeeds all the same.
 - `listed_at`: when the list of the machines was received.
+- `live_connection`: `state` (`connected`, `disconnected`, or `off` if the process does not
+  run), `since`, and `last_problem` (`null`, or `at` and `message`), which may be over.
 - `clock_ahead_seconds`: how far the clock of this computer is ahead, only if the difference
   is more than 5 minutes; otherwise `null`.
 
@@ -1158,12 +1161,16 @@ read or copy that file.
 every minute: one sync of every board, with the Facilitator, that prints only what is
 new. It changes the user's system, so do not install or remove it unless the user asks.
 Plugin updates move it to the new version. It uses the `PATH` and the Herdr session of
-the shell that installs it.
+the shell that installs it. If this computer is connected to a [hub](#hub), it also installs
+the live connection, `hub run`: a process that is kept running, so that what happens on
+other machines arrives within seconds instead of a minute.
 
 `watch status --json` returns `scheduler`, `installed`, `problem` (`null` while it
 works), `last_run` (`at`, `result`: `ok`, `herdr_not_running` or `failed`,
-`error`, and `hub_error` if the [hub](#hub) could not be asked), `program`, `unit` and `log`. `doctor` prints the same in one line, and warns
-when the Facilitator is on for a board but nothing runs it.
+`error`, and `hub_error` if the [hub](#hub) could not be asked), `program`, `unit` and `log`.
+With a hub there is `live_connection` as well: `installed`, `problem`, `running`, `unit` and
+`log`. `doctor` prints the same in one line each, and warns when the Facilitator is on for a
+board but nothing runs it.
 
 ## Configuration relevant to agents
 

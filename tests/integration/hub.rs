@@ -126,7 +126,8 @@ fn the_first_machine_connects_and_adds_another_one() {
     assert_eq!(
         shown,
         format!(
-            "hub: {url}\n  this computer: mac\n  machines:\n\
+            "hub: {url}\n  this computer: mac\n\
+             \x20 live connection: off (`herdr-scrum watch install`)\n  machines:\n\
              \x20   mac   {platform}  {version}  this computer\n\
              \x20   mini  {platform}  {version}  offline 12m\n\
              \x20   vps   -{blank}  -{gap}  not connected yet\n",

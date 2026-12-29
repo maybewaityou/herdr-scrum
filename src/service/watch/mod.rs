@@ -7,13 +7,18 @@
 //! What is installed names a link in the state directory, not the build. An
 //! update lands in a new directory and `scripts/refresh-cli-link.sh` moves the
 //! link there, so the timer never has to be installed again.
+//!
+//! On a computer that is connected to a Hub, the [Live Connection](super::live_connection)
+//! is installed along with it. That process does stay, so it looks at the link itself
+//! ([`LinkedBuild`]) and ends when that leads to another build; the scheduler then starts
+//! the new one.
 
 mod launchd;
 mod systemd;
 
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,17 +30,48 @@ use crate::config;
 use crate::domain::Board;
 use crate::process;
 use crate::service::file_lock::FileLock;
+use crate::service::hub;
+use crate::service::live_connection::{self, LiveStatus};
 use crate::store::Store;
 
 /// A timer that is silent for this long does not work.
 const MAX_SILENCE: SignedDuration = SignedDuration::from_mins(5);
 
+/// What helps against most problems.
+const AGAIN: &str = "run `herdr-scrum watch install` again";
+
 /// launchd appends to one file forever.
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
+
+/// What is installed. Each has a unit of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Task {
+    /// The Background Timer, a short run every minute.
+    Timer,
+    /// The Live Connection, which always runs.
+    Connection,
+}
+
+impl Task {
+    const ALL: [Self; 2] = [Self::Timer, Self::Connection];
+
+    /// The arguments of the program.
+    fn args(self) -> [&'static str; 2] {
+        match self {
+            Self::Timer => ["watch", "run"],
+            Self::Connection => ["hub", "run"],
+        }
+    }
+}
+
+/// How long the scheduler waits before it starts the Live Connection again. It ends without
+/// a mistake as well, after an update.
+const RESTART_SECS: u32 = 10;
 
 /// What the scheduler runs, and with which environment: it has next to none of
 /// its own, in particular not the user's PATH.
 struct Job {
+    task: Task,
     program: PathBuf,
     env: Vec<(&'static str, String)>,
     /// Where launchd writes the output. systemd has its journal.
@@ -64,33 +100,37 @@ impl Scheduler {
         }
     }
 
-    /// The files that describe the timer. It is installed if the first exists.
-    fn files(self, name: &str) -> Vec<PathBuf> {
-        match self {
-            Self::Launchd => vec![launchd::path(name)],
-            Self::Systemd => vec![systemd::path(name, "timer"), systemd::path(name, "service")],
+    /// The files that describe a task. It is installed if the first exists.
+    fn files(self, task: Task, name: &str) -> Vec<PathBuf> {
+        match (self, task) {
+            (Self::Launchd, _) => vec![launchd::path(name)],
+            (Self::Systemd, Task::Timer) => {
+                vec![systemd::path(name, "timer"), systemd::path(name, "service")]
+            }
+            (Self::Systemd, Task::Connection) => vec![systemd::path(name, "service")],
         }
     }
 
     fn contents(self, name: &str, job: &Job) -> Vec<String> {
-        match self {
-            Self::Launchd => vec![launchd::plist(name, job)],
-            Self::Systemd => vec![systemd::timer(), systemd::service(job)],
+        match (self, job.task) {
+            (Self::Launchd, _) => vec![launchd::plist(name, job)],
+            (Self::Systemd, Task::Timer) => vec![systemd::timer(), systemd::service(job)],
+            (Self::Systemd, Task::Connection) => vec![systemd::service(job)],
         }
     }
 
-    fn load(self, name: &str) -> anyhow::Result<()> {
+    fn load(self, task: Task, name: &str) -> anyhow::Result<()> {
         match self {
             Self::Launchd => launchd::load(name),
-            Self::Systemd => systemd::load(name),
+            Self::Systemd => systemd::load(task, name),
         }
     }
 
-    /// Stop the timer and the run it may be in the middle of.
-    fn unload(self, name: &str) -> anyhow::Result<()> {
+    /// Stop a task and the run it may be in the middle of.
+    fn unload(self, task: Task, name: &str) -> anyhow::Result<()> {
         match self {
             Self::Launchd => launchd::unload(name),
-            Self::Systemd => systemd::unload(name),
+            Self::Systemd => systemd::unload(task, name),
         }
     }
 
@@ -102,20 +142,23 @@ impl Scheduler {
         }
     }
 
-    fn is_loaded(self, name: &str) -> bool {
+    fn is_loaded(self, task: Task, name: &str) -> bool {
         match self {
             Self::Launchd => launchd::is_loaded(name),
-            Self::Systemd => systemd::is_loaded(name),
+            Self::Systemd => systemd::is_loaded(task, name),
         }
     }
 }
 
-/// The Background Timer of the state directory in use. Another one, as tests and
-/// development builds have, gets a timer of its own.
+/// The Background Timer of the state directory in use, with the Live Connection if this
+/// computer is connected to a Hub. Another state directory, as tests and development builds
+/// have, gets both of its own.
 pub struct BackgroundTimer {
     scheduler: Scheduler,
-    name: String,
-    /// Has the link, the result of the last run and the log.
+    /// What tells the units of this state directory from those of others.
+    suffix: String,
+    database: PathBuf,
+    /// Has the link, the result of the last run and the logs.
     dir: PathBuf,
 }
 
@@ -131,6 +174,30 @@ pub struct TimerStatus {
     pub unit: PathBuf,
     /// How to see what it printed.
     pub log: String,
+    /// `None` if this computer is not connected to a Hub, which needs none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_connection: Option<ConnectionStatus>,
+}
+
+/// The unit of the Live Connection.
+#[derive(Debug, Serialize)]
+pub struct ConnectionStatus {
+    pub installed: bool,
+    /// Why it does not do its work, if it is installed.
+    pub problem: Option<String>,
+    /// Whether the process runs, whoever has started it.
+    pub running: bool,
+    pub unit: PathBuf,
+    pub log: String,
+    /// How the process gets on with the Hub, for which `hub status` is there.
+    #[serde(skip)]
+    pub live: LiveStatus,
+}
+
+impl ConnectionStatus {
+    pub fn works(&self) -> bool {
+        self.installed && self.problem.is_none()
+    }
 }
 
 impl TimerStatus {
@@ -180,43 +247,87 @@ impl BackgroundTimer {
     pub fn new() -> Self {
         let state = config::plugin_state_dir();
         let state = std::path::absolute(&state).unwrap_or(state);
-        let mut name = format!("{}.watch", config::PLUGIN_ID);
-        if !config::state_dir_is_default() {
-            name = format!(
-                "{name}.{:016x}",
-                fnv1a(state.as_os_str().as_encoded_bytes())
-            );
-        }
+        let suffix = if config::state_dir_is_default() {
+            String::new()
+        } else {
+            format!(".{:016x}", fnv1a(state.as_os_str().as_encoded_bytes()))
+        };
         Self {
             scheduler: Scheduler::of_this_system(),
-            name,
+            suffix,
+            database: state.join("scrum.db"),
             dir: state.join("watch"),
         }
     }
 
-    /// Install the timer for this build, or again for another one.
+    fn name(&self, task: Task) -> String {
+        let task = match task {
+            Task::Timer => "watch",
+            Task::Connection => "hub",
+        };
+        format!("{}.{task}{}", config::PLUGIN_ID, self.suffix)
+    }
+
+    /// Install the timer for this build, or again for another one. The Live Connection
+    /// comes along if this computer is connected to a Hub, and goes if it is not.
     pub fn install(&self) -> anyhow::Result<()> {
         let build = std::env::current_exe()
             .and_then(|exe| exe.canonicalize())
             .context("find this build")?;
-        self.scheduler.unload(&self.name)?;
-        let installed = self
-            .write(&build)
-            .and_then(|()| self.scheduler.load(&self.name));
+        for task in Task::ALL {
+            self.unload(task)?;
+        }
+        self.remove_unit(Task::Connection)?;
+        let installed = self.install_all(&build);
         if installed.is_err() {
             // The next login would otherwise start what has failed here.
+            for task in Task::ALL {
+                let _ = self.unload(task);
+            }
             let _ = self.remove();
         }
         installed
     }
 
+    fn install_all(&self, build: &Path) -> anyhow::Result<()> {
+        self.write(build)?;
+        self.load(Task::Timer)?;
+        if hub::is_connected(&self.database) {
+            self.write_unit(Task::Connection)?;
+            self.load(Task::Connection)?;
+        }
+        Ok(())
+    }
+
+    fn load(&self, task: Task) -> anyhow::Result<()> {
+        self.scheduler.load(task, &self.name(task))
+    }
+
+    fn unload(&self, task: Task) -> anyhow::Result<()> {
+        self.scheduler.unload(task, &self.name(task))
+    }
+
     /// `false` if there was nothing to remove.
     pub fn uninstall(&self) -> anyhow::Result<bool> {
-        if !self.is_installed() && !self.dir.exists() {
+        if !Task::ALL.iter().any(|task| self.is_installed(*task)) && !self.dir.exists() {
             return Ok(false);
         }
-        self.scheduler.unload(&self.name)?;
+        for task in Task::ALL {
+            self.unload(task)?;
+        }
         self.remove()?;
+        Ok(true)
+    }
+
+    /// Remove only the Live Connection, for a computer that is not connected to a Hub any
+    /// more. `false` if there was none.
+    pub fn uninstall_connection(&self) -> anyhow::Result<bool> {
+        if !self.is_installed(Task::Connection) {
+            return Ok(false);
+        }
+        self.unload(Task::Connection)?;
+        self.remove_unit(Task::Connection)?;
+        self.scheduler.forget()?;
         Ok(true)
     }
 
@@ -226,13 +337,19 @@ impl BackgroundTimer {
         remove_if_there(&link)?;
         symlink(build, &link).with_context(|| format!("create {}", link.display()))?;
 
+        self.write_unit(Task::Timer)
+    }
+
+    fn write_unit(&self, task: Task) -> anyhow::Result<()> {
         let job = Job {
-            program: link,
+            task,
+            program: self.link(),
             env: environment(),
-            log: self.log(),
+            log: self.log(task),
         };
-        let files = self.scheduler.files(&self.name);
-        for (file, content) in files.iter().zip(self.scheduler.contents(&self.name, &job)) {
+        let name = self.name(task);
+        let files = self.scheduler.files(task, &name);
+        for (file, content) in files.iter().zip(self.scheduler.contents(&name, &job)) {
             if let Some(dir) = file.parent() {
                 fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
             }
@@ -242,8 +359,8 @@ impl BackgroundTimer {
     }
 
     fn remove(&self) -> anyhow::Result<()> {
-        for file in self.scheduler.files(&self.name) {
-            remove_if_there(&file)?;
+        for task in Task::ALL {
+            self.remove_unit(task)?;
         }
         match fs::remove_dir_all(&self.dir) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
@@ -254,12 +371,17 @@ impl BackgroundTimer {
         self.scheduler.forget()
     }
 
-    fn is_installed(&self) -> bool {
-        self.unit().exists()
+    fn remove_unit(&self, task: Task) -> anyhow::Result<()> {
+        let files = self.scheduler.files(task, &self.name(task));
+        files.iter().try_for_each(|file| remove_if_there(file))
+    }
+
+    fn is_installed(&self, task: Task) -> bool {
+        self.unit(task).exists()
     }
 
     pub fn status(&self) -> TimerStatus {
-        let installed = self.is_installed();
+        let installed = self.is_installed(Task::Timer);
         let last_run = self.last_run();
         TimerStatus {
             scheduler: self.scheduler.label(),
@@ -267,16 +389,45 @@ impl BackgroundTimer {
             problem: installed.then(|| self.problem(last_run.as_ref())).flatten(),
             last_run,
             program: fs::read_link(self.link()).ok(),
-            unit: self.unit(),
-            log: match self.scheduler {
-                Scheduler::Launchd => self.log().display().to_string(),
-                Scheduler::Systemd => format!("journalctl --user -u {}", self.name),
-            },
+            unit: self.unit(Task::Timer),
+            log: self.where_the_log_is(Task::Timer),
+            live_connection: self.connection_status(),
         }
     }
 
-    fn problem(&self, last_run: Option<&LastRun>) -> Option<String> {
-        const AGAIN: &str = "run `herdr-scrum watch install` again";
+    /// `None` if there is none and there need not be one.
+    pub fn connection_status(&self) -> Option<ConnectionStatus> {
+        let installed = self.is_installed(Task::Connection);
+        if !installed && !hub::is_connected(&self.database) {
+            return None;
+        }
+        let running = live_connection::runs(&self.database);
+        let problem = installed.then(|| {
+            let silence = self.age_of_the_link().filter(|_| !running);
+            self.problem_with(Task::Connection).or_else(|| {
+                silence.filter(|silence| *silence > MAX_SILENCE)?;
+                Some(format!("it does not run; its log says why, or {AGAIN}"))
+            })
+        });
+        Some(ConnectionStatus {
+            installed,
+            problem: problem.flatten(),
+            running,
+            unit: self.unit(Task::Connection),
+            log: self.where_the_log_is(Task::Connection),
+            live: live_connection::status_at(&self.database),
+        })
+    }
+
+    fn where_the_log_is(&self, task: Task) -> String {
+        match self.scheduler {
+            Scheduler::Launchd => self.log(task).display().to_string(),
+            Scheduler::Systemd => format!("journalctl --user -u {}", self.name(task)),
+        }
+    }
+
+    /// What keeps the scheduler from running a task.
+    fn problem_with(&self, task: Task) -> Option<String> {
         let link = self.link();
         if !link.exists() {
             let build = fs::read_link(&link).unwrap_or(link);
@@ -285,18 +436,26 @@ impl BackgroundTimer {
                 build.display()
             ));
         }
-        if !self.scheduler.is_loaded(&self.name) {
+        if !self.scheduler.is_loaded(task, &self.name(task)) {
             let scheduler = self.scheduler.label();
             return Some(format!("{scheduler} has not loaded it; {AGAIN}"));
         }
-        // The link is as old as the installation or the last update.
-        let linked = fs::symlink_metadata(&link)
-            .and_then(|link| link.modified())
-            .ok()
-            .and_then(|at| Timestamp::try_from(at).ok())
-            .map(|at| Timestamp::now().duration_since(at));
+        None
+    }
+
+    /// The link is as old as the installation or the last update.
+    fn age_of_the_link(&self) -> Option<SignedDuration> {
+        let changed = fs::symlink_metadata(self.link()).ok()?.modified().ok()?;
+        let changed = Timestamp::try_from(changed).ok()?;
+        Some(Timestamp::now().duration_since(changed))
+    }
+
+    fn problem(&self, last_run: Option<&LastRun>) -> Option<String> {
+        if let Some(problem) = self.problem_with(Task::Timer) {
+            return Some(problem);
+        }
         let ran = last_run.and_then(LastRun::age);
-        let silence = linked.into_iter().chain(ran).min();
+        let silence = self.age_of_the_link().into_iter().chain(ran).min();
         if let Some(silence) = silence.filter(|silence| *silence > MAX_SILENCE) {
             return Some(format!(
                 "it has not finished a run for {}m; {AGAIN}",
@@ -325,22 +484,44 @@ impl BackgroundTimer {
         Ok(())
     }
 
-    /// Start a new log file when the old one is full. This run still writes to
+    /// Start a new log file when an old one is full. This run still writes to
     /// the old one, which it has inherited.
-    pub fn rotate_log(&self) {
-        let log = self.log();
-        if self.log_size() > MAX_LOG_BYTES {
+    pub fn rotate_logs(&self) {
+        let log = self.log(Task::Timer);
+        if size(&log) > MAX_LOG_BYTES {
             let _ = fs::rename(&log, log.with_extension("old.log"));
+        }
+        // The Live Connection would go on with the old one for as long as it runs. It
+        // appends, so it can have the same file, only empty.
+        let log = self.log(Task::Connection);
+        if size(&log) > MAX_LOG_BYTES && fs::copy(&log, log.with_extension("old.log")).is_ok() {
+            let _ = File::options().write(true).truncate(true).open(&log);
         }
     }
 
     /// 0 if the output goes elsewhere.
     pub fn log_size(&self) -> u64 {
-        fs::metadata(self.log()).map_or(0, |log| log.len())
+        size(&self.log(Task::Timer))
     }
 
-    fn unit(&self) -> PathBuf {
-        self.scheduler.files(&self.name).swap_remove(0)
+    /// The build that the scheduler has started this process with. `None` if somebody else
+    /// has started it, who will not start another one.
+    pub fn linked_build(&self) -> Option<LinkedBuild> {
+        let link = self.link();
+        let started_by = std::env::args_os().next()?;
+        if link != Path::new(&started_by) {
+            return None;
+        }
+        let build = std::env::current_exe().and_then(|exe| FileId::of(&exe));
+        Some(LinkedBuild {
+            link,
+            build: build.ok()?,
+        })
+    }
+
+    fn unit(&self, task: Task) -> PathBuf {
+        let files = self.scheduler.files(task, &self.name(task));
+        files.into_iter().next().unwrap_or_default()
     }
 
     /// `scripts/refresh-cli-link.sh` knows this path as well.
@@ -352,8 +533,50 @@ impl BackgroundTimer {
         self.dir.join("last-run.json")
     }
 
-    fn log(&self) -> PathBuf {
-        self.dir.join("output.log")
+    fn log(&self, task: Task) -> PathBuf {
+        self.dir.join(match task {
+            Task::Timer => "output.log",
+            Task::Connection => "hub.log",
+        })
+    }
+}
+
+fn size(file: &Path) -> u64 {
+    fs::metadata(file).map_or(0, |file| file.len())
+}
+
+/// A build that was started by the link in the state directory.
+#[derive(Debug)]
+pub struct LinkedBuild {
+    link: PathBuf,
+    build: FileId,
+}
+
+impl LinkedBuild {
+    /// Whether the link leads to another build by now, or to a new one in the same place.
+    /// Not if it is gone: then nobody would go on.
+    pub fn is_replaced(&self) -> bool {
+        FileId::of(&self.link).is_ok_and(|now| now != self.build)
+    }
+}
+
+/// What tells a file from another one that has taken its place.
+#[derive(Debug, PartialEq, Eq)]
+struct FileId {
+    device: u64,
+    inode: u64,
+    changed: (i64, i64),
+}
+
+impl FileId {
+    /// Follows a link.
+    fn of(path: &Path) -> io::Result<Self> {
+        let file = fs::metadata(path)?;
+        Ok(Self {
+            device: file.dev(),
+            inode: file.ino(),
+            changed: (file.mtime(), file.mtime_nsec()),
+        })
     }
 }
 
@@ -457,6 +680,7 @@ fn watcher_path(store: &Store, board: Option<&Board>) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use std::thread;
 
     use super::*;
@@ -464,7 +688,8 @@ mod tests {
     fn timer(dir: &Path) -> BackgroundTimer {
         BackgroundTimer {
             scheduler: Scheduler::of_this_system(),
-            name: "test".to_string(),
+            suffix: ".test".to_string(),
+            database: dir.join("scrum.db"),
             dir: dir.join("watch"),
         }
     }
@@ -493,17 +718,58 @@ mod tests {
     fn a_full_log_is_replaced() {
         let temp = tempfile::tempdir().expect("tempdir");
         let timer = timer(temp.path());
-        timer.rotate_log();
+        timer.rotate_logs();
         fs::create_dir(&timer.dir).expect("dir");
-        fs::write(timer.log(), "short").expect("log");
-        timer.rotate_log();
-        assert_eq!(timer.log_size(), 5);
+        let logs = Task::ALL.map(|task| timer.log(task));
+        for log in &logs {
+            fs::write(log, "short").expect("log");
+        }
+        timer.rotate_logs();
+        assert_eq!(logs.each_ref().map(|log| size(log)), [5, 5]);
 
+        // As the Live Connection has it open all the time.
+        let mut open = File::options().append(true).open(&logs[1]).expect("open");
         let full = "x".repeat(MAX_LOG_BYTES as usize + 1);
-        fs::write(timer.log(), full).expect("log");
-        timer.rotate_log();
+        for log in &logs {
+            fs::write(log, &full).expect("log");
+        }
+        timer.rotate_logs();
         assert_eq!(timer.log_size(), 0);
-        assert!(timer.dir.join("output.old.log").exists());
+        for old in ["output.old.log", "hub.old.log"] {
+            assert_eq!(size(&timer.dir.join(old)), MAX_LOG_BYTES + 1, "{old}");
+        }
+        open.write_all(b"more").expect("write");
+        assert_eq!(fs::read(&logs[1]).expect("read"), b"more");
+    }
+
+    #[test]
+    fn a_build_is_replaced_once_the_link_leads_to_another_file() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = |name: &str| temp.path().join(name);
+        let point_to = |build: &str| {
+            let _ = fs::remove_file(path("link"));
+            symlink(path(build), path("link")).expect("link");
+        };
+        for build in ["old", "new"] {
+            fs::write(path(build), build).expect("write");
+        }
+        point_to("old");
+        let running = LinkedBuild {
+            build: FileId::of(&path("old")).expect("the build"),
+            link: path("link"),
+        };
+        assert!(!running.is_replaced());
+        point_to("new");
+        assert!(running.is_replaced());
+        point_to("old");
+        assert!(!running.is_replaced());
+        // As `cargo build` does in a linked checkout.
+        fs::rename(path("new"), path("old")).expect("build again");
+        assert!(running.is_replaced());
+        fs::remove_file(path("link")).expect("uninstall");
+        assert!(!running.is_replaced());
+
+        assert!(timer(temp.path()).linked_build().is_none(), "by the tests");
     }
 
     /// A database with two boards.

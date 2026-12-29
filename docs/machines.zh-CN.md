@@ -11,10 +11,10 @@
 | 系统 | |
 |---|---|
 | macOS | 支持 |
-| Linux | 支持,后台定时任务需要 systemd |
+| Linux | 支持,在后台运行的部分需要 systemd |
 | Windows | 在 WSL 2 里使用,和 Linux 一样;还没有在真实的 Windows 电脑上试过 |
 
-在 WSL 2 里要打开 systemd,后台定时任务需要它。把下面的内容写进 `/etc/wsl.conf`,在 Windows 里运行 `wsl --shutdown`,再重新打开这个发行版:
+在 WSL 2 里要打开 systemd,在后台运行的部分需要它。把下面的内容写进 `/etc/wsl.conf`,在 Windows 里运行 `wsl --shutdown`,再重新打开这个发行版:
 
 ```ini
 [boot]
@@ -32,11 +32,13 @@ Herdr、herdr-scrum 和你的 Agent 都装在 WSL 里,仓库也放在里面。
    herdr-scrum hub connect -
    ```
 
-3. 如果还没有安装[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务),就装上它。它每分钟告诉同步服务这台电脑还在;没有它,其他机器会看到这台电脑离线。
+3. 再运行下面的命令。以前装过后台定时任务,也要再运行一次:
 
    ```bash
    herdr-scrum watch install
    ```
+
+   [后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)每分钟告诉同步服务这台电脑还在;没有它,其他机器会看到这台电脑离线。连接了同步服务以后,这条命令还会装上[实时连接](facilitator-and-notifications.zh-CN.md#实时连接),其他机器的变化几秒内就会到达这里。
 
 也可以用 `hub connect CODE`,但连接码会留在 shell 历史里。写 `-` 时从标准输入读,也可以来自管道,例如 `pbpaste |`。
 
@@ -52,7 +54,7 @@ herdr-scrum hub invite mini
 
 它会输出 `mini` 的连接码。**连接码等于一把钥匙**:谁拿到它,谁就能以 `mini` 的身份连接。它只显示这一次,请用别人看不到的方式传过去,例如密码管理器,用完不要保留。`herdr-scrum hub invite mini | pbcopy` 可以直接放进剪贴板,不显示出来。
 
-在另一台电脑上运行 `herdr-scrum hub connect -`,粘贴连接码,再像上面那样安装后台定时任务。如果连接码丢了,先运行 `hub revoke mini`,再重新邀请。
+在另一台电脑上运行 `herdr-scrum hub connect -`,粘贴连接码,再像上面那样运行 `herdr-scrum watch install`。如果连接码丢了,先运行 `hub revoke mini`,再重新邀请。
 
 ## 查看机器
 
@@ -60,6 +62,7 @@ herdr-scrum hub invite mini
 $ herdr-scrum hub status
 hub: https://hub.example.com
   this computer: mac
+  live connection: on for 3h
   machines:
     mac   macos-aarch64  0.4.0  this computer
     mini  macos-aarch64  0.4.0  offline 12m
@@ -67,7 +70,8 @@ hub: https://hub.example.com
 ```
 
 - 同步服务两分半钟没有收到一台机器的消息,就认为它离线。它上面的 Agent 可能还在工作。
-- `hub status` 当场询问同步服务。看板显示的是后台定时任务最近一次得到的结果;超过两分半钟没有新结果时,显示`未知`。
+- `hub status` 当场询问同步服务。看板显示的是这台电脑最近一次得到的结果:有实时连接时最多晚几秒,只有后台定时任务时最多晚一分钟。超过两分半钟没有新结果时,显示`未知`。
+- `live connection` 一行说明这台电脑从什么时候起连着(`on`)或断开(`down`),或者没有程序在保持连接(`off`)。它下面一行是最近一次出的问题,这个问题可能已经过去。
 - `--json` 给程序提供同样的内容。两种输出都不包含令牌和密钥。
 
 ## 分配工作项
@@ -86,7 +90,7 @@ hub: https://hub.example.com
 herdr-scrum hub revoke mini
 ```
 
-在任何一台机器上,`hub disconnect` 会删除它自己的令牌和密钥。它不会通知同步服务,所以那里仍然列着这台机器,直到你撤销它:
+在任何一台机器上,`hub disconnect` 会删除它自己的令牌和密钥,并移除实时连接;后台定时任务保留。它不会通知同步服务,所以那里仍然列着这台机器,直到你撤销它:
 
 ```bash
 herdr-scrum hub disconnect
@@ -104,11 +108,12 @@ herdr-scrum hub disconnect
 
 | 提示 | 怎么办 |
 |---|---|
-| 连不上同步服务,或者它没有及时回答 | 检查网络,以及同步服务是否在运行。后台定时任务每分钟会再试。 |
+| 连不上同步服务,或者它没有及时回答 | 检查网络,以及同步服务是否在运行。这台电脑会自己再试,至少每分钟一次。 |
 | 同步服务的证书无效 | 更新证书,或校准这台电脑的时钟。 |
 | 同步服务不再接受这台电脑 | 它已被撤销。取得新的连接码,重新运行 `hub connect`。 |
 | herdr-scrum 或同步服务版本太旧 | 更新提示里说的那一个,再运行 `hub status`。 |
 | 时钟和同步服务相差超过 5 分钟 | 让两台电脑都自动校准时间。 |
+| 实时连接没有运行 | 运行 `herdr-scrum watch install`。在这之前,变化每分钟到达一次。 |
 
 - 同步服务不响应时,不会耽误看板:后台定时任务先同步看板,再给同步服务 5 秒。
-- 机器被撤销或版本太旧时,只有你能解决,定时任务就不再询问,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。`hub connect`、`hub status` 或更新解决了问题以后,它会继续。
+- 机器被撤销或版本太旧时,只有你能解决,这台电脑就不再询问,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。`hub connect`、`hub status` 或更新解决了问题以后,它会继续。

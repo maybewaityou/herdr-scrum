@@ -4,7 +4,7 @@
 
 ## 更新
 
-`herdr plugin update` 更新从 GitHub 安装的插件。每次 `herdr plugin update` 都会装进新目录,装完会让 [CLI 的软链接](../README.zh-CN.md#安装)指向新版本。[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)也会跟着更新。每个版本都由 Herdr 从源码构建,没有跳过构建的选项。
+`herdr plugin update` 更新从 GitHub 安装的插件。每次 `herdr plugin update` 都会装进新目录,装完会让 [CLI 的软链接](../README.zh-CN.md#安装)指向新版本。[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)和[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)也会跟着更新。每个版本都由 Herdr 从源码构建,没有跳过构建的选项。
 
 想确认更新是否生效,运行 `herdr-scrum --version`。它会显示构建时的提交,例如 `herdr-scrum 0.3.0 (6f2e672)`;`doctor` 的第一行也是它。Herdr 安装的是哪个提交,可以用 `herdr plugin list` 查看。源码不带 Git 信息时只显示版本号;调试版本显示 `(debug)`,不显示提交。
 
