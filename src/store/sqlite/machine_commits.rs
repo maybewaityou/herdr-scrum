@@ -2,6 +2,7 @@
 
 use rusqlite::params;
 
+use super::base_branches::is_told_of_sent_base;
 use super::error::StoreError;
 use super::messages::Handling;
 use super::{Store, now_rfc3339};
@@ -22,15 +23,12 @@ impl Handling<'_> {
         machine_id: &str,
         commits: &[String],
     ) -> Result<(), StoreError> {
+        let commits = serde_json::to_string(commits)?;
+        is_told_of_sent_base(&self.0, hub_board_id, machine_id, &commits)?;
         self.0.execute(
             "INSERT OR REPLACE INTO machine_commits (hub_board_id, machine_id, commits, at)
              VALUES (?1, ?2, ?3, ?4)",
-            params![
-                hub_board_id,
-                machine_id,
-                serde_json::to_string(commits)?,
-                now_rfc3339(),
-            ],
+            params![hub_board_id, machine_id, commits, now_rfc3339()],
         )?;
         Ok(())
     }

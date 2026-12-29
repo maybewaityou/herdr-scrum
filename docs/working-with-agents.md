@@ -178,6 +178,9 @@ TUI details show it. The start is refused if the branch does not exist locally,
 or if none is configured and the main checkout is on a detached HEAD. In
 `shared` and `per-item` mode there is no Base Branch, because nothing is merged.
 
+Other computers that show the board of this one [get the new commits of this
+branch](machines.md#the-base-branch-on-every-machine) by themselves.
+
 ## Prepare a worktree
 
 A new worktree holds only what Git tracks, so `.env` or `node_modules` would be

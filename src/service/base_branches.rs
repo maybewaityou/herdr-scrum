@@ -1,0 +1,390 @@
+//! The Base Branch of a Shared Board on all Machines (ADR 0005): wherever it is on the Main
+//! Machine, it is soon on the others.
+//!
+//! The Main Machine sends its commits, see [`super::messages::base`]. On the others, handling
+//! that message only records it. A process of its own, [`follow`], then puts the commits at
+//! `refs/remotes/hub/`, has the branch follow if that takes nothing away from the human, and
+//! tells the Main Machine which commits are here. It may have to wait for a merge in the same
+//! repository, and nothing else must wait for that.
+
+use std::collections::HashMap;
+use std::fs::{self, File, TryLockError};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use anyhow::{Context, bail};
+use jiff::{SignedDuration, Timestamp};
+
+use super::bundle::{self, Bundle, BundleError, Destination, is_commit_id};
+use super::file_lock::FileLock;
+use super::finalize::{branch_is_merged, rev_parse};
+use super::follow::{self, FastForward, count, fast_forward};
+use super::messages::Files;
+use super::messages::commits::{commits_of, tell};
+use super::worktree::configured_or_current_branch;
+use crate::config::Config;
+use crate::domain::{JoinedBoard, ReceivedBase, SharedBoard};
+use crate::process;
+use crate::store::Store;
+
+/// How long to wait before a branch that could not follow is tried again: a little less than
+/// the time from one step to the next.
+const AGAIN_AFTER: SignedDuration = SignedDuration::from_secs(50);
+
+/// How long to wait for another process that is at the same branch. It goes on with what has
+/// arrived meanwhile, so whoever gives up has nothing left to do.
+const LOCK_LIMIT: Duration = Duration::from_secs(60);
+
+/// Where the Base Branch of a board is on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseBranch {
+    pub repo: PathBuf,
+    pub branch: String,
+    pub commit: String,
+}
+
+fn repo_of(store: &Store, board_id: i64) -> anyhow::Result<PathBuf> {
+    let board = store.board_by_id(board_id)?;
+    let repo = board.and_then(|board| board.repo_root).map(PathBuf::from);
+    let repo = repo.context("the board has no repository")?;
+    if !repo.is_dir() {
+        bail!("there is no directory at {} any more", repo.display());
+    }
+    Ok(repo)
+}
+
+pub(super) fn base_branch(
+    store: &Store,
+    board: &SharedBoard,
+    config: &Config,
+) -> anyhow::Result<BaseBranch> {
+    let repo = repo_of(store, board.board_id)?;
+    let branch =
+        configured_or_current_branch(&repo, config.base_branch_for(&board.slug).as_deref())?;
+    let commit = rev_parse(&repo, &format!("refs/heads/{branch}"))
+        .with_context(|| format!("there is no branch {branch} here"))?;
+    Ok(BaseBranch {
+        repo,
+        branch,
+        commit,
+    })
+}
+
+/// Start a process for each joined board whose Base Branch is to follow. This does not wait
+/// for them.
+pub(super) fn begin_to_follow(store: &mut Store) {
+    // If the database is busy, the next step is another chance.
+    let boards = store.claim_bases_to_follow(Timestamp::now(), AGAIN_AFTER);
+    for slug in boards.unwrap_or_default() {
+        // The next attempt is planned already.
+        let _ = start_to_follow(&slug);
+    }
+}
+
+fn start_to_follow(slug: &str) -> std::io::Result<()> {
+    // In a unit test, this is not the program. The tests call `follow` themselves.
+    if cfg!(test) {
+        return Ok(());
+    }
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .args(["hub", "follow", "--", slug])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // It may outlive the process that starts it.
+        .process_group(0);
+    let mut child = process::spawn(&mut command)?;
+    thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// What has become of the Base Branch of a joined board here.
+#[derive(Debug)]
+pub struct Followed {
+    pub board: JoinedBoard,
+    /// `None` if nothing has arrived for it yet, or another process is at it.
+    pub result: Option<(ReceivedBase, anyhow::Result<FastForward>)>,
+}
+
+/// Have the Base Branches of the joined boards, or of the one with this slug, follow what has
+/// arrived for them. This waits for a merge in the same repository.
+pub fn follow(store: &mut Store, slug: Option<&str>) -> anyhow::Result<Vec<Followed>> {
+    let mut boards = store.joined_boards()?;
+    boards.retain(|board| slug.is_none_or(|slug| board.slug == slug));
+    if let (Some(slug), true) = (slug, boards.is_empty()) {
+        bail!("this computer has not joined a board {slug}");
+    }
+    let mut followed = Vec::new();
+    for board in boards {
+        let result = match lock(store, board.board_id)? {
+            Some(_alone) => follow_board(store, &board)?,
+            None => None,
+        };
+        followed.push(Followed { board, result });
+    }
+    Ok(followed)
+}
+
+fn lock(store: &Store, board_id: i64) -> anyhow::Result<Option<FileLock>> {
+    let path = store.path().context("the connection belongs to a file")?;
+    let path = path.with_extension(format!("hub-follow-{board_id}.lock"));
+    let lock = File::create(&path)
+        .map_err(TryLockError::Error)
+        .and_then(|file| FileLock::exclusive_within(file, LOCK_LIMIT));
+    match lock {
+        Ok(lock) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("lock {}", path.display()))
+        }
+    }
+}
+
+fn follow_board(
+    store: &mut Store,
+    board: &JoinedBoard,
+) -> anyhow::Result<Option<(ReceivedBase, anyhow::Result<FastForward>)>> {
+    loop {
+        let Some(mut base) = store.received_base(&board.hub_id)? else {
+            return Ok(None);
+        };
+        let result = take_over(store, board, &base);
+        let told = tell_what_is_here(store, board, &mut base);
+        let result = result.and_then(|outcome| told.map(|()| outcome));
+        let is_there = matches!(
+            result,
+            Ok(FastForward::Unchanged | FastForward::Advanced(_))
+        );
+        base.problem = result.as_ref().err().map(|error| format!("{error:#}"));
+        let try_at = (!is_there).then(|| Timestamp::now() + AGAIN_AFTER);
+        // If it is not recorded, another message has come meanwhile.
+        if store.record_followed_base(&base, try_at)? {
+            return Ok(Some((base, result)));
+        }
+    }
+}
+
+/// Keep what has arrived at `refs/remotes/hub/`, and have the branch follow. It can be repeated.
+fn take_over(
+    store: &Store,
+    board: &JoinedBoard,
+    base: &ReceivedBase,
+) -> anyhow::Result<FastForward> {
+    let repo = repo_of(store, board.board_id)?;
+    let to = Destination::Branch(&base.branch);
+    let received = match (bundle::receive(&repo, None, &base.commit, to), &base.file) {
+        // The first time, it is only in the Bundle.
+        (Err(BundleError::MissingCommits(_)), Some(name)) => {
+            let file = Files::of(store)?.path(name);
+            let bundle = Bundle {
+                file: &file,
+                sha256: name,
+            };
+            bundle::receive(&repo, Some(bundle), &base.commit, to)
+        }
+        (received, _) => received,
+    };
+    received?;
+    fast_forward(&repo, &base.branch)
+}
+
+/// Tell the Main Machine which commits are here after a message from it, and then again
+/// whenever that has changed.
+fn tell_what_is_here(
+    store: &mut Store,
+    board: &JoinedBoard,
+    base: &mut ReceivedBase,
+) -> anyhow::Result<()> {
+    let repo = repo_of(store, board.board_id)?;
+    let here = commits_of(&repo, &base.branch)?;
+    if base.told.as_ref() != Some(&here) {
+        tell(store, &board.hub_id, &board.main_machine_id, &here)?;
+        base.told = Some(here);
+    }
+    Ok(())
+}
+
+/// How far the Base Branch of a joined board is here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseHere {
+    pub branch: String,
+    /// Where it is on the Main Machine, as far as this computer has heard.
+    pub commit: String,
+    /// What the branch would come to now. `None` if the commits have not arrived.
+    pub outcome: Option<FastForward>,
+    /// What went wrong when it was last tried.
+    pub problem: Option<String>,
+}
+
+/// `None` if the Main Machine has not said anything about it yet.
+pub fn base_here(store: &Store, board: &JoinedBoard) -> anyhow::Result<Option<BaseHere>> {
+    let Some(base) = store.received_base(&board.hub_id)? else {
+        return Ok(None);
+    };
+    let repo = repo_of(store, board.board_id)?;
+    let arrived = rev_parse(&repo, &Destination::Branch(&base.branch).reference());
+    let outcome = if arrived.as_ref() == Some(&base.commit) {
+        Some(follow::look(&repo, &base.branch)?)
+    } else {
+        None
+    };
+    Ok(Some(BaseHere {
+        branch: base.branch,
+        commit: base.commit,
+        outcome,
+        problem: base.problem,
+    }))
+}
+
+/// How far the Base Branch of a Shared Board is on the Machines that have joined it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseElsewhere {
+    pub branch: String,
+    /// Where it is here.
+    pub commit: String,
+    /// By the names of the Machines, in their order.
+    pub machines: Vec<(String, Place)>,
+}
+
+/// Where the branch of another Machine is, as far as it has told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub state: PlaceState,
+    /// Whether it has all commits, wherever its branch is.
+    pub has_arrived: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceState {
+    UpToDate,
+    /// It lacks this number of commits.
+    Behind(usize),
+    /// It has commits that are not here, so nobody here can tell how many it lacks.
+    OwnCommits,
+    /// It is at a commit that the branch here does not contain any more, and lacks this number
+    /// of others.
+    Rewritten(usize),
+}
+
+/// `None` if nobody has joined the board. Then nothing is read either.
+pub fn base_elsewhere(
+    store: &Store,
+    board: &SharedBoard,
+    config: &Config,
+) -> anyhow::Result<Option<BaseElsewhere>> {
+    let told = store.commits_of_machines(&board.hub_id)?;
+    if told.is_empty() {
+        return Ok(None);
+    }
+    let base = base_branch(store, board, config)?;
+    let mut machines = Vec::new();
+    for (id, commits) in told {
+        let name = store.machine_name(&id)?.unwrap_or(id);
+        machines.push((name, place(&base, &commits)?));
+    }
+    machines.sort_by(|one, other| one.0.cmp(&other.0));
+    Ok(Some(BaseElsewhere {
+        branch: base.branch,
+        commit: base.commit,
+        machines,
+    }))
+}
+
+/// `commits` are those that a Machine has told of: first the one that its branch is at.
+fn place(base: &BaseBranch, commits: &[String]) -> anyhow::Result<Place> {
+    let BaseBranch { repo, commit, .. } = base;
+    let at = commits.first().filter(|it| is_commit_id(it));
+    let state = match at.filter(|at| rev_parse(repo, at).is_some()) {
+        None => PlaceState::OwnCommits,
+        Some(at) if at == commit => PlaceState::UpToDate,
+        Some(at) => {
+            let behind = count(repo, &[commit, &format!("^{at}")])?;
+            if branch_is_merged(repo, at, commit)? {
+                PlaceState::Behind(behind)
+            } else {
+                PlaceState::Rewritten(behind)
+            }
+        }
+    };
+    Ok(Place {
+        state,
+        has_arrived: commits.contains(commit),
+    })
+}
+
+/// Notices that the Base Branch of a Shared Board may have moved, whoever has done that. It
+/// looks at the files in which Git keeps where a branch is, so it can be asked every few
+/// seconds without starting a process each time.
+#[derive(Debug, Default)]
+pub(super) struct BaseWatch {
+    /// By the ids of the boards: the directory of the repository's Git files, and what was
+    /// found there the last time.
+    seen: HashMap<i64, (PathBuf, Stamp)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stamp {
+    /// Says which branch the main checkout is on.
+    head: String,
+    files: [Option<(SystemTime, u64, u64)>; 3],
+}
+
+impl Stamp {
+    fn of(git_dir: &Path, configured: Option<&str>) -> Self {
+        let head = fs::read_to_string(git_dir.join("HEAD")).unwrap_or_default();
+        let current = head.trim().strip_prefix("ref: refs/heads/");
+        let branch = configured.or(current).unwrap_or_default();
+        let branch = format!("refs/heads/{branch}");
+        let files = [&*branch, "packed-refs", "reftable/tables.list"].map(|file| {
+            let found = fs::metadata(git_dir.join(file)).ok()?;
+            // Git replaces a file instead of writing into it.
+            Some((found.modified().ok()?, found.ino(), found.len()))
+        });
+        Self { head, files }
+    }
+}
+
+impl BaseWatch {
+    /// Whether there may be something new for another Machine since the last call. The first
+    /// look at a board counts as that. Nothing is read for a board that nobody has joined.
+    pub fn has_news(&mut self, store: &Store, config: &dyn Fn() -> Config) -> bool {
+        // If the database is busy, the next look finds it.
+        let mut boards = store.shared_boards().unwrap_or_default();
+        boards.retain(|board| {
+            let told = store.commits_of_machines(&board.hub_id);
+            told.is_ok_and(|told| !told.is_empty())
+        });
+        if boards.is_empty() {
+            return false;
+        }
+        let config = config();
+        let mut has_news = false;
+        for board in boards {
+            let known = self.seen.get(&board.board_id);
+            let git_dir = known.map(|(git_dir, _)| git_dir.clone());
+            let find = || git_dir_of(&repo_of(store, board.board_id).ok()?);
+            let Some(git_dir) = git_dir.filter(|it| it.is_dir()).or_else(find) else {
+                continue;
+            };
+            let configured = config.base_branch_for(&board.slug);
+            let stamp = Stamp::of(&git_dir, configured.as_deref());
+            has_news |= known.is_none_or(|(_, before)| *before != stamp);
+            self.seen.insert(board.board_id, (git_dir, stamp));
+        }
+        has_news
+    }
+}
+
+/// The directory that all checkouts of a repository share.
+fn git_dir_of(repo: &Path) -> Option<PathBuf> {
+    let directory = bundle::git(repo, &["rev-parse", "--git-common-dir"]).ok()?;
+    Some(repo.join(bundle::line_of(&directory)))
+}
+
+#[cfg(test)]
+mod tests;

@@ -15,6 +15,7 @@ use crate::store::migrations;
 
 mod agents;
 mod auto_review;
+mod base_branches;
 mod boards;
 mod checks;
 mod completion;
