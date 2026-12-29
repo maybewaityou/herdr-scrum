@@ -36,6 +36,7 @@ mod merge_queue;
 mod messages;
 mod metrics;
 mod relations;
+mod report_attempts;
 mod restore;
 mod reviews;
 mod rework;

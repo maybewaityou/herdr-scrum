@@ -37,7 +37,7 @@ pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
 pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
-pub use completion::Completion;
+pub use completion::{Completion, REPORT, ReportPayload, ReportedCheck};
 pub use dod::{
     CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, Enforce, parse_dod_verdicts,
 };

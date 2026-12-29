@@ -13,8 +13,9 @@
 //! [`Handler`]. Files go in chunks, and between two of them everything else is passed on.
 
 pub(super) mod commits;
-mod files;
+pub(super) mod files;
 mod handlers;
+mod report;
 #[cfg(test)]
 mod tests;
 
@@ -451,6 +452,7 @@ impl<'a> Exchange<'a> {
         // What fails is undone. It must not keep the messages about other items.
         let why = match outcome {
             Ok(Some(Outcome::Later(why))) => why,
+            Ok(Some(Outcome::UnderWay)) => return Ok(false),
             Ok(_) => return Ok(true),
             Err(error) => error.to_string(),
         };
@@ -597,7 +599,7 @@ fn describe(kind: &str, key: Option<&str>) -> String {
     }
 }
 
-fn name_of(store: &Store, machine: &str) -> Result<String, StoreError> {
+pub(super) fn name_of(store: &Store, machine: &str) -> Result<String, StoreError> {
     let name = store.machine_name(machine)?;
     Ok(name.unwrap_or_else(|| "an unknown machine".to_string()))
 }

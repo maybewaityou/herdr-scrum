@@ -12,8 +12,9 @@ use super::merge_queue::leave_queue;
 use super::transitions::move_in_tx;
 use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
+use crate::domain::dispatch::ReceivedStep;
 use crate::domain::{
-    Completion, DodCheckResult, EventKind, FollowUpSource, Item, Status, event_note,
+    Completion, DodCheckResult, EventKind, FollowUpSource, Item, NewMessage, Status, event_note,
 };
 
 /// What a Completion Report says. A summary alone is one as well.
@@ -38,6 +39,8 @@ impl<'a> From<&'a str> for NewReport<'a> {
 pub struct IncomingReport<'a> {
     /// The id of the message that brought it.
     pub message: &'a str,
+    /// The number of the Dispatch that it belongs to.
+    pub dispatch: &'a str,
     pub report: NewReport<'a>,
     pub checks: &'a [DodCheckResult],
 }
@@ -163,32 +166,90 @@ impl Store {
     /// The same for a report that has come from another Machine. The human hears of it like
     /// of one that an agent gives here, although it comes from no pane.
     ///
-    /// Its checks are recorded first and count like a run of them here before the report.
+    /// Its checks count like a run of them here, once the item is in Review.
+    ///
     /// All of that is one transaction and happens once for each message: if the report is on
-    /// record already, nothing changes.
+    /// record already, nothing changes. [`StoreError::DispatchOver`] if it is not, and the
+    /// Dispatch has ended meanwhile.
     pub fn report_incoming(
         &mut self,
         board_id: i64,
         key: &str,
         incoming: IncomingReport<'_>,
     ) -> Result<Item, StoreError> {
-        let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
-            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        if recorded_report(&tx, item.id, incoming.message)?.is_some() {
-            return Ok(item);
-        }
-        if !incoming.checks.is_empty() {
-            insert_dod_check(&tx, item.id, incoming.checks)?;
-        }
-        let event_id = record_report(&tx, &item, incoming.report, true)?;
-        tx.execute(
-            "UPDATE item_event SET payload_json = json_object('message', ?1) WHERE id = ?2",
-            params![incoming.message, event_id],
-        )?;
-        tx.commit()?;
-        self.get_item(board_id, key)?
-            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+        self.in_one_transaction(|handling| {
+            let tx = &handling.0;
+            let find = || {
+                let item = query_item(tx, board_id, key)?;
+                item.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+            };
+            let item = find()?;
+            if recorded_report(tx, item.id, incoming.message)?.is_some() {
+                return Ok(item);
+            }
+            handling.dispatch_reported(incoming.dispatch)?;
+            let event_id = record_report(tx, &item, incoming.report, true)?;
+            tx.execute(
+                "UPDATE item_event SET payload_json = json_object('message', ?1) WHERE id = ?2",
+                params![incoming.message, event_id],
+            )?;
+            if !incoming.checks.is_empty() {
+                insert_dod_check(tx, item.id, incoming.checks)?;
+            }
+            find()
+        })
+    }
+
+    /// [`Self::report_completion`] on the Machine that the Main Machine has dispatched the item
+    /// to: `message` tells that one of the report, and is written with it or not at all. The
+    /// Follow-ups are only in there, because it is the Main Machine where somebody decides
+    /// about them.
+    ///
+    /// Whoever calls this has to call `live_connection::wake` afterwards.
+    pub fn report_to_main_machine(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        summary: &str,
+        message: &NewMessage<'_>,
+        caller_pane: Option<&str>,
+    ) -> Result<Item, StoreError> {
+        self.in_one_transaction(|handling| {
+            let find = || {
+                let item = query_item(&handling.0, board_id, key)?;
+                item.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
+            };
+            let item = find()?;
+            let dispatch = message.payload["dispatch"].as_str().unwrap_or_default();
+            handling.set_received_step(dispatch, ReceivedStep::Reported)?;
+            let by_agent = is_own_agent(&item, caller_pane);
+            record_report(&handling.0, &item, summary.into(), by_agent)?;
+            handling.send(message)?;
+            find()
+        })
+    }
+
+    /// The last report on the current work of an item in Review, if it has come from another
+    /// Machine and its worktree is not ready yet, see [`Self::settle_incoming`]: the id of its
+    /// message and the summary.
+    pub fn unsettled_report(&self, item: &Item) -> Result<Option<(String, String)>, StoreError> {
+        let latest = match self.completion(item)? {
+            Some(Completion::Reported { event_id, .. }) if item.status == Status::Review => {
+                event_id
+            }
+            _ => return Ok(None),
+        };
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT json_extract(payload_json, '$.message'), COALESCE(note, '')
+                 FROM item_event
+                 WHERE id = ?1 AND json_extract(payload_json, '$.message') IS NOT NULL
+                   AND json_extract(payload_json, '$.settled') IS NULL",
+                [latest],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
     }
 
     /// Whether the report that came with `message` is on record.
@@ -244,9 +305,11 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{AgentStatus, Automation, Board};
+    use crate::domain::dispatch::StopReason;
+    use crate::domain::{AgentStatus, Automation, Board, LARGEST_PAYLOAD, REPORT};
     use crate::store::AgentStateUpdate;
     use crate::store::sqlite::test_support::*;
+    use crate::test_dispatch::{self, TestDispatch};
 
     /// A started item whose agent runs in pane `w9:p1`.
     fn started() -> (Store, Board, String) {
@@ -381,7 +444,9 @@ mod tests {
 
     #[test]
     fn a_report_from_another_machine_is_recorded_once_for_each_message() {
-        let (mut store, board, key) = started();
+        let mut store = store();
+        let board = board(&mut store);
+        let TestDispatch { id, key, .. } = dispatched_to_mini(&mut store, &board);
         let nobody_goes_on = Automation {
             review: false,
             facilitator: false,
@@ -398,6 +463,7 @@ mod tests {
         let follow_ups = ["later".to_string()];
         let report = |message, checks| IncomingReport {
             message,
+            dispatch: &id,
             report: NewReport {
                 summary: "done",
                 follow_ups: &follow_ups,
@@ -428,11 +494,22 @@ mod tests {
 
         let before = state(&store, &item);
         assert_eq!((before.0, before.1), (1, 1));
+        let (_, shown) = store.latest_dod_check(item.id).unwrap().expect("a run");
+        assert_eq!(shown, checks);
+        let dispatch = store.open_dispatch(item.id).unwrap().expect("it goes on");
+        assert!(dispatch.reported_at.is_some());
         store.report_incoming(board.id, &key, first).expect("again");
         assert_eq!(state(&store, &item), before);
+        let unsettled = |store: &Store| {
+            let item = store.get_item(board.id, &key).unwrap().unwrap();
+            let report = store.unsettled_report(&item).expect("query");
+            report.map(|(message, _)| message)
+        };
+        assert_eq!(unsettled(&store).as_deref(), Some("m-1"));
 
         // Another message can say the same.
         store.settle_incoming(item.id, "m-1").expect("settle");
+        assert_eq!(unsettled(&store), None);
         let failed = [check(false)];
         let second = report("m-2", &failed);
         store
@@ -449,9 +526,61 @@ mod tests {
         store.move_item(board.id, &key, Status::Done).expect("done");
         let before = state(&store, &item);
         let third = report("m-3", &checks);
-        store
-            .report_incoming(board.id, &key, third)
-            .expect_err("it is over");
+        let refused = store.report_incoming(board.id, &key, third);
+        let over = |error: &StoreError| matches!(error, StoreError::DispatchOver(it) if *it == id);
+        assert!(refused.as_ref().is_err_and(over), "{refused:?}");
         assert_eq!(state(&store, &item), before);
+    }
+
+    #[test]
+    fn a_report_to_the_main_machine_is_recorded_together_with_its_message() {
+        let mut store = store();
+        let board = board(&mut store);
+        let dispatch = received_from_mac(&mut store, &board);
+        let key = &dispatch.key;
+        let report = |store: &mut Store, summary: &str| {
+            let mut payload = dispatch.payload();
+            payload["summary"] = summary.into();
+            let message = NewMessage {
+                board: &dispatch.board,
+                to: &dispatch.main_machine,
+                kind: REPORT,
+                payload,
+                file: None,
+            };
+            let pane = Some(test_dispatch::PANE);
+            store.report_to_main_machine(board.id, key, summary, &message, pane)
+        };
+        let step = |store: &Store, item: &Item| {
+            let received = store.received_dispatch(item.id).expect("query");
+            received.map(|received| received.step)
+        };
+
+        let long = "long ".repeat(LARGEST_PAYLOAD / 4);
+        assert!(
+            report(&mut store, &long).is_err(),
+            "the hub would refuse it"
+        );
+        let item = store.get_item(board.id, key).unwrap().unwrap();
+        assert_eq!(item.status, Status::InProgress);
+        assert_eq!(step(&store, &item), Some(ReceivedStep::Started));
+
+        let item = report(&mut store, "done").expect("report");
+        assert_eq!(item.status, Status::Review);
+        assert_eq!(step(&store, &item), Some(ReceivedStep::Reported));
+        assert_eq!(summary(&store, &board, key).as_deref(), Some("done"));
+        let sent = store.outgoing_messages().expect("messages");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].kind, REPORT);
+        assert_eq!(sent[0].to, dispatch.main_machine);
+
+        // The Main Machine does not wait for it any more.
+        let over = ReceivedStep::Ended(StopReason::TakenBack);
+        store
+            .in_one_transaction(|handling| handling.set_received_step(&dispatch.id, over))
+            .expect("stop");
+        let refused = report(&mut store, "done after all");
+        assert!(matches!(refused, Err(StoreError::DispatchOver(_))));
+        assert_eq!(store.outgoing_messages().expect("messages").len(), 1);
     }
 }

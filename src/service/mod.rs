@@ -1,3 +1,4 @@
+mod arrived_reports;
 pub mod auto_review;
 pub mod backup;
 pub mod badges;
@@ -38,6 +39,7 @@ pub mod refine;
 mod refusal;
 pub mod release;
 mod repo_board;
+mod report_back;
 pub mod retro;
 pub mod rework;
 mod running_build;
@@ -56,6 +58,7 @@ pub mod watch;
 mod wip_limits;
 pub mod worktree;
 
+pub use arrived_reports::{TakenIn, arrived_report, run as take_in_arrived, take_in_by_hand};
 pub use backup::{auto_backup, automatic_backups, build_backup};
 pub use badges::{
     refresh_all_badges, refresh_board_badges, refresh_item_badges, refresh_workspace_summary,

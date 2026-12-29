@@ -125,7 +125,12 @@ if [ "$1" = worktree ] && [ -d "$state/checkouts" ]; then
     branch=$(flag_value --branch "$@")
     number=$(($(ls "$state/checkouts" | wc -l) + 1))
     base=$(flag_value --base "$@")
-    git -C "$(flag_value --cwd "$@")" worktree add --quiet -b "$branch" "$state/wt/$number" "${base:-HEAD}" >&2 || exit 1
+    repo=$(flag_value --cwd "$@")
+    if git -C "$repo" show-ref --quiet --verify "refs/heads/$branch"; then
+      git -C "$repo" worktree add --quiet "$state/wt/$number" "$branch" >&2 || exit 1
+    else
+      git -C "$repo" worktree add --quiet -b "$branch" "$state/wt/$number" "${base:-HEAD}" >&2 || exit 1
+    fi
     printf '%s\n' "$state/wt/$number" "$branch" "w1$number" "$(flag_value --label "$@")" > "$state/checkouts/$number"
     rmdir "$state/creating"
   fi

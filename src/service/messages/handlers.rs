@@ -4,18 +4,25 @@ use serde_json::Value;
 
 use super::Handler;
 use super::commits::HAS;
-use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome};
-use crate::store::{Handling, StoreError};
+use super::report::report;
+use crate::config::Config;
+use crate::domain::{Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, Outcome, REPORT};
+use crate::service::arrived_reports;
+use crate::store::{Handling, Store, StoreError};
 
 /// Those that this build knows.
 pub struct Handlers;
 
 impl Handler for Handlers {
     fn knows(&self, kind: &str, format: u64) -> bool {
-        format == MESSAGE_FORMAT && matches!(kind, HAS | NOT_UNDERSTOOD)
+        format == MESSAGE_FORMAT && matches!(kind, HAS | NOT_UNDERSTOOD | REPORT)
     }
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
+        // A late one has commits that somebody may want to have.
+        if message.kind == REPORT {
+            return report(message, handling);
+        }
         if !handling.is_current(message)? {
             let why = "it belongs to an earlier dispatch";
             return Ok(Outcome::Ignored(why.to_string()));
@@ -25,6 +32,10 @@ impl Handler for Handlers {
             NOT_UNDERSTOOD => not_understood(message, handling),
             _ => Ok(Outcome::NotUnderstood),
         }
+    }
+
+    fn begin_work(&self, store: &mut Store, config: &Config) {
+        arrived_reports::begin(store, config);
     }
 }
 

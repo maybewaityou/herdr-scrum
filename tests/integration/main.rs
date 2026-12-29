@@ -48,6 +48,7 @@ mod prompt_on_the_board;
 mod refusals;
 mod repo_boards;
 mod reports;
+mod reports_from_machines;
 mod review;
 mod rework;
 mod screen;

@@ -144,6 +144,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::AssignedToMachine { key, .. } => {
             format!("; `item edit {key} --clear-machine` cancels the assignment")
         }
+        Refusal::NeedsReport { key } => {
+            format!("; use `item move {key} review --summary \"...\"`")
+        }
         Refusal::AlreadyLinked { key, .. } => {
             format!("; unlink it first (`item unlink {key}`)")
         }
@@ -169,6 +172,8 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::NotGit { .. }
         | Refusal::NeedsWorktree { .. }
         | Refusal::NoWorktree { .. }
+        | Refusal::NotStartedYet { .. }
+        | Refusal::NotWaitedFor { .. }
         | Refusal::NoBaseBranch { .. }
         | Refusal::BaseBranchMissing { .. }
         | Refusal::BaseBranchGone { .. }

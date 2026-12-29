@@ -270,7 +270,7 @@ fn launch(
     ))
 }
 
-fn repository(board: &Board) -> Result<&Path, Refusal> {
+pub(super) fn repository(board: &Board) -> Result<&Path, Refusal> {
     let repo = board.repo_root.as_deref().ok_or(Refusal::NoRepository {
         board: board.slug.clone(),
     })?;

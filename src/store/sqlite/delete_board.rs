@@ -23,6 +23,7 @@ pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("dispatch", ON_AN_ITEM),
     // One that has no item here yet belongs to no board of this computer.
     ("received_dispatch", ON_AN_ITEM),
+    ("report_attempt", ON_AN_ITEM),
     ("item_event", ON_AN_ITEM),
     ("follow_up", ON_AN_ITEM),
     (

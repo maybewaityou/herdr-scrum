@@ -125,6 +125,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::DodCheckInterrupted => "校验被中断",
         EventKind::AutoReviewStopped => "自动审核停下",
         EventKind::TabLeftOpen => "标签页未关",
+        EventKind::ReportNotUsed => "完工报告未采用",
         EventKind::DodBypassed => "跳过完成定义",
         EventKind::DorBypassed => "跳过就绪定义",
         EventKind::Refined => "细化",
@@ -846,6 +847,10 @@ translations! {
         "reviewer {} approved it" => "审核者 {} 已通过",
         "reviewer {} approved commit {}" => "审核者 {} 已通过提交 {}",
         "{}/{} DoD checks passed" => "完成定义的校验通过 {}/{}",
+        "{} has reported {} for an earlier dispatch; it is kept at {}: {}" => {
+            "{} 为之前的一次派发报告了 {}，提交保留在 {}：{}"
+        }
+        "the report from {} cannot be used: {}" => "{} 的完工报告无法使用：{}",
         "{}/{} DoD checks passed; failed: {}" => "完成定义的校验通过 {}/{}；未通过：{}",
         "{}/{} DoD checks passed on {}" => "完成定义的校验通过 {}/{}，提交 {}",
         "{}/{} DoD checks passed on {}; failed: {}" => {
@@ -1553,8 +1558,17 @@ translations! {
             "worktree 模式需要 Git 仓库；请改用 Git 仓库的看板，\
              或设置 workspace_mode = \"shared\" 或 \"per-item\"；这里不是 Git 仓库：{}"
         }
-        "{} has no worktree on this machine, so its checks cannot run here" => {
-            "{} 在这台机器上没有 worktree，无法在这里运行校验"
+        "{} has no worktree on this machine, so there is nothing to check or to report here" => {
+            "{} 在这台机器上没有 worktree，这里没有可以校验或报告的内容"
+        }
+        "{} came from the main machine of its board, which needs a Completion Report" => {
+            "{} 来自看板的主机，主机需要一份完工报告"
+        }
+        "no agent has started to work on {} yet, so there is nothing to report" => {
+            "还没有 Agent 开始做 {}，没有可以报告的内容"
+        }
+        "the main machine does not wait for {} from here any more; what was committed stays on its branch" => {
+            "主机不再等待这台机器上的 {}；已提交的内容保留在它的分支上"
         }
         "{} needs a worktree of its own; this is not a Git working tree: {}" => {
             "{} 必须有自己的 worktree；这里不是 Git 仓库：{}"

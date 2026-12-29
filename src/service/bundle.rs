@@ -99,6 +99,8 @@ pub enum Destination<'a> {
     Branch(&'a str),
     /// What another Machine has done for the item with this key.
     Item(&'a str),
+    /// The same for a Dispatch that has ended before that came.
+    Late { key: &'a str, dispatch: &'a str },
 }
 
 impl Destination<'_> {
@@ -106,6 +108,13 @@ impl Destination<'_> {
         match self {
             Self::Branch(name) => format!("refs/remotes/hub/{name}"),
             Self::Item(key) => format!("refs/scrum/incoming/{}", key.to_ascii_lowercase()),
+            Self::Late { key, dispatch } => {
+                // The beginning of its number tells it from the others. It has come from
+                // elsewhere, so nothing but letters and digits gets into the name.
+                let digits = dispatch.chars().filter(char::is_ascii_alphanumeric);
+                let number: String = digits.take(8).collect();
+                format!("{}-{number}", Self::Item(key).reference())
+            }
         }
     }
 }

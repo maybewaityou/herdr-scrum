@@ -107,7 +107,10 @@ fn map_received(row: &Row<'_>) -> Result<ReceivedDispatch, StoreError> {
     })
 }
 
-fn open_dispatch(conn: &Connection, item_id: i64) -> Result<Option<Dispatch>, StoreError> {
+pub(super) fn open_dispatch(
+    conn: &Connection,
+    item_id: i64,
+) -> Result<Option<Dispatch>, StoreError> {
     let mut stmt = conn.prepare_cached(&format!("{OPEN} AND d.item_id = ?1"))?;
     Ok(stmt.query_row([item_id], map_dispatch).optional()?)
 }

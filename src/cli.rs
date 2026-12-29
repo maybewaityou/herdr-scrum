@@ -150,6 +150,11 @@ pub enum ItemCommand {
     /// Start an item whose turn it is in the start queue; run by the tab opened for it
     #[command(hide = true)]
     StartQueued(ItemStartQueuedArgs),
+    /// Take in what another machine has done for an item, or prepare its worktree again
+    ///
+    /// Herdr Scrum does that by itself once a Completion Report has arrived. Use this after you
+    /// have seen to what kept it from doing so.
+    TakeIn(ItemTakeInArgs),
     /// Request, record or inspect an independent agent review
     Review(ItemReviewArgs),
     /// Run the Definition of Done checks of an item that is In Progress or in Review
@@ -451,6 +456,16 @@ pub struct ItemStartQueuedArgs {
     /// The entry in the start queue that the tab was opened for
     #[arg(long)]
     pub id: i64,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemTakeInArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// The attempt that the tab was opened for
+    #[arg(long, hide = true)]
+    pub attempt: Option<i64>,
 }
 
 #[derive(Debug, Args)]

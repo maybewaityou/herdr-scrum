@@ -130,7 +130,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         // Only Automatic Review comes across these two.
         StoreError::AutoReviewOver(_) | StoreError::OpenDependencies(_) => return None,
         // Only `item check` does.
-        StoreError::ItemNotCheckable { .. } => return None,
+        StoreError::ItemNotCheckable { .. } | StoreError::CheckedElsewhere { .. } => return None,
         // `Refusal::MergeCancelled` says it.
         StoreError::LeftMergeQueue(_) => return None,
         // `Refusal::StartCancelled` says it.
@@ -366,7 +366,20 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             repo
         ),
         Refusal::NoWorktree { key } => status_text!(
-            "{} has no worktree on this machine, so its checks cannot run here",
+            "{} has no worktree on this machine, so there is nothing to check or to report here",
+            key
+        ),
+        Refusal::NeedsReport { key } => status_text!(
+            "{} came from the main machine of its board, which needs a Completion Report",
+            key
+        ),
+        Refusal::NotStartedYet { key } => status_text!(
+            "no agent has started to work on {} yet, so there is nothing to report",
+            key
+        ),
+        Refusal::NotWaitedFor { key } => status_text!(
+            "the main machine does not wait for {} from here any more; \
+             what was committed stays on its branch",
             key
         ),
         Refusal::NoBaseBranch { repo } => status_text!(
@@ -624,8 +637,25 @@ mod tests {
             ),
             (
                 Refusal::NoWorktree { key: key() },
-                "S-1 has no worktree on this machine, so its checks cannot run here",
-                "S-1 在这台机器上没有 worktree，无法在这里运行校验",
+                "S-1 has no worktree on this machine, so there is nothing to check or to report \
+                 here",
+                "S-1 在这台机器上没有 worktree，这里没有可以校验或报告的内容",
+            ),
+            (
+                Refusal::NeedsReport { key: key() },
+                "S-1 came from the main machine of its board, which needs a Completion Report",
+                "S-1 来自看板的主机，主机需要一份完工报告",
+            ),
+            (
+                Refusal::NotStartedYet { key: key() },
+                "no agent has started to work on S-1 yet, so there is nothing to report",
+                "还没有 Agent 开始做 S-1，没有可以报告的内容",
+            ),
+            (
+                Refusal::NotWaitedFor { key: key() },
+                "the main machine does not wait for S-1 from here any more; \
+                 what was committed stays on its branch",
+                "主机不再等待这台机器上的 S-1；已提交的内容保留在它的分支上",
             ),
             (
                 Refusal::NoBaseBranch { repo: repo() },

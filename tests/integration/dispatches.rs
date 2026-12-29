@@ -4,6 +4,7 @@
 use rusqlite::Connection;
 use serde_json::Value;
 
+use crate::common::{git_init, git_run};
 use crate::messages::main_machine;
 use crate::test_dispatch::{self, TestDispatch, dispatched, received};
 use crate::test_hub::TestHub;
@@ -82,6 +83,12 @@ fn the_other_machine_leaves_the_review_to_the_main_machine() {
     let hub = TestHub::start();
     let (_mac, dispatch) = mac_with_an_item_at_mini(&hub);
     let mini = mini_with_the_item(&dispatch);
+    let repo = mini.path("demo");
+    git_init(&repo);
+    git_run(
+        &repo,
+        &["worktree", "add", "-q", "-b", "scrum/demo/s-1", "../s-1"],
+    );
     mini.configure("[review]\nauto = true\n");
     mini.ok(&["item", "new", "own"]);
     for status in ["ready", "in-progress"] {

@@ -30,6 +30,10 @@ pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
 pub const ASSIGNED: &str = "assigned to {}";
 pub const REASSIGNED: &str = "reassigned from {} to {}";
 pub const UNASSIGNED: &str = "no longer assigned to {}";
+/// A Completion Report for an earlier Dispatch: the Machine, the commit, where that is kept,
+/// and the summary.
+pub const LATE_REPORT: &str = "{} has reported {} for an earlier dispatch; it is kept at {}: {}";
+pub const UNUSABLE_REPORT: &str = "the report from {} cannot be used: {}";
 pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
 
 impl EventKind {
@@ -84,6 +88,7 @@ impl EventKind {
             Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
             Self::TabLeftOpen => vec![LEFT_OPEN],
+            Self::ReportNotUsed => vec![LATE_REPORT, UNUSABLE_REPORT],
             _ => Vec::new(),
         }
     }

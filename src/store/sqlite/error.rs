@@ -192,6 +192,10 @@ pub enum StoreError {
     #[error("{key} has been dispatched to {machine}")]
     Dispatched { key: String, machine: String },
 
+    /// What is here of the item says nothing about the work on it.
+    #[error("{key} is being worked on at {machine}, so its checks run there")]
+    CheckedElsewhere { key: String, machine: String },
+
     /// Only what is shared can be dispatched.
     #[error("the board of {0} is not shared with other machines")]
     BoardNotShared(String),

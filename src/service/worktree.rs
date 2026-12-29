@@ -73,16 +73,29 @@ pub fn uncommitted_review_warning(
     }
 
     let branch = super::start::worktree_branch(board, item);
-    let (path, dirty) = worktree_state(repo, &branch)?;
-    if !dirty {
-        return None;
-    }
+    let worktree = branch_worktree(repo, &branch)?;
+    worktree.uncommitted(&item.key).ok()?
+}
 
-    Some(format!(
-        "{} worktree has uncommitted changes ({}); commit them before Review so the reviewer diff and finalize merge include them",
-        item.key,
-        path.display()
-    ))
+/// The linked worktree that a branch is checked out in.
+pub(super) struct BranchWorktree(PathBuf);
+
+pub(super) fn branch_worktree(repo: &Path, branch: &str) -> Option<BranchWorktree> {
+    find_worktree_path(&worktree_listing(repo)?, branch).map(BranchWorktree)
+}
+
+impl BranchWorktree {
+    /// What to tell whoever reports the item `key` while this holds more than commits. `None`
+    /// if it does not.
+    pub fn uncommitted(&self, key: &str) -> anyhow::Result<Option<String>> {
+        let Self(path) = self;
+        Ok((!is_clean(path)?).then(|| {
+            format!(
+                "{key} worktree has uncommitted changes ({}); commit them before Review so the reviewer diff and finalize merge include them",
+                path.display()
+            )
+        }))
+    }
 }
 
 /// The linked worktree checkout of an item's branch, if one exists.
@@ -192,17 +205,7 @@ pub(super) fn local_branch_exists(repo: &Path, branch: &str) -> bool {
     .is_ok_and(|output| output.status.success())
 }
 
-/// The path and dirtiness of the linked worktree checked out on `branch`.
-///
-/// `None` means no such worktree or Git failed; a warning is not worth
-/// reporting when the checkout cannot be inspected.
-fn worktree_state(repo: &Path, branch: &str) -> Option<(PathBuf, bool)> {
-    let listing = worktree_listing(repo)?;
-    let path = find_worktree_path(&listing, branch)?;
-    let dirty = !is_clean(&path).ok()?;
-    Some((path, dirty))
-}
-
+/// What `git worktree list` says, or `None` if Git failed.
 fn worktree_listing(repo: &Path) -> Option<String> {
     let list = || {
         let output = git(repo, &["worktree", "list", "--porcelain"]).ok()?;
@@ -368,16 +371,23 @@ detached
                 worktree.to_str().expect("utf8"),
             ],
         );
-        let (reported, dirty) = worktree_state(&repo, "scrum/demo/s-12").expect("worktree state");
-        assert!(!dirty);
+        let state = branch_worktree(&repo, "scrum/demo/s-12").expect("a worktree");
+        assert_eq!(state.uncommitted("S-12").expect("status"), None);
         assert_eq!(
-            std::fs::canonicalize(reported).expect("canonical state"),
+            std::fs::canonicalize(&state.0).expect("canonical state"),
             std::fs::canonicalize(&worktree).expect("canonical worktree")
         );
 
         std::fs::write(worktree.join("untracked.txt"), "two\n").expect("write");
-        let (_, dirty) = worktree_state(&repo, "scrum/demo/s-12").expect("worktree state");
-        assert!(dirty);
+        let warning = state
+            .uncommitted("S-12")
+            .expect("status")
+            .expect("a warning");
+        assert!(warning.starts_with("S-12 worktree has uncommitted changes ("));
+        assert!(
+            branch_worktree(&repo, "main").is_none(),
+            "the main checkout"
+        );
     }
 
     #[test]

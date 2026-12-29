@@ -5,16 +5,8 @@
 //! the Completion Report. From there on, Automatic Review, the Merge Queue and the Finalizer
 //! treat the item like one whose agent was at work here.
 //!
-//! [`super::bundle`] receives the commits. Whether a report still counts is up to the caller.
-
-// It has to go as soon as nothing here is unused any more: the compiler insists on that.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "S-115 is the first item that receives a Completion Report from another Machine"
-    )
-)]
+//! [`super::bundle`] receives the commits, and [`super::arrived_reports`] calls both for each
+//! report that arrives.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -41,7 +33,8 @@ use crate::store::{IncomingReport, NewReport, RecordedReport, Store, StoreError}
 /// This can take minutes, because it prepares the worktree. Whatever interrupts it, it can be
 /// repeated with the same report until it succeeds, and also after that: the message in the
 /// report tells it what is done. The item only enters Review once its worktree is at the
-/// commit.
+/// commit. [`StoreError::DispatchOver`] if the report belongs to a Dispatch that does not count
+/// any more.
 ///
 /// If the worktree cannot be prepared, the item is in Review all the same, and it is the
 /// human's turn. Repeating this prepares it again and then goes on.
@@ -76,6 +69,7 @@ pub fn take_in(
         }
         Some(_) => {}
         None => {
+            guard_dispatch(store, &item, report.dispatch)?;
             guard_report(store, &item)?;
             warnings.extend(move_branch(board, &item, repo, commit)?);
         }
@@ -102,6 +96,34 @@ pub fn take_in(
     Ok(outcome)
 }
 
+/// Go on with an item that is in Review with a report from another Machine, and whose worktree
+/// could not be prepared then. `None` if there is none like that.
+///
+/// Whoever has seen to it may have committed something to the item's branch. That is what
+/// counts now.
+pub(super) fn prepare_again(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<Option<MoveOutcome>> {
+    let Some((message, summary)) = store.unsettled_report(item)? else {
+        return Ok(None);
+    };
+    let repo = board.repo_root.as_deref().map(Path::new);
+    let Some(commit) = repo.and_then(|repo| tip(board, item, repo)) else {
+        return Ok(None);
+    };
+    let report = IncomingReport {
+        message: &message,
+        // Both only matter for a report that is not on record yet.
+        dispatch: "",
+        checks: &[],
+        report: NewReport::from(summary.as_str()),
+    };
+    take_in(store, board, config, &item.key, &commit, report).map(Some)
+}
+
 /// Whether nothing is left to do for a report that is on record: the item was handed on to its
 /// review, or somebody has gone on with it in the meantime.
 fn is_over(
@@ -126,9 +148,18 @@ fn is_over(
         || tip(board, item, repo).as_deref() != Some(commit))
 }
 
+/// Whether the item is still at the Machine that it was given to with this Dispatch.
+fn guard_dispatch(store: &Store, item: &Item, dispatch: &str) -> Result<(), StoreError> {
+    let open = store.open_dispatch(item.id)?;
+    match open.is_some_and(|open| open.id == dispatch) {
+        true => Ok(()),
+        false => Err(StoreError::DispatchOver(dispatch.to_string())),
+    }
+}
+
 /// Whether a Completion Report can move `item` to Review now. This has to be clear before its
 /// branch moves.
-fn guard_report(store: &Store, item: &Item) -> Result<(), StoreError> {
+pub(super) fn guard_report(store: &Store, item: &Item) -> Result<(), StoreError> {
     if item.status != Status::Review {
         ensure_transition(item.status, Status::Review)?;
     }
@@ -282,9 +313,8 @@ mod tests {
     use crate::service::auto_review::{self, CheckRun, Notice, check_item, run_steps};
     use crate::service::bundle::{Bundle, Destination, pack, receive};
     use crate::service::finalize::finish_finalize;
-    use crate::service::moves::tests::new_item;
     use crate::service::notify::your_turns;
-    use crate::store::EntryVerdicts;
+    use crate::store::{EntryVerdicts, dispatched_to_mini};
     use crate::test_script::write_script;
 
     /// The only worktree is next to this script. No workspace stays open, and no agent says
@@ -348,6 +378,8 @@ esac
         store: Store,
         board: Board,
         config: Config,
+        /// The number of the Dispatch.
+        dispatch: String,
     }
 
     /// What the other Machine says, apart from the commit.
@@ -389,12 +421,7 @@ esac
             let board = store
                 .get_or_create_board("demo", "Demo", Some(&main))
                 .expect("board");
-            store
-                .create_item(board.id, &new_item("work"), None)
-                .expect("item");
-            for status in [Status::Ready, Status::InProgress] {
-                store.move_item(board.id, "S-1", status).expect("move");
-            }
+            let dispatch = dispatched_to_mini(&mut store, &board).id;
             let mut machines = Self {
                 config: Config::default(),
                 dir,
@@ -402,6 +429,7 @@ esac
                 other,
                 store,
                 board,
+                dispatch,
             };
             machines.configure(settings);
             machines
@@ -470,6 +498,7 @@ esac
             let follow_ups: Vec<String> = said.follow_ups.iter().map(ToString::to_string).collect();
             let report = IncomingReport {
                 message: said.message,
+                dispatch: &self.dispatch,
                 report: NewReport {
                     summary: "It is done",
                     follow_ups: &follow_ups,
@@ -834,6 +863,7 @@ esac
                 let follow_ups = said.follow_ups.iter().map(ToString::to_string);
                 let report = IncomingReport {
                     message: said.message,
+                    dispatch: &machines.dispatch,
                     report: NewReport {
                         summary: "It is done",
                         follow_ups: &follow_ups.collect::<Vec<_>>(),
@@ -973,6 +1003,7 @@ esac
         let done = machines.send();
         let blank = IncomingReport {
             message: "m-1",
+            dispatch: &machines.dispatch,
             report: NewReport::from(" \n"),
             checks: &[],
         };
