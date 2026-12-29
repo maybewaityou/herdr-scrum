@@ -26,13 +26,6 @@ const FURTHEST: usize = 4096;
 ///
 /// This has to happen when this computer joins the board, and whenever new commits have
 /// arrived. It only writes the message: nobody waits for the Hub.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "S-110 is the item that lets a Machine join a board"
-    )
-)]
 pub fn tell_commits(
     store: &mut Store,
     config: &Config,

@@ -15,6 +15,7 @@ use anyhow::{Context, anyhow, bail};
 use jiff::SignedDuration;
 
 use super::file_lock::FileLock;
+use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
 use super::messages::{Exchange, Handler, Handlers};
 use super::notify::{notification_title, notify};
@@ -28,8 +29,8 @@ pub use crate::hub::PROTOCOL;
 use crate::store::Store;
 
 /// How long one command or one step of the Background Timer deals with the Hub at most.
-/// A Hub that does not answer must not hold up anything else. Messages and copies of Shared
-/// Boards have more time after that.
+/// A Hub that does not answer must not hold up anything else. Messages and copies of boards
+/// have more time after that.
 pub(super) const LIMIT: Duration = Duration::from_secs(5);
 
 /// How soon to come back to a step that another process is in the middle of, or that has not
@@ -48,6 +49,8 @@ pub struct HubStatus {
     pub link: Option<HubLink>,
     /// The boards that this computer shares, and how it goes with the copies of them.
     pub shared: Vec<SharedBoard>,
+    /// Those of other Machines that it has joined, and the copies of them here.
+    pub joined: Vec<JoinedStatus>,
     /// Why there is no answer now.
     pub problem: Option<HubError>,
     /// By how much the clock of this computer is ahead, if that is too much.
@@ -125,6 +128,7 @@ fn credentials(store: &mut Store) -> anyhow::Result<Option<Credentials>> {
     let credentials = load(&path)?;
     if credentials.is_none() && store.hub()?.is_some() {
         store.forget_hub()?;
+        forget_copies(store);
     }
     Ok(credentials)
 }
@@ -206,6 +210,7 @@ pub fn disconnect(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
     }
     live_connection::forget(store);
     store.forget_hub()?;
+    forget_copies(store);
     Ok(link)
 }
 
@@ -289,7 +294,11 @@ fn guard_first(link: &HubLink) -> anyhow::Result<()> {
 }
 
 /// Get the list of the Machines for a command, and record it.
-fn refresh(store: &mut Store, link: &HubLink, hub: &Hub) -> anyhow::Result<Vec<Machine>> {
+pub(super) fn refresh(
+    store: &mut Store,
+    link: &HubLink,
+    hub: &Hub,
+) -> anyhow::Result<Vec<Machine>> {
     let machines = hub
         .machines()
         .inspect_err(|error| record_stop(store, Some(link), error))?;
@@ -315,8 +324,9 @@ fn may_try_again(stop: HubStop) -> bool {
 }
 
 /// The step that keeps this computer up to date: say that it is online, see which other
-/// Machines are, exchange messages with them, and give the Hub a copy of each Shared Board that
-/// one of them has open. Whoever does it again only repeats what does no harm.
+/// Machines are, exchange messages with them, give the Hub a copy of each Shared Board that
+/// one of them has open, and get the copies of those of others that are open here. Whoever does
+/// it again only repeats what does no harm.
 ///
 /// Returns how soon it has to be done again, `None` for as usual, after a minute. Only the
 /// Live Connection can keep to that.
@@ -355,12 +365,13 @@ pub(super) fn check_in_with(
                 return Ok(None);
             }
             let mut exchange = Exchange::new(store, &hub, &credentials, id, config, handler)?;
-            // Messages do not wait for copies. What is wrong with them does not keep the other
-            // Machines from seeing the boards either.
+            // Messages do not wait for copies. What is wrong with one of these does not keep
+            // the others from being done.
             let messages = exchange.run(store);
-            let copies = hand_over_copies(store, &mut exchange);
-            let (messages, copies) = (messages?, copies?);
-            Ok(messages.into_iter().chain(copies).min())
+            let handed_over = hand_over_copies(store, &mut exchange);
+            let fetched = fetch_copies(store, &mut exchange);
+            let next = [messages?, handed_over?, fetched?];
+            Ok(next.into_iter().flatten().min())
         }
         Err(error) => {
             record_stop(store, link.as_ref(), &error);
@@ -375,7 +386,7 @@ pub(super) fn check_in_with(
 }
 
 /// Wait for another process to finish its step. `None` if that takes longer than `limit`.
-fn lock_step(store: &Store, limit: Duration) -> anyhow::Result<Option<FileLock>> {
+pub(super) fn lock_step(store: &Store, limit: Duration) -> anyhow::Result<Option<FileLock>> {
     let path = store.path().context("the connection belongs to a file")?;
     let path = path.with_extension("hub-step.lock");
     let lock = File::create(&path)
@@ -408,10 +419,12 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
             (Some(error), None)
         }
     };
+    let joined = joined_boards::statuses(store, &credentials)?;
     Ok(Some(HubStatus {
         url: credentials.url,
         link: store.hub()?,
         shared: store.shared_boards()?,
+        joined,
         problem,
         clock_ahead: clock_ahead.filter(|ahead| ahead.abs() > MAX_CLOCK_DIFFERENCE),
         live: live_connection::status(store),
@@ -420,7 +433,7 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use std::fs;

@@ -189,7 +189,7 @@ pub(super) fn status_at(database: &Path) -> LiveStatus {
     }
 }
 
-pub(super) fn status(store: &Store) -> LiveStatus {
+pub fn status(store: &Store) -> LiveStatus {
     // Only a database in memory has no path, and that is never connected.
     status_at(store.path().unwrap_or(Path::new("")))
 }

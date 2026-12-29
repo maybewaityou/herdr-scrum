@@ -116,14 +116,21 @@ enum Target {
 impl Target {
     /// The boards as they are now. Every poll asks anew, because a board can be deleted
     /// at any time; for a single one, that is the error [`BoardDeleted`].
+    ///
+    /// Those with the board of another Machine in their place are left out. It is that
+    /// Machine that carries over the agents, closes the sprint and sends the reminders, and
+    /// what this computer has there of its own is out of sight.
     fn boards(&self, store: &Store) -> anyhow::Result<Vec<Board>> {
-        match self {
+        let mut boards = match self {
             Target::Board(board) if !store.has_board(board)? => {
-                Err(BoardDeleted(board.slug.clone()).into())
+                return Err(BoardDeleted(board.slug.clone()).into());
             }
-            Target::Board(board) => Ok(vec![(**board).clone()]),
-            Target::AllBoards => Ok(store.list_boards()?),
-        }
+            Target::Board(board) => vec![(**board).clone()],
+            Target::AllBoards => store.list_boards()?,
+        };
+        let joined = store.joined_boards()?;
+        boards.retain(|board| !joined.iter().any(|it| it.board_id == board.id));
+        Ok(boards)
     }
 
     /// The board name shown in output; only needed when one process covers

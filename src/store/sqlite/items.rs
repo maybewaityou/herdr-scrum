@@ -319,6 +319,12 @@ impl Store {
         Ok(has_items)
     }
 
+    /// How many items the board has, those that are over or archived included.
+    pub fn count_items(&self, board_id: i64) -> Result<i64, StoreError> {
+        let count = "SELECT COUNT(*) FROM item WHERE board_id = ?1";
+        Ok(self.conn.query_row(count, [board_id], |row| row.get(0))?)
+    }
+
     pub fn list_items(&self, board_id: i64, filter: ItemFilter) -> Result<Vec<Item>, StoreError> {
         let current_sprint_id = self.current_sprint(board_id)?.map(|sprint| sprint.id);
         let sprint_mode = match filter.sprint {

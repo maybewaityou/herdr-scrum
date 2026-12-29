@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::agents::this_server;
 use super::error::StoreError;
+use super::joined_boards::{guard_not_joined, guard_repo_not_joined};
 use super::{Store, now_rfc3339};
 use crate::domain::Board;
 
@@ -58,6 +59,23 @@ fn free_slug(conn: &Connection, slug: &str) -> rusqlite::Result<String> {
     Ok(free)
 }
 
+/// Make a board in this transaction. If another board has `slug`, it gets the first free one
+/// of `<slug>-2`, `<slug>-3` and so on. Returns its id and its slug.
+pub(super) fn new_board(
+    conn: &Connection,
+    slug: &str,
+    name: &str,
+    repo_root: Option<&str>,
+) -> rusqlite::Result<(i64, String)> {
+    let slug = free_slug(conn, slug)?;
+    conn.execute(
+        "INSERT INTO board (slug, name, repo_root, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![slug, name, repo_root, creation_time()],
+    )?;
+    Ok((conn.last_insert_rowid(), slug))
+}
+
 impl Store {
     /// The board recorded for `repo_root`, or a new one. That gets `slug`, or if
     /// another board has it, the first free one of `<slug>-2`, `<slug>-3` and so on.
@@ -88,12 +106,7 @@ impl Store {
             return Ok(board);
         }
 
-        let slug = free_slug(&tx, slug)?;
-        tx.execute(
-            "INSERT INTO board (slug, name, repo_root, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![slug, name, repo_root, creation_time()],
-        )?;
+        let (_, slug) = new_board(&tx, slug, name, repo_root.as_deref())?;
         tx.commit()?;
 
         self.board_by_slug(&slug)?
@@ -244,7 +257,8 @@ impl Store {
             .ok_or_else(|| StoreError::BoardNotFound(board_id.to_string()))
     }
 
-    /// Hide a board from repository auto-resolution. Its data is untouched.
+    /// Hide a board from repository auto-resolution. Its data is untouched. Refused while it
+    /// shows the board of another Machine.
     pub fn archive_board(&mut self, board_id: i64) -> Result<Board, StoreError> {
         let board = self
             .board_by_id(board_id)?
@@ -252,6 +266,7 @@ impl Store {
         if board.archived_at.is_some() {
             return Ok(board);
         }
+        guard_not_joined(&self.conn, board_id)?;
         let now = now_rfc3339();
         self.conn.execute(
             "UPDATE board SET archived_at = ?1 WHERE id = ?2",
@@ -261,6 +276,7 @@ impl Store {
             .ok_or_else(|| StoreError::BoardNotFound(board_id.to_string()))
     }
 
+    /// Refused while its repository shows the board of another Machine.
     pub fn unarchive_board(&mut self, board_id: i64) -> Result<Board, StoreError> {
         let board = self
             .board_by_id(board_id)?
@@ -268,6 +284,7 @@ impl Store {
         if board.archived_at.is_none() {
             return Ok(board);
         }
+        guard_repo_not_joined(&self.conn, board_id)?;
         self.conn.execute(
             "UPDATE board SET archived_at = NULL WHERE id = ?1",
             params![board_id],

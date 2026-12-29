@@ -26,6 +26,7 @@ const NO: Key = ("n/Esc", "Cancel");
 /// that closes it or goes one step back. `scrolls` says whether it has more text
 /// than it can show.
 pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec<Hint>, Hint) {
+    let is_joined = view.joined.is_some();
     let reload = overlay_key(&view.keymap, KeyAction::Reload);
     let help = overlay_key(&view.keymap, KeyAction::Help);
     let close_help = help.map_or("Esc".to_string(), |key| format!("{key}/Esc"));
@@ -46,10 +47,11 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         Modal::SprintReview => sprint_review_keys(view),
         Modal::Retro => retro_keys(view),
         Modal::FollowUps => follow_up_keys(view),
-        Modal::Standup => (
-            vec![("w", "Write Markdown"), SCROLL, ("r", "Refresh")],
-            CLOSE,
-        ),
+        Modal::Standup => {
+            let write = (!is_joined).then_some(("w", "Write Markdown"));
+            let keys = write.into_iter().chain([SCROLL, ("r", "Refresh")]);
+            (keys.collect(), CLOSE)
+        }
         Modal::ItemDetail => {
             let refresh = reload.as_deref().map(|key| (key, "Refresh"));
             ([SCROLL].into_iter().chain(refresh).collect(), CLOSE)
@@ -221,6 +223,9 @@ fn sprint_review_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
     if review.is_some_and(|review| review.existing.is_some()) {
         return existing_document_keys();
     }
+    if view.joined.is_some() {
+        return (vec![SCROLL, ("r", "Refresh")], CLOSE);
+    }
     let keys = vec![
         ("a", "Add feedback"),
         ("w", "Write docs/review"),
@@ -234,6 +239,9 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
     let retro = view.retro.as_ref();
     if retro.is_some_and(|retro| retro.existing.is_some()) {
         return existing_document_keys();
+    }
+    if view.joined.is_some() {
+        return (vec![SCROLL, ("r", "Refresh")], CLOSE);
     }
     let mut keys = Vec::new();
     if !retro.is_some_and(|retro| retro.work.drafting) {
@@ -251,6 +259,9 @@ fn follow_up_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
     let mut keys = Vec::new();
     if view.selected_follow_up().is_some() {
         keys = vec![("n", "New item from it"), ("x", "Dismiss"), CHOOSE];
+        if view.joined.is_some() {
+            keys = vec![CHOOSE];
+        }
     }
     let all = view.follow_up_list.as_ref().is_some_and(|list| list.all);
     let show = if all { "Open only" } else { "Show all" };
@@ -899,6 +910,23 @@ pub(super) mod tests {
     }
 
     /// What came of the last key took the place of the hints before.
+    /// On the board of another Machine, nothing is offered that is refused there.
+    #[test]
+    fn a_joined_board_only_offers_what_can_be_looked_at() {
+        for (modal, expected) in [
+            (Modal::SprintReview, "r Refresh  • Esc Close"),
+            (Modal::Retro, "↑/↓ Scroll  • r Refresh  • Esc Close"),
+            (Modal::Standup, "r Refresh  • Esc Close"),
+            (Modal::FollowUps, "↑/↓ Choose  • a Show all  • Esc Close"),
+        ] {
+            let mut view = opened(modal);
+            let own = footer(&view);
+            show_joined(&mut view, "mac");
+            assert_eq!(footer(&view).trim(), expected, "{modal:?}");
+            assert_ne!(footer(&view), own, "{modal:?}");
+        }
+    }
+
     #[test]
     fn a_message_in_an_overlay_leaves_the_keys_alone() {
         let message = || Some(StatusText::verbatim("wrote docs/s1.md"));

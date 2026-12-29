@@ -13,7 +13,7 @@ use jiff::ZonedDateTime;
 
 use crate::config::{Config, WorkspaceMode, unsaved_dir};
 use crate::domain::{Board, Item, Message, Status};
-use crate::herdr::Herdr;
+use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review::{self, Progress};
 use crate::service::moves;
 use crate::service::queue;
@@ -38,6 +38,9 @@ mod forms;
 mod input;
 mod item_moves;
 mod items;
+mod joined;
+#[cfg(test)]
+mod joined_tests;
 mod keymap;
 mod keys;
 mod machines;
@@ -76,14 +79,16 @@ pub use self::targets::{FormField, Target};
 #[cfg(test)]
 pub use self::view::BoardList;
 pub use self::view::{
-    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView, Lasted,
-    ListedBoard, Modal, NoCards, PlannerPreview, PromptPreview, RetroView, SprintEventPrompt,
-    SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup, SwimlaneView,
+    BoardColumn, BoardView, BurndownView, CfdView, ChatRole, ColumnScroll, ItemDetailView,
+    JoinedView, Lasted, ListedBoard, Modal, NoCards, PlannerPreview, PromptPreview, RetroView,
+    SprintEventPrompt, SprintHistory, SprintReviewView, SprintView, StandupView, SwimlaneGroup,
+    SwimlaneView,
 };
 
 use self::agents::StartReport;
 use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
+use self::joined::{Joined, ListedCopies};
 use self::mouse::{Click, Scroll};
 use self::rework::ReworkDraft;
 use self::view::RetroWork;
@@ -224,6 +229,11 @@ pub struct App {
     data_version: Option<i64>,
     /// `None` for a development build, which no update replaces.
     running_build: Option<RunningBuild>,
+    /// Set if this is the board of another Machine. `store` and `board` are its copy then,
+    /// and must not be mistaken for those of this computer: see [`Self::local`] and
+    /// [`Self::own_board`].
+    joined: Option<Box<Joined>>,
+    listed_copies: ListedCopies,
     /// Board id -> a board that was open here before, as the human left it. Only the
     /// one that is open has any. See [`boards`].
     left: HashMap<i64, App>,
@@ -293,6 +303,8 @@ impl App {
             last_refresh: Instant::now(),
             data_version: None,
             running_build: None,
+            joined: None,
+            listed_copies: ListedCopies::default(),
             left: HashMap::new(),
             is_left: false,
             has_arrived: false,
@@ -310,7 +322,7 @@ impl App {
     /// start does both. Returns whether there may be anything new to show. Called
     /// before each draw.
     pub fn reload_if_changed(&mut self) -> bool {
-        let changed = self.db_changed();
+        let changed = self.db_changed() || self.has_new_copy();
         let reloads = std::mem::take(&mut self.reload_requested) || changed;
         if reloads {
             self.reload();
@@ -323,7 +335,7 @@ impl App {
     /// True when another connection has written since the last reload began.
     fn db_changed(&self) -> bool {
         // An error says nothing about changes; the next regular reload shows it.
-        self.store
+        self.local()
             .data_version()
             .is_ok_and(|version| self.data_version != Some(version))
     }
@@ -353,7 +365,10 @@ impl App {
         self.view.hub = self.store.hub()?;
         self.view.work_by_machine = self.store.work_by_machine(self.board.id)?;
         self.view.shared = self.store.shared_board(self.board.id)?;
-        self.view.unsaved = unsaved_items(&unsaved_dir(), &self.board, &self.view.items);
+        // What is kept here was written about a board of this computer.
+        if !self.is_joined() {
+            self.view.unsaved = unsaved_items(&unsaved_dir(), &self.board, &self.view.items);
+        }
         let sprint = self.view.viewed_sprint();
         let progress = sprint.map(|sprint| self.store.sprint_progress(sprint));
         self.view.progress = progress.transpose()?;
@@ -429,7 +444,8 @@ impl App {
     pub fn reload(&mut self) {
         // Before anything is read: the calls to Herdr below take time, and what
         // others write meanwhile has to cause another reload.
-        self.data_version = self.store.data_version().ok();
+        let data_version = self.local().data_version().ok();
+        self.data_version = data_version;
         self.let_go_of_deleted_boards();
         if self.view.is_deleted {
             // Only the list of the others goes on.
@@ -439,6 +455,10 @@ impl App {
             self.last_refresh = Instant::now();
             return;
         }
+        let mut problems = Vec::new();
+        problems.extend(self.follow_joined());
+        // It may be another board now.
+        self.data_version = data_version;
         let herdr = Herdr::new();
         if self.view.herdr_version.is_empty() || self.view.herdr_version.starts_with("error:") {
             self.view.herdr_version = herdr
@@ -446,16 +466,67 @@ impl App {
                 .unwrap_or_else(|error| format!("error: {error}"));
         }
 
-        let mut problems = Vec::new();
-
         if let Some(problem) = self.reload_config() {
             problems.push(problem);
         }
 
+        let agents = if self.is_joined() {
+            // All that belongs to its agents happens on the Main Machine. The panes here can
+            // have the same ids as theirs.
+            let build = self.running_build.as_ref();
+            if let Some(Ok(replaced)) = build.map(|build| build.is_replaced(&herdr)) {
+                self.view.new_version = replaced;
+            }
+            Vec::new()
+        } else {
+            self.go_on_with_work(&herdr, &mut problems)
+        };
+        self.load_board(&agents, &mut problems);
+        if !self.is_joined() {
+            // Review, finalize and check tabs outlive their round unless somebody closes
+            // them; do it here (outside those tabs) instead of inside the round's
+            // own command, which would terminate itself.
+            if let Err(error) = cleanup_finished_rounds(&mut self.store, &herdr, &self.board) {
+                problems.push(status_text!("round cleanup: {}", format_args!("{error:#}")));
+            }
+            // Best effort: the board stays usable if a snapshot cannot be written.
+            let _ = self.store.snapshot_sprint(self.board.id);
+            refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
+        }
+
+        self.view.notice_is_error = !problems.is_empty();
+        self.view.notice = if problems.is_empty() {
+            self.wip_notice()
+        } else {
+            StatusText::joined(&problems, " | ")
+        };
+        self.view.clamp_selection();
+        if let Some(key) = self.pending_select.take() {
+            self.select_item(&key);
+        }
+        // Keep the optimistic badges in sync with workers that may have died
+        // without sending a result.
+        self.view
+            .pending
+            .retain(|key, _| self.starting.contains_key(key));
+        // An open detail overlay is a snapshot; refresh it once when an async
+        // review/finalize round changes state so the verdict appears in place.
+        if let Some(item_id) = self.view.item_detail.as_ref().map(|detail| detail.item.id) {
+            let stamp = self.detail_stamp_for(item_id);
+            if self.detail_stamp.as_deref() != Some(stamp.as_str()) {
+                self.refresh_item_detail(true);
+            }
+        }
+        self.view.clamp_details_scroll();
+        self.last_refresh = Instant::now();
+    }
+
+    /// Carry over what the agents did, and do what follows from that and from the date. This
+    /// is what changes a board without the human. Returns the agents that Herdr has now.
+    fn go_on_with_work(&mut self, herdr: &Herdr, problems: &mut Vec<StatusText>) -> Vec<Agent> {
         // Side by side: neither depends on the other, and if Herdr hangs, the board
         // waits for both of them only once.
         let (synced, replaced) = std::thread::scope(|scope| {
-            let herdr = &herdr;
             let build = self.running_build.as_ref();
             let replaced = build.map(|build| scope.spawn(move || build.is_replaced(herdr)));
             let synced = sync_agents(&mut self.store, herdr, std::slice::from_ref(&self.board));
@@ -472,7 +543,7 @@ impl App {
                         Ok(changes) => {
                             problems.extend(changes.stopped_finalizers().map(StatusText::verbatim));
                             refresh_changed_badges(
-                                &herdr,
+                                herdr,
                                 &self.store,
                                 &self.board,
                                 &changes.items,
@@ -486,14 +557,14 @@ impl App {
                 }
                 let (store, board, config) = (&mut self.store, &self.board, &self.config);
                 let mut progress = Progress::default();
-                match auto_review::advance(store, &herdr, board, config, &sync.updates) {
+                match auto_review::advance(store, herdr, board, config, &sync.updates) {
                     Ok(reviews) => progress = reviews,
                     Err(error) => problems.push(status_text!(
                         "Automatic Review: {}",
                         format_args!("{error:#}")
                     )),
                 }
-                progress.append(queue::advance(store, &herdr, board, config));
+                progress.append(queue::advance(store, herdr, board, config));
                 // The cards show what goes well.
                 let notices = progress.notices.iter().filter(|it| it.is_problem());
                 problems.extend(notices.map(|it| StatusText::verbatim(it.to_string())));
@@ -518,7 +589,7 @@ impl App {
                 let mut message = StatusText::verbatim(outcome.message());
                 if let crate::service::flow::TimeboxOutcome::Closed(summary) = &outcome {
                     let mode = self.workspace_mode();
-                    let left_open = release_items(&herdr, &self.store, &summary.carryover, mode);
+                    let left_open = release_items(herdr, &self.store, &summary.carryover, mode);
                     message.push_left_open(&left_open);
                     self.ask_about_events(&summary.sprint);
                 }
@@ -528,11 +599,16 @@ impl App {
             Ok(_) => {}
             Err(error) => problems.push(status_text!("timebox: {}", format_args!("{error:#}"))),
         }
+        agents
+    }
 
+    /// Read everything that is on the screen. `agents` are those that Herdr has.
+    fn load_board(&mut self, agents: &[Agent], problems: &mut Vec<StatusText>) {
         match self.store.current_sprint(self.board.id) {
             Ok(sprint) => {
                 let before = std::mem::replace(&mut self.view.sprint, sprint);
                 let active = self.view.sprint.as_ref().map(|sprint| sprint.id);
+                let before = before.filter(|_| !self.is_joined());
                 if let Some(before) = before.filter(|before| Some(before.id) != active) {
                     self.ask_if_closed(before.id);
                 }
@@ -554,7 +630,7 @@ impl App {
             problems.push(status_text!("items: {}", error));
         }
         // Not before: what is done above can bring an item another agent.
-        match agent_statuses(&self.store, &self.board, &agents) {
+        match agent_statuses(&self.store, &self.board, agents) {
             Ok(statuses) => self.view.agent_status = statuses,
             Err(error) => problems.push(status_text!("agents: {}", error)),
         }
@@ -647,12 +723,6 @@ impl App {
                 }
             }
         }
-        // Review, finalize and check tabs outlive their round unless somebody closes
-        // them; do it here (outside those tabs) instead of inside the round's
-        // own command, which would terminate itself.
-        if let Err(error) = cleanup_finished_rounds(&mut self.store, &herdr, &self.board) {
-            problems.push(status_text!("round cleanup: {}", format_args!("{error:#}")));
-        }
         self.view
             .marked
             .retain(|key| self.view.items.iter().any(|item| &item.key == key));
@@ -660,9 +730,6 @@ impl App {
             Ok(dependencies) => self.view.dependencies = dependencies,
             Err(error) => problems.push(status_text!("dependencies: {}", error)),
         }
-        // Best effort: the board stays usable if a snapshot cannot be written.
-        let _ = self.store.snapshot_sprint(self.board.id);
-        refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
 
         // Events are cached per item and loaded on demand for the selection
         // (see `ensure_selected_events`); the full board history, including
@@ -671,32 +738,6 @@ impl App {
         if let Err(error) = self.ensure_selected_events() {
             problems.push(status_text!("events: {}", error));
         }
-
-        self.view.notice_is_error = !problems.is_empty();
-        self.view.notice = if problems.is_empty() {
-            self.wip_notice()
-        } else {
-            StatusText::joined(&problems, " | ")
-        };
-        self.view.clamp_selection();
-        if let Some(key) = self.pending_select.take() {
-            self.select_item(&key);
-        }
-        // Keep the optimistic badges in sync with workers that may have died
-        // without sending a result.
-        self.view
-            .pending
-            .retain(|key, _| self.starting.contains_key(key));
-        // An open detail overlay is a snapshot; refresh it once when an async
-        // review/finalize round changes state so the verdict appears in place.
-        if let Some(item_id) = self.view.item_detail.as_ref().map(|detail| detail.item.id) {
-            let stamp = self.detail_stamp_for(item_id);
-            if self.detail_stamp.as_deref() != Some(stamp.as_str()) {
-                self.refresh_item_detail(true);
-            }
-        }
-        self.view.clamp_details_scroll();
-        self.last_refresh = Instant::now();
     }
 }
 

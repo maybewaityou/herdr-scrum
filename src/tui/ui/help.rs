@@ -46,6 +46,10 @@ fn hints(view: &BoardView) -> Vec<Hint> {
     }
     if let Some(item) = view.selected_item() {
         let mut own = item_actions(item, view.read_only());
+        if view.joined.is_some() {
+            // What it is about is on the Main Machine.
+            own.clear();
+        }
         if batch {
             // These two are about the marked items now.
             own.retain(|(action, _)| !matches!(action, KeyAction::Start | KeyAction::Move));
@@ -749,6 +753,19 @@ mod tests {
         view.show_archived = true;
         view.selected_col = Status::BOARD.len();
         assert!(footer(&view, 200).starts_with("D Changes  • ⏎ Full details  • "));
+    }
+
+    #[test]
+    fn the_footer_of_a_joined_board_only_has_keys_that_work_there() {
+        for status in Status::BOARD {
+            let mut view = view_of(status);
+            show_joined(&mut view, "mac");
+            assert_eq!(
+                footer(&view, 200),
+                "⏎ Full details  • i Details  • / Filter  • hjkl Navigate  • r Reload  \
+                 • ? Help  • q Quit"
+            );
+        }
     }
 
     #[test]

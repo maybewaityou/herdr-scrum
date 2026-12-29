@@ -71,6 +71,10 @@ struct State {
     sent: u64,
     /// If it is not the one of the protocol.
     chunk_size: Option<usize>,
+    /// How many of the next uploads arrive damaged.
+    damages: usize,
+    /// Clean up all files before the next copy is set.
+    cleans_up: bool,
     fault: Option<Fault>,
     faults: VecDeque<Fault>,
     /// For the next requests for one procedure, after that many others.
@@ -365,6 +369,16 @@ impl TestHub {
         self.state().chunk_size = Some(bytes);
     }
 
+    /// Have the next files arrive damaged, however often they are sent.
+    pub fn damage_uploads(&self, count: usize) {
+        self.state().damages = count;
+    }
+
+    /// Delete the files of all boards right before the next copy is set.
+    pub fn clean_up_before_copy(&self) {
+        self.state().cleans_up = true;
+    }
+
     /// The slugs of the Shared Boards, in the order in which they were shared.
     pub fn boards(&self) -> Vec<String> {
         let state = self.state();
@@ -393,6 +407,32 @@ impl TestHub {
     /// The copies that the Hub got of a board, oldest first. A real one only keeps the last.
     pub fn copies(&self, slug: &str) -> Vec<Copy> {
         self.with_board(slug, |board| board.copies.clone())
+    }
+
+    /// Have the Hub offer this from now on, as if the Main Machine had said so.
+    pub fn offer(&self, slug: &str, copy: Copy) {
+        self.with_board(slug, |board| board.copies.push(copy));
+    }
+
+    /// Have the Hub send this in place of the file with this SHA-256.
+    pub fn replace_file(&self, slug: &str, sha256: &str, contents: &[u8]) {
+        self.with_board(slug, |board| {
+            let file = File {
+                size: contents.len(),
+                chunk_size: contents.len(),
+                chunks: vec![Some(contents.to_vec())],
+            };
+            board.files.insert(sha256.to_string(), file);
+        });
+    }
+
+    /// The names of the machines that have joined a board, in that order.
+    pub fn joined(&self, slug: &str) -> Vec<String> {
+        let ids = self.with_board(slug, |board| board.joined.clone());
+        let state = self.state();
+        let name = |id: &String| state.machines.iter().find(|machine| machine.id == *id);
+        let machines = ids.iter().filter_map(name);
+        machines.map(|machine| machine.name.clone()).collect()
     }
 
     /// The file with this SHA-256.
@@ -659,7 +699,9 @@ fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
         Some(Fault::Message(text)) => (400, refused("BAD_REQUEST", &text, &Value::Null)),
         Some(Fault::Error { code, status, data }) => (status, refused(&code, "no", &data)),
         None => match answer(&mut shared, &request) {
-            Ok(Value::Null) => (200, json!({"code": "OK", "message": "ok"}).to_string()),
+            Ok(Value::Null) if request.procedure != "boards.getCopy" => {
+                (200, json!({"code": "OK", "message": "ok"}).to_string())
+            }
             Ok(data) => (
                 200,
                 json!({"code": "OK", "message": "ok", "data": data}).to_string(),
@@ -897,6 +939,14 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
             }
             Ok(Value::Null)
         }
+        // What is a query there is not a mutation, and the other way round.
+        (method, procedure)
+            if (procedure.starts_with("boards.") || procedure.starts_with("blobs."))
+                && (method == "GET")
+                    != ["boards.list", "boards.getCopy", "blobs.get"].contains(&procedure) =>
+        {
+            Err(Refusal(405, "METHOD_NOT_SUPPORTED", Value::Null))
+        }
         (_, procedure) if procedure.starts_with("boards.") => {
             let caller = state.machines[caller].id.clone();
             answer_about_boards(state, request, &input, &caller)
@@ -1030,11 +1080,13 @@ fn answer_about_boards(
                     "signature": copy.signature,
                 })
             });
-            // Unlike no value at all, which the answer then does not have.
             Ok(copy.unwrap_or(Value::Null))
         }
         "boards.setCopy" if !is_main => refused(403, "NOT_MAIN_MACHINE"),
         "boards.setCopy" => {
+            if std::mem::take(&mut state.cleans_up) {
+                board.files.clear();
+            }
             let copy = Copy {
                 at: now,
                 file: text("file")?,
@@ -1045,7 +1097,15 @@ fn answer_about_boards(
             if file.is_none_or(|file| !file.missing().is_empty()) {
                 return refused(412, "FILE_INCOMPLETE");
             }
+            // Of the one before, only what was said about it stays, for the tests.
+            let before = board.copies.last().map(|copy| copy.file.clone());
+            if let Some(before) = before.filter(|before| *before != copy.file) {
+                board.files.remove(&before);
+            }
             board.copies.push(copy);
+            let event = json!({ "type": "copy", "boardId": board.id });
+            let joined = board.joined.clone();
+            state.send(&event, |to| joined.iter().any(|joined| joined == to));
             Ok(Value::Null)
         }
         _ => refused(404, "NOT_FOUND"),
@@ -1223,10 +1283,22 @@ fn answer_about_files(
         board.id == id && (board.main == caller || board.joined.iter().any(|it| it == caller))
     });
     let board = board.ok_or(Refusal(403, "NOT_JOINED", Value::Null))?;
+    let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+    if sha256.len() != 64 || !sha256.bytes().all(is_hex) {
+        return Err(bad());
+    }
     if request.procedure == "blobs.begin" {
         let size = number("size")?;
         if size == 0 || size > LARGEST_FILE {
             return Err(bad());
+        }
+        if let Some(file) = board.files.get(&sha256)
+            && file.size != size
+        {
+            if file.missing().is_empty() {
+                return Err(bad());
+            }
+            board.files.remove(&sha256);
         }
         let file = board.files.entry(sha256).or_insert_with(|| File {
             size,
@@ -1253,9 +1325,11 @@ fn answer_about_files(
             if let Some(contents) = file.contents() {
                 let digest = ring::digest::digest(&ring::digest::SHA256, &contents);
                 let digest = digest.as_ref().iter().map(|byte| format!("{byte:02x}"));
-                if digest.collect::<String>() != sha256 {
+                let is_damaged = state.damages > 0;
+                state.damages = state.damages.saturating_sub(1);
+                if is_damaged || digest.collect::<String>() != sha256 {
                     file.chunks.fill(None);
-                    return Err(bad());
+                    return Err(Refusal(400, "FILE_MISMATCH", Value::Null));
                 }
             }
             Ok(json!({ "missing": file.missing() }))

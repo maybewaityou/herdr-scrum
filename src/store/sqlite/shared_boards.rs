@@ -1,5 +1,7 @@
 //! Which boards this computer shares, and how it goes with the copies of them.
 
+use std::time::Duration;
+
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -24,6 +26,7 @@ fn map_shared_board(row: &Row<'_>) -> rusqlite::Result<SharedBoard> {
         hub_id: row.get("hub_board_id")?,
         copied_at: time("copied_at")?,
         copied_sha256: row.get("copied_sha256")?,
+        next_copy_at: time("next_copy_at")?,
         problem: problem
             .zip(times)
             .map(|(text, (at, retry_at))| Failure { text, at, retry_at }),
@@ -66,6 +69,7 @@ impl Store {
              ON CONFLICT (board_id) DO UPDATE SET
                copied_at = CASE WHEN hub_board_id = ?2 THEN copied_at END,
                copied_sha256 = CASE WHEN hub_board_id = ?2 THEN copied_sha256 END,
+               next_copy_at = CASE WHEN hub_board_id = ?2 THEN next_copy_at END,
                hub_board_id = ?2, problem = NULL, failed_at = NULL, retry_at = NULL",
             params![board_id, hub_id],
         )?;
@@ -86,20 +90,27 @@ impl Store {
         Ok(true)
     }
 
-    /// Record that the Hub has a copy of the board from `at`, with this in it. It does
-    /// nothing if the board was unshared meanwhile.
+    /// Record that the Hub has a copy of the board from `at`, with this in it, which is to
+    /// stay there for a while. It does nothing if the board was unshared meanwhile.
     pub fn record_copy(
         &mut self,
         board: &SharedBoard,
         at: Timestamp,
         sha256: &str,
+        stays: Duration,
     ) -> Result<(), StoreError> {
         self.conn.execute(
             "UPDATE shared_board
-             SET copied_at = ?3, copied_sha256 = ?4,
+             SET copied_at = ?3, copied_sha256 = ?4, next_copy_at = ?5,
                  problem = NULL, failed_at = NULL, retry_at = NULL
              WHERE board_id = ?1 AND hub_board_id = ?2",
-            params![board.board_id, board.hub_id, at.to_string(), sha256],
+            params![
+                board.board_id,
+                board.hub_id,
+                at.to_string(),
+                sha256,
+                (at + stays).to_string()
+            ],
         )?;
         Ok(())
     }
@@ -157,10 +168,14 @@ mod tests {
             std::slice::from_ref(&new)
         );
 
-        store.record_copy(&new, at(1), "abc").expect("record");
+        let stays = Duration::from_secs(8);
+        store
+            .record_copy(&new, at(1), "abc", stays)
+            .expect("record");
         let copied = shared(&store).expect("shared");
         assert_eq!(copied.copied_at, Some(at(1)));
         assert_eq!(copied.copied_sha256.as_deref(), Some("abc"));
+        assert_eq!(copied.next_copy_at, Some(at(9)));
         let problem = copied.failed(at(5), "no answer".to_string(), true);
         store
             .record_copy_problem(&copied, Some(&problem))
@@ -175,7 +190,9 @@ mod tests {
         assert_eq!(shared(&store), Some(copied));
         // The Hub has none of the board that it now has in its place.
         store.share_board(board.id, "b_2").expect("again");
-        store.record_copy(&new, at(9), "late").expect("too late");
+        store
+            .record_copy(&new, at(9), "late", stays)
+            .expect("too late");
         let again = shared(&store).expect("shared");
         assert_eq!((&*again.hub_id, again.copied_at), ("b_2", None));
 

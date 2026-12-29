@@ -1650,6 +1650,10 @@ pub enum BoardsCommand {
     Share(BoardsTargetArgs),
     /// Stop that, and have the hub delete its copy of the board
     Unshare(BoardsTargetArgs),
+    /// Show the board of another machine in this repository, read-only and always up to date
+    Join(BoardsJoinArgs),
+    /// Stop that, and show what this computer had here before
+    Leave(BoardsTargetArgs),
     /// Product Goal of the current board
     Goal(BoardsGoalArgs),
 }
@@ -1700,6 +1704,15 @@ pub struct GoalCloseArgs {
 #[derive(Debug, Args)]
 pub struct BoardsTargetArgs {
     /// Board slug or id (default: the current board)
+    pub slug: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BoardsJoinArgs {
+    /// Slug of the shared board (default: the one whose repository this is a clone of)
     pub slug: Option<String>,
 
     #[arg(long)]

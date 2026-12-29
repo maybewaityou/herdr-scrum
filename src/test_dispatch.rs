@@ -140,6 +140,9 @@ pub fn dispatched(conn: &Connection, key: &str, machine: &str) -> TestDispatch {
 
 /// On the other Machine: the item with the same key came with this Dispatch, and its agent is
 /// at work in [`PANE`].
+///
+/// The board itself is not joined, as it would be in reality. Commands then only show the copy
+/// of the board of the Main Machine.
 pub fn received(conn: &Connection, dispatch: &TestDispatch) {
     let (item, _) = item(conn, &dispatch.key);
     conn.execute(

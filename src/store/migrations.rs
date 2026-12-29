@@ -240,6 +240,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 39)?;
     }
 
+    if version < 40 {
+        add_columns(conn, SCHEMA_V40_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V40)?;
+        conn.pragma_update(None, "user_version", 40)?;
+    }
+
     if version < 41 {
         conn.execute_batch(SCHEMA_V41)?;
         conn.pragma_update(None, "user_version", 41)?;
@@ -1102,8 +1108,34 @@ CREATE TABLE IF NOT EXISTS machine_commits (
 );
 "#;
 
-/// v41 (M16) adds the Dispatches, as each of the two computers has them on record. There is no
-/// v40. In both tables, `seq` is the order in which they were recorded.
+/// For a Machine that takes long to get a copy of a Shared Board, `next_copy_at` says when
+/// the next one may take its place at the Hub.
+const SCHEMA_V40_COLUMNS: &[(&str, &str, &str)] = &[("shared_board", "next_copy_at", "TEXT")];
+
+/// v40 (M16) records which boards of other Machines this computer has joined. In the
+/// repository of `board_id`, a copy of that board is shown in place of its own board, which
+/// has no items. `hub_board_id` is what the Hub calls it, `slug` is its slug on its Main
+/// Machine, and `main_machine_id` is who has to have signed a copy. `is_new` says that the
+/// own board was only made for this, so that leaving takes it away again.
+///
+/// The copies are files next to the database: an open board would load everything again
+/// whenever the copy of another one arrives.
+///
+/// Like a Shared Board, this is between the computer and the Hub, so it is not backed up or
+/// restored.
+const SCHEMA_V40: &str = r#"
+CREATE TABLE IF NOT EXISTS joined_board (
+  board_id INTEGER PRIMARY KEY REFERENCES board(id),
+  hub_board_id TEXT NOT NULL UNIQUE,
+  slug TEXT NOT NULL,
+  main_machine_id TEXT NOT NULL,
+  main_machine TEXT NOT NULL,
+  is_new INTEGER NOT NULL
+);
+"#;
+
+/// v41 (M16) adds the Dispatches, as each of the two computers has them on record. In both
+/// tables, `seq` is the order in which they were recorded.
 ///
 /// `dispatch` is on the Main Machine and has every time that an item was given to another
 /// Machine. `id` is that of the `start` message, `machine_id` what the Hub calls the Machine,

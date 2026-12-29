@@ -50,7 +50,10 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let ui = &config.ui;
     let refresh = ui.refresh_interval();
     let mouse = ui.mouse_enabled();
-    if let Err(error) = crate::service::auto_backup(&store, &board, &config.backup) {
+    // There is nothing of its own in it to lose.
+    if store.joined_board(board.id)?.is_none()
+        && let Err(error) = crate::service::auto_backup(&store, &board, &config.backup)
+    {
         eprintln!("backup: {error}");
     }
     let mut app = App::new(store, board, config.clone());
@@ -270,13 +273,15 @@ fn follow_board(app: &mut App) {
         let _ = std::env::set_current_dir(home_dir());
     }
     if let Some(pane) = own_pane_id()
-        && let Err(error) = change_board_in_pane(&Herdr::new(), &pane, &app.board)
+        && let Err(error) = change_board_in_pane(&Herdr::new(), &pane, app.own_board())
     {
         let error = format!("{error:#}");
         let text = status_text!("the shortcut may not find this board: {}", error);
         app.report_later(text, true);
     }
-    if let Err(error) = crate::service::auto_backup(&app.store, &app.board, &app.config.backup) {
+    if !app.is_joined()
+        && let Err(error) = crate::service::auto_backup(&app.store, &app.board, &app.config.backup)
+    {
         app.report_later(status_text!("backup: {}", error), true);
     }
 }

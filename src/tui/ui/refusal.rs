@@ -151,6 +151,10 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::BoardNotFound(_)
         | StoreError::BoardInUse { .. }
         | StoreError::BoardShared(_)
+        | StoreError::BoardJoined(_)
+        | StoreError::BoardHasItems { .. }
+        | StoreError::JoinedElsewhere { .. }
+        | StoreError::NewerCopy(_)
         | StoreError::MessageTooLong { .. }
         | StoreError::BoardSlugExists(_)
         | StoreError::BoardArchived(_)
@@ -209,6 +213,12 @@ fn archived(key: &str) -> StatusText {
 /// The status line loses its end first, so what may get long comes last.
 fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
     match refusal {
+        Refusal::OnMainMachine { machine, .. } => {
+            status_text!(
+                "this board is read-only here; change it on its main machine {}",
+                machine
+            )
+        }
         Refusal::OpenDependencies { key, blockers } => status_text!(
             "{} is blocked by {}; finish or cancel those first",
             key,

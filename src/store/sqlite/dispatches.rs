@@ -18,9 +18,9 @@
 //! - **An item is not archived or moved to another board** meanwhile, for the same reason.
 //!   Items are never deleted alone. A copy of an item on another board is a new one, which
 //!   nobody has dispatched, so the Dispatch stays with the original.
-//! - **A board that is not shared any more** and a connection that is given up leave the
-//!   records as they are. Its open Dispatches can still be ended here, and no message about them
-//!   can come any more.
+//! - **A board that is not shared or not joined any more** and a connection that is given up
+//!   leave the records as they are. Its open Dispatches can still be ended here, and no message
+//!   about them can come any more.
 
 #![cfg_attr(
     not(test),
@@ -420,18 +420,23 @@ impl Handling<'_> {
     /// Whoever needs that Dispatch gets it from [`Self::current_dispatch`] on the Main Machine
     /// and from [`Self::current_received`] on the other one.
     pub fn is_current(&self, message: &Incoming) -> Result<bool, StoreError> {
-        let is_main_machine = self.is_main_machine(&message.board)?;
         if message.kind == START {
+            // Only the Main Machine of a board that this computer has joined gives it work.
+            let joined = "SELECT 1 FROM joined_board
+                          WHERE hub_board_id = ?1 AND main_machine_id = ?2";
+            let is_ours = self
+                .0
+                .prepare_cached(joined)?
+                .exists([&message.board, &message.from])?;
             let known = "SELECT 1 FROM received_dispatch WHERE id = ?1";
             let is_new = !self.0.prepare_cached(known)?.exists([&message.id])?;
-            // The board only changes on the Main Machine, so nobody gives it work.
-            return Ok(!is_main_machine && (is_new || self.current_received(message)?.is_some()));
+            return Ok(is_ours && (is_new || self.current_received(message)?.is_some()));
         }
         if message.dispatch().is_none() {
             // About an item, only the answer to a message without a Dispatch has none.
             return Ok(message.key().is_none() || message.kind == NOT_UNDERSTOOD);
         }
-        Ok(if is_main_machine {
+        Ok(if self.is_main_machine(&message.board)? {
             self.current_dispatch(message)?.is_some()
         } else {
             self.current_received(message)?.is_some()
@@ -496,6 +501,7 @@ impl Store {
 mod tests {
     use super::*;
 
+    use std::path::Path;
     use std::sync::Barrier;
     use std::thread;
 
@@ -506,7 +512,7 @@ mod tests {
     use crate::store::migrations;
     use crate::store::sqlite::delete_board::tests::contents;
     use crate::store::sqlite::test_support::*;
-    use crate::store::{AgentStateUpdate, NewQueuedStart};
+    use crate::store::{AgentStateUpdate, NewJoin, NewQueuedStart};
     use crate::test_dispatch::{self, TestDispatch};
 
     /// What the Main Machine writes for the item `key`.
@@ -1077,6 +1083,17 @@ mod tests {
     fn the_other_machine_only_listens_to_the_last_dispatch_of_an_item() {
         let mut store = store();
         connect_as(&mut store, "mini");
+        let board = board(&mut store);
+        let shop = NewJoin {
+            hub_id: "b_1",
+            slug: "shop",
+            name: "Shop",
+            main_machine_id: "m_mac",
+            main_machine: "mac",
+        };
+        store
+            .join_board(Some(board.id), Path::new("/code/shop"), shop)
+            .expect("join");
         let about = |id: &str| {
             let payload = json!({ "format": 1, "key": "S-1", "dispatch": id });
             message("prompt", "m_mac", payload)
@@ -1084,6 +1101,14 @@ mod tests {
         let [first, second] = ["first", "second"].map(|id| start_message(id, "S-1"));
         assert!(!is_current(&mut store, &about("first")), "it never came");
         assert!(is_current(&mut store, &first), "it is new");
+        for wrong in [("b_2", "m_mac"), ("b_1", "m_air")] {
+            let unasked = Incoming {
+                board: wrong.0.to_string(),
+                from: wrong.1.to_string(),
+                ..first.clone()
+            };
+            assert!(!is_current(&mut store, &unasked), "{wrong:?}");
+        }
         receive(&mut store, &first);
         assert!(is_current(&mut store, &about("first")) && is_current(&mut store, &first));
 
