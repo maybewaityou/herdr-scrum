@@ -44,7 +44,7 @@ struct Pace {
 impl Pace {
     const REAL: Self = Self {
         main_machines: Duration::from_secs(2 * 60),
-        sending: Duration::from_secs(60),
+        sending: Duration::from_secs(30),
         hub: Duration::from_secs(20),
         step: Duration::from_secs(2),
     };
@@ -159,6 +159,8 @@ pub struct NotReady {
     pub name: String,
     pub key: String,
     pub main_machine: String,
+    /// Whether its Main Machine has done its part, so that only something from here is missing.
+    pub is_taken_back: bool,
     pub why: Why,
     /// Whether the Main Machine knows that this computer leaves, or will.
     pub told: Told,
@@ -176,10 +178,12 @@ pub enum Why {
     TimeIsUp,
     /// The Hub does not answer or does not take the message, for this reason.
     NoHub(String),
-    /// It was taken back, but its agent could not be stopped.
+    /// It was taken back, but its agent could not be stopped, or what that has done last could not
+    /// be written down.
     NotStopped,
-    /// It was taken back or reported, but the last message about it has not got to the Hub in time.
-    NotSent,
+    /// It was taken back or reported, but the last message about it has not got to the Hub in time,
+    /// for this reason if it is known.
+    NotSent(Option<String>),
 }
 
 impl Why {
@@ -191,13 +195,8 @@ impl Why {
             Self::TimeIsUp => "timeout",
             Self::NoHub(_) => "hub_unreachable",
             Self::NotStopped => "agent_not_stopped",
-            Self::NotSent => "not_sent",
+            Self::NotSent(_) => "not_sent",
         }
-    }
-
-    /// Whether the Main Machine has done its part, so that only something from here is missing.
-    pub fn is_taken_back(&self) -> bool {
-        matches!(self, Self::NotStopped | Self::NotSent)
     }
 }
 
@@ -419,10 +418,11 @@ fn leave_at(
         if is_done || time_is_up || contact.has_failed_for(pace.hub) {
             break;
         }
-        if !has_said && !waiting.is_empty() && contact.failing.is_none() {
+        let here = waiting.iter().filter(|seen| seen.stage == Stage::Here);
+        let names = here.map(|seen| &*seen.item.board.main_machine);
+        let names: BTreeSet<&str> = names.collect();
+        if !has_said && !names.is_empty() && contact.failing.is_none() {
             has_said = true;
-            let names = waiting.iter().map(|seen| &*seen.item.board.main_machine);
-            let names: BTreeSet<&str> = names.collect();
             let names: Vec<&str> = names.into_iter().collect();
             say(&format!(
                 "waiting for {}, for two minutes at most",
@@ -457,6 +457,7 @@ fn leave_at(
                     name,
                     key: seen.item.received.start.key.clone(),
                     main_machine: seen.item.board.main_machine.clone(),
+                    is_taken_back: matches!(seen.item.received.step, ReceivedStep::Ended(_)),
                     why,
                     saved: saved(&seen.item, &complete),
                     told: seen.told,
@@ -505,6 +506,13 @@ fn send_newest(
 }
 
 fn why_not(seen: &Seen, contact: &Contact) -> Why {
+    if seen.stage == Stage::Ending {
+        return if seen.item.is_ending {
+            Why::NotStopped
+        } else {
+            Why::NotSent(contact.problem().or_else(|| seen.item.send_problem.clone()))
+        };
+    }
     match &seen.told {
         Told::NotUnderstood => return Why::TooOld,
         Told::Refused(problem) => return Why::NoHub(problem.clone()),
@@ -513,10 +521,8 @@ fn why_not(seen: &Seen, contact: &Contact) -> Why {
     if let Some(problem) = contact.problem() {
         return Why::NoHub(problem);
     }
-    match (seen.stage, seen.presence) {
-        (Stage::Ending, _) if seen.item.is_ending => Why::NotStopped,
-        (Stage::Ending, _) => Why::NotSent,
-        (_, Presence::Offline(lasted)) => Why::Offline(lasted),
+    match seen.presence {
+        Presence::Offline(lasted) => Why::Offline(lasted),
         _ => Why::TimeIsUp,
     }
 }

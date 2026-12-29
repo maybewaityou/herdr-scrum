@@ -129,12 +129,21 @@ fn why_not(item: &NotReady) -> String {
         }
         Why::NoHub(problem) => format!("not handed over: {problem}"),
         Why::NotStopped => format!(
-            "taken back by {main_machine}, but its agent here has not been stopped yet, so what it \
-             has done last is not sent"
+            "taken back by {main_machine}, but stopping its agent here and saving what it has done \
+             last has not worked yet"
         ),
-        Why::NotSent => format!(
-            "{main_machine} knows about it, but the hub has not got the last of the work in time"
-        ),
+        Why::NotSent(problem) => {
+            let problem = problem.as_deref().map(|problem| format!(" ({problem})"));
+            let problem = problem.unwrap_or_default();
+            if item.is_taken_back {
+                format!(
+                    "taken back by {main_machine}, but the hub has not got the last of the work \
+                     yet{problem}"
+                )
+            } else {
+                format!("reported, but the hub has not got the report yet{problem}")
+            }
+        }
     };
     format!("{name}: {why}; {}", saved(item.saved))
 }
@@ -166,8 +175,8 @@ fn consequences(machine: &str, items: &[NotReady]) -> Vec<String> {
             )
         })
     };
-    let is_taken_back = |item: &NotReady| item.why.is_taken_back();
-    let is_known = |item: &NotReady| !is_taken_back(item) && item.told == Told::Sent;
+    let is_taken_back = |item: &NotReady| item.is_taken_back;
+    let is_known = |item: &NotReady| !item.is_taken_back && item.told == Told::Sent;
     let is_too_old = |item: &NotReady| item.why == Why::TooOld;
     let mut lines = Vec::new();
     if let Some((names, _, _)) = of(&is_taken_back) {
@@ -188,7 +197,7 @@ fn consequences(machine: &str, items: &[NotReady]) -> Vec<String> {
              {main_machines} and run this again, or run `herdr-scrum item take-back {keys}` there."
         ));
     }
-    let is_unknown = |item: &NotReady| !is_taken_back(item) && !is_known(item) && !is_too_old(item);
+    let is_unknown = |item: &NotReady| !item.is_taken_back && !is_known(item) && !is_too_old(item);
     if let Some((names, _, main_machines)) = of(&is_unknown) {
         lines.push(format!(
             "If you disconnect now, {names} waits for {machine}, unless you run `herdr-scrum hub \
@@ -217,7 +226,7 @@ fn json(plan: &Leaving, left: &Left) -> serde_json::Value {
             "main_machine": item.main_machine,
             "reason": item.why.as_str(),
             "message": why_not(item),
-            "taken_back": item.why.is_taken_back(),
+            "taken_back": item.is_taken_back,
             "saved_as_of": saved_as_of,
         })
     });

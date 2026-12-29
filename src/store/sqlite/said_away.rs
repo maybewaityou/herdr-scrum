@@ -71,6 +71,8 @@ pub struct ItemHere {
     pub is_ending: bool,
     /// The Hub does not have everything yet that the Main Machine is to hear about it.
     pub is_unsent: bool,
+    /// What went wrong when that was last sent.
+    pub send_problem: Option<String>,
     /// The Hub has got the last message about how far the work has come. `true` as well if there
     /// was nothing to tell, or if a Completion Report has taken its place.
     pub has_newest: bool,
@@ -90,6 +92,7 @@ fn map_item_here(row: &Row<'_>) -> Result<ItemHere, StoreError> {
         },
         is_ending: row.get("is_ending")?,
         is_unsent: row.get("is_unsent")?,
+        send_problem: row.get("send_problem")?,
         has_newest: row.get("has_newest")?,
         sent_as_of: time(row, "sent_as_of")?,
     })
@@ -178,6 +181,10 @@ impl Store {
                     EXISTS (SELECT 1 FROM outgoing_message o
                             WHERE NOT o.refused AND o.hub_board_id = r.hub_board_id
                               AND o.key = r.key) AS is_unsent,
+                    (SELECT o.problem FROM outgoing_message o
+                     WHERE NOT o.refused AND o.hub_board_id = r.hub_board_id AND o.key = r.key
+                       AND o.problem IS NOT NULL
+                     ORDER BY o.failed_at DESC LIMIT 1) AS send_problem,
                     COALESCE((SELECT m.is_sent OR NOT EXISTS (
                                        SELECT 1 FROM outgoing_message o WHERE o.id = m.id)
                               FROM progress_message m WHERE m.dispatch = r.id

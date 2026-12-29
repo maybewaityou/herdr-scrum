@@ -280,6 +280,29 @@ mod tests {
         assert_eq!(day.absent_since(), None);
     }
 
+    /// As in the protocol. What is not said has its default.
+    #[test]
+    fn a_machine_says_that_it_is_away() {
+        let payload = |away, keep| AwayPayload {
+            format: 1,
+            away,
+            keep,
+        };
+        let cases = [
+            (payload(true, false), r#"{"format":1,"away":true}"#),
+            (
+                payload(true, true),
+                r#"{"format":1,"away":true,"keep":true}"#,
+            ),
+            (payload(false, false), r#"{"format":1,"away":false}"#),
+        ];
+        for (payload, json) in cases {
+            assert_eq!(serde_json::to_string(&payload).expect("write"), json);
+            let read: AwayPayload = serde_json::from_str(json).expect("read");
+            assert_eq!(read, payload);
+        }
+    }
+
     #[test]
     fn a_clock_that_was_set_back_does_not_hold_it_up() {
         let mut day = Day::new();

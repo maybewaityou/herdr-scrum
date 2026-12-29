@@ -802,6 +802,35 @@ mod tests {
         assert!(!waits(&store, &board, &dispatch.key));
     }
 
+    /// Its message that it leaves came together with the newest state of its work.
+    #[test]
+    fn what_has_come_and_is_not_taken_in_yet_is_not_lost() {
+        let (mut store, board, dispatch) = mac();
+        let other = another(&mut store, &board);
+        let is_away = store.in_one_transaction(|handling| handling.is_away(MINI, false));
+        is_away.expect("away");
+        let mut payload = dispatch.payload();
+        payload["commit"] = json!("c1");
+        let news = message(&dispatch, PROGRESS, payload);
+        store.take_in_messages(&[news]).expect("take in");
+        let away = HandOver {
+            why: NotThere::Away,
+            ..offline(false)
+        };
+        let hand_over = |store: &mut Store| -> Vec<String> {
+            let handed_over = store.hand_over(away).expect("hand over");
+            handed_over.into_iter().map(|it| it.item.key).collect()
+        };
+        assert_eq!(hand_over(&mut store), std::slice::from_ref(&other.key));
+        assert_eq!(hand_over(&mut store), [""; 0]);
+        // Something is wrong with it, so it never is.
+        set(
+            &store,
+            "UPDATE incoming_message SET note = 'the file is gone'",
+        );
+        assert_eq!(hand_over(&mut store), [dispatch.key]);
+    }
+
     #[test]
     fn with_keep_and_in_review_an_item_stays_where_it_is() {
         let (mut store, board, dispatch) = mac();

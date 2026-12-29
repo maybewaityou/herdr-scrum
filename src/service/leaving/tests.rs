@@ -317,7 +317,7 @@ fn an_agent_that_cannot_be_stopped_keeps_the_last_of_its_work_here() {
     };
     let (left, _) = leave_with(&mut pair, hasty);
     let item = only(&left);
-    assert_eq!(item.why, Why::NotStopped);
+    assert_eq!((&item.why, item.is_taken_back), (&Why::NotStopped, true));
     assert!(matches!(item.saved, Saved::AsOf(_)), "{item:?}");
 
     std::fs::write(&herdr, works).expect("write");
@@ -373,7 +373,46 @@ fn what_is_in_review_is_not_waited_for_but_its_report_is() {
         ..PATIENT
     };
     let (left, _) = leave_with(&mut pair, pace);
-    assert!(matches!(only(&left).why, Why::NoHub(_)), "{left:?}");
+    let item = only(&left);
+    assert!(matches!(item.why, Why::NotSent(Some(_))), "{item:?}");
+    assert!(!item.is_taken_back);
+}
+
+#[test]
+fn it_is_not_ready_before_the_hub_has_the_last_of_the_work() {
+    let mut pair = Pair::new();
+    pair.write("draft", "half");
+    pair.tell();
+    pair.pass_on();
+    let (left, _) = leave_with(&mut pair, HASTY);
+    assert_eq!(only(&left).why, Why::TimeIsUp);
+    hub::check_in(&mut pair.mac.store, &config_of_mac()).expect("take it back");
+    pair.write("draft", "nearly");
+
+    // Everything gets through but the file with the work.
+    let hub = &pair.hub;
+    hub.fail_after(0, "blobs.put", Some(Fault::Disconnect));
+    let pace = Pace {
+        sending: Duration::ZERO,
+        ..HASTY
+    };
+    let (left, said) = leave_with(&mut pair, pace);
+    let item = only(&left);
+    assert!(matches!(item.why, Why::NotSent(Some(_))), "{item:?}");
+    assert!(item.is_taken_back);
+    assert_eq!(said, [""; 0]);
+
+    pair.hub.fail_after(0, "blobs.put", None);
+    let (left, said) = leave_with(&mut pair, PATIENT);
+    assert!(left.can_disconnect(), "{left:?}");
+    assert_eq!(
+        (left.handed_over, said),
+        (
+            vec!["S-1".to_string()],
+            vec!["S-1: handed over to mac".to_string()]
+        )
+    );
+    assert_eq!(payload(&pair)["last"], true);
 }
 
 #[test]

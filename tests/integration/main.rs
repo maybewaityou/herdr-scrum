@@ -39,6 +39,7 @@ mod import_export;
 mod increment;
 mod items;
 mod joined_boards;
+mod leaving;
 mod live_board;
 mod live_connection;
 mod machine_choice;

@@ -20,10 +20,10 @@ use crate::test_hub::Message;
 use crate::watch::Home;
 
 /// This computer starts no items itself, so that the tests see all of them on their way.
-const NOT_HERE: &str = "[machines.mac]\nassign = false\n[machines.mini]\npriority = 1\n";
+pub const NOT_HERE: &str = "[machines.mac]\nassign = false\n[machines.mini]\npriority = 1\n";
 
 /// S-1 and more are at work at `mini`, and `air` is there as well.
-fn three(items: usize, config: &str) -> Machines {
+pub fn three(items: usize, config: &str) -> Machines {
     let machines = Machines::new(items, config);
     list_agent(&machines.mini.path("herdr.log"), AGENT, PANE, "working");
     machines.mac.ok(&["hub", "invite", "air"]);
@@ -35,20 +35,20 @@ fn three(items: usize, config: &str) -> Machines {
 
 impl Machines {
     /// What `air` was told to start, in this order.
-    fn at_air(&self) -> Vec<Message> {
+    pub fn at_air(&self) -> Vec<Message> {
         let air = self.hub.machine_id("air");
         let messages = self.hub.messages().into_iter();
         let starts = messages.filter(|it| it.kind == "start" && it.to == air);
         starts.collect()
     }
 
-    fn keys_at_air(&self) -> Vec<String> {
+    pub fn keys_at_air(&self) -> Vec<String> {
         let starts = self.at_air();
         let keys = starts.iter().map(crate::dispatching::key);
         keys.collect()
     }
 
-    fn mac_goes_on(&self) {
+    pub fn mac_goes_on(&self) {
         succeeded(self.mac.tick());
     }
 
@@ -78,7 +78,7 @@ impl Machines {
     }
 
     /// The desktop notifications about hand-overs.
-    fn told(&self) -> Vec<String> {
+    pub fn told(&self) -> Vec<String> {
         let told = self.mac.notifications();
         let told = told
             .lines()
@@ -87,7 +87,7 @@ impl Machines {
     }
 
     /// The agent reports `commit`, which gets into Review on `mac`.
-    fn is_reported(&self, at: usize) -> String {
+    pub fn is_reported(&self, at: usize) -> String {
         let commit = self.commit(at, "done");
         succeeded(self.report(at));
         self.pass_on();
@@ -100,7 +100,7 @@ impl Machines {
         commit
     }
 
-    fn work_at_mini(&self, at: usize, commit: &str, draft: &str) -> String {
+    pub fn work_at_mini(&self, at: usize, commit: &str, draft: &str) -> String {
         let commit = self.commit(at, commit);
         fs::write(self.worktree(at).join("draft"), draft).expect("write");
         commit
@@ -115,7 +115,7 @@ fn machine(home: &Home, name: &str) -> Value {
     machine.expect("the machine").clone()
 }
 
-fn json_of(home: &Home, args: &[&str]) -> Value {
+pub fn json_of(home: &Home, args: &[&str]) -> Value {
     serde_json::from_str(&home.ok(args)).expect("json")
 }
 
