@@ -633,7 +633,7 @@ mod tests {
             fs::read_to_string(self.worktree.join(name)).expect("read")
         }
 
-        fn status(&self) -> String {
+        fn uncommitted(&self) -> String {
             git(&self.worktree, &["status", "--porcelain"])
         }
 
@@ -641,7 +641,7 @@ mod tests {
         fn throw_away(&self) {
             git(&self.worktree, &["reset", "-q", "--hard"]);
             git(&self.worktree, &["clean", "-q", "-d", "--force"]);
-            assert_eq!(self.status(), "");
+            assert_eq!(self.uncommitted(), "");
         }
 
         /// What another Machine has given back: its uncommitted changes to `edited`, on top of
@@ -710,13 +710,13 @@ mod tests {
         assert_eq!(snapshot(&here.worktree).expect("a snapshot"), None);
 
         change_everything(&here);
-        let (status, tip) = (here.status(), here.tip());
+        let (status, tip) = (here.uncommitted(), here.tip());
         let index = git_path(&here.worktree, "index").expect("the index");
         let before = fs::read(&index).expect("read");
         let first = snapshot(&here.worktree).expect("a snapshot");
         let first = first.expect("changes");
         assert_eq!(fs::read(&index).expect("read"), before);
-        assert_eq!((here.status(), here.tip()), (status, tip.clone()));
+        assert_eq!((here.uncommitted(), here.tip()), (status, tip.clone()));
 
         assert_eq!(parents_of(&here.repo, &first).expect("look up"), [tip]);
         let has = |name: &str| git(&here.repo, &["show", &format!("{first}:{name}")]);
@@ -744,7 +744,7 @@ mod tests {
         crate::test_script::write_script(&hook, "#!/bin/sh\ntouch hook-ran\n");
 
         let found = here.restore();
-        assert_eq!(here.status(), " M edited\n D removed\n?? new");
+        assert_eq!(here.uncommitted(), " M edited\n D removed\n?? new");
         assert_eq!(here.read("edited"), "and edited again\n");
         assert!(found.other().is_none());
         assert_eq!(
@@ -759,7 +759,7 @@ mod tests {
         assert_eq!(here.read("edited"), "gone on\n");
         here.throw_away();
         here.restore();
-        assert_eq!(here.status(), "");
+        assert_eq!(here.uncommitted(), "");
         // Another worktree has never had them.
         git(
             &here.repo,
@@ -780,7 +780,7 @@ mod tests {
         here.save("of the first commit\n");
         commit(&here.worktree, "two");
         let found = here.restore();
-        assert_eq!(here.status(), "");
+        assert_eq!(here.uncommitted(), "");
         assert_eq!(found.uncommitted, Uncommitted::None);
 
         // A commit without any change, and one that is no snapshot at all.
@@ -836,7 +836,7 @@ mod tests {
         git(&here.repo, &["update-ref", SAVED, &newer]);
         let found = here.restore();
         assert_eq!(here.read("edited"), "further\n");
-        assert_eq!(here.status(), " M edited");
+        assert_eq!(here.uncommitted(), " M edited");
         assert_eq!(found.other(), None);
 
         // With anything more in there, it stays.
@@ -901,7 +901,7 @@ mod tests {
         change_everything(&here);
         let taken = here.take_over(&sent, Some(&changes));
         assert_eq!(here.tip(), sent);
-        assert_eq!(here.status(), " M edited");
+        assert_eq!(here.uncommitted(), " M edited");
         assert_eq!(here.read("edited"), "from mac\n");
         assert_eq!(here.read("ignored.log"), "a secret\n");
         let kept = taken.other().expect("kept").to_string();
@@ -927,10 +927,13 @@ mod tests {
         let taken = here.take_over(&sent, None);
         let kept = taken.other().expect("kept").to_string();
         assert_eq!(git(&here.repo, &["rev-parse", &kept]), three);
-        assert_eq!((here.tip(), here.status()), (sent.clone(), String::new()));
+        assert_eq!(
+            (here.tip(), here.uncommitted()),
+            (sent.clone(), String::new())
+        );
         here.write("another", "new\n");
         let taken = here.take_over(&three, None);
-        assert_eq!((here.tip(), here.status()), (three, String::new()));
+        assert_eq!((here.tip(), here.uncommitted()), (three, String::new()));
         assert!(taken.other().is_some());
         assert_eq!(here.kept().len(), 3);
     }
