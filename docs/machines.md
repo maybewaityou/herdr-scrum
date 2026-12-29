@@ -193,8 +193,16 @@ which the hub gets once another machine has joined the board.
 command](#open-a-board-on-another-machine) in the last two and a half minutes, and only if the
 board has changed since the last copy. The [live
 connection](facilitator-and-notifications.md#live-connection) sends a change within seconds,
-with at least two seconds between two copies. Without it, the background timer does so once a
-minute. The board and the commands never wait for that.
+with at least two seconds between two copies. If one took long, the next one begins no earlier
+than four times that long after it began, so that copies never fill a slow connection. Without the
+live connection, the background timer sends changes once a minute. The board and the commands never
+wait for that.
+
+**For a machine with a slow connection.** The hub keeps a copy for 5 minutes after there is a
+newer one. So the machine can finish the one that it is getting, and then goes on with the newest,
+without those in between. A hub from before that deletes the older copy at once. For the sake of
+slow machines, changes to a large board, with a copy of more than 512 KB, then sometimes take up
+to a minute to reach any machine. An update of the hub ends that.
 
 **When it does not get through.** The header says `shared, copy failed`, and `hub status`
 says why:
@@ -300,7 +308,7 @@ warning: there may be newer changes: mac has been offline for 5m
 ```
 
 Nobody waits for a main machine that is offline or a hub that is out of reach. If the network is
-slow, a command takes 3 seconds longer at most. A change that was made in the last two seconds may
+slow, a command takes 3 seconds longer at most. A change that was made in the last few seconds may
 still be missing. On a main machine without a live connection it takes up to a minute, and the
 warning says so. Commands on your own boards never ask the hub.
 

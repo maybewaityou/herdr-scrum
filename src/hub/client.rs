@@ -45,6 +45,9 @@ pub struct CheckedIn {
     pub can_invite: bool,
     /// By how much the clock of this computer is ahead of that of the Hub.
     pub clock_ahead: SignedDuration,
+    /// For how long the others can still get a Replaced Copy. Zero if the Hub is from before it
+    /// kept them.
+    pub keeps_replaced_for: Duration,
 }
 
 /// A new Machine, whose token the Hub tells only once.
@@ -171,6 +174,7 @@ impl Hub {
             name: String,
             can_invite: bool,
             server_time: String,
+            replaced_copy_seconds: Option<u64>,
         }
 
         let begun = Timestamp::now();
@@ -183,6 +187,7 @@ impl Hub {
             name: machine_name(&data.name).map_err(not_understood)?,
             can_invite: data.can_invite,
             clock_ahead: (begun + took / 2).duration_since(server_time),
+            keeps_replaced_for: Duration::from_secs(data.replaced_copy_seconds.unwrap_or(0)),
         })
     }
 
@@ -273,7 +278,8 @@ impl Hub {
         }
     }
 
-    pub(super) fn time_left(&self) -> Duration {
+    /// How much is left of its time. What was done [`Self::meanwhile`] has taken none of it.
+    pub fn time_left(&self) -> Duration {
         self.deadline
             .get()
             .saturating_duration_since(Instant::now())
@@ -403,6 +409,10 @@ pub(super) mod tests {
         let me = first.check_in().expect("check in");
         assert_eq!((me.name.as_str(), me.can_invite), ("mac", true));
         assert!(me.clock_ahead.abs() < SignedDuration::from_mins(1));
+        assert_eq!(me.keeps_replaced_for, Duration::from_secs(300));
+        hub.delete_replaced_copies();
+        let older = first.check_in().expect("check in");
+        assert_eq!(older.keeps_replaced_for, Duration::ZERO);
 
         let token = first.invite("air").expect("invite").token;
         let machines = first.machines().expect("machines");
