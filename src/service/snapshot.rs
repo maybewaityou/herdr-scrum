@@ -479,7 +479,14 @@ mod tests {
             run(&places.repo, &["config", key, value]);
         }
         let nothing = ["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "x"];
-        let refused = git(&places.worktree, &nothing).expect_err("nobody commits");
+        let mut commit = command(&places.worktree, &nothing);
+        // Any other Git that a test starts gets these.
+        for who in ["AUTHOR", "COMMITTER"] {
+            commit.env_remove(format!("GIT_{who}_NAME"));
+            commit.env_remove(format!("GIT_{who}_EMAIL"));
+        }
+        let output = process::output(&mut commit);
+        let refused = finished(&commit, output).expect_err("nobody commits");
         assert!(refused.to_string().contains("ident"), "{refused:#}");
 
         places.write("new", "new");
