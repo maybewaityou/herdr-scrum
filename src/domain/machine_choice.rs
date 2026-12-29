@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use super::QueuedStart;
+use super::{Difficulty, QueuedStart};
 
 /// What the settings say about a Machine that gets new items.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub struct MachineRule {
     pub rank: i64,
     /// How many items may be In Progress there; `None` for any number.
     pub limit: Option<u32>,
+    /// How hard the hardest items are that it takes; `None` if it takes all.
+    pub max_difficulty: Option<Difficulty>,
 }
 
 /// What the queue has to know to choose, and the database does not.
@@ -73,6 +75,9 @@ pub struct QueueChoice {
     /// Why it cannot choose any. `None` as well if nobody knows here, as on the copy of a
     /// board: that depends on the settings of its Main Machine.
     pub waits_for: Option<Lack>,
+    /// How hard the item is. Only a Machine that takes such items is chosen.
+    #[serde(skip)]
+    pub difficulty: Difficulty,
 }
 
 /// What no Machine has that the queue could choose.
@@ -82,7 +87,8 @@ pub enum Lack {
     /// Some are online, and all of them are full.
     Room,
     Online,
-    /// There is none: those that have joined the board get no new items.
+    /// There is none: those that have joined the board get no new items, or none that are so
+    /// hard.
     Machine,
 }
 
@@ -115,7 +121,10 @@ pub fn choose(
             choice.now = here.map(|here| here.rule.name.clone());
             continue;
         }
-        let is_possible = |it: &Candidate| it.is_online && (can_start_here || !it.is_here);
+        let difficulty = choice.difficulty;
+        let takes_it = |it: &Candidate| difficulty.is_within(it.rule.max_difficulty);
+        let is_possible =
+            |it: &Candidate| takes_it(it) && it.is_online && (can_start_here || !it.is_here);
         let free = machines
             .iter_mut()
             .filter(|it| is_possible(it) && it.has_room());
@@ -125,17 +134,19 @@ pub fn choose(
                 QueueChoice {
                     now: Some(best.rule.name.clone()),
                     waits_for: None,
+                    difficulty,
                 }
             }
             None => QueueChoice {
                 now: None,
-                waits_for: Some(if machines.is_empty() {
+                waits_for: Some(if !machines.iter().any(takes_it) {
                     Lack::Machine
                 } else if machines.iter().any(is_possible) {
                     Lack::Room
                 } else {
                     Lack::Online
                 }),
+                difficulty,
             },
         };
     }
@@ -184,6 +195,7 @@ mod tests {
                 name: name.to_string(),
                 rank,
                 limit: Some(limit),
+                max_difficulty: None,
             },
             is_here: name == "mac",
             is_online: true,
@@ -299,6 +311,50 @@ mod tests {
         };
         choose(&mut queue, &mut both.to_vec(), &rules);
         assert_eq!(queue[0].1.next_machine(), Some("air"));
+    }
+
+    /// The first one in rank takes easy items only, and `mini` hard ones as well.
+    #[test]
+    fn an_item_only_goes_to_a_machine_that_takes_its_difficulty() {
+        use Difficulty::{Easy, Hard, Medium};
+        let limits = [Some(Easy), Some(Medium), None];
+        let mut machines = [
+            machine("air", 1, 9, 0),
+            machine("mac", 2, 9, 0),
+            machine("mini", 3, 1, 0),
+        ];
+        for (machine, limit) in machines.iter_mut().zip(limits) {
+            machine.rule.max_difficulty = limit;
+        }
+        let choices = |items: &[Difficulty], machines: &[Candidate]| {
+            let mut queue = queue(&vec!["?"; items.len()]);
+            for ((_, queued), difficulty) in queue.iter_mut().zip(items) {
+                queued.choice.as_mut().expect("a choice").difficulty = *difficulty;
+            }
+            choose(&mut queue, &mut machines.to_vec(), &MachineRules::default());
+            let choices = queue.into_iter().filter_map(|(_, queued)| queued.choice);
+            choices
+                .map(|choice| (choice.now.unwrap_or_default(), choice.waits_for))
+                .collect::<Vec<_>>()
+        };
+        let goes_to = |name: &str| (name.to_string(), None);
+        let waits_for = |lack| (String::new(), Some(lack));
+        assert_eq!(
+            choices(&[Hard, Medium, Easy, Hard], &machines),
+            [
+                goes_to("mini"),
+                goes_to("mac"),
+                goes_to("air"),
+                // The others have room, but not for this one.
+                waits_for(Lack::Room)
+            ]
+        );
+        machines[2].is_online = false;
+        assert_eq!(choices(&[Hard], &machines), [waits_for(Lack::Online)]);
+        assert_eq!(
+            choices(&[Hard, Medium], &machines[..2]),
+            [waits_for(Lack::Machine), goes_to("mac")]
+        );
     }
 
     #[test]

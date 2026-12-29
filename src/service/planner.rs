@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -142,14 +143,15 @@ pub fn system_prompt_with_skills(
     backlog: &[Item],
     product_goal: Option<&str>,
 ) -> String {
-    system_prompt_with_context(board, today, workflow, backlog, product_goal, None, &[])
+    let none = BTreeMap::new();
+    system_prompt_with_context(board, today, workflow, backlog, product_goal, None, &none)
 }
 
 /// The planner's instructions. The JSON contract must stay in sync with
 /// [`parse_plan`] and the preview UI. When `workflow` is present, its skill
 /// instructions are embedded and the contract asks for `requirements`. The
 /// team's recent velocity, when known, is included to size the plan. Only a board that
-/// knows `machines` hears of them.
+/// knows `machines` hears of them, and how hard their items may be.
 pub fn system_prompt_with_context(
     board: &Board,
     today: Date,
@@ -157,7 +159,7 @@ pub fn system_prompt_with_context(
     backlog: &[Item],
     product_goal: Option<&str>,
     forecast: Option<&super::flow::VelocityForecast>,
-    machines: &[String],
+    machines: &BTreeMap<String, Option<Difficulty>>,
 ) -> String {
     let repo = board.repo_root.as_deref().unwrap_or("(unknown)");
     let mut prompt = format!(
@@ -250,12 +252,23 @@ Talk with the user to turn rough requirements into exactly one sprint plan.
     let machine_field = if machines.is_empty() {
         ""
     } else {
+        let names = machines.iter().map(|(name, limit)| match limit {
+            Some(limit) => format!("{name} (up to {limit})"),
+            None => name.clone(),
+        });
         prompt.push_str(&format!(
             "\n## Machines\nAn item can be assigned to one of the user's machines: {}.\n\
              Set `machine` to its name if the user says where an item is to be worked on; \
              leave it `null` otherwise.\n",
-            machines.join(", ")
+            names.collect::<Vec<_>>().join(", ")
         ));
+        if machines.values().any(Option::is_some) {
+            prompt.push_str(
+                "A machine that is \"up to\" a difficulty refuses harder items, and an item without \
+                 a difficulty counts as medium. If the user wants such an item there, ask what \
+                 is to be done about it.\n",
+            );
+        }
         ",\n      \"machine\": null"
     };
 
@@ -1246,11 +1259,22 @@ mod tests {
             .get_or_create_board("demo", "Demo", None)
             .expect("board");
         let today = jiff::civil::date(2026, 12, 28);
-        let prompt = |machines: &[String]| {
-            system_prompt_with_context(&board, today, None, &[], None, None, machines)
+        let prompt = |machines: &[(&str, Option<Difficulty>)]| {
+            let machines = machines
+                .iter()
+                .map(|(name, limit)| (name.to_string(), *limit));
+            let machines = machines.collect();
+            system_prompt_with_context(&board, today, None, &[], None, None, &machines)
         };
         assert!(!prompt(&[]).contains("machine"));
-        let prompt = prompt(&["air", "mini"].map(str::to_string));
+        let limited = prompt(&[("air", None), ("mini", Some(Difficulty::Easy))]);
+        assert!(
+            limited.contains("the user's machines: air, mini (up to easy).\n"),
+            "{limited}"
+        );
+        assert!(limited.contains("\nA machine that is \"up to\" a difficulty refuses harder"));
+        let prompt = prompt(&[("air", None), ("mini", None)]);
+        assert!(!prompt.contains("\"up to\""), "{prompt}");
         assert!(
             prompt.contains("the user's machines: air, mini.\n"),
             "{prompt}"

@@ -192,8 +192,9 @@ pub struct OfflineWork<'a> {
 /// the keys of the items that are being worked on on each Machine, and `waiting` those of the
 /// items that are dispatched there as soon as possible.
 ///
-/// If this computer has not heard from the Hub lately, it does not know of any. One that the
-/// human has sent away is none either, unless it is to finish what it has.
+/// If this computer has not heard from the Hub lately, it does not know of any. If the human has
+/// sent one away, they know that nothing starts there. What is still at work there is to be
+/// finished there, so they hear of that as usual.
 pub fn offline_work<'a>(
     work: &'a BTreeMap<String, Vec<String>>,
     waiting: &'a BTreeMap<String, Vec<String>>,
@@ -205,18 +206,19 @@ pub fn offline_work<'a>(
         let Presence::Offline(lasted) = hub.presence(name, now) else {
             return None;
         };
-        if hub.away(name).is_some_and(|away| !away.keep) {
-            return None;
-        }
         let keys = |machines: &'a BTreeMap<String, Vec<String>>| {
             machines.get(name).map(Vec::as_slice).unwrap_or_default()
         };
+        let is_gone = hub.away(name).is_some_and(|away| !away.keep);
+        if is_gone && keys(work).is_empty() {
+            return None;
+        }
         Some(OfflineWork {
             machine: name,
             since: hub.machine(name)?.last_seen_at?,
             lasted,
             keys: keys(work),
-            waiting: keys(waiting),
+            waiting: if is_gone { &[] } else { keys(waiting) },
         })
     })
 }
@@ -429,7 +431,7 @@ pub fn date_key(date: Date) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ItemKind;
+    use crate::domain::{Away, ItemKind};
 
     const HOUR: SignedDuration = SignedDuration::from_hours(1);
     const THRESHOLDS: EscalationThresholds = EscalationThresholds {
@@ -602,6 +604,26 @@ mod tests {
         };
         assert_eq!(keys(&work), [("studio", 2, 2)]);
         assert_eq!(keys(&none), [("studio", 0, 2)]);
+    }
+
+    /// The human knows that nothing starts there. But what is still at work there waits for it.
+    #[test]
+    fn a_machine_that_is_away_only_counts_with_what_it_is_to_finish() {
+        let (work, mut hub) = offline_studio("2026-12-28T11:31:00Z");
+        let (waiting, none) = (work.clone(), BTreeMap::new());
+        let now = ts("2026-12-28T12:00:00Z");
+        for (keep, expected) in [
+            (false, [Some((2, 0)), None]),
+            (true, [Some((2, 2)), Some((0, 2))]),
+        ] {
+            let studio = hub.machines.iter_mut().find(|it| it.name == "studio");
+            studio.expect("studio").away = Some(Away { since: now, keep });
+            let found = [&work, &none].map(|work| {
+                let offline = offline_work(work, &waiting, &hub, now).next();
+                offline.map(|it| (it.keys.len(), it.waiting.len()))
+            });
+            assert_eq!(found, expected, "keep: {keep}");
+        }
     }
 
     #[test]

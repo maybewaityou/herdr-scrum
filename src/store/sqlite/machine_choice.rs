@@ -184,7 +184,7 @@ mod tests {
     use std::thread;
 
     use crate::domain::dispatch::{NewDispatch, StartPayload};
-    use crate::domain::{Board, EventKind, Item, MachineRule, Status};
+    use crate::domain::{Board, Difficulty, EventKind, Item, MachineRule, NewItem, Status};
     use crate::store::sqlite::test_support::*;
     use crate::store::{NewQueuedStart, StartAt};
     use crate::test_dispatch::TestDispatch;
@@ -203,6 +203,7 @@ mod tests {
             name: name.to_string(),
             rank,
             limit: Some(limit),
+            max_difficulty: None,
         });
         MachineRules {
             machines: machines.into(),
@@ -297,6 +298,43 @@ mod tests {
         dispatched.expect("no error")
     }
 
+    /// S-1 is hard, S-2 easy, and nobody has said it of S-3.
+    #[test]
+    fn an_item_goes_to_a_machine_that_takes_its_difficulty() {
+        let mut store = store();
+        let (board, mut keys) = main_machine(&mut store, 0);
+        for difficulty in [Some(Difficulty::Hard), Some(Difficulty::Easy), None] {
+            let new = NewItem {
+                difficulty,
+                ..new_item("work", None)
+            };
+            let item = store.create_item(board.id, &new, None).expect("item");
+            store
+                .move_item(board.id, &item.key, Status::Ready)
+                .expect("ready");
+            keys.push(item.key);
+        }
+        let mut rules = rules([("air", 1, 3), ("mini", 2, 0)]);
+        rules.machines[0].max_difficulty = Some(Difficulty::Easy);
+        queue_all(&mut store, &board, &keys, &rules);
+        assert_eq!(
+            says(&store, &board, &rules),
+            [
+                "S-1 queued to start · next once a machine has room (chosen by the queue)",
+                "S-2 queued to start · goes to air next (chosen by the queue, now air)",
+                "S-3 queued to start · waits until a machine has room, 1 ahead (chosen by the queue)",
+            ]
+        );
+        // The Dispatch asks once more.
+        let [first, second] = ["S-1", "S-2"].map(|key| turn(&store, &board, key));
+        assert!(!dispatch(&mut store, &board, ("S-1", first), "air", &rules));
+        assert!(dispatch(&mut store, &board, ("S-2", second), "air", &rules));
+        rules.machines.truncate(1);
+        let nobody = "queued to start · no machine takes it (chosen by the queue)";
+        let expected = ["S-1", "S-3"].map(|key| format!("{key} {nobody}"));
+        assert_eq!(says(&store, &board, &rules), expected);
+    }
+
     #[test]
     fn items_go_by_the_priority_of_the_machines_and_this_computer_is_one_of_them() {
         let mut store = store();
@@ -377,7 +415,7 @@ mod tests {
         store
             .keep_machines("b_1", slice::from_ref(&studio))
             .unwrap();
-        let nobody = "S-1 queued to start · no machine gets new items (chosen by the queue)";
+        let nobody = "S-1 queued to start · no machine takes it (chosen by the queue)";
         assert_eq!(
             says(&store, &board, &air),
             [nobody],
@@ -550,8 +588,8 @@ mod tests {
         assert_eq!(says(&store, &board, &rules), [goes]);
         // Whether it finishes what it has makes no difference.
         for keep in [false, true] {
-            store.send_away("m_air", keep, "claude").expect("away");
-            let nobody = "S-1 queued to start · no machine gets new items (chosen by the queue)";
+            store.send_away("m_air", keep, &[], "claude").expect("away");
+            let nobody = "S-1 queued to start · no machine takes it (chosen by the queue)";
             assert_eq!(says(&store, &board, &rules), [nobody]);
             let turn = turn(&store, &board, "S-1");
             assert!(!dispatch(&mut store, &board, ("S-1", turn), "air", &rules));
@@ -573,7 +611,9 @@ mod tests {
             .assign_items(board.id, &keys, Some("air"))
             .expect("assign");
         let rules = rules([("air", 1, 1), ("mini", 2, 1)]);
-        store.send_away("m_air", false, "claude").expect("away");
+        store
+            .send_away("m_air", false, &[], "claude")
+            .expect("away");
         queue_all(&mut store, &board, &keys, &rules);
         let waits = "S-1 queued to start on air · waits until it is back";
         assert_eq!(says(&store, &board, &rules), [waits]);

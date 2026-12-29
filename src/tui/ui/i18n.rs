@@ -396,6 +396,7 @@ translations! {
         }
         "(now)" => "（当前）",
         "no new items" => "不分配",
+        "up to {}" => "难度上限：{}",
         "new:" => "新机器：",
         "cancel the assignment" => "取消分配",
         "only machines that are registered with the hub; \
@@ -786,6 +787,7 @@ translations! {
         "easy" => "简单",
         "medium" => "中等",
         "hard" => "困难",
+        "medium by default" => "中等（没有标明）",
         "not set" => "未标明",
         "no difficulty" => "不标难度",
         // Kinds
@@ -1221,9 +1223,17 @@ translations! {
         "Send {} away?" => "让 {} 离开？",
         "away since {}" => "{} 起离开",
         "away since {}, finishes its items" => "{} 起离开，手上的做完",
+        "back since {}" => "{} 起恢复联网",
+        "the queue chooses {} again after 5 minutes online" => {
+            "{} 连续在线满 5 分钟以后，队列才会再选它"
+        }
         "{} · {} · {}" => "{} · {} · {}",
         "no agent has started yet" => "还没有启动 Agent",
         "These stay on {} and are finished there:" => "这些留在 {} 上做完：",
+        "These stay on {} and are finished there, because no other machine takes items this \
+         hard:" => "这些留在 {} 上做完，因为没有别的机器接受这么难的：",
+        "These stay on {} and are finished there, because no other machine gets new items of the \
+         board:" => "这些留在 {} 上做完，因为没有别的机器接这个看板的新工作项：",
         "These go on at another machine, which the start queue chooses. {} is asked for what is \
          not saved here yet, which takes two minutes at most:" => {
             "这些转给其他机器接着做，由启动队列选机器。先向 {} 要还没有存到这里的进度，\
@@ -1239,6 +1249,10 @@ translations! {
          the rework." => {
             "在“评审”里的留在那里：{}。离开期间被退回返工的，由另一台机器来做。"
         }
+        "In Review, and stay there: {}. If one is returned in the meantime, it goes back to {}, \
+         because no other machine could do the rework." => {
+            "在“评审”里的留在那里：{}。离开期间被退回返工的仍然回到 {}，因为没有别的机器能做。"
+        }
         "Assigned to {} in the start queue, and wait until it is back: {}." => {
             "指定给 {}、还在排队的等它回来：{}。"
         }
@@ -1250,6 +1264,9 @@ translations! {
         "{} is away and gets no items" => "{} 已离开，不会得到工作项",
         "{} is away; on their way to another machine: {}" => {
             "{} 已离开；正在转给其他机器：{}"
+        }
+        "{} is away; on their way to another machine: {}; finished there: {}" => {
+            "{} 已离开；正在转给其他机器：{}；留在那里做完：{}"
         }
         "the background timer does not run; `herdr-scrum watch install` starts it" => {
             "后台定时器没有运行；用 `herdr-scrum watch install` 启动"
@@ -1752,7 +1769,7 @@ translations! {
             "排队等待启动 · 等机器有空位，前面 {} 项"
         }
         "queued to start · waits until a machine is online" => "排队等待启动 · 等机器上线",
-        "queued to start · no machine gets new items" => "排队等待启动 · 没有可选的机器",
+        "queued to start · no machine takes it" => "排队等待启动 · 没有可选的机器",
         "queued to start · waits for a machine" => "排队等待启动 · 等机器",
         "already queued · goes to {} next" => "已经在排队 · 接下来去 {}",
         "already queued · next once a machine has room" => {
@@ -1762,13 +1779,13 @@ translations! {
             "已经在排队 · 等机器有空位，前面 {} 项"
         }
         "already queued · waits until a machine is online" => "已经在排队 · 等机器上线",
-        "already queued · no machine gets new items" => "已经在排队 · 没有可选的机器",
+        "already queued · no machine takes it" => "已经在排队 · 没有可选的机器",
         "already queued · waits for a machine" => "已经在排队 · 等机器",
         "goes to {} next" => "接下来去 {}",
         "waits until a machine has room" => "等机器有空位",
         "waits until a machine has room, {} ahead" => "等机器有空位，前面 {} 项",
         "waits until a machine is online" | "once one is online" => "等机器上线",
-        "no machine gets new items" | "no machine to choose" => "没有可选的机器",
+        "no machine takes it" | "no machine to choose" => "没有可选的机器",
         "waits for a machine" => "等机器",
         "for a machine that the queue chooses" => "由队列选机器",
         "the start queue chose {}" => "由队列选定 {}",
@@ -1816,6 +1833,43 @@ translations! {
          `[machines.{}] assign = false` in config.toml; press {} to choose another machine" => {
             "{} 不能在 {} 上启动，不给它分配新的工作项：配置里写了 `[machines.{}] \
              assign = false`；按 {} 可以换一台机器"
+        }
+        "{} is {}, and {} only takes items up to {}: \
+         `[machines.{}] max_difficulty = \"{}\"` in config.toml; \
+         change the difficulty of the item or this setting, or choose another machine" => {
+            "{} 的难度是{}，超过了 {} 的难度上限（{}）：配置里写了 `[machines.{}] \
+             max_difficulty = \"{}\"`；可以改工作项的难度或这项设置，也可以换一台机器"
+        }
+        "{} cannot be queued: it is {}, and no machine of the board takes such items, see \
+         `[machines.NAME] max_difficulty` in config.toml; change the difficulty of the item or \
+         such a setting" => {
+            "{} 不能排队：它的难度是{}，这块看板的机器都不接受这样的工作项，见配置里的 \
+             `[machines.NAME] max_difficulty`；可以改工作项的难度或这项设置"
+        }
+        // Why an item has left the Start Queue.
+        "{} takes no hard items: `[machines.{}] max_difficulty = \"{}\"` in config.toml" => {
+            "{} 不接受困难的工作项：配置里写了 `[machines.{}] max_difficulty = \"{}\"`"
+        }
+        "{} takes no medium items: `[machines.{}] max_difficulty = \"{}\"` in config.toml" => {
+            "{} 不接受中等难度的工作项：配置里写了 `[machines.{}] max_difficulty = \"{}\"`"
+        }
+        "{} takes no medium items, which this one is by default: \
+         `[machines.{}] max_difficulty = \"{}\"` in config.toml" => {
+            "{} 不接受中等难度的工作项，这一项没有标明难度，按中等看待：配置里写了 \
+             `[machines.{}] max_difficulty = \"{}\"`"
+        }
+        "no machine of the board takes hard items, see `[machines.NAME] max_difficulty` in \
+         config.toml" => {
+            "这块看板的机器都不接受困难的工作项，见配置里的 `[machines.NAME] max_difficulty`"
+        }
+        "no machine of the board takes medium items, see `[machines.NAME] max_difficulty` in \
+         config.toml" => {
+            "这块看板的机器都不接受中等难度的工作项，见配置里的 `[machines.NAME] max_difficulty`"
+        }
+        "no machine of the board takes medium items, which this one is by default, see \
+         `[machines.NAME] max_difficulty` in config.toml" => {
+            "这块看板的机器都不接受中等难度的工作项，这一项没有标明难度，按中等看待，见配置里的 \
+             `[machines.NAME] max_difficulty`"
         }
         "{} cannot be queued: no machine gets new items that has joined the board, see \
          `[machines.NAME] assign` in config.toml" => {

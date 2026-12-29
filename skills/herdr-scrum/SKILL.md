@@ -375,6 +375,9 @@ the board, it can only be changed on its main machine: ask the user to go on the
      `assign = false` for this computer, and the board is shared, the start queue chooses the
      machine of every item that has none: the first by `priority` that is online and has room.
      Then you need not propose machines.
+   - **Difficulty limits.** `max_difficulty` of a machine in `hub status --json` is the hardest
+     difficulty that it takes, and `null` means all. An item without a difficulty counts as
+     medium. The commands refuse a machine for a harder item, and the queue passes it over.
    - **Acceptance and merge.** An item only starts once everything it depends on is Done.
      That needs nobody if `auto` and `auto_done` under `[review]` are both on. Otherwise the
      user has to accept each of those items, or to start its review if only `auto_done` is on.
@@ -400,15 +403,19 @@ the board, it can only be changed on its main machine: ask the user to go on the
    - An item depends on another only if it really needs its result, because it waits until
      the other one is Done. That one has to be in your table, in the start queue or under
      way already, or the item waits forever.
-   - With priorities, leave the machine of an item out of the plan, and write `any` in the
-     table: the queue hands the items out. Give an item a machine only if the user has said
-     where it is to be done, or if only that one has what it needs. For this computer that is
-     its own name, because an item without a machine may go anywhere.
-   - Without priorities, propose a machine for each item: one that is `online` and has room, or
-     the one that has what the item needs. Only the user knows which tools are on which machine. Items for
-     a machine that is `offline` wait until it is back; propose none for one that has
+   - With priorities, leave the machine of an item out of the plan, and write `any` in the table:
+     the queue hands the items out, each to a machine that takes its difficulty. Give an item a
+     machine only if the user has said where it is to be done, or if only that one has what it
+     needs. For this computer that is its own name, because an item without a machine may go
+     anywhere.
+   - Without priorities, propose a machine for each item: one that is `online` and has room, or the
+     one that has what the item needs. Only the user knows which tools are on which machine. Items
+     for a machine that is `offline` wait until it is back; propose none for one that has
      `never_connected`, `"assign": false` or `away`: the user wants nothing new there, and the
-     commands refuse it. An item can depend on one that is done on another machine.
+     commands refuse it. Compare the difficulty of the item with the `max_difficulty` of the machine as
+     well: propose one that takes it. If none does, say so below the table and let the user decide;
+     do not call the item easier than it is. An item can depend on one that is done on another
+     machine.
    - Decide for the user what is easy to change later, such as a file format, and say so
      below the table. Ask them before you show it only if the answer changes the split.
 

@@ -169,6 +169,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
             "; `item start --on NAME` starts it on another machine, and `hub back {machine}` says \
              that this one is back"
         ),
+        Refusal::TooHardForAll { .. } => {
+            "; `item start --on NAME` starts it on another machine that takes it".to_string()
+        }
         Refusal::NoMachineToChoose { .. } => {
             "\nrun `boards join` on another machine, in its clone of the repository, or start the \
              item on one with `item start --on NAME`"
@@ -193,6 +196,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         }
         Refusal::OnMainMachine { .. }
         | Refusal::MachineExcluded { .. }
+        | Refusal::TooHard { .. }
         | Refusal::DispatchEnded { .. }
         | Refusal::CodeElsewhere { .. }
         | Refusal::StartArchived { .. }

@@ -17,7 +17,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::PreparationStep;
-use super::assign::excluded_here;
+use super::assign::guard_start_on;
 use super::auto_review::tab::{self, Alive};
 use super::auto_review::{Notice, Progress};
 use super::dispatch::queued;
@@ -267,9 +267,7 @@ fn try_advance(
     for (_, queued) in store.start_queue(board.id)? {
         end_interrupted(store, board, &queued)?;
     }
-    if let Some(machine) = excluded_here(store, config)? {
-        return give_up_here(store, board, &machine);
-    }
+    give_up_here(store, board, config)?;
     let limit = limit_here(store, config)?;
     let here = store.hub()?.map(|hub| hub.name);
     let rules = machine_rules(store, board, config)?;
@@ -316,15 +314,24 @@ fn try_advance(
     Ok(())
 }
 
-/// Leave the items to the human that wait for room on this computer, which its settings exclude
-/// as `machine`. One whose agent is being started goes on, and one that the queue chooses for
-/// waits for another Machine.
-fn give_up_here(store: &mut Store, board: &Board, machine: &str) -> anyhow::Result<()> {
-    let why = Refusal::excluded(machine).to_string();
-    for (_, queued) in store.start_queue(board.id)? {
+/// Leave the items to the human that wait for room on this computer, although its settings say by
+/// now that it does not take them. One whose agent is being started goes on, and one that the
+/// queue chooses for waits for another Machine.
+fn give_up_here(store: &mut Store, board: &Board, config: &Config) -> anyhow::Result<()> {
+    // Without a connection to the Hub it has no name, so nothing is set for it.
+    let Some(here) = store.hub()?.map(|hub| hub.name) else {
+        return Ok(());
+    };
+    for (key, queued) in store.start_queue(board.id)? {
         let has_to_start_here = queued.destination.is_none() && queued.choice.is_none();
-        if has_to_start_here && !queued.is_starting() {
-            store.fail_queued_start(queued.id, &why)?;
+        if !has_to_start_here || queued.is_starting() {
+            continue;
+        }
+        let Some(item) = store.get_item(board.id, &key)? else {
+            continue;
+        };
+        if let Err(refusal) = guard_start_on(config, &item, &here) {
+            store.fail_queued_start(queued.id, &refusal.note().to_string())?;
         }
     }
     Ok(())

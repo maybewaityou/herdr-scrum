@@ -34,7 +34,8 @@ impl App {
         }
         // Find out now that the agent waits for an answer, not after the human
         // wrote the reason.
-        let recipient = match rework_recipient(&self.store, &self.board, &item, false) {
+        let recipient = match rework_recipient(&self.store, &self.board, &self.config, &item, false)
+        {
             Ok(recipient) => recipient,
             Err(error) => {
                 let why = shortened(&self.explain(&error));

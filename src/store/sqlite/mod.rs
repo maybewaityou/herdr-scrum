@@ -94,7 +94,7 @@ pub use self::start_queue::{NewQueuedStart, NewStarts, StartAt};
 pub use self::take_back::ItemElsewhere;
 #[cfg(test)]
 pub use self::test_support::{
-    connect_to_sample_hub, dispatched_to_mini, link_in_session, received_from_mac,
+    connect_to_sample_hub, dispatched_to_mini, link_in_session, rate_hard, received_from_mac,
 };
 
 /// How long to wait for another process that holds the database.

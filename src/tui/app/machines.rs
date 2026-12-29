@@ -487,6 +487,34 @@ mod tests {
         assert_eq!(machines(&app), named(&["", "air"]));
     }
 
+    /// Nobody has said how hard S-1 is, and the human wants easy items only on `vps`.
+    #[test]
+    fn a_machine_does_not_get_an_item_that_is_too_hard_for_it() {
+        let mut app = board(&[None]);
+        connect_to_sample_hub(&mut app.store);
+        let settings = "[machines.vps]\nmax_difficulty = \"easy\"\n";
+        app.config = toml::from_str(settings).expect("config");
+        let assign = |app: &mut App| {
+            press(app, KeyCode::Char('M'));
+            write(app, "vps");
+            press(app, KeyCode::Enter);
+            app.view.status.to_string()
+        };
+        assert_eq!(
+            assign(&mut app),
+            "assign: S-1 is medium by default, and vps only takes items up to easy: \
+             `[machines.vps] max_difficulty = \"easy\"` in config.toml; change the difficulty of \
+             the item or this setting, or choose another machine"
+        );
+        assert!(app.view.status_is_error);
+        assert_eq!(
+            ui::in_chinese(|| assign(&mut app)),
+            "分配：S-1 的难度是中等（没有标明），超过了 vps 的难度上限（简单）：配置里写了 \
+             `[machines.vps] max_difficulty = \"easy\"`；可以改工作项的难度或这项设置，也可以换一台机器"
+        );
+        assert_eq!(machines(&app), named(&[""]));
+    }
+
     /// The name is registered no more by the time that Enter is pressed.
     #[test]
     fn a_machine_that_was_revoked_meanwhile_is_refused() {

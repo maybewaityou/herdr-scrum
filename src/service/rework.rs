@@ -84,6 +84,7 @@ pub(super) fn guard_rework(
 pub fn rework_recipient(
     store: &Store,
     board: &Board,
+    config: &Config,
     item: &Item,
     force: bool,
 ) -> anyhow::Result<Recipient> {
@@ -91,7 +92,8 @@ pub fn rework_recipient(
     // Its agent is not here, even if one here has the same name.
     if let Some(dispatch) = store.open_dispatch(item.id)? {
         let machine = dispatch.machine;
-        return Ok(if away::is_done_elsewhere(store, &machine)? {
+        let is_elsewhere = away::is_done_elsewhere(store, board, config, item, &machine)?;
+        return Ok(if is_elsewhere {
             Recipient::InsteadOf(machine)
         } else {
             Recipient::Elsewhere(machine)
@@ -165,7 +167,7 @@ pub fn rework_item(
         ..rework
     };
 
-    let recipient = rework_recipient(store, board, &before, options.force)?;
+    let recipient = rework_recipient(store, board, config, &before, options.force)?;
     match rework.by {
         ReworkBy::Human => store.take_over_item(before.id)?,
         // They may have begun to deal with it in the meantime.
