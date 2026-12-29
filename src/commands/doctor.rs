@@ -10,6 +10,7 @@ use crate::service::hub::{self, PROTOCOL};
 use crate::service::missing_repo;
 use crate::service::watch::{BackgroundTimer, TimerStatus, has_watcher};
 use crate::store::Store;
+use crate::tui::app::Keymap;
 
 pub fn run() -> anyhow::Result<()> {
     println!("herdr-scrum {}", cli::VERSION);
@@ -25,6 +26,9 @@ pub fn run() -> anyhow::Result<()> {
                 "config: OK ({})",
                 config::plugin_config_dir().join("config.toml").display()
             );
+            for ignored in Keymap::ignored(config) {
+                println!("config: WARNING {ignored}");
+            }
             match config.start_prompt_template() {
                 Ok(Some(template)) => {
                     let unknown = crate::service::unknown_prompt_placeholders(&template);

@@ -6,7 +6,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::i18n::tr;
+use super::i18n::{fill, tr};
 use super::modal_hints::modal_hints;
 use super::theme::{accent, hint_key, hint_text};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
@@ -22,8 +22,9 @@ pub(super) fn key_label(view: &BoardView, action: KeyAction) -> String {
     view.keymap.label(action)
 }
 
-fn hint(view: &BoardView, action: KeyAction, description: &'static str) -> Hint {
-    (key_label(view, action), description)
+/// `None` while the action has no key.
+fn hint(view: &BoardView, action: KeyAction, description: &'static str) -> Option<Hint> {
+    Some((view.keymap.key(action)?, description))
 }
 
 /// What helps most with the selected item comes first: a narrow footer loses its
@@ -39,7 +40,7 @@ fn hints(view: &BoardView) -> Vec<Hint> {
     let batch = !marked.is_empty() && !view.read_only();
     if batch {
         let actions = batch_actions(&marked, view.sprint.as_ref());
-        hints.extend(actions.into_iter().map(bound));
+        hints.extend(actions.into_iter().filter_map(bound));
     }
     if let Some(description) = esc_clears(view) {
         hints.push(("Esc".to_string(), description));
@@ -54,27 +55,27 @@ fn hints(view: &BoardView) -> Vec<Hint> {
             // These two are about the marked items now.
             own.retain(|(action, _)| !matches!(action, KeyAction::Start | KeyAction::Move));
         }
-        hints.extend(own.into_iter().map(bound));
+        hints.extend(own.into_iter().filter_map(bound));
     }
     if view.turns().next().is_some() {
-        hints.push(hint(view, KeyAction::YourTurn, "Your turn"));
+        hints.extend(hint(view, KeyAction::YourTurn, "Your turn"));
     }
     if view.selected_item().is_some() {
         hints.push(("⏎".to_string(), "Full details"));
-        hints.push(hint(view, KeyAction::ToggleDetails, "Details"));
+        hints.extend(hint(view, KeyAction::ToggleDetails, "Details"));
     }
     if !view.read_only() {
-        hints.push(hint(view, KeyAction::NewItem, "New"));
+        hints.extend(hint(view, KeyAction::NewItem, "New"));
     }
     if view.follow_ups.iter().any(FollowUp::is_open) {
-        hints.push(hint(view, KeyAction::FollowUps, "Follow-ups"));
+        hints.extend(hint(view, KeyAction::FollowUps, "Follow-ups"));
     }
-    hints.push(hint(view, KeyAction::Filter, "Filter"));
+    hints.extend(hint(view, KeyAction::Filter, "Filter"));
     hints.push(("hjkl".to_string(), "Navigate"));
     if view.boards.len() > 1 {
-        hints.push(hint(view, KeyAction::Boards, "Boards"));
+        hints.extend(hint(view, KeyAction::Boards, "Boards"));
     }
-    hints.push(hint(view, KeyAction::Reload, "Reload"));
+    hints.extend(hint(view, KeyAction::Reload, "Reload"));
     hints
 }
 
@@ -181,10 +182,11 @@ fn footer_line(view: &BoardView, width: u16) -> Line<'static> {
         let end = ("⏎/Esc".to_string(), "End input");
         return fitted_line(clear.into_iter().collect(), &[end], width);
     }
-    let last = [
-        hint(view, KeyAction::Help, "Help"),
-        hint(view, KeyAction::Quit, "Quit"),
-    ];
+    let help = hint(view, KeyAction::Help, "Help");
+    let last: Vec<Hint> = help
+        .into_iter()
+        .chain(hint(view, KeyAction::Quit, "Quit"))
+        .collect();
     fitted_line(hints(view), &last, width)
 }
 
@@ -562,6 +564,22 @@ fn board_keys(keymap: &Keymap, (keys, actions, _): HelpEntry) -> String {
     keys.collect::<Vec<_>>().join(" ")
 }
 
+/// What the keys of an entry of the board do, and which names in `[keys]` give one to the
+/// actions that have none.
+fn board_text(keymap: &Keymap, (_, actions, text): HelpEntry) -> String {
+    let unbound = actions
+        .iter()
+        .filter(|action| keymap.key(**action).is_none());
+    let names: Vec<&str> = unbound.map(|action| Keymap::name(*action)).collect();
+    if names.is_empty() {
+        return tr(text).to_string();
+    }
+    fill(
+        "{} (set `{}` in `[keys]`)",
+        &[tr(text), &names.join("`, `")],
+    )
+}
+
 /// The key of a board action that an overlay takes as well. Its own keys come first there.
 pub(super) fn overlay_key(keymap: &Keymap, action: KeyAction) -> Option<String> {
     let key = keymap.key(action)?;
@@ -618,7 +636,8 @@ fn help_sections(view: &BoardView, width: usize) -> Vec<Vec<Line<'static>>> {
         for entry in *entries {
             let keys = first(&board_keys(keymap, *entry), key_style());
             let further = blanks(&keys);
-            lines.extend(hanging(keys, further, tr(entry.2), Style::default(), width));
+            let text = board_text(keymap, *entry);
+            lines.extend(hanging(keys, further, &text, Style::default(), width));
         }
         // Without the mouse, the terminal does something else with it.
         if view.mouse && *name == "General" {
@@ -1147,6 +1166,64 @@ mod tests {
                 assert!(shown.contains(text), "{text}: {shown}");
             }
         }
+    }
+
+    #[test]
+    fn the_help_says_how_to_give_an_action_a_key() {
+        for (locale, texts) in [
+            (
+                Locale::En,
+                [
+                    "nokeyreturnReviewitemforrework,withthereason(set`rework`in`[keys]`)",
+                    "nokey/nokeyreloadboard/editthesettingsofthiscomputer\
+                     (set`reload`,`edit_config`in`[keys]`)",
+                    "wstartReadyitem(ormarkeditems)orqueueit",
+                ],
+            ),
+            (
+                Locale::Zh,
+                [
+                    "未绑定附上原因，把评审中的工作项退回返工（可以在`[keys]`里设置`rework`）",
+                    "未绑定/未绑定刷新看板/修改这台电脑的配置\
+                     （可以在`[keys]`里设置`reload`,`edit_config`）",
+                    "w启动就绪项(或已标记项),还不能启动的先排队",
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sample_view();
+            let help_of = |view: &BoardView| help(view, 160, 100).0.concat();
+            assert!(!help_of(&view).contains("`[keys]`"));
+            view.keymap = bound(&[("start", "w"), ("done", ","), ("reload", "\t")]);
+            let shown = help_of(&view);
+            for text in texts {
+                assert!(shown.contains(text), "{text}: {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_footer_leaves_out_what_has_no_key() {
+        let mut view = view_of(Status::Review);
+        view.follow_ups = follow_ups();
+        view.boards = vec![listed_board(1, "api"), listed_board(2, "web")];
+        view.your_turns.insert("S-9".to_string());
+        view.keymap = bound(&[
+            ("start", "w"),
+            ("move", "D"),
+            ("edit", "y"),
+            ("plan", "i"),
+            ("archive", "O"),
+            ("block", "o"),
+        ]);
+        assert_eq!(
+            footer(&view, 200),
+            "v Agent review  • d Accept  • f Focus  • p Prompt  • D Move  • ⏎ Full details  \
+             • n New  • / Filter  • hjkl Navigate  • r Reload  • ? Help  • q Quit"
+        );
+        view.keymap = bound(&[("help", "\t")]);
+        assert!(footer(&view, 1).ends_with("q Quit"));
+        assert!(!footer(&view, 1).contains("Help"));
     }
 
     #[test]
