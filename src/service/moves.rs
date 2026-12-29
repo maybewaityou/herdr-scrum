@@ -16,7 +16,7 @@ use crate::domain::{
     AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, ItemFinalize, Message, Status,
 };
 use crate::herdr::Herdr;
-use crate::store::{NewReport, Store, StoreError};
+use crate::store::{IncomingReport, NewReport, Store, StoreError};
 
 use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
@@ -247,12 +247,9 @@ pub fn report_completion(
     caller_pane: Option<&str>,
 ) -> anyhow::Result<MoveOutcome> {
     let report = NewReport {
-        summary: report.summary.trim(),
+        summary: guard_summary(report.summary)?,
         ..report
     };
-    if report.summary.is_empty() {
-        return Err(anyhow!("a Completion Report needs a summary"));
-    }
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
@@ -260,13 +257,70 @@ pub fn report_completion(
     let mut outcome = MoveOutcome::default();
     // Also when it already is in Review: the agent went on and reports again.
     request_auto_review(store, board, config, &after, &mut outcome);
-    settle_move(store, board, config, before, after, options, &mut outcome);
-    start_auto_review(store, board, config, options, &mut outcome);
-    if !options.skip_herdr {
-        merge_next(store, board, config, &mut outcome);
-    }
-    announce_news(store, board, config, &mut outcome);
+    after_report(store, board, config, before, after, options, &mut outcome);
     Ok(outcome)
+}
+
+/// The summary of a Completion Report, which has to say something.
+pub(super) fn guard_summary(summary: &str) -> anyhow::Result<&str> {
+    let summary = summary.trim();
+    if summary.is_empty() {
+        return Err(anyhow!("a Completion Report needs a summary"));
+    }
+    Ok(summary)
+}
+
+/// [`report_completion`] for work that was done on another Machine, once it is in the
+/// worktree of the item here. If that is not ready, `unprepared` says why, and the item is
+/// left to the human.
+///
+/// The report is recorded once, and what follows from it only happens if it has not yet, so
+/// this can be repeated.
+pub(super) fn report_incoming(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    report: IncomingReport<'_>,
+    unprepared: Option<&str>,
+) -> anyhow::Result<MoveOutcome> {
+    let before = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| anyhow!("item not found: {key}"))?;
+    let after = store.report_incoming(board.id, key, report)?;
+    let mut outcome = MoveOutcome::default();
+    match unprepared {
+        Some(why) => {
+            let stopped = auto_review::not_prepared(store, &after, why)?;
+            outcome.review_notices.extend(stopped);
+        }
+        None => {
+            auto_review::forget_not_prepared(store, &after)?;
+            request_auto_review(store, board, config, &after, &mut outcome);
+            store.settle_incoming(after.id, report.message)?;
+        }
+    }
+    let options = MoveOptions::default();
+    after_report(store, board, config, before, after, options, &mut outcome);
+    Ok(outcome)
+}
+
+/// What follows once a Completion Report is recorded and it is clear who judges the item.
+fn after_report(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    before: Item,
+    after: Item,
+    options: MoveOptions,
+    outcome: &mut MoveOutcome,
+) {
+    settle_move(store, board, config, before, after, options, outcome);
+    start_auto_review(store, board, config, options, outcome);
+    if !options.skip_herdr {
+        merge_next(store, board, config, outcome);
+    }
+    announce_news(store, board, config, outcome);
 }
 
 /// Have Automatic Review judge an item, where it is on. The sync does not get

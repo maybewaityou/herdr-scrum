@@ -323,6 +323,11 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
         Refusal::BeingPrepared { worktree } => {
             status_text!("another start is preparing the worktree now: {}", worktree)
         }
+        Refusal::UncommittedChanges { key, worktree } => status_text!(
+            "the worktree of {} has uncommitted changes; commit or remove them first: {}",
+            key,
+            worktree
+        ),
         Refusal::NoRepository { board } => status_text!(
             "board {} has no repo_root; open it from a repository",
             board
@@ -557,6 +562,14 @@ mod tests {
                 Refusal::BeingPrepared { worktree: repo() },
                 "another start is preparing the worktree now: /demo",
                 "另一次启动正在准备这个 worktree：/demo",
+            ),
+            (
+                Refusal::UncommittedChanges {
+                    key: key(),
+                    worktree: repo(),
+                },
+                "the worktree of S-1 has uncommitted changes; commit or remove them first: /demo",
+                "S-1 的 worktree 里有未提交的改动；请先提交或删除：/demo",
             ),
             (
                 Refusal::NoRepository {

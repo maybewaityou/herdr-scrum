@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 
@@ -1936,6 +1936,20 @@ fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
         return Refusal::NotGit { repo }.into();
     }
     anyhow::Error::new(error).context("list herdr worktrees")
+}
+
+/// The worktree of an item whose branch exists. If it has none yet, Herdr creates one, in the
+/// same place as for a start. Nobody works in it for now, so nothing stays open.
+pub(super) fn ensure_worktree(board: &Board, item: &Item, repo: &Path) -> anyhow::Result<PathBuf> {
+    let existing = || item_worktree_path(board, item).filter(|path| path.is_dir());
+    if let Some(path) = existing() {
+        return Ok(path);
+    }
+    let herdr = Herdr::new();
+    let branch = worktree_branch(board, item);
+    let target = worktree_target(&herdr, item, repo, &branch, None, &item_label(item))?;
+    close_start_target(&herdr, &target);
+    existing().ok_or_else(|| anyhow!("Herdr has not created a worktree for {}", item.key))
 }
 
 /// Create, reopen or reuse the worktree workspace for an item. One at a time gets to do
