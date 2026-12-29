@@ -1,8 +1,10 @@
 pub mod client;
 pub mod dto;
+mod recorded;
 
 pub use client::{Herdr, HerdrError, WRITE_TIMEOUT};
 pub use dto::*;
+pub use recorded::{Handover, PromptRecord};
 
 /// The Herdr pane this process runs in, if any.
 ///

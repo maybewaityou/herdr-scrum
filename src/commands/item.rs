@@ -25,8 +25,8 @@ use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
     Acceptance, AcceptancePart, Board, Completion, Item, ItemEvent, ItemFinalize, ItemKind,
-    Message, NewItem, QueuedStart, ReviewState, ReworkBy, Status, automatic_acceptance, hanging,
-    short_commit,
+    Message, NewItem, Presence, QueuedStart, ReviewState, ReworkBy, Status, automatic_acceptance,
+    hanging, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
@@ -36,10 +36,10 @@ use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
-    LeftOpen, MoveOptions, StartOptions, StartOutcome, Undelivered, announce,
-    edit_item_interactive, focus_item, move_many, move_one, planner_cwd, prompt_item,
+    LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, Undelivered, announce,
+    block_item, edit_item_interactive, focus_item, move_many, move_one, planner_cwd,
     refresh_item_badges, refresh_workspace_summary, release_items, report_completion, rework_item,
-    unblock_item,
+    send_prompt, unblock_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -1136,11 +1136,15 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn prompt(args: ItemPromptArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let message = text_argument("MESSAGE", args.message, args.from_file)?;
+    let message = text_argument("MESSAGE", args.message.clone(), args.from_file.clone())?;
 
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let outcome = prompt_item(&mut store, &board, &args.key, &message, args.capture)?;
+    let sent = send_prompt(&mut store, &board, &args.key, &message, args.capture)?;
+    let outcome = match sent {
+        Prompted::Arrived(outcome) => outcome,
+        Prompted::PassedOn(sent) => return passed_on(&sent, &args),
+    };
 
     if args.json {
         let payload = serde_json::json!({
@@ -1169,6 +1173,38 @@ fn prompt(args: ItemPromptArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         }
     }
 
+    Ok(())
+}
+
+/// The agent is on another machine. Nobody knows yet whether it gets the message.
+fn passed_on(sent: &PassedOn, args: &ItemPromptArgs) -> anyhow::Result<()> {
+    let not_captured = args.capture.map(|_| {
+        let machine = &sent.machine;
+        format!("the agent is on {machine}, and its output stays there")
+    });
+    if args.json {
+        let payload = serde_json::json!({
+            "key": sent.key,
+            "agent": sent.agent_name,
+            "machine": sent.machine,
+            "online": match sent.presence {
+                Presence::Online => Some(true),
+                Presence::Offline(_) => Some(false),
+                _ => None,
+            },
+            "chars": sent.chars,
+            "preview": sent.preview,
+            "event": "prompted",
+            "captured": null,
+            "capture_error": not_captured,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    println!("{}", sent.message());
+    if let Some(why) = not_captured {
+        eprintln!("warning: could not capture agent output: {why}");
+    }
     Ok(())
 }
 
@@ -1431,8 +1467,10 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let (board, config) = resolve_board_of(&mut store, ctx, &args.key)?;
     let config = config.as_ref();
-    let item = store.block_item(
-        board.id,
+    let item = block_item(
+        &mut store,
+        &board,
+        config,
         &args.key,
         args.reason.as_deref(),
         own_pane_id().as_deref(),
@@ -1440,8 +1478,6 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     // It makes room for another one.
     start_queue::go_on(&mut store, &board, config, args.json);
     let herdr = Herdr::new();
-    let mode = config.workspace_mode_of(&board, &item);
-    refresh_item_badges(&herdr, &store, &item, mode);
     let mode = config.workspace_mode_for(&board.slug);
     refresh_workspace_summary(&herdr, &store, &board, mode);
 

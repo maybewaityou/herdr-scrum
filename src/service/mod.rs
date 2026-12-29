@@ -80,8 +80,10 @@ pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
 pub use focus::{FocusError, focus_item};
 pub use follow_up::file_follow_up;
+pub use messages::prompts::{PassedOn, deliver_prompts};
 pub use moves::{
-    MoveOptions, MoveOutcome, move_many, move_one, report_completion, request_merge, unblock_item,
+    MoveOptions, MoveOutcome, block_item, move_many, move_one, report_completion, request_merge,
+    unblock_item,
 };
 pub use notify::{Undelivered, announce, your_turns};
 pub use overview::{BoardOverview, JoinedOverview, board_overview, joined_overview};
@@ -90,7 +92,11 @@ pub use planner::{
     run_turn, save_requirements_doc, validate_requirements_document,
 };
 pub use prepare::PreparationStep;
-pub use prompt::{PromptNotRecorded, PromptOutcome, prompt_item, truncate_output};
+#[cfg(test)]
+pub use prompt::prompt_item;
+pub use prompt::{
+    PromptNotRecorded, PromptOutcome, Prompted, agent_elsewhere, send_prompt, truncate_output,
+};
 pub use refusal::{NotStartable, Refusal, is_cancelled_start};
 pub use release::{LeftOpen, release_item, release_items};
 pub use repo_board::{

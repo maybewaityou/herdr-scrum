@@ -23,6 +23,7 @@ pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("dispatch", ON_AN_ITEM),
     // One that has no item here yet belongs to no board of this computer.
     ("received_dispatch", ON_AN_ITEM),
+    ("received_prompt", ON_AN_ITEM),
     ("item_event", ON_AN_ITEM),
     ("follow_up", ON_AN_ITEM),
     (
@@ -211,6 +212,8 @@ pub(super) mod tests {
                                                 item_id, step, stop_reason, received_at)
                    SELECT 'd-{slug}', 'b_of_{slug}', 'm_mac', 'S-1', '{{}}', id, 'ended', 'done', ''
                    FROM new_item;
+                 INSERT INTO received_prompt (id, dispatch, item_id, text, received_at)
+                   SELECT 'p-{slug}', 'd-{slug}', id, 'go on', '' FROM new_item;
                  INSERT INTO product_goal (board_id, text, created_at) VALUES ({id}, 'win', '');
                  INSERT INTO facilitator_mark VALUES ({id}, 'standup', 'today', '');
                  INSERT INTO board_workspace VALUES ({id}, 'socket', 'w9');

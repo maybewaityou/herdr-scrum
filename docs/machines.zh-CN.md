@@ -91,6 +91,15 @@ hub: https://hub.example.com
 - 其他都不变:工作项的状态和分配保持原样,照常计入那台机器的[上限](sprints.zh-CN.md#容量与-wip-上限),也不会因此轮到你。
 - 这台电脑自己连不上同步服务时,不知道哪些机器离线。两分半钟以后,它不再显示离线,也不提醒。
 
+### Agent 在另一台机器上工作时
+
+Agent [在另一台机器上](#让-agent-在另一台机器上工作)的工作项,在主机的看板上和 Agent 就在本机的一样显示。Agent 的状态一变,或者它运行了 `item block`、`item unblock`,那台机器就会告诉主机。两台电脑都有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)时只要几秒,没有时需要一两分钟。
+
+- 工作项按同样的规则[跟随 Agent](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。卡片、详情、`standup` 和[轮到你的数量](board.zh-CN.md#轮到你)都以此为准。
+- 那里的 Agent 需要你时,通知会写明在哪台机器上:`S-12 needs you: its agent on mini is Waiting for Approval`。[Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) 的提醒也一样。要到那台机器的 Herdr 里答复它。
+- 只以那台机器说的为准。主机的 Herdr 里没有这个 Agent,不说明任何问题。那台机器说 Agent 已经退出时,工作项才会进入 Review,并标明没有完工报告。
+- 那台机器离线时,工作项保持原样。它一恢复,工作项就会跟上那里发生的事。迟到的消息不会推翻更晚的消息。
+
 ## 共享看板
 
 ```bash
@@ -211,7 +220,7 @@ herdr-scrum hub follow            # 也可以写明看板:hub follow demo
 
 ## 让 Agent 在另一台机器上工作
 
-主机可以把工作项派发给[加入了这块看板](#在另一台机器上打开看板)的电脑。那台电脑会自己启动 Agent,并告诉主机有没有启动成功。审核、合并和标记完成仍然由主机负责。
+主机可以把工作项派发给[加入了这块看板](#在另一台机器上打开看板)的电脑。那台电脑会自己启动 Agent,告诉主机有没有启动成功,之后也会告诉主机 [Agent 的状态](#agent-在另一台机器上工作时)。审核、合并和标记完成仍然由主机负责。
 
 ### 先准备好那台电脑
 
@@ -263,6 +272,32 @@ herdr-scrum item start S-12 S-14        # 各自在所分配的机器上启动
 两边都不会自动重试。解决原因以后再启动一次,或者用 `--on` 换一台机器。只有 `mini` 的克隆缺少工作所依赖的提交时,才会自动补发一次。
 
 再次在那里启动同一个工作项时,以新的一次为准。那里先前的 Agent 会被关掉,下一个 Agent 接着 worktree 里已有的内容做。
+
+### 给那里的 Agent 发消息
+
+不管 Agent 在哪台机器上工作,主机上的 `item prompt` 和 `p` 都能给它发消息:
+
+```console
+$ herdr-scrum item prompt S-12 "先提交再继续"
+sent to mini, where the agent of S-12 works
+```
+
+- 消息在主机上记下以后,命令马上结束。对方离线时会说明离线了多久,等它恢复以后再送到:`sent to mini, which has been offline for 3h 20m; the agent of S-12 gets it once that machine is back`。这台电脑自己连不上同步服务时,消息先留在这里。
+- 几条消息按你发出的顺序送到,每条只送一次。
+- 那里的 Agent 还没有启动,或者这次派发已经结束时,会被拒绝。
+
+Agent 正在等待审批、已经退出,或者那里没有打开的 Herdr 会话时,消息无法交给它。那台机器会报告原因,不会自动重试。工作项历史里有原因和消息的开头;开启了[通知](facilitator-and-notifications.zh-CN.md#通知)时,你也会收到通知:
+
+```text
+S-12: not delivered by mini, the agent is Waiting for Approval: 先提交再继续
+```
+
+看板开着时也会提示;在这个工作项上按 `p` 可以取回原文,再发一次。`maybe not delivered` 表示那台机器送到一半时被中断,Agent 可能已经收到,重发之前先到那里看一下。
+
+### 查看那里的工作
+
+- **Agent。** `item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。
+- **改动。** 提交随[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)一起回到主机。从那时起,`D` 和平时一样[显示它们](review-and-merge.zh-CN.md#查看改动)。在那之前,它会说明代码在哪台机器上。
 
 ## 收回工作项
 

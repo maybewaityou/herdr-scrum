@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow};
 
 use super::finalize::{git, shell_quote};
+use super::refusal::Refusal;
 use super::start::{expand_prompt_template, worktree_branch};
 use super::worktree::{item_worktree_path, local_branch_exists, started_base_branch};
 use crate::config::{Config, DEFAULT_DIFF_COMMAND};
@@ -44,9 +45,17 @@ fn diff_command(
         .as_deref()
         .map(Path::new)
         .ok_or_else(|| anyhow!("board {} has no repository", board.slug))?;
+    let dispatch = store.open_dispatch(item.id)?;
     let (base, branch) = match merged_commits(store, repo, item)? {
         Some(commits) => commits,
         None => {
+            // What this computer has of the branch before that is older, or nothing.
+            if let Some(dispatch) = &dispatch
+                && dispatch.reported_at.is_none()
+            {
+                let (key, machine) = (item.key.clone(), dispatch.machine.clone());
+                return Err(Refusal::CodeElsewhere { key, machine }.into());
+            }
             let branch = worktree_branch(board, item);
             if !local_branch_exists(repo, &branch) {
                 return Err(anyhow!(
@@ -64,8 +73,9 @@ fn diff_command(
     // Git lists a worktree until it is pruned, even if its directory is gone.
     let worktree = item_worktree_path(board, item).filter(|path| path.is_dir());
     if worktree.is_none() && template.contains("{worktree}") {
-        // Accepting an item removes its worktree.
-        if item.status != Status::Done {
+        // Accepting an item removes its worktree. One that is worked on at another Machine may
+        // never have had any here.
+        if item.status != Status::Done && dispatch.is_none() {
             return Err(anyhow!(
                 "{} has no worktree any more, and [ui] diff_command needs it",
                 item.key
@@ -160,7 +170,7 @@ mod tests {
 
     use crate::domain::{ItemKind, NewItem};
     use crate::process;
-    use crate::store::NewFinalize;
+    use crate::store::{NewFinalize, dispatched_to_mini};
 
     /// S-1 of a board on a repository whose `main` has one commit.
     struct Desk {
@@ -432,5 +442,34 @@ mod tests {
         desk.move_to(Status::Review);
         desk.move_to(Status::Done);
         assert_eq!(command(&desk).1, new_branch);
+    }
+
+    #[test]
+    fn the_code_of_an_item_at_another_machine_is_shown_once_it_has_come_back() {
+        let mut desk = Desk::new();
+        let dispatch = dispatched_to_mini(&mut desk.store, &desk.board);
+        let item = desk.store.get_item(desk.board.id, &dispatch.key);
+        desk.item = item.expect("look up").expect("the item");
+        let branch = "scrum/demo/s-2";
+        // From when it was worked on here, or by the machine that had it before.
+        desk.git(&["branch", "-q", branch]);
+        let command =
+            |desk: &Desk| diff_command(&desk.store, &desk.board, &desk.item, &desk.config);
+        let refused = command(&desk).expect_err("nothing has come yet");
+        let elsewhere = Refusal::CodeElsewhere {
+            key: "S-2".to_string(),
+            machine: "mini".to_string(),
+        };
+        assert_eq!(refused.downcast_ref(), Some(&elsewhere));
+
+        let reported = desk
+            .store
+            .in_one_transaction(|handling| handling.dispatch_reported(&dispatch.id));
+        reported.expect("report");
+        // It needs no worktree here, whatever the command says.
+        desk.config.ui.diff_command = Some("cd {worktree} && lazygit".to_string());
+        let (cwd, command) = command(&desk).expect("command");
+        assert_eq!(cwd, desk.repo());
+        assert_eq!(command, format!("git diff main...{branch}"));
     }
 }

@@ -5,7 +5,7 @@
 use super::auto_review::values_in;
 use super::{
     Assignment, AutoReview, CheckRound, EventKind, ItemFinalize, Message, QueuedStart, StopCause,
-    agent_sync,
+    Undeliverable, agent_sync,
 };
 
 pub const VERDICT: &str = "reviewer {}";
@@ -114,6 +114,7 @@ impl EventKind {
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
             Self::TakenBack => vec![TAKEN_BACK, TAKEN_BACK_BY],
             Self::TabLeftOpen => vec![LEFT_OPEN],
+            Self::PromptNotDelivered => Undeliverable::NOTES.to_vec(),
             _ => Vec::new(),
         }
     }

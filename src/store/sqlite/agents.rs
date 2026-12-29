@@ -19,8 +19,8 @@ use super::turns::mark_own;
 use super::{Store, now_rfc3339};
 use crate::config::socket_path;
 use crate::domain::{
-    AGENT_GONE, AGENT_WORKING, AgentStatus, BlockedBy, Board, EventKind, Item, ItemFinalize,
-    ItemReview, Status, agent_settles_in, agent_sync_transition, ensure_transition,
+    AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, BlockedBy, Board, EventKind, Item,
+    ItemFinalize, ItemReview, Status, agent_settles_in, agent_sync_transition, ensure_transition,
 };
 
 /// The agents of one Herdr session.
@@ -52,7 +52,7 @@ impl<'a> Agents<'a> {
 
 /// The items of a board that the states of these agents can move. One that is dispatched is not
 /// among them, although it has an agent: that is at another Machine, which says how it is.
-fn linked_items(
+pub(super) fn linked_items(
     conn: &Connection,
     board_id: i64,
     agents: Agents<'_>,
@@ -129,7 +129,7 @@ fn status_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Status> {
     })
 }
 
-fn find_agent_update<'a>(
+pub(super) fn find_agent_update<'a>(
     item: &Item,
     updates: &'a [AgentStateUpdate],
 ) -> Option<&'a AgentStateUpdate> {
@@ -204,6 +204,56 @@ pub struct AgentSyncChange {
     pub from: Status,
     pub to: Status,
     pub agent_status: String,
+    /// The other Machine that the agent is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+}
+
+/// Have an item follow its agent, whose status is called `agent_status`, as was decided. The
+/// agent is on this computer, unless it is on another `machine`.
+pub(super) fn follow_agent(
+    tx: &rusqlite::Transaction<'_>,
+    item: &Item,
+    agent_status: &str,
+    decision: AgentSyncDecision,
+    machine: Option<&str>,
+) -> Result<Option<AgentSyncChange>, StoreError> {
+    if decision.resume_work {
+        tx.execute(
+            "UPDATE item SET awaiting_agent_work = 0 WHERE id = ?1",
+            params![item.id],
+        )?;
+    }
+    let Some(transition) = decision.transition else {
+        return Ok(None);
+    };
+    let event_id = apply_transition(
+        tx,
+        item,
+        transition.to,
+        transition.blocked_by,
+        EventKind::AgentSync,
+        Some(transition.note),
+    )?;
+    // For `agent_changes_after`; the note does not tell done from idle. The human is told of
+    // the machine as well.
+    let mut payload = serde_json::json!({ "agent_status": agent_status });
+    if let Some(machine) = machine {
+        payload["machine"] = machine.into();
+    }
+    tx.execute(
+        "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
+        params![payload.to_string(), event_id],
+    )?;
+    Ok(Some(AgentSyncChange {
+        board_id: item.board_id,
+        event_id,
+        key: item.key.clone(),
+        from: item.status,
+        to: transition.to,
+        agent_status: agent_status.to_string(),
+        machine: machine.map(str::to_string),
+    }))
 }
 
 impl Store {
@@ -567,38 +617,8 @@ impl Store {
             }
             let agent = find_agent_update(&item, agents.listed()).map(|update| &update.status);
             let decision = agent_sync_transition(&item, agent, now);
-            if decision.resume_work {
-                tx.execute(
-                    "UPDATE item SET awaiting_agent_work = 0 WHERE id = ?1",
-                    params![item.id],
-                )?;
-            }
-            let Some(transition) = decision.transition else {
-                continue;
-            };
-            let event_id = apply_transition(
-                &tx,
-                &item,
-                transition.to,
-                transition.blocked_by,
-                EventKind::AgentSync,
-                Some(transition.note),
-            )?;
             let agent_status = agent.map_or(AGENT_GONE, AgentStatus::as_str);
-            // For `agent_changes_after`; the note does not tell done from idle.
-            tx.execute(
-                "UPDATE item_event SET payload_json = json_object('agent_status', ?1)
-                 WHERE id = ?2",
-                params![agent_status, event_id],
-            )?;
-            changes.push(AgentSyncChange {
-                board_id,
-                event_id,
-                key: item.key.clone(),
-                from: item.status,
-                to: transition.to,
-                agent_status: agent_status.to_string(),
-            });
+            changes.extend(follow_agent(&tx, &item, agent_status, decision, None)?);
         }
 
         tx.commit()?;
@@ -614,14 +634,15 @@ impl Store {
             })?)
     }
 
-    /// What `apply_agent_states` changed on all boards since the event
+    /// What agents have changed on all boards since the event
     /// `event_id`, no matter which process called it.
     pub fn agent_changes_after(&self, event_id: i64) -> Result<Vec<AgentSyncChange>, StoreError> {
-        // Only that method writes the payload. `block_item` records an
+        // Only `follow_agent` writes the payload. `block_item` records an
         // `agent_sync` event too, but as part of a change of its own.
         let mut stmt = self.conn.prepare(
             "SELECT i.board_id, e.id, i.key, e.from_status, e.to_status,
-                    json_extract(e.payload_json, '$.agent_status')
+                    json_extract(e.payload_json, '$.agent_status'),
+                    json_extract(e.payload_json, '$.machine')
              FROM item_event e JOIN item i ON i.id = e.item_id
              WHERE e.id > ?1 AND e.kind = 'agent_sync' AND e.payload_json IS NOT NULL
              ORDER BY e.id",
@@ -634,6 +655,7 @@ impl Store {
                 from: status_column(row, 3)?,
                 to: status_column(row, 4)?,
                 agent_status: row.get(5)?,
+                machine: row.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

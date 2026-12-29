@@ -86,6 +86,25 @@ impl Herdr {
         }
     }
 
+    pub(super) fn bin(&self) -> &str {
+        &self.bin
+    }
+
+    /// Have `command` ask the session of this client.
+    pub(super) fn choose_session(&self, command: &mut Command) {
+        if let Some(socket) = &self.session {
+            command.env("HERDR_SOCKET_PATH", socket);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn at(bin: &str) -> Self {
+        Self {
+            bin: bin.to_string(),
+            ..Self::new()
+        }
+    }
+
     pub fn version(&self) -> Result<String, HerdrError> {
         let output = self.run_output(&["--version"], self.read_timeout)?;
 
@@ -537,9 +556,7 @@ impl Herdr {
 
     fn run_output(&self, args: &[&str], timeout: Duration) -> Result<Output, HerdrError> {
         let mut command = Command::new(&self.bin);
-        if let Some(socket) = &self.session {
-            command.env("HERDR_SOCKET_PATH", socket);
-        }
+        self.choose_session(&mut command);
         output_within(command.args(args), timeout)?.ok_or_else(|| HerdrError::Timeout {
             command: format!("{} {}", self.bin, args.join(" ")),
             secs: timeout.as_secs(),
@@ -594,7 +611,7 @@ impl Herdr {
     }
 }
 
-fn error_message(stdout: &[u8], stderr: &[u8]) -> String {
+pub(super) fn error_message(stdout: &[u8], stderr: &[u8]) -> String {
     for raw in [stderr, stdout] {
         let text = String::from_utf8_lossy(raw);
         let text = text.trim();

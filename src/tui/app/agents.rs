@@ -10,14 +10,15 @@ use super::forms::{
 };
 use super::view::PromptPreview;
 use super::{App, KeyAction, Keymap, SpawnKind, StartResult, WorkerUpdate};
-use crate::domain::{Item, Message, QueuedStart, Status, short_commit};
+use crate::domain::{EventKind, Item, Message, QueuedStart, Status, short_commit};
 use crate::herdr::Herdr;
 use crate::service::{
-    DispatchOptions, DispatchOutcome, LeftOpen, MoveOptions, MoveOutcome, NotStartable,
-    PreparationStep, PromptNotRecorded, PromptOutcome, QueuedAgent, ReviewOptions, StartOptions,
-    StartOutcome, StartPlan, StartUpdate, dispatch_planned, guard_presence, is_cancelled_start,
-    move_one, plan_starts, preview_new_starts, prompt_item, queue_new_starts, refresh_item_badges,
-    request_review, split_by_place, start_claimed, start_item,
+    DispatchOptions, DispatchOutcome, LeftOpen, MoveOptions, MoveOutcome, NotStartable, PassedOn,
+    PreparationStep, PromptNotRecorded, PromptOutcome, Prompted, QueuedAgent, ReviewOptions,
+    StartOptions, StartOutcome, StartPlan, StartUpdate, agent_elsewhere, dispatch_planned,
+    guard_presence, is_cancelled_start, move_one, plan_starts, preview_new_starts,
+    queue_new_starts, refresh_item_badges, request_review, send_prompt, split_by_place,
+    start_claimed, start_item,
 };
 use crate::store::{NewStarts, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -246,6 +247,7 @@ impl App {
                 Ok(WorkerUpdate::Preparing { key, step }) => self.show_step(&key, step),
                 Ok(WorkerUpdate::Reworked { key, result }) => self.finish_rework(key, result),
                 Ok(WorkerUpdate::Prompted { key, result }) => self.finish_prompt(key, result),
+                Ok(WorkerUpdate::PassedOn(sent)) => self.finish_passing_on(&sent),
                 Ok(WorkerUpdate::RetroDrafted { sprint_id, result }) => {
                     self.finish_retro_draft(sprint_id, result);
                 }
@@ -1014,7 +1016,17 @@ impl App {
             return;
         }
 
-        if agent.is_none() {
+        let elsewhere = self.view.selected_item().cloned();
+        let elsewhere = elsewhere.map(|item| agent_elsewhere(&self.store, &item));
+        let is_elsewhere = match elsewhere.transpose() {
+            Ok(dispatch) => dispatch.flatten().is_some(),
+            Err(error) => {
+                let why = self.explain(&error);
+                self.view.error(StatusText::verbatim(why));
+                return;
+            }
+        };
+        if agent.is_none() && !is_elsewhere {
             self.view.error(status_text!(
                 "{} has no linked agent; press s to start it or L to link one",
                 key
@@ -1056,11 +1068,57 @@ impl App {
         let tx = self.start_tx.clone();
         let board = self.board.clone();
         std::thread::spawn(move || {
-            let result = Store::open_default()
+            let sent = Store::open_default()
                 .map_err(anyhow::Error::from)
-                .and_then(|mut store| prompt_item(&mut store, &board, &key, &form.text, None));
-            let _ = tx.send(WorkerUpdate::Prompted { key, result });
+                .and_then(|mut store| send_prompt(&mut store, &board, &key, &form.text, None));
+            let _ = tx.send(match sent {
+                Ok(Prompted::PassedOn(sent)) => WorkerUpdate::PassedOn(sent),
+                Ok(Prompted::Arrived(outcome)) => {
+                    let result = Ok(outcome);
+                    WorkerUpdate::Prompted { key, result }
+                }
+                Err(error) => {
+                    let result = Err(error);
+                    WorkerUpdate::Prompted { key, result }
+                }
+            });
         });
+    }
+
+    /// A message is on its way to an agent on another Machine.
+    fn finish_passing_on(&mut self, sent: &PassedOn) {
+        self.starting.remove(&sent.key);
+        self.view.pending.remove(&sent.key);
+        self.reload_requested = true;
+        self.prompt_drafts.remove(&sent.key);
+        self.report(StatusText::from(&sent.message()), false);
+    }
+
+    /// Say which messages did not get to an agent on another Machine since the last look. `p`
+    /// brings back what was written, unless there is something newer.
+    pub(super) fn report_undelivered_prompts(&mut self) {
+        let before = self.last_undelivered;
+        let since = before.unwrap_or(0);
+        // What cannot be read now is still news with the next reload.
+        let Ok(prompts) = self.store.undelivered_prompts_after(self.board.id, since) else {
+            return;
+        };
+        self.last_undelivered = Some(prompts.last().map_or(since, |last| last.event_id));
+        if before.is_none() {
+            return;
+        }
+        let mut texts = Vec::new();
+        for prompt in prompts {
+            let note = EventKind::PromptNotDelivered.read_note(&prompt.note);
+            let note = note.map_or(prompt.note, |note| ui::translate(&note));
+            texts.push(status_text!("{}: {}", prompt.key, note));
+            if let Some(text) = prompt.text {
+                self.prompt_drafts.entry(prompt.key).or_insert(text);
+            }
+        }
+        if !texts.is_empty() {
+            self.report(StatusText::joined(&texts, " | "), true);
+        }
     }
 
     /// Show whether a message arrived. If it did not, `p` brings it back.

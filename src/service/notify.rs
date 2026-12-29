@@ -17,7 +17,8 @@ pub enum Undelivered {
     LeaveToSync,
 }
 
-/// Notify the human of every item on a board that has come to need them.
+/// Notify the human of every item on a board that has come to need them, and of what they have
+/// written and an agent on another Machine did not get.
 ///
 /// Everything that may have changed that calls this, and so does every sync. It
 /// goes by the history of the items and not by what the caller has done, so it
@@ -78,6 +79,19 @@ fn try_announce(
             if undelivered == Undelivered::LeaveToSync {
                 store.release_announcement(event.id)?;
                 // The others would fail as well.
+                break;
+            }
+        }
+    }
+    for prompt in store.unannounced_prompts(board.id)? {
+        if !store.claim_announcement(prompt.event_id)? {
+            continue;
+        }
+        let body = format!("{}: {}", prompt.key, prompt.note);
+        if let Err(error) = notify(&config.notifications, &title, &body) {
+            warnings.push(format!("notification: {error}"));
+            if undelivered == Undelivered::LeaveToSync {
+                store.release_announcement(prompt.event_id)?;
                 break;
             }
         }

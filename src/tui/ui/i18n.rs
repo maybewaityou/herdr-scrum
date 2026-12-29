@@ -108,6 +108,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::AgentOutput => "Agent 输出",
         EventKind::CompletionReported => "报告完工",
         EventKind::Prompted => "发送消息",
+        EventKind::PromptNotDelivered => "消息未送到",
         EventKind::ReviewRequested => "请求审核",
         EventKind::ReviewApproved => "审核通过",
         EventKind::ReviewRejected => "审核驳回",
@@ -1535,6 +1536,48 @@ translations! {
         "{} does not understand it; update `herdr-scrum` there" => {
             "{} 不认识这条派发；请更新那台机器上的 `herdr-scrum`"
         }
+        "{} has been dispatched to {}" => "{} 已派发给机器 {}",
+        "{} has been dispatched to {}, where its agent has not started yet" => {
+            "{} 已派发给机器 {}，那里的 Agent 还没有启动"
+        }
+        "{} is not worked on at {} any more: its dispatch is over" => {
+            "{} 已经不在机器 {} 上做：它的派发已经结束"
+        }
+        "the code of {} is still on {}; its commits come here with the Completion Report" => {
+            "{} 的代码还在机器 {} 上；报告完工时，提交才会送到这里"
+        }
+        "the board of {} is not shared with other machines" => {
+            "{} 所在的看板没有共享给其他机器"
+        }
+        "the agent of {} is on {}; run `herdr agent focus {}` there" => {
+            "{} 的 Agent 在机器 {} 上；请到那里运行 `herdr agent focus {}`"
+        }
+        "the agent of {} is on {}" => "{} 的 Agent 在机器 {} 上",
+        "sent to {}, where the agent of {} works" => {
+            "已发给机器 {}，{} 的 Agent 在那里工作"
+        }
+        "sent to {}, which has been offline for {}; the agent of {} gets it once that machine \
+         is back" => {
+            "已发给机器 {}，它已离线 {}；恢复以后才会送到 {} 的 Agent"
+        }
+        "kept for {}, where the agent of {} works; this computer has not heard from the hub \
+         lately, and sends it once it does" => {
+            "已为机器 {} 留下，{} 的 Agent 在那里工作；这台电脑最近联系不上同步服务，\
+             联系上以后才会发出"
+        }
+        "not delivered by {}, the agent is Waiting for Approval: {}" => {
+            "机器 {} 没能送到，Agent 正在等人确认：{}"
+        }
+        "not delivered by {}, the agent has exited: {}" => {
+            "机器 {} 没能送到，Agent 已经退出：{}"
+        }
+        "not delivered by {}, the Herdr session does not run: {}" => {
+            "机器 {} 没能送到，那里的 Herdr 会话没有运行：{}"
+        }
+        "maybe not delivered by {}, which was interrupted: {}" => {
+            "机器 {} 送的时候被中断，不确定是否送到：{}"
+        }
+        "not delivered by {} ({}): {}" => "机器 {} 没能送到（{}）：{}",
         // Taking them back.
         "{} has been dispatched to {}; take it back first (select it and press {})" => {
             "{} 已派发给机器 {}；请先收回（选中它并按 {}）"

@@ -11,10 +11,11 @@ use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
 use crate::common::{git, git_run, list_agent, list_agents, wait_until, with_git};
+use crate::dispatches::{database, item};
 use crate::joined_boards::Machines;
 use crate::messages::signed;
-use crate::test_dispatch::TestDispatch;
-use crate::test_hub::TestHub;
+use crate::test_dispatch::{TestDispatch, dispatched};
+use crate::test_hub::{Message, TestHub};
 use crate::watch::Home;
 
 /// The computer `mini`, which has joined the board `demo` of `mac` and only does something when
@@ -139,12 +140,16 @@ impl Mini {
         assert_eq!(status["messages"]["last_problem"], Value::Null, "{status}");
     }
 
-    /// What `mini` has said so far about the Dispatches, as `kind number`.
-    fn answers(&self) -> Vec<String> {
+    /// What `mini` has said so far, except for how the agents are that it has started.
+    fn said(&self) -> impl Iterator<Item = Message> {
         let own = self.hub().machine_id("mini");
         let messages = self.hub().messages().into_iter();
-        let answers = messages.filter(|message| message.from == own);
-        let answers = answers.filter_map(|message| {
+        messages.filter(move |message| message.from == own && message.kind != "agent")
+    }
+
+    /// That about the Dispatches, as `kind number`.
+    fn answers(&self) -> Vec<String> {
+        let answers = self.said().filter_map(|message| {
             let payload: Value = serde_json::from_str(&message.payload).expect("json");
             let number = payload["dispatch"].as_str()?.rsplit('-').next()?;
             Some(format!(
@@ -158,8 +163,7 @@ impl Mini {
 
     /// What the last message of `mini` contains.
     fn answer(&self) -> Value {
-        let last = self.hub().messages().pop().expect("a message");
-        assert_eq!(last.from, self.hub().machine_id("mini"));
+        let last = self.said().last().expect("a message");
         serde_json::from_str(&last.payload).expect("json")
     }
 
@@ -574,6 +578,93 @@ fn a_sync_follows_the_agent_of_an_item_that_came_from_another_machine() {
     assert!(!mini.home().path("state/backups").exists());
 }
 
+/// From the `start` message to the board of the main machine, with only the timers of both.
+#[test]
+fn the_main_machine_hears_how_an_agent_is_that_was_started_here() {
+    let mini = Mini::new("");
+    let mac = &mini.machines.mac;
+    let own = database(mini.home());
+    let old = "UPDATE sprint SET starts_on = '2020-01-01', ends_on = '2020-01-08'";
+    own.execute(old, []).expect("an old sprint");
+    let backups = mini.home().path("backups");
+    mini.home().configure(&format!(
+        "[sprint]\nauto_close = true\n[backup]\ndir = {backups:?}"
+    ));
+    mac.configure("enabled = true");
+    mac.ok(&["item", "move", "S-1", "ready"]);
+    let there = dispatched(&database(mac), "S-1", "mini");
+    let start = mini.start(1, "S-1");
+    assert_eq!(start.id, there.id);
+    mini.send(&start);
+    // Without what `step` checks: this `mac` does not know the message `started` yet.
+    let step = || succeeded(mini.job().output().expect("run the job"));
+    let on_mac = || {
+        step();
+        mac.ok(&["watch", "run"]);
+        item(mac, "S-1")
+    };
+    step();
+    mini.run_tab();
+    assert_eq!(on_mac()["status"], "in_progress");
+    let standup = mac.ok(&["standup"]);
+    assert!(standup.contains("scrum-demo-s-1:working"), "{standup}");
+
+    mini.agents_are("blocked");
+    let shown = on_mac();
+    assert_eq!(
+        [&shown["status"], &shown["blocked_by"]],
+        ["blocked", "agent"]
+    );
+    let told = mac.notifications();
+    let waits = "S-1 needs you: its agent on mini is Waiting for Approval";
+    assert!(told.contains(waits), "{told}");
+
+    // The event hook is there before the timer.
+    mini.agents_are("working");
+    let event = json!({
+        "event": "pane_agent_status_changed",
+        "data": {
+            "type": "pane_agent_status_changed", "pane_id": mini.own("S-1", "pane_id"),
+            "workspace_id": "w1", "agent_status": "working", "agent": "claude",
+        },
+    });
+    let mut hook = mini.home().command(&["agent-event"]);
+    hook.env("FAKE_HERDR_LOG", &mini.log);
+    hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+    let said = succeeded(hook.output().expect("run the hook"));
+    assert!(said.contains("S-1: Blocked -> In Progress"), "{said}");
+    assert_eq!(on_mac()["status"], "in_progress");
+
+    let worktree = mini.worktree(BRANCH);
+    let block = ["item", "block", "S-1", "--reason", "which one?"];
+    succeeded(mini.at(&worktree, &block));
+    let shown = on_mac();
+    assert_eq!(
+        [&shown["status"], &shown["blocked_by"]],
+        ["blocked", "human"]
+    );
+    let told = mac.notifications();
+    assert!(
+        told.contains("S-1 needs you: blocked · which one?"),
+        "{told}"
+    );
+    succeeded(mini.at(&worktree, &["item", "unblock", "S-1"]));
+    assert_eq!(on_mac()["status"], "in_progress");
+
+    // It exits. In the first seconds that could only seem so.
+    let age = "UPDATE item SET updated_at = '2026-12-01T00:00:00Z'";
+    own.execute(age, []).expect("age");
+    list_agents(&mini.log, &[]);
+    assert_eq!(on_mac()["status"], "review");
+
+    // `mac` does everything else for its board.
+    assert!(!mini.home().notifications().contains("S-1 needs you"));
+    assert!(!backups.exists());
+    let closed = "SELECT count(*) FROM sprint WHERE state <> 'active'";
+    let closed = own.query_row(closed, [], |row| row.get::<_, i64>(0));
+    assert_eq!(closed.expect("read"), 0);
+}
+
 /// Whoever starts an agent is killed: while it prepares the worktree, and right after the agent
 /// has started.
 #[test]
@@ -785,4 +876,43 @@ fn an_item_that_is_taken_back_before_it_starts_can_be_dispatched_again() {
     assert_eq!(mini.shown_on_mac()["item"]["status"], "in_progress");
     assert_eq!(mini.agents().len(), 1);
     assert_eq!(mac.notifications(), "");
+}
+
+/// The main machine has a message for the agent, which only this computer can find.
+#[test]
+fn a_message_from_the_main_machine_gets_to_the_agent_that_was_started_here() {
+    let mini = Mini::new("");
+    let start = mini.start(1, "S-1");
+    mini.send(&start);
+    mini.step();
+    mini.run_tab();
+    let agent = mini.agents().pop().expect("an agent");
+    for (number, text) in ["commit first", "then go on"].iter().enumerate() {
+        let payload = json!({
+            "format": 1, "key": "S-1", "dispatch": start.id, "text": text,
+        });
+        mini.hub().put_message(signed(
+            mini.hub(),
+            &mini.machines.mac,
+            ("mac", "mini"),
+            &format!("0b0e5c1a-0000-4000-9000-{number:012}"),
+            "prompt",
+            &payload,
+            None,
+        ));
+    }
+    mini.step();
+    let start = format!("agent prompt {agent} ");
+    let got = || {
+        let calls = mini.calls(&start).into_iter();
+        calls.skip_while(|text| text != "commit first").collect()
+    };
+    wait_until("the agent has both", || {
+        let got: Vec<String> = got();
+        got.len() == 2
+    });
+    let got: Vec<String> = got();
+    assert_eq!(got, ["commit first", "then go on"]);
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1"], "nothing else to say");
 }

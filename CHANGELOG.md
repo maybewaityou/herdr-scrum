@@ -390,11 +390,28 @@ intends to follow [Semantic Versioning](https://semver.org/).
   stays as it is, also with `--json`. `hub follow` has it follow at once. Nothing is pushed to
   GitHub, and nothing is read or sent for boards that are not shared. The database moves to
   schema v42.
+- The main machine of a shared board shows how the agent of an item is that works on another
+  machine. That machine says within seconds when the agent works, stops, exits or is Waiting
+  for Approval, and when somebody there runs `item block` or `item unblock`. The item follows
+  that as it follows an agent on this computer, so cards, details, `standup` and the count of
+  what waits for you include it. Notifications and Escalations name the machine: `its agent on
+  mini is Waiting for Approval`. In `sync --json` such a change has a `machine`. While the
+  machine is offline the item stays as it is, and catches up afterwards. The database moves to
+  schema v45.
 - While a machine is offline, the cards of the items that are In Progress or Blocked on it
   say so, as in `▣ mini · offline 5m`. After 30 minutes the status line names the machine and
   these items, and the Facilitator sends one notification about them, once until the machine
   was back. The items keep their status, machine and place in the WIP limit, and are not your
   turn. While this computer does not reach the hub itself, it shows and reports nothing.
+- `item prompt` and `p` reach an agent that works on another machine. They return at once and say
+  which machine it is, as in `sent to mini, where the agent of S-12 works`, and for how long it
+  has been offline. The messages arrive there in their order, each of them once, even if a
+  computer is switched off in between. If the agent cannot get one, because it is Waiting for
+  Approval, has exited or its Herdr session is not open, the board and a notification say so,
+  the history has the reason (`prompt_not_delivered`), and `p` brings the text back; it is not
+  sent again by itself. `item focus` and `f` say on which machine the agent is and how to get to
+  it there, and `D` that the code is still there until its commits have come. For agents on this
+  computer nothing changes. The database moves to schema v47.
 - `item take-back KEY`, or `M` on the board, takes an item back from the machine that works on it,
   also while that one is offline. The item is Ready and not assigned, so it can start here or go
   to another machine. The other machine stops the agent once it hears of it, and keeps the

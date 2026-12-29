@@ -4,7 +4,7 @@
 //! Done gate, the finalize gate, WIP and uncommitted-work warnings, and the
 //! Herdr badge/tab side effects all belong to it. The CLI and the TUI used to
 //! repeat this sequence and drifted apart; both now call [`move_one`],
-//! [`move_many`], [`unblock_item`] or [`report_completion`] and only render the
+//! [`move_many`], [`block_item`], [`unblock_item`] or [`report_completion`] and only render the
 //! [`MoveOutcome`].
 
 use std::slice;
@@ -22,6 +22,7 @@ use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
 use super::dod::Checks;
 use super::finalize::{FinalizeOptions, Merge, request_finalize};
+use super::live_connection;
 use super::notify::{Undelivered, announce};
 use super::queue;
 use super::refusal::Refusal;
@@ -208,6 +209,24 @@ fn begin_hand_back(
         .then(|| HandBack::begin(store, &Herdr::new(), items))
 }
 
+/// Declare a block. `caller_pane` is the Herdr pane the request comes from; see
+/// [`Store::block_item`].
+pub fn block_item(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    reason: Option<&str>,
+    caller_pane: Option<&str>,
+) -> Result<Item, StoreError> {
+    let item = store.block_item(board.id, key, reason, caller_pane)?;
+    // If it came from the Main Machine of its board, that has to hear of it.
+    live_connection::wake(store);
+    let mode = config.workspace_mode_of(board, &item);
+    refresh_item_badges(&Herdr::new(), store, &item, mode);
+    Ok(item)
+}
+
 /// End a declared block and hand the item back to its agent. `caller_pane` is
 /// the Herdr pane the request comes from; see [`Store::unblock_item`].
 pub fn unblock_item(
@@ -222,6 +241,8 @@ pub fn unblock_item(
     let before = store.get_item(board.id, key)?;
     let hand_back = HandBack::begin(store, &herdr, before.as_slice());
     let mut after = store.unblock_item(board.id, key, note, caller_pane)?;
+    // As in `block_item`.
+    live_connection::wake(store);
     let warnings = hand_back.finish(store, slice::from_mut(&mut after));
 
     let mode = config.workspace_mode_of(board, &after);
@@ -732,10 +753,12 @@ pub(super) fn push_flow_warnings(
 pub(super) mod tests {
     use super::*;
     use crate::config::{DodConfig, NotificationsConfig, ReviewConfig};
+    use crate::domain::agent_message::ToldStatus;
     use crate::domain::{ChosenAgent, DodItem, ItemKind, NewItem};
-    use crate::service::notify;
+    use crate::service::{agent_statuses, notify};
     use crate::store::{dispatched_to_mini, received_from_mac};
     use crate::test_script::write_script;
+    use jiff::Timestamp;
 
     pub fn new_item(title: &str) -> NewItem {
         NewItem {
@@ -947,6 +970,46 @@ pub(super) mod tests {
             // It is over once the item leaves Review.
             assert_eq!(store.current_auto_review(id).unwrap().is_some(), is_open);
         }
+    }
+
+    /// Herdr on this computer knows nothing of that agent, so nobody asks it.
+    #[test]
+    fn an_item_given_back_to_its_agent_at_another_machine_goes_by_what_that_said_last() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", Some(dir.path()));
+        let board = board.expect("board");
+        let key = dispatched_to_mini(&mut store, &board).key;
+        let id = store.get_item(board.id, &key).unwrap().unwrap().id;
+        let told = |store: &mut Store, status: ToldStatus| {
+            let dispatch = store.open_dispatch(id).unwrap().expect("a dispatch");
+            let handled = store.in_one_transaction(|handling| {
+                handling.agent_is(&dispatch, status, Timestamp::now())
+            });
+            handled.expect("handle");
+            agent_statuses(store, &board, &[]).unwrap().remove(&id)
+        };
+        let to_work = |store: &mut Store| {
+            let before = store.get_item(board.id, &key).unwrap();
+            let hand_back = HandBack::begin(store, &Herdr::new(), before.as_slice());
+            let moved = store.move_item(board.id, &key, Status::InProgress);
+            let mut after = moved.expect("move");
+            let warnings = hand_back.finish(store, slice::from_mut(&mut after));
+            (after.status, warnings)
+        };
+
+        assert_eq!(told(&mut store, ToldStatus::Idle).as_deref(), Some("idle"));
+        // It gets something to do now, so that it has stopped before means nothing.
+        assert_eq!(to_work(&mut store), (Status::InProgress, vec![]));
+
+        let status = told(&mut store, ToldStatus::Blocked);
+        assert_eq!(status.as_deref(), Some("blocked"));
+        let waits = format!("{key} is Blocked: its agent on mini is Waiting for Approval");
+        assert_eq!(to_work(&mut store), (Status::Blocked, vec![waits]));
+
+        assert_eq!(told(&mut store, ToldStatus::Gone), None);
+        let gone = format!("{key} is in Review again: its agent on mini has exited");
+        assert_eq!(to_work(&mut store), (Status::Review, vec![gone]));
     }
 
     #[test]

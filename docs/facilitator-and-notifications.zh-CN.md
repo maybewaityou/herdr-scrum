@@ -67,6 +67,7 @@ standup_at = "off"
 | 工作项没能[在另一台机器上启动](machines.zh-CN.md#在另一台机器上启动工作项) | `[notifications] enabled` |
 | [同步服务](machines.zh-CN.md#出问题时)不再接受这台电脑,或者两者之一版本太旧 | `[notifications] enabled` |
 | 机器之间的一条[消息](machines.zh-CN.md#机器之间的消息)在途中被改过、被同步服务拒绝,或者丢失了附带的文件 | `[notifications] enabled` |
+| 你[发给另一台机器上的 Agent](machines.zh-CN.md#给那里的-agent-发消息) 的消息没有送到 | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
 | 有工作项正在进行的机器离线满 30 分钟 | `[facilitator] enabled` |
@@ -94,7 +95,7 @@ command = "my-notifier"
 herdr-scrum watch install
 ```
 
-安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。这台电脑连接了[同步服务](machines.zh-CN.md)时,它接着告诉同步服务这台电脑在线,取得其他机器的情况,收发消息,并发送有人正在看的[共享看板](machines.zh-CN.md#共享看板)的副本。[属于其他机器](machines.zh-CN.md#在另一台机器上打开看板)的看板它不处理,只在它们在这里打开着时取得副本,并启动和同步在这台电脑上[替它们工作](machines.zh-CN.md#让-agent-在另一台机器上工作)的 Agent。每次都会重新读取配置,所以改动马上生效。
+安装后,launchd(macOS)或 systemd 用户定时器(Linux)每分钟启动一个很快结束的进程,以后每次登录也一样。它像 `sync --all-boards` 那样同步所有看板(包括自动备份),并在开启了 Facilitator 的看板上运行它。这台电脑连接了[同步服务](machines.zh-CN.md)时,它接着告诉同步服务这台电脑在线,取得其他机器的情况,收发消息,并发送有人正在看的[共享看板](machines.zh-CN.md#共享看板)的副本。[属于其他机器](machines.zh-CN.md#在另一台机器上打开看板)的看板它不处理,只在它们在这里打开着时取得副本,并启动和同步在这台电脑上[替它们工作](machines.zh-CN.md#让-agent-在另一台机器上工作)的 Agent,把[这些 Agent 的状态](machines.zh-CN.md#agent-在另一台机器上工作时)告诉它们。每次都会重新读取配置,所以改动马上生效。
 
 - 只需安装一次。插件更新后,它会改用新版本。
 - `watch status` 显示它是否正常、上次什么时候运行、输出在哪里:macOS 是日志文件,Linux 是 journal。如果它不正常,`watch status` 和 `doctor` 会说明原因。

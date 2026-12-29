@@ -20,7 +20,7 @@ use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
 use super::messages::base::send_base_branches;
 use super::messages::stop::{end_unshared, give_up_all};
-use super::messages::{Exchange, Handler, Handlers};
+use super::messages::{Exchange, Handler, Handlers, announce_shared};
 use super::notify::{notification_title, notify};
 use super::shared_boards::hand_over_copies;
 use super::take_back::{guard_nothing_elsewhere, guard_nothing_here};
@@ -442,6 +442,7 @@ pub(super) fn check_in_with(
             let overdue = starting::end_overdue(store, &hub);
             let unshared = end_unshared(store, &hub, id);
             let messages = pass_on_messages(store, &mut exchange, config);
+            announce_shared(store, config);
             // Somebody may just have said which commits are missing there.
             let bases = send_base_branches(store, &mut exchange);
             let handed_over = hand_over_copies(store, &mut exchange);
@@ -476,7 +477,6 @@ fn pass_on_messages(
     if starting::dispatch_again(store, exchange, config)? {
         next = exchange.run(store)?;
     }
-    starting::announce_news(store, config)?;
     Ok(next)
 }
 
