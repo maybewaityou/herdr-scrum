@@ -323,11 +323,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - What happens on another machine reaches this computer within seconds instead of a minute:
   a process, the live connection, stays connected to the hub. An open board shows at once
   when a machine goes online or offline. `watch install` installs it next to the background
-  timer if this computer is connected, so run it again after `hub connect`; `watch status`
-  and `doctor` show whether it runs, and `hub status` since when it is connected and what
-  went wrong last. It connects again by itself, moves to the new version after an update, and
-  `hub disconnect` and `watch uninstall` remove it. Without it, the timer does the same every
-  minute.
+  timer if this computer is connected, and `hub connect` adds it to a timer that is there
+  already; `watch status` and `doctor` show whether it runs, and `hub status` since when it is
+  connected and what went wrong last. It connects again by itself, moves to the new version
+  after an update, and `hub disconnect` and `watch uninstall` remove it. Without it, the timer
+  does the same every minute.
+- `hub status`, `doctor` and `M` on the board say which machines are online but up to a minute
+  late, because they have had no live connection for two minutes. The commands also say what to
+  run there, and `hub status --json` has `without_live_connection_since`. The hub has to be of a
+  version that knows this. The database moves to schema v50.
 - The token and the signing key are only in `hub.json` in the state directory, which only
   your user can read, and in no backup, log or output. Without a connection, herdr-scrum
   sends no requests. The database moves to schema v36 for the list of the machines.
@@ -1102,6 +1106,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A command that reads a joined board keeps what the hub has already told it when its three
   seconds are over in the middle of the next question. It only said then that the hub did not
   answer in time.
+- Changes to a large shared board reach the other machines within seconds. Now and then they
+  took up to a minute, because the main machine waited for machines with a slow connection. These
+  now finish the copy that they are getting and go on with the newest, also if one takes several
+  attempts. This needs a hub that keeps replaced copies; with an older one, all is as before.
 
 ## [0.3.0] - 2026-12-26
 

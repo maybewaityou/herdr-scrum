@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::Duration;
 
+use jiff::Timestamp;
+use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
@@ -106,6 +109,23 @@ impl Home {
         let output = self.run(args);
         assert!(output.status.success(), "{args:?}: {output:?}");
         String::from_utf8(output.stdout).expect("utf-8")
+    }
+
+    /// Wait until the hub may get another copy of the board `demo`. That takes longer if this
+    /// computer was slow with the last one.
+    pub fn wait_until_a_copy_may_follow(&self) {
+        let store = Connection::open(self.path("state/scrum.db")).expect("open");
+        let next: String = store
+            .query_row(
+                "SELECT s.next_copy_at FROM shared_board s
+                 JOIN board b ON b.id = s.board_id WHERE b.slug = 'demo'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("a copy");
+        let next: Timestamp = next.parse().expect("a time");
+        let left = Duration::try_from(next.duration_since(Timestamp::now()));
+        std::thread::sleep(left.unwrap_or_default());
     }
 
     pub fn status(&self) -> Value {

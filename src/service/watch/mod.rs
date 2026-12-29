@@ -310,10 +310,34 @@ impl BackgroundTimer {
         self.write(build)?;
         self.load(Task::Timer)?;
         if hub::is_connected(&self.database) {
-            self.write_unit(Task::Connection)?;
-            self.load(Task::Connection)?;
+            self.add_connection()?;
         }
         Ok(())
+    }
+
+    fn add_connection(&self) -> anyhow::Result<()> {
+        self.write_unit(Task::Connection)?;
+        self.load(Task::Connection)
+    }
+
+    /// Install only the Live Connection, or again if it does not work, for a computer that was
+    /// connected to a Hub after the timer was installed. It runs the same build as the timer.
+    ///
+    /// `false` if the scheduler has no timer to run. Whether there is to be one is up to the
+    /// human.
+    pub fn install_connection(&self) -> anyhow::Result<bool> {
+        if !self.is_installed(Task::Timer) || self.problem_with(Task::Timer).is_some() {
+            return Ok(false);
+        }
+        self.unload(Task::Connection)?;
+        let installed = self.add_connection();
+        if installed.is_err() {
+            // As in `install`. The timer goes on.
+            let _ = self.unload(Task::Connection);
+            let _ = self.remove_unit(Task::Connection);
+            let _ = self.scheduler.forget();
+        }
+        installed.map(|()| true)
     }
 
     fn load(&self, task: Task) -> anyhow::Result<()> {
@@ -420,7 +444,10 @@ impl BackgroundTimer {
         }
         let running = live_connection::runs(&self.database);
         let problem = installed.then(|| {
-            let silence = self.age_of_the_link().filter(|_| !running);
+            // It may have been installed long after the timer.
+            let ages = [self.link(), self.unit(Task::Connection)];
+            let silence = ages.iter().filter_map(|file| age(file)).min();
+            let silence = silence.filter(|_| !running);
             self.problem_with(Task::Connection).or_else(|| {
                 silence.filter(|silence| *silence > MAX_SILENCE)?;
                 Some(format!("it does not run; its log says why, or {AGAIN}"))
@@ -460,19 +487,13 @@ impl BackgroundTimer {
         None
     }
 
-    /// The link is as old as the installation or the last update.
-    fn age_of_the_link(&self) -> Option<SignedDuration> {
-        let changed = fs::symlink_metadata(self.link()).ok()?.modified().ok()?;
-        let changed = Timestamp::try_from(changed).ok()?;
-        Some(Timestamp::now().duration_since(changed))
-    }
-
     fn problem(&self, last_run: Option<&LastRun>) -> Option<String> {
         if let Some(problem) = self.problem_with(Task::Timer) {
             return Some(problem);
         }
         let ran = last_run.and_then(LastRun::age);
-        let silence = self.age_of_the_link().into_iter().chain(ran).min();
+        // The link is as old as the installation or the last update.
+        let silence = age(&self.link()).into_iter().chain(ran).min();
         if let Some(silence) = silence.filter(|silence| *silence > MAX_SILENCE) {
             return Some(format!(
                 "it has not finished a run for {}m; {AGAIN}",
@@ -551,6 +572,13 @@ impl BackgroundTimer {
             Task::Connection => "hub.log",
         })
     }
+}
+
+/// How long ago a file or a link was written.
+fn age(file: &Path) -> Option<SignedDuration> {
+    let changed = fs::symlink_metadata(file).ok()?.modified().ok()?;
+    let changed = Timestamp::try_from(changed).ok()?;
+    Some(Timestamp::now().duration_since(changed))
 }
 
 fn size(file: &Path) -> u64 {
