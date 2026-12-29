@@ -95,6 +95,7 @@ herdr-scrum item new "Build the installer" --machine mini
 herdr-scrum item edit S-1 --machine mini
 herdr-scrum item edit S-1 --clear-machine
 herdr-scrum item list --machine mini
+herdr-scrum item take-back S-1   # from the machine that works on it
 
 # Connect your computers through a hub (see machines.md)
 herdr-scrum hub connect -          # paste the connection code
@@ -323,6 +324,8 @@ it there yet.
   `item list` has a column `MACHINE` as soon as one of the listed items has one. With
   `--json`, `machine` is the name or `null`.
 - Each assignment, change and cancellation is in the history of the item.
+- While another machine works on an item, its assignment cannot be changed. `item take-back`
+  [takes the item back](machines.md#take-an-item-back).
 - An item that is assigned to another machine cannot be started here or put into the [start
   queue](working-with-agents.md#items-that-start-by-themselves), not even with `--force`:
   otherwise the board would name a machine that does not do the work. Cancel the assignment

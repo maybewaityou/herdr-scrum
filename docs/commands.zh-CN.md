@@ -81,6 +81,7 @@ herdr-scrum item new "Build the installer" --machine mini
 herdr-scrum item edit S-1 --machine mini
 herdr-scrum item edit S-1 --clear-machine
 herdr-scrum item list --machine mini
+herdr-scrum item take-back S-1   # 从正在做它的机器上收回
 
 # 通过同步服务把几台电脑连在一起(见 machines.zh-CN.md)
 herdr-scrum hub connect -          # 粘贴连接码
@@ -269,6 +270,7 @@ herdr-scrum doctor
 - 名称由 1 到 32 个小写字母、数字或连字符组成,例如 `mini`、`mac-studio`。
 - `item show`、详情和[卡片](board.zh-CN.md#卡片)的标题下面会显示机器。列出的工作项里有分配过的,`item list` 才有 `MACHINE` 一列。加 `--json` 时,`machine` 是名称或 `null`。
 - 每次分配、改派和取消都记入工作项的历史。
+- 另一台机器正在做一个工作项时,不能改它的分配。`item take-back` 可以把它[收回](machines.zh-CN.md#收回工作项)。
 - 分配给其他机器的工作项不能在这里启动,也不能进入[启动队列](working-with-agents.zh-CN.md#排队启动),加 `--force` 也不行,否则看板显示的机器和实际不符。要在这里做,先取消分配。出于同样的原因,在启动队列里等待或已关联本机 Agent 的工作项不能分配给其他机器。手动移动仍然可以。
 - [计划](sprints.zh-CN.md#根据文件规划冲刺)也可以分配工作项。备份、恢复和[转移到另一个看板](#转移到另一个看板)之后,分配还在。
 
