@@ -1427,6 +1427,9 @@ translations! {
         "In Progress has {} item(s) on {}; the WIP limit there is {}" => {
             "“进行中”有 {} 个工作项在 {} 上；那里的 WIP 上限是 {}"
         }
+        "{} has {} item(s) In Progress or on their way; the WIP limit there is {}" => {
+            "{} 上有 {} 个工作项在进行中或已派出；那里的 WIP 上限是 {}"
+        }
         "Review has {} item(s); the WIP limit is {}" => "“评审”有 {} 个工作项；WIP 上限是 {}",
         "config: {}; keeping the previous config" => "配置：{}；沿用之前的配置",
         "agent sync: {}" => "同步 Agent：{}",

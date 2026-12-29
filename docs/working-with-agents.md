@@ -59,7 +59,7 @@ waits for, and confirming it queues those. Nothing is ever started that you have
   no room here, and wait for [room there](machines.md#queue-items-for-other-machines) instead.
   Without that limit only the dependencies count. In `worktree` mode the item's
   worktree has the work it depends on, which is merged by then. To start an item past the
-  limit, run `item start` without `--queue`.
+  limit, run `item start` without `--queue`; it warns when that puts a machine over its limit.
 - The first in the queue starts first: in the order of the command, or on the board from top
   to bottom. One that still waits for a dependency lets later ones pass.
 - The details and `item show` say `queued to start · waits for S-1`, `· waits for room, 2

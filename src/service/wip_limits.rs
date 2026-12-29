@@ -9,19 +9,31 @@ use crate::store::{Store, StoreError};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceededLimit {
     pub status: Status,
-    /// The other Machine with too many items In Progress; `None` for this computer.
+    /// The other Machine with too many items at work or on their way; `None` for this computer.
     pub machine: Option<String>,
     pub count: u32,
     pub limit: u32,
+    /// Whether `count` also includes items that were dispatched to that Machine and have not
+    /// started there yet.
+    pub includes_dispatched: bool,
 }
 
 impl ExceededLimit {
     /// For whoever has just moved an item there.
-    pub(super) fn warning(&self) -> Message {
+    pub fn warning(&self) -> Message {
         let [count, limit] = [self.count, self.limit].map(|number| number.to_string());
         if let Some(machine) = self.machine.clone() {
-            let template = "In Progress has {} item(s) on {}; the WIP limit there is {}";
-            return Message::new(template, [count, machine, limit]);
+            let template = if self.includes_dispatched {
+                "{} has {} item(s) In Progress or on their way; the WIP limit there is {}"
+            } else {
+                "In Progress has {} item(s) on {}; the WIP limit there is {}"
+            };
+            let values = if self.includes_dispatched {
+                [machine, count, limit]
+            } else {
+                [count, machine, limit]
+            };
+            return Message::new(template, values);
         }
         let template = if self.status == Status::Review {
             "Review has {} item(s); the WIP limit is {}"
@@ -54,6 +66,7 @@ pub fn exceeded_limits(
                 machine,
                 count,
                 limit,
+                includes_dispatched: false,
             });
         }
     };
@@ -67,6 +80,57 @@ pub fn exceeded_limits(
     let in_review = store.count_items_in_status(board.id, Status::Review)?;
     let limit = config.wip_limits.limit_for(Status::Review);
     check(Status::Review, None, in_review, limit);
+    Ok(exceeded)
+}
+
+/// The In Progress limits that the `items` exceed after they were started or unblocked. For
+/// another Machine, items that were dispatched there and have not started count as well, as
+/// they do for the Start Queue.
+pub fn exceeded_by_work(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    items: &[Item],
+) -> Result<Vec<ExceededLimit>, StoreError> {
+    let mut machines: Vec<Option<String>> = Vec::new();
+    for item in items {
+        let machine = match item.machine.as_deref() {
+            Some(name) if !store.is_this_machine(name)? => Some(name.to_string()),
+            _ => None,
+        };
+        if !machines.contains(&machine) {
+            machines.push(machine);
+        }
+    }
+    // This computer first, then the other Machines by name, as in `exceeded_limits`.
+    machines.sort();
+    let here = store.in_progress_by_machine(board.id)?;
+    let mut exceeded = Vec::new();
+    for machine in machines {
+        let (limit, count, includes_dispatched) = match &machine {
+            Some(name) => (
+                config.wip_limits.in_progress_on(Some(name)),
+                store.at_work_on(board.id, name)?,
+                true,
+            ),
+            None => (
+                limit_here(store, config)?,
+                here.get(&None).copied().unwrap_or(0),
+                false,
+            ),
+        };
+        if let Some(limit) = limit
+            && count > limit
+        {
+            exceeded.push(ExceededLimit {
+                status: Status::InProgress,
+                machine,
+                count,
+                limit,
+                includes_dispatched,
+            });
+        }
+    }
     Ok(exceeded)
 }
 
@@ -174,6 +238,87 @@ mod tests {
         let here = |toml: &str| limit_here(&store, &limits(toml)).expect("limit");
         assert_eq!(here("in_progress = 3\nmachines.air = 1"), Some(3));
         assert_eq!(here("in_progress = 3\nmachines.mini = 1"), Some(1));
+    }
+
+    #[test]
+    fn work_started_or_dispatched_counts_all_on_that_machine_once() {
+        use crate::domain::dispatch::{NewDispatch, StartPayload};
+        use crate::test_dispatch::TestDispatch;
+
+        let send_to = |store: &mut Store, board: &Board, key: &str, machine: &str| {
+            let start = TestDispatch {
+                key: key.to_string(),
+                ..TestDispatch::default()
+            };
+            let start: StartPayload = serde_json::from_value(start.start()).expect("a start");
+            let dispatched = store.in_one_transaction(|handling| {
+                handling.dispatch(NewDispatch {
+                    board_id: board.id,
+                    machine,
+                    start: &start,
+                    file: None,
+                    replaces: None,
+                    turn: None,
+                })
+            });
+            dispatched.expect("dispatch");
+        };
+
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        connect_to_sample_hub(&mut store);
+        store.share_board(board.id, "b_1").expect("share");
+        // S-1 is In Progress here, S-2 on air. S-3 and S-4 are on their way to air, S-5 to
+        // studio.
+        let mut keys = Vec::new();
+        for machine in [None, Some("air"), Some("air"), Some("air"), Some("studio")] {
+            let mut new = new_item("work");
+            new.machine = machine.map(str::to_string);
+            let item = store.create_item(board.id, &new, None).expect("item");
+            store
+                .move_item(board.id, &item.key, Status::Ready)
+                .expect("ready");
+            keys.push(item.key);
+        }
+        for index in [0, 1] {
+            store
+                .move_item(board.id, &keys[index], Status::InProgress)
+                .expect("in progress");
+        }
+        for (index, machine) in [(2, "air"), (3, "air"), (4, "studio")] {
+            send_to(&mut store, &board, &keys[index], machine);
+        }
+        let warnings = |store: &Store, config: &Config, indices: &[usize]| -> Vec<String> {
+            let items: Vec<Item> = indices
+                .iter()
+                .map(|&index| store.get_item(board.id, &keys[index]).unwrap().unwrap())
+                .collect();
+            let exceeded = exceeded_by_work(store, &board, config, &items).expect("limits");
+            exceeded
+                .iter()
+                .map(ExceededLimit::warning)
+                .map(|warning| warning.to_string())
+                .collect()
+        };
+
+        // Air has S-2 In Progress and S-3, S-4 on their way: once for both items.
+        let config = limits("in_progress = 5\nmachines.air = 2");
+        let air = "air has 3 item(s) In Progress or on their way; the WIP limit there is 2";
+        assert_eq!(warnings(&store, &config, &[2, 3]), [air]);
+        assert_eq!(warnings(&store, &config, &[1]), [air]);
+        // Studio is under its limit, and air is no news for its item.
+        assert_eq!(warnings(&store, &config, &[4]), [""; 0]);
+        // Here only what is In Progress counts, against the limit of this computer.
+        let config = limits("in_progress = 0");
+        assert_eq!(
+            warnings(&store, &config, &[0]),
+            ["In Progress has 1 item(s); the WIP limit is 0"]
+        );
+        // Without a limit there is nothing to say.
+        let config = limits("in_progress = 5\nmachines.air = 5");
+        assert_eq!(warnings(&store, &config, &[0, 1, 2, 3, 4]), [""; 0]);
     }
 
     #[test]

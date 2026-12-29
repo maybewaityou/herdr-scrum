@@ -16,9 +16,10 @@ use crate::herdr::Herdr;
 use crate::service::{
     DispatchOutcome, LeftOpen, MoveOptions, MoveOutcome, PassedOn, PreparationStep,
     PromptNotRecorded, PromptOutcome, Prompted, QueuedAgent, ReviewOptions, StartOptions,
-    StartOutcome, StartUpdate, agent_elsewhere, dispatch_queued, is_cancelled_start,
-    live_connection, look_around, move_one, preview_dispatches, preview_new_starts,
-    queue_new_starts, refresh_item_badges, request_review, send_prompt, start_claimed, start_item,
+    StartOutcome, StartUpdate, agent_elsewhere, dispatch_queued, exceeded_by_work,
+    is_cancelled_start, live_connection, look_around, move_one, preview_dispatches,
+    preview_new_starts, queue_new_starts, refresh_item_badges, request_review, send_prompt,
+    start_claimed, start_item,
 };
 use crate::store::{NewStarts, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -337,13 +338,29 @@ impl App {
             return;
         }
 
-        let report = std::mem::take(&mut self.start_report);
+        let mut report = std::mem::take(&mut self.start_report);
         let has_dispatched = !report.dispatched.is_empty() && !report.is_told;
         // They were cancelled, which the status line says already.
         if report.errors.is_empty() && report.started.is_empty() && !has_dispatched {
             return;
         }
+        self.add_limit_warnings(&mut report);
         self.show_start_report(&report);
+    }
+
+    /// Warn about the In Progress limits that what a batch started or dispatched now exceeds.
+    fn add_limit_warnings(&mut self, report: &mut StartReport) {
+        let started = report.started.iter().map(|(key, _)| key.as_str());
+        let dispatched = report.dispatched.iter();
+        let dispatched = dispatched.flat_map(|(_, keys)| keys.iter().map(String::as_str));
+        let items: Vec<Item> = started
+            .chain(dispatched)
+            .filter_map(|key| self.store.get_item(self.board.id, key).ok().flatten())
+            .collect();
+        let exceeded = exceeded_by_work(&self.store, &self.board, &self.config, &items);
+        for limit in exceeded.unwrap_or_default() {
+            report.note(StatusText::from(&limit.warning()));
+        }
     }
 
     /// Say which items were given to other Machines, and why others were not. A start on this
@@ -378,6 +395,7 @@ impl App {
         }
         let mut report = std::mem::take(&mut self.start_report);
         if !self.is_under_way(SpawnKind::Start) {
+            self.add_limit_warnings(&mut report);
             self.show_start_report(&report);
             return;
         }

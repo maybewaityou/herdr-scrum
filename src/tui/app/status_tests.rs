@@ -7,6 +7,7 @@ use super::App;
 use super::test_support::*;
 use crate::config::Config;
 use crate::domain::Status;
+use crate::tui::app::{SpawnKind, StartResult, WorkerUpdate};
 use crate::tui::ui;
 
 /// A board with S-1 in the backlog, S-2 and S-3 In Progress and S-4 in Review.
@@ -219,5 +220,88 @@ fn too_much_work_on_another_machine_is_said_with_its_name() {
             "S-4 已移到“进行中” · “进行中”有 3 个工作项在 mini 上；那里的 WIP 上限是 2",
             "超过 WIP 上限：进行中 mini 3/2",
         ]
+    );
+}
+
+/// The board warns when an agent started by `s` makes it one item too many.
+#[test]
+fn starting_past_the_limit_warns_in_both_languages() {
+    let say = || {
+        let mut app = test_app();
+        app.config = toml::from_str::<Config>("[wip_limits]\nin_progress = 1").unwrap();
+        let board = app.board.id;
+        for title in ["first", "second"] {
+            app.store
+                .create_item(board, &sample_new_item(title), None)
+                .unwrap();
+        }
+        for key in ["S-1", "S-2"] {
+            app.store.move_item(board, key, Status::Ready).unwrap();
+            app.store.move_item(board, key, Status::InProgress).unwrap();
+        }
+        app.starting.insert("S-2".to_string(), SpawnKind::Start);
+        app.start_tx
+            .send(WorkerUpdate::Finished(Box::new(StartResult {
+                key: "S-2".to_string(),
+                kind: SpawnKind::Start,
+                outcome: Ok(Some(outcome("S-2"))),
+                warnings: Vec::new(),
+            })))
+            .unwrap();
+        app.poll_start_results();
+        (app.view.status.to_string(), app.view.status_is_error)
+    };
+    let (english, is_error) = say();
+    let (chinese, _) = ui::in_chinese(say);
+    assert_eq!(
+        (english, is_error),
+        (
+            "started S-2 as scrum-s-1 · In Progress has 2 item(s); the WIP limit is 1".to_string(),
+            false
+        )
+    );
+    assert_eq!(
+        chinese,
+        "已为 S-2 启动 Agent scrum-s-1 · “进行中”有 2 个工作项；WIP 上限是 1"
+    );
+}
+
+/// The same when `u` returns an item to In Progress.
+#[test]
+fn unblocking_past_the_limit_warns_in_both_languages() {
+    let say = || {
+        let mut app = test_app();
+        app.config = toml::from_str::<Config>("[wip_limits]\nin_progress = 1").unwrap();
+        let board = app.board.id;
+        for title in ["first", "second"] {
+            app.store
+                .create_item(board, &sample_new_item(title), None)
+                .unwrap();
+        }
+        for key in ["S-1", "S-2"] {
+            app.store.move_item(board, key, Status::Ready).unwrap();
+            app.store.move_item(board, key, Status::InProgress).unwrap();
+        }
+        app.store.block_item(board, "S-2", None, None).unwrap();
+        load_all_items(&mut app);
+        app.select_item("S-2");
+        for key in ['u', 'x'] {
+            app.handle_key(KeyCode::Char(key), KeyModifiers::NONE);
+        }
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        (app.view.status.to_string(), app.view.status_is_error)
+    };
+    let (english, is_error) = say();
+    let (chinese, _) = ui::in_chinese(say);
+    assert_eq!(
+        (english, is_error),
+        (
+            "S-2 unblocked · In Progress has 2 item(s); the WIP limit is 1".to_string(),
+            false
+        )
+    );
+    assert_eq!(
+        chinese,
+        "已解除 S-2 的阻塞 · “进行中”有 2 个工作项；WIP 上限是 1"
     );
 }

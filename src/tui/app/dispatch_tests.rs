@@ -6,6 +6,7 @@ use jiff::Timestamp;
 
 use super::App;
 use super::test_support::*;
+use crate::config::Config;
 use crate::domain::dispatch::{DispatchEnd, NewDispatch, StartPayload};
 use crate::domain::{Message, Status, event_note};
 use crate::service::DispatchOutcome;
@@ -491,5 +492,61 @@ fn a_machine_that_nobody_has_connected_gets_nothing() {
             "S-1 cannot be started on vps: nobody has used its connection code yet",
             "S-1 不能在 vps 上启动：它的连接码还没有人用过",
         ]
+    );
+}
+
+/// `s` for another Machine warns once for it when what it gives it goes past its limit.
+#[test]
+fn dispatching_past_the_limit_warns_once_for_that_machine() {
+    let say = || {
+        let mut app = board();
+        app.config = toml::from_str::<Config>("[wip_limits]\nin_progress = 1").unwrap();
+        let board_id = app.board.id;
+        for key in ["S-1", "S-2"] {
+            let dispatch = TestDispatch {
+                key: key.to_string(),
+                ..TestDispatch::default()
+            };
+            let start: StartPayload = serde_json::from_value(dispatch.start()).unwrap();
+            let new = NewDispatch {
+                board_id,
+                machine: "air",
+                start: &start,
+                file: None,
+                replaces: None,
+                turn: None,
+            };
+            let dispatched = app
+                .store
+                .in_one_transaction(|handling| handling.dispatch(new));
+            dispatched.expect("dispatch");
+        }
+        for key in ["S-1", "S-2"] {
+            app.starting.insert(key.to_string(), SpawnKind::Dispatch);
+        }
+        app.start_tx
+            .send(WorkerUpdate::Dispatched {
+                results: vec![dispatched("S-1", None), dispatched("S-2", None)],
+                waiting: Vec::new(),
+                warnings: Vec::new(),
+            })
+            .unwrap();
+        app.poll_start_results();
+        (app.view.status.to_string(), app.view.status_is_error)
+    };
+    let (english, is_error) = say();
+    let (chinese, _) = ui::in_chinese(say);
+    assert_eq!(
+        (english, is_error),
+        (
+            "dispatched to air: S-1, S-2 · air has 2 item(s) In Progress or on their way; \
+             the WIP limit there is 1"
+                .to_string(),
+            false
+        )
+    );
+    assert_eq!(
+        chinese,
+        "已派发给 air：S-1, S-2 · air 上有 2 个工作项在进行中或已派出；那里的 WIP 上限是 1"
     );
 }
