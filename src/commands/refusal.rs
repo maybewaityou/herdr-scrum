@@ -31,7 +31,8 @@ pub fn with_start_advice(error: anyhow::Error) -> anyhow::Error {
 }
 
 /// Add the way out to a [`Refusal`] that does not say it itself, to an item that somebody
-/// is reviewing or merging, to a board with such items, or to an item that is [`Unsaved`].
+/// is reviewing or merging, to a board with such items or that is shared, or to an item that
+/// is [`Unsaved`].
 /// Other errors stay as they are.
 pub fn with_advice(error: anyhow::Error) -> anyhow::Error {
     match explained(&error) {
@@ -87,6 +88,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
                 "{in_use}\nwait until that is over, or end it first: close the editor, or use \
                  `item unlink`, `item review cancel`, `item finalize cancel` or `item unqueue`"
             ));
+        }
+        Some(shared @ StoreError::BoardShared(slug)) => {
+            return Some(format!("{shared}; run `boards unshare {slug}` first"));
         }
         _ => {}
     }

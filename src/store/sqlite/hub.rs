@@ -1,15 +1,11 @@
 //! The connection of this computer to the Hub, and the Machines that the Hub knows.
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::error::StoreError;
 use super::{Store, now_rfc3339, parse_rfc3339};
-
-/// A list of the Machines that has not changed is only written again once the one in the
-/// database is that old. Each write has an open board load everything again.
-const LIST_IS_FRESH: SignedDuration = SignedDuration::from_secs(45);
 use crate::domain::{HubLink, HubStop, Machine};
 
 /// The connection as it was last recorded. `None` if there is none.
@@ -90,25 +86,6 @@ fn write_machines(tx: &rusqlite::Transaction<'_>, machines: &[Machine]) -> Resul
     Ok(())
 }
 
-/// Whether writing down what the Hub has said would tell nobody anything new.
-fn is_known(link: &HubLink, name: &str, can_invite: bool, machines: &[Machine]) -> bool {
-    // This changes all the time for a Machine that is online, and is only shown for others.
-    let shown = |machine: &Machine| Machine {
-        last_seen_at: machine.last_seen_at.filter(|_| !machine.online),
-        ..machine.clone()
-    };
-    let is_fresh = |at| Timestamp::now().duration_since(at).abs() < LIST_IS_FRESH;
-    link.name == name
-        && link.can_invite == can_invite
-        && link.stopped.is_none()
-        && link.listed_at.is_some_and(is_fresh)
-        && link
-            .machines
-            .iter()
-            .map(shown)
-            .eq(machines.iter().map(shown))
-}
-
 impl Store {
     pub fn hub(&self) -> Result<Option<HubLink>, StoreError> {
         hub_link(&self.conn)
@@ -141,8 +118,10 @@ impl Store {
     /// Record what the Hub has said to the Machine `machine_id`, which this computer is.
     /// Whatever kept it from asking is over with that.
     ///
+    /// Nothing is written if that is [the same](HubLink::is_the_same) as a moment ago.
+    ///
     /// Somebody may have ended the connection while the Hub was asked. Then this does
-    /// nothing and returns `false`. If there is nothing new it writes nothing either.
+    /// nothing and returns `false`.
     pub fn record_hub_contact(
         &mut self,
         machine_id: &str,
@@ -150,8 +129,8 @@ impl Store {
         can_invite: bool,
         machines: &[Machine],
     ) -> Result<bool, StoreError> {
-        let known = self.hub()?.filter(|link| link.machine_id == machine_id);
-        if known.is_some_and(|link| is_known(&link, name, can_invite, machines)) {
+        let known = self.hub()?.filter(|hub| hub.machine_id == machine_id);
+        if known.is_some_and(|hub| hub.is_the_same(name, can_invite, machines, Timestamp::now())) {
             return Ok(true);
         }
         let tx = self.write_tx()?;
@@ -182,11 +161,13 @@ impl Store {
         Ok(())
     }
 
-    /// Forget the connection and all Machines. `false` if there was none.
+    /// Forget the connection, all Machines and which boards were shared through it. `false`
+    /// if there was none.
     pub fn forget_hub(&mut self) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
         let forgotten = tx.execute("DELETE FROM hub", [])? > 0;
         tx.execute("DELETE FROM machine", [])?;
+        tx.execute("DELETE FROM shared_board", [])?;
         tx.commit()?;
         Ok(forgotten)
     }
@@ -195,6 +176,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use jiff::SignedDuration;
 
     use crate::store::sqlite::test_support::*;
 

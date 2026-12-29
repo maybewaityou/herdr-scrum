@@ -39,6 +39,7 @@ pub mod rework;
 mod running_build;
 mod scope;
 mod sessions;
+pub mod shared_boards;
 mod shell;
 pub mod skills;
 pub mod sprint_events;

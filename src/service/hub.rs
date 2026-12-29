@@ -17,8 +17,9 @@ use jiff::SignedDuration;
 use super::file_lock::FileLock;
 use super::live_connection::{self, LiveStatus};
 use super::notify::{notification_title, notify};
+use super::shared_boards::hand_over_copies;
 use crate::config::Config;
-use crate::domain::{HubLink, HubStop, Machine};
+use crate::domain::{HubLink, HubStop, Machine, SharedBoard};
 use crate::hub::{CheckedIn, ConnectionCode, Credentials, Hub, HubError, HubUrl, Secret};
 
 /// For `doctor`.
@@ -26,7 +27,8 @@ pub use crate::hub::PROTOCOL;
 use crate::store::Store;
 
 /// How long one command or one step of the Background Timer deals with the Hub at most.
-/// A Hub that does not answer must not hold up anything else.
+/// A Hub that does not answer must not hold up anything else. Only copies of Shared Boards
+/// have more time after that.
 const LIMIT: Duration = Duration::from_secs(5);
 
 /// How soon to come back to a step that another process is in the middle of.
@@ -42,6 +44,8 @@ pub struct HubStatus {
     pub url: HubUrl,
     /// As it is now, or was when the Hub last answered. `None` if it never has.
     pub link: Option<HubLink>,
+    /// The boards that this computer shares, and how it goes with the copies of them.
+    pub shared: Vec<SharedBoard>,
     /// Why there is no answer now.
     pub problem: Option<HubError>,
     /// By how much the clock of this computer is ahead, if that is too much.
@@ -123,7 +127,7 @@ fn credentials(store: &mut Store) -> anyhow::Result<Option<Credentials>> {
 }
 
 /// The credentials and what is known about the connection, for a command that needs one.
-fn connection(store: &mut Store) -> anyhow::Result<(Credentials, HubLink)> {
+pub(super) fn connection(store: &mut Store) -> anyhow::Result<(Credentials, HubLink)> {
     match (credentials(store)?, store.hub()?) {
         (Some(credentials), Some(link)) => Ok((credentials, link)),
         _ => bail!(
@@ -132,7 +136,7 @@ fn connection(store: &mut Store) -> anyhow::Result<(Credentials, HubLink)> {
     }
 }
 
-fn hub(credentials: &Credentials) -> Hub {
+pub(super) fn hub(credentials: &Credentials) -> Hub {
     Hub::new(&credentials.url, &credentials.token, LIMIT)
 }
 
@@ -291,7 +295,7 @@ fn refresh(store: &mut Store, link: &HubLink, hub: &Hub) -> anyhow::Result<Vec<M
 }
 
 /// Take down that asking again is of no use, if that is so.
-fn record_stop(store: &mut Store, link: Option<&HubLink>, error: &HubError) {
+pub(super) fn record_stop(store: &mut Store, link: Option<&HubLink>, error: &HubError) {
     if let (Some(link), Some(stop)) = (link, error.stop()) {
         // Without it, the Background Timer finds out for itself.
         let _ = store.stop_hub(&link.machine_id, stop);
@@ -307,8 +311,9 @@ fn may_try_again(stop: HubStop) -> bool {
     }
 }
 
-/// The step that keeps this computer up to date: say that it is online, and see which
-/// other Machines are. Whoever does it again only repeats what does no harm.
+/// The step that keeps this computer up to date: say that it is online, see which other
+/// Machines are, and give the Hub a copy of each Shared Board that one of them has open.
+/// Whoever does it again only repeats what does no harm.
 ///
 /// Returns how soon it has to be done again, `None` for as usual, after a minute. Only the
 /// Live Connection can keep to that.
@@ -319,7 +324,9 @@ pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Dur
     if !matches!(Standing::of(store)?, Standing::Connected(_)) {
         return Ok(None);
     }
-    // One process after the other, so that the second finds what the first has done.
+    // One process after the other, so that the second finds what the first has done. Copies
+    // may take longer than this waits. Whoever gives up then has nothing left to do: the
+    // other one has said that this computer is online, and is sending them.
     let Some(_step) = lock_step(store, LIMIT * 2)? else {
         return Ok(Some(SOON));
     };
@@ -327,10 +334,15 @@ pub fn check_in(store: &mut Store, config: &Config) -> anyhow::Result<Option<Dur
         return Ok(None);
     };
     let link = store.hub()?;
-    match contact(&hub(&credentials)) {
+    let hub = hub(&credentials);
+    match contact(&hub) {
         Ok((me, machines)) => {
-            store.record_hub_contact(&me.machine_id, &me.name, me.can_invite, &machines)?;
-            Ok(None)
+            let id = &me.machine_id;
+            if !store.record_hub_contact(id, &me.name, me.can_invite, &machines)? {
+                // The connection has just ended, or is another one now.
+                return Ok(None);
+            }
+            hand_over_copies(store, &hub, &credentials, id)
         }
         Err(error) => {
             record_stop(store, link.as_ref(), &error);
@@ -381,6 +393,7 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
     Ok(Some(HubStatus {
         url: credentials.url,
         link: store.hub()?,
+        shared: store.shared_boards()?,
         problem,
         clock_ahead: clock_ahead.filter(|ahead| ahead.abs() > MAX_CLOCK_DIFFERENCE),
         live: live_connection::status(store),
@@ -388,7 +401,7 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     use std::fs;
@@ -398,32 +411,32 @@ mod tests {
     use crate::test_script::write_script;
 
     /// A computer of its own, with a directory for its database.
-    struct Computer {
-        dir: tempfile::TempDir,
-        store: Store,
+    pub struct Computer {
+        pub dir: tempfile::TempDir,
+        pub store: Store,
     }
 
     impl Computer {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let dir = tempfile::tempdir().expect("tempdir");
             let store = Store::open(&dir.path().join("scrum.db")).expect("store");
             Self { dir, store }
         }
 
-        fn first(hub: &TestHub, name: &str) -> Self {
+        pub fn first(hub: &TestHub, name: &str) -> Self {
             let mut computer = Self::new();
             connect(&mut computer.store, &hub.first_code(name)).expect("connect");
             computer
         }
 
-        fn key(&mut self) -> String {
+        pub fn key(&mut self) -> String {
             let credentials = credentials(&mut self.store)
                 .expect("read")
                 .expect("connected");
             credentials.key.expose().to_string()
         }
 
-        fn check_in(&mut self) -> anyhow::Result<Option<Duration>> {
+        pub fn check_in(&mut self) -> anyhow::Result<Option<Duration>> {
             check_in(&mut self.store, &Config::default())
         }
 
@@ -433,7 +446,7 @@ mod tests {
         }
     }
 
-    fn error<T: std::fmt::Debug>(result: anyhow::Result<T>) -> String {
+    pub fn error<T: std::fmt::Debug>(result: anyhow::Result<T>) -> String {
         format!("{:#}", result.expect_err("refused"))
     }
 

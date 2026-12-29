@@ -55,6 +55,8 @@ Consequences for agents:
   - `in_progress` and `blocked`: how many items have this status, in the sprint or not.
   - `your_turn`: how many items wait for the human, which is not for an agent to act on.
 
+  `shared` is `null`, or has the fields of `shared_boards` in [`hub status --json`](#hub).
+
 ## Item commands
 
 | Command | Purpose |
@@ -438,6 +440,8 @@ that; archiving is the way to merely hide a board.
 - It fails while an item is linked to an agent, is being checked, reviewed or merged, or
   waits in the [merge queue](#merge-queue), and while one of the texts is open in an editor.
   It names them all. Report them; do not unlink items or cancel rounds to get past it.
+- It also fails for a board that is shared through the [hub](#hub), until `boards unshare`
+  has ended that, which is for the user to decide as well.
 - It fails if `config.toml` cannot be read.
 - The repository with its branches and worktrees stays. The next command there that needs
   a board creates a new one.
@@ -673,6 +677,8 @@ in one SQLite transaction.
 | `boards rename <name> [--json]` | Rename a board's display name |
 | `boards archive [SLUG] [--json]` | Hide a board from repository auto-resolution |
 | `boards unarchive [SLUG] [--json]` | Restore an archived board |
+| `boards share [SLUG] [--json]` | Let the user's other machines see a board, through the [hub](#hub); only when the user asks |
+| `boards unshare [SLUG] [--json]` | End that, and have the hub delete its copy; only when the user asks |
 | `boards delete <SLUG\|ID> [--yes] [--with-backups] [--json]` | Delete a board and all its data, after a last backup if `[backup] dir` is set; only when the user asks |
 | `doctor` | Print Herdr/plugin diagnostics (read-only); the first line is that of `--version` |
 | `--version` | Version and commit of this build, such as `herdr-scrum 0.3.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
@@ -1151,6 +1157,13 @@ and returns:
   run), `since`, and `last_problem` (`null`, or `at` and `message`), which may be over.
 - `clock_ahead_seconds`: how far the clock of this computer is ahead, only if the difference
   is more than 5 minutes; otherwise `null`.
+- `shared_boards`: the boards that this computer shares, each with `board` (its slug),
+  `last_copy_at` (when the hub last got a copy, or `null`) and `problem` (`message` and `at`,
+  or `null`): why the last copy did not get through. This computer tries again by itself.
+
+`boards share` needs a connection and a repository that has a commit and is not a shallow
+clone. The hub only gets a copy while another machine has the board open. No command waits
+for that, so do not wait for a copy either.
 
 No output has the token or the key. They are in `hub.json` in the state directory: do not
 read or copy that file.

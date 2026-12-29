@@ -10,6 +10,9 @@ const LONGEST: usize = 32;
 /// Hub takes a Machine for that after the same time.
 const LIST_IS_OLD: SignedDuration = SignedDuration::from_secs(150);
 
+/// A list with nothing new in it is recorded no more often than this.
+const LIST_IS_RECENT: SignedDuration = SignedDuration::from_secs(30);
+
 /// The name of a Machine as somebody wrote it, or what is wrong with it.
 pub fn machine_name(text: &str) -> Result<String, DomainError> {
     let name = text.trim();
@@ -88,6 +91,32 @@ impl HubLink {
             .is_some_and(|at| now.duration_since(at) <= LIST_IS_OLD)
     }
 
+    /// Whether the Hub, which is asked `now`, has nothing to say that is worth recording: it
+    /// said the same a moment ago, except for when it last heard from a Machine that is
+    /// online. All open boards load everything again whenever something is recorded.
+    pub fn is_the_same(
+        &self,
+        name: &str,
+        can_invite: bool,
+        machines: &[Machine],
+        now: Timestamp,
+    ) -> bool {
+        let without_time = |machine: &Machine| Machine {
+            last_seen_at: machine.last_seen_at.filter(|_| !machine.online),
+            ..machine.clone()
+        };
+        let is_recent =
+            |at| (SignedDuration::ZERO..LIST_IS_RECENT).contains(&now.duration_since(at));
+        self.listed_at.is_some_and(is_recent)
+            && self.stopped.is_none()
+            && (self.name.as_str(), self.can_invite) == (name, can_invite)
+            && self
+                .machines
+                .iter()
+                .map(without_time)
+                .eq(machines.iter().map(without_time))
+    }
+
     pub fn presence(&self, name: &str, now: Timestamp) -> Presence {
         if self.is_this(name) {
             return Presence::Here;
@@ -154,6 +183,34 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_list_is_recorded_again_if_it_is_news_or_half_a_minute_old() {
+        let now: Timestamp = "2026-12-28T12:00:00Z".parse().expect("a time");
+        let link = HubLink::sample(now);
+        let same = |later: i64, change: &dyn Fn(&mut Vec<Machine>)| {
+            let now = now + SignedDuration::from_secs(later);
+            let mut machines = link.machines.clone();
+            change(&mut machines);
+            link.is_the_same("mini", true, &machines, now)
+        };
+        // The Hub hears from `air` all the time.
+        let seen = |machines: &mut Vec<Machine>| machines[0].last_seen_at = Some(Timestamp::now());
+        assert!(same(0, &|_| {}) && same(29, &seen));
+        assert!(!same(30, &|_| {}));
+        assert!(!same(-1, &|_| {}), "the clock was set back");
+        assert!(!same(2, &|machines| machines[0].online = false));
+        assert!(!same(2, &|machines| machines[2].last_seen_at = Some(now)));
+        assert!(!same(2, &|machines| machines.truncate(3)));
+
+        assert!(!link.is_the_same("other", true, &link.machines, now));
+        assert!(!link.is_the_same("mini", false, &link.machines, now));
+        let stopped = HubLink {
+            stopped: Some(HubStop::Revoked),
+            ..link.clone()
+        };
+        assert!(!stopped.is_the_same("mini", true, &link.machines, now));
     }
 
     #[test]
