@@ -26,7 +26,9 @@ case "$*" in
     if [ -e "$broken" ]; then echo "no session" >&2; exit 5; fi
     [ -e "$loaded" ] && { echo "already loaded" >&2; exit 5; }
     touch "$loaded" ;;
-  bootout*|*"disable --now"*) rm "$loaded" ;;
+  bootout*) rm "$loaded" ;;
+  # systemd does not mind if the unit was stopped before.
+  *"disable --now"*) rm -f "$loaded" ;;
 esac
 "#;
 
