@@ -127,7 +127,7 @@ mod tests {
     use crate::store::{FirstStep, NewMerge, NewQueuedStart, NewReport};
 
     /// The tables whose rows are not those of a board. Deleting one leaves them alone.
-    const OF_NO_BOARD: [&str; 1] = ["unreachable_session"];
+    const OF_NO_BOARD: [&str; 3] = ["hub", "machine", "unreachable_session"];
 
     /// A board with at least one row in every table that has any. The foreign keys show which rows
     /// belong to it, so the ids need not be told from those of other boards.
@@ -210,6 +210,7 @@ mod tests {
     #[test]
     fn nothing_of_a_deleted_board_is_left_and_other_boards_stay_as_they_are() {
         let mut store = store();
+        connect_to_sample_hub(&mut store);
         board_with_everything(&mut store, "other");
         let before = contents(&store);
         let board = board_with_everything(&mut store, "demo");

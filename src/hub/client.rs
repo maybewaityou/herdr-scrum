@@ -385,13 +385,10 @@ mod tests {
         assert!(begun.elapsed() >= limit);
         assert_eq!(hub.requests().len(), 1);
 
-        let url = hub.url();
-        drop(hub);
-        let gone = Hub::new(
-            &HubUrl::parse(&url).expect("url"),
-            &Secret::new(token),
-            limit,
-        );
+        // Not that of a hub that has ended: a process that another test starts at this
+        // moment may hold it open for a little longer.
+        let nobody = HubUrl::parse("http://127.0.0.1:1").expect("url");
+        let gone = Hub::new(&nobody, &Secret::new(token), limit);
         let error = gone.check_in().expect_err("nobody listens");
         assert!(matches!(error, HubError::Unreachable(_)), "{error:?}");
         assert!(error.to_string().contains("refused"), "{error}");
