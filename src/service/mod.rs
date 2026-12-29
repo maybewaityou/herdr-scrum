@@ -1,6 +1,7 @@
 mod arrived_reports;
 mod assign;
 pub mod auto_review;
+pub mod away;
 pub mod backup;
 pub mod badges;
 pub mod base_branches;
@@ -108,7 +109,7 @@ pub use moves::{
     MoveOptions, MoveOutcome, block_item, move_many, move_one, report_completion, request_merge,
     unblock_item,
 };
-pub use notify::{Undelivered, announce, your_turns};
+pub use notify::{Undelivered, announce, as_of, your_turns};
 pub use overview::{BoardOverview, JoinedOverview, board_overview, joined_overview};
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, planner_cwd, requirements_dir, requirements_doc_path,

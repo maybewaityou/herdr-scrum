@@ -1,6 +1,6 @@
 //! The Start Queue of a board: the rows of `queued_start` that are `queued`, in the order
-//! of their ids. What only concerns items for other Machines is in
-//! [`dispatch_queue`](super::dispatch_queue).
+//! of their ids. Those that were [handed over](super::hand_over) go before the others. What only
+//! concerns items for other Machines is in [`dispatch_queue`](super::dispatch_queue).
 
 use std::collections::HashMap;
 
@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use super::agents::this_server;
 use super::dispatches::guard_not_dispatched;
 use super::error::StoreError;
+use super::hand_over::find_awaiting;
 use super::hub::hub_link;
 use super::items::query_item;
 use super::machine_choice::{chosen_queue, claim_chosen};
@@ -70,8 +71,10 @@ fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
         destination: machine.map(|machine| Destination {
             machine,
             waits_until_online: true,
+            is_away: false,
         }),
         choice: row.get::<_, bool>("is_chosen")?.then(QueueChoice::default),
+        awaits_work_from: None,
     };
     Ok((row.get("key")?, queued))
 }
@@ -97,16 +100,17 @@ pub(super) fn start_queue(
     board_id: i64,
 ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
     let mut stmt = conn.prepare_cached(&format!(
-        "{ENTRIES} WHERE i.board_id = ?1 AND q.state = 'queued' ORDER BY q.id"
+        "{ENTRIES} WHERE i.board_id = ?1 AND q.state = 'queued' ORDER BY q.is_first DESC, q.id"
     ))?;
     let rows = stmt.query_map([board_id], map_queued)?;
     let mut queue = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     find_absent(conn, queue.iter_mut().map(|(_, queued)| queued))?;
+    find_awaiting(conn, queue.iter_mut().map(|(_, queued)| queued))?;
     count_ahead(&mut queue, None);
     Ok(queue)
 }
 
-/// Take down which of the entries are for a Machine that is Online now.
+/// Take down which of the entries are for a Machine that is Online now, or away.
 fn find_absent<'a>(
     conn: &Connection,
     queue: impl Iterator<Item = &'a mut QueuedStart>,
@@ -123,6 +127,9 @@ fn find_absent<'a>(
             .as_ref()
             .map(|link| link.presence(&destination.machine, now));
         destination.waits_until_online = presence != Some(Presence::Online);
+        destination.is_away = link
+            .as_ref()
+            .is_some_and(|link| link.away(&destination.machine).is_some());
     }
     Ok(())
 }

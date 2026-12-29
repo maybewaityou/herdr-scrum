@@ -33,6 +33,12 @@ pub struct Destination {
     pub machine: String,
     /// Whether it is Offline, or nobody here knows how it is: nothing is dispatched to it now.
     pub waits_until_online: bool,
+    /// Whether the human has sent it away. Then nothing is dispatched to it either.
+    #[serde(
+        rename = "waits_until_back",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub is_away: bool,
 }
 
 /// A Ready item in the Start Queue: a human wants it started, and that happens once its
@@ -72,6 +78,10 @@ pub struct QueuedStart {
     /// If no human has said on which Machine its agent starts, and the queue is to choose one.
     #[serde(rename = "machine_choice", skip_serializing_if = "Option::is_none")]
     pub choice: Option<QueueChoice>,
+    /// The Machine that the item was handed over from, as long as it is to say how far the work
+    /// has come. That does not take long, so the item keeps its place in the meantime.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub awaits_work_from: Option<String>,
 }
 
 impl QueuedStart {
@@ -105,10 +115,21 @@ impl QueuedStart {
         destination.map(|destination| destination.machine.as_str())
     }
 
-    /// Whether it cannot be dispatched now, however much room its Machine has.
+    /// Whether it cannot be dispatched now, however much room its Machine has: that is Offline.
     pub fn waits_until_online(&self) -> bool {
         let destination = self.destination.as_ref();
         destination.is_some_and(|destination| destination.waits_until_online)
+    }
+
+    /// The same because the human has sent its Machine away.
+    pub fn waits_until_back(&self) -> bool {
+        let destination = self.destination.as_ref();
+        destination.is_some_and(|destination| destination.is_away)
+    }
+
+    /// Whether it is not started yet because more of the work on it is about to come.
+    pub fn awaits_work(&self) -> bool {
+        self.awaits_work_from.is_some()
     }
 
     /// Whether it waits for nothing but room.
@@ -117,9 +138,10 @@ impl QueuedStart {
             Some(choice) => {
                 choice.now.is_none() && matches!(choice.waits_for, None | Some(Lack::Room))
             }
-            None => !self.waits_until_online(),
+            None => !self.waits_until_online() && !self.waits_until_back(),
         };
-        !self.is_starting() && !self.has_open_dependencies() && can_take_it
+        let has_all = !self.has_open_dependencies() && !self.awaits_work();
+        !self.is_starting() && has_all && can_take_it
     }
 
     /// Whether it may be dispatched one day: it is for another Machine, or the queue may choose
@@ -130,7 +152,8 @@ impl QueuedStart {
 
     /// The Machine that the queue would choose now, if it is the turn of the item.
     pub fn next_machine(&self) -> Option<&str> {
-        let is_turn = self.is_open() && !self.is_starting() && !self.has_open_dependencies();
+        let has_all = !self.has_open_dependencies() && !self.awaits_work();
+        let is_turn = self.is_open() && !self.is_starting() && has_all;
         let choice = self.choice.as_ref().filter(|_| is_turn)?;
         choice.now.as_deref()
     }
@@ -181,7 +204,9 @@ impl QueuedStart {
             for_room: "queued to start · next once In Progress has room",
             for_room_behind: "queued to start · waits for room, {} ahead",
             there_for_items: "queued to start on {} · waits for {}",
+            for_work: "queued to start · waits for the last work from {}",
             until_online: "queued to start on {} · waits until it is online",
+            until_back: "queued to start on {} · waits until it is back",
             for_room_there: "queued to start on {} · next once it has room",
             for_room_there_behind: "queued to start on {} · waits for room there, {} ahead",
             next_on: "queued to start · goes to {} next",
@@ -203,7 +228,9 @@ impl QueuedStart {
             for_room: "already queued · next once In Progress has room",
             for_room_behind: "already queued · waits for room, {} ahead",
             there_for_items: "already queued for {} · waits for {}",
+            for_work: "already queued · waits for the last work from {}",
             until_online: "already queued for {} · waits until it is online",
+            until_back: "already queued for {} · waits until it is back",
             for_room_there: "already queued for {} · next once it has room",
             for_room_there_behind: "already queued for {} · waits for room there, {} ahead",
             next_on: "already queued · goes to {} next",
@@ -228,7 +255,9 @@ impl QueuedStart {
             for_room: "waits until In Progress has room",
             for_room_behind: "waits until In Progress has room, {} ahead",
             there_for_items: "for {}, waits for {}",
+            for_work: "waits for the last work from {}",
             until_online: "waits until {} is online",
+            until_back: "waits until {} is back",
             for_room_there: "waits until {} has room",
             for_room_there_behind: "waits until {} has room, {} ahead",
             next_on: "goes to {} next",
@@ -242,6 +271,9 @@ impl QueuedStart {
 
     fn waiting(&self, says: &Waits) -> Message {
         let (items, ahead) = (self.waits_for.join(", "), self.ahead.to_string());
+        if let Some(machine) = self.awaits_work_from.clone() {
+            return Message::new(says.for_work, [machine]);
+        }
         if let Some(choice) = &self.choice {
             return match (&choice.now, choice.waits_for) {
                 _ if self.has_open_dependencies() => Message::new(says.for_items, [items]),
@@ -266,6 +298,8 @@ impl QueuedStart {
         };
         if self.has_open_dependencies() {
             Message::new(says.there_for_items, [machine, items])
+        } else if self.waits_until_back() {
+            Message::new(says.until_back, [machine])
         } else if self.waits_until_online() {
             Message::new(says.until_online, [machine])
         } else if self.ahead == 0 {
@@ -283,7 +317,10 @@ struct Waits {
     for_room: &'static str,
     for_room_behind: &'static str,
     there_for_items: &'static str,
+    /// The name is that of the Machine that has had the item.
+    for_work: &'static str,
     until_online: &'static str,
+    until_back: &'static str,
     for_room_there: &'static str,
     for_room_there_behind: &'static str,
     /// The rest is for one that the queue chooses a Machine for.
@@ -316,6 +353,7 @@ mod tests {
             ahead: 2,
             destination: None,
             choice: None,
+            awaits_work_from: None,
         };
         let mut says = |change: fn(&mut QueuedStart)| {
             change(&mut queued);
@@ -374,8 +412,10 @@ mod tests {
             destination: Some(Destination {
                 machine: "mini".to_string(),
                 waits_until_online: true,
+                is_away: false,
             }),
             choice: None,
+            awaits_work_from: None,
         };
         let mut says = |change: fn(&mut QueuedStart)| {
             change(&mut queued);
@@ -446,6 +486,7 @@ mod tests {
             ahead: 0,
             destination: None,
             choice: None,
+            awaits_work_from: None,
         };
         let mut expected = serde_json::json!({
             "agent": "claude",
@@ -460,6 +501,7 @@ mod tests {
         queued.destination = Some(Destination {
             machine: "mini".to_string(),
             waits_until_online: false,
+            is_away: false,
         });
         expected["machine"] = "mini".into();
         expected["waits_until_online"] = false.into();
@@ -485,6 +527,7 @@ mod tests {
                 now: Some("air".to_string()),
                 waits_for: None,
             }),
+            awaits_work_from: None,
         };
         let mut says = |change: fn(&mut QueuedStart)| {
             change(&mut queued);

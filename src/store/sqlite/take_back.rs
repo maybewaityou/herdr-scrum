@@ -59,13 +59,13 @@ pub(super) fn take_back_in_tx(
     Ok(())
 }
 
-fn is_online(tx: &Transaction<'_>, machine: &str) -> Result<bool, StoreError> {
+pub(super) fn is_online(tx: &Transaction<'_>, machine: &str) -> Result<bool, StoreError> {
     let presence = hub_link(tx)?.map(|hub| hub.presence(machine, Timestamp::now()));
     Ok(presence == Some(Presence::Online))
 }
 
 /// The same without a change to where the item is assigned.
-fn call_off(
+pub(super) fn call_off(
     tx: &Transaction<'_>,
     item: &Item,
     open: &Dispatch,
@@ -107,7 +107,7 @@ fn record(tx: &Transaction<'_>, item: &Item, note: &str) -> Result<(), StoreErro
 }
 
 /// Put an item that nobody works on any more back into Ready.
-fn let_go(tx: &Transaction<'_>, item: &Item, note: &str) -> Result<(), StoreError> {
+pub(super) fn let_go(tx: &Transaction<'_>, item: &Item, note: &str) -> Result<(), StoreError> {
     if item.status == Status::Ready {
         // Its agent had not started yet.
         record(tx, item, note)?;

@@ -157,7 +157,14 @@ impl App {
                     self.last_move = None;
                 }
                 let agent = &outcome.agent;
-                let mut status = if let Some(machine) = &outcome.machine {
+                let mut status = if let Some(from) = &outcome.handed_over_from {
+                    status_text!(
+                        "{} is Ready again and first in the start queue: {} is away, so another \
+                         machine goes on with it",
+                        key,
+                        from
+                    )
+                } else if let Some(machine) = &outcome.machine {
                     status_text!("{} is back In Progress; {} goes on with it", key, machine)
                 } else if outcome.started.is_some() {
                     status_text!(
@@ -433,6 +440,7 @@ mod tests {
                 &mut app,
                 Ok(Box::new(ReworkOutcome {
                     machine: None,
+                    handed_over_from: None,
                     item,
                     agent: "agent-1".to_string(),
                     started,

@@ -230,6 +230,7 @@ pub(super) fn queued_start(item_id: i64, waits_for: &[&str], ahead: u32) -> Queu
         ahead,
         destination: None,
         choice: None,
+        awaits_work_from: None,
     }
 }
 
@@ -247,6 +248,7 @@ pub(super) fn queued_on(machine: &str, is_online: bool, queued: QueuedStart) -> 
         destination: Some(Destination {
             machine: machine.to_string(),
             waits_until_online: !is_online,
+            is_away: false,
         }),
         ..queued
     }

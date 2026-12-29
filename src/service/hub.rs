@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 
+use super::away;
 use super::dispatch::{queued, starting};
 use super::file_lock::FileLock;
 use super::finished_elsewhere;
@@ -487,6 +488,8 @@ fn pass_on_messages(
     starting::end_refused(store)?;
     let mut is_new = starting::dispatch_again(store, exchange, config)?;
     is_new |= rework_elsewhere::look_after(store, exchange)?;
+    let (is_handed_over, next_hand_over) = away::look_after(store, config, Timestamp::now())?;
+    is_new |= is_handed_over;
     for shared in store.shared_boards()? {
         if let Some(board) = store.board_by_id(shared.board_id)? {
             // Its warnings are for whoever watches, and the next sync has them as well.
@@ -498,7 +501,7 @@ fn pass_on_messages(
         next = exchange.run(store)?;
         starting::end_refused(store)?;
     }
-    Ok(next)
+    Ok(next.into_iter().chain(next_hand_over).min())
 }
 
 /// Wait for another process to finish its step. `None` if that takes longer than `limit`.

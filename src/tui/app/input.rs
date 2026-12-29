@@ -148,6 +148,7 @@ impl App {
                 | Modal::PendingUnlink
                 | Modal::BatchMove
                 | Modal::MovePicker
+                | Modal::Away
                 | Modal::TakeBack
                 | Modal::Dropdown
                 | Modal::StartForm

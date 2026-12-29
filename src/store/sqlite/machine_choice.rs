@@ -20,8 +20,8 @@ use super::{Store, now_rfc3339};
 use crate::domain::machine_choice::{Candidate, choose, count_ahead};
 use crate::domain::{HubLink, MachineRules, Presence, QueuedStart};
 
-/// Those of the Machines that have joined the board, as they are now. The Hub has to have said so:
-/// nothing goes to a Machine on a guess. `None` if the board is not shared from this computer, as
+/// Those of the Machines that have joined the board, as they are now, without those that are away.
+/// The Hub has to have said so: nothing goes to a Machine on a guess. `None` if the board is not shared from this computer, as
 /// a copy of it: the `rules` say nothing about that.
 fn candidates(
     conn: &Connection,
@@ -50,13 +50,14 @@ fn candidates(
             let machine = link.machine(&rule.name);
             machine.is_some_and(|machine| joined.contains(&machine.id))
         };
-        if !is_here && !has_joined() {
+        if !is_here && (!has_joined() || link.away(&rule.name).is_some()) {
             continue;
         }
         machines.push(Candidate {
             rule: rule.clone(),
             is_here,
-            is_online: is_here || presence == Presence::Online,
+            is_online: is_here
+                || presence == Presence::Online && !rules.unsettled.contains(&rule.name),
             at_work: if is_here {
                 at_work_here(conn, board_id)?
             } else {

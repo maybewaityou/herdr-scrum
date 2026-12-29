@@ -172,7 +172,7 @@ pub const OFFLINE_AFTER: SignedDuration = SignedDuration::from_mins(30);
 ///
 /// While the Hub does not run, it hears from nobody. Once it is back, every Machine seems
 /// to have been Offline all that time, until it has reported again. That takes a minute.
-const OFFLINE_SEEN_FOR: SignedDuration = SignedDuration::from_mins(2);
+pub const OFFLINE_SEEN_FOR: SignedDuration = SignedDuration::from_mins(2);
 
 /// A Machine that is Offline while items are being worked on there, or wait for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,7 +192,8 @@ pub struct OfflineWork<'a> {
 /// the keys of the items that are being worked on on each Machine, and `waiting` those of the
 /// items that are dispatched there as soon as possible.
 ///
-/// If this computer has not heard from the Hub lately, it does not know of any.
+/// If this computer has not heard from the Hub lately, it does not know of any. One that the
+/// human has sent away is none either, unless it is to finish what it has.
 pub fn offline_work<'a>(
     work: &'a BTreeMap<String, Vec<String>>,
     waiting: &'a BTreeMap<String, Vec<String>>,
@@ -204,6 +205,9 @@ pub fn offline_work<'a>(
         let Presence::Offline(lasted) = hub.presence(name, now) else {
             return None;
         };
+        if hub.away(name).is_some_and(|away| !away.keep) {
+            return None;
+        }
         let keys = |machines: &'a BTreeMap<String, Vec<String>>| {
             machines.get(name).map(Vec::as_slice).unwrap_or_default()
         };

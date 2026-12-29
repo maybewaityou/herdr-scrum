@@ -585,7 +585,9 @@ fn retro_with_actions(offset: u16, existing: Option<&str>) -> BoardView {
 
 #[test]
 fn clicks_on_nothing_change_nothing() {
-    let mut views: Vec<_> = MODALS.map(|modal| (modal, opened(modal))).into();
+    // Not an array: all views at once are more than the stack of a test holds.
+    let views = MODALS.into_iter().map(|modal| (modal, opened(modal)));
+    let mut views: Vec<_> = views.collect();
     // The one above has no actions. These show the data, all actions, and all of them while
     // the human is asked about the document.
     let document = Some("docs/retro/2.md");
