@@ -148,8 +148,8 @@ impl Machines {
 
     /// The last message of this kind, whoever has sent it.
     fn last(&self, kind: &str) -> Value {
-        let messages = self.hub.messages().into_iter();
-        let last = messages.filter(|message| message.kind == kind).last();
+        let messages = self.hub.messages().into_iter().rev();
+        let last = { messages }.find(|message| message.kind == kind);
         let last = last.unwrap_or_else(|| panic!("no {kind}"));
         serde_json::from_str(&last.payload).expect("json")
     }
@@ -186,9 +186,9 @@ fn is_ancestor(repo: &Path, commit: &str, of: &str) -> bool {
 /// The token in the newest brief that has this `command`.
 fn token_for(home: &Home, command: &str) -> String {
     let told = fs::read_to_string(log(home)).expect("the log");
-    let lines = told.lines().filter(|line| line.contains(command));
-    let tokens = lines.filter_map(|line| line.split_once("--token "));
-    let (_, token) = tokens.last().unwrap_or_else(|| panic!("{command}: {told}"));
+    let lines = told.lines().rev().filter(|line| line.contains(command));
+    let token = { lines }.find_map(|line| line.split_once("--token "));
+    let (_, token) = token.unwrap_or_else(|| panic!("{command}: {told}"));
     token.chars().take_while(char::is_ascii_hexdigit).collect()
 }
 
@@ -400,7 +400,7 @@ fn a_rework_whose_commits_the_hub_has_lost_is_up_to_the_human() {
     machines.return_it("no tests");
     succeeded(mac.tick());
     let sent = machines.hub.messages().into_iter();
-    let sent = sent.filter(|message| message.kind == "rework").last();
+    let sent = { sent }.find(|message| message.kind == "rework");
     let file = sent.and_then(|message| message.file).expect("a bundle");
     machines.hub.set_file("demo", &file, None);
 
@@ -444,6 +444,25 @@ fn a_rework_that_lacks_commits_is_sent_once_more() {
     assert_eq!(status(mac, 1), "in_progress");
     assert_eq!(events(mac, 1, "rework_requested").len(), 1);
     assert_eq!(machines.has_sent("not_started"), 0);
+
+    // If that does not help, a third time would not either.
+    let (machines, _) = Machines::in_review("", "work");
+    let mac = &machines.mac;
+    let newer = machines.commit_on_mac(&mac.path("demo"), "newer");
+    let here = machines.worktree_on_mac();
+    git_run(&here, &["merge", "-q", "--no-edit", "main"]);
+    machines.return_it("no tests");
+    let sent = "UPDATE dispatch SET reworks_sent = 2";
+    database(mac).execute(sent, []).expect("the second one");
+    let lacking =
+        "UPDATE outgoing_message SET payload = json_set(payload, '$.head', ?1), file = NULL
+                   WHERE kind = 'rework'";
+    let changed = database(mac).execute(lacking, [&newer]);
+    assert_eq!(changed.expect("change"), 1);
+    machines.mini_takes_it_up();
+    machines.pass_on();
+    machines.is_the_humans_turn("still lacks commits");
+    assert_eq!(machines.has_sent("rework"), 1);
 }
 
 /// First the agent there does not get the reason, then no new one starts, and then the process

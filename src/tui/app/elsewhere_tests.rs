@@ -1,12 +1,12 @@
-//! `p`, `f` and `D` on an item that another machine works on.
+//! `p`, `f`, `D` and `w` on an item that another machine works on.
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::test_support::*;
 use super::{App, WorkerUpdate};
 use crate::domain::dispatch::{DispatchEnd, StopReason};
-use crate::domain::{Presence, Undeliverable};
-use crate::service::PassedOn;
+use crate::domain::{Presence, Status, Undeliverable};
+use crate::service::{PassedOn, Recipient};
 use crate::store::dispatched_to_mini;
 use crate::test_dispatch::TestDispatch;
 use crate::tui::ui;
@@ -58,6 +58,17 @@ fn the_keys_say_where_the_agent_and_its_code_are() {
             "S-1 的代码还在机器 mini 上；报告完工时，提交才会送到这里",
         ]
     );
+}
+
+#[test]
+fn an_item_is_returned_to_the_machine_that_has_worked_on_it() {
+    let (mut app, _) = board();
+    let review = app.store.move_item(app.board.id, "S-1", Status::Review);
+    review.expect("move");
+    show(&mut app);
+    press(&mut app, 'w');
+    let form = app.view.rework_form.as_ref().expect("the form");
+    assert_eq!(form.recipient, Recipient::Elsewhere("mini".to_string()));
 }
 
 #[test]

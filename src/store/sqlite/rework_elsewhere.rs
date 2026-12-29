@@ -412,3 +412,223 @@ impl Store {
         Ok(claimed > 0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use jiff::Timestamp;
+
+    use crate::domain::dispatch::ReturnedBy;
+    use crate::domain::{Board, Outcome, ReworkBy};
+    use crate::store::sqlite::test_support::*;
+    use crate::test_dispatch::{AGENT, TestDispatch};
+
+    const REWORK: NewRework<'_> = NewRework {
+        by: ReworkBy::Human,
+        reason: "no tests",
+        commit: None,
+        unmerged_base: None,
+    };
+
+    fn payload(dispatch: &TestDispatch) -> ReworkPayload {
+        ReworkPayload {
+            format: 1,
+            key: dispatch.key.clone(),
+            dispatch: dispatch.id.clone(),
+            by: ReturnedBy::Human,
+            reason: REWORK.reason.to_string(),
+            head: "9b2d7f3e5a1c4d6e8f0a2b4c6d8e0f1a3b5c7d9e".to_string(),
+        }
+    }
+
+    fn item(store: &Store, board: &Board) -> Item {
+        let item = store.get_item(board.id, "S-1").expect("look up");
+        item.expect("the item")
+    }
+
+    /// The kinds of what is still to be sent.
+    fn sent(store: &Store) -> Vec<String> {
+        let messages = store.outgoing_messages().expect("list").into_iter();
+        messages.map(|message| message.kind).collect()
+    }
+
+    /// The Main Machine, which has just returned the item to `mini`.
+    fn returned() -> (Store, Board, Dispatch) {
+        let mut store = store();
+        let board = board(&mut store);
+        let sample = dispatched_to_mini(&mut store, &board);
+        let dispatch = store.open_dispatch(item(&store, &board).id);
+        let dispatch = dispatch.expect("look up").expect("a dispatch");
+        give_back(&mut store, &board, &dispatch, &payload(&sample));
+        (store, board, dispatch)
+    }
+
+    fn give_back(store: &mut Store, board: &Board, dispatch: &Dispatch, payload: &ReworkPayload) {
+        // What has happened to its agent after the report is known by then.
+        is(store, dispatch, ToldStatus::Gone);
+        if item(store, board).status != Status::Review {
+            store
+                .move_item(board.id, "S-1", Status::Review)
+                .expect("move");
+        }
+        store
+            .in_one_transaction(|handling| {
+                handling.return_to_machine(dispatch, REWORK, payload, None)
+            })
+            .expect("return");
+        assert_eq!(item(store, board).status, Status::InProgress);
+    }
+
+    fn is(store: &mut Store, dispatch: &Dispatch, status: ToldStatus) -> Outcome {
+        let now = Timestamp::now();
+        let outcome = store.in_one_transaction(|handling| handling.agent_is(dispatch, status, now));
+        outcome.expect("handle")
+    }
+
+    fn has_failed(store: &mut Store, dispatch: &Dispatch) -> bool {
+        let note = Message::verbatim("no space left");
+        let failed =
+            store.in_one_transaction(|handling| handling.rework_has_failed(dispatch, &note));
+        failed.expect("fail")
+    }
+
+    #[test]
+    fn news_of_the_earlier_agent_do_not_end_a_rework() {
+        let (mut store, board, dispatch) = returned();
+        let late = is(&mut store, &dispatch, ToldStatus::Gone);
+        assert!(matches!(late, Outcome::Ignored(_)), "{late:?}");
+        assert_eq!(item(&store, &board).status, Status::InProgress);
+        // It has the reason now, and has yet to pick it up.
+        for status in [ToldStatus::Unknown, ToldStatus::Idle] {
+            is(&mut store, &dispatch, status);
+            assert_eq!(item(&store, &board).status, Status::InProgress);
+        }
+        is(&mut store, &dispatch, ToldStatus::Gone);
+        assert_eq!(item(&store, &board).status, Status::Review);
+
+        // Another one starts all the same: the first had only seemed to be there still.
+        let begin = |store: &mut Store| {
+            store.in_one_transaction(|handling| handling.rework_has_begun(&dispatch, "scrum-2"))
+        };
+        begin(&mut store).expect("begin");
+        let begun = item(&store, &board);
+        assert_eq!(begun.status, Status::InProgress);
+        assert_eq!(begun.agent_name.as_deref(), Some("scrum-2"));
+        assert!(!begun.awaiting_agent_work);
+        // This is about the new one.
+        is(&mut store, &dispatch, ToldStatus::Gone);
+        assert_eq!(item(&store, &board).status, Status::Review);
+        begin(&mut store).expect("nothing to do");
+        assert_eq!(item(&store, &board).status, Status::Review);
+    }
+
+    #[test]
+    fn a_rework_is_open_until_something_comes_back() {
+        let (mut store, board, dispatch) = returned();
+        let [open] = &store.open_reworks().expect("list")[..] else {
+            panic!("one");
+        };
+        assert!(!open.lacks_commits && !open.is_second_attempt);
+        assert_eq!(sent(&store), ["rework"]);
+        let rework = open.rework.clone();
+        store
+            .in_one_transaction(|handling| {
+                handling.commits_are_missing(&dispatch)?;
+                handling.send_rework_again(&dispatch, &rework, None)
+            })
+            .expect("send again");
+        let [again] = &store.open_reworks().expect("list")[..] else {
+            panic!("one");
+        };
+        assert!(!again.lacks_commits && again.is_second_attempt);
+        assert_eq!(sent(&store), ["rework", "rework"]);
+
+        assert!(has_failed(&mut store, &dispatch));
+        assert_eq!(item(&store, &board).status, Status::Review);
+        assert!(!has_failed(&mut store, &dispatch), "nobody waits for it");
+        assert_eq!(store.open_reworks().expect("list"), []);
+        assert!(store.open_dispatch(dispatch.item_id).unwrap().is_some());
+
+        // Its report says that an agent there has gone on with it.
+        give_back(&mut store, &board, &dispatch, &rework);
+        assert!(!store.open_reworks().expect("list")[0].is_second_attempt);
+        store
+            .in_one_transaction(|handling| handling.dispatch_reported(&dispatch.id))
+            .expect("report");
+        assert_eq!(store.open_reworks().expect("list"), []);
+        assert!(!has_failed(&mut store, &dispatch));
+        assert_eq!(item(&store, &board).status, Status::InProgress);
+    }
+
+    /// `mini`, which has got a Rework for the item that it has reported.
+    fn got() -> (Store, Board, ReceivedRework) {
+        let mut store = store();
+        let board = board(&mut store);
+        let sample = received_from_mac(&mut store, &board);
+        let received = store.received_dispatch(item(&store, &board).id);
+        let mut received = received.expect("look up").expect("a dispatch");
+        received.reported = Some("9b2d7f3".to_string());
+        let receive = |store: &mut Store| {
+            store.in_one_transaction(|handling| {
+                handling.receive_rework(&received, &payload(&sample), None)
+            })
+        };
+        assert!(receive(&mut store).expect("receive"));
+        assert!(!receive(&mut store).expect("receive"), "one at a time");
+        let mut reworks = store.reworks_to_begin().expect("list");
+        let mut rework = reworks.pop().expect("a rework");
+        rework.received = received;
+        (store, board, rework)
+    }
+
+    fn step(store: &Store, rework: &ReceivedRework) -> ReceivedStep {
+        let received = store.received_dispatch(rework.item.id).expect("look up");
+        received.expect("a dispatch").step
+    }
+
+    #[test]
+    fn the_main_machine_hears_what_becomes_of_a_rework() {
+        for (new, kind) in [(Some("scrum-2"), "started"), (None, "agent")] {
+            let (mut store, _, rework) = got();
+            assert!(store.claim_rework(&rework.received).expect("claim"));
+            assert!(!store.claim_rework(&rework.received).expect("claim"));
+            for _ in 0..2 {
+                store
+                    .in_one_transaction(|handling| handling.rework_is_begun(&rework.received, new))
+                    .expect("begin");
+            }
+            assert_eq!(sent(&store), [kind]);
+            assert_eq!(step(&store, &rework), ReceivedStep::Started);
+            assert!(store.reworks_to_begin().expect("list").is_empty());
+        }
+
+        let (mut store, board, rework) = got();
+        store
+            .in_one_transaction(|handling| handling.rework_is_not_begun(&rework.received, "why"))
+            .expect("fail");
+        assert_eq!(sent(&store), ["not_started"]);
+        assert_eq!(step(&store, &rework), ReceivedStep::Reported);
+        assert_eq!(item(&store, &board).agent_name.as_deref(), Some(AGENT));
+    }
+
+    #[test]
+    fn nobody_begins_a_rework_of_an_item_that_was_taken_back() {
+        let (mut store, _, rework) = got();
+        store
+            .in_one_transaction(|handling| {
+                set_received_step(
+                    &handling.0,
+                    &rework.received.id,
+                    ReceivedStep::Ended(crate::domain::dispatch::StopReason::TakenBack),
+                )
+            })
+            .expect("stop");
+        assert!(store.reworks_to_begin().expect("list").is_empty());
+        assert!(!store.claim_rework(&rework.received).expect("claim"));
+        store
+            .in_one_transaction(|handling| handling.rework_is_not_begun(&rework.received, "why"))
+            .expect("nothing to do");
+        assert_eq!(sent(&store), [""; 0]);
+    }
+}
