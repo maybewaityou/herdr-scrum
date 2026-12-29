@@ -1554,7 +1554,6 @@ translations! {
         "{} does not understand it; update `herdr-scrum` there" => {
             "{} 不认识这条派发；请更新那台机器上的 `herdr-scrum`"
         }
-        // Taking them back.
         "{} has been dispatched to {}" => "{} 已派发给机器 {}",
         "{} has been dispatched to {}, where its agent has not started yet" => {
             "{} 已派发给机器 {}，那里的 Agent 还没有启动"
@@ -1597,6 +1596,7 @@ translations! {
             "机器 {} 送的时候被中断，不确定是否送到：{}"
         }
         "not delivered by {} ({}): {}" => "机器 {} 没能送到（{}）：{}",
+        // Taking them back.
         "{} has been dispatched to {}; take it back first (select it and press {})" => {
             "{} 已派发给机器 {}；请先收回（选中它并按 {}）"
         }

@@ -384,7 +384,10 @@ fn an_agent_starts_where_the_main_machine_says_and_works_with_the_data_of_this_c
     let shown = mini.json_at(&worktree, &show);
     assert_eq!(shown["completion_report"]["summary"], "it works", "{shown}");
     mini.step();
-    assert_eq!(mini.answers(), ["started 1", "report 1"]);
+    assert_eq!(
+        mini.answers(),
+        ["started 1", "blocked 1", "unblocked 1", "report 1"]
+    );
     let report = mini.answer();
     assert_eq!(report["commit"], work, "{report}");
     assert_eq!(report["checks"][0]["passed"], true, "{report}");

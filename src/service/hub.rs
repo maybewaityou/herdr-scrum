@@ -481,7 +481,6 @@ fn pass_on_messages(
     if rework_elsewhere::look_after(store, exchange)? || is_dispatched {
         next = exchange.run(store)?;
     }
-    starting::announce_news(store, config)?;
     Ok(next)
 }
 

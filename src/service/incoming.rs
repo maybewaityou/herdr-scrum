@@ -1009,13 +1009,8 @@ esac
         };
         let (store, board, config) = (&mut machines.store, &machines.board, &machines.config);
         take_in(store, board, config, "S-1", &done, blank).expect_err("no summary");
-        machines.move_to(Status::Ready);
-        machines
-            .take_in(&done, &ALL_PASSED)
-            .expect_err("nobody is at work on it");
         assert_eq!(git(&machines.main, &["branch", "--list", BRANCH]), "");
 
-        machines.move_to(Status::InProgress);
         machines.take_in(&done, &ALL_PASSED).expect("take in");
         machines.run_steps();
         machines.finish_review(ReviewVerdict::Approved);

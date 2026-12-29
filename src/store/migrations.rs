@@ -1287,6 +1287,7 @@ const SCHEMA_V44_COLUMNS: &[(&str, &str, &str)] = &[
     ("dispatch", "lacks_commits", "INTEGER NOT NULL DEFAULT 0"),
     ("dispatch", "agent", "TEXT"),
 ];
+
 /// v45 (M16) adds what the two computers of a Dispatch have said and heard about its agent. An
 /// earlier version has not told anything, so there is nothing to fill in.
 ///
