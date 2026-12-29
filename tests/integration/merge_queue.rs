@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
-use crate::common::{git, list_agents};
+use crate::common::{end_session, git, list_agents};
 use crate::unread_output::nobody;
 
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
@@ -808,7 +808,7 @@ fn an_item_is_merged_in_the_herdr_session_that_it_is_in() {
 
     // That session ends, and its Finalizer with it. It could also be an update of Herdr, so
     // S-3 waits for a while.
-    drop(playing);
+    end_session(playing);
     queue.board.age("item_finalize", "requested_at", 60);
     for _ in 0..2 {
         queue.run_in(WORK, &["sync"]);
@@ -839,7 +839,7 @@ fn an_item_whose_herdr_session_has_ended_is_merged_by_another_one() {
     queue.run_in(REST, &["sync"]);
     assert_eq!(queue.turns(), Vec::<String>::new());
 
-    drop(playing);
+    end_session(playing);
     let syncs = [WORK, REST, WORK, REST, WORK, REST].map(|session| {
         let mut sync = queue.board.command(&["sync"]);
         sync.env("HERDR_SOCKET_PATH", queue.socket(session));
