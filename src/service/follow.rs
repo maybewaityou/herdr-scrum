@@ -420,6 +420,17 @@ fn on_branch(worktrees: Vec<Worktree>, reference: &str) -> Vec<PathBuf> {
     on_branch.map(|worktree| worktree.path).collect()
 }
 
+/// Whether a rebase of the branch `reference` is not finished in one of the checkouts, which has
+/// no branch until then.
+pub(super) fn is_being_rebased(repo: &Path, reference: &str) -> anyhow::Result<bool> {
+    for worktree in worktrees(repo)? {
+        if worktree.branch.is_none() && worktree.is_unfinished(reference)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Worktree {
     /// Whether something is going on here that will end with a commit on the branch.
     fn is_unfinished(&self, reference: &str) -> anyhow::Result<bool> {

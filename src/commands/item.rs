@@ -13,8 +13,8 @@ use crate::cli::{
     ItemTakeBackArgs, ItemTakeInArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
-    Ctx, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board, resolve_board,
-    resolve_board_of,
+    Ctx, as_of, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board,
+    resolve_board, resolve_board_of,
 };
 use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::hub::presence_text;
@@ -34,6 +34,7 @@ use crate::service::auto_review::{self, CheckRun, check_item};
 use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
+use crate::service::saved_progress;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
     LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn, Undelivered,
@@ -551,6 +552,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let finalize = store.current_finalize(item.id)?;
     let queued_start = store.queued_start(&item)?;
     let dispatch = store.open_dispatch(item.id)?;
+    let elsewhere = store.progress_elsewhere_of(item.id)?;
     let completion = store.completion(&item)?;
     let review = store.current_review(item.id)?;
     let follow_ups = store.follow_ups_of_item(item.id)?;
@@ -580,6 +582,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "finalize": finalize,
             "queued_start": queued_start,
             "dispatch": dispatch,
+            "saved_progress": elsewhere.saved,
             "follow_ups": follow_ups,
             "follow_up_of": origin,
             "dor": dor,
@@ -631,6 +634,12 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(queued) = &queued_start {
         println!("  start:       {} ({})", queued.standing(), queued.agent);
+    }
+    // The copy of a board of another Machine leaves this out, and has no connection to the Hub.
+    if store.hub()?.is_some()
+        && let Some(standing) = saved_progress::standing(&elsewhere, dispatch.as_ref(), as_of)
+    {
+        println!("  progress:    {standing}");
     }
     if let Some(dispatch) = dispatch.filter(Dispatch::is_starting) {
         let lasted = Timestamp::now().duration_since(dispatch.dispatched_at);
@@ -1404,8 +1413,11 @@ fn take_back(args: ItemTakeBackArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         for from in &taken.from {
             let TakeBack { item, machine, .. } = from;
             println!("{} is taken back from {machine}", item.key);
-            for point in from.consequences(format_lasted) {
+            for point in from.consequences(format_lasted, as_of) {
                 println!("  - {point}");
+            }
+            for (_, note) in taken.saved.iter().filter(|(key, _)| *key == item.key) {
+                println!("  - {note}");
             }
         }
     }

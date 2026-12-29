@@ -122,6 +122,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::DependencyRemoved => "移除依赖",
         EventKind::MachineChanged => "分配机器",
         EventKind::TakenBack => "收回",
+        EventKind::ProgressSaved => "存下进度",
         EventKind::Blocked => "阻塞",
         EventKind::Unblocked => "解除阻塞",
         EventKind::AgentSync => "同步 Agent",
@@ -1164,6 +1165,16 @@ translations! {
             "看板的主机上已经如此；{} 留在这里：{}"
         }
         "taken back from {}" => "从 {} 收回",
+        "the work from {} is on the branch {}, at {}" => "{} 上做的已放到分支 {}，提交为 {}",
+        "the work from {} is on the branch {}, at {}; what was not committed is kept at {}" => {
+            "{} 上做的已放到分支 {}，提交为 {}；没有提交的改动保存在 {}"
+        }
+        "the work from {} is kept at {}; the branch {} stays as it is, because it has commits that are not part of that work" => {
+            "{} 上做的保存在 {}；分支 {} 没有动，因为它有不属于那份工作的提交"
+        }
+        "the work from {} is kept at {}; the branch {} stays as it is: {}" => {
+            "{} 上做的保存在 {}；分支 {} 没有动：{}"
+        }
         "the main machine of the board took it back" => "看板的主机把它收回了",
         "the tab of {} stays open in the Herdr session {}"
         | "the tabs of {} stay open in the Herdr session {}" => {
@@ -1612,6 +1623,18 @@ translations! {
         // Dispatching items to other Machines.
         "dispatching" => "派发中",
         "Dispatch" => "派发",
+        "saved progress: {}" => "存下的进度：{}",
+        "Saved Progress" => "存下的进度",
+        "progress" => "进度",
+        "saved as of {}, with what was not committed" => "已存到 {}，包括没有提交的改动",
+        "saved as of {}; what was not committed is only on {}" => {
+            "已存到 {}；没有提交的改动只在 {} 上"
+        }
+        "saved as of {}; everything was committed" => "已存到 {}；当时全部都已提交",
+        "nothing new since the last report" => "上次报告之后没有新的",
+        "nothing saved so far" => "还没有存下的进度",
+        "{} was asked for the rest" => "已请 {} 把其余的送来",
+        "{}; {}" => "{}；{}",
         "dispatches: {}" => "派发：{}",
         "dispatching {} to {}…" => "正在把 {} 派发给 {}…",
         "dispatched to {}: {}" => "已派发给 {}：{}",
@@ -1782,11 +1805,26 @@ translations! {
         "Once {} hears of this, it stops the agent. The worktree and the branch stay there. What the agent reports until then has no effect any more." => {
             "{} 得知后会停下 Agent，worktree 和分支留在那里。在那之前，Agent 的报告不再起作用。"
         }
-        "Commits since the last report have not come back. They stay on {}, on the branch {}. Those that were reported are on this computer too." => {
-            "上次报告之后的提交没有送回来，留在 {} 的分支 {} 上。报告过的提交这台电脑上也有。"
+        "What the agent had done by {} is on this computer, with what was not committed then." => {
+            "Agent 到 {} 为止做的已经存在这台电脑上，包括当时没有提交的改动。"
         }
-        "No commits have come back so far. They stay on {}, on the branch {}." => {
-            "还没有送回来过提交，它们留在 {} 的分支 {} 上。"
+        "What the agent had committed by {} is on this computer. What was not committed was too large to send, so it is only on {}." => {
+            "Agent 到 {} 为止的提交已经存在这台电脑上。没有提交的改动太大，没有送来，只在 {} 上。"
+        }
+        "What the agent had done by {} is on this computer. All of it was committed." => {
+            "Agent 到 {} 为止做的已经存在这台电脑上，当时全部都已提交。"
+        }
+        "What was reported is on this computer. Nothing has come since." => {
+            "报告过的提交这台电脑上都有，之后没有再送来新的。"
+        }
+        "Nothing of what the agent has done is saved on this computer so far." => {
+            "Agent 做的还没有存到这台电脑上。"
+        }
+        "{} is asked for what is missing here when the agent is stopped. That also stays there, on the branch {}." => {
+            "Agent 停下时，会请 {} 把这里还缺的送来；那些也留在那里的分支 {} 上。"
+        }
+        "What is missing here stays on {}, on the branch {}." => {
+            "这里还缺的留在 {} 的分支 {} 上。"
         }
         "{} goes back to Ready. It can then be started here or on another machine." => {
             "{} 回到“就绪”，之后可以在这台电脑或别的机器上启动。"
