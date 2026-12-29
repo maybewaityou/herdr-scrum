@@ -417,8 +417,8 @@ impl App {
             )
             .map(|outcome| {
                 let mut message = status_text!("{} unblocked", key);
-                for warning in outcome.warnings {
-                    message.push(StatusText::verbatim(warning));
+                for warning in &outcome.warnings {
+                    message.push(StatusText::from(warning));
                 }
                 message
             }),

@@ -23,8 +23,9 @@ use super::start::{
     StartOptions, StartOutcome, StartUpdate, create_side_tab, default_agent_kind, guard_start,
     item_label, load_items, start_each, start_queued,
 };
+use super::wip_limits::limit_here;
 use crate::config::{self, Config};
-use crate::domain::{Board, Item, QueuedStart, Status};
+use crate::domain::{Board, Item, QueuedStart};
 use crate::herdr::Herdr;
 use crate::store::{NewQueuedStart, NewStarts, Store, StoreError};
 
@@ -70,7 +71,8 @@ pub fn queue_starts(
     agent: &QueuedAgent,
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
     guard_queueable(store, board, keys)?;
-    Ok(store.queue_starts(board.id, keys, request(config, agent))?)
+    let request = request(store, config, agent)?;
+    Ok(store.queue_starts(board.id, keys, request)?)
 }
 
 /// What [`queue_starts`] would do at the moment, without doing it.
@@ -82,7 +84,8 @@ pub fn preview_starts(
     agent: &QueuedAgent,
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
     guard_queueable(store, board, keys)?;
-    Ok(store.preview_starts(board.id, keys, request(config, agent))?)
+    let request = request(store, config, agent)?;
+    Ok(store.preview_starts(board.id, keys, request)?)
 }
 
 /// Like [`queue_starts`], but items that are in the queue already stay there as they are,
@@ -95,7 +98,8 @@ pub fn queue_new_starts(
     agent: &QueuedAgent,
 ) -> anyhow::Result<NewStarts> {
     guard_new(store, board, keys)?;
-    Ok(store.queue_new_starts(board.id, keys, request(config, agent))?)
+    let request = request(store, config, agent)?;
+    Ok(store.queue_new_starts(board.id, keys, request)?)
 }
 
 /// What [`queue_new_starts`] would do at the moment, without doing it.
@@ -107,20 +111,21 @@ pub fn preview_new_starts(
     agent: &QueuedAgent,
 ) -> anyhow::Result<NewStarts> {
     guard_new(store, board, keys)?;
-    Ok(store.preview_new_starts(board.id, keys, request(config, agent))?)
+    let request = request(store, config, agent)?;
+    Ok(store.preview_new_starts(board.id, keys, request)?)
 }
 
-fn request<'a>(config: &Config, agent: &'a QueuedAgent) -> NewQueuedStart<'a> {
-    NewQueuedStart {
+/// The queue waits while as many items are In Progress on this computer as may be here.
+fn request<'a>(
+    store: &Store,
+    config: &Config,
+    agent: &'a QueuedAgent,
+) -> Result<NewQueuedStart<'a>, StoreError> {
+    Ok(NewQueuedStart {
         agent: &agent.kind,
         agent_args: agent.args.as_deref(),
-        limit: limit(config),
-    }
-}
-
-/// How many items may be In Progress before the queue waits.
-fn limit(config: &Config) -> Option<u32> {
-    config.wip_limits.limit_for(Status::InProgress)
+        limit: limit_here(store, config)?,
+    })
 }
 
 fn guard_queueable(store: &Store, board: &Board, keys: &[String]) -> anyhow::Result<()> {
@@ -189,7 +194,7 @@ fn try_advance(
     for (_, queued) in store.start_queue(board.id)? {
         end_interrupted(store, board, &queued)?;
     }
-    let limit = limit(config);
+    let limit = limit_here(store, config)?;
     // Places for items that another Herdr session is about to start.
     let mut reserved = 0;
     for (key, queued) in store.start_queue(board.id)? {
