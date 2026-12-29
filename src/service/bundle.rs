@@ -102,6 +102,9 @@ pub enum Destination<'a> {
     Item(&'a str),
     /// The same for a Dispatch that has ended before that came.
     Late { key: &'a str, dispatch: &'a str },
+    /// How far another Machine has come with the item with this key. There can be a new one every
+    /// few minutes, and nothing keeps those before it.
+    Saved(&'a str),
 }
 
 impl Destination<'_> {
@@ -116,6 +119,7 @@ impl Destination<'_> {
                 let number: String = digits.take(8).collect();
                 format!("{}-{number}", Self::Item(key).reference())
             }
+            Self::Saved(key) => format!("refs/scrum/saved/{}", key.to_ascii_lowercase()),
         }
     }
 }
@@ -162,6 +166,26 @@ pub fn receive(
     commit: &str,
     to: Destination<'_>,
 ) -> Result<Change, BundleError> {
+    take_out(repo, bundle, commit, Keep::AsPack)?;
+    Ok(point(repo, to, commit)?)
+}
+
+/// How the objects of a Bundle are added to the repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Keep {
+    AsPack,
+    /// One by one, and only those that are not there yet, unless they are very many. This is for
+    /// a Bundle that has much in common with the one before it: Git becomes slow with many packs.
+    AsObjects,
+}
+
+/// The first half of [`receive`]: add `commit` to the repository, where nothing refers to it yet.
+pub(super) fn take_out(
+    repo: &Path,
+    bundle: Option<Bundle<'_>>,
+    commit: &str,
+    keep: Keep,
+) -> Result<(), BundleError> {
     let header = match bundle {
         Some(bundle) => Some((bundle, bundle.checked(commit)?)),
         None => None,
@@ -183,9 +207,9 @@ pub fn receive(
         if !missing.is_empty() {
             return Err(BundleError::MissingCommits(missing));
         }
-        unpack(repo, &objects, bundle.file, commit)?;
+        unpack(repo, &objects, bundle.file, commit, keep)?;
     }
-    Ok(point(repo, &to.reference(), commit)?)
+    Ok(())
 }
 
 impl Bundle<'_> {
@@ -261,7 +285,13 @@ impl Header {
 ///
 /// Git would leave its temporary files among the objects if it failed, also with `git fetch`.
 /// So it unpacks into a directory of its own first, as it does itself for a push.
-fn unpack(repo: &Path, objects: &Path, file: &Path, commit: &str) -> anyhow::Result<()> {
+fn unpack(
+    repo: &Path,
+    objects: &Path,
+    file: &Path,
+    commit: &str,
+    keep: Keep,
+) -> anyhow::Result<()> {
     let context = || format!("unpack a Bundle in {}", objects.display());
     let own = directory_in(objects)?;
     fs::create_dir(own.path().join("info")).with_context(context)?;
@@ -284,6 +314,29 @@ fn unpack(repo: &Path, objects: &Path, file: &Path, commit: &str) -> anyhow::Res
                 .collect::<io::Result<Vec<PathBuf>>>()
         })
         .with_context(context)?;
+    if keep == Keep::AsObjects {
+        let mut left = Vec::new();
+        for pack in packs {
+            let is_pack = pack.extension().is_some_and(|it| it == "pack");
+            if !is_pack || objects_in(&pack).with_context(context)? > MANY_OBJECTS {
+                left.push(pack);
+                continue;
+            }
+            let mut unpack = command(repo, &["unpack-objects", "-q"]);
+            unpack.stdin(File::open(&pack).with_context(context)?);
+            unpack.stdout(Stdio::null()).stderr(Stdio::piped());
+            let output = process::spawn(&mut unpack).and_then(|child| child.wait_with_output());
+            finished(&unpack, output)?;
+        }
+        if !left
+            .iter()
+            .any(|path| path.extension().is_some_and(|it| it == "pack"))
+        {
+            // What is left only describes the packs.
+            return Ok(());
+        }
+        packs = left;
+    }
     // Git uses a pack as soon as it sees its index, so that has to come last.
     packs.sort_by_key(|path| path.extension().is_some_and(|it| it == "idx"));
     let target = objects.join("pack");
@@ -293,6 +346,17 @@ fn unpack(repo: &Path, objects: &Path, file: &Path, commit: &str) -> anyhow::Res
         fs::rename(&from, target.join(name)).with_context(context)?;
     }
     Ok(())
+}
+
+/// A pack with more objects than this stays one.
+const MANY_OBJECTS: u32 = 2000;
+
+/// How many objects a pack says that it has, see `gitformat-pack(5)`.
+fn objects_in(pack: &Path) -> io::Result<u32> {
+    let mut header = [0; 12];
+    File::open(pack)?.read_exact(&mut header)?;
+    let [.., a, b, c, d] = header;
+    Ok(u32::from_be_bytes([a, b, c, d]))
 }
 
 /// Where the repository keeps its objects, as an absolute path.
@@ -325,8 +389,10 @@ fn completeness(commit: &str) -> [&str; 6] {
     ["rev-list", "--objects", "--quiet", commit, "--not", "--all"]
 }
 
-fn point(repo: &Path, reference: &str, commit: &str) -> anyhow::Result<Change> {
-    let change = match rev_parse(repo, reference) {
+/// The second half of [`receive`]: have `to` refer to `commit`.
+pub(super) fn point(repo: &Path, to: Destination<'_>, commit: &str) -> anyhow::Result<Change> {
+    let reference = to.reference();
+    let change = match rev_parse(repo, &reference) {
         None => Change::Created,
         Some(before) if before == commit => return Ok(Change::Unchanged),
         Some(before) if branch_is_merged(repo, &before, commit)? => Change::Advanced,
@@ -335,12 +401,30 @@ fn point(repo: &Path, reference: &str, commit: &str) -> anyhow::Result<Change> {
 
     let settings = without_hooks(repo);
     let mut args: Vec<&str> = settings.iter().map(String::as_str).collect();
-    // Not through a symbolic reference, which could lead to a branch. The log tells later
-    // which commits have come from the other Machine, and the user may have turned it off.
-    args.extend(["update-ref", "--no-deref", "--create-reflog"]);
-    args.extend(["-m", "received through the hub", reference, commit]);
+    match to {
+        // With a log, everything that was ever saved would stay in the repository for months.
+        Destination::Saved(_) => {
+            args.extend(["-c", "core.logAllRefUpdates=false", "update-ref"]);
+        }
+        // The log tells later which commits have come from the other Machine, and the user may
+        // have turned it off.
+        _ => args.extend(["update-ref", "--create-reflog"]),
+    }
+    // Not through a symbolic reference, which could lead to a branch.
+    args.extend(["--no-deref", "-m", "received through the hub"]);
+    args.extend([reference.as_str(), commit]);
     git(repo, &args)?;
     Ok(change)
+}
+
+/// Have nothing refer any more to what was received at `at`. It does nothing if nothing does.
+pub(super) fn forget(repo: &Path, at: Destination<'_>) -> anyhow::Result<()> {
+    let reference = at.reference();
+    let settings = without_hooks(repo);
+    let mut args: Vec<&str> = settings.iter().map(String::as_str).collect();
+    args.extend(["update-ref", "--no-deref", "-d", &reference]);
+    git(repo, &args)?;
+    Ok(())
 }
 
 /// The arguments that keep Git from running the hooks of the user, one of which could refuse

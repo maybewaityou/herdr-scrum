@@ -157,7 +157,8 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
     asks for that. The item then stays Ready with a `dispatch` in `item show --json` until its
     agent is at work there: do not claim it, start it again or take it elsewhere.
     Run `item take-back` only when the user asks as well: it stops the agent that works on the
-    item on another machine, and the commits that it has not sent back stay there.
+    item on another machine. `saved_progress` in `item show --json` says how far that work is
+    saved here; what has come since may only be there.
 
 17. **The connection to the hub is up to the human.** `hub status --json` says which machines
     there are, which are online and which one this computer is; use it to propose machines.

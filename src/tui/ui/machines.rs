@@ -1,5 +1,6 @@
 //! The colours of the Machines, and choosing one for items.
 
+use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -8,6 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
 use super::dialogs::selected_text;
 use super::i18n::{fill, lasted_label, tr, translate};
+use super::joined::clock;
 use super::theme::{gray, machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup, discard_question, draw_popup_list};
@@ -274,7 +276,8 @@ pub(super) fn draw_take_back(frame: &mut Frame, dialog: &TakeBackDialog, area: R
                 Style::default().fg(yellow()).add_modifier(Modifier::BOLD),
             ));
             let lasted = |time| lasted_label(Lasted::of(time));
-            for point in there.consequences(lasted) {
+            let local = |at| clock(at, Timestamp::now());
+            for point in there.consequences(lasted, local) {
                 lines.push(Line::from(""));
                 lines.push(Line::from(translate(&point)));
             }
@@ -504,7 +507,7 @@ mod tests {
                 [
                     "Take back S-1 from mini?",
                     "mini is online, and the agent there",
-                    "They stay on mini, on the branch scrum/demo/s-1.",
+                    "That also stays there, on the branch scrum/demo/s-1.",
                 ],
             ),
             (
@@ -513,7 +516,7 @@ mod tests {
                 [
                     "mini has been offline for 12m.",
                     "Once mini hears of this, it stops the agent.",
-                    "Commits since the last report have not come back. They stay on mini",
+                    "What is missing here stays on mini, on the branch scrum/demo/s-1.",
                 ],
             ),
             (
@@ -522,7 +525,7 @@ mod tests {
                 [
                     "收回 S-1（现在在 mini 上）？",
                     "mini 在线",
-                    "它们留在 mini 的分支 scrum/demo/s-1 上",
+                    "会请 mini 把这里还缺的送来；那些也留在那里的分支",
                 ],
             ),
             (
@@ -531,7 +534,7 @@ mod tests {
                 [
                     "mini 已离线 12分钟",
                     "停下 Agent",
-                    "留在 mini 的分支 scrum/demo/s-1 上",
+                    "这里还缺的留在 mini 的分支 scrum/demo/s-1 上",
                 ],
             ),
         ] {

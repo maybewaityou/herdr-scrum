@@ -31,6 +31,7 @@ use super::hub::hub_link;
 use super::items::{mark_always_worktree, query_item};
 use super::machines::{assign_chosen, assign_in_tx};
 use super::messages::{Handling, send_in_tx, time};
+use super::saved_progress::progress_is_over;
 use super::shared_boards::shared_board;
 use super::start_queue::{end_queued_start, leave_start_queue, queued_start};
 use super::{Store, now_rfc3339};
@@ -185,13 +186,15 @@ pub(super) fn end_dispatch(
     Ok(())
 }
 
-/// End a Dispatch whose work there is over, and have the Machine hear of it. Whoever has
-/// committed that has to call `live_connection::wake`.
+/// End a Dispatch whose work there is over, and have the Machine hear of it. With `save`, it is
+/// to tell how far the work has come once its agent is gone. Whoever has committed that has to
+/// call `live_connection::wake`.
 pub(super) fn stop_dispatch(
     tx: &Transaction<'_>,
     item: &Item,
     open: &Dispatch,
     reason: StopReason,
+    save: bool,
 ) -> Result<(), StoreError> {
     end_dispatch(tx, &open.id, &DispatchEnd::Stopped(reason))?;
     // The Machine may know of the Dispatch even if the Hub has not confirmed its `start` message.
@@ -204,6 +207,7 @@ pub(super) fn stop_dispatch(
         key: item.key.clone(),
         dispatch: open.id.clone(),
         reason,
+        save,
     };
     let message = NewMessage {
         board: &board.hub_id,
@@ -213,11 +217,16 @@ pub(super) fn stop_dispatch(
         file: None,
     };
     send_in_tx(tx, &message)?;
+    if save {
+        let await_it = "UPDATE dispatch SET awaits_last = 1 WHERE id = ?1";
+        tx.execute(await_it, [&open.id])?;
+    }
     Ok(())
 }
 
 /// An item that is Done or cancelled is not at another Machine any more, which stops its agent
-/// and cleans up. This is called for every change of a status.
+/// and cleans up. Nobody needs what was saved of its work either. This is called for every change
+/// of a status.
 pub(super) fn end_with_item(
     tx: &Transaction<'_>,
     item: &Item,
@@ -228,8 +237,9 @@ pub(super) fn end_with_item(
         Status::Cancelled => StopReason::Cancelled,
         _ => return Ok(()),
     };
+    progress_is_over(tx, item.id)?;
     match open_dispatch(tx, item.id)? {
-        Some(open) => stop_dispatch(tx, item, &open, reason),
+        Some(open) => stop_dispatch(tx, item, &open, reason, false),
         None => Ok(()),
     }
 }

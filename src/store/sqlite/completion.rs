@@ -9,6 +9,8 @@ use super::follow_ups::record_follow_ups;
 use super::goals::insert_dod_check;
 use super::items::query_item;
 use super::merge_queue::leave_queue;
+use super::saved_progress::report_replaces_progress;
+use super::sent_progress::progress_is_reported;
 use super::transitions::move_in_tx;
 use super::turns::{mark_known, mark_own};
 use super::{Store, now_rfc3339};
@@ -188,6 +190,7 @@ impl Store {
                 return Ok(item);
             }
             handling.dispatch_reported(incoming.dispatch)?;
+            report_replaces_progress(tx, item.id, incoming.message)?;
             let event_id = record_report(tx, &item, incoming.report, true)?;
             tx.execute(
                 "UPDATE item_event SET payload_json = json_object('message', ?1) WHERE id = ?2",
@@ -226,6 +229,7 @@ impl Store {
                 "UPDATE received_dispatch SET reported_commit = ?2 WHERE id = ?1",
                 params![dispatch, message.payload["commit"].as_str()],
             )?;
+            progress_is_reported(&handling.0, dispatch, message.payload["commit"].as_str())?;
             let by_agent = is_own_agent(&item, caller_pane);
             record_report(&handling.0, &item, summary.into(), by_agent)?;
             handling.send(message)?;

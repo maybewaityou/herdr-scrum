@@ -1458,6 +1458,14 @@ pub enum HubCommand {
     /// itself
     #[command(hide = true)]
     CleanUp,
+    /// Look how far the agents of items from other machines have come, and write that to their
+    /// main machines; this computer does it by itself
+    #[command(hide = true)]
+    TellProgress,
+    /// Keep the commits of what other machines have written about their items; this computer does
+    /// it by itself
+    #[command(hide = true)]
+    KeepProgress,
     /// Begin the rework of an item that its main machine has returned to this computer, which
     /// does it by itself
     #[command(hide = true)]
