@@ -85,6 +85,8 @@ struct State {
     /// Only for the event stream.
     stream_fault: Option<Fault>,
     streams: Vec<EventStream>,
+    /// Do not say which machines have one.
+    hides_live: bool,
     /// How many streams there have been.
     opened: usize,
     /// Do what the next request for this procedure asks for, but do not answer.
@@ -593,6 +595,11 @@ impl TestHub {
         self.state().clock_ahead = by;
     }
 
+    /// Answer like an older version, which does not say who has an event stream.
+    pub fn hide_live(&self, hides: bool) {
+        self.state().hides_live = hides;
+    }
+
     /// Act as if this machine had last been heard from so long ago.
     pub fn last_seen(&self, name: &str, ago: SignedDuration) {
         let mut state = self.state();
@@ -971,15 +978,21 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
         ("GET", "machines.list") => {
             let machines = state.machines.iter().map(|machine| {
                 let online = |at| now.duration_since(at) <= ONLINE_FOR;
-                json!({
+                let mut streams = state.streams.iter();
+                let mut data = json!({
                     "id": machine.id,
                     "name": machine.name,
                     "platform": machine.platform,
                     "programVersion": machine.program_version,
                     "lastSeenAt": machine.last_seen_at.map(|at| at.to_string()),
                     "online": machine.last_seen_at.is_some_and(online),
+                    "live": streams.any(|open| open.machine_id == machine.id),
                     "boardIds": boards_of(&state.boards, &machine.id),
-                })
+                });
+                if state.hides_live {
+                    data.as_object_mut().expect("an object").remove("live");
+                }
+                data
             });
             Ok(machines.collect())
         }

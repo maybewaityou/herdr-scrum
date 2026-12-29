@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 49;
+pub const SCHEMA_VERSION: i64 = 50;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -289,6 +289,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 49 {
         add_columns(conn, SCHEMA_V49_COLUMNS)?;
         conn.pragma_update(None, "user_version", 49)?;
+    }
+
+    if version < 50 {
+        add_columns(conn, SCHEMA_V50_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 50)?;
     }
 
     Ok(())
@@ -1376,3 +1381,8 @@ const SCHEMA_V48_COLUMNS: &[(&str, &str, &str)] = &[
 /// v49 (M16) records which Machines had joined a Shared Board when the Hub last said so: a JSON
 /// array of their ids, NULL until then. The Start Queue dispatches nothing to one that has left.
 const SCHEMA_V49_COLUMNS: &[(&str, &str, &str)] = &[("shared_board", "machine_ids", "TEXT")];
+
+/// v50 (M16) records since when each Machine has been online without a Live Connection. The Hub
+/// only says whether it is without one now. Like the rest of the table, this is not backed up or
+/// restored.
+const SCHEMA_V50_COLUMNS: &[(&str, &str, &str)] = &[("machine", "without_live_since", "TEXT")];
