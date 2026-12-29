@@ -26,6 +26,17 @@ pub struct Received {
     pub signature: String,
 }
 
+/// What has become of a message that was to be taken back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Withdrawn {
+    Yes,
+    /// The other Machine has it already.
+    No,
+    /// The Hub does not have it: it never got it, or a Machine has left the board since. So it
+    /// is as good as taken back.
+    Unknown,
+}
+
 impl Hub {
     /// Give the Hub a message. It does not matter if it has it already.
     ///
@@ -55,26 +66,26 @@ impl Hub {
         Ok(messages)
     }
 
-    /// Tell the Hub that it need not keep these any more, [`MESSAGES_AT_ONCE`] at most.
-    pub fn acknowledge(&self, ids: &[String]) -> Result<(), HubError> {
-        self.repeat("messages.ack", &Request::Mutation(json!({ "ids": ids })))
-            .map(|_| ())
-    }
-
-    /// Take a message back. `false` if the other Machine has it already.
-    ///
-    /// It is as good as taken back if the Hub does not know it: it never came there, or has
-    /// become void since.
-    pub fn withdraw_message(&self, id: &str) -> Result<bool, HubError> {
+    /// Take back a message from this computer, unless the other Machine has got it already.
+    /// It makes no difference if that has happened before.
+    pub fn withdraw_message(&self, id: &str) -> Result<Withdrawn, HubError> {
         #[derive(Deserialize)]
         struct Data {
             withdrawn: bool,
         }
 
-        match self.ask("messages.withdraw", &Request::Mutation(json!({ "id": id }))) {
-            Ok(Data { withdrawn }) => Ok(withdrawn),
-            Err(HubError::Refused { code, .. }) if code == "NOT_FOUND" => Ok(true),
+        let input = Request::Mutation(json!({ "id": id }));
+        match self.ask::<Data>("messages.withdraw", &input) {
+            Ok(Data { withdrawn: true }) => Ok(Withdrawn::Yes),
+            Ok(Data { withdrawn: false }) => Ok(Withdrawn::No),
+            Err(HubError::Refused { code, .. }) if code == "NOT_FOUND" => Ok(Withdrawn::Unknown),
             Err(error) => Err(error),
         }
+    }
+
+    /// Tell the Hub that it need not keep these any more, [`MESSAGES_AT_ONCE`] at most.
+    pub fn acknowledge(&self, ids: &[String]) -> Result<(), HubError> {
+        self.repeat("messages.ack", &Request::Mutation(json!({ "ids": ids })))
+            .map(|_| ())
     }
 }

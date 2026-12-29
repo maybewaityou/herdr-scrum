@@ -8,7 +8,10 @@
 //! What was tried and failed is not a refusal: Git, Herdr and the setup command have
 //! their own words for that, which nobody translates.
 
+use jiff::SignedDuration;
+
 use crate::config::session_name;
+use crate::domain::facilitator::format_lasted;
 use crate::domain::{Item, JoinedBoard, Message, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -74,6 +77,61 @@ pub enum Refusal {
     /// The board would show another machine than the one where its agent is.
     #[error("{key} is assigned to the machine {machine}, so it cannot be started here")]
     AssignedToMachine { key: String, machine: String },
+
+    /// That machine would start it if it knew the board.
+    #[error(
+        "{key} is assigned to the machine {machine}, so it cannot be started here, and its board \
+         is not shared with other machines"
+    )]
+    AssignedButNotShared { key: String, machine: String },
+
+    /// Whoever dispatches an item wants it done now, and nobody would pick it up.
+    #[error(
+        "{} cannot be started on {machine}, which has been offline for {}",
+        .keys.join(", "),
+        format_lasted(*.lasted)
+    )]
+    MachineOffline {
+        keys: Vec<String>,
+        machine: String,
+        lasted: SignedDuration,
+    },
+
+    #[error(
+        "{} cannot be started on {machine}: nobody has used its connection code yet",
+        .keys.join(", ")
+    )]
+    MachineNeverConnected { keys: Vec<String>, machine: String },
+
+    #[error(
+        "{} cannot be started on {machine}, which has not joined the board {board}",
+        .keys.join(", ")
+    )]
+    MachineNotJoined {
+        keys: Vec<String>,
+        machine: String,
+        board: String,
+    },
+
+    /// It counts how many items are In Progress here, and starts them in this Herdr session.
+    #[error(
+        "{key} is assigned to the machine {machine}, and the start queue is only for this computer so far"
+    )]
+    QueueElsewhere { key: String, machine: String },
+
+    /// It is on its way to the Machine, or an agent is being started there.
+    #[error("{key} has been dispatched to {machine}, where its agent has not started yet")]
+    DispatchStarting { key: String, machine: String },
+
+    #[error("{key} is not worked on at {machine} any more: its dispatch is over")]
+    DispatchEnded { key: String, machine: String },
+
+    /// Nothing has come back yet that could be shown here.
+    #[error(
+        "the code of {key} is still on {machine}; its commits come here with the Completion \
+         Report"
+    )]
+    CodeElsewhere { key: String, machine: String },
 
     #[error("{key} is {}; move it to Review before requesting a review", .status.label())]
     ReviewOutsideReview { key: String, status: Status },
@@ -222,3 +280,17 @@ fn in_tab(tab: Option<&str>) -> String {
 #[derive(Debug, thiserror::Error)]
 #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))]
 pub struct NotStartable(pub Vec<anyhow::Error>);
+
+impl NotStartable {
+    /// Of a batch that was checked in two parts, whatever is wrong with either.
+    pub fn join(errors: impl IntoIterator<Item = anyhow::Error>) -> Self {
+        let mut problems = Vec::new();
+        for error in errors {
+            match error.downcast::<Self>() {
+                Ok(Self(more)) => problems.extend(more),
+                Err(error) => problems.push(error),
+            }
+        }
+        Self(problems)
+    }
+}

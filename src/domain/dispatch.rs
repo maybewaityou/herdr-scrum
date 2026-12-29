@@ -5,12 +5,12 @@
     not(test),
     expect(
         dead_code,
-        reason = "S-113 and S-121 are the first items that dispatch one"
+        reason = "S-121 is the first item that receives one, and S-115 to S-117 end them"
     )
 )]
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use super::dod::DodItem;
 use super::item::ItemKind;
@@ -118,7 +118,7 @@ pub struct NewDispatch<'a> {
 ///
 /// A Rework belongs to the Dispatch that the work came from, so a Completion Report does not
 /// end it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Dispatch {
     pub id: String,
     pub item_id: i64,
@@ -127,11 +127,22 @@ pub struct Dispatch {
     /// Its name, as in [`super::Item::machine`].
     pub machine: String,
     pub base: Base,
+    #[serde(serialize_with = "as_text")]
     pub dispatched_at: Timestamp,
     /// When this computer heard that the agent has started.
+    #[serde(serialize_with = "as_text_if_any")]
     pub started_at: Option<Timestamp>,
     /// When the last Completion Report came.
+    #[serde(serialize_with = "as_text_if_any")]
     pub reported_at: Option<Timestamp>,
+}
+
+fn as_text<S: Serializer>(at: &Timestamp, to: S) -> Result<S::Ok, S::Error> {
+    to.collect_str(at)
+}
+
+fn as_text_if_any<S: Serializer>(at: &Option<Timestamp>, to: S) -> Result<S::Ok, S::Error> {
+    at.map(|at| at.to_string()).serialize(to)
 }
 
 impl Dispatch {

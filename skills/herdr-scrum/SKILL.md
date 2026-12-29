@@ -42,7 +42,8 @@ herdr-scrum item show S-12 --json
 ```
 
 - `item list --json` returns every item with `key`, `title`, `status`,
-  `priority`, `points`, `sprint_id`, `machine`, `queued_start` and link fields.
+  `priority`, `points`, `sprint_id`, `machine`, `queued_start` and link fields, and a
+  `dispatch` if it is at another machine.
 - `item show --json` returns `{ "item": ..., "events": [...] }`; events carry
   block/unblock notes and the full status history.
 - `sprint current --json` returns `{ "sprint": ..., "items": [...],
@@ -89,7 +90,8 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
    an item, or take one out with `item unqueue`, on your own. An item whose `queued_start` in
    `item list --json`, `sprint current --json` or `item show --json` is not `null` is spoken
    for, so do not claim it; `item list --ready` leaves such items out. The same goes for an
-   item with a `machine` other than this computer: it is to be done there. If a command
+   item with a `machine` other than this computer: it is to be done there, and `item start`
+   would start an agent there. If a command
    says that the new agent is Waiting for Approval, tell the user and wait: only they
    may answer it, for example whether to trust a repository.
 3. **Respect the state machine.** Legal moves:
@@ -121,7 +123,9 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
    exit status. Look at the result instead of running the command again.
 9. **Do not hand-edit links or drive other agents.** `item link`,
    `item unlink`, and `item prompt` are for the human and the Herdr workflow;
-   leave them alone unless the user explicitly asks you to relay a message.
+   leave them alone unless the user explicitly asks you to relay a message. If
+   `item prompt` answers `sent to MACHINE`, the agent gets it there later; do not
+   send it again.
    `item focus` switches what the user sees in Herdr; run it only when asked to.
 10. **Respect dependencies.** `item move ... in-progress` fails while a blocker
     is open. Pick work with `item list --ready --json`. Do not pass `--force`
@@ -148,9 +152,12 @@ says how each board stands: the active `sprint` with its `progress` and `days_le
 16. **The machine of an item is up to the human.** You may propose machines when you
     split requirements into items. Pass `--machine` or `--clear-machine`, or write `machine`
     into a plan, only with names that the user has given you or that `item list --json`
-    shows. Do not cancel an assignment to start or claim the item here. Run `item take-back`
-    only when the user asks: it stops the agent that works on the item on another machine, and
-    the commits that it has not sent back stay there.
+    shows. Do not cancel an assignment to start or claim the item here. `item start --on NAME`
+    assigns the item to that machine and starts an agent on it, so run it only when the user
+    asks for that. The item then stays Ready with a `dispatch` in `item show --json` until its
+    agent is at work there: do not claim it, start it again or take it elsewhere.
+    Run `item take-back` only when the user asks as well: it stops the agent that works on the
+    item on another machine, and the commits that it has not sent back stay there.
 
 17. **The connection to the hub is up to the human.** `hub status --json` says which machines
     there are, which are online and which one this computer is; use it to propose machines.
@@ -308,8 +315,8 @@ Rules for `plan`:
   unknown keys abort the plan. `--mode append` adds the plan to the active
   sprint instead of creating a new one.
 - Set an item's `machine` (for example `"mini"`) to assign it to one of the user's
-  machines, where it is then done. Say so when you show the preview. With a hub, only the
-  names in `hub status --json` are accepted.
+  machines. Say so when you show the preview: such an item is started on that machine. With a
+  hub, only the names in `hub status --json` are accepted.
 - The plan's `requirements` field can carry the document inline instead of
   `--doc`; do not pass both.
 - `--dry-run` writes nothing. Use it every time before applying.

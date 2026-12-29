@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
+use super::dispatch_progress::dispatch_is_sent;
 use super::error::StoreError;
 use super::hub::machine_name;
 use super::{Store, now_rfc3339, parse_rfc3339, rfc3339};
@@ -48,6 +49,15 @@ pub(super) fn send_in_tx(
     tx: &Transaction<'_>,
     message: &NewMessage<'_>,
 ) -> Result<String, StoreError> {
+    send_written_at(tx, message, &now_rfc3339())
+}
+
+/// [`send_in_tx`] for a message that has to say more exactly when it was written.
+pub(super) fn send_written_at(
+    tx: &Transaction<'_>,
+    message: &NewMessage<'_>,
+    sent_at: &str,
+) -> Result<String, StoreError> {
     let payload = message.payload.to_string();
     if payload.len() > LARGEST_PAYLOAD {
         return Err(StoreError::MessageTooLong {
@@ -74,7 +84,7 @@ pub(super) fn send_in_tx(
             message.to,
             message.kind,
             message.payload["key"].as_str(),
-            now_rfc3339(),
+            sent_at,
             message.file,
             payload,
         ],
@@ -178,8 +188,10 @@ impl Store {
 
     /// Record that the Hub has the message.
     pub fn message_is_sent(&mut self, id: &str) -> Result<(), StoreError> {
-        self.conn
-            .execute("DELETE FROM outgoing_message WHERE id = ?1", [id])?;
+        let tx = self.write_tx()?;
+        tx.execute("DELETE FROM outgoing_message WHERE id = ?1", [id])?;
+        dispatch_is_sent(&tx, id)?;
+        tx.commit()?;
         Ok(())
     }
 

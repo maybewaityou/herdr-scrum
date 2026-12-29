@@ -8,7 +8,8 @@ use super::{App, KeyAction, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
 use crate::service::{
-    EditedText, FocusError, Unsaved, focus_item, refresh_item_badges, show_diff, unblock_item,
+    EditedText, FocusError, Refusal, Unsaved, block_item, focus_item, refresh_item_badges,
+    show_diff, unblock_item,
 };
 use crate::tui::ui::{self, StatusText, status_text};
 
@@ -400,15 +401,16 @@ impl App {
         let note = clean_option(&form.text);
         let key = form.item_key.as_str();
         let result = match form.action {
-            NoteAction::Block => self
-                .store
-                .block_item(self.board.id, key, note.as_deref(), None)
-                .map(|item| {
-                    let mode = self.workspace_mode_of(&item);
-                    refresh_item_badges(&Herdr::new(), &self.store, &item, mode);
-                    status_text!("{} blocked", key)
-                })
-                .map_err(anyhow::Error::from),
+            NoteAction::Block => block_item(
+                &mut self.store,
+                &self.board,
+                &self.config,
+                key,
+                note.as_deref(),
+                None,
+            )
+            .map(|_| status_text!("{} blocked", key))
+            .map_err(anyhow::Error::from),
             NoteAction::Unblock => unblock_item(
                 &mut self.store,
                 &self.board,
@@ -473,6 +475,11 @@ impl App {
             Ok(()) => self
                 .view
                 .info(status_text!("{}: diff opened in a pane", item.key)),
+            // It has not failed: there is nothing to show yet.
+            Err(error) if matches!(error.downcast_ref(), Some(Refusal::CodeElsewhere { .. })) => {
+                let why = self.explain(&error);
+                self.view.error(StatusText::verbatim(why));
+            }
             Err(error) => self
                 .view
                 .error(status_text!("diff: {}", format_args!("{error:#}"))),

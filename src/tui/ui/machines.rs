@@ -59,18 +59,25 @@ pub(super) fn machine_state(view: &BoardView, name: &str) -> String {
 }
 
 /// What the card of `item` says about its Machine `name`: only what is wrong with the
-/// assignment, or that the Machine is Offline while the item is being worked on there.
+/// assignment, that its agent is being started there, or that the Machine is Offline while the
+/// item is being worked on there.
 pub(super) fn machine_on_card(view: &BoardView, item: &Item, name: &str) -> String {
+    let is_starting = view.starting_elsewhere(item).is_some();
     let presence = view.hub.as_ref().map(|hub| hub.presence(name, view.now));
     let is_wrong = match presence {
         Some(Presence::NotRegistered) => true,
-        Some(Presence::Offline(_)) => item.is_being_worked_on(),
+        Some(Presence::Offline(_)) => item.is_being_worked_on() || is_starting,
         _ => false,
     };
-    if is_wrong {
+    let machine = if is_wrong {
         machine_state(view, name)
     } else {
         name.to_string()
+    };
+    if is_starting {
+        format!("{machine} · {}", tr("starting"))
+    } else {
+        machine
     }
 }
 

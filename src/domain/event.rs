@@ -58,6 +58,11 @@ pub enum EventKind {
     /// The item left the Start Queue because its agent did not start, or because an item
     /// that it waited for will not be Done; the note says why.
     QueuedStartFailed,
+    /// A human has given the item to another Machine; the note says to which. It stays Ready
+    /// until its agent has started there.
+    Dispatched,
+    /// No agent has started at the Machine that the item was dispatched to; the note says why.
+    DispatchFailed,
     Linked,
     Unlinked,
     Ranked,
@@ -80,6 +85,9 @@ pub enum EventKind {
     /// A Developer Agent's Completion Report; the note is its summary.
     CompletionReported,
     Prompted,
+    /// The agent is on another Machine and did not get what the human has written; the note
+    /// says why, and what that was.
+    PromptNotDelivered,
     ReviewRequested,
     ReviewApproved,
     ReviewRejected,
@@ -140,6 +148,8 @@ impl EventKind {
         EventKind::StartQueued,
         EventKind::StartUnqueued,
         EventKind::QueuedStartFailed,
+        EventKind::Dispatched,
+        EventKind::DispatchFailed,
         EventKind::Linked,
         EventKind::Unlinked,
         EventKind::Ranked,
@@ -157,6 +167,7 @@ impl EventKind {
         EventKind::AgentOutput,
         EventKind::CompletionReported,
         EventKind::Prompted,
+        EventKind::PromptNotDelivered,
         EventKind::ReviewRequested,
         EventKind::ReviewApproved,
         EventKind::ReviewRejected,
@@ -200,6 +211,8 @@ impl EventKind {
             EventKind::StartQueued => "start_queued",
             EventKind::StartUnqueued => "start_unqueued",
             EventKind::QueuedStartFailed => "queued_start_failed",
+            EventKind::Dispatched => "dispatched",
+            EventKind::DispatchFailed => "dispatch_failed",
             EventKind::Linked => "linked",
             EventKind::Unlinked => "unlinked",
             EventKind::Ranked => "ranked",
@@ -217,6 +230,7 @@ impl EventKind {
             EventKind::AgentOutput => "agent_output",
             EventKind::CompletionReported => "completion_reported",
             EventKind::Prompted => "prompted",
+            EventKind::PromptNotDelivered => "prompt_not_delivered",
             EventKind::ReviewRequested => "review_requested",
             EventKind::ReviewApproved => "review_approved",
             EventKind::ReviewRejected => "review_rejected",

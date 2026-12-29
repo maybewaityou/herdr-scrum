@@ -1,0 +1,163 @@
+//! `item start`: agents on this computer and, for items of other Machines, over there.
+
+use std::collections::HashMap;
+
+use anyhow::{anyhow, bail};
+use serde::Serialize;
+
+use super::context::{Ctx, open_board};
+use super::item::{print_start, warn_left_open};
+use super::refusal::{with_advice, with_start_advice};
+use crate::cli::ItemStartArgs;
+use crate::domain::short_commit;
+use crate::service::{
+    DispatchOptions, DispatchOutcome, StartOptions, StartOutcome, StartUpdate, dispatch_planned,
+    plan_starts, split_by_place, start_items,
+};
+
+/// One item in the output of `item start --json`.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Started {
+    Here(Box<StartOutcome>),
+    Elsewhere(Box<DispatchOutcome>),
+}
+
+pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let (mut store, board) = open_board(ctx, args.dry_run)?;
+    let on = args.on.as_deref();
+    let plan = match plan_starts(&store, &board, &args.keys, on, args.force) {
+        Ok(plan) => plan,
+        Err(error) => {
+            // The Start Queue does not take those.
+            let (_, elsewhere) = split_by_place(&store, &board, &args.keys, on)?;
+            return Err(if elsewhere.is_empty() {
+                with_start_advice(error)
+            } else {
+                with_advice(error)
+            });
+        }
+    };
+    let mut elsewhere = plan
+        .places()
+        .filter_map(|(key, machine)| Some((key, machine?)));
+    if !args.agent_args.is_empty()
+        && let Some((key, machine)) = elsewhere.next()
+    {
+        bail!(
+            "--agent-arg is only for agents on this computer, and {key} is started on {machine}; \
+             the arguments there are up to `[agent_args]` in its own config.toml"
+        );
+    }
+    let mut options = StartOptions::from_config(ctx.config, &board, args.agent.clone())?;
+    options.dry_run = args.dry_run;
+    options.force = args.force;
+    if !args.agent_args.is_empty() {
+        options.agent_args = args.agent_args;
+    }
+
+    // First, because nothing is started if a Machine is Offline, and it only takes seconds.
+    let elsewhere = DispatchOptions {
+        agent: args.agent,
+        force: args.force,
+        dry_run: args.dry_run,
+    };
+    let dispatched =
+        dispatch_planned(&mut store, &board, ctx.config, &plan, &elsewhere).map_err(with_advice)?;
+    let results = dispatched.results.into_iter();
+    let mut results: HashMap<String, anyhow::Result<Started>> = results
+        .map(|(key, result)| {
+            (
+                key,
+                result.map(|outcome| Started::Elsewhere(Box::new(outcome))),
+            )
+        })
+        .collect();
+
+    let here = plan.here();
+    if args.on.is_some() && !here.is_empty() && !args.dry_run {
+        let keys: Vec<String> = here.iter().map(|item| item.key.clone()).collect();
+        store.assign_items(board.id, &keys, args.on.as_deref())?;
+    }
+    start_items(&board, &here, &options, |key, update| match update {
+        // A setup can take minutes. stdout is for the result.
+        StartUpdate::Preparing(step) => eprintln!("{key}: {step}"),
+        StartUpdate::Finished(result) => {
+            results.insert(key.to_string(), result.map(Started::Here));
+        }
+    });
+    let mut started = Vec::new();
+    let mut failed = Vec::new();
+    for (key, _) in plan.places() {
+        match results.remove(key) {
+            Some(Ok(outcome)) => started.push(outcome),
+            Some(Err(error)) => failed.push((key, with_advice(error))),
+            None => {}
+        }
+    }
+
+    for outcome in &started {
+        if let Started::Here(outcome) = outcome {
+            warn_left_open(&outcome.left_open);
+        }
+    }
+    for warning in &dispatched.warnings {
+        eprintln!("warning: {warning}");
+    }
+
+    // One key keeps the error and the JSON of a single start.
+    let single = args.keys.len() == 1;
+    if single && let Some((_, error)) = failed.pop() {
+        return Err(error);
+    }
+    if args.json {
+        let json = if single {
+            serde_json::to_string_pretty(&started[0])?
+        } else {
+            serde_json::to_string_pretty(&started)?
+        };
+        println!("{json}");
+    } else {
+        for (index, outcome) in started.iter().enumerate() {
+            if index > 0 {
+                println!();
+            }
+            match outcome {
+                Started::Here(outcome) => print_start(outcome),
+                Started::Elsewhere(outcome) => print_dispatch(outcome),
+            }
+        }
+    }
+    for (key, error) in &failed {
+        eprintln!("{key}: {error:#}");
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "{} of {} items did not start",
+            failed.len(),
+            plan.places().count()
+        ))
+    }
+}
+
+fn print_dispatch(outcome: &DispatchOutcome) {
+    let (key, machine) = (&outcome.key, &outcome.machine);
+    if outcome.dry_run {
+        println!("dry run for {key} (no changes)");
+        println!("machine: {machine}");
+    } else {
+        println!("dispatched {key} to {machine}; it stays Ready until its agent has started there");
+    }
+    println!("agent:     {}", outcome.agent);
+    if let Some(warning) = &outcome.warning {
+        println!("warning:   {warning}");
+    }
+    println!("branch:    {}", outcome.branch);
+    let commit = short_commit(&outcome.base_commit);
+    println!("base:      {} at {commit}", outcome.base_branch);
+    if let Some(setup) = &outcome.setup {
+        println!("setup:     {setup}");
+    }
+}
