@@ -19,6 +19,9 @@ pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("item_finalize", ON_AN_ITEM),
     ("item_check", ON_AN_ITEM),
     ("queued_start", ON_AN_ITEM),
+    ("dispatch", ON_AN_ITEM),
+    // One that has no item here yet belongs to no board of this computer.
+    ("received_dispatch", ON_AN_ITEM),
     ("item_event", ON_AN_ITEM),
     ("follow_up", ON_AN_ITEM),
     (
@@ -65,6 +68,13 @@ fn guard_unused(conn: &Connection, board: &Board) -> Result<(), StoreError> {
            UNION ALL
            SELECT item_id, 'its agent is being started'
            FROM queued_start WHERE state = 'queued' AND opened_at IS NOT NULL
+           UNION ALL
+           SELECT item_id, 'dispatched to ' || machine
+           FROM dispatch WHERE ended_at IS NULL
+           UNION ALL
+           SELECT item_id, 'dispatched to this computer'
+           FROM received_dispatch
+           WHERE superseded_at IS NULL AND step NOT IN ('not_started', 'ended')
          ), in_use (item_id, what) AS (
            SELECT id, 'linked to ' || COALESCE(agent_name, pane_id, tab_id, workspace_id)
            FROM item
@@ -102,8 +112,8 @@ impl Store {
     }
 
     /// Delete a board with all that belongs to it alone, in one transaction. Refused
-    /// while an item is linked to an agent, is being checked, reviewed or merged, or
-    /// waits to be merged, and while the board is shared.
+    /// while an item is linked to an agent, is at another Machine, is here for one, is being
+    /// checked, reviewed or merged, or waits to be merged, and while the board is shared.
     ///
     /// Returns `false` and deletes nothing if another process has written anything since
     /// the store was at `version` (see [`Self::data_version`]). What the caller has read
@@ -182,6 +192,14 @@ pub(super) mod tests {
                    SELECT id, '', 'approved', last_insert_rowid() FROM new_item;
                  INSERT INTO queued_start (item_id, agent_kind, herdr_socket, queued_at, state)
                    SELECT id, 'claude', 'socket', '', 'started' FROM new_item;
+                 INSERT INTO dispatch (id, item_id, machine_id, machine, base_branch, base_commit,
+                                       dispatched_at, ended_at, outcome)
+                   SELECT 'd-{slug}', id, 'm_air', 'air', 'main', '', '', '', 'done'
+                   FROM new_item;
+                 INSERT INTO received_dispatch (id, hub_board_id, main_machine, key, payload,
+                                                item_id, step, stop_reason, received_at)
+                   SELECT 'd-{slug}', 'b_of_{slug}', 'm_mac', 'S-1', '{{}}', id, 'ended', 'done', ''
+                   FROM new_item;
                  INSERT INTO product_goal (board_id, text, created_at) VALUES ({id}, 'win', '');
                  INSERT INTO facilitator_mark VALUES ({id}, 'standup', 'today', '');
                  INSERT INTO board_workspace VALUES ({id}, 'socket', 'w9');

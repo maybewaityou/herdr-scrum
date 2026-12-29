@@ -5,6 +5,7 @@ pub mod auto_review;
 pub mod board;
 pub mod check;
 pub mod completion;
+pub mod dispatch;
 pub mod dod;
 pub mod event;
 pub mod event_note;
@@ -46,7 +47,8 @@ pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
 pub use machine::{HubLink, HubStop, Machine, Presence, machine_name};
 pub use machine_message::{
-    Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NewMessage, Outcome, Outgoing, Topic,
+    Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NOT_UNDERSTOOD, NewMessage, Outcome,
+    Outgoing, Topic,
 };
 pub use message::{Message, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};

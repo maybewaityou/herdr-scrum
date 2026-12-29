@@ -9,4 +9,4 @@ pub use sqlite::{
     SprintFilter, Store, StoreError, TakeOver, Unmerged,
 };
 #[cfg(test)]
-pub use sqlite::{connect_to_sample_hub, link_in_session};
+pub use sqlite::{connect_to_sample_hub, dispatched_to_mini, link_in_session, received_from_mac};

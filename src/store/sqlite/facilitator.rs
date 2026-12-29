@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, params};
 
+use super::dispatches::NOT_RECEIVED;
 use super::{Store, StoreError, now_rfc3339, rfc3339};
 use crate::domain::{EventKind, ScrumEvent};
 
@@ -76,13 +77,16 @@ impl Store {
     }
 
     /// When anything last happened on the board's items, ignoring the
-    /// Facilitator's own escalations (they must not keep a board "active").
+    /// Facilitator's own escalations (they must not keep a board "active"). Nor do items that
+    /// another Machine has dispatched to this computer: nobody plans a Sprint for them here.
     pub fn last_activity_at(&self, board_id: i64) -> Result<Option<String>, StoreError> {
         Ok(self
             .conn
             .query_row(
-                "SELECT MAX(e.at) FROM item_event e JOIN item i ON i.id = e.item_id
-                 WHERE i.board_id = ?1 AND e.kind <> ?2",
+                &format!(
+                    "SELECT MAX(e.at) FROM item_event e JOIN item i ON i.id = e.item_id
+                     WHERE i.board_id = ?1 AND e.kind <> ?2 AND {NOT_RECEIVED}"
+                ),
                 params![board_id, EventKind::Escalated.as_str()],
                 |row| row.get::<_, Option<String>>(0),
             )

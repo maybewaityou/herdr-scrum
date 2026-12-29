@@ -98,6 +98,7 @@ pub fn move_one(
     if accepts_done(&before, target) {
         if options.accepting.is_none() {
             if !options.force {
+                store.guard_decided_here(&before)?;
                 store.guard_not_queued(&before)?;
             }
             // The checks may take minutes, in which a verdict must not return it, and
@@ -425,6 +426,7 @@ pub fn move_many(
         }
         if accepts_done(item, target) {
             if !options.force {
+                store.guard_decided_here(item)?;
                 store.guard_not_queued(item)?;
             }
             store.take_over_item(item.id)?;
@@ -729,8 +731,11 @@ pub(super) fn push_flow_warnings(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::config::DodConfig;
-    use crate::domain::{DodItem, ItemKind, NewItem};
+    use crate::config::{DodConfig, NotificationsConfig, ReviewConfig};
+    use crate::domain::{ChosenAgent, DodItem, ItemKind, NewItem};
+    use crate::service::notify;
+    use crate::store::{dispatched_to_mini, received_from_mac};
+    use crate::test_script::write_script;
 
     pub fn new_item(title: &str) -> NewItem {
         NewItem {
@@ -822,6 +827,126 @@ pub(super) mod tests {
         assert_eq!(item.status, Status::Review);
         let (_, results) = store.latest_dod_check(item.id).unwrap().expect("recorded");
         assert!(!results[0].passed);
+    }
+
+    /// All of that happens on the Main Machine of its board, with the same settings.
+    #[test]
+    fn an_item_from_another_machine_is_not_judged_accepted_or_announced_here() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut store, board, own) = setup(dir.path());
+        let received = received_from_mac(&mut store, &board).key;
+        let log = dir.path().join("notified");
+        let notifier = dir.path().join("notifier");
+        let script = format!("#!/bin/sh\necho \"$2\" >> '{}'\n", log.display());
+        write_script(&notifier, &script);
+        let config = Config {
+            review: ReviewConfig {
+                auto: Some(true),
+                ..ReviewConfig::default()
+            },
+            notifications: NotificationsConfig {
+                enabled: true,
+                command: Some(notifier.to_string_lossy().into_owned()),
+            },
+            ..config(Enforce::Block, "true")
+        };
+        let get = |store: &Store, key: &str| store.get_item(board.id, key).unwrap().unwrap();
+        store
+            .link_item(board.id, &own.key, None, Some("w5:p1"), None, Some("dev"))
+            .expect("link");
+        for key in [&own.key, &received] {
+            let pane = get(&store, key).pane_id;
+            let report = NewReport {
+                summary: "done",
+                follow_ups: &[],
+            };
+            report_completion(
+                &mut store,
+                &board,
+                &config,
+                key,
+                report,
+                OFFLINE,
+                pane.as_deref(),
+            )
+            .expect("report");
+            assert_eq!(get(&store, key).status, Status::Review);
+        }
+        let judged = |store: &Store, key: &str| {
+            let review = store.current_auto_review(get(store, key).id);
+            review.expect("look up").is_some()
+        };
+        assert!(judged(&store, &own.key) && !judged(&store, &received));
+        // Where Automatic Review is off, it is up to the human from here on.
+        let config = Config {
+            review: ReviewConfig::default(),
+            ..config
+        };
+        announce_news(&store, &board, &config, &mut MoveOutcome::default());
+        let turns = notify::your_turns(&store, &board, &config).expect("turns");
+        assert!(turns.contains(&own.key) && !turns.contains(&received));
+        let told = std::fs::read_to_string(&log).expect("notifications");
+        assert!(
+            told.contains(&own.key) && !told.contains(&received),
+            "{told}"
+        );
+
+        let before = store.events_for_item(get(&store, &received).id).unwrap();
+        let expected = format!(
+            "{received} came from the main machine of its board, which accepts and merges it"
+        );
+        let refused = |error: anyhow::Error| assert_eq!(error.to_string(), expected);
+        let done = Status::Done;
+        let one = move_one(&mut store, &board, &config, &received, done, OFFLINE);
+        refused(one.expect_err("refused"));
+        let both = [own.key.clone(), received.clone()];
+        let many = move_many(&mut store, &board, &config, &both, done, OFFLINE);
+        refused(many.expect_err("refused"));
+        let item = get(&store, &received);
+        let claude = ChosenAgent {
+            kind: "claude".to_string(),
+            args: Vec::new(),
+        };
+        let finalizer = FinalizeOptions::from_config(&config, &board, Some(claude));
+        let finalizer = finalizer.expect("a Finalizer");
+        let settings = config.finalize_for(&board.slug);
+        let merge = request_finalize(&mut store, &board, &item, &settings, &finalizer);
+        refused(merge.expect_err("refused"));
+        // No check has run for it either.
+        let after = store.events_for_item(item.id).unwrap();
+        assert_eq!(after.len(), before.len());
+        assert!(store.queued_finalize(item.id).unwrap().is_none());
+
+        let forced = MoveOptions {
+            force: true,
+            ..OFFLINE
+        };
+        move_one(&mut store, &board, &config, &received, done, forced).expect("forced");
+        assert_eq!(get(&store, &received).status, Status::Done);
+    }
+
+    /// For the Main Machine it makes no difference where the work was done.
+    #[test]
+    fn an_item_at_another_machine_is_judged_and_accepted_here() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", Some(dir.path()));
+        let board = board.expect("board");
+        let key = dispatched_to_mini(&mut store, &board).key;
+        let config = Config {
+            review: ReviewConfig {
+                auto: Some(true),
+                ..ReviewConfig::default()
+            },
+            ..config(Enforce::Block, "true")
+        };
+        let id = store.get_item(board.id, &key).unwrap().unwrap().id;
+        for (target, is_open) in [(Status::Review, true), (Status::Done, false)] {
+            move_one(&mut store, &board, &config, &key, target, OFFLINE).expect("move");
+            assert_eq!(store.open_dispatch(id).unwrap().is_some(), is_open);
+            // It is over once the item leaves Review.
+            assert_eq!(store.current_auto_review(id).unwrap().is_some(), is_open);
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 
 use super::boards::{BOARD_COLUMNS, map_board};
+use super::dispatches::{NOT_DISPATCHED, guard_not_dispatched};
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::rework::NewAgentLink;
@@ -48,7 +49,8 @@ impl<'a> Agents<'a> {
     }
 }
 
-/// The items of a board that the states of these agents can move.
+/// The items of a board that the states of these agents can move. One that is dispatched is not
+/// among them, although it has an agent: that is at another Machine, which says how it is.
 fn linked_items(
     conn: &Connection,
     board_id: i64,
@@ -58,7 +60,7 @@ fn linked_items(
     let mut stmt = conn.prepare(&format!(
         "SELECT {ITEM_COLUMNS} FROM item i
          WHERE board_id = ?1 AND (pane_id IS NOT NULL OR agent_name IS NOT NULL)
-           AND archived_at IS NULL AND {theirs}"
+           AND archived_at IS NULL AND {theirs} AND {NOT_DISPATCHED}"
     ))?;
     let rows = stmt.query_map(params![board_id, agents.server(), this_server()], map_item)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -335,6 +337,7 @@ impl Store {
             return Err(StoreError::ItemNotReady(item.status));
         }
         ensure_transition(item.status, Status::InProgress)?;
+        guard_not_dispatched(&tx, &item)?;
         end_queued_start(&tx, &item, turn)?;
 
         let now = now_rfc3339();

@@ -7,6 +7,7 @@ use jiff::civil::Date;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::agents::{clear_link, link_payload};
+use super::dispatches::guard_may_leave_board;
 use super::error::StoreError;
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::merge_queue::archive_queued;
@@ -204,7 +205,7 @@ fn assign_sprint(
 }
 
 /// See [`Store::set_always_worktree`].
-fn mark_always_worktree(
+pub(super) fn mark_always_worktree(
     tx: &rusqlite::Transaction<'_>,
     board_id: i64,
     key: &str,
@@ -596,6 +597,7 @@ impl Store {
         mark_always_worktree(&tx, target_board_id, &target_key, source.always_worktree)?;
 
         if !copy {
+            guard_may_leave_board(&tx, &source)?;
             tx.execute(
                 "UPDATE item
                  SET archived_at = ?1, updated_at = ?1,
@@ -760,6 +762,7 @@ impl Store {
         if item.archived_at.is_some() {
             return Ok(item);
         }
+        guard_may_leave_board(&tx, &item)?;
         let now = now_rfc3339();
         tx.execute(
             "UPDATE item SET archived_at = ?1, updated_at = ?1 WHERE id = ?2",

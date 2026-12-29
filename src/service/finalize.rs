@@ -187,6 +187,8 @@ pub fn finalize_target(
 /// Accept a Review item and start its finalizer agent, or put it into the Merge Queue
 /// if another item of the board is being merged.
 ///
+/// Refused for an item that was dispatched to this computer: the Main Machine merges it.
+///
 /// Returns `Ok(None)` when there is nothing to finalize; the caller should
 /// perform the ordinary Review -> Done move in that case. The item stays in
 /// Review until the finalizer calls `item finalize finish`.
@@ -197,6 +199,7 @@ pub fn request_finalize(
     settings: &FinalizeSettings,
     options: &FinalizeOptions,
 ) -> anyhow::Result<Option<Merge>> {
+    store.guard_decided_here(item)?;
     let herdr = Herdr::new();
     let Some(target) = target_to_merge(&herdr, board, item, settings, options)? else {
         return Ok(None);

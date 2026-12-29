@@ -173,6 +173,22 @@ pub enum StoreError {
     #[error("{key} is linked to {agent} on this computer")]
     WorkedOnHere { key: String, agent: String },
 
+    /// It cannot be started here, given to another machine or taken off the board meanwhile.
+    #[error("{key} has been dispatched to {machine}")]
+    Dispatched { key: String, machine: String },
+
+    /// Only what is shared can be dispatched.
+    #[error("the board of {0} is not shared with other machines")]
+    BoardNotShared(String),
+
+    /// The id of the dispatch.
+    #[error("dispatch {0} is over")]
+    DispatchOver(String),
+
+    /// It was dispatched to this computer.
+    #[error("{0} came from the main machine of its board, which accepts and merges it")]
+    DecidedElsewhere(String),
+
     /// While this computer is connected to the Hub, items only go to Machines that it knows.
     /// The CLI and the board each add how to see or add them.
     #[error("no machine named {name} is registered with the hub; there are: {}", .registered.join(", "))]
