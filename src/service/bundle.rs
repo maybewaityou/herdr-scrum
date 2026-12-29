@@ -16,6 +16,7 @@ use ring::digest;
 use tempfile::TempDir;
 
 use super::finalize::{branch_is_merged, rev_parse};
+use super::received_commits;
 use crate::process;
 
 /// What a message says about the commits that come with it.
@@ -396,7 +397,14 @@ pub(super) fn point(repo: &Path, to: Destination<'_>, commit: &str) -> anyhow::R
         None => Change::Created,
         Some(before) if before == commit => return Ok(Change::Unchanged),
         Some(before) if branch_is_merged(repo, &before, commit)? => Change::Advanced,
-        Some(before) => Change::Rewritten { before },
+        Some(before) => {
+            // Git forgets it after a while, and nobody could tell the commits any more from
+            // those of the human.
+            if let Destination::Branch(branch) = to {
+                received_commits::keep(repo, branch, &before)?;
+            }
+            Change::Rewritten { before }
+        }
     };
 
     let settings = without_hooks(repo);
