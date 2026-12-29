@@ -5,21 +5,24 @@ use serde_json::{Value, json};
 use super::base::{self, BASE};
 use super::commits::HAS;
 use super::not_started::{not_started, start_not_understood};
+use super::progress::progress;
 use super::report::report;
 use super::rework::rework;
 use super::started::started;
 use super::stop::{let_go, stop};
 use super::{Handler, agents, prompts, start};
 use crate::config::Config;
-use crate::domain::dispatch::{NOT_STARTED, REWORK, START, STARTED, STOP};
+use crate::domain::dispatch::{NOT_STARTED, PROGRESS, REWORK, START, STARTED, STOP};
 use crate::domain::{
     Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, NewMessage, Outcome, PROMPT, REPORT,
 };
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
 use crate::service::finished_elsewhere;
+use crate::service::progress_back;
 use crate::service::received;
 use crate::service::received_rework;
+use crate::service::saved_progress;
 use crate::store::{Handling, Store, StoreError};
 
 /// Those that this build knows.
@@ -36,6 +39,7 @@ impl Handler for Handlers {
             REWORK,
             STOP,
             REPORT,
+            PROGRESS,
             NOT_UNDERSTOOD,
             PROMPT,
             NOT_DELIVERED,
@@ -45,7 +49,7 @@ impl Handler for Handlers {
 
     fn handle(&self, message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
         if message.kind == START && handling.is_being_stopped(message)? {
-            let why = "the agent of its last dispatch is still being stopped";
+            let why = "its last dispatch is still being ended here";
             return Ok(Outcome::Later(why.to_string()));
         }
         // The Main Machine has to hear even of one that cannot count here.
@@ -55,6 +59,10 @@ impl Handler for Handlers {
         // A late one has commits that somebody may want to have.
         if message.kind == REPORT {
             return report(message, handling);
+        }
+        // The last one comes after its Dispatch has ended.
+        if message.kind == PROGRESS {
+            return progress(message, handling);
         }
         if !handling.is_current(message)? {
             return Ok(earlier_dispatch());
@@ -72,6 +80,10 @@ impl Handler for Handlers {
             kind if agents::is_known(kind) => agents::handle(message, handling),
             _ => Ok(Outcome::NotUnderstood),
         }
+    }
+
+    fn has_no_effect(&self, store: &Store, message: &Incoming) -> Result<bool, StoreError> {
+        Ok(message.kind == PROGRESS && !store.is_progress_wanted(message)?)
     }
 
     fn has_lost_its_file(
@@ -107,6 +119,9 @@ impl Handler for Handlers {
         received::start_waiting(store);
         received_rework::begin(store);
         arrived_reports::begin(store, config);
+        // After what stops agents: their last state is wanted then.
+        progress_back::begin(store);
+        saved_progress::begin(store);
         prompts::begin_work(store, config);
     }
 }
@@ -141,6 +156,9 @@ fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreErro
 fn not_understood(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
     start_not_understood(message, handling)?;
     prompts::not_understood(message, handling)?;
+    if let Some(id) = message.payload["message"].as_str() {
+        handling.progress_is_not_understood(id)?;
+    }
     let from = handling.machine_name(&message.from)?;
     let from = from.unwrap_or_else(|| "an unknown machine".to_string());
     let version = match &message.payload["program_version"] {

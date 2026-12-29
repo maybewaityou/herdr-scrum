@@ -691,6 +691,10 @@ impl App {
             Ok(dispatches) => self.view.dispatches = dispatches,
             Err(error) => problems.push(status_text!("dispatches: {}", error)),
         }
+        match self.store.progress_elsewhere(self.board.id) {
+            Ok(elsewhere) => self.view.elsewhere = elsewhere,
+            Err(error) => problems.push(status_text!("saved progress: {}", error)),
+        }
         problems.extend(self.refresh_round_dialog());
         problems.extend(self.refresh_take_back());
         self.refresh_start_form();

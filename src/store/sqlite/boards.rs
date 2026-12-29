@@ -164,6 +164,16 @@ impl Store {
         Ok(is_there(&self.conn, board)?)
     }
 
+    /// The board that an item is on. `None` if there is no such item.
+    pub fn board_of_item(&self, item_id: i64) -> Result<Option<Board>, StoreError> {
+        let select = "SELECT board_id FROM item WHERE id = ?1";
+        let board = self.conn.query_row(select, [item_id], |row| row.get(0));
+        match board.optional()? {
+            Some(board) => self.board_by_id(board),
+            None => Ok(None),
+        }
+    }
+
     pub fn board_by_id(&self, id: i64) -> Result<Option<Board>, StoreError> {
         Ok(self
             .conn

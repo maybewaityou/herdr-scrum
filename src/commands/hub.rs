@@ -19,7 +19,9 @@ use crate::service::finished_elsewhere::{self, CleanedUp, Kept};
 use crate::service::hub::{self, HubStatus, NotStopped};
 use crate::service::joined_boards::JoinedStatus;
 use crate::service::live_connection::{self, End, LiveState, LiveStatus};
+use crate::service::progress_back;
 use crate::service::received_rework;
+use crate::service::saved_progress;
 use crate::service::watch::{BackgroundTimer, TimerStatus};
 use crate::store::Store;
 
@@ -34,6 +36,12 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::Disconnect(args) => disconnect(&args),
         HubCommand::Follow(args) => base_branches::run(args),
         HubCommand::CleanUp => clean_up(),
+        HubCommand::TellProgress => {
+            let told = progress_back::tell(&mut open()?)?;
+            println!("messages written: {told}");
+            Ok(())
+        }
+        HubCommand::KeepProgress => saved_progress::keep(&mut open()?),
         HubCommand::Rework(args) => rework(&args),
         HubCommand::Run => stay_connected(),
         HubCommand::Deliver(args) => deliver_prompts(&mut open()?, args.item),
@@ -137,6 +145,8 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
     }
     print_live(&status.live);
     print_messages(&status.messages);
+    print_progress("unfinished work not sent", &status.progress_not_sent);
+    print_progress("unfinished work not saved", &status.progress_not_saved);
     if let Some(link) = &status.link {
         if status.problem.is_some()
             && let Some(at) = link.listed_at
@@ -253,6 +263,16 @@ fn print_messages(messages: &MessageStatus) {
     }
 }
 
+/// What is missing of the Saved Progress of items, if anything.
+fn print_progress(what: &str, problems: &[String]) {
+    if !problems.is_empty() {
+        println!("  {what}:");
+    }
+    for problem in problems {
+        println!("    WARNING {problem}");
+    }
+}
+
 fn messages_json(messages: &MessageStatus) -> serde_json::Value {
     serde_json::json!({
         "unsent": messages.unsent,
@@ -363,6 +383,8 @@ fn status_json(status: Option<&HubStatus>) -> serde_json::Value {
         })),
         "live_connection": live_json(&status.live),
         "messages": messages_json(&status.messages),
+        "progress_not_sent": status.progress_not_sent,
+        "progress_not_saved": status.progress_not_saved,
         "clock_ahead_seconds": status.clock_ahead.map(|ahead| ahead.as_secs()),
         "listed_at": link.and_then(|link| link.listed_at).map(|at| at.to_string()),
         "machines": machines.collect::<Vec<_>>(),

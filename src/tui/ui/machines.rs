@@ -1,5 +1,6 @@
 //! The colours of the Machines, and choosing one for items.
 
+use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -8,6 +9,7 @@ use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
 use super::dialogs::selected_text;
 use super::i18n::{fill, lasted_label, tr, translate};
+use super::joined::clock;
 use super::theme::{machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup, discard_question, draw_popup_list};
@@ -231,7 +233,8 @@ pub(super) fn draw_take_back(frame: &mut Frame, dialog: &TakeBackDialog, area: R
                 Style::default().fg(yellow()).add_modifier(Modifier::BOLD),
             ));
             let lasted = |time| lasted_label(Lasted::of(time));
-            for point in there.consequences(lasted) {
+            let local = |at| clock(at, Timestamp::now());
+            for point in there.consequences(lasted, local) {
                 lines.push(Line::from(""));
                 lines.push(Line::from(translate(&point)));
             }

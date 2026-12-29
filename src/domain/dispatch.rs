@@ -2,7 +2,8 @@
 //! two has it on record. The protocol of the Hub says what they tell each other about it.
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::de::Error;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::dod::DodItem;
 use super::item::ItemKind;
@@ -21,6 +22,10 @@ pub const REWORK: &str = "rework";
 
 /// The kind of the message that a Dispatch ends with, if the Main Machine ends it.
 pub const STOP: &str = "stop";
+
+/// The kind of the message that says how far the work on an item has come, while its agent is
+/// still at it. A [`STOP`] can ask for a last one.
+pub const PROGRESS: &str = "progress";
 
 /// What a [`START`] message contains: all that the other Machine needs to know to start an agent
 /// on the item. The Main Machine writes one, and the other Machine reads it.
@@ -137,6 +142,10 @@ fn as_text<S: Serializer>(at: &Timestamp, to: S) -> Result<S::Ok, S::Error> {
     to.collect_str(at)
 }
 
+fn from_text<'de, D: Deserializer<'de>>(from: D) -> Result<Timestamp, D::Error> {
+    String::deserialize(from)?.parse().map_err(D::Error::custom)
+}
+
 fn as_text_if_any<S: Serializer>(at: &Option<Timestamp>, to: S) -> Result<S::Ok, S::Error> {
     at.map(|at| at.to_string()).serialize(to)
 }
@@ -227,6 +236,61 @@ pub struct StopPayload {
     pub key: String,
     pub dispatch: String,
     pub reason: StopReason,
+    /// Whether the Machine is to send a last [`PROGRESS`] once its agent is gone. Only for an
+    /// item that is taken back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub save: bool,
+}
+
+/// What a [`PROGRESS`] message contains. Its Bundle has everything since the commit that the
+/// work began at, so each one is complete, whatever has become of those before it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressPayload {
+    /// [`super::MESSAGE_FORMAT`].
+    pub format: u64,
+    pub key: String,
+    pub dispatch: String,
+    /// Where the branch of the item is.
+    pub commit: String,
+    /// A commit on top of that with what is not committed yet. `None` if there is nothing.
+    pub changes: Option<String>,
+    /// Whether there is something that is not committed, which is too large to be sent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changes_left_out: bool,
+    /// When it was like this.
+    #[serde(serialize_with = "as_text", deserialize_with = "from_text")]
+    pub at: Timestamp,
+    /// Whether the agent is gone, so that no other one follows.
+    pub last: bool,
+}
+
+/// The Saved Progress of an item: how far its work on another Machine had come when that one
+/// told this computer, the Main Machine, the last time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedProgress {
+    #[serde(skip)]
+    pub item_id: i64,
+    /// The Dispatch that it is from.
+    pub dispatch: String,
+    /// The name of the Machine.
+    pub machine: String,
+    #[serde(serialize_with = "as_text")]
+    pub at: Timestamp,
+    /// Where the branch was there.
+    pub commit: String,
+    /// The commit on top of that with what was not committed.
+    pub changes: Option<String>,
+    /// Whether what was not committed is only on that Machine, because it was too large.
+    pub changes_left_out: bool,
+    /// Whether the agent there was gone by then.
+    pub last: bool,
+}
+
+impl SavedProgress {
+    /// The commit that has all of it.
+    pub fn tip(&self) -> &str {
+        self.changes.as_deref().unwrap_or(&self.commit)
+    }
 }
 
 /// An item that the Main Machine of its board has given to this computer.
@@ -286,6 +350,22 @@ pub(crate) mod tests {
     use super::*;
 
     use serde_json::{Value, json};
+
+    impl SavedProgress {
+        /// What `mini` told at 08:30 UTC, with something that was not committed.
+        pub fn sample(item: &crate::domain::Item) -> Self {
+            Self {
+                item_id: item.id,
+                dispatch: "disp_1".to_string(),
+                machine: "mini".to_string(),
+                at: "2026-12-28T08:30:00Z".parse().expect("a time"),
+                commit: "c1".repeat(20),
+                changes: Some("c2".repeat(20)),
+                changes_left_out: false,
+                last: false,
+            }
+        }
+    }
 
     /// The example of the protocol for a `start` message.
     pub fn example() -> Value {
@@ -367,6 +447,57 @@ pub(crate) mod tests {
         assert_eq!(serde_json::to_value(&rework).expect("write"), example);
         for (by, text) in [(ReturnedBy::Human, "human"), (ReturnedBy::Merge, "merge")] {
             assert_eq!(serde_json::to_value(by).expect("write"), json!(text));
+        }
+    }
+
+    #[test]
+    fn progress_is_written_as_the_protocol_says_and_read_back_unchanged() {
+        let mut example = json!({
+          "format": 1,
+          "key": "S-12",
+          "dispatch": "0b0e5c1a-0000-4000-8000-000000000002",
+          "commit": "9b2d7f3e5a1c4d6e8f0a2b4c6d8e0f1a3b5c7d9e",
+          "changes": "5e0f7a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f",
+          "at": "2026-12-28T23:20:00Z",
+          "last": false
+        });
+        for changes in [example["changes"].clone(), Value::Null] {
+            example["changes"] = changes;
+            let progress: ProgressPayload =
+                serde_json::from_value(example.clone()).expect("the example");
+            assert!(!progress.changes_left_out);
+            assert_eq!(serde_json::to_value(&progress).expect("write"), example);
+        }
+        example["changes_left_out"] = json!(true);
+        let progress: ProgressPayload =
+            serde_json::from_value(example.clone()).expect("the example");
+        assert!(progress.changes_left_out);
+        assert_eq!(serde_json::to_value(&progress).expect("write"), example);
+    }
+
+    /// A Machine that is older knows nothing of `save`, so it is only there if it says something.
+    #[test]
+    fn a_stop_asks_for_the_last_progress_only_if_it_is_wanted() {
+        let stop = |save| StopPayload {
+            format: 1,
+            key: "S-12".to_string(),
+            dispatch: "0b0e5c1a-0000-4000-8000-000000000002".to_string(),
+            reason: StopReason::TakenBack,
+            save,
+        };
+        let mut example = json!({
+          "format": 1,
+          "key": "S-12",
+          "dispatch": "0b0e5c1a-0000-4000-8000-000000000002",
+          "reason": "taken_back"
+        });
+        for save in [false, true] {
+            if save {
+                example["save"] = json!(true);
+            }
+            assert_eq!(serde_json::to_value(stop(save)).expect("write"), example);
+            let read: StopPayload = serde_json::from_value(example.clone()).expect("read");
+            assert_eq!(read, stop(save));
         }
     }
 

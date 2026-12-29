@@ -11,6 +11,8 @@ use crate::domain::Board;
 
 const ON_THE_BOARD: &str = "board_id = ?1";
 const ON_AN_ITEM: &str = "item_id IN (SELECT id FROM item WHERE board_id = ?1)";
+const ABOUT_A_RECEIVED_ONE: &str = "dispatch IN (SELECT r.id FROM received_dispatch r
+     JOIN item i ON i.id = r.item_id WHERE i.board_id = ?1)";
 
 /// Every table with rows of a board, and which of them are those of the board `?1`.
 /// A row comes before the one that it refers to.
@@ -21,6 +23,9 @@ pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("item_check", ON_AN_ITEM),
     ("queued_start", ON_AN_ITEM),
     ("dispatch", ON_AN_ITEM),
+    ("saved_progress", ON_AN_ITEM),
+    ("sent_progress", ABOUT_A_RECEIVED_ONE),
+    ("progress_message", ABOUT_A_RECEIVED_ONE),
     // One that has no item here yet belongs to no board of this computer.
     ("received_dispatch", ON_AN_ITEM),
     ("report_attempt", ON_AN_ITEM),

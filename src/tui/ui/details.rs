@@ -13,6 +13,7 @@ use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{
     agent_status_label, event_label, fill, history_status, lasted_label, tr, translate,
 };
+use super::joined::clock;
 use super::machines::{machine_color, machine_state};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
@@ -25,6 +26,8 @@ use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
     ItemFinalize, ItemReview, ReviewState, Status, Value, automatic_acceptance,
 };
+use crate::service::saved_progress::standing;
+use crate::store::ProgressElsewhere;
 use crate::tui::app::{BoardView, ItemDetailView, KeyAction, Lasted, SpawnKind};
 
 const NO_REPORT: &str = "none; the agent stopped without reporting completion";
@@ -80,6 +83,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(text) = dispatch_text(view, item) {
             lines.extend(field("start", &text, plain));
+        }
+        if let Some(text) = progress_text(view, item) {
+            lines.extend(field("progress", &text, plain));
         }
         if item.archived_at.is_some() {
             lines.extend(field("archived", tr("yes · Space + A restores"), muted));
@@ -341,6 +347,10 @@ pub(super) fn draw_item_detail(
         detail_section(&mut lines, "Dispatch");
         lines.extend(section_text(&text, Style::default(), text_width));
     }
+    if let Some(text) = progress_text(view, item) {
+        detail_section(&mut lines, "Saved Progress");
+        lines.extend(section_text(&text, Style::default(), text_width));
+    }
     if let Some(description) = &item.description {
         detail_section(&mut lines, "Description");
         lines.extend(section_text(description, Style::default(), text_width));
@@ -533,6 +543,19 @@ fn dispatch_text(view: &BoardView, item: &Item) -> Option<String> {
     let since = view.now.duration_since(dispatch.dispatched_at);
     let lasted = lasted_label(Lasted::of(since));
     Some(fill("starting on {} · {}", &[&dispatch.machine, &lasted]))
+}
+
+/// How far the work on an item at another Machine is saved here. The copy of a board from its
+/// Main Machine does not say that.
+fn progress_text(view: &BoardView, item: &Item) -> Option<String> {
+    if view.joined.is_some() {
+        return None;
+    }
+    let none = ProgressElsewhere::default();
+    let elsewhere = view.elsewhere.get(&item.id).unwrap_or(&none);
+    let local = |at| clock(at, view.now);
+    let standing = standing(elsewhere, view.dispatches.get(&item.id), local);
+    standing.as_ref().map(translate)
 }
 
 /// What an item in the Start Queue waits for, and the agent that it is for.

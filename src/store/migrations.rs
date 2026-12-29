@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 49;
+pub const SCHEMA_VERSION: i64 = 51;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -289,6 +289,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 49 {
         add_columns(conn, SCHEMA_V49_COLUMNS)?;
         conn.pragma_update(None, "user_version", 49)?;
+    }
+
+    if version < 51 {
+        add_columns(conn, SCHEMA_V51_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V51)?;
+        conn.pragma_update(None, "user_version", 51)?;
     }
 
     Ok(())
@@ -1376,3 +1382,69 @@ const SCHEMA_V48_COLUMNS: &[(&str, &str, &str)] = &[
 /// v49 (M16) records which Machines had joined a Shared Board when the Hub last said so: a JSON
 /// array of their ids, NULL until then. The Start Queue dispatches nothing to one that has left.
 const SCHEMA_V49_COLUMNS: &[(&str, &str, &str)] = &[("shared_board", "machine_ids", "TEXT")];
+
+/// v51 (M16) records how far the work on an item has come at another Machine.
+///
+/// `saved_progress` is about the items that this computer has dispatched. Up to three rows
+/// belong to one, by their `state`: what has `arrived` in a message and whose commits still have
+/// to be taken out of its `file`, what is `saved` at the ref of the item, and, once that is
+/// `over`, that the ref still has to be removed. `is_settled` says that nothing is left to do for
+/// one that is saved: its item was taken back, and its commits are on the branch of the item, or
+/// cannot be. `dispatch.awaits_last` says that the Machine was asked for a last one.
+///
+/// `sent_progress` is about the items that this computer has got from another one, by their
+/// Dispatches: what it has told last (`tree` is that of what was not committed), when it is to
+/// look again, and what went wrong. `last` is `wanted` from the moment when the Main Machine has
+/// asked for the last one until that is written, and `not_begun` says that no agent had started
+/// by then. `progress_message` has the messages with it, so that an earlier one can be withdrawn
+/// from the Hub once that has the next one. `is_gone` says that nobody has to do so any more.
+///
+/// In both, `left_out` says that something was not committed and too large to be sent.
+///
+/// Like the Dispatches, neither is backed up or restored: the refs belong to one computer, and
+/// the Machine sends the next one by itself. The copies for other Machines leave them out too,
+/// because they change every few minutes although the board does not.
+const SCHEMA_V51_COLUMNS: &[(&str, &str, &str)] =
+    &[("dispatch", "awaits_last", "INTEGER NOT NULL DEFAULT 0")];
+
+const SCHEMA_V51: &str = r#"
+CREATE TABLE IF NOT EXISTS saved_progress (
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  state TEXT NOT NULL CHECK(state IN ('arrived','saved','over')),
+  dispatch TEXT NOT NULL,
+  commit_id TEXT NOT NULL,
+  changes TEXT,
+  left_out INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  last INTEGER NOT NULL,
+  file TEXT,
+  is_settled INTEGER NOT NULL DEFAULT 0,
+  problem TEXT,
+  failed_at TEXT,
+  retry_at TEXT,
+  is_unusable INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (item_id, state)
+);
+CREATE TABLE IF NOT EXISTS sent_progress (
+  dispatch TEXT PRIMARY KEY REFERENCES received_dispatch(id),
+  commit_id TEXT,
+  tree TEXT,
+  left_out INTEGER NOT NULL DEFAULT 0,
+  sent_at TEXT,
+  look_again_at TEXT,
+  last TEXT CHECK(last IN ('wanted','sent','given_up')),
+  not_begun INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  not_understood INTEGER NOT NULL DEFAULT 0,
+  problem TEXT
+);
+CREATE TABLE IF NOT EXISTS progress_message (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  dispatch TEXT NOT NULL REFERENCES received_dispatch(id),
+  file TEXT,
+  is_sent INTEGER NOT NULL DEFAULT 0,
+  is_gone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_progress_message_dispatch ON progress_message(dispatch);
+"#;

@@ -66,6 +66,11 @@ pub struct HubStatus {
     pub clock_ahead: Option<SignedDuration>,
     pub live: LiveStatus,
     pub messages: MessageStatus,
+    /// Why the Main Machine does not have all that the agents here have done, a text for each
+    /// item.
+    pub progress_not_sent: Vec<String>,
+    /// The same for what has come here from other Machines and could not be saved.
+    pub progress_not_saved: Vec<String>,
 }
 
 /// What this computer may ask of the Hub by itself now.
@@ -539,6 +544,8 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
         clock_ahead: clock_ahead.filter(|ahead| ahead.abs() > MAX_CLOCK_DIFFERENCE),
         live: live_connection::status(store),
         messages: store.message_status()?,
+        progress_not_sent: store.progress_not_sent()?,
+        progress_not_saved: store.progress_not_saved()?,
     }))
 }
 
