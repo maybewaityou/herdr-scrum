@@ -6,14 +6,22 @@
 
 The settings are in `~/.config/herdr/plugins/config/maybewaityou.scrum/config.toml`, or
 in the directory that `HERDR_PLUGIN_CONFIG_DIR` names; `herdr-scrum doctor` prints it.
-Create the file if there is none yet. Whatever it does not set has its default.
+Whatever it does not set has its default.
+
+On the board, `,` opens the file in [your editor](board.md#your-editor), and what you have
+changed counts as soon as you close that. If there is no file yet, you get one in which the
+most common settings are commented out. It is only kept if you change something. On [the board
+of another machine](machines.md#open-a-board-on-another-machine) as well, `,` opens the file
+of the computer that you are looking at.
 
 - An unknown name or another mistake makes the whole file invalid. Commands then print a
-  warning and use the defaults for everything, and a board that is open keeps the settings
-  it has. `doctor` says what is wrong.
+  warning and use the defaults for everything. A board that is open keeps the settings it has
+  and says above the columns in which line the mistake is, until you have corrected it. `doctor`
+  says what is wrong as well.
 - Commands read the file each time. A board that is open reads `theme`, `locale`, `mouse`,
   `refresh_secs`, `columns` and `details` of `[ui]` only when it opens, and everything else
-  again with each refresh.
+  again with each refresh. If you change one of these with `,`, the board says that you have to
+  reopen it.
 
 ## All settings
 
@@ -38,6 +46,7 @@ Create the file if there is none yet. Whatever it does not set has its default.
 | `[sprint_planner]` `backend`, `command`, `args`, `timeout_secs` | what the planner runs | [Planner backend](sprints.md#planner-backend) |
 | `[sprint_review]` `tag`, `tag_prefix` | a Git tag for each closed sprint | [Sprint Review](sprints.md#sprint-review) |
 | `[wip_limits]` `in_progress`, `review`, `machines` | when a move, start or unblock warns about too much work, and when queued items [start](working-with-agents.md#items-that-start-by-themselves) | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
+| `[machines.<name>]` `priority`, `assign` | which machines get new items | [Which machines get new items](machines.md#which-machines-get-new-items) |
 | `[facilitator]` `enabled`, `standup_at`, `approval_after_mins`, `impediment_after_hours` | reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
 | `[notifications]` `enabled`, `command` | desktop notifications | [Notifications](facilitator-and-notifications.md#notifications) |
 | `[backup]` `dir`, `interval_hours`, `keep` | automatic backups | [Backup and restore](commands.md#backup-and-restore) |
@@ -135,8 +144,10 @@ that are written to `docs/`. Unknown locales fall back to English.
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
 `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`, `toggle_cancelled`,
 `toggle_archived`, `toggle_details`, `burndown`, `cfd`, `swimlane`, `your_turn`,
-`depend`, `assign`, `follow_ups`, `boards`. A character already used by another action is
-ignored; arrows, Enter, Esc, Ctrl-* and the detail scroll keys stay fixed.
+`depend`, `assign`, `follow_ups`, `boards`, `edit_config`. A character already used by another
+action is ignored; arrows, Enter, Esc, Ctrl-* and the detail scroll keys stay fixed. Only `,`
+can be given to another action just like that: `edit_config` has no key then, until you give it
+one.
 
 ```toml
 [keys]
@@ -151,6 +162,7 @@ review = "v"
 done = "d"
 filter = "/"
 reload = "r"
+edit_config = ","
 help = "?"
 quit = "q"
 ```

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use jiff::ZonedDateTime;
 
-use crate::config::{Config, WorkspaceMode, unsaved_dir};
+use crate::config::{Config, ConfigError, UiConfig, WorkspaceMode, unsaved_dir};
 use crate::domain::{Board, Item, Message, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review::{self, Progress};
@@ -210,9 +210,12 @@ pub struct App {
     /// File `reload` re-reads the config from; `None` keeps `config` fixed
     /// (tests).
     config_path: Option<std::path::PathBuf>,
+    /// The settings that this window has opened with. Some of them count until it closes.
+    opened_with: UiConfig,
     pub should_quit: bool,
     pub reload_requested: bool,
     edit_requested: Option<String>,
+    config_requested: bool,
     long_text_request: Option<TextEditRequest>,
     pending_select: Option<String>,
     /// Last successful single-item move, for Ctrl-Z.
@@ -301,11 +304,13 @@ impl App {
             },
             store,
             board,
+            opened_with: config.ui.clone(),
             config,
             config_path: None,
             should_quit: false,
             reload_requested: false,
             edit_requested: None,
+            config_requested: false,
             long_text_request: None,
             pending_select: None,
             last_move: None,
@@ -412,11 +417,67 @@ impl App {
                 self.config = config;
                 None
             }
-            Err(error) => Some(status_text!(
-                "config: {}; keeping the previous config",
-                error
-            )),
+            Err(error) => Some(self.config_problem(&error)),
         }
+    }
+
+    /// What is wrong with the config file, and the key to correct it. The line comes first:
+    /// a narrow window cuts the end.
+    fn config_problem(&self, error: &ConfigError) -> StatusText {
+        let mut text = match error {
+            ConfigError::Parse {
+                line: Some(line),
+                source,
+                ..
+            } => match error.unknown_setting() {
+                Some(name) => status_text!(
+                    "config.toml, line {}: there is no setting `{}`; keeping the previous config",
+                    line,
+                    name
+                ),
+                None => status_text!(
+                    "config.toml, line {}: {}; keeping the previous config",
+                    line,
+                    source.message()
+                ),
+            },
+            _ => status_text!("config: {}; keeping the previous config", error),
+        };
+        if let Some(key) = self.view.keymap.key(KeyAction::EditConfig) {
+            text.push(status_text!("press {} to correct it", key));
+        }
+        text
+    }
+
+    /// The file to edit, if the human has asked for the config.
+    pub fn take_config_request(&mut self) -> Option<std::path::PathBuf> {
+        let requested = std::mem::take(&mut self.config_requested);
+        self.config_path.clone().filter(|_| requested)
+    }
+
+    /// The human is back from the config file, and `edited` says whether they have changed
+    /// it. What it sets counts from now on.
+    pub fn config_edited(&mut self, edited: anyhow::Result<bool>) {
+        let problem = self.reload_config();
+        // It says what is wrong with the file, for as long as that is so.
+        self.reload_requested = true;
+        let (mut text, is_error) = match (edited, &problem) {
+            (Err(error), _) => (
+                status_text!("edit the config: {}", format_args!("{error:#}")),
+                true,
+            ),
+            (Ok(_), Some(_)) => return,
+            (Ok(true), None) => (status_text!("config read again"), false),
+            (Ok(false), None) => (status_text!("config unchanged"), false),
+        };
+        let waiting = self.config.ui.waiting_since(&self.opened_with);
+        if problem.is_none() && !waiting.is_empty() {
+            text.push(status_text!(
+                "reopen the board to apply: {}",
+                waiting.join(", ")
+            ));
+        }
+        self.view.set_status(text, is_error);
     }
 
     /// The workspace mode configured for this board.
@@ -826,6 +887,144 @@ mod tests {
             app.config.workspace_mode_for("demo"),
             crate::config::WorkspaceMode::PerItem
         );
+    }
+
+    /// Press the key for the config file, and have `text` in it when the human is back.
+    fn edit_config(app: &mut App, text: &str) {
+        let key = app.view.keymap.get(KeyAction::EditConfig);
+        app.handle_key(KeyCode::Char(key), KeyModifiers::NONE);
+        let path = app.take_config_request().expect("the file to edit");
+        assert_eq!(app.take_config_request(), None, "it is asked for once");
+        let before = std::fs::read_to_string(&path).unwrap_or_default();
+        std::fs::write(&path, text).expect("write config");
+        app.config_edited(Ok(before != text));
+        assert!(app.reload_requested);
+        app.reload_if_changed();
+    }
+
+    /// What the line above the columns says, in English and in Chinese, once the human is back
+    /// from a config file with `text` in it.
+    fn said_after(app: &mut App, text: &str) -> [[String; 2]; 2] {
+        let say = |app: &mut App| {
+            edit_config(app, text);
+            [app.view.status.to_string(), app.view.notice.to_string()]
+        };
+        let english = say(app);
+        // Changed again, so that it is not the same text as before.
+        std::fs::write(app.config_path.as_ref().expect("path"), "").expect("write config");
+        [english, ui::in_chinese(|| say(app))]
+    }
+
+    fn app_with_config(dir: &Path) -> App {
+        let mut app = test_app();
+        app.config_path = Some(dir.join("config.toml"));
+        herdr_listing(dir, "w1:p1", "working");
+        app
+    }
+
+    #[test]
+    fn the_config_counts_as_soon_as_the_human_is_back_from_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_config(dir.path());
+        let text = "workspace_mode = \"per-item\"\n[keys]\nedit_config = \"K\"\n";
+        assert_eq!(
+            said_after(&mut app, text),
+            [["config read again", ""], ["已重新读取配置", ""]]
+        );
+        assert_eq!(app.workspace_mode(), WorkspaceMode::PerItem);
+        assert!(!app.view.status_is_error);
+
+        app.handle_key(KeyCode::Char(','), KeyModifiers::NONE);
+        assert_eq!(app.take_config_request(), None, "the key has moved");
+        edit_config(&mut app, text);
+        assert_eq!(app.view.status, "config unchanged");
+    }
+
+    #[test]
+    fn a_mistake_in_the_config_is_named_until_it_is_corrected() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_config(dir.path());
+        edit_config(&mut app, "workspace_mode = \"per-item\"\n");
+        for (text, english, chinese) in [
+            (
+                "# mine\n[ui]\ntheem = \"dark\"\n",
+                "config.toml, line 3: there is no setting `theem`; keeping the previous config \
+                 · press , to correct it",
+                "config.toml 第 3 行：没有 `theem` 这个设置；沿用之前的配置 · 按 , 修改",
+            ),
+            (
+                "[ui]\nmouse = 3\n",
+                "config.toml, line 2: invalid type: integer `3`, expected a boolean; keeping the \
+                 previous config · press , to correct it",
+                "config.toml 第 2 行：invalid type: integer `3`, expected a boolean；\
+                 沿用之前的配置 · 按 , 修改",
+            ),
+        ] {
+            assert_eq!(said_after(&mut app, text), [["", english], ["", chinese]]);
+            assert!(app.view.notice_is_error);
+            // It is said until the file is right, whatever the human does meanwhile.
+            app.handle_key(KeyCode::Char('j'), KeyModifiers::NONE);
+            app.reload();
+            assert_eq!(app.view.notice, english);
+            // The key works on, and opens the file with the mistake.
+            assert_eq!(app.workspace_mode(), WorkspaceMode::PerItem);
+        }
+        edit_config(&mut app, "workspace_mode = \"worktree\"\n");
+        assert_eq!(app.view.status, "config read again");
+        assert_eq!(app.view.notice, "");
+        assert_eq!(app.workspace_mode(), WorkspaceMode::Worktree);
+
+        // An action of the user has the key, so there is none to name.
+        edit_config(&mut app, "[keys]\nstart = \",\"\n");
+        std::fs::write(app.config_path.as_ref().expect("path"), "x").expect("write config");
+        app.reload();
+        assert!(!app.view.notice.contains("press"), "{}", app.view.notice);
+    }
+
+    #[test]
+    fn what_only_counts_when_the_board_opens_is_named() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_config(dir.path());
+        let ui = "[ui]\ntheme = \"light\"\nrefresh_secs = 5\n";
+        assert_eq!(
+            said_after(&mut app, ui),
+            [
+                [
+                    "config read again · reopen the board to apply: theme, refresh_secs",
+                    ""
+                ],
+                [
+                    "已重新读取配置 · 重新打开看板后才生效：theme, refresh_secs",
+                    ""
+                ],
+            ]
+        );
+        // As long as that is so, and in the whole window.
+        let mut store = Store::open_in_memory().expect("store");
+        let web = store.get_or_create_board("web", "Web", None);
+        let next = App::for_board(store, web.expect("board"), app.config.clone());
+        app.replace_board(next);
+        edit_config(&mut app, ui);
+        let waiting = "config unchanged · reopen the board to apply: theme, refresh_secs";
+        assert_eq!(app.view.status, waiting);
+        edit_config(&mut app, "");
+        assert_eq!(app.view.status, "config read again");
+    }
+
+    #[test]
+    fn an_editor_that_fails_is_reported_and_what_it_wrote_counts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with_config(dir.path());
+        let path = app.config_path.clone().expect("path");
+        std::fs::write(path, "workspace_mode = \"per-item\"\n").expect("write config");
+        let mut fail = || {
+            app.config_edited(Err(anyhow::anyhow!("editor exited with 1")));
+            assert!(app.view.status_is_error);
+            app.view.status.to_string()
+        };
+        assert_eq!(fail(), "edit the config: editor exited with 1");
+        assert_eq!(ui::in_chinese(fail), "修改配置：editor exited with 1");
+        assert_eq!(app.workspace_mode(), WorkspaceMode::PerItem);
     }
 
     #[test]

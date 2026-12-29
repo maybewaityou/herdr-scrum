@@ -378,7 +378,8 @@ the board, it can only be changed on its main machine: ask the user to go on the
    - Propose a machine for each item: one that is `online` and has room, or the one that
      has what the item needs. Only the user knows which tools are on which machine. Items for
      a machine that is `offline` wait until it is back; propose none for one that has
-     `never_connected`. An item can depend on one that is done on another machine.
+     `never_connected` or `"assign": false`: the user wants nothing new there, and the commands
+     refuse it. An item can depend on one that is done on another machine.
    - Decide for the user what is easy to change later, such as a file format, and say so
      below the table. Ask them before you show it only if the answer changes the split.
 

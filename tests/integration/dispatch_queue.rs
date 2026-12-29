@@ -20,7 +20,7 @@ use crate::test_hub::Message;
 use crate::watch::Home;
 
 /// The three items are assigned to `mini`, and as many may be In Progress there.
-fn with_limits(limits: &str) -> Machines {
+pub fn with_limits(limits: &str) -> Machines {
     let machines = Machines::new();
     let config = format!("enabled = true\n[wip_limits]\n{limits}\n");
     machines.mac.configure(&config);
@@ -47,14 +47,14 @@ impl Machines {
     }
 
     /// What an item in the queue waits for, or `None` if it is not in there.
-    fn waits(&self, key: &str) -> Option<String> {
+    pub fn waits(&self, key: &str) -> Option<String> {
         let shown = self.mac.ok(&["item", "show", key]);
         let mut lines = shown.lines();
         let line = lines.find_map(|line| line.strip_prefix("  start:       queued to start"))?;
         Some(line.trim_start_matches(" · ").trim().to_string())
     }
 
-    fn started(&self, start: &Message) {
+    pub fn started(&self, start: &Message) {
         self.answer_to(start, "started", &json!({ "agent_name": AGENT }));
     }
 
@@ -64,7 +64,7 @@ impl Machines {
 
     /// The human has heard this about an item, once, and it is their turn.
     #[track_caller]
-    fn is_told(&self, key: &str, why: &str) {
+    pub fn is_told(&self, key: &str, why: &str) {
         let shown = self.show(key);
         assert_eq!(shown["item"]["status"], "ready");
         assert_eq!(shown["queued_start"], Value::Null);

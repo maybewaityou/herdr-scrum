@@ -34,6 +34,9 @@ pub const QUEUED_FOR: &str = "for {}";
 pub const HAS_LEFT: &str = "{} has left the board";
 pub const NOT_REGISTERED: &str = "the hub does not know {} any more";
 pub const NOT_SHARED: &str = "the board is not shared with {} any more";
+/// Why an item does not wait for its Machine any more: the human has excluded that one, whose
+/// name is in the setting once more.
+pub const EXCLUDED: &str = "{} gets no new items: `[machines.{}] assign = false` in config.toml";
 pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
 /// The Machine, and the Base Branch with the commit that it is at.
 pub const DISPATCHED: &str = "to {} from {} at {}";
@@ -113,6 +116,7 @@ impl EventKind {
                 HAS_LEFT,
                 NOT_REGISTERED,
                 NOT_SHARED,
+                EXCLUDED,
             ],
             Self::Started => vec![STARTED_ON],
             Self::Dispatched => vec![DISPATCHED, DISPATCHED_ONCE_MORE],

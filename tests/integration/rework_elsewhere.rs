@@ -215,6 +215,28 @@ fn decide(mac: &Home, verdict: &str, note: &str) {
     run_last_tab(mac);
 }
 
+/// `mini` gets no new items, and neither does `mac` itself, where S-1 is reviewed.
+#[test]
+fn an_excluded_machine_finishes_what_it_has() {
+    let config = "[machines.mini]\nassign = false\n[machines.mac]\nassign = false\n";
+    let (machines, _) = Machines::in_review(config, "work");
+    machines.return_it("the numbers are wrong");
+    machines.mini_takes_it_up();
+    let told = machines.told_there(AGENT).concat();
+    assert!(told.contains("the numbers are wrong"), "{told}");
+    machines.agent_is("working");
+    let second = machines.commit(1, "numbers");
+    machines.reported(&second);
+
+    // A new agent there is no new item either.
+    machines.agent_has_exited();
+    machines.return_it("no tests");
+    machines.mini_takes_it_up();
+    assert_eq!(machines.started_there().len(), 1);
+    machines.mac.ok(&["item", "take-back", "S-1"]);
+    assert_eq!(status(&machines.mac, 1), "ready");
+}
+
 /// The human returns it while the agent is still there. The Reviewer does so after the agent has
 /// exited, and the Finalizer when a new one has done its part.
 /// A report has all that was told before it, and a Rework begins from there.

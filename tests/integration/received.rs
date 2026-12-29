@@ -286,6 +286,18 @@ impl Mini {
 
 const BRANCH: &str = "scrum/demo/s-1";
 
+/// What a computer starts for another one is up to the settings of that main machine.
+#[test]
+fn a_computer_that_starts_nothing_itself_works_for_others() {
+    let mini = Mini::new("[machines.mini]\nassign = false\n");
+    mini.send(&mini.start(1, "S-1"));
+    mini.step();
+    let said = mini.run_tab();
+    assert!(said.contains(" works on S-1"), "{said}");
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1"]);
+}
+
 /// `mini` has a board `demo` of its own, so this one is `demo-2` there.
 #[test]
 fn an_agent_starts_where_the_main_machine_says_and_works_with_the_data_of_this_computer() {

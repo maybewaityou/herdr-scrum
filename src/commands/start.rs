@@ -26,7 +26,7 @@ enum Started {
 pub fn start(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (mut store, board) = open_board(ctx, args.dry_run)?;
     let on = args.on.as_deref();
-    let plan = match plan_starts(&store, &board, &args.keys, on, args.force) {
+    let plan = match plan_starts(&store, &board, ctx.config, &args.keys, on, args.force) {
         Ok(plan) => plan,
         Err(error) => {
             return Err(with_start_advice(error));
