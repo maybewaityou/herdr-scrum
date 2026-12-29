@@ -161,9 +161,13 @@ configuration each time, so changes apply at once.
 The timer asks the [hub](machines.md) once a minute. With the live connection, this computer
 also hears within seconds when something happens on another machine, for example when one
 goes online or offline, when an open board of that machine changes, or when its [Base
-Branch](machines.md#the-base-branch-on-every-machine) has new commits. `watch install` installs
-it next to the timer if this computer is connected to a hub; after `hub connect`, run it again.
-Without a hub nothing changes.
+Branch](machines.md#the-base-branch-on-every-machine) has new commits. Without a hub nothing
+changes.
+
+`watch install` installs it next to the timer if this computer is connected to a hub. If the timer
+was there first, `hub connect` adds the live connection and says so. It then has the `PATH` and
+the Herdr session of the shell in which you run `hub connect`. Without a timer, `hub connect`
+installs nothing and reminds you of `watch install`.
 
 It is a process that launchd or systemd keeps running, `herdr-scrum hub run`. It does what
 the timer does with the hub, only earlier. The timer then leaves that to it, and takes over
@@ -174,6 +178,8 @@ when it does not run.
 - After an update it ends within seconds, and launchd or systemd starts the new version.
 - `watch status` shows whether it runs and where its log is, and [`hub
   status`](machines.md#see-your-machines) whether it is connected and what went wrong last.
+- If this computer has been online without it for two minutes, your other machines [say
+  so](machines.md#see-your-machines).
 - `hub disconnect` and `watch uninstall` remove it. On Linux it also needs lingering to run
   while you are not logged in.
 

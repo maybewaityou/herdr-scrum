@@ -151,6 +151,10 @@ _Avoid_: Gone, dead, down
 A process that keeps a **Machine** connected to the **Hub**, so that what happens elsewhere arrives within seconds. The operating system keeps it running, next to the **Background Timer**, which does the same once a minute without it. In Chinese it is 实时连接.
 _Avoid_: Daemon, listener, socket, sync process
 
+**Late**:
+What a **Machine** is that is online, but has had no **Live Connection** for two minutes: what happens elsewhere reaches it up to a minute later, and its items begin later. It counts as online all the same, and nothing is decided by it. In Chinese it is 最多晚一分钟.
+_Avoid_: Slow, lagging, degraded
+
 ### Facilitation
 
 **Impediment**:
