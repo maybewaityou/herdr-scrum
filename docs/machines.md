@@ -127,6 +127,39 @@ knows, in the CLI, on the board and in a plan.
 - An agent can [split what you want into items](working-with-agents.md#have-an-agent-split-the-work)
   and propose a machine for each. You confirm all of it once.
 
+### Which machines get new items
+
+The `config.toml` of the main machine can say so for each machine, by the name that it has at the
+hub:
+
+```toml
+[machines.next-m6]
+priority = 1      # 1 is the first and 5 the last; 3 if it is not set
+
+[machines.cyber-arch]
+assign = false    # nothing new is started on this machine
+```
+
+**`assign = false`** keeps new items away from a machine, for example while you need it for
+yourself:
+
+- No item can be assigned to it, in the CLI, on the board or in a plan, and none can be started
+  there. The refusal names the setting. An item that was assigned to it before stays so until you
+  choose another machine.
+- Items that wait for it in the [start queue](#queue-items-for-other-machines) leave the queue, and
+  it is your turn.
+- What was sent there before goes on: its agent can finish and report it, you can [return it for
+  Rework](#return-an-item-for-rework), and you can [take it back](#take-an-item-back).
+- With the name of this computer, it is about what you start here, also items that are assigned to
+  no machine. What another main machine sends to this computer still starts: that is up to the
+  settings over there.
+
+**`priority`** has no effect yet: it is only shown.
+
+`hub status`, `doctor` and the list of `M` show what differs from the defaults, such as `priority 1`
+or `no new items` (on the board `P1`). `doctor` also warns about a name that the hub does not know.
+How many items may be In Progress on a machine is a setting of its own, [`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
+
 ### While a machine is offline
 
 An item that is In Progress or Blocked on a machine that is offline says so on its card, and
@@ -461,8 +494,8 @@ has the merged work it depends on, wherever that was done.
   machine then stops what it has begun. The item stays Ready and assigned.
 - **If it cannot start there**, for one of the reasons [below](#when-it-does-not-start), it leaves
   the queue, and the next one gets its place. The same goes for an item that no machine can get
-  any more, because you have revoked its machine or ended the sharing, or because the machine has
-  left the board.
+  any more, because you have revoked or [excluded](#which-machines-get-new-items) its machine or
+  ended the sharing, or because the machine has left the board.
 
 The queue never chooses a machine and never changes one. Nothing has to be open for it: the
 background timer sends what is due once a minute, and the [live

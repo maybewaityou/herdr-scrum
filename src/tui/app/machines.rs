@@ -1,11 +1,13 @@
 //! Assigning items to a Machine.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::App;
+use crate::config::MachineConfig;
 use crate::domain::machine_name;
+use crate::service::assign_items;
 use crate::store::StoreError;
 use crate::tui::ui::status_text;
 
@@ -24,6 +26,8 @@ pub struct MachinePicker {
     pub selected: usize,
     /// The Hub knows all Machines there are, so a new name is none of them.
     pub only_known: bool,
+    /// What the human wants of them.
+    pub settings: BTreeMap<String, MachineConfig>,
 }
 
 /// A row in the list of a [`MachinePicker`].
@@ -44,6 +48,7 @@ impl MachinePicker {
             input: String::new(),
             selected: 0,
             only_known: false,
+            settings: BTreeMap::new(),
         };
         let is_current = |choice: &MachineChoice<'_>| match choice {
             MachineChoice::Known(name) => picker.current.contains(*name),
@@ -136,6 +141,7 @@ impl App {
         let known = self.store.known_machines(self.board.id)?;
         Ok(MachinePicker {
             only_known: self.store.hub()?.is_some(),
+            settings: self.config.machines.clone(),
             ..MachinePicker::new(keys, known, current)
         })
     }
@@ -181,11 +187,10 @@ impl App {
         };
         let keys = picker.item_keys.clone();
         self.view.machine_picker = None;
-        let assigned = self
-            .store
-            .assign_items(self.board.id, &keys, machine.as_deref());
+        let (store, board, config) = (&mut self.store, &self.board, &self.config);
+        let assigned = assign_items(store, board, config, &keys, machine.as_deref());
         if let Err(error) = assigned {
-            let reason = self.explain(&error.into());
+            let reason = self.explain(&error);
             self.view.error(status_text!("assign: {}", reason));
             return;
         }
@@ -436,6 +441,35 @@ mod tests {
         press(&mut app, KeyCode::Char('M'));
         write(&mut app, "new");
         assert_eq!(chosen(&app), Some(MachineChoice::New("new")));
+    }
+
+    /// The human has excluded `vps` in the settings.
+    #[test]
+    fn an_excluded_machine_gets_no_items() {
+        let mut app = board(&[None, Some("vps")]);
+        connect_to_sample_hub(&mut app.store);
+        app.config = toml::from_str("[machines.vps]\nassign = false\n").expect("config");
+        let english =
+            "assign: vps gets no new items: `[machines.vps] assign = false` in config.toml";
+        let chinese = "分配：不给 vps 分配新的工作项：配置里写了 `[machines.vps] assign = false`";
+        for (is_chinese, text) in [(false, english), (true, chinese)] {
+            press(&mut app, KeyCode::Char('M'));
+            write(&mut app, "vps");
+            if is_chinese {
+                ui::in_chinese(|| press(&mut app, KeyCode::Enter));
+            } else {
+                press(&mut app, KeyCode::Enter);
+            }
+            assert!(app.view.status_is_error);
+            assert_eq!(app.view.status, text);
+            assert_eq!(machines(&app), named(&["", "vps"]));
+        }
+        // The one that it has can go elsewhere.
+        app.select_item("S-2");
+        press(&mut app, KeyCode::Char('M'));
+        write(&mut app, "air");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(machines(&app), named(&["", "air"]));
     }
 
     /// The name is registered no more by the time that Enter is pressed.

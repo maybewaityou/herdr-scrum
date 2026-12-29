@@ -18,6 +18,7 @@ use anyhow::{Context, bail, ensure};
 use jiff::Timestamp;
 use serde::Serialize;
 
+use super::assign::guard_start_on;
 use super::bundle::{self, Packed};
 use super::earlier_work::EarlierWork;
 use super::finalize::rev_parse;
@@ -125,17 +126,19 @@ pub fn split_by_place(
 pub fn plan_starts(
     store: &Store,
     board: &Board,
+    config: &Config,
     keys: &[String],
     on: Option<&str>,
     force: bool,
 ) -> anyhow::Result<StartPlan> {
-    plan_with(store, board, keys, on, force, |_| Ok(()))
+    plan_with(store, board, config, keys, on, force, |_| Ok(()))
 }
 
 /// The same for whoever has an `also` that an item has to pass.
 fn plan_with(
     store: &Store,
     board: &Board,
+    config: &Config,
     keys: &[String],
     on: Option<&str>,
     force: bool,
@@ -152,8 +155,15 @@ fn plan_with(
     };
     let items = load_items(store, board, keys, |item| {
         match place(item) {
-            Some(machine) => guard_elsewhere(store, board, link.as_ref(), item, &machine, force)?,
-            None => guard_start_anywhere(store, board, item, force)?,
+            Some(machine) => {
+                guard_elsewhere(store, board, config, link.as_ref(), item, &machine, force)?;
+            }
+            None => {
+                guard_start_anywhere(store, board, item, force)?;
+                if let Some(link) = &link {
+                    guard_start_on(config, &item.key, &link.name)?;
+                }
+            }
         }
         also(item)
     })?;
@@ -196,6 +206,7 @@ fn guard_registered(link: &HubLink, machine: &str) -> Result<(), StoreError> {
 fn guard_elsewhere(
     store: &Store,
     board: &Board,
+    config: &Config,
     link: Option<&HubLink>,
     item: &Item,
     machine: &str,
@@ -215,7 +226,8 @@ fn guard_elsewhere(
             StoreError::BoardNotShared(key).into()
         });
     }
-    Ok(guard_registered(link, machine)?)
+    guard_registered(link, machine)?;
+    Ok(guard_start_on(config, &item.key, machine)?)
 }
 
 /// Refuse items for a Machine that is known to be Offline, without asking the Hub. For a dry run,
@@ -599,7 +611,15 @@ fn try_dispatch(
     let item = |store: &Store| -> anyhow::Result<Item> {
         let item = store.get_item(board.id, key)?;
         let item = item.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        guard_elsewhere(store, board, link.as_ref(), &item, machine, options.force)?;
+        guard_elsewhere(
+            store,
+            board,
+            config,
+            link.as_ref(),
+            &item,
+            machine,
+            options.force,
+        )?;
         Ok(item)
     };
     let before = item(store)?;

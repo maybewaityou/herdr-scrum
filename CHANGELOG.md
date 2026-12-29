@@ -482,6 +482,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
   is kept there at `refs/scrum/kept/`, and the history says where. A machine with an older version
   does not start such an item, and you are told to update it. `item start --json` has the new
   field `earlier_work`.
+- `,` on the board opens the config file of this computer in your editor, also on the board of
+  another machine. What you have changed counts as soon as you are back. If there is a mistake
+  in the file, the board keeps the settings it has and says in which line it is; if a setting
+  only counts when the board opens, such as the theme, it says that too. Without a file you get
+  a template, which is only kept if you change it. `edit_config` under `[keys]` changes the key;
+  if you had bound another action to `,`, that one keeps it. For this and for everything else
+  that opens an editor, the first of `nvim`, `vim` and `vi` that is installed opens if neither
+  `$VISUAL` nor `$EDITOR` is set. It was always `vi`.
+- `[machines.NAME]` in the `config.toml` of the main machine says which machines get new items. With
+  `assign = false`, no item can be assigned to that machine or started on it, and what waits for it
+  in the start queue is up to you; what is at work there goes on. `priority`, from 1 to 5, is only
+  shown so far. `hub status`, `doctor` and the list of `M` show both.
 
 ### Changed
 

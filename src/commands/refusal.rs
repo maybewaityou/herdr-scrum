@@ -159,6 +159,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
             "; `boards share` shares it, and `item edit {key} --clear-machine` cancels the \
              assignment"
         ),
+        Refusal::StartExcluded { .. } => {
+            "; `item start --on NAME` starts it on another machine".to_string()
+        }
         Refusal::MachineOffline { .. } => {
             "; `item start --queue` waits until it is back, and `--on NAME` starts it on another \
              machine"
@@ -177,6 +180,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
             format!("; `item show {key}` says when it has")
         }
         Refusal::OnMainMachine { .. }
+        | Refusal::MachineExcluded { .. }
         | Refusal::DispatchEnded { .. }
         | Refusal::CodeElsewhere { .. }
         | Refusal::StartArchived { .. }
