@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::your_turns;
 use crate::config::Config;
-use crate::domain::{Board, Sprint, SprintProgress, Status};
+use crate::domain::{Board, SharedBoard, Sprint, SprintProgress, Status};
 use crate::store::{Store, StoreError};
 
 #[derive(Debug, Clone)]
@@ -16,6 +16,8 @@ pub struct BoardOverview {
     pub blocked: u32,
     /// The keys of the items that wait for the human.
     pub your_turns: HashSet<String>,
+    /// Set if other Machines can see the board.
+    pub shared: Option<SharedBoard>,
 }
 
 /// This only reads, so it leaves out what opening the board would change, such as the
@@ -35,6 +37,7 @@ pub fn board_overview(
         in_progress: store.count_items_in_status(board.id, Status::InProgress)?,
         blocked: store.count_items_in_status(board.id, Status::Blocked)?,
         your_turns: your_turns(store, &board, config)?,
+        shared: store.shared_board(board.id)?,
         board,
     })
 }

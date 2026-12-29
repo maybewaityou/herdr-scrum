@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use super::Store;
 use super::boards::is_there;
 use super::error::StoreError;
+use super::shared_boards::shared_board;
 use crate::domain::Board;
 
 const ON_THE_BOARD: &str = "board_id = ?1";
@@ -12,7 +13,7 @@ const ON_AN_ITEM: &str = "item_id IN (SELECT id FROM item WHERE board_id = ?1)";
 
 /// Every table with rows of a board, and which of them are those of the board `?1`.
 /// A row comes before the one that it refers to.
-const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
+pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("auto_review", ON_AN_ITEM),
     ("item_review", ON_AN_ITEM),
     ("item_finalize", ON_AN_ITEM),
@@ -33,13 +34,19 @@ const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("product_goal", ON_THE_BOARD),
     ("facilitator_mark", ON_THE_BOARD),
     ("board_workspace", ON_THE_BOARD),
+    ("shared_board", ON_THE_BOARD),
     ("board", "id = ?1"),
 ];
 
-/// Refuse to delete a board while somebody works on its items, or if it is gone.
+/// Refuse to delete a board while somebody works on its items, while other Machines see it,
+/// or if it is gone.
 fn guard_unused(conn: &Connection, board: &Board) -> Result<(), StoreError> {
     if !is_there(conn, board)? {
         return Err(StoreError::BoardNotFound(board.slug.clone()));
+    }
+    // Nobody could tell the Hub any more to delete what it has of the board.
+    if shared_board(conn, board.id)?.is_some() {
+        return Err(StoreError::BoardShared(board.slug.clone()));
     }
     // A step of Automatic Review is named only if no round says more about it.
     let mut stmt = conn.prepare(
@@ -96,7 +103,7 @@ impl Store {
 
     /// Delete a board with all that belongs to it alone, in one transaction. Refused
     /// while an item is linked to an agent, is being checked, reviewed or merged, or
-    /// waits to be merged.
+    /// waits to be merged, and while the board is shared.
     ///
     /// Returns `false` and deletes nothing if another process has written anything since
     /// the store was at `version` (see [`Self::data_version`]). What the caller has read
@@ -118,7 +125,7 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
@@ -127,11 +134,11 @@ mod tests {
     use crate::store::{FirstStep, NewMerge, NewQueuedStart, NewReport};
 
     /// The tables whose rows are not those of a board. Deleting one leaves them alone.
-    const OF_NO_BOARD: [&str; 3] = ["hub", "machine", "unreachable_session"];
+    pub(in super::super) const OF_NO_BOARD: [&str; 3] = ["hub", "machine", "unreachable_session"];
 
     /// A board with at least one row in every table that has any. The foreign keys show which rows
     /// belong to it, so the ids need not be told from those of other boards.
-    fn board_with_everything(store: &mut Store, slug: &str) -> Board {
+    pub(in super::super) fn board_with_everything(store: &mut Store, slug: &str) -> Board {
         let board = store
             .get_or_create_board(slug, slug, None)
             .expect("a board");
@@ -152,15 +159,16 @@ mod tests {
                    SELECT {id}, 'S-2', 'task', 'child', 'backlog', id, '', '', '' FROM new_item;
                  INSERT INTO item_dependency SELECT id, last_insert_rowid(), '' FROM new_item;
                  INSERT INTO follow_up (item_id, text, source, created_at, state, filed_id)
-                   SELECT id, 'later', 'reviewer', '', 'filed', last_insert_rowid()
+                   SELECT id, 'later', 'reviewer', '', 'filed',
+                          (SELECT id FROM item WHERE board_id = {id} AND key = 'S-2')
                    FROM new_item;
                  INSERT INTO item_event (item_id, at, kind) SELECT id, '', 'moved' FROM new_item;
                  INSERT INTO item_check (item_id, requested_at, state)
                    SELECT id, '', 'passed' FROM new_item;
                  INSERT INTO item_finalize (item_id, agent, token, requested_at, state)
-                   SELECT id, 'merger', '', '', 'completed' FROM new_item;
+                   SELECT id, 'merger', 'secret-merge', '', 'completed' FROM new_item;
                  INSERT INTO item_review (item_id, reviewer_agent, token, requested_at, state)
-                   SELECT id, 'reviewer', '', '', 'approved' FROM new_item;
+                   SELECT id, 'reviewer', 'secret-review', '', 'approved' FROM new_item;
                  INSERT INTO auto_review (item_id, requested_at, step, review_id)
                    SELECT id, '', 'approved', last_insert_rowid() FROM new_item;
                  INSERT INTO queued_start (item_id, agent_kind, herdr_socket, queued_at, state)
@@ -168,6 +176,7 @@ mod tests {
                  INSERT INTO product_goal (board_id, text, created_at) VALUES ({id}, 'win', '');
                  INSERT INTO facilitator_mark VALUES ({id}, 'standup', 'today', '');
                  INSERT INTO board_workspace VALUES ({id}, 'socket', 'w9');
+                 INSERT INTO shared_board (board_id, hub_board_id) VALUES ({id}, 'b_{slug}');
                  DROP TABLE new_sprint;
                  DROP TABLE new_item;"
             ))
@@ -176,7 +185,7 @@ mod tests {
     }
 
     /// Every row of every table, as text.
-    fn contents(store: &Store) -> BTreeMap<String, Vec<String>> {
+    pub(in super::super) fn contents(store: &Store) -> BTreeMap<String, Vec<String>> {
         let strings = |sql: &str| -> Vec<String> {
             let mut stmt = store.conn.prepare(sql).expect(sql);
             let columns = stmt.column_count();
@@ -202,6 +211,7 @@ mod tests {
     }
 
     fn delete(store: &mut Store, board: &Board) -> Result<bool, StoreError> {
+        store.unshare_board(board.id)?;
         let version = store.data_version()?;
         store.delete_board(board, version)
     }
@@ -226,6 +236,25 @@ mod tests {
         assert!(delete(&mut store, &board).expect("delete"));
 
         assert_eq!(contents(&store), before);
+    }
+
+    /// The Hub would go on showing it to the other Machines.
+    #[test]
+    fn a_shared_board_is_not_deleted() {
+        let mut store = store();
+        let board = board_with_everything(&mut store, "demo");
+        let before = contents(&store);
+        let version = store.data_version().expect("version");
+        for refused in [
+            store.guard_board_unused(&board),
+            store.delete_board(&board, version).map(|_| ()),
+        ] {
+            let is_shared =
+                matches!(&refused, Err(StoreError::BoardShared(slug)) if slug == "demo");
+            assert!(is_shared, "{refused:?}");
+        }
+        assert_eq!(contents(&store), before);
+        assert!(delete(&mut store, &board).expect("delete"));
     }
 
     #[test]

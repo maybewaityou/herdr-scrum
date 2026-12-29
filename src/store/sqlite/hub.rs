@@ -118,6 +118,8 @@ impl Store {
     /// Record what the Hub has said to the Machine `machine_id`, which this computer is.
     /// Whatever kept it from asking is over with that.
     ///
+    /// Nothing is written if that is [the same](HubLink::is_the_same) as a moment ago.
+    ///
     /// Somebody may have ended the connection while the Hub was asked. Then this does
     /// nothing and returns `false`.
     pub fn record_hub_contact(
@@ -127,6 +129,10 @@ impl Store {
         can_invite: bool,
         machines: &[Machine],
     ) -> Result<bool, StoreError> {
+        let known = self.hub()?.filter(|hub| hub.machine_id == machine_id);
+        if known.is_some_and(|hub| hub.is_the_same(name, can_invite, machines, Timestamp::now())) {
+            return Ok(true);
+        }
         let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE hub SET name = ?2, can_invite = ?3, listed_at = ?4,
@@ -155,11 +161,13 @@ impl Store {
         Ok(())
     }
 
-    /// Forget the connection and all Machines. `false` if there was none.
+    /// Forget the connection, all Machines and which boards were shared through it. `false`
+    /// if there was none.
     pub fn forget_hub(&mut self) -> Result<bool, StoreError> {
         let tx = self.write_tx()?;
         let forgotten = tx.execute("DELETE FROM hub", [])? > 0;
         tx.execute("DELETE FROM machine", [])?;
+        tx.execute("DELETE FROM shared_board", [])?;
         tx.commit()?;
         Ok(forgotten)
     }

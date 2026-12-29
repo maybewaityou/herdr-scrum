@@ -108,7 +108,8 @@ pub(super) fn describe(status: &TimerStatus) -> String {
     format!("on ({}, every minute; {last_run})", status.scheduler)
 }
 
-fn ago(age: SignedDuration) -> String {
+/// An age that can be less than a minute.
+pub(super) fn ago(age: SignedDuration) -> String {
     if age.as_secs() < 60 {
         format!("{}s", age.as_secs().max(0))
     } else {
@@ -167,7 +168,8 @@ fn check_in() -> anyhow::Result<()> {
         // The sync has said so, and without the database nobody knows of a connection.
         return Ok(());
     };
-    hub::check_in(&mut store, &config)
+    // If it is wanted again sooner than in a minute, that is not up to the timer.
+    hub::check_in(&mut store, &config).map(|_| ())
 }
 
 fn herdr_is_not_running(error: &anyhow::Error) -> bool {

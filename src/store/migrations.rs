@@ -222,6 +222,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 36 {
         conn.execute_batch(SCHEMA_V36)?;
+        conn.pragma_update(None, "user_version", 36)?;
+    }
+
+    if version < 37 {
+        conn.execute_batch(SCHEMA_V37)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -984,5 +989,26 @@ CREATE TABLE IF NOT EXISTS machine (
   program_version TEXT,
   last_seen_at TEXT,
   online INTEGER NOT NULL
+);
+"#;
+
+/// v37 (M16) records which boards this computer shares through the Hub, as their Main
+/// Machine. `hub_board_id` is what the Hub calls such a board. `copied_at` is when the
+/// newest copy was made that the Hub has, and `copied_sha256` says what is in it, so that no
+/// second one is sent with the same. `problem` is why there is no newer one although
+/// somebody waits for it: since `failed_at`, and until the next attempt at `retry_at`.
+///
+/// Whether a board is shared is between this computer and the Hub, so it is not backed up
+/// or restored: a restored board is another one, and the human has not shared it.
+const SCHEMA_V37: &str = r#"
+CREATE TABLE IF NOT EXISTS shared_board (
+  board_id INTEGER PRIMARY KEY REFERENCES board(id),
+  hub_board_id TEXT NOT NULL,
+  copied_at TEXT,
+  copied_sha256 TEXT,
+  problem TEXT,
+  failed_at TEXT,
+  retry_at TEXT,
+  CHECK((problem IS NULL) = (failed_at IS NULL) AND (problem IS NULL) = (retry_at IS NULL))
 );
 "#;

@@ -1,0 +1,184 @@
+//! Which boards this computer shares, and how it goes with the copies of them.
+
+use jiff::Timestamp;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use super::error::StoreError;
+use super::{Store, parse_rfc3339};
+use crate::domain::{CopyProblem, SharedBoard};
+
+const SHARED_BOARDS: &str =
+    "SELECT s.*, b.slug FROM shared_board s JOIN board b ON b.id = s.board_id";
+
+fn map_shared_board(row: &Row<'_>) -> rusqlite::Result<SharedBoard> {
+    let time = |column: &str| -> rusqlite::Result<Option<Timestamp>> {
+        let text: Option<String> = row.get(column)?;
+        Ok(text.as_deref().and_then(parse_rfc3339))
+    };
+    let problem: Option<String> = row.get("problem")?;
+    let times = time("failed_at")?.zip(time("retry_at")?);
+    Ok(SharedBoard {
+        board_id: row.get("board_id")?,
+        slug: row.get("slug")?,
+        hub_id: row.get("hub_board_id")?,
+        copied_at: time("copied_at")?,
+        copied_sha256: row.get("copied_sha256")?,
+        problem: problem
+            .zip(times)
+            .map(|(text, (at, retry_at))| CopyProblem { text, at, retry_at }),
+    })
+}
+
+pub(super) fn shared_board(
+    conn: &Connection,
+    board_id: i64,
+) -> Result<Option<SharedBoard>, StoreError> {
+    let mut stmt = conn.prepare_cached(&format!("{SHARED_BOARDS} WHERE s.board_id = ?1"))?;
+    Ok(stmt.query_row([board_id], map_shared_board).optional()?)
+}
+
+impl Store {
+    /// Those of which this computer is the Main Machine, in the order of their slugs.
+    pub fn shared_boards(&self) -> Result<Vec<SharedBoard>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(&format!("{SHARED_BOARDS} ORDER BY b.slug"))?;
+        let boards = stmt.query_map([], map_shared_board)?;
+        Ok(boards.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `None` if the board is not shared.
+    pub fn shared_board(&self, board_id: i64) -> Result<Option<SharedBoard>, StoreError> {
+        shared_board(&self.conn, board_id)
+    }
+
+    /// Record that the board is shared, as `hub_id`. What is known about its copies stays
+    /// if the Hub knew the board by that id before.
+    pub fn share_board(&mut self, board_id: i64, hub_id: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO shared_board (board_id, hub_board_id) VALUES (?1, ?2)
+             ON CONFLICT (board_id) DO UPDATE SET
+               copied_at = CASE WHEN hub_board_id = ?2 THEN copied_at END,
+               copied_sha256 = CASE WHEN hub_board_id = ?2 THEN copied_sha256 END,
+               hub_board_id = ?2, problem = NULL, failed_at = NULL, retry_at = NULL",
+            params![board_id, hub_id],
+        )?;
+        Ok(())
+    }
+
+    /// Record that the board is not shared any more. `false` if it was not.
+    pub fn unshare_board(&mut self, board_id: i64) -> Result<bool, StoreError> {
+        let delete = "DELETE FROM shared_board WHERE board_id = ?1";
+        Ok(self.conn.execute(delete, [board_id])? > 0)
+    }
+
+    /// Record that the Hub has a copy of the board from `at`, with this in it. It does
+    /// nothing if the board was unshared meanwhile.
+    pub fn record_copy(
+        &mut self,
+        board: &SharedBoard,
+        at: Timestamp,
+        sha256: &str,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE shared_board
+             SET copied_at = ?3, copied_sha256 = ?4,
+                 problem = NULL, failed_at = NULL, retry_at = NULL
+             WHERE board_id = ?1 AND hub_board_id = ?2",
+            params![board.board_id, board.hub_id, at.to_string(), sha256],
+        )?;
+        Ok(())
+    }
+
+    /// Record why the Hub has no newer copy of the board, or that this does not matter now.
+    pub fn record_copy_problem(
+        &mut self,
+        board: &SharedBoard,
+        problem: Option<&CopyProblem>,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE shared_board SET problem = ?3, failed_at = ?4, retry_at = ?5
+             WHERE board_id = ?1 AND hub_board_id = ?2",
+            params![
+                board.board_id,
+                board.hub_id,
+                problem.map(|problem| &problem.text),
+                problem.map(|problem| problem.at.to_string()),
+                problem.map(|problem| problem.retry_at.to_string()),
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::store::sqlite::test_support::*;
+
+    fn at(second: i64) -> Timestamp {
+        Timestamp::from_second(1_800_000_000 + second).expect("a time")
+    }
+
+    #[test]
+    fn a_shared_board_keeps_what_is_known_of_its_copies() {
+        let mut store = store();
+        let board = board(&mut store);
+        let shared = |store: &Store| store.shared_board(board.id).expect("look up");
+        assert_eq!(shared(&store), None);
+        assert!(!store.unshare_board(board.id).expect("unshare"));
+
+        store.share_board(board.id, "b_1").expect("share");
+        let new = SharedBoard {
+            board_id: board.id,
+            slug: "demo".to_string(),
+            hub_id: "b_1".to_string(),
+            ..SharedBoard::default()
+        };
+        assert_eq!(shared(&store), Some(new.clone()));
+        assert_eq!(
+            store.shared_boards().expect("list"),
+            std::slice::from_ref(&new)
+        );
+
+        store.record_copy(&new, at(1), "abc").expect("record");
+        let copied = shared(&store).expect("shared");
+        assert_eq!(copied.copied_at, Some(at(1)));
+        assert_eq!(copied.copied_sha256.as_deref(), Some("abc"));
+        let problem = copied.failed(at(5), "no answer".to_string(), true);
+        store
+            .record_copy_problem(&copied, Some(&problem))
+            .expect("record");
+        let failed = shared(&store).expect("shared");
+        assert_eq!(failed.problem, Some(problem));
+        assert_eq!(failed.copied_at, Some(at(1)));
+        store.record_copy_problem(&failed, None).expect("record");
+        assert_eq!(shared(&store), Some(copied.clone()));
+
+        store.share_board(board.id, "b_1").expect("once more");
+        assert_eq!(shared(&store), Some(copied));
+        // The Hub has none of the board that it now has in its place.
+        store.share_board(board.id, "b_2").expect("again");
+        store.record_copy(&new, at(9), "late").expect("too late");
+        let again = shared(&store).expect("shared");
+        assert_eq!((&*again.hub_id, again.copied_at), ("b_2", None));
+
+        assert!(store.unshare_board(board.id).expect("unshare"));
+        assert_eq!(shared(&store), None);
+    }
+
+    /// Without the token, nothing can be sent for it any more.
+    #[test]
+    fn a_connection_that_ends_takes_the_shared_boards_along() {
+        let mut store = store();
+        let board = board(&mut store);
+        connect_to_sample_hub(&mut store);
+        store.share_board(board.id, "b_1").expect("share");
+        // A new code for the same Hub.
+        connect_to_sample_hub(&mut store);
+        assert_eq!(store.shared_boards().expect("list").len(), 1);
+        store.forget_hub().expect("forget");
+        assert_eq!(store.shared_boards().expect("list"), []);
+    }
+}

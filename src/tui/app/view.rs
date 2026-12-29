@@ -20,7 +20,8 @@ use super::targets::Targets;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
     DodStatus, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine, Message,
-    Presence, QueuedStart, ReviewState, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, Status,
+    Presence, QueuedStart, ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress,
+    SprintSnapshot, Status,
 };
 use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{BoardOverview, KeptText, SprintPlan, StandupReport};
@@ -491,6 +492,8 @@ pub struct BoardView {
     pub machines: BTreeSet<String>,
     /// The connection of this computer to the Hub, which knows all Machines there are.
     pub hub: Option<HubLink>,
+    /// Set if the board is shared with those.
+    pub shared: Option<SharedBoard>,
     pub filter: String,
     pub filter_mode: bool,
     /// The column that the human was in before the filter being typed selected

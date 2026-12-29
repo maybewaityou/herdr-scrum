@@ -48,6 +48,7 @@ mod rework;
 mod screen;
 mod scripts;
 mod sessions;
+mod shared_boards;
 mod sprints;
 mod start;
 mod start_queue;

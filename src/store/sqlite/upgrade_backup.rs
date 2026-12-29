@@ -62,13 +62,16 @@ fn remove_leftover(partial: &Path) -> Result<(), StoreError> {
     }
 }
 
+fn copy(conn: &Connection, to: &Path) -> Result<(), StoreError> {
+    copy_into(conn, &mut Connection::open(to)?)
+}
+
 /// Copy the database as of one moment. Unlike a copy of the file, this includes
 /// what other processes have committed to the WAL but not yet to the file, and
 /// nothing that they commit in the meantime.
-fn copy(conn: &Connection, to: &Path) -> Result<(), StoreError> {
-    let mut target = Connection::open(to)?;
+pub(super) fn copy_into(conn: &Connection, target: &mut Connection) -> Result<(), StoreError> {
     // All pages in one step, because the source is only locked within a step.
-    match Backup::new(conn, &mut target)?.step(-1)? {
+    match Backup::new(conn, target)?.step(-1)? {
         StepResult::Done => Ok(()),
         _ => Err(std::io::Error::other("the database is locked by another process").into()),
     }

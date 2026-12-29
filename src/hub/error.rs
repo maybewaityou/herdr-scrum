@@ -34,11 +34,20 @@ pub enum HubError {
     )]
     MachineNameTaken,
 
-    #[error("another machine shares this board already; join it here, or unshare it there first")]
+    #[error(
+        "another machine already shares a board with this name; run `herdr-scrum boards unshare` \
+         for it there first"
+    )]
     AlreadyShared,
 
     #[error("a file that belongs to this is not completely uploaded yet; upload it first")]
     FileIncomplete,
+
+    /// Its SHA-256 is not the one that it was asked for by.
+    #[error(
+        "the file that the hub has sent is damaged; the machine that it is from has to send it again"
+    )]
+    DamagedFile,
 
     #[error("the hub has had too many requests from this computer; try again in a minute")]
     TooManyRequests,
@@ -112,6 +121,7 @@ impl HubError {
             | Self::MachineNameTaken
             | Self::AlreadyShared
             | Self::FileIncomplete
+            | Self::DamagedFile
             | Self::Certificate(_)
             | Self::Refused { .. }
             | Self::NotAHub(_) => false,
@@ -138,6 +148,7 @@ impl HubError {
             Self::MachineNameTaken => "machine_name_taken",
             Self::AlreadyShared => "already_shared",
             Self::FileIncomplete => "file_incomplete",
+            Self::DamagedFile => "damaged_file",
             Self::TooManyRequests => "too_many_requests",
             Self::Unavailable(_) => "unavailable",
             Self::Unreachable(_) => "unreachable",
@@ -200,11 +211,12 @@ mod tests {
             ),
             (
                 from("ALREADY_SHARED", 409),
-                "unshare it there",
+                "for it there first",
                 false,
                 false,
             ),
             (from("FILE_INCOMPLETE", 412), "upload it", false, false),
+            (HubError::DamagedFile, "send it again", false, false),
             (from("TOO_MANY_REQUESTS", 429), "in a minute", true, false),
             (from("INTERNAL_SERVER_ERROR", 500), "HTTP 500", true, false),
             (from("SOMETHING", 503), "HTTP 503", true, false),
