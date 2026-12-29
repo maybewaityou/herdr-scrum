@@ -178,8 +178,9 @@ fn escalate(
     Ok(())
 }
 
-/// Tell the human of the Machines that have been Offline for too long while items of the
-/// board are being worked on there, or wait to be started there. The items stay as they are, and so does their history.
+/// Tell the human of the Machines that have been Offline for too long while items of the board
+/// are being worked on there, or wait to be started there. The items stay as they are, and so
+/// does their history.
 fn report_offline_machines(
     store: &mut Store,
     board: &Board,
