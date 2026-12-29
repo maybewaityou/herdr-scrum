@@ -469,7 +469,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   item back, or close or cancel its sprint, the saved commits go on its branch, and a machine
   that is online then sends its last state as well. Files that Git ignores are never sent, and no
   more than 16 MB at a time; `hub status` says what was left out. Both machines need this version.
-  The database moves to schema v51.
+  The database moves to schema v52.
 - `[wip_limits.machines]` gives a machine a limit of its own for In Progress, such as
   `mini = 2`. This computer can be named there as well.
 - `item start --queue`, and `s` on the board, take items that other machines work on, also
