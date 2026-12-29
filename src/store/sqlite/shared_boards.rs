@@ -115,6 +115,7 @@ impl Store {
 mod tests {
     use super::*;
 
+    use crate::store::migrations;
     use crate::store::sqlite::test_support::*;
 
     fn at(second: i64) -> Timestamp {
@@ -180,5 +181,27 @@ mod tests {
         assert_eq!(store.shared_boards().expect("list").len(), 1);
         store.forget_hub().expect("forget");
         assert_eq!(store.shared_boards().expect("list"), []);
+    }
+
+    #[test]
+    fn migration_v37_gives_a_database_that_was_in_use_its_shared_boards() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("open");
+        let board = board(&mut store);
+        store
+            .conn
+            .execute_batch("DROP TABLE shared_board; PRAGMA user_version = 36;")
+            .expect("downgrade");
+        drop(store);
+
+        let mut store = Store::open(&path).expect("open again");
+        store.share_board(board.id, "b_1").expect("share");
+        assert_eq!(store.shared_boards().expect("list").len(), 1);
+        let version = migrations::schema_version(&store.conn).expect("the version");
+        assert!(
+            version > 36,
+            "it would be upgraded again each time, and without a backup"
+        );
     }
 }
