@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::Serialize;
 
+use super::live_connection;
 use crate::config::Config;
 use crate::domain::{
     BlockedBy, Board, EventKind, Item, ItemEvent, Sprint, SprintState, Status, Wording,
@@ -60,6 +61,7 @@ pub fn enforce_timebox(
     };
     if config.sprint.auto_close {
         let summary = store.close_sprint_with_goal(board.id, None, None)?;
+        live_connection::wake(store);
         return Ok(Some(TimeboxOutcome::Closed(Box::new(summary))));
     }
     Ok(Some(TimeboxOutcome::Overdue {

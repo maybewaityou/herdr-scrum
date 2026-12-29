@@ -2,18 +2,18 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 
 use super::dialogs::selected_text;
-use super::i18n::{fill, lasted_label, tr};
+use super::i18n::{fill, lasted_label, tr, translate};
 use super::theme::{machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{centered_rect_fixed, clear_popup, discard_question, draw_popup_list};
 use crate::domain::facilitator::{OfflineWork, offline_work};
 use crate::domain::{Item, Presence};
-use crate::tui::app::{BoardView, Lasted, MachineChoice, MachinePicker, Modal};
+use crate::tui::app::{BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog};
 
 /// Stands before the name of a Machine.
 pub(super) const MACHINE_MARK: &str = "▣ ";
@@ -209,13 +209,49 @@ pub(super) fn draw_machines(
     );
 }
 
+/// Ask whether an item is to be taken back, and say what that comes to.
+pub(super) fn draw_take_back(frame: &mut Frame, dialog: &TakeBackDialog, area: Rect) {
+    let width = area.width.saturating_sub(4).min(72);
+    let inner_width = usize::from(width.saturating_sub(2));
+    let key = &dialog.item_key;
+    let mut lines = Vec::new();
+    match &dialog.there {
+        Some(there) => {
+            let question = fill("Take back {} from {}?", &[key, &there.machine]);
+            lines.push(Line::styled(
+                question,
+                Style::default().fg(yellow()).add_modifier(Modifier::BOLD),
+            ));
+            let lasted = |time| lasted_label(Lasted::of(time));
+            for point in there.consequences(lasted) {
+                lines.push(Line::from(""));
+                lines.push(Line::from(translate(&point)));
+            }
+        }
+        None => lines.push(Line::from(fill(
+            "{} is not at another machine any more.",
+            &[key],
+        ))),
+    }
+    let lines = wrapped(lines, inner_width);
+    let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let popup = centered_rect_fixed(width, height.min(area.height), area);
+    clear_popup(frame, popup);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(format!(" {} ", tr("Take back")));
+    frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use jiff::{SignedDuration, Timestamp};
 
-    use crate::domain::HubLink;
+    use crate::domain::{HubLink, Presence};
+    use crate::service::take_back::TakeBack;
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
@@ -335,6 +371,82 @@ mod tests {
                 "old · 没有登记"
             ]
         );
+    }
+
+    /// All that the question about S-1 says, without its frame and line breaks.
+    fn question(there: Option<TakeBack>, locale: Locale) -> String {
+        let mut view = sample_view();
+        let there = |item| there.map(|there| TakeBack { item, ..there });
+        view.take_back = Some(TakeBackDialog {
+            item_key: "S-1".to_string(),
+            there: there(view.items[0].clone()),
+        });
+        TEST_LOCALE.set(Some(locale));
+        let cells = screen_cells(120, 40, |frame| draw(frame, &view));
+        TEST_LOCALE.set(None);
+        // The popup is 72 columns wide and in the middle.
+        let rows = cells.iter().map(|row| row[24..96].concat());
+        let rows = rows.skip_while(|row| !row.starts_with('╭')).skip(1);
+        let rows = rows.take_while(|row| !row.starts_with('╰'));
+        let rows: Vec<String> = rows
+            .map(|row| row.trim_matches(['│', ' ']).to_string())
+            .filter(|row| !row.is_empty())
+            .collect();
+        rows.join(if locale == Locale::Zh { "" } else { " " })
+    }
+
+    #[test]
+    fn the_question_says_where_the_machine_is_and_where_the_commits_stay() {
+        let there = |presence, has_reported| {
+            let item = sample_view().items.remove(0);
+            Some(TakeBack::sample(item, presence, has_reported))
+        };
+        let offline = Presence::Offline(SignedDuration::from_mins(12));
+        for (there, locale, parts) in [
+            (
+                there(Presence::Online, false),
+                Locale::En,
+                [
+                    "Take back S-1 from mini?",
+                    "mini is online, and the agent there",
+                    "They stay on mini, on the branch scrum/demo/s-1.",
+                ],
+            ),
+            (
+                there(offline, true),
+                Locale::En,
+                [
+                    "mini has been offline for 12m.",
+                    "Once mini hears of this, it stops the agent.",
+                    "Commits since the last report have not come back. They stay on mini",
+                ],
+            ),
+            (
+                there(Presence::Online, false),
+                Locale::Zh,
+                [
+                    "收回 S-1（现在在 mini 上）？",
+                    "mini 在线",
+                    "它们留在 mini 的分支 scrum/demo/s-1 上",
+                ],
+            ),
+            (
+                there(offline, true),
+                Locale::Zh,
+                [
+                    "mini 已离线 12分钟",
+                    "停下 Agent",
+                    "留在 mini 的分支 scrum/demo/s-1 上",
+                ],
+            ),
+        ] {
+            let text = question(there, locale);
+            for part in parts {
+                assert!(text.contains(part), "no {part:?} in {text}");
+            }
+        }
+        let over = question(None, Locale::En);
+        assert_eq!(over, "S-1 is not at another machine any more.");
     }
 
     #[test]

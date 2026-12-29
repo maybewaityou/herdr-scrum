@@ -106,6 +106,7 @@ impl Herdr {
             .stdout(answer.try_clone()?)
             .stderr(answer)
             .process_group(0);
+        self.choose_session(&mut shell);
         let mut running = match Running::spawn(&mut shell) {
             Ok(running) => running,
             // For example because the text is too long for a command.
@@ -131,6 +132,7 @@ mod tests {
 
     use std::path::Path;
 
+    use crate::config::TEST_HERDR_BIN;
     use crate::process::{assert_gone, pid_in, with_enough_time};
     use crate::test_script::write_script;
 
@@ -185,6 +187,13 @@ mod tests {
         }
         record.forget();
         assert_eq!(outcome(record.read("3")), "not begun");
+
+        let session = "#!/bin/sh\n[ $HERDR_SOCKET_PATH = /other.sock ]\n";
+        write_script(dir.path().join("herdr"), session);
+        TEST_HERDR_BIN.set(dir.path().join("herdr").to_string_lossy().into_owned());
+        let other = Herdr::in_session("/other.sock");
+        let done = other.prompt_within("dev", "go on", "4", &record, None, LONG);
+        assert_eq!(outcome(done), "delivered");
 
         let nowhere = PromptRecord::new(dir.path().join("missing/answer"));
         let herdr = herdr(dir.path(), "#!/bin/sh\ntouch \"$0.called\"\n");

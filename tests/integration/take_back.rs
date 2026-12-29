@@ -1,0 +1,350 @@
+//! `item take-back`: an item returns from another machine, which may be offline, against a
+//! stand-in for the hub. No command dispatches one yet, so the databases get what is there
+//! once the agent has started.
+
+use std::fs;
+
+use jiff::SignedDuration;
+use rusqlite::Connection;
+use serde_json::{Value, json};
+
+use crate::common::*;
+use crate::joined_boards::{LiveConnection, Machines, herdr_log, json_of, open_board, refused};
+use crate::messages::send;
+use crate::test_dispatch::{AGENT, PANE, TestDispatch, dispatched, received};
+use crate::watch::Home;
+
+const BRANCH: &str = "scrum/demo/s-1";
+
+/// The computers `mac`, `mini` and `vps`. S-1 of `mac` is at `mini`, whose agent has made one
+/// commit there and is about to make another one.
+struct Three {
+    machines: Machines,
+    vps: Home,
+    dispatch: TestDispatch,
+    mac_live: LiveConnection,
+}
+
+fn database(home: &Home) -> Connection {
+    Connection::open(home.path("state/scrum.db")).expect("open database")
+}
+
+impl Three {
+    fn new() -> Self {
+        let (machines, [mac_live, _]) = Machines::joined();
+        let mac = &machines.mac;
+        let vps = Home::new();
+        let code = mac.ok(&["hub", "invite", "vps"]);
+        vps.ok(&["hub", "connect", code.trim()]);
+        machines.clone_for(&vps, &[]);
+        vps.ok(&["boards", "join"]);
+
+        mac.ok(&["item", "move", "S-1", "ready"]);
+        let dispatch = dispatched(&database(mac), "S-1", "mini");
+        let mini = &machines.mini;
+        arrives(mini, &dispatch);
+        let worktree = mini.path("worktree").display().to_string();
+        let demo = mini.path("demo");
+        git_run(&demo, &["worktree", "add", "-q", "-b", BRANCH, &worktree]);
+        let commit = ["commit", "--quiet", "--allow-empty", "-m", "not sent yet"];
+        git_run(&mini.path("worktree"), &commit);
+        fs::write(mini.path("worktree/draft.txt"), "half").expect("write");
+        Self {
+            machines,
+            vps,
+            dispatch,
+            mac_live,
+        }
+    }
+
+    fn mac(&self) -> &Home {
+        &self.machines.mac
+    }
+
+    fn mini(&self) -> &Home {
+        &self.machines.mini
+    }
+
+    /// Something from the agent at `mini` comes to `mac` now.
+    fn comes_late(&self, number: usize, kind: &str, more: Value) {
+        let mut payload = self.dispatch.payload();
+        let more = more.as_object().expect("an object").clone();
+        payload.as_object_mut().expect("an object").extend(more);
+        let id = send(&self.machines.hub, self.mac(), number, kind, &payload);
+        wait_until("mac has dealt with it", || {
+            let messages = self.machines.hub.messages();
+            messages.iter().any(|it| it.id == id && it.is_done)
+        });
+    }
+
+    /// `mini` has stopped its agent and nothing else, and kept what the agent has made.
+    fn wait_for_mini(&self) {
+        let mini = self.mini();
+        let close = format!("pane close {PANE}");
+        wait_until("mini has let go of the item", || {
+            local_item(mini) == ("ready".to_string(), None)
+        });
+        assert_eq!(closed(mini), [close]);
+        let subject = git(&mini.path("demo"), &["log", "-1", "--format=%s", BRANCH]);
+        assert_eq!(subject.trim(), "not sent yet");
+        let draft = fs::read_to_string(mini.path("worktree/draft.txt"));
+        assert_eq!(draft.expect("the worktree"), "half");
+    }
+}
+
+/// The item of the dispatch is on the joined board of `home`, and its agent is at work.
+fn arrives(home: &Home, dispatch: &TestDispatch) {
+    let database = database(home);
+    let add = "INSERT INTO item (board_id, key, kind, title, status, created_at, updated_at)
+               SELECT board_id, ?1, 'task', 'work', 'ready', '', '' FROM joined_board";
+    database.execute(add, [&dispatch.key]).expect("the item");
+    received(&database, dispatch);
+    let log = herdr_log(home);
+    list_agents(
+        &log,
+        &[(AGENT, PANE, "working"), ("other", "w1:p2", "idle")],
+    );
+    add_pane(&log, PANE, "w1:t1", "");
+}
+
+/// The status and the pane of S-1 in the database of this computer. Its commands show the
+/// board of `mac`.
+fn local_item(home: &Home) -> (String, Option<String>) {
+    let select = "SELECT status, pane_id FROM item WHERE key = 'S-1'";
+    let item = database(home).query_row(select, [], |row| Ok((row.get(0)?, row.get(1)?)));
+    item.expect("the item")
+}
+
+/// All that Herdr on this computer was told to close.
+fn closed(home: &Home) -> Vec<String> {
+    let log = fs::read_to_string(herdr_log(home)).unwrap_or_default();
+    let close = log.lines().filter(|line| line.contains(" close "));
+    close.map(str::to_string).collect()
+}
+
+/// `item start` for S-1 with an agent on this computer.
+fn start(home: &Home) -> Value {
+    let mut start = home.command(&["item", "start", "S-1", "--json"]);
+    let output = start.env("FAKE_HERDR_LOG", herdr_log(home)).output();
+    let output = output.expect("run herdr-scrum");
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("json")
+}
+
+fn item(home: &Home) -> Value {
+    json_of(home, &["item", "show", "S-1", "--json"])
+}
+
+#[test]
+fn an_item_comes_back_from_a_machine_that_is_online() {
+    let three = Three::new();
+    let _mini_live = LiveConnection::of(three.mini());
+    let mac = three.mac();
+    // The list of the machines is from before `mini` was there again.
+    wait_until("mac knows that mini is online", || {
+        let status = json_of(mac, &["hub", "status", "--json"]).to_string();
+        status.contains("mini") && !status.contains(r#""online":false"#)
+    });
+
+    let says = mac.ok(&["item", "take-back", "S-1"]);
+
+    for part in [
+        "S-1 is taken back from mini\n",
+        "The agent is stopped. Its worktree and its branch stay on mini.",
+        "They stay on mini, on the branch scrum/demo/s-1.",
+        "S-1 goes back to Ready.",
+    ] {
+        assert!(says.contains(part), "no {part:?} in {says}");
+    }
+    let shown = item(mac);
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["item"]["machine"], Value::Null);
+    assert_ne!(shown["item"]["always_worktree"], true);
+    let history = shown["events"].as_array().expect("the history");
+    let taken_back = history.iter().filter(|it| it["kind"] == "taken_back");
+    let notes: Vec<&Value> = taken_back.map(|it| &it["note"]).collect();
+    assert_eq!(notes, ["taken back from mini"]);
+    three.wait_for_mini();
+
+    let again = refused(mac, &["item", "take-back", "S-1"]);
+    assert!(again.contains("S-1 is not at another machine"), "{again}");
+}
+
+#[test]
+fn an_item_starts_here_while_its_machine_is_offline_and_what_comes_late_has_no_effect() {
+    let three = Three::new();
+    let mac = three.mac();
+    let hub = &three.machines.hub;
+    hub.last_seen("mini", SignedDuration::from_mins(12));
+    let taken = json_of(mac, &["item", "take-back", "S-1", "--json"]);
+    assert_eq!(
+        (&taken["key"], &taken["status"]),
+        (&json!("S-1"), &json!("ready"))
+    );
+
+    // No commits have come back, so it starts as the board says.
+    let started = start(mac);
+    assert_eq!(started["workspace_mode"], "shared");
+    let before = item(mac);
+    assert_eq!(before["item"]["status"], "in_progress");
+
+    // The agent there does not know yet that nobody waits for it.
+    three.comes_late(
+        1,
+        "status",
+        json!({ "agent": "blocked", "note": "which key?" }),
+    );
+    three.comes_late(
+        2,
+        "report",
+        json!({ "summary": "done", "head": "1f0c5b0d" }),
+    );
+    assert_eq!(item(mac)["item"], before["item"]);
+    assert_eq!(item(mac)["events"], before["events"]);
+    assert_eq!(local_item(three.mini()).0, "in_progress");
+
+    let _mini_live = LiveConnection::of(three.mini());
+    three.wait_for_mini();
+    assert_eq!(item(mac)["item"], before["item"]);
+}
+
+#[test]
+fn an_item_goes_to_a_third_machine_after_it_was_taken_back() {
+    let three = Three::new();
+    let mac = three.mac();
+    mac.ok(&["item", "take-back", "S-1"]);
+    let next = dispatched(&database(mac), "S-1", "vps");
+    arrives(&three.vps, &next);
+    let _live = [three.mini(), &three.vps].map(LiveConnection::of);
+
+    three.wait_for_mini();
+
+    three.comes_late(
+        1,
+        "report",
+        json!({ "summary": "done", "head": "1f0c5b0d" }),
+    );
+    let shown = item(mac);
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["item"]["machine"], "vps");
+    // The agent there goes on.
+    let at_work = ("in_progress".to_string(), Some(PANE.to_string()));
+    assert_eq!(local_item(&three.vps), at_work);
+    assert_eq!(closed(&three.vps), [""; 0]);
+}
+
+/// Work that has come back is not lost: the next agent goes on with it, in a worktree.
+#[test]
+fn an_item_whose_commits_have_come_back_goes_on_with_its_branch() {
+    let three = Three::new();
+    let mac = three.mac();
+    let demo = mac.path("demo");
+    git_run(&demo, &["checkout", "-q", "-b", BRANCH]);
+    git_run(&demo, &["commit", "-q", "--allow-empty", "-m", "reported"]);
+    git_run(&demo, &["checkout", "-q", "main"]);
+    let report = "UPDATE dispatch SET reported_at = started_at";
+    database(mac).execute(report, []).expect("report");
+
+    let says = mac.ok(&["item", "take-back", "S-1"]);
+    assert!(
+        says.contains("Those that were reported are on this computer too."),
+        "{says}"
+    );
+    assert_eq!(item(mac)["item"]["always_worktree"], true);
+    let started = start(mac);
+    assert_eq!(started["workspace_mode"], "worktree");
+    assert_eq!(started["branch"], BRANCH);
+    let log = fs::read_to_string(herdr_log(mac)).expect("the log");
+    let create = log.lines().find(|line| line.starts_with("worktree create"));
+    let create = create.expect("a worktree");
+    // Herdr would cut a new branch from this.
+    assert!(
+        create.contains(BRANCH) && !create.contains("--base"),
+        "{create}"
+    );
+    let subject = git(&demo, &["log", "-1", "--format=%s", BRANCH]);
+    assert_eq!(subject.trim(), "reported");
+}
+
+#[test]
+fn neither_computer_ends_the_connection_while_an_item_is_at_the_other_one() {
+    let three = Three::new();
+    let (mac, mini) = (three.mac(), three.mini());
+    let command = "herdr-scrum --board demo item take-back S-1";
+    for (args, what) in [
+        (
+            &["boards", "unshare"][..],
+            "board demo cannot be unshared yet",
+        ),
+        (&["hub", "revoke", "mini"], "mini cannot be revoked yet"),
+        (
+            &["hub", "disconnect"],
+            "this computer cannot disconnect yet",
+        ),
+    ] {
+        let says = refused(mac, args);
+        for part in [what, "S-1 (In Progress, on mini)", command] {
+            assert!(says.contains(part), "{args:?}: no {part:?} in {says}");
+        }
+    }
+    for args in [&["boards", "leave"][..], &["hub", "disconnect"]] {
+        let says = refused(mini, args);
+        for part in [
+            "demo: S-1; take them back on mac",
+            command,
+            "hub disconnect --force",
+        ] {
+            assert!(says.contains(part), "{args:?}: no {part:?} in {says}");
+        }
+    }
+    assert_eq!(three.machines.hub.machines(), ["mac", "mini", "vps"]);
+    assert_eq!(three.machines.hub.joined("demo"), ["mini", "vps"]);
+
+    // Nobody is at `vps`.
+    mac.ok(&["hub", "revoke", "vps"]);
+
+    // The way out if `mac` never comes back.
+    let mut force = mini.command(&["hub", "disconnect", "--force"]);
+    let output = force.env("FAKE_HERDR_LOG", herdr_log(mini)).output();
+    let output = output.expect("run herdr-scrum");
+    assert!(output.status.success(), "{output:?}");
+    three.wait_for_mini();
+
+    mac.ok(&["item", "take-back", "S-1"]);
+    for args in [&["hub", "revoke", "mini"][..], &["boards", "unshare"]] {
+        mac.ok(args);
+    }
+    drop(three.mac_live);
+    three.machines.mac.ok(&["hub", "disconnect"]);
+}
+
+#[test]
+fn the_board_asks_before_it_takes_an_item_back() {
+    let three = Three::new();
+    let mac = three.mac();
+    three
+        .machines
+        .hub
+        .last_seen("mini", SignedDuration::from_mins(12));
+    mac.configure("[ui]\nrefresh_secs = 1");
+    let mut board = open_board(mac);
+    board.wait_to_see("first on mac");
+    // S-1 is the only item in progress.
+    board.send("/S-1\r");
+    board.send("M");
+    board.wait_to_see("Take back S-1 from mini?");
+    board.wait_to_see("scrum/demo/s-1");
+    board.send("n");
+    board.wait_until("the question is gone", |shown| {
+        !shown.contains("Take back S-1")
+    });
+    assert_eq!(item(mac)["item"]["machine"], "mini");
+
+    board.send("M");
+    board.wait_to_see("Take back S-1 from mini?");
+    board.send("y");
+    board.wait_to_see("S-1 is taken back from mini; it is Ready now");
+    assert_eq!(item(mac)["item"]["status"], "ready");
+    let _mini_live = LiveConnection::of(three.mini());
+    three.wait_for_mini();
+}

@@ -81,6 +81,7 @@ pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
         | Modal::PendingArchive
         | Modal::PendingUnplan
         | Modal::PendingUnlink
+        | Modal::TakeBack
         | Modal::StartForm
         | Modal::LinkForm
         | Modal::PromptForm

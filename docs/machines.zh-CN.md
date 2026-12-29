@@ -271,7 +271,29 @@ S-12: not delivered by mini, the agent is Waiting for Approval: 先提交再继�
 - **Agent。** `item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。
 - **改动。** 提交随[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)一起回到主机。从那时起,`D` 和平时一样[显示它们](review-and-merge.zh-CN.md#查看改动)。在那之前,它会说明代码在哪台机器上。
 
+## 收回工作项
+
+另一台机器正在做的工作项随时可以收回,那台机器离线时也可以:
+
+```bash
+herdr-scrum item take-back S-12
+```
+
+在看板上,选中这个工作项并按 `M`。看板会先说明那台机器是否在线、那里的 Agent 是否在工作,以及提交会留在哪里。
+
+- **工作项立刻回到 Ready**,并取消分配,之后可以在这台电脑或别的机器上启动。在 Review 里的工作项也一样;如果结果没有问题,请改为接受它。正在审核或合并时,要先取消那一步。
+- **另一台机器得知后停下 Agent。** 有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)时只要几秒,没有它时需要一两分钟;机器离线时,等它恢复后再停。在那之前,Agent 的报告不起作用。
+- **没有送回来的提交留在那台机器上**,在工作项的分支里,例如 `scrum/demo/s-12`;worktree 和里面还没有提交的改动也都保留。命令和看板都会写明是哪个分支。
+- 以前送回来过提交时(例如随完工报告一起),下一个 Agent 会接着做:它在 worktree 里从同一个分支开始。没有送回来过时,按看板的设置启动。
+- [关闭或取消冲刺](sprints.zh-CN.md#时间盒范围与流动)时,没有完成的工作项也会收回。手动把工作项移到 Ready 或 Backlog 不会收回它,会被拒绝。
+
+**结束连接之前。** 还有工作项在另一台机器上时,主机上的 `boards unshare`、`hub revoke` 和 `hub disconnect` 会被拒绝,否则这些工作项会一直等一份不会来的报告。那台机器上的 `boards leave` 和 `hub disconnect` 也一样。命令会列出这些工作项,以及要运行什么。`hub revoke` 只看要移除的那台机器上的工作项。
+
+主机或同步服务永远不会恢复时,没有人能收回工作项。这时在另一台机器上运行 `herdr-scrum hub disconnect --force`:它停下这些工作项的 Agent,保留它们的分支。
+
 ## 移除机器
+
+先[收回](#收回工作项)在那台机器上的工作项。
 
 在第一台机器上运行 `hub revoke`,同步服务就不再接受另一台机器的任何请求:
 

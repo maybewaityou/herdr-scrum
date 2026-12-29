@@ -75,6 +75,7 @@ Consequences for agents:
 | `item focus <key> [--json]` | **Human-only**: jump in Herdr to the agent working on the item |
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
+| `item take-back <key>... [--json]` | **Human-only**: [take items back](#machines) from the machine that works on them, all or none |
 | `item start <key>... [--agent KIND] [--dry-run] [--force\|--queue] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue) |
 | `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
 | `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; exits with an error if one fails or the run has no result |
@@ -326,6 +327,19 @@ done; nothing is sent there yet.
   the text of `item list` and `item show` says `(not registered)`, the JSON does not.
 - Events are recorded as `machine_changed`, with a note such as `assigned to mini`,
   `reassigned from mini to studio` or `no longer assigned to studio`.
+- `item take-back KEY...` takes items back from the machine that works on them, whether or not
+  it is online: `S-1 is taken back from mini`. They are Ready and not assigned then, with the
+  event `taken_back`. That machine stops its agent once it hears of it, and commits that it has
+  not sent back stay there, on the branch that the output names. Only the user decides this. With
+  `--json` it returns the item, or a list for several. If one of them is not at another machine
+  (`S-1 is not at another machine`), or is being reviewed or merged, none is taken back.
+- Until then `S-1 has been dispatched to mini; take it back first` refuses to assign or archive
+  the item, to move it to another board, or to Ready or Backlog. `sprint close` and `sprint
+  cancel` take back what is not finished.
+- `boards unshare`, `hub revoke`, `hub disconnect` and, on the other machine, `boards leave` fail
+  as well while items are at another machine. They name the items and the commands that take them
+  back. `hub disconnect --force` on the other machine stops the agents of these items and keeps
+  their branches; it is for when the main machine or the hub is gone for good.
 - Backups, `restore` and `item transfer` keep the assignment.
 
 ### Parent / subtask hierarchy
@@ -695,7 +709,7 @@ in one SQLite transaction.
 | `hub connect CODE\|-` | Connect this computer; `-` reads the code from stdin; only when the user asks |
 | `hub invite NAME` | Register another machine and print its connection code, once; leave it to the user |
 | `hub revoke NAME` | Remove another machine; only when the user asks |
-| `hub disconnect` | Delete the token and the key of this computer, and remove the live connection; only when the user asks |
+| `hub disconnect [--force]` | Delete the token and the key of this computer, and remove the live connection; `--force` gives up the items from other machines; only when the user asks |
 | `hub run` | The live connection, which launchd or systemd runs; agents must not run it |
 | `hub follow [BOARD]` | On a machine that has joined a board: have the Base Branch here follow the main machine now, or say why it stays as it is; happens by itself every minute |
 | `badges` | Publish Herdr pane/workspace tokens |

@@ -58,6 +58,8 @@ fn takes_long(args: &[&str]) -> bool {
 #[derive(Debug, Clone)]
 pub struct Herdr {
     bin: String,
+    /// The socket of the session to ask, if that is not the one of this process.
+    session: Option<String>,
     read_timeout: Duration,
 }
 
@@ -71,7 +73,16 @@ impl Herdr {
     pub fn new() -> Self {
         Self {
             bin: config::herdr_bin_path(),
+            session: None,
             read_timeout: read_timeout(),
+        }
+    }
+
+    /// The session that listens on `socket`, whichever one this process belongs to.
+    pub fn in_session(socket: &str) -> Self {
+        Self {
+            session: Some(socket.to_string()),
+            ..Self::new()
         }
     }
 
@@ -79,11 +90,18 @@ impl Herdr {
         &self.bin
     }
 
+    /// Have `command` ask the session of this client.
+    pub(super) fn choose_session(&self, command: &mut Command) {
+        if let Some(socket) = &self.session {
+            command.env("HERDR_SOCKET_PATH", socket);
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn at(bin: &str) -> Self {
         Self {
             bin: bin.to_string(),
-            read_timeout: read_timeout(),
+            ..Self::new()
         }
     }
 
@@ -538,6 +556,7 @@ impl Herdr {
 
     fn run_output(&self, args: &[&str], timeout: Duration) -> Result<Output, HerdrError> {
         let mut command = Command::new(&self.bin);
+        self.choose_session(&mut command);
         output_within(command.args(args), timeout)?.ok_or_else(|| HerdrError::Timeout {
             command: format!("{} {}", self.bin, args.join(" ")),
             secs: timeout.as_secs(),

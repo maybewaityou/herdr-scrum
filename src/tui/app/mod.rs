@@ -59,6 +59,7 @@ mod rounds_tests;
 mod sprints;
 #[cfg(test)]
 mod status_tests;
+mod take_back;
 mod targets;
 mod view;
 
@@ -77,6 +78,7 @@ pub use self::forms::{
 pub use self::forms::{DropdownTarget, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::machines::{MachineChoice, MachinePicker};
+pub use self::take_back::TakeBackDialog;
 pub use self::targets::{FormField, Target};
 #[cfg(test)]
 pub use self::view::BoardList;
@@ -665,6 +667,7 @@ impl App {
             Err(error) => problems.push(status_text!("start queue: {}", error)),
         }
         problems.extend(self.refresh_round_dialog());
+        problems.extend(self.refresh_take_back());
         self.refresh_start_form();
         match self.store.current_checks(self.board.id) {
             Ok(checks) => self.view.checks = checks,
