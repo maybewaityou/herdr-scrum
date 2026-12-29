@@ -13,10 +13,10 @@ use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{DorConfig, SprintPlannerConfig};
-use crate::domain::{Board, EventKind, Item, ItemKind, NewItem};
+use crate::domain::{Board, Difficulty, EventKind, Item, ItemKind, NewItem};
 use crate::store::{ItemEdit, Store};
 
-use super::planner::{PlannerError, extract_json, new_session_id, run_turn};
+use super::planner::{DIFFICULTY_RULES, PlannerError, extract_json, new_session_id, run_turn};
 
 pub const REFINE_REQUEST: &str =
     "Refine the item now. Reply with ONLY the JSON object described in the instructions.";
@@ -34,6 +34,8 @@ pub struct SplitItem {
     pub kind: Option<String>,
     #[serde(default)]
     pub points: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<Difficulty>,
     #[serde(default)]
     pub acceptance: Option<String>,
     #[serde(default)]
@@ -49,6 +51,8 @@ pub struct Refinement {
     pub acceptance: Option<String>,
     #[serde(default)]
     pub points: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<Difficulty>,
     #[serde(default)]
     pub split: Vec<SplitItem>,
     #[serde(default)]
@@ -88,6 +92,9 @@ pub fn refine_system_prompt(
         prompt.push_str(&format!("Product Goal: {goal}\n"));
     }
     prompt.push_str("\n## Item\n");
+    // Not in `item_context`: whoever only estimates the points is not to go by it.
+    let difficulty = item.difficulty.map_or("(none)", Difficulty::as_str);
+    prompt.push_str(&format!("Difficulty: {difficulty}\n"));
     prompt.push_str(&item_context(item));
     prompt.push_str(
         "\n## Task\n\
@@ -104,6 +111,8 @@ pub fn refine_system_prompt(
             "- The Definition of Ready caps items at {max} points: split anything larger.\n"
         ));
     }
+    prompt.push_str("\n## Difficulty\n");
+    prompt.push_str(DIFFICULTY_RULES);
     prompt.push_str(
         r#"
 Reply with ONLY this JSON object. No markdown fences, no prose:
@@ -111,9 +120,10 @@ Reply with ONLY this JSON object. No markdown fences, no prose:
   "description": "optional improved description or null",
   "acceptance": "- criterion one\n- criterion two",
   "points": 3,
+  "difficulty": "easy|medium|hard",
   "split": [
     { "title": "short imperative title", "kind": "story|task|bug|spike", "points": 2,
-      "acceptance": "- criterion one\n- criterion two", "description": "..." }
+      "difficulty": "easy|medium|hard", "acceptance": "- criterion one\n- criterion two", "description": "..." }
   ],
   "notes": "one or two sentences on risks or open questions"
 }"#,
@@ -179,6 +189,7 @@ pub fn parse_refinement(text: &str) -> anyhow::Result<Refinement> {
             title,
             kind: child.kind,
             points: check_points(child.points, &what)?,
+            difficulty: child.difficulty,
             acceptance: clean(child.acceptance, &format!("{what} acceptance"))?,
             description: clean(child.description, &format!("{what} description"))?,
         });
@@ -187,6 +198,7 @@ pub fn parse_refinement(text: &str) -> anyhow::Result<Refinement> {
         description: clean(raw.description, "description")?,
         acceptance: clean(raw.acceptance, "acceptance")?,
         points: check_points(raw.points, "item")?,
+        difficulty: raw.difficulty,
         split,
         notes: clean(raw.notes, "notes")?,
     })
@@ -203,7 +215,7 @@ pub fn request_refinement(
     parse_refinement(&reply)
 }
 
-/// Write a confirmed refinement back: acceptance and points replace the
+/// Write a confirmed refinement back: acceptance, points and difficulty replace the
 /// item's, the description only fills a missing one, and split items become
 /// backlog children of the refined item.
 pub fn apply_refinement(
@@ -222,6 +234,7 @@ pub fn apply_refinement(
         kind: item.kind,
         priority: item.priority,
         points: refinement.points.or(item.points),
+        difficulty: refinement.difficulty.or(item.difficulty),
         description,
         acceptance: refinement
             .acceptance
@@ -256,6 +269,7 @@ pub fn apply_refinement(
             acceptance: child.acceptance.clone(),
             priority: item.priority,
             points: child.points,
+            difficulty: child.difficulty,
             labels: item.labels.clone(),
             external_ref: None,
             workspace_id: None,
@@ -410,6 +424,66 @@ mod tests {
         assert!(parse_refinement(r#"{"split":[{"title":"x","kind":"epic"}]}"#).is_err());
         assert!(parse_refinement(r#"{"points":500}"#).is_err());
         assert!(parse_refinement("no json").is_err());
+    }
+
+    #[test]
+    fn a_refinement_says_how_hard_the_item_and_its_parts_are() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let mut new = NewItem {
+            kind: ItemKind::Story,
+            title: "sync".to_string(),
+            description: None,
+            acceptance: None,
+            priority: 2,
+            points: None,
+            difficulty: Some(Difficulty::Easy),
+            labels: Vec::new(),
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+            machine: None,
+        };
+        let item = store.create_item(board.id, &new, None).unwrap();
+        new.difficulty = None;
+        let bare = store.create_item(board.id, &new, None).unwrap();
+
+        let prompt = refine_system_prompt(&board, &item, &DorConfig::default(), None);
+        assert!(prompt.contains("\nDifficulty: easy\n"), "{prompt}");
+        assert!(prompt.contains(DIFFICULTY_RULES), "{prompt}");
+        let prompt = refine_system_prompt(&board, &bare, &DorConfig::default(), None);
+        assert!(prompt.contains("\nDifficulty: (none)\n"), "{prompt}");
+        // The points are about something else.
+        let prompt = estimate_system_prompt(&board, &item);
+        assert!(!prompt.to_lowercase().contains("difficulty"), "{prompt}");
+
+        let refinement = parse_refinement(
+            r#"{"difficulty":"hard","split":[{"title":"a","difficulty":"easy"},{"title":"b"}]}"#,
+        );
+        let refinement = refinement.expect("parse");
+        let (refined, parts) = apply_refinement(&mut store, &board, &item, &refinement).unwrap();
+        assert_eq!(refined.difficulty, Some(Difficulty::Hard));
+        let parts: Vec<_> = parts.iter().map(|part| part.difficulty).collect();
+        assert_eq!(parts, [Some(Difficulty::Easy), None]);
+
+        // Without a word about it, the item keeps its own, and the JSON is as before.
+        let silent = parse_refinement(r#"{"points":2,"split":[{"title":"c"}]}"#).expect("parse");
+        assert!(
+            !serde_json::to_string(&silent)
+                .unwrap()
+                .contains("difficulty")
+        );
+        let (kept, _) = apply_refinement(&mut store, &board, &refined, &silent).unwrap();
+        assert_eq!(kept.difficulty, Some(Difficulty::Hard));
+        let error = parse_refinement(r#"{"difficulty":"tricky"}"#).expect_err("a name");
+        let error = error.to_string();
+        assert!(error.contains("`easy`, `medium`, `hard`"), "{error}");
     }
 
     #[test]

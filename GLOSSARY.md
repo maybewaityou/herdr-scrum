@@ -45,6 +45,10 @@ _Avoid_: Merge agent
 One condition that a single item has to meet: a list item in its acceptance criteria, or the whole text if there is no list. The **Reviewer** gives a verdict on each. What every item has to meet is the Definition of Done.
 _Avoid_: Requirement, check, test case
 
+**Difficulty**:
+How hard it is to get an item right: easy, medium or hard. The points say how much work it is, which is something else. The human or the agent that writes an item may leave it out; the item then counts as medium. In Chinese it is 难度, with 简单, 中等 and 困难.
+_Avoid_: Complexity, size, effort, level
+
 **Unsaved Text**:
 What the human wrote in their editor about an item or a Retrospective that could not be saved. It is kept in a file, and the next edit of the same thing goes on from it.
 _Avoid_: Draft, backup, temporary file
@@ -88,6 +92,10 @@ _Avoid_: CI run, build, test run
 **Rework**:
 The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address. An item that is at another **Machine** goes back there; the **Dispatch** goes on.
 _Avoid_: Changes requested, retry, reopen
+
+**Earlier Work**:
+What somebody has done on an item before it is started again: the commits on its branch that the **Base Branch** lacks, and the changes that nobody has committed. The next **Developer Agent** goes on with it, also at another **Machine**. After a **Rework** it is just the work. In Chinese it is 已有的进度.
+_Avoid_: Progress, partial work, checkpoint, WIP
 
 **Your Turn**:
 When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, its **Reviewer** or **Finalizer** is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance**, the merge or a start from the **Start Queue** could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.

@@ -249,6 +249,7 @@ fn made(
         base_commit: dispatch.base.commit,
         setup: config.setup_for(&board.slug).command,
         dry_run: false,
+        earlier_work: None,
         warning: None,
     }
 }

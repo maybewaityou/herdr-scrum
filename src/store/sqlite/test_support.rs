@@ -81,6 +81,7 @@ pub(super) fn new_item(title: &str, points: Option<u32>) -> NewItem {
         acceptance: None,
         priority: 3,
         points,
+        difficulty: None,
         labels: vec!["test".to_string()],
         external_ref: None,
         workspace_id: None,

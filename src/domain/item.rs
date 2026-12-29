@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
+use super::difficulty::Difficulty;
 use super::machine::machine_name;
 use super::status::{ParseStatusError, Status};
 
@@ -93,6 +94,9 @@ pub struct Item {
     pub status: Status,
     pub priority: u8,
     pub points: Option<u32>,
+    /// How hard it is to get right. Only an item of which somebody has said so has it in JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<Difficulty>,
     pub sprint_id: Option<i64>,
     pub workspace_id: Option<String>,
     pub pane_id: Option<String>,
@@ -181,6 +185,7 @@ pub struct NewItem {
     pub acceptance: Option<String>,
     pub priority: u8,
     pub points: Option<u32>,
+    pub difficulty: Option<Difficulty>,
     pub labels: Vec<String>,
     pub external_ref: Option<String>,
     pub workspace_id: Option<String>,
@@ -241,6 +246,8 @@ pub enum DomainError {
     InvalidPriority,
     #[error("points must be between 0 and 100")]
     InvalidPoints,
+    #[error("the difficulty must be one of {}", Difficulty::names())]
+    UnknownDifficulty,
     #[error("the name of a machine must be 1 to 32 lowercase letters, digits or hyphens")]
     InvalidMachineName,
 }

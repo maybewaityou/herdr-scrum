@@ -11,6 +11,10 @@ use super::item::ItemKind;
 /// the Dispatch, which all later messages about it carry.
 pub const START: &str = "start";
 
+/// The format of a [`START`] message with a [`Continue`]. A program that does not know that field
+/// would take no notice of it and begin from scratch. It does not understand this format.
+pub const START_WITH_CONTINUE: u64 = 2;
+
 /// The kinds of the answers to it: the agent is at work, or could not be started.
 pub const STARTED: &str = "started";
 pub const NOT_STARTED: &str = "not_started";
@@ -28,13 +32,16 @@ pub const STOP: &str = "stop";
 /// The arguments for the agent are not in it. Each Machine takes them from its own settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartPayload {
-    /// [`super::MESSAGE_FORMAT`].
+    /// [`super::MESSAGE_FORMAT`], or [`START_WITH_CONTINUE`].
     pub format: u64,
     pub key: String,
     pub item: DispatchedItem,
     /// The branch that the agent works on.
     pub branch: String,
     pub base: Base,
+    /// The Earlier Work that the agent goes on with, if there is any.
+    #[serde(rename = "continue", default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<Continue>,
     /// The kind of the agent, such as `claude`.
     pub agent: String,
     /// The language of the agent: `en`, `zh` or the name of another one.
@@ -63,6 +70,25 @@ pub struct DispatchedItem {
 pub struct Base {
     pub branch: String,
     pub commit: String,
+}
+
+/// The Earlier Work on an item, as the Main Machine has it. The Bundle holds all of it, and
+/// [`Base::commit`] is where it has left the Base Branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Continue {
+    /// The name of the Machine where somebody has worked on it, for the human and the agent.
+    pub from: String,
+    /// Where the branch of the item has to be.
+    pub commit: String,
+    /// The changes that are not committed yet, as a commit on top of `commit`.
+    pub changes: Option<String>,
+}
+
+impl Continue {
+    /// The commit that has all of it.
+    pub fn newest(&self) -> &str {
+        self.changes.as_deref().unwrap_or(&self.commit)
+    }
 }
 
 /// The Definition of Done as the protocol has it: an entry without a check says so. In the
@@ -322,6 +348,16 @@ pub(crate) mod tests {
         assert_eq!(start.definition_of_done[1].check, None);
         let written = serde_json::to_value(&start).expect("write");
         assert_eq!(written, example());
+
+        let mut goes_on = example();
+        goes_on["format"] = json!(START_WITH_CONTINUE);
+        goes_on["continue"] = json!({
+            "from": "macbook-pro",
+            "commit": "9b2d7f3e5a1c4d6e8f0a2b4c6d8e0f1a3b5c7d9e",
+            "changes": null
+        });
+        let read: StartPayload = serde_json::from_value(goes_on.clone()).expect("the example");
+        assert_eq!(serde_json::to_value(&read).expect("write"), goes_on);
 
         // What may be missing is written as `null`, as the protocol has it for a check.
         let bare = StartPayload {

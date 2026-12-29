@@ -29,12 +29,21 @@ pub struct Packed {
 }
 
 /// Write what `branch` has and the other Machine lacks to the file `to`.
+pub fn pack(repo: &Path, branch: &str, theirs: &[String], to: &Path) -> anyhow::Result<Packed> {
+    pack_reference(repo, &format!("refs/heads/{branch}"), theirs, to)
+}
+
+/// The same for any `reference`, by its full name.
 ///
 /// `theirs` are commits that the other Machine has. Those that this repository does not know
 /// say nothing about what is missing there, so they are left out.
-pub fn pack(repo: &Path, branch: &str, theirs: &[String], to: &Path) -> anyhow::Result<Packed> {
-    let branch = format!("refs/heads/{branch}");
-    let commit = line_of(&git(repo, &["show-ref", "--verify", "--hash", &branch])?);
+pub fn pack_reference(
+    repo: &Path,
+    reference: &str,
+    theirs: &[String],
+    to: &Path,
+) -> anyhow::Result<Packed> {
+    let commit = line_of(&git(repo, &["show-ref", "--verify", "--hash", reference])?);
     // Anything else could be an option, or the name of a branch here. The id of another object
     // than a commit counts as unknown too: without that, Git would leave out the object.
     let theirs = theirs.iter().filter(|commit| is_commit_id(commit));
@@ -53,7 +62,7 @@ pub fn pack(repo: &Path, branch: &str, theirs: &[String], to: &Path) -> anyhow::
     let directory = to.parent().context("a Bundle needs a file name")?;
     let file = tempfile::NamedTempFile::new_in(directory)
         .with_context(|| format!("create a file in {}", directory.display()))?;
-    let create = ["bundle", "create", "-", "--ignore-missing", &branch];
+    let create = ["bundle", "create", "-", "--ignore-missing", reference];
     let mut create = command(repo, &[&create, &without[..]].concat());
     create
         .stdin(Stdio::null())

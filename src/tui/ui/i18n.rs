@@ -110,6 +110,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::QueuedStartFailed => "排队启动失败",
         EventKind::Dispatched => "派发",
         EventKind::DispatchFailed => "派发失败",
+        EventKind::OwnWorkKept => "另存已有内容",
         EventKind::Linked => "关联",
         EventKind::Unlinked => "解除关联",
         EventKind::Ranked => "排序",
@@ -755,6 +756,7 @@ translations! {
         "Priority" => "优先级",
         "Sprint" => "冲刺",
         "Points" => "点数",
+        "Difficulty" => "难度",
         "Labels" => "标签",
         "Description" => "描述",
         "Acceptance" => "验收标准",
@@ -774,6 +776,12 @@ translations! {
         "  ({} lines)" => "  （{} 行）",
         "Start {}" => "启动 {}",
         "Review {}" => "审核 {}",
+        // Difficulties
+        "easy" => "简单",
+        "medium" => "中等",
+        "hard" => "困难",
+        "not set" => "未标明",
+        "no difficulty" => "不标难度",
         // Kinds
         "story" => "故事",
         "task" => "任务",
@@ -1456,8 +1464,10 @@ translations! {
         "config.toml, line {}: {}; keeping the previous config" => {
             "config.toml 第 {} 行：{}；沿用之前的配置"
         }
-        "config.toml, line {}: there is no setting `{}`; keeping the previous config" => {
-            "config.toml 第 {} 行：没有 `{}` 这个设置；沿用之前的配置"
+        "there is no setting `{}`" => "没有 `{}` 这个设置",
+        "`[{}]` has no setting `{}`" => "`[{}]` 里没有 `{}` 这个设置",
+        "`[{}]` has no setting `{}`; move it above the first `[...]`" => {
+            "`[{}]` 里没有 `{}` 这个设置，请把它移到第一个 `[...]` 之前"
         }
         "press {} to correct it" => "按 {} 修改",
         "edit the config: {}" => "修改配置：{}",
@@ -1705,6 +1715,18 @@ translations! {
              请先运行 `herdr-scrum boards share`，或按 {} 取消分配"
         }
         // Their notes in the history.
+        "to {} from {} at {}, with the earlier work up to {} and its uncommitted changes" => {
+            "派发给 {}，从 {} 的 {} 开始，带上到 {} 为止的已有进度和没有提交的改动"
+        }
+        "to {} from {} at {}, with the earlier work up to {}" => {
+            "派发给 {}，从 {} 的 {} 开始，带上到 {} 为止的已有进度"
+        }
+        "what was only on this computer is kept at {}" => "只有这台电脑才有的内容保存在 {}",
+        "{} goes on with the commits on {}" => "{} 接着 {} 上的提交做",
+        "{} goes on with the uncommitted changes on {}" => "{} 接着 {} 上没有提交的改动做",
+        "{} goes on with the commits and the uncommitted changes on {}" => {
+            "{} 接着 {} 上的提交和没有提交的改动做"
+        }
         "to {} from {} at {}" => "派发给 {}，从 {} 的 {} 开始",
         "to {} once more, with the commits that it lacked" => "补上缺的提交，再次派发给 {}",
         "{} on {}" => "{}，在 {} 上",

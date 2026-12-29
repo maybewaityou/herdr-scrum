@@ -16,6 +16,7 @@ mod delete_board;
 pub mod diff;
 mod dispatch;
 pub mod dod;
+mod earlier_work;
 pub mod edit;
 pub mod facilitator;
 mod file_lock;

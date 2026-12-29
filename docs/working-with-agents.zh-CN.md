@@ -10,6 +10,25 @@
 
 TUI 在工作线程中执行真正的启动:按下 Start 后启动对话框立即关闭,准备 worktree 和启动 Agent 期间看板保持响应,顶部状态栏显示 `启动中 S-1` 直到关联落地。卡片和详情会显示当前步骤和已用时间,例如 `正在运行 setup… 42 秒`;CLI 则把每一步输出到 stderr。对已在启动中的工作项再次按 Start 会被忽略,SQLite 的关联步骤也会拒绝第二次启动,作为最后一道防线。准备期间编辑了工作项,Agent 会收到新内容;把它移出 Ready,就不会启动 Agent。
 
+### 已有的进度
+
+工作项再次启动时(例如你把它放回了 Ready,或者从另一台机器[收回](machines.zh-CN.md#收回工作项)了它),如果之前已经做过一部分,就不会从头开始:
+
+- **提交**:在它的分支上(例如 `scrum/demo/s-12`),而[基础分支](#基础分支)还没有的;
+- **没有提交的改动**:在它的 worktree 里的。从另一台机器送回来的保存在 `refs/scrum/saved/s-12`,启动时放进 worktree,仍然是没有提交的样子。之前哪些已经暂存,不保留。
+
+新的 Agent 接着做。任务简报写明之前是在哪台机器上做的、在哪里能找到,并要求先看 `git log` 和 `git diff`。工作项被[退回返工](review-and-merge.zh-CN.md#返工rework)过时,退回的原因也在简报里。命令和看板会说明 Agent 接着什么做:
+
+```text
+earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/demo/s-12
+```
+
+- 这样的工作项总是在 [worktree](#worktree) 里启动,即使看板用的是别的工作区模式:只有在那里 Agent 才找得到这个分支。
+- worktree 里的内容不会被覆盖。里面有别的改动,和保存的不一样时,Agent 接着 worktree 里的做,启动时的提示和任务简报写明另一份在哪个引用里。
+- 分支还在这些改动所基于的提交上时,保存的改动才算数。
+
+在[另一台机器](machines.zh-CN.md#在另一台机器上接着做)上启动时,Agent 同样能得到这些内容。
+
 ### 同时启动多个工作项
 
 要同时启动多个工作项,先用 `Space` 标记再按 `s`,或给 `item start` 传入多个 key。这些 Agent 并行启动,类型相同;请使用 `worktree` 模式,避免它们同时修改同一份检出。每一项都必须处于 Ready;用 `item start` 时,依赖还必须已经完成。否则一个都不会启动,错误信息会列出所有不满足条件的项。需要等待的工作项可以[之后自动启动](#排队启动);在看板上按 `s` 时总是可以这样做。开始启动后各项互不影响:失败的项留在 Ready,其余照常运行;TUI 会在状态栏列出失败项,CLI 则以非零状态退出。
@@ -68,7 +87,7 @@ workspace_mode = "shared"   # shared | per-item | worktree
 
 ### `worktree`
 
-设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简报里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出;启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。在 worktree 内,`herdr-scrum` 和看板快捷键使用主检出的看板。只有主检出没有看板,或该 worktree 在旧版本里已经有了自己的看板时,才使用以 worktree 命名的看板;用 `herdr-scrum boards archive <slug>` 归档后者,就会改用仓库的看板。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
+设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简报里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出,新的 Agent [接着里面的内容做](#已有的进度);启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。在 worktree 内,`herdr-scrum` 和看板快捷键使用主检出的看板。只有主检出没有看板,或该 worktree 在旧版本里已经有了自己的看板时,才使用以 worktree 命名的看板;用 `herdr-scrum boards archive <slug>` 归档后者,就会改用仓库的看板。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
 
 ### 提交
 
@@ -137,7 +156,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 # prompt_template_file = "/absolute/path/to/brief.md"
 ```
 
-可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{rework_reasons}`(历次从 Review 退回的原因,没有退回过则为空,见「[返工](review-and-merge.zh-CN.md#返工rework)」)、`{definition_of_done}`(见「[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)」)、`{commit_instructions}`(`worktree` 模式下展开为报告前的步骤,`shared`/`per-item` 模式下为空),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)」)。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加这些步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{rework_reasons}` 或 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
+可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{earlier_work}`(之前已经做过的部分,没有则为空,见「[已有的进度](#已有的进度)」)、`{rework_reasons}`(历次从 Review 退回的原因,没有退回过则为空,见「[返工](review-and-merge.zh-CN.md#返工rework)」)、`{definition_of_done}`(见「[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)」)、`{commit_instructions}`(`worktree` 模式下展开为报告前的步骤,`shared`/`per-item` 模式下为空),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)」)。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加这些步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{earlier_work}`、`{rework_reasons}` 或 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
 
 报告前的步骤是提交工作。完成定义里有带 `check` 的条目时,还会让每个工作项只完整跑一遍校验:Agent 改的过程中只运行和改动有关的测试;配置了[收尾 Agent](review-and-merge.zh-CN.md#接受与合并) 时先合入[基础分支](#基础分支),这样最后合并时通常不用再测;然后运行一次 [`item check`](review-and-merge.zh-CN.md#item-check)。返工消息里也有这些步骤。
 

@@ -53,7 +53,7 @@ fn dispatch(app: &mut App) -> String {
     };
     let dispatched = app.store.in_one_transaction(|handling| {
         let dispatched = handling.dispatch(new)?;
-        handling.record_dispatch(&dispatched, "claude")?;
+        handling.record_dispatch(&dispatched, &start)?;
         Ok(dispatched)
     });
     let id = dispatched.expect("dispatch").id;
@@ -319,6 +319,7 @@ fn dispatched(key: &str, warning: Option<&str>) -> (String, Result<DispatchOutco
         base_commit: "1f0c5b0".to_string(),
         setup: None,
         dry_run: false,
+        earlier_work: None,
         warning: warning.map(str::to_string),
     };
     (key.to_string(), Ok(outcome))

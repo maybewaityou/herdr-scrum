@@ -18,6 +18,10 @@ of the computer that you are looking at.
   warning and use the defaults for everything. A board that is open keeps the settings it has
   and says above the columns in which line the mistake is, until you have corrected it. `doctor`
   says what is wrong as well.
+- Everything below a `[section]` belongs to it, up to the next one. A setting without a section,
+  such as `workspace_mode`, therefore has to be above the first `[...]`. If you insert a section
+  at the start of the file, the settings that follow are no longer in the right place, and the
+  message says which section one of them is in now and where to move it.
 - Commands read the file each time. A board that is open reads `theme`, `locale`, `mouse`,
   `refresh_secs`, `columns` and `details` of `[ui]` only when it opens, and everything else
   again with each refresh. If you change one of these with `,`, the board says that you have to

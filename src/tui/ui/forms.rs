@@ -30,7 +30,7 @@ pub(super) fn draw_new_item_modal(
     area: Rect,
 ) {
     let width = area.width.saturating_sub(8).min(100);
-    let height = area.height.saturating_sub(4).min(13);
+    let height = area.height.saturating_sub(4).min(14);
     let popup = centered_rect_fixed(width, height, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -43,7 +43,7 @@ pub(super) fn draw_new_item_modal(
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(9), Constraint::Length(2)])
+        .constraints([Constraint::Length(10), Constraint::Length(2)])
         .split(inner);
 
     let rows = vec![
@@ -73,6 +73,11 @@ pub(super) fn draw_new_item_modal(
             form.field == NewItemField::Points,
         ),
         form_row(
+            "Difficulty",
+            format!("{} ▾", tr(form.difficulty_label())),
+            form.field == NewItemField::Difficulty,
+        ),
+        form_row(
             "Labels",
             text_value(form, NewItemField::Labels, &form.labels),
             form.field == NewItemField::Labels,
@@ -95,6 +100,7 @@ pub(super) fn draw_new_item_modal(
         NewItemField::Priority,
         NewItemField::Sprint,
         NewItemField::Points,
+        NewItemField::Difficulty,
         NewItemField::Labels,
         NewItemField::Description,
         NewItemField::Acceptance,

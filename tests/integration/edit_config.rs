@@ -134,7 +134,10 @@ fn a_mistake_is_named_in_the_language_of_the_board_and_can_be_corrected() {
     let says = |board: &Screen, text: &str| {
         board.wait_until(text, |shown| shown.replace(' ', "").contains(text));
     };
-    says(&board, "第3行：没有`theem`这个设置；沿用之前的配置·按,修改");
+    says(
+        &board,
+        "第3行：`[ui]`里没有`theem`这个设置；沿用之前的配置·按,修改",
+    );
 
     desk.next("[ui]\nlocale = \"zh\"\ntheme = \"dark\"\n");
     edit(&mut board, ",");

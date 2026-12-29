@@ -19,7 +19,9 @@ use super::machines::{
 };
 use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
 use super::wrap::{clamped, hanging, wrapped};
-use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
+use super::{
+    difficulty_mark, fit_count, fit_line, pending_label, points_label, selection_style, step_label,
+};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, QueuedStart,
@@ -523,6 +525,9 @@ fn card_heading(
             heading.push_span(Span::styled(mark, style.fg(color)));
         }
     }
+    if let Some(mark) = difficulty_mark(item.difficulty) {
+        heading.push_span(Span::styled(format!(" {mark}"), style.fg(gray())));
+    }
 
     // A narrow column gets a shorter form, never a part of a number. The time is the
     // first to go if even the shortest form has no room for it.
@@ -969,8 +974,8 @@ pub(super) mod tests {
 
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        Assignment, AutoReviewStep, HubLink, ItemFinalize, Message, ReviewState, Sprint,
-        SprintState, Status, StopCause, Waiting,
+        Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, Message, ReviewState,
+        Sprint, SprintState, Status, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -2246,6 +2251,59 @@ pub(super) mod tests {
             (9, "  S-5 ✓ …"),
         ] {
             assert_eq!(heading(width), text, "{width}");
+        }
+    }
+
+    #[test]
+    fn a_card_marks_what_is_easy_or_hard_and_nothing_else() {
+        let mut view = two_cards();
+        let marks = [
+            (None, "  S-5 ◎  5pt · P1"),
+            (Some(Difficulty::Easy), "  S-5 ◎ ▽  5pt · P1"),
+            (Some(Difficulty::Medium), "  S-5 ◎  5pt · P1"),
+            (Some(Difficulty::Hard), "  S-5 ◎ ▲  5pt · P1"),
+        ];
+        for (difficulty, text) in marks {
+            view.items[0].difficulty = difficulty;
+            assert_eq!(heading(&view, 40), text, "{difficulty:?}");
+        }
+        // In a narrow column it leaves the numbers their shorter forms.
+        assert_eq!(heading(&view, 16), "  S-5 ◎ ▲ 5pt·P1");
+        assert_eq!(heading(&view, 14), "  S-5 ◎ ▲ 5·P1");
+    }
+
+    #[test]
+    fn the_details_say_how_hard_an_item_is() {
+        let mut view = two_cards();
+        view.selected_col = 2;
+        let screen = |view: &BoardView| {
+            let cells = screen_cells(200, 40, |frame| draw(frame, view));
+            // The second half of a wide character is a cell of its own.
+            cells.concat().concat().replace(' ', "")
+        };
+        for (difficulty, english, chinese) in [
+            (None, "P1·5pt", "P1·5点"),
+            (Some(Difficulty::Easy), "P1·5pt·▽easy", "P1·5点·▽简单"),
+            (Some(Difficulty::Medium), "P1·5pt·medium", "P1·5点·中等"),
+            (Some(Difficulty::Hard), "P1·5pt·▲hard", "P1·5点·▲困难"),
+        ] {
+            view.items[0].difficulty = difficulty;
+            for (locale, text) in [(Locale::En, english), (Locale::Zh, chinese)] {
+                TEST_LOCALE.set(Some(locale));
+                let has = |screen: String, place| match difficulty {
+                    None => assert!(!screen.contains(&format!("{text}·")), "{place}: {screen}"),
+                    Some(_) => assert!(screen.contains(text), "{text} in {place}: {screen}"),
+                };
+                (view.show_details, view.item_detail) = (true, None);
+                has(screen(&view), "the panel");
+                view.show_details = false;
+                view.item_detail = Some(ItemDetailView {
+                    item: view.items[0].clone(),
+                    events: Vec::new(),
+                    scroll: Default::default(),
+                });
+                has(screen(&view), "the full details");
+            }
         }
     }
 

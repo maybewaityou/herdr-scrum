@@ -186,6 +186,7 @@ EOF
         .env("HERDR_PLUGIN_STATE_DIR", &state)
         .env("HERDR_PLUGIN_CONFIG_DIR", &config)
         .env("EDITOR", &editor)
+        .env_remove("VISUAL")
         .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
         .output()
         .expect("run edit");

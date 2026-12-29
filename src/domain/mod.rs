@@ -7,6 +7,7 @@ pub mod base_branch;
 pub mod board;
 pub mod check;
 pub mod completion;
+pub mod difficulty;
 pub mod dispatch;
 pub mod dod;
 pub mod event;
@@ -44,6 +45,7 @@ pub use base_branch::{ReceivedBase, SentBase};
 pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
 pub use completion::{Completion, REPORT, ReportPayload, ReportedCheck};
+pub use difficulty::Difficulty;
 pub use dod::{
     CheckFailure, DodCheckResult, DodEntryStatus, DodItem, DodStatus, Enforce, parse_dod_verdicts,
 };

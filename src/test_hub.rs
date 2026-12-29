@@ -99,6 +99,8 @@ struct State {
     slow: BTreeMap<String, Duration>,
     /// The procedures whose requests wait for the test.
     held: BTreeMap<String, Held>,
+    /// How often [`TestHub::hold`] has begun.
+    holds: usize,
     clock_ahead: SignedDuration,
     requests: Vec<String>,
     /// When each of them came.
@@ -108,8 +110,8 @@ struct State {
     is_closing: bool,
 }
 
-#[derive(Default)]
 struct Held {
+    number: usize,
     /// How many requests wait now, and how many of them may go on.
     waiting: usize,
     let_through: usize,
@@ -558,13 +560,21 @@ impl TestHub {
     }
 
     /// Have each request for `procedure` wait for [`Self::let_through`]. So a test can do
-    /// something while one is on its way, no matter how long that takes.
+    /// something while one is on its way, no matter how long that takes. It counts as called
+    /// only when it goes on.
     pub fn hold(&self, procedure: &str) {
-        let held = Held::default();
-        self.state().held.insert(procedure.to_string(), held);
+        let mut state = self.state();
+        state.holds += 1;
+        let number = state.holds;
+        // Whatever waits already goes on waiting.
+        state.held.entry(procedure.to_string()).or_insert(Held {
+            number,
+            waiting: 0,
+            let_through: 0,
+        });
     }
 
-    /// Whether a request for `procedure` waits.
+    /// Whether a request for `procedure` waits. That can also be one whose sender has given up.
     pub fn holds(&self, procedure: &str) -> bool {
         let state = self.state();
         let held = state.held.get(procedure);
@@ -716,11 +726,14 @@ fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
         thread::sleep(slow);
         shared = state.lock().expect("the state");
     }
-    let mut waits = false;
+    let mut held_by = None;
     while let Some(held) = shared.held.get_mut(&request.procedure) {
-        if !waits {
+        if held_by.is_none() {
             held.waiting += 1;
-            waits = true;
+        }
+        if *held_by.get_or_insert(held.number) != held.number {
+            // That hold is over, and this one is for those that come later.
+            break;
         }
         if held.let_through > 0 {
             held.let_through -= 1;

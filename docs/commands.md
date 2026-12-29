@@ -40,6 +40,7 @@ herdr-scrum --board demo board
 
 # Items
 herdr-scrum item new "Fix login timeout" --points 3
+herdr-scrum item new "Make the sync safe to repeat" --points 5 --difficulty hard
 herdr-scrum item new "Write spike notes" --kind spike --sprint backlog
 herdr-scrum item list
 herdr-scrum item list --status review --json
@@ -86,8 +87,9 @@ herdr-scrum item move --to ready --key S-1 --key S-2
 herdr-scrum item rank S-2 --top
 herdr-scrum item rank S-2 --after S-1
 
-# Filters: kind, label (repeatable), priority, full-text, limit
+# Filters: kind, label (repeatable), priority, difficulty, full-text, limit
 herdr-scrum item list --kind bug --label api --priority 2 --text timeout --limit 20
+herdr-scrum item list --difficulty easy
 herdr-scrum item list --overdue
 
 # Assign items to your other machines (names: lowercase letters, digits, hyphens)
@@ -125,6 +127,8 @@ herdr-scrum item list --include-archived
 
 # Edit fields, or open your editor with no flags
 herdr-scrum item edit S-1 --title "New title" --points 5 --priority 1
+herdr-scrum item edit S-1 --difficulty easy
+herdr-scrum item edit S-1 --clear-difficulty
 herdr-scrum item edit S-1 --external-ref github:owner/repo#123
 herdr-scrum item edit S-1          # opens your editor
 
@@ -260,6 +264,31 @@ herdr-scrum doctor
 `item new` joins the active sprint by default (`--sprint auto`); use `--sprint backlog`
 to keep an item in the product backlog.
 
+### Difficulty
+
+An item can say how hard it is to get right, while its points say how much work it is: a long
+but obvious change is easy, and a short one in concurrent code can be hard.
+
+| Difficulty | When |
+|---|---|
+| `easy` | one look tells how to change it |
+| `medium` | the way to do it is clear, and it takes code and tests |
+| `hard` | it has to be designed first, spans several modules, or involves concurrency, migrations or protocols |
+
+- `--difficulty` sets it with `item new` and `item edit`, and `item edit KEY
+  --clear-difficulty` takes it away. So do the [forms of the board](board.md#forms), and a
+  [plan](sprints.md#plan-a-sprint-from-a-file). Agents that split requirements with the
+  [planner](sprints.md#sprint-planner) or the skill give every item one.
+- You can leave it out. An item without one counts as medium, so `item list --difficulty
+  medium` lists it as well.
+- `item show`, the details and the exports say how hard an item is, and a
+  [card](board.md#cards) marks an easy or a hard one. `item list` has a column `DIFF` if one of
+  the listed items has a difficulty. With `--json`, only an item that has one has the field
+  `difficulty`.
+- It has no effect on points, capacity, velocity, reports or the order of the items.
+- It stays in a [backup](#backup-and-restore) and on [another
+  board](#move-an-item-to-another-board).
+
 ### Move and order items
 
 The state machine is strict: `Ready → In Progress → Review → Done`.
@@ -272,7 +301,7 @@ same, except in Done, which the board sorts by completion time.
 ### Filter the list
 
 `item list` can filter by `--kind`, `--label` (repeatable, all must match),
-`--priority`, `--machine`, `--text` (key, title, description, acceptance, external ref,
+`--priority`, [`--difficulty`](#difficulty), `--machine`, `--text` (key, title, description, acceptance, external ref,
 labels) and `--limit`.
 
 `item list --ready` shows the Ready items that are free to be worked on here: their
@@ -365,7 +394,7 @@ board is skipped by repository auto-resolution (use `--board <slug>` or
 
 `item transfer` copies or moves an item to another board. The new item starts
 in the target board's product backlog and keeps kind, title, description,
-acceptance, priority, points, labels, external ref, due date, estimate,
+acceptance, priority, points, difficulty, labels, external ref, due date, estimate,
 time spent and machine. Links, events, dependencies, hierarchy and sprint membership are
 **not** copied. `--copy` leaves the source visible; without it the source is
 archived (its history stays) and records a `moved_to_board` event. The target

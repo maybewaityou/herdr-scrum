@@ -191,6 +191,9 @@ pub(super) fn print_dispatch(outcome: &DispatchOutcome, is_chosen: bool) {
         );
     }
     println!("agent:     {}", outcome.agent);
+    if let Some(earlier_work) = &outcome.earlier_work {
+        println!("earlier:   {earlier_work}");
+    }
     if let Some(warning) = &outcome.warning {
         println!("warning:   {warning}");
     }

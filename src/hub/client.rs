@@ -493,12 +493,17 @@ pub(super) mod tests {
         // The time is for all requests together.
         assert_eq!(silent.machines(), Err(HubError::TimedOut));
         assert!(begun.elapsed() >= limit);
+        // The hub may be slower than that to take it.
+        while hub.requests().is_empty() {
+            assert!(begun.elapsed() < LIMIT, "it has asked nobody");
+            sleep(Duration::from_millis(5));
+        }
         assert_eq!(hub.requests().len(), 1);
 
         // Not that of a hub that has ended: a process that another test starts at this
         // moment may hold it open for a little longer.
         let nobody = HubUrl::parse("http://127.0.0.1:1").expect("url");
-        let gone = Hub::new(&nobody, &Secret::new(token), limit);
+        let gone = Hub::new(&nobody, &Secret::new(token), LIMIT).without_retries();
         let error = gone.check_in().expect_err("nobody listens");
         assert!(matches!(error, HubError::Unreachable(_)), "{error:?}");
         assert!(error.to_string().contains("refused"), "{error}");

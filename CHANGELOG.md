@@ -473,6 +473,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and `c` on the board, also calls off an item that was sent but has no agent yet; it stays
   assigned. The database moves to schema v49.
 - The history in the details of an item says why a queued start has failed.
+- An item that is started again goes on with what somebody has already done on it, on every
+  machine: the commits on its branch, and the changes that are not committed. Before, an agent
+  here was not told of them, and one on another machine began from scratch. `item start --on` now
+  sends them along, still uncommitted, and leaves the worktree here as it is. The brief says on
+  which machine that was, where to look first, and why the item was returned if it was; a custom
+  one can place this with `{earlier_work}`. Nothing is overwritten: what only the other machine has
+  is kept there at `refs/scrum/kept/`, and the history says where. A machine with an older version
+  does not start such an item, and you are told to update it. `item start --json` has the new
+  field `earlier_work`.
 - `,` on the board opens the config file of this computer in your editor, also on the board of
   another machine. What you have changed counts as soon as you are back. If there is a mistake
   in the file, the board keeps the settings it has and says in which line it is; if a setting
@@ -493,6 +502,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   would be now, and the history says which one the queue chose. An item that you have assigned to a
   machine never goes to another one, and a start that fails is not tried elsewhere. The database
   moves to schema v53.
+- An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
+  in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
+  list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
+  database moves to schema v51.
 
 ### Changed
 
@@ -741,6 +754,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   board shows the warning after `s` and `u` too, in Chinese on a Chinese board. `--queue`
   behaves as before, and an item dispatched to this computer does not warn at `item unblock`
   here, as its main machine keeps the count.
+- If the config file has a name that is no setting, the board, the warning of a command and
+  `doctor` say in which section it is. A setting that has ended up in a section although it
+  belongs to the whole file, as after a section that was inserted at the start, is to be moved
+  above the first `[...]`, and they say that too.
 
 ### Removed
 
@@ -1117,6 +1134,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A command that reads a joined board keeps what the hub has already told it when its three
   seconds are over in the middle of the next question. It only said then that the hub did not
   answer in time.
+- A command that reads a joined board no longer calls it up to date when its three seconds are
+  over while the newest copy is still on its way. It says now that the copy takes longer.
 - Changes to a large shared board reach the other machines within seconds. Now and then they
   took up to a minute, because the main machine waited for machines with a slow connection. These
   now finish the copy that they are getting and go on with the newest, also if one takes several

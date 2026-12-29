@@ -443,6 +443,9 @@ pub fn run_turn(
             match started {
                 Ok(started) => {
                     let _ = writeln!(out, "{} works on {key}", started.agent_name);
+                    if let Some(earlier_work) = &started.earlier_work {
+                        let _ = writeln!(out, "{earlier_work}");
+                    }
                     let left_open = started.left_open.messages();
                     let left_open = left_open.iter().map(ToString::to_string);
                     for warning in started.warning.into_iter().chain(left_open) {

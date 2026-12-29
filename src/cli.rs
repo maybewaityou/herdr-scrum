@@ -1,6 +1,6 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use crate::domain::{ItemKind, Status, machine_name};
+use crate::domain::{Difficulty, ItemKind, Status, machine_name};
 use crate::store::SprintFilter;
 
 /// The version and the commit of this build, such as `0.3.0 (6f2e672)`; see `build.rs`.
@@ -246,6 +246,10 @@ pub struct ItemNewArgs {
     #[arg(long)]
     pub points: Option<u32>,
 
+    /// How hard it is to get right, which is not how much work it is
+    #[arg(long, value_enum)]
+    pub difficulty: Option<DifficultyArg>,
+
     /// Description
     #[arg(long, alias = "description", allow_hyphen_values = true)]
     pub desc: Option<String>,
@@ -333,6 +337,10 @@ pub struct ItemListArgs {
     /// Only this priority (1..=5)
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
     pub priority: Option<u8>,
+
+    /// Only this difficulty. An item without one counts as medium
+    #[arg(long, value_enum)]
+    pub difficulty: Option<DifficultyArg>,
 
     /// Only items assigned to this machine
     #[arg(long, value_name = "NAME", value_parser = machine_name)]
@@ -855,6 +863,14 @@ pub struct ItemEditArgs {
 
     #[arg(long)]
     pub clear_points: bool,
+
+    /// How hard it is to get right, which is not how much work it is
+    #[arg(long, value_enum, conflicts_with = "clear_difficulty")]
+    pub difficulty: Option<DifficultyArg>,
+
+    /// Say nothing about the difficulty any more
+    #[arg(long)]
+    pub clear_difficulty: bool,
 
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
     pub priority: Option<u8>,
@@ -1849,6 +1865,23 @@ impl From<KindArg> for ItemKind {
             KindArg::Bug => ItemKind::Bug,
             KindArg::Spike => ItemKind::Spike,
             KindArg::Improvement => ItemKind::Improvement,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum DifficultyArg {
+    Easy,
+    Medium,
+    Hard,
+}
+
+impl From<DifficultyArg> for Difficulty {
+    fn from(value: DifficultyArg) -> Self {
+        match value {
+            DifficultyArg::Easy => Self::Easy,
+            DifficultyArg::Medium => Self::Medium,
+            DifficultyArg::Hard => Self::Hard,
         }
     }
 }

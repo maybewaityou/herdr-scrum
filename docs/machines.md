@@ -455,7 +455,9 @@ or better the [live connection](facilitator-and-notifications.md#live-connection
 `herdr-scrum watch install` on each. `--on` with the name of this computer starts the item here.
 
 The commits of your base branch that the other machine lacks are sent along, so you need not push
-or pull anything. What is not committed, or only on another branch, stays here.
+or pull anything. So is what somebody [has already done on the
+item](#earlier-work-on-another-machine). Anything else that is not committed, or only on another
+branch, stays here.
 
 **Until its agent works.** The item stays Ready, and its card says `▣ mini · starting`. The
 details and `item show` say for how long. It cannot be started a second time meanwhile, and
@@ -575,6 +577,35 @@ one. Otherwise, and always without `--queue`, items without a machine start on t
   unblock` and `item move KEY review` work on the item as that computer has it, as long as they
   come from the pane of the agent or its worktree. Everybody else there sees the copy.
 
+### Earlier work on another machine
+
+If somebody has already done [a part of the item](working-with-agents.md#earlier-work), all of it
+goes along: the commits on its branch, and the changes that are not committed. The agent there finds
+the same commits and the same changes, still uncommitted, and its brief says to go on with them. The
+command says so, and the history has the commit:
+
+```console
+$ herdr-scrum item start S-12 --on mini
+dispatched S-12 to mini; it stays Ready until its agent has started there
+agent:     claude
+earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/demo/s-12
+...
+```
+
+- **The worktree on the main machine stays as it is.** Its changes are also kept at
+  `refs/scrum/outgoing/s-12` until the item is merged. When the work comes back from the other
+  machine, it takes the place of those changes. If you have changed anything else there meanwhile,
+  the [report has to wait](#what-another-machine-has-finished).
+- **What the other machine already has of the item is not lost.** If its branch or its worktree
+  there has anything that the main machine did not send, that is kept at a reference such as
+  `refs/scrum/kept/s-12-0b0e5c1a` first. The history of the item on that computer and the brief name
+  it. It stays until you delete it there, with `git update-ref -d` and its name.
+- Files that Git ignores do not go along. If one is in the way there, nothing is overwritten: the
+  item does not start, and you hear which file it is.
+- **The other machine has to know about this.** With an older version of herdr-scrum there, the item
+  does not start, and you hear that it has to be updated. Items that nobody has worked on still
+  start.
+
 ### When it does not start
 
 The conditions are those of a start on the main machine. In addition, the other machine has to be
@@ -588,6 +619,7 @@ once](facilitator-and-notifications.md#notifications) why, if
 - `mini` cannot start the agent: the Herdr session is not open, the setup has failed, with the end
   of its output, or the start was interrupted, for example because the computer was switched off.
   An agent that was only half started is closed there;
+- the herdr-scrum at `mini` is too old for what it was sent. Update it there;
 - the hub refuses it, or the commits cannot be sent;
 - the hub has lost the commits before `mini` got them, which it only keeps for a limited time.
 
@@ -596,7 +628,8 @@ seen to the cause, or start it on another machine with `--on`. Only if the clone
 out to lack commits that the work builds on, they are sent once more without you.
 
 If you start an item there again, the new start counts. An earlier agent of the item is closed
-there, and the next one goes on with what is in the worktree.
+there. The next one goes on with [what the main machine has of the
+item](#earlier-work-on-another-machine), or, if that has nothing, with what is in the worktree there.
 
 ## What another machine has finished
 
@@ -746,9 +779,10 @@ online, whether the agent there is at work and where its commits stay.
   name the branch.
 - If you start the item on the same machine again, the next agent there goes on with all of that,
   and the commits come with its report.
-- If commits have come back before, for example with a report, the next agent goes on with them:
-  it starts in a worktree on the same branch. If not, the item starts as the settings of the
-  board say.
+- If commits have come back before, for example with a report, the next agent [goes on with
+  them](working-with-agents.md#earlier-work), here or on [any
+  machine](#earlier-work-on-another-machine). On the machine that has more, that is kept next to
+  them. If nothing has come back, the item starts as the settings of the board say.
 - When you [close or cancel a sprint](sprints.md#timebox-scope-and-flow), its unfinished items are
   taken back as well. Moving an item to Ready or Backlog by hand does not take it back, and is
   refused.

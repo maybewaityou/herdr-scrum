@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 51;
+pub const SCHEMA_VERSION: i64 = 53;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -299,6 +299,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 51 {
         add_columns(conn, SCHEMA_V51_COLUMNS)?;
         conn.pragma_update(None, "user_version", 51)?;
+    }
+
+    if version < 53 {
+        add_columns(conn, SCHEMA_V53_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 53)?;
     }
 
     Ok(())
@@ -1392,8 +1397,12 @@ const SCHEMA_V49_COLUMNS: &[(&str, &str, &str)] = &[("shared_board", "machine_id
 /// restored.
 const SCHEMA_V50_COLUMNS: &[(&str, &str, &str)] = &[("machine", "without_live_since", "TEXT")];
 
-/// v51 (M16) records whether the Start Queue is to choose the Machine of an item. That was decided
+/// v51 adds how hard an item is to get right, as [`crate::domain::Difficulty`] names it. NULL
+/// says that nobody has told. A backup has it with the rest of the item.
+const SCHEMA_V51_COLUMNS: &[(&str, &str, &str)] = &[("item", "difficulty", "TEXT")];
+
+/// v53 (M16) records whether the Start Queue is to choose the Machine of an item. That was decided
 /// when the item was queued: those that wait since before that start on this computer. Like the
 /// rest of the table, this is not backed up or restored.
-const SCHEMA_V51_COLUMNS: &[(&str, &str, &str)] =
+const SCHEMA_V53_COLUMNS: &[(&str, &str, &str)] =
     &[("queued_start", "anywhere", "INTEGER NOT NULL DEFAULT 0")];

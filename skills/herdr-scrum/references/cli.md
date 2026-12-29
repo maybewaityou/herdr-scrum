@@ -63,7 +63,7 @@ Consequences for agents:
 | Command | Purpose |
 |---|---|
 | `item new <title> [flags]` | Create an item |
-| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--machine NAME] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
+| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--difficulty D] [--machine NAME] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
 | `item show <key> [--json]` | One item with its Base Branch, plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
 | `item move <key> review (--summary TEXT\|--summary-file FILE) [--follow-up TEXT ...] [--json]` | Move to Review with a Completion Report, and leave [follow-ups](#follow-ups) |
@@ -94,7 +94,7 @@ Consequences for agents:
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
-| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal |
+| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal |
 | `item estimate <key> [--runs N] [--json]` | Independent planner estimates with range/median; never writes points |
 | `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
 | `item unarchive <key> [--json]` | Make an archived item visible again |
@@ -104,6 +104,9 @@ Consequences for agents:
 - `--kind story|task|bug|spike|improvement` (default `task`; `improvement` = retrospective action)
 - `--priority 1..5` (default `3`, lower number is higher priority)
 - `--points N`
+- `--difficulty easy|medium|hard`: how hard it is to get right, not how much work it is. An
+  item without one counts as `medium`, and its JSON has no `difficulty`. `SKILL.md` says how
+  to judge it
 - `--desc TEXT` (alias `--description`; may start with `-`)
 - `--accept TEXT` (alias `--acceptance`; may start with `-`). Each Markdown list item
   is one criterion for the reviewer, the whole text if it has no list
@@ -122,8 +125,8 @@ the item out of the sprint.
 
 ### `item edit` flags
 
-`--title`, `--kind`, `--points`, `--clear-points`, `--priority`, `--desc`,
-`--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
+`--title`, `--kind`, `--points`, `--clear-points`, `--difficulty`,
+`--clear-difficulty`, `--priority`, `--desc`, `--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
 `--clear-labels`, `--external-ref`, `--clear-external-ref`, `--parent KEY`,
 `--clear-parent`, `--machine NAME`, `--clear-machine`, `--due`, `--clear-due`,
 `--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
@@ -158,6 +161,13 @@ another reason: as `start_failed` for `item start` and `item rework`, and as
 
 One worktree of a repository is created at a time. A start waits for the others, for ten
 minutes at most, and fails with `another worktree of ... is still being created` after that.
+
+If somebody has already done a part of the item, the new agent goes on with it: with the
+commits on its branch that the base branch lacks, and with changes that are not committed, in
+its worktree or at `refs/scrum/saved/s-12`. Its brief says where that was done and where to
+look. `earlier_work` in the JSON says what it goes on with, and is `null` otherwise. Such an
+item starts in a worktree in every `workspace_mode`. If the worktree has other changes than the
+saved ones, it stays as it is, and `warning` names the reference of the others.
 
 #### Start queue
 
@@ -244,6 +254,10 @@ the main machine of a [shared board](#hub) that the other one has joined.
 
 - The other machine gets the text of the item, the commit of the base branch here with the
   commits that it lacks, and the Definition of Done, `setup` and language of this computer.
+- What somebody has already done on the item goes along as well, with the changes that are not
+  committed. The worktree here stays as it is; its changes are also kept at
+  `refs/scrum/outgoing/s-12`. What only the other machine has of the item is kept there, at
+  `refs/scrum/kept/s-12-...`, and its history there says so (`own_work_kept`).
 - The conditions are those of a start here. It is also refused if the machine is offline, has
   not joined the board or gets [no new items](#machines), or if the item is on its way already
   (`S-1 has been dispatched to mini; take it back first`). Nothing is started then. With
@@ -251,7 +265,7 @@ the main machine of a [shared board](#hub) that the other one has joined.
   only for this computer.
 - The command does not wait for the agent. It prints `dispatched S-1 to mini; ...`, and with
   `--json` an object with `key`, `machine`, `dispatch`, `agent`, `branch`, `base_branch`,
-  `base_commit`, `setup`, `dry_run` and `warning`.
+  `base_commit`, `setup`, `dry_run`, `earlier_work` and `warning`.
 - The item stays Ready until its agent is at work. Meanwhile `dispatch` in `item show --json` has
   `id`, `machine`, `base`, `dispatched_at`, `started_at` (`null` until then) and
   `reported_at`; `item list --json` has the same for such items only. `item move KEY in-progress`
@@ -259,7 +273,10 @@ the main machine of a [shared board](#hub) that the other one has joined.
 - If nobody there picks it up within two minutes, or the agent cannot start, the item stays
   Ready with a `dispatch_failed` event whose note says why, and waits for the human. Nothing is
   tried again.
-- Events: `dispatched` (`to mini from main at 1f0c5b0`), then `started` (`scrum-shop-s-12 on
+- A machine with an older herdr-scrum cannot go on with earlier work. Its `dispatch_failed` says
+  `mini does not understand it; update herdr-scrum there`: tell the user.
+- Events: `dispatched` (`to mini from main at 1f0c5b0`, and `, with the earlier work up to
+  9b2d7f3` if there is any), then `started` (`scrum-shop-s-12 on
   mini`) or `dispatch_failed`.
 - `--dry-run` says what would be sent, and does not ask the hub.
 
@@ -378,7 +395,7 @@ if needed.
 `item transfer S-1 --to-board other --copy` creates a copy in the target
 board's product backlog; without `--copy` the source is archived instead
 (history stays) and records `moved_to_board`. Copied fields: kind, title,
-description, acceptance, priority, points, labels, external ref, due date,
+description, acceptance, priority, points, difficulty, labels, external ref, due date,
 estimate, time spent and machine. Links, events, dependencies, hierarchy and sprint
 membership are not copied. The target board must exist and must not be
 archived; same-board transfers are rejected.
@@ -640,6 +657,8 @@ that; archiving is the way to merely hide a board.
 - `--kind story|task|bug|spike|improvement`
 - `--label TEXT` (repeatable; every label must match)
 - `--priority 1..5`
+- `--difficulty easy|medium|hard`; `medium` includes the items without one. The table has a
+  column `DIFF` if one of the listed items has a difficulty
 - `--text QUERY` matches key, title, description, acceptance, external ref and
   labels
 - `--limit N`
@@ -745,6 +764,7 @@ in one SQLite transaction.
       "kind": "story|task|bug|spike|improvement",
       "priority": 1,
       "points": 3,
+      "difficulty": "easy|medium|hard",
       "labels": ["api"],
       "description": "...",
       "acceptance": "- one list item\n- per criterion",
@@ -761,6 +781,8 @@ in one SQLite transaction.
   length.
 - `items` is required and must contain 1..=100 entries. `title` is required.
   `kind` defaults to `task`, `priority` to 3, and points may be omitted.
+- `difficulty` is optional, but give each item one. Without it, or with `null`, a new item has
+  none and a reused one keeps its own; `"none"` takes that away.
 - `existing_key` is optional. Set it to a backlog item key (for example
   `"S-3"`) to move that item into the sprint instead of creating a duplicate.
   Only keys from `item list --sprint backlog` are valid; an unknown key aborts
@@ -797,9 +819,10 @@ in one SQLite transaction.
   passed explicitly.
 - An existing document gets a `-2`, `-3`, … suffix.
 - New items are attached to the sprint in the `backlog` status, matching the
-  TUI planner. Reused items keep their fields, except for a `machine` in the plan, and
-  get `sprint_id` set in the same transaction.
-- Dry-run output includes `mode` and each item's `existing_key` and `machine`.
+  TUI planner. Reused items keep their fields, except for a `machine` or a `difficulty` in
+  the plan, and get `sprint_id` set in the same transaction.
+- Dry-run output includes `mode` and each item's `existing_key` and `machine`, and its
+  `difficulty` if the plan has one.
 - `--dry-run --json` returns:
 
 ```json

@@ -3,6 +3,7 @@
 
 use crate::domain::dispatch::StartPayload;
 use crate::domain::{Incoming, NewItem, Outcome};
+use crate::service::bundle::is_commit_id;
 use crate::store::{Handling, StoreError};
 
 pub(super) fn handle(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
@@ -30,7 +31,8 @@ pub(super) fn handle(message: &Incoming, handling: &Handling<'_>) -> Result<Outc
 }
 
 /// Whether there can be such an item. Its key becomes part of a command, and its branch is
-/// moved to where the work begins: neither may be anything else.
+/// moved to where the work begins: neither may be anything else. The commits of Earlier Work
+/// become arguments for Git.
 fn is_possible(start: &StartPayload) -> bool {
     let number = start.key.strip_prefix("S-").unwrap_or_default();
     let is_key = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
@@ -41,6 +43,7 @@ fn is_possible(start: &StartPayload) -> bool {
         title: item.title.clone(),
         priority: item.priority,
         points: item.points,
+        difficulty: None,
         description: None,
         acceptance: None,
         labels: Vec::new(),
@@ -55,7 +58,11 @@ fn is_possible(start: &StartPayload) -> bool {
         goal_item: false,
         machine: None,
     };
-    is_key && is_branch && new.validate().is_ok()
+    let are_commits = start.continues.as_ref().is_none_or(|work| {
+        let changes = work.changes.as_deref();
+        is_commit_id(&work.commit) && changes.is_none_or(is_commit_id)
+    });
+    is_key && is_branch && are_commits && new.validate().is_ok()
 }
 
 #[cfg(test)]
@@ -141,6 +148,41 @@ mod tests {
         assert_eq!(answer["reason"], "the board is not joined there any more");
     }
 
+    /// The same with Earlier Work, of which these are the uncommitted changes.
+    fn going_on(changes: serde_json::Value) -> Incoming {
+        let mut message = message();
+        message.payload["format"] = json!(2);
+        message.payload["continue"] = json!({
+            "from": "air",
+            "commit": "5e0f7a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f",
+            "changes": changes,
+        });
+        message
+    }
+
+    /// An earlier version ignores what it does not know. So the format says that there is more.
+    #[test]
+    fn only_a_start_may_have_the_format_with_earlier_work() {
+        assert!(Handlers.knows(START, 1) && Handlers.knows(START, 2));
+        assert!(!Handlers.knows(START, 3));
+        assert!(Handlers.knows("rework", 1) && !Handlers.knows("rework", 2));
+        assert!(Handlers.knows("agent", 1) && !Handlers.knows("agent", 2));
+
+        for changes in [
+            json!(null),
+            json!("9b2d7f3e5a1c4d6e8f0a2b4c6d8e0f1a3b5c7d9e"),
+        ] {
+            let (mut store, board) = mini();
+            let message = going_on(changes.clone());
+            assert_eq!(handle(&mut store, &message), Outcome::Done);
+            let item = store.get_item(board, "S-1").unwrap().expect("the item");
+            let received = store.received_dispatch(item.id).unwrap();
+            let work = received.expect("a dispatch").start.continues;
+            let work = work.expect("some work");
+            assert_eq!(json!(work.changes), changes);
+        }
+    }
+
     #[test]
     fn what_cannot_be_an_item_is_not_understood() {
         let (mut store, board) = mini();
@@ -153,8 +195,11 @@ mod tests {
             ("/item/priority", json!(9)),
             ("/item/kind", json!("epoch")),
             ("/base/commit", json!(null)),
+            ("/continue/commit", json!("--all")),
+            ("/continue/commit", json!(null)),
+            ("/continue/changes", json!("main")),
         ] {
-            let mut message = message();
+            let mut message = going_on(json!("9b2d7f3e5a1c4d6e8f0a2b4c6d8e0f1a3b5c7d9e"));
             *message.payload.pointer_mut(path).expect("a value") = wrong.clone();
             let outcome = handle(&mut store, &message);
             assert_eq!(outcome, Outcome::NotUnderstood, "{path}: {wrong}");
