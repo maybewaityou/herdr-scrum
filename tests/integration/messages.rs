@@ -134,6 +134,34 @@ fn the_status_shows_what_was_not_sent_yet_and_what_went_wrong() {
     assert_eq!(hub.messages().len(), 2);
 }
 
+/// Two problems less than a millisecond apart, written with different numbers of fractional
+/// digits: text order is not time order, but `hub status` shows the later one.
+#[test]
+fn the_status_shows_the_latest_problem_by_time_however_it_is_written() {
+    let hub = TestHub::start();
+    let mac = main_machine(&hub);
+    let earlier = "2026-12-30T12:00:00.1234Z";
+    let later = "2026-12-30T12:00:00.123456Z";
+    let database = rusqlite::Connection::open(mac.path("state/scrum.db")).expect("database");
+    for (id, at, note) in [("1", earlier, "from here"), ("2", later, "from there")] {
+        database
+            .execute(
+                "INSERT INTO incoming_message
+                   (id, hub_board_id, from_machine, kind, sent_at, state, at, note)
+                 VALUES (?1, 'b_1', 'm_mini', 'ping', ?2, 'problem', ?2, ?3)",
+                rusqlite::params![id, at, note],
+            )
+            .expect("insert");
+    }
+    drop(database);
+
+    let status = messages(&mac);
+    assert_eq!(status["last_problem"]["message"], "from there", "{status}");
+    assert_eq!(status["last_problem"]["at"], later, "{status}");
+    let shown = mac.ok(&["hub", "status"]);
+    assert!(shown.contains(": from there"), "{shown}");
+}
+
 /// The answer that a message leads to shows how often it was handled.
 #[test]
 fn each_message_is_handled_once_although_the_process_is_killed_again_and_again() {
