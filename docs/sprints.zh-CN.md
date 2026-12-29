@@ -146,7 +146,7 @@ enforce = "warn"                     # off | warn(默认)| block
 
 ## 容量与 WIP 上限
 
-`sprint start`、`sprint schedule` 与 `sprint edit` 支持 `--capacity N`(故事点);`sprint edit --clear-capacity` 可清除。容量会显示在 `sprint current` 中,但不会阻断任何操作。WIP 上限通过 `[wip_limits]` 配置;超过时 `item move` 与 TUI 状态栏会给出警告,但**不会阻止**移动。归档项不计入。只有[启动队列](working-with-agents.zh-CN.md#排队启动)会遵守 `in_progress`:In Progress 的数量少于它时才启动下一项。
+`sprint start`、`sprint schedule` 与 `sprint edit` 支持 `--capacity N`(故事点);`sprint edit --clear-capacity` 可清除。容量会显示在 `sprint current` 中,但不会阻断任何操作。WIP 上限通过 `[wip_limits]` 配置;超过时 `item move`、不加 `--queue` 的 `item start`、`item unblock` 与 TUI 状态栏会给出警告,但**不会阻止**这些操作。归档项不计入。只有[启动队列](working-with-agents.zh-CN.md#排队启动)会遵守 `in_progress`:In Progress 的数量少于它时才启动下一项。
 
 ```toml
 [wip_limits]
@@ -160,6 +160,7 @@ mini = 2
 - `in_progress` 是一块看板在你的每台[机器](commands.zh-CN.md#机器)上最多几项 In Progress,因为 Agent 只有在同一台电脑上才会互相拖慢。`[wip_limits.machines]` 给一台机器单独的数字,也可以写这台电脑在[同步服务](machines.zh-CN.md)上的名字。
 - 没有分配的工作项和分配给这台电脑的,都算在这台电脑上。没有连接同步服务时,这台电脑没有名字,所以分配给哪台机器就算在哪台机器上。没有工作项分配给其他机器时,这个上限就是整块看板的上限。
 - 移动时的警告只看被移动的工作项所在的机器。状态栏列出每台超出的机器,其他机器会写出名字:`超过 WIP 上限：进行中 mini 3/2`。
+- 不加 `--queue` 的 `item start` 与 `item unblock` 只看被启动或解除阻塞的工作项所在的机器;一次操作几项时,每台机器只警告一次;看板上按 `s` 启动和按 `u` 解除阻塞后也同样显示。其他机器上已经派出、还没开始的工作项也算占用名额,所以提醒是 `mini has 2 item(s) In Progress or on their way; the WIP limit there is 1`(`mini` 上有 2 个工作项在进行中或已派出;那里的 WIP 上限是 1)。`--queue` 本来就遵守上限,不会警告。派给这台电脑的工作项,其 Agent 在这里运行 `item unblock` 时不警告:名额由主机管理。
 - `review` 按整块看板计算,因为所有工作项都在这台电脑上审核。
 
 ## Sprint Review 与回顾

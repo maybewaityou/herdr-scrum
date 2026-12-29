@@ -393,26 +393,51 @@ impl Store {
     }
 
     pub fn message_status(&self) -> Result<MessageStatus, StoreError> {
-        let (unsent, oldest_unsent) = self.conn.query_row(
-            "SELECT count(*) AS unsent, min(sent_at) AS oldest FROM outgoing_message
-             WHERE NOT refused",
-            [],
-            |row| Ok((row.get::<_, u32>("unsent")?, time(row, "oldest")?)),
-        )?;
-        let last_problem = self.conn.query_row(
+        // Times are written with as many fractional digits as they need, so they have to be
+        // compared as times, not as text.
+        let mut unsent = 0u32;
+        let mut oldest_unsent: Option<Timestamp> = None;
+        let mut sent_at_stmt = self
+            .conn
+            .prepare_cached("SELECT sent_at FROM outgoing_message WHERE NOT refused")?;
+        let sent_at = sent_at_stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for sent_at in sent_at {
+            unsent += 1;
+            let Some(at) = parse_rfc3339(&sent_at?) else {
+                continue;
+            };
+            oldest_unsent = Some(oldest_unsent.map_or(at, |oldest| oldest.min(at)));
+        }
+
+        let mut last_problem: Option<(Timestamp, String)> = None;
+        let mut problem_stmt = self.conn.prepare_cached(
             "SELECT at, text FROM (
                SELECT failed_at AS at, problem AS text FROM outgoing_message
                UNION ALL
                SELECT at, note FROM incoming_message
                WHERE state IN ('waiting', 'problem', 'forged')
-             ) WHERE text IS NOT NULL ORDER BY at DESC LIMIT 1",
-            [],
-            |row| Ok(time(row, "at")?.zip(row.get("text")?)),
-        );
+             ) WHERE text IS NOT NULL",
+        )?;
+        let problems = problem_stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, Option<String>>("at")?,
+                row.get::<_, String>("text")?,
+            ))
+        })?;
+        for problem in problems {
+            let (at, text) = problem?;
+            let Some(at) = at.as_deref().and_then(parse_rfc3339) else {
+                continue;
+            };
+            if last_problem.as_ref().is_none_or(|(last, _)| at > *last) {
+                last_problem = Some((at, text));
+            }
+        }
+
         Ok(MessageStatus {
             unsent,
             oldest_unsent,
-            last_problem: last_problem.optional()?.flatten(),
+            last_problem,
         })
     }
 }
@@ -746,6 +771,57 @@ mod tests {
             SignedDuration::from_hours(8 * 24),
         );
         assert_eq!(files(&store), ["waits"]);
+    }
+
+    /// Times go in as RFC 3339 with as many fractional digits as they need, so text order is
+    /// not time order: `.1234Z` sorts after `.123456Z`.
+    #[test]
+    fn the_last_problem_is_the_latest_by_time_however_it_is_written() {
+        let (mut store, _) = connected();
+        let earlier = "2026-12-30T12:00:00.1234Z";
+        let later = "2026-12-30T12:00:00.123456Z";
+        let failure = |at: &str, text: &str| Failure {
+            text: text.to_string(),
+            at: at.parse().expect("a time"),
+            retry_at: "2026-12-30T12:01:00Z".parse().expect("a time"),
+        };
+
+        let outgoing = store.send_message(&prompt("b_1")).expect("write");
+        store
+            .message_is_not_sent(&outgoing, &failure(earlier, "from here"))
+            .expect("not sent");
+        store.take_in_messages(&[incoming("1")]).expect("take in");
+        store
+            .message_has_to_wait("1", &failure(later, "from there"))
+            .expect("record");
+
+        let status = store.message_status().expect("status");
+        let (at, text) = status.last_problem.expect("a problem");
+        assert_eq!(text, "from there");
+        assert_eq!(at, later.parse::<Timestamp>().expect("a time"));
+    }
+
+    #[test]
+    fn the_oldest_unsent_is_the_earliest_by_time_however_it_is_written() {
+        let (mut store, _) = connected();
+        let earlier = "2026-12-30T12:00:00.1234Z";
+        let later = "2026-12-30T12:00:00.123456Z";
+        let first = store.send_message(&prompt("b_1")).expect("write");
+        let second = store.send_message(&prompt("b_1")).expect("write");
+        for (id, sent_at) in [(first.as_str(), later), (second.as_str(), earlier)] {
+            let update = "UPDATE outgoing_message SET sent_at = ?2 WHERE id = ?1";
+            store
+                .conn
+                .execute(update, params![id, sent_at])
+                .expect("set");
+        }
+
+        let status = store.message_status().expect("status");
+        assert_eq!(status.unsent, 2);
+        assert_eq!(
+            status.oldest_unsent,
+            Some(earlier.parse::<Timestamp>().expect("a time"))
+        );
     }
 
     #[test]

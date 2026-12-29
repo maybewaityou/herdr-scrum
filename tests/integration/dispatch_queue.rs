@@ -799,3 +799,31 @@ fn the_example_of_the_skill_goes_from_the_plan_until_everything_is_merged() {
     let starts: Vec<_> = starts.filter(|it| it.kind == "start").collect();
     assert_eq!(starts.iter().map(key).collect::<Vec<_>>(), ["S-21", "S-23"]);
 }
+
+/// A plain start for another Machine warns once for it, counting what is on its way there.
+#[test]
+fn a_plain_start_for_another_machine_warns_past_its_limit_once() {
+    let machines = with_limits("in_progress = 1\n[wip_limits.machines]\nmini = 2");
+    let output = machines.mac.run(&["item", "start", "S-1", "S-2"]);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{said}");
+    assert!(!said.contains("WIP limit"), "{said}");
+    assert_eq!(machines.keys(), ["S-1", "S-2"]);
+
+    // Two are already on their way, so the third goes past the limit that `mini` has.
+    let output = machines.mac.run(&["item", "start", "S-3"]);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{said}");
+    let warning =
+        "warning: mini has 3 item(s) In Progress or on their way; the WIP limit there is 2";
+    assert_eq!(said.matches(warning).count(), 1, "{said}");
+
+    // A batch is one warning for that Machine, however many items it had.
+    let machines = with_limits("in_progress = 1");
+    let output = machines.mac.run(&["item", "start", "S-1", "S-2", "S-3"]);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{said}");
+    let warning =
+        "warning: mini has 3 item(s) In Progress or on their way; the WIP limit there is 1";
+    assert_eq!(said.matches(warning).count(), 1, "{said}");
+}

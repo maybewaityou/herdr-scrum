@@ -36,6 +36,7 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{} is in Review again: its agent on {} has exited",
     "cannot tell whether the agent of {} is working: {}; if it is, run `sync` before it stops, or the board will miss that",
     "In Progress has {} item(s) on {}; the WIP limit there is {}",
+    "{} has {} item(s) In Progress or on their way; the WIP limit there is {}",
     "Review has {} item(s); the WIP limit is {}",
     "In Progress has {} item(s); the WIP limit is {}",
     "{} is offline; it gets the reason once it is back",
@@ -265,9 +266,23 @@ pub(crate) fn hand_back_unknown(waiting: &str, error: &str) -> Message {
     )
 }
 
-pub(crate) fn wip_limit(status: Status, machine: Option<&str>, count: u32, limit: u32) -> Message {
+pub(crate) fn wip_limit(
+    status: Status,
+    machine: Option<&str>,
+    count: u32,
+    limit: u32,
+    includes_dispatched: bool,
+) -> Message {
     let [count, limit] = [count, limit].map(|number| number.to_string());
     if let Some(machine) = machine {
+        if includes_dispatched {
+            return own_warning!(
+                "{} has {} item(s) In Progress or on their way; the WIP limit there is {}",
+                machine.to_string(),
+                count,
+                limit
+            );
+        }
         return own_warning!(
             "In Progress has {} item(s) on {}; the WIP limit there is {}",
             count,

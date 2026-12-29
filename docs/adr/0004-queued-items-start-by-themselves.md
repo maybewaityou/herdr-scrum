@@ -29,7 +29,7 @@ The price is that agents begin while nobody watches. They use up tokens, and an 
 
 ## Consequences
 
-- `[wip_limits] in_progress` stays a warning for a move and a plain start. Only the queue keeps to it, and items that were started past it count for the queue as well.
+- `[wip_limits] in_progress` stays a warning for a move, a plain start and an unblock, and never blocks them. For another Machine it counts what is on its way there as well, and a batch warns once for each Machine. Only the queue keeps to it, and items that were started past it count for the queue as well. On the Machine that an item was dispatched to, unblocking it does not warn: its Main Machine keeps the count.
 - An item is claimed before its worktree is prepared, which can take minutes. It counts as in progress from then on, so the limit holds although its status is still Ready.
 - What an item depends on has been merged by the time it is Done. The worktree is created after that, so the work is in it.
 - An agent on this computer starts in the Herdr session in which its item was queued. While that session exists but does not sync, the item's place is kept for two minutes and then goes to the next one. If the session has ended, another one starts the item.

@@ -33,7 +33,7 @@ use super::report_back::report_back;
 use super::start::StartOutcome;
 use super::sync::HandBack;
 use super::warnings as own_warnings;
-use super::wip_limits::{ExceededLimit, exceeded_by_move};
+use super::wip_limits::{ExceededLimit, exceeded_by_move, exceeded_by_work};
 use super::worktree::uncommitted_review_warning;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -263,6 +263,13 @@ pub fn unblock_item(
     refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     let mut outcome = MoveOutcome::default();
     outcome.warn(warnings);
+    // The main machine keeps the count of an item that was dispatched to this computer.
+    if after.status == Status::InProgress
+        && store.received_dispatch(after.id)?.is_none()
+        && let Ok(exceeded) = exceeded_by_work(store, board, config, slice::from_ref(&after))
+    {
+        outcome.warn(exceeded.iter().map(ExceededLimit::warning));
+    }
     outcome.items.push(after);
     Ok(outcome)
 }
@@ -1208,6 +1215,65 @@ pub(super) mod tests {
         assert_eq!(forced.items[0].status, Status::Ready);
         let events = store.events_for_item(item.id).unwrap();
         assert!(events.iter().any(|event| event.is(EventKind::DorBypassed)));
+    }
+
+    /// Two items In Progress where one may be: an unblock makes it two, and says so.
+    #[test]
+    fn unblocking_past_the_limit_warns() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        let first = store
+            .create_item(board.id, &new_item("first"), None)
+            .unwrap();
+        let second = store
+            .create_item(board.id, &new_item("second"), None)
+            .unwrap();
+        for item in [&first, &second] {
+            store.move_item(board.id, &item.key, Status::Ready).unwrap();
+            store
+                .move_item(board.id, &item.key, Status::InProgress)
+                .unwrap();
+        }
+        store.block_item(board.id, &second.key, None, None).unwrap();
+        let config: Config = toml::from_str("[wip_limits]\nin_progress = 1").expect("config");
+        let unblocked =
+            unblock_item(&mut store, &board, &config, &second.key, None, None).expect("unblock");
+        let warnings: Vec<String> = unblocked.warnings.iter().map(Message::to_string).collect();
+        assert_eq!(warnings, ["In Progress has 2 item(s); the WIP limit is 1"]);
+
+        // With room for it, there is nothing to say.
+        let config: Config = toml::from_str("[wip_limits]\nin_progress = 2").expect("config");
+        store.block_item(board.id, &second.key, None, None).unwrap();
+        let unblocked =
+            unblock_item(&mut store, &board, &config, &second.key, None, None).expect("unblock");
+        assert!(unblocked.warnings.is_empty(), "{:?}", unblocked.warnings);
+    }
+
+    /// The main machine keeps the count of an item that was dispatched to this computer.
+    #[test]
+    fn an_unblock_at_another_machine_does_not_warn() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        let key = received_from_mac(&mut store, &board).key;
+        store.block_item(board.id, &key, None, None).unwrap();
+        let config: Config = toml::from_str("[wip_limits]\nin_progress = 0").expect("config");
+        let unblocked = unblock_item(
+            &mut store,
+            &board,
+            &config,
+            &key,
+            None,
+            Some(crate::test_dispatch::PANE),
+        )
+        .expect("unblock");
+        assert_eq!(unblocked.items[0].status, Status::InProgress);
+        assert!(unblocked.warnings.is_empty(), "{:?}", unblocked.warnings);
     }
 
     #[test]

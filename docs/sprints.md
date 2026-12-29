@@ -246,8 +246,9 @@ points; you pick the number with `item edit KEY --points N`.
 `sprint start`, `sprint schedule` and `sprint edit` accept `--capacity N`
 (story points); `sprint edit --clear-capacity` removes it. Capacity is shown
 by `sprint current` but does not block anything. WIP limits are configured in
-`[wip_limits]`; exceeding them prints a warning on `item move` and in the TUI
-status line, but never blocks the move. Archived items do not count. Only the [start
+`[wip_limits]`; exceeding them prints a warning on `item move`, a plain `item start`
+(without `--queue`) and `item unblock`, and in the TUI status line, but never blocks
+them. Archived items do not count. Only the [start
 queue](working-with-agents.md#items-that-start-by-themselves) keeps to `in_progress`: it
 starts the next item once fewer are In Progress.
 
@@ -269,6 +270,13 @@ mini = 2
   it names. If nothing is assigned to another machine, the limit is that of the whole board.
 - A move warns about the machine of the item that you move. The status line lists every
   machine with too many items, others by name: `WIP over: In Progress mini 3/2`.
+- A plain `item start` and `item unblock` warn about the machines of their items, once for
+  each machine in a batch, and the board shows the warning after `s` and `u` too. For
+  another machine, items that were dispatched there and have not started yet count as
+  well: `mini has 2 item(s) In Progress or on their way; the WIP limit there is 1`.
+  `--queue` keeps to the limit and does not warn. When the agent of an item dispatched to
+  this computer runs `item unblock` here, nothing is said: its main machine keeps the
+  count.
 - `review` counts the whole board, because all items are reviewed on this computer.
 
 ## Sprint Review and Retrospective

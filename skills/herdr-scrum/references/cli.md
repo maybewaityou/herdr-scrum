@@ -904,14 +904,20 @@ bypassing the DoD, with `reason`), `unfinished`, `feedback`,
   (story points); `--clear-capacity` removes it. Capacity is reported by
   `sprint current` and never blocks a move.
 - `[wip_limits] in_progress` and `[wip_limits] review` set soft limits.
-  `item move` prints a warning on stderr when the target column exceeds its
-  limit; the move still succeeds. Only the [start queue](#start-queue) keeps to
-  `in_progress`. The TUI shows `WIP over: ...` in its status
-  line. Archived items are not counted.
+  `item move`, a plain `item start` (without `--queue`) and `item unblock` print a
+  warning on stderr when the machine they put work on exceeds its limit; the command
+  still succeeds. Only the [start queue](#start-queue) keeps to `in_progress`. The TUI
+  shows `WIP over: ...` in its status line, and the warning after a start or unblock in
+  its status line too. Archived items are not counted.
 - `in_progress` counts the items on each [machine](#machines) by itself, and
   `[wip_limits.machines]` can give one another number. Items without a machine count for this
   computer. A move only warns about the machine of its item: `In Progress has 3 item(s) on
-  mini; the WIP limit there is 2`. `review` counts the whole board.
+  mini; the WIP limit there is 2`. `item start`, `item start --on` and `item unblock` warn
+  about the machines of their items, once for each machine in a batch; for another machine
+  they also count items that were dispatched there and have not started:
+  `mini has 2 item(s) In Progress or on their way; the WIP limit there is 1`. On the
+  machine that an item was dispatched to, `item unblock` does not warn: its main machine
+  keeps the count. `review` counts the whole board.
 
 ### `report` shapes
 

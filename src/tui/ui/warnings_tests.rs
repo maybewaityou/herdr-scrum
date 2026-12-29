@@ -199,17 +199,22 @@ fn an_item_given_back_to_its_agent() {
 #[test]
 fn the_wip_limit_reminds_in_chinese() {
     both(
-        wip_limit(Status::InProgress, None, 2, 1),
+        wip_limit(Status::InProgress, None, 2, 1, false),
         "In Progress has 2 item(s); the WIP limit is 1",
         "“进行中”有 2 个工作项；WIP 上限是 1",
     );
     both(
-        wip_limit(Status::InProgress, Some("air"), 3, 2),
+        wip_limit(Status::InProgress, Some("air"), 3, 2, false),
         "In Progress has 3 item(s) on air; the WIP limit there is 2",
         "“进行中”有 3 个工作项在 air 上；那里的 WIP 上限是 2",
     );
     both(
-        wip_limit(Status::Review, None, 3, 0),
+        wip_limit(Status::InProgress, Some("air"), 3, 2, true),
+        "air has 3 item(s) In Progress or on their way; the WIP limit there is 2",
+        "air 上有 3 个工作项在进行中或已派出；那里的 WIP 上限是 2",
+    );
+    both(
+        wip_limit(Status::Review, None, 3, 0, false),
         "Review has 3 item(s); the WIP limit is 0",
         "“评审”有 3 个工作项；WIP 上限是 0",
     );

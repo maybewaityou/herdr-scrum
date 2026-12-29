@@ -136,5 +136,5 @@ pub use unsaved::{
     EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, retro_text,
     run_editor, unsaved_items,
 };
-pub use wip_limits::{ExceededLimit, exceeded_limits};
+pub use wip_limits::{ExceededLimit, exceeded_by_work, exceeded_limits};
 pub use worktree::uncommitted_review_warning;

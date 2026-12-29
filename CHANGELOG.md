@@ -710,6 +710,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   here. On a board in Chinese, the warning of a move is in Chinese now.
 - `M` on the board is now taken by the new `assign` action. If you had bound another action
   to `M` under `[keys]`, that binding is ignored until you also bind `assign` to a free key.
+- A plain `item start` (also with `--on`) and `item unblock` warn when the machine they put
+  work on goes over `[wip_limits] in_progress`, and still do it. For another machine, items
+  dispatched there that have not started count as well, and a batch warns once for each
+  machine: `mini has 2 item(s) In Progress or on their way; the WIP limit there is 1`. The
+  board shows the warning after `s` and `u` too, in Chinese on a Chinese board. `--queue`
+  behaves as before, and an item dispatched to this computer does not warn at `item unblock`
+  here, as its main machine keeps the count.
 
 ### Removed
 
@@ -1080,6 +1087,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   one. Longer names are still shown in full.
 - `plan --mode append --dry-run` shows the goal and the length that the active sprint keeps. It
   showed those of the plan, which are not used then.
+- `hub status` picks the last problem, and the oldest unsent message, by their real time
+  rather than by how their timestamp is written, so two problems in the same second no
+  longer show the earlier one.
 
 ## [0.3.0] - 2026-12-26
 
