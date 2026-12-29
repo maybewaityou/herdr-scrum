@@ -333,6 +333,11 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
         Refusal::BeingPrepared { worktree } => {
             status_text!("another start is preparing the worktree now: {}", worktree)
         }
+        Refusal::UncommittedChanges { key, worktree } => status_text!(
+            "the worktree of {} has uncommitted changes; commit or remove them first: {}",
+            key,
+            worktree
+        ),
         Refusal::NoRepository { board } => status_text!(
             "board {} has no repo_root; open it from a repository",
             board
@@ -343,6 +348,11 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
         Refusal::NotGit { repo } => status_text!(
             "worktree mode needs a Git repository; use a Git-backed board, \
              or set workspace_mode = \"shared\" or \"per-item\"; this is not one: {}",
+            repo
+        ),
+        Refusal::NeedsWorktree { key, repo } => status_text!(
+            "{} needs a worktree of its own; this is not a Git working tree: {}",
+            key,
             repo
         ),
         Refusal::NoBaseBranch { repo } => status_text!(
@@ -564,6 +574,14 @@ mod tests {
                 "另一次启动正在准备这个 worktree：/demo",
             ),
             (
+                Refusal::UncommittedChanges {
+                    key: key(),
+                    worktree: repo(),
+                },
+                "the worktree of S-1 has uncommitted changes; commit or remove them first: /demo",
+                "S-1 的 worktree 里有未提交的改动；请先提交或删除：/demo",
+            ),
+            (
                 Refusal::NoRepository {
                     board: "demo".to_string(),
                 },
@@ -581,6 +599,14 @@ mod tests {
                  workspace_mode = \"shared\" or \"per-item\"; this is not one: /demo",
                 "worktree 模式需要 Git 仓库；请改用 Git 仓库的看板，或设置 \
                  workspace_mode = \"shared\" 或 \"per-item\"；这里不是 Git 仓库：/demo",
+            ),
+            (
+                Refusal::NeedsWorktree {
+                    key: key(),
+                    repo: repo(),
+                },
+                "S-1 needs a worktree of its own; this is not a Git working tree: /demo",
+                "S-1 必须有自己的 worktree；这里不是 Git 仓库：/demo",
             ),
             (
                 Refusal::NoBaseBranch { repo: repo() },

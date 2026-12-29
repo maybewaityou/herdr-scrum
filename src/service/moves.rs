@@ -16,7 +16,7 @@ use crate::domain::{
     AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, ItemFinalize, Message, Status,
 };
 use crate::herdr::Herdr;
-use crate::store::{NewReport, Store, StoreError};
+use crate::store::{IncomingReport, NewReport, Store, StoreError};
 
 use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
@@ -223,9 +223,9 @@ pub fn unblock_item(
     let mut after = store.unblock_item(board.id, key, note, caller_pane)?;
     let warnings = hand_back.finish(store, slice::from_mut(&mut after));
 
-    let mode = config.workspace_mode_for(&board.slug);
+    let mode = config.workspace_mode_of(board, &after);
     refresh_item_badges(&herdr, store, &after, mode);
-    refresh_workspace_summary(&herdr, store, board, mode);
+    refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     let mut outcome = MoveOutcome::default();
     outcome.warn(warnings);
     outcome.items.push(after);
@@ -247,12 +247,9 @@ pub fn report_completion(
     caller_pane: Option<&str>,
 ) -> anyhow::Result<MoveOutcome> {
     let report = NewReport {
-        summary: report.summary.trim(),
+        summary: guard_summary(report.summary)?,
         ..report
     };
-    if report.summary.is_empty() {
-        return Err(anyhow!("a Completion Report needs a summary"));
-    }
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
@@ -260,13 +257,70 @@ pub fn report_completion(
     let mut outcome = MoveOutcome::default();
     // Also when it already is in Review: the agent went on and reports again.
     request_auto_review(store, board, config, &after, &mut outcome);
-    settle_move(store, board, config, before, after, options, &mut outcome);
-    start_auto_review(store, board, config, options, &mut outcome);
-    if !options.skip_herdr {
-        merge_next(store, board, config, &mut outcome);
-    }
-    announce_news(store, board, config, &mut outcome);
+    after_report(store, board, config, before, after, options, &mut outcome);
     Ok(outcome)
+}
+
+/// The summary of a Completion Report, which has to say something.
+pub(super) fn guard_summary(summary: &str) -> anyhow::Result<&str> {
+    let summary = summary.trim();
+    if summary.is_empty() {
+        return Err(anyhow!("a Completion Report needs a summary"));
+    }
+    Ok(summary)
+}
+
+/// [`report_completion`] for work that was done on another Machine, once it is in the
+/// worktree of the item here. If that is not ready, `unprepared` says why, and the item is
+/// left to the human.
+///
+/// The report is recorded once, and what follows from it only happens if it has not yet, so
+/// this can be repeated.
+pub(super) fn report_incoming(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    key: &str,
+    report: IncomingReport<'_>,
+    unprepared: Option<&str>,
+) -> anyhow::Result<MoveOutcome> {
+    let before = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| anyhow!("item not found: {key}"))?;
+    let after = store.report_incoming(board.id, key, report)?;
+    let mut outcome = MoveOutcome::default();
+    match unprepared {
+        Some(why) => {
+            let stopped = auto_review::not_prepared(store, &after, why)?;
+            outcome.review_notices.extend(stopped);
+        }
+        None => {
+            auto_review::forget_not_prepared(store, &after)?;
+            request_auto_review(store, board, config, &after, &mut outcome);
+            store.settle_incoming(after.id, report.message)?;
+        }
+    }
+    let options = MoveOptions::default();
+    after_report(store, board, config, before, after, options, &mut outcome);
+    Ok(outcome)
+}
+
+/// What follows once a Completion Report is recorded and it is clear who judges the item.
+fn after_report(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    before: Item,
+    after: Item,
+    options: MoveOptions,
+    outcome: &mut MoveOutcome,
+) {
+    settle_move(store, board, config, before, after, options, outcome);
+    start_auto_review(store, board, config, options, outcome);
+    if !options.skip_herdr {
+        merge_next(store, board, config, outcome);
+    }
+    announce_news(store, board, config, outcome);
 }
 
 /// Have Automatic Review judge an item, where it is on. The sync does not get
@@ -319,10 +373,10 @@ pub(super) fn settle_move(
 ) {
     if !options.skip_herdr {
         let herdr = Herdr::new();
-        let mode = config.workspace_mode_for(&board.slug);
+        let mode = config.workspace_mode_of(board, &after);
         let left_open = &mut outcome.left_open;
         apply_link_side_effects(&herdr, store, Some(&before), &after, mode, left_open);
-        refresh_workspace_summary(&herdr, store, board, mode);
+        refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }
     push_flow_warnings(store, board, config, &[before], after.status, outcome);
     outcome.items.push(after);
@@ -390,13 +444,13 @@ pub fn move_many(
     }
     if !options.skip_herdr {
         let herdr = Herdr::new();
-        let mode = config.workspace_mode_for(&board.slug);
         for item in &moved {
+            let mode = config.workspace_mode_of(board, item);
             let previous = before.iter().find(|candidate| candidate.key == item.key);
             let left_open = &mut outcome.left_open;
             apply_link_side_effects(&herdr, store, previous, item, mode, left_open);
         }
-        refresh_workspace_summary(&herdr, store, board, mode);
+        refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }
     push_flow_warnings(store, board, config, &before, target, &mut outcome);
     outcome.items = moved;
@@ -558,7 +612,7 @@ fn dod_gate(
     }
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
-        match super::dod::check_dir(board, item, config.workspace_mode_for(&board.slug)) {
+        match super::dod::check_dir(board, item, config.workspace_mode_of(board, item)) {
             Some(dir) => {
                 let checks = Checks::plan(store, dod, item, dir)?;
                 // A human may take over while the checks of Automatic Review run.
@@ -666,8 +720,8 @@ pub(super) fn push_flow_warnings(
         let warnings = exceeded.iter().map(ExceededLimit::warning);
         outcome.warnings.extend(warnings);
     }
-    let mode = config.workspace_mode_for(&board.slug);
     for item in before {
+        let mode = config.workspace_mode_of(board, item);
         outcome.warn(uncommitted_review_warning(board, item, target, mode));
     }
 }

@@ -230,6 +230,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 37)?;
     }
 
+    if version < 38 {
+        add_columns(conn, SCHEMA_V38_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 38)?;
+    }
+
     if version < 40 {
         add_columns(conn, SCHEMA_V40_COLUMNS)?;
         conn.execute_batch(SCHEMA_V40)?;
@@ -1018,6 +1023,15 @@ CREATE TABLE IF NOT EXISTS shared_board (
   CHECK((problem IS NULL) = (failed_at IS NULL) AND (problem IS NULL) = (retry_at IS NULL))
 );
 "#;
+
+/// v38 (M16) marks the items that always have a worktree of their own, whatever
+/// `workspace_mode` their board has: those that another Machine works on. No item is marked
+/// at first.
+///
+/// It says how an item is worked on and nothing about a link, so like `machine` it is backed
+/// up and restored, and goes with an item to another board.
+const SCHEMA_V38_COLUMNS: &[(&str, &str, &str)] =
+    &[("item", "always_worktree", "INTEGER NOT NULL DEFAULT 0")];
 
 /// For a Machine that takes long to get a copy of a Shared Board, `next_copy_at` says when
 /// the next one may take its place at the Hub.

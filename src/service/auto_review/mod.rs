@@ -173,10 +173,13 @@ pub fn is_on(config: &Config, board: &Board) -> bool {
     config.review_for(&board.slug).auto
 }
 
-/// Whether something still goes on with an Automatic Review. Where it is off,
-/// `review.auto_done` can only want what a Reviewer has approved to be accepted.
+/// Whether something still goes on with an Automatic Review, or the human has to know why
+/// not. Where it is off, `review.auto_done` can only want what a Reviewer has approved to be
+/// accepted, and only [`not_prepared`] stops one.
 fn is_wanted(settings: &ReviewSettings, review: &AutoReview) -> bool {
-    settings.auto || settings.auto_done && review.is_acceptance()
+    settings.auto
+        || settings.auto_done && review.is_acceptance()
+        || review.stop_cause == Some(StopCause::NotPrepared)
 }
 
 /// The Automatic Review of every item in Review on a board, by item id, without
@@ -187,9 +190,6 @@ pub fn current(
     board: &Board,
 ) -> anyhow::Result<HashMap<i64, AutoReview>> {
     let settings = config.review_for(&board.slug);
-    if !settings.auto && !settings.auto_done {
-        return Ok(HashMap::new());
-    }
     let mut reviews = store.current_auto_reviews(board.id)?;
     reviews.retain(|_, review| is_wanted(&settings, review));
     Ok(reviews)
@@ -265,6 +265,36 @@ pub(super) fn request(
     let review = store.start_auto_review(item.id, checkout.commit.as_deref(), first)?;
     let stopped = review.step == AutoReviewStep::Stopped;
     Ok(stopped.then(|| Notice::stopped(&item.key, &review)))
+}
+
+/// Leave an item to the human whose work has come from another Machine and whose worktree
+/// could not be prepared, for the reason `why`. The notice says so, unless they know.
+///
+/// This does not depend on the settings of Automatic Review: without it, a human reviews the
+/// item, and needs the worktree as well.
+pub(super) fn not_prepared(
+    store: &mut Store,
+    item: &Item,
+    why: &str,
+) -> anyhow::Result<Option<Notice>> {
+    let cause = StopCause::NotPrepared;
+    let current = store.current_auto_review(item.id)?;
+    if current.is_some_and(|it| it.stop_cause == Some(cause) && it.note.as_deref() == Some(why)) {
+        return Ok(None);
+    }
+    let note = Some(why);
+    let review = store.start_auto_review(item.id, None, FirstStep::Stopped { cause, note })?;
+    Ok(Some(Notice::stopped(&item.key, &review)))
+}
+
+/// Take back [`not_prepared`], now that the worktree is ready.
+pub(super) fn forget_not_prepared(store: &Store, item: &Item) -> anyhow::Result<()> {
+    if let Some(review) = store.current_auto_review(item.id)?
+        && review.stop_cause == Some(StopCause::NotPrepared)
+    {
+        store.end_auto_review(review.id)?;
+    }
+    Ok(())
 }
 
 /// Whether the merge of an item that was accepted without a human, by `review`, may
@@ -395,7 +425,7 @@ pub(super) fn confirm(
 }
 
 fn checkout_dir(board: &Board, config: &Config, item: &Item) -> anyhow::Result<PathBuf> {
-    check_dir(board, item, config.workspace_mode_for(&board.slug))
+    check_dir(board, item, config.workspace_mode_of(board, item))
         .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 

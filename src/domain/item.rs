@@ -133,6 +133,10 @@ pub struct Item {
     /// Name of the Machine that the item is assigned to.
     #[serde(default)]
     pub machine: Option<String>,
+    /// Whether the item is always worked on in a worktree of its own, whatever
+    /// `workspace_mode` its board has. Only an item that has this says so in JSON.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always_worktree: bool,
     /// True while a human has asked for rework and the linked agent has not
     /// yet reported `working`/`blocked` for the new run. Internal state; not
     /// part of the JSON contract.
@@ -157,6 +161,11 @@ impl Item {
         let link = self.agent_name.as_deref();
         let link = link.or(self.pane_id.as_deref()).or(self.tab_id.as_deref());
         link.or(self.workspace_id.as_deref())
+    }
+
+    /// Whether somebody is working on the item, or was until it got Blocked.
+    pub fn is_being_worked_on(&self) -> bool {
+        self.archived_at.is_none() && matches!(self.status, Status::InProgress | Status::Blocked)
     }
 }
 

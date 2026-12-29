@@ -544,6 +544,15 @@ fn items(screens: &mut Screens) {
             view.items[0].machine = text(name);
         });
     }
+    screens.item("offline for too long", |view| {
+        view.now = Timestamp::now();
+        let mut hub = hub(view.now);
+        hub.machines[2].last_seen_at = Some(view.now - SignedDuration::from_mins(45));
+        view.hub = Some(hub);
+        view.items[0].status = Status::InProgress;
+        view.items[0].machine = text("工作站");
+        view.work_by_machine = [("工作站".to_string(), vec!["S-1".to_string()])].into();
+    });
     screens.item("archived", |view| {
         view.show_archived = true;
         view.items[0].archived_at = text("2026-12-10 08:00");

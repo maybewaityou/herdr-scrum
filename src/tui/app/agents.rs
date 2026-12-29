@@ -244,7 +244,7 @@ impl App {
                                     &Herdr::new(),
                                     &self.store,
                                     &item,
-                                    self.workspace_mode(),
+                                    self.workspace_mode_of(&item),
                                 );
                             }
                             let mut status = status_text!("{} accepted as Done", result.key);

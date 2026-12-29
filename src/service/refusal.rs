@@ -125,6 +125,13 @@ pub enum Refusal {
     #[error("another start is preparing {worktree} at the moment")]
     BeingPrepared { worktree: String },
 
+    /// The work of another Machine would take their place.
+    #[error(
+        "the worktree of {key} has uncommitted changes, so it stays as it is; \
+         commit or remove them first: {worktree}"
+    )]
+    UncommittedChanges { key: String, worktree: String },
+
     #[error("board {board} has no repo_root; open it from a repository")]
     NoRepository { board: String },
 
@@ -136,6 +143,11 @@ pub enum Refusal {
          use a Git-backed board, or set workspace_mode = \"shared\" or \"per-item\""
     )]
     NotGit { repo: String },
+
+    /// Whatever the board does without a repository, this item is not worked on in a
+    /// checkout that it shares.
+    #[error("{key} needs a worktree of its own, but {repo} is not a Git working tree")]
+    NeedsWorktree { key: String, repo: String },
 
     #[error(
         "no base branch: the main checkout of {repo} is not on a branch; \

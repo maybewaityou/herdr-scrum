@@ -716,12 +716,12 @@ fn guard_reviewed(
     }
 }
 
-/// Wait until no other finalizer merges in this repository, and keep the next one
-/// waiting until the returned file is dropped.
+/// Wait until nobody else moves a branch of this repository to what was merged, and keep
+/// the next one waiting until the returned file is dropped.
 ///
 /// Git releases the index of a checkout before it moves the branch. Two
 /// fast-forwards at once could end with the branch of one and the files of both.
-fn take_turn(repo: &Path) -> anyhow::Result<File> {
+pub(super) fn take_turn(repo: &Path) -> anyhow::Result<File> {
     let directory = git(repo, &["rev-parse", "--git-common-dir"])?;
     let directory = repo.join(String::from_utf8_lossy(&directory).trim());
     File::open(&directory)
@@ -840,7 +840,7 @@ fn delete_branch(repo: &Path, branch: &str, tested: &str) -> anyhow::Result<()> 
 
 /// Like [`git`], but waits up to two seconds for the index of the checkout. An
 /// editor locks it for a moment whenever it refreshes its Git status.
-fn git_once_unlocked(checkout: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+pub(super) fn git_once_unlocked(checkout: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
     for _ in 0..20 {
         match git(checkout, args) {
             Err(error) if error.to_string().contains("index.lock") => {

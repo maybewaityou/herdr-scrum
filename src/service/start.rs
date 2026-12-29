@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 
@@ -30,11 +30,12 @@ use super::prepare::{PreparationStep, Prepared, prepare};
 use super::refusal::{NotStartable, Refusal};
 use super::release::LeftOpen;
 use super::rework::{
-    brief_section as rework_brief_section, failed_check, guard_rework, review_brief_section,
+    brief_section as rework_brief_section, failed_check, guard_rework, mode_of_the_work,
+    review_brief_section,
 };
 use super::worktree::{
-    CREATION_LIMIT, base_branch_for_start, hold_worktrees, item_worktree_path, local_branch_exists,
-    started_base_branch,
+    CREATION_LIMIT, base_branch_for_start, commit_for_start, hold_worktrees, item_worktree_path,
+    local_branch_exists, started_base_branch,
 };
 
 #[derive(Debug, Clone)]
@@ -43,10 +44,15 @@ pub struct StartOptions {
     /// Native arguments passed to the agent binary after `--`.
     pub agent_args: Vec<String>,
     pub dry_run: bool,
+    /// That of the board. An item can differ from it, see [`WorkspaceMode::for_item`].
     pub workspace_mode: WorkspaceMode,
     /// Configured Base Branch for items without a recorded one; `None` means
     /// the main checkout's current branch.
     pub base_branch: Option<String>,
+    /// Commit that a new worktree is cut from; `None` means the tip of the Base Branch,
+    /// which is recorded by its name either way. An item whose branch exists goes on
+    /// with that.
+    pub from_commit: Option<String>,
     /// How to prepare the worktree; the other modes do not use it.
     pub setup: SetupSettings,
     /// Custom task brief; `None` uses the built-in template in
@@ -70,6 +76,7 @@ impl Default for StartOptions {
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
             base_branch: None,
+            from_commit: None,
             setup: SetupSettings::default(),
             prompt_template: None,
             language: AgentLanguage::English,
@@ -95,6 +102,7 @@ impl StartOptions {
             dry_run: false,
             workspace_mode: config.workspace_mode_for(&board.slug),
             base_branch: config.base_branch_for(&board.slug),
+            from_commit: None,
             setup: config.setup_for(&board.slug),
             prompt_template: config
                 .start_prompt_template()
@@ -390,6 +398,11 @@ fn launch(
 ) -> anyhow::Result<StartOutcome> {
     guard_launch(store, board, item, occasion, options.force)?;
     let rework = occasion.rework();
+    let requested = match occasion {
+        Occasion::Rework(_) => mode_of_the_work(store, board, item, options.workspace_mode),
+        Occasion::ByHand | Occasion::Turn(_) => options.workspace_mode,
+    }
+    .for_item(item);
 
     let Launch {
         repo_root,
@@ -398,12 +411,14 @@ fn launch(
         tab_label,
         workspace_label,
         branch,
-    } = resolve_launch(board, item, options.workspace_mode, item_label(item))?;
+    } = resolve_launch(board, item, requested, item_label(item))?;
     let repo = Path::new(repo_root);
     let base_branch = branch
         .as_deref()
         .map(|branch| base_branch_for_start(repo, item, branch, options.base_branch.as_deref()))
         .transpose()?;
+    let wanted = options.from_commit.as_deref();
+    let from_commit = commit_for_start(repo, item, branch.as_deref(), wanted)?;
     let steps = finish_steps(board, item, effective_mode, base_branch.as_deref(), options);
     let setup = branch.as_ref().and(options.setup.command.clone());
     let herdr = Herdr::new();
@@ -470,7 +485,7 @@ fn launch(
                 }
                 .into());
             }
-            clear_item_badges(&herdr, store, &item, options.workspace_mode);
+            clear_item_badges(&herdr, store, &item, requested);
             if let Some(tab_id) = item.tab_id.as_deref() {
                 // Shared mode leaves the tab behind when its agent exits.
                 let _ = close_tab(&herdr, tab_id);
@@ -497,7 +512,7 @@ fn launch(
         &tab_label,
         &workspace_label,
         branch.as_deref(),
-        base_branch.as_deref(),
+        from_commit.as_deref().or(base_branch.as_deref()),
     )?;
 
     // What goes wrong at the turn of an item gets into the history with that it has left
@@ -630,7 +645,13 @@ fn launch(
         }
     };
     refresh_item_badges_in_mode(&herdr, &linked, effective_mode);
-    refresh_workspace_summary(&herdr, store, board, effective_mode);
+    // The summary of a board with a shared workspace counts this item, wherever it runs.
+    let summarized = if item.always_worktree {
+        options.workspace_mode
+    } else {
+        effective_mode
+    };
+    refresh_workspace_summary(&herdr, store, board, summarized);
 
     Ok(StartOutcome {
         key: item.key.clone(),
@@ -722,6 +743,7 @@ pub struct ReviewOptions {
     pub agent_kind: String,
     pub agent_args: Vec<String>,
     pub dry_run: bool,
+    /// That of the board, as in [`StartOptions::workspace_mode`].
     pub workspace_mode: WorkspaceMode,
     /// Configured Base Branch, as in [`StartOptions::base_branch`].
     pub base_branch: Option<String>,
@@ -805,7 +827,7 @@ pub fn request_review(
     } = resolve_launch(
         board,
         item,
-        options.workspace_mode,
+        options.workspace_mode.for_item(item),
         format!("{} · review", item_label(item)),
     )?;
     let repo = Path::new(repo_root);
@@ -1535,6 +1557,7 @@ struct Launch<'a> {
     branch: Option<String>,
 }
 
+/// `requested` is the mode of the item, not that of the board.
 fn resolve_launch<'a>(
     board: &'a Board,
     item: &Item,
@@ -1557,6 +1580,10 @@ fn resolve_launch<'a>(
     let mut mode = requested;
     let mut warning = None;
     if mode == WorkspaceMode::Worktree && !is_git_worktree(repo) {
+        if item.always_worktree {
+            let (key, repo) = (item.key.clone(), repo_root.to_string());
+            return Err(Refusal::NeedsWorktree { key, repo }.into());
+        }
         mode = WorkspaceMode::default();
         warning = Some(format!(
             "worktree mode needs a Git repository; {repo_root} is not one, so {} mode is used",
@@ -1584,6 +1611,7 @@ fn resolve_launch<'a>(
 
 /// Open the Herdr surface an item's agent runs in for `mode`: a tab in the
 /// board's shared workspace, a dedicated workspace, or a worktree workspace.
+/// `start_point` is the commit or branch that a new worktree branch is cut from.
 #[allow(clippy::too_many_arguments)]
 fn create_target(
     store: &mut Store,
@@ -1595,7 +1623,7 @@ fn create_target(
     tab_label: &str,
     workspace_label: &str,
     branch: Option<&str>,
-    base_branch: Option<&str>,
+    start_point: Option<&str>,
 ) -> anyhow::Result<StartTarget> {
     match mode {
         WorkspaceMode::Shared => create_shared_tab(store, herdr, board, repo, tab_label)
@@ -1625,7 +1653,7 @@ fn create_target(
         }
         WorkspaceMode::Worktree => {
             let branch = branch.expect("worktree mode always has a branch");
-            worktree_target(herdr, item, repo, branch, base_branch, workspace_label)
+            worktree_target(herdr, item, repo, branch, start_point, workspace_label)
         }
     }
 }
@@ -1910,6 +1938,20 @@ fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
     anyhow::Error::new(error).context("list herdr worktrees")
 }
 
+/// The worktree of an item whose branch exists. If it has none yet, Herdr creates one, in the
+/// same place as for a start. Nobody works in it for now, so nothing stays open.
+pub(super) fn ensure_worktree(board: &Board, item: &Item, repo: &Path) -> anyhow::Result<PathBuf> {
+    let existing = || item_worktree_path(board, item).filter(|path| path.is_dir());
+    if let Some(path) = existing() {
+        return Ok(path);
+    }
+    let herdr = Herdr::new();
+    let branch = worktree_branch(board, item);
+    let target = worktree_target(&herdr, item, repo, &branch, None, &item_label(item))?;
+    close_start_target(&herdr, &target);
+    existing().ok_or_else(|| anyhow!("Herdr has not created a worktree for {}", item.key))
+}
+
 /// Create, reopen or reuse the worktree workspace for an item. One at a time gets to do
 /// that in a repository.
 fn worktree_target(
@@ -1917,7 +1959,7 @@ fn worktree_target(
     item: &Item,
     repo: &Path,
     branch: &str,
-    base_branch: Option<&str>,
+    start_point: Option<&str>,
     label: &str,
 ) -> anyhow::Result<StartTarget> {
     let _alone = hold_worktrees(repo, CREATION_LIMIT)?;
@@ -1959,7 +2001,7 @@ fn worktree_target(
     }
 
     // Herdr checks out a branch that already exists; only a new one has a base.
-    let base = base_branch.filter(|_| !local_branch_exists(repo, branch));
+    let base = start_point.filter(|_| !local_branch_exists(repo, branch));
     let created = herdr
         .worktree_create(repo, branch, base, label)
         .with_context(|| format!("create worktree {branch} for {}", item.key))?;
@@ -2317,7 +2359,9 @@ pub fn unknown_prompt_placeholders(template: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::TEST_HERDR_BIN;
     use crate::domain::{Item, ItemKind, ReworkBy};
+    use crate::test_script::write_script;
 
     fn item() -> Item {
         Item {
@@ -2352,6 +2396,7 @@ mod tests {
             base_branch: None,
             goal_item: false,
             machine: None,
+            always_worktree: false,
         }
     }
 
@@ -3169,6 +3214,213 @@ mod tests {
         assert_eq!(worktree_branch(&board(), &item()), "scrum/herdr-scrum/s-12");
         assert_eq!(branch_component("S-12/foo bar"), "s-12-foo-bar");
         assert_eq!(branch_component("///"), "item");
+    }
+
+    /// A repository whose branch `main` has these commits, and a Herdr that creates its
+    /// worktrees in the same directory. The current thread uses it from now on.
+    struct Repository {
+        dir: tempfile::TempDir,
+        commits: [String; 3],
+    }
+
+    impl Repository {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let herdr = dir.path().join("herdr");
+            let script = r#"#!/bin/sh
+echo "$*" >> "${0%/*}/calls"
+case "$1 $2" in
+  "worktree list") echo '{"result":{"worktrees":[]}}' ;;
+  "worktree create")
+    new="${0%/*}/worktree"
+    case "$7" in
+      --base) git -C "$4" worktree add --quiet -b "$6" "$new" "$8" ;;
+      *) git -C "$4" worktree add --quiet "$new" "$6" ;;
+    esac || exit 1
+    printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$new" ;;
+  "agent list") echo '{"result":{"agents":[]}}' ;;
+  "agent wait") echo '{"error":{"code":"timeout","message":"timed out"}}' >&2; exit 1 ;;
+  "agent "*) echo '{"result":{"agent":{}}}' ;;
+  *) echo '{"result":{}}' ;;
+esac
+"#;
+            write_script(&herdr, script);
+            TEST_HERDR_BIN.set(herdr.to_string_lossy().into_owned());
+            let mut repository = Self {
+                commits: Default::default(),
+                dir,
+            };
+            std::fs::create_dir(repository.path()).expect("mkdir");
+            repository.git(&["init", "-q", "-b", "main"]);
+            repository.git(&["config", "user.email", "test@example.com"]);
+            repository.git(&["config", "user.name", "Test"]);
+            repository.commits = ["first", "second", "third"].map(|message| {
+                repository.git(&["commit", "-q", "--allow-empty", "-m", message]);
+                repository.git(&["rev-parse", "HEAD"])
+            });
+            repository
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.dir.path().join("repo")
+        }
+
+        fn worktree(&self) -> std::path::PathBuf {
+            self.dir.path().join("worktree")
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            git_in(&self.path(), args)
+        }
+
+        /// What Herdr was asked to create so far.
+        fn created(&self) -> usize {
+            let calls = std::fs::read_to_string(self.dir.path().join("calls"));
+            let calls = calls.unwrap_or_default();
+            calls
+                .lines()
+                .filter(|call| call.contains(" create "))
+                .count()
+        }
+
+        /// A store with S-1 in Ready, which always has a worktree or goes by its board.
+        fn item(&self, always_worktree: bool) -> (Store, Board, Item) {
+            let mut store = Store::open_in_memory().expect("store");
+            let board = store.get_or_create_board("demo", "Demo", Some(&self.path()));
+            let board = board.expect("board");
+            let new = crate::service::moves::tests::new_item("work");
+            let key = store.create_item(board.id, &new, None).expect("item").key;
+            store
+                .set_always_worktree(board.id, &key, always_worktree)
+                .expect("mark");
+            let item = store.move_item(board.id, &key, Status::Ready);
+            (store, board, item.expect("ready"))
+        }
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let output = process::output(Command::new("git").arg("-C").arg(dir).args(args));
+        let output = output.expect("run git");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    /// The setting of the board is `shared`.
+    fn from_commit(commit: Option<&str>) -> StartOptions {
+        StartOptions {
+            from_commit: commit.map(str::to_string),
+            ..StartOptions::default()
+        }
+    }
+
+    /// The Main Machine says where to begin, whatever the Base Branch is here by now.
+    #[test]
+    fn a_worktree_starts_from_the_given_commit_wherever_the_base_branch_is() {
+        for (tip, from, starts_at) in [
+            // It is older than the commit, newer, and the default.
+            (0, Some(1), 1),
+            (2, Some(1), 1),
+            (2, None, 2),
+        ] {
+            let repository = Repository::new();
+            let commits = &repository.commits;
+            // Only this keeps the commits that `main` does not have yet.
+            repository.git(&["update-ref", "refs/remotes/hub/main", &commits[2]]);
+            repository.git(&["reset", "-q", "--hard", &commits[tip]]);
+            let (mut store, board, item) = repository.item(true);
+            let options = from_commit(from.map(|at: usize| commits[at].as_str()));
+
+            let started = start_item(&mut store, &board, &item, &options, &mut |_| {});
+
+            let started = started.expect("start");
+            assert_eq!(started.workspace_mode, "worktree");
+            assert_eq!(started.base_branch.as_deref(), Some("main"));
+            let worktree = repository.worktree();
+            let head = git_in(&worktree, &["rev-parse", "HEAD"]);
+            assert_eq!(head, commits[starts_at], "main at {tip}, from {from:?}");
+            let branch = git_in(&worktree, &["branch", "--show-current"]);
+            assert_eq!(branch, "scrum/demo/s-1");
+            let item = store.get_item(board.id, "S-1").unwrap().unwrap();
+            assert_eq!(item.base_branch.as_deref(), Some("main"));
+            assert_eq!(item.status, Status::InProgress);
+            // The Base Branch here has not moved.
+            assert_eq!(repository.git(&["rev-parse", "main"]), commits[tip]);
+        }
+    }
+
+    #[test]
+    fn an_item_whose_branch_exists_goes_on_with_it_whatever_commit_is_given() {
+        let repository = Repository::new();
+        repository.git(&["branch", "scrum/demo/s-1", "main"]);
+        // The repository does not even have the last one.
+        for commit in [repository.commits[0].as_str(), &"0".repeat(40)] {
+            let (mut store, board, item) = repository.item(true);
+            let options = from_commit(Some(commit));
+            start_item(&mut store, &board, &item, &options, &mut |_| {}).expect("start");
+            let worktree = repository.worktree();
+            let head = git_in(&worktree, &["rev-parse", "HEAD"]);
+            assert_eq!(head, repository.commits[2]);
+            let worktree = worktree.to_str().expect("UTF-8");
+            repository.git(&["worktree", "remove", worktree]);
+        }
+    }
+
+    /// As on the Main Machine, where the commits of another one arrive without a checkout.
+    #[test]
+    fn a_review_and_a_rework_open_a_worktree_for_the_branch_that_is_there() {
+        for is_review in [true, false] {
+            let repository = Repository::new();
+            repository.git(&["branch", "scrum/demo/s-1", &repository.commits[1]]);
+            let (mut store, board, _) = repository.item(true);
+            for status in [Status::InProgress, Status::Review] {
+                store.move_item(board.id, "S-1", status).expect("move");
+            }
+            let item = store.get_item(board.id, "S-1").unwrap().unwrap();
+            let opened = if is_review {
+                request_review(&mut store, &board, &item, &ReviewOptions::default())
+            } else {
+                let rework = NewRework {
+                    by: ReworkBy::Human,
+                    reason: "no tests",
+                    commit: None,
+                    unmerged_base: None,
+                };
+                let (config, options) = (Config::default(), StartOptions::default());
+                let returned = crate::service::rework_item(
+                    &mut store,
+                    &board,
+                    &config,
+                    "S-1",
+                    rework,
+                    &options,
+                    &mut |_| {},
+                );
+                returned.map(|outcome| outcome.started.expect("a new agent"))
+            };
+            assert_eq!(opened.expect("open").workspace_mode, "worktree");
+            let head = git_in(&repository.worktree(), &["rev-parse", "HEAD"]);
+            assert_eq!(head, repository.commits[1], "review: {is_review}");
+        }
+    }
+
+    #[test]
+    fn a_start_that_cannot_begin_at_the_given_commit_opens_nothing() {
+        let repository = Repository::new();
+        let unknown = "0".repeat(40);
+        for (always_worktree, commit, why) in [
+            (true, unknown.as_str(), "does not have it"),
+            // The agent would get whatever is checked out.
+            (false, &repository.commits[0], "has no worktree"),
+        ] {
+            let (mut store, board, item) = repository.item(always_worktree);
+            let options = from_commit(Some(commit));
+            let started = start_item(&mut store, &board, &item, &options, &mut |_| {});
+            let error = started.expect_err(why).to_string();
+            assert!(error.contains(why) && error.contains(commit), "{error}");
+            assert_eq!(repository.created(), 0);
+            let item = store.get_item(board.id, "S-1").unwrap().unwrap();
+            assert_eq!((item.status, item.base_branch), (Status::Ready, None));
+        }
     }
 
     #[test]

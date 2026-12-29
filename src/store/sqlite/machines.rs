@@ -164,6 +164,27 @@ impl Store {
         Ok(counts)
     }
 
+    /// The keys of the items that are [being worked on](Item::is_being_worked_on) on each
+    /// Machine that has any.
+    pub fn work_by_machine(
+        &self,
+        board_id: i64,
+    ) -> Result<BTreeMap<String, Vec<String>>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT machine, key FROM item
+             WHERE board_id = ?1 AND machine IS NOT NULL AND archived_at IS NULL
+               AND status IN ('in_progress', 'blocked')
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map([board_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut work: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for row in rows {
+            let (machine, key) = row?;
+            work.entry(machine).or_default().push(key);
+        }
+        Ok(work)
+    }
+
     /// The Machines that items of the board are assigned to, archived items included.
     pub fn assigned_machines(&self, board_id: i64) -> Result<BTreeSet<String>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
@@ -339,6 +360,42 @@ mod tests {
         let known = names(store.known_machines(board.id).unwrap());
         assert_eq!(known, ["air", "mini", "vps"]);
         assert!(store.known_machines(other.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_machine_works_on_what_is_in_progress_or_blocked() {
+        let mut store = store();
+        let board = board(&mut store);
+        let other = store.get_or_create_board("other", "Other", None).unwrap();
+        let mut expected: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for machine in [Some("mini"), Some("air"), None, Some("mini")] {
+            for status in Status::ALL {
+                let mut new = new_item("work", None);
+                new.machine = machine.map(str::to_string);
+                let item = store.create_item(board.id, &new, None).expect("item");
+                store
+                    .conn
+                    .execute(
+                        "UPDATE item SET status = ?1 WHERE id = ?2",
+                        params![status.as_str(), item.id],
+                    )
+                    .expect("status");
+                let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+                if let Some(name) = item.machine.clone().filter(|_| item.is_being_worked_on()) {
+                    expected.entry(name).or_default().push(item.key);
+                }
+            }
+        }
+        let work = store.work_by_machine(board.id).expect("work");
+        assert_eq!(work, expected);
+        assert_eq!(work["mini"].len(), 4);
+        assert!(store.work_by_machine(other.id).expect("work").is_empty());
+
+        for key in &work["air"] {
+            store.archive_item(board.id, key).expect("archive");
+        }
+        let work = store.work_by_machine(board.id).expect("work");
+        assert_eq!(work.keys().collect::<Vec<_>>(), ["mini"]);
     }
 
     #[test]
@@ -548,5 +605,32 @@ mod tests {
             .assign_items(board.id, &keys(&["S-1"]), Some("mini"))
             .expect("assign");
         assert_eq!(machine(&store, board.id, "S-1").as_deref(), Some("mini"));
+    }
+    #[test]
+    fn an_item_of_an_older_database_goes_by_its_board() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = board(&mut store);
+        let new = new_item("work", None);
+        store.create_item(board.id, &new, None).expect("item");
+        // As v37 left it.
+        store
+            .conn
+            .execute_batch(
+                "ALTER TABLE item DROP COLUMN always_worktree; PRAGMA user_version = 37;",
+            )
+            .expect("v37");
+        drop(store);
+
+        let mut store = Store::open(&path).expect("upgrade");
+        let item = store.get_item(board.id, "S-1").unwrap().expect("S-1");
+        assert!(!item.always_worktree);
+        for always_worktree in [true, false] {
+            let item = store.set_always_worktree(board.id, "S-1", always_worktree);
+            assert_eq!(item.expect("mark").always_worktree, always_worktree);
+        }
+        let unknown = store.set_always_worktree(board.id, "S-2", true);
+        assert!(matches!(unknown, Err(StoreError::ItemNotFound(_))));
     }
 }
