@@ -91,6 +91,15 @@ hub: https://hub.example.com
 - 其他都不变:工作项的状态和分配保持原样,照常计入那台机器的[上限](sprints.zh-CN.md#容量与-wip-上限),也不会因此轮到你。
 - 这台电脑自己连不上同步服务时,不知道哪些机器离线。两分半钟以后,它不再显示离线,也不提醒。
 
+### Agent 在另一台机器上工作时
+
+Agent [在另一台机器上](#让-agent-在另一台机器上工作)的工作项,在主机的看板上和 Agent 就在本机的一样显示。Agent 的状态一变,或者它运行了 `item block`、`item unblock`,那台机器就会告诉主机。两台电脑都有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)时只要几秒,没有时需要一两分钟。
+
+- 工作项按同样的规则[跟随 Agent](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。卡片、详情、`standup` 和[轮到你的数量](board.zh-CN.md#轮到你)都以此为准。
+- 那里的 Agent 需要你时,通知会写明在哪台机器上:`S-12 needs you: its agent on mini is Waiting for Approval`。[Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) 的提醒也一样。要到那台机器的 Herdr 里答复它。
+- 只以那台机器说的为准。主机的 Herdr 里没有这个 Agent,不说明任何问题。那台机器说 Agent 已经退出时,工作项才会进入 Review,并标明没有完工报告。
+- 那台机器离线时,工作项保持原样。它一恢复,工作项就会跟上那里发生的事。迟到的消息不会推翻更晚的消息。
+
 ## 共享看板
 
 ```bash
@@ -211,7 +220,7 @@ herdr-scrum hub follow            # 也可以写明看板:hub follow demo
 
 ## 让 Agent 在另一台机器上工作
 
-主机可以把工作项派发给[加入了这块看板](#在另一台机器上打开看板)的电脑。那台电脑会自己启动 Agent,并告诉主机有没有启动成功。审核、合并和标记完成仍然由主机负责。
+主机可以把工作项派发给[加入了这块看板](#在另一台机器上打开看板)的电脑。那台电脑会自己启动 Agent,告诉主机有没有启动成功,之后也会告诉主机 [Agent 的状态](#agent-在另一台机器上工作时)。审核、合并和标记完成仍然由主机负责。
 
 ### 先准备好那台电脑
 

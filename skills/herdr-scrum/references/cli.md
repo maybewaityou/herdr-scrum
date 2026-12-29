@@ -1173,6 +1173,11 @@ Review`; an item never goes straight to Done. An item that `sync` moves to Revie
 is marked as having no Completion Report, because its agent only stopped.
 `--json` returns the list of changes (empty when nothing changed).
 
+If the agent of an item is on another [machine](#machines), that machine says how it is, and
+`sync` on the main machine never changes the item. `standup` and the other commands show what
+was said last. A change that `sync --watch` reports of it has the name of the machine as
+`machine`, a field that others lack, and the text says `(agent blocked on mini)`.
+
 When `[backup] dir` is configured, `sync` (and the TUI on startup) writes a
 timestamped full-board backup once the interval elapses, keeping the newest
 `keep` files.

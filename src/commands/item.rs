@@ -37,9 +37,9 @@ use crate::service::refine;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
     LeftOpen, MoveOptions, StartOptions, StartOutcome, TakenIn, Undelivered, announce,
-    arrived_reports, edit_item_interactive, focus_item, move_many, move_one, planner_cwd,
-    prompt_item, refresh_item_badges, refresh_workspace_summary, release_items, report_completion,
-    rework_item, take_in_arrived, take_in_by_hand, unblock_item,
+    arrived_reports, block_item, edit_item_interactive, focus_item, move_many, move_one,
+    planner_cwd, prompt_item, refresh_item_badges, refresh_workspace_summary, release_items,
+    report_completion, rework_item, take_in_arrived, take_in_by_hand, unblock_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -1488,8 +1488,10 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let (board, config) = resolve_board_of(&mut store, ctx, &args.key)?;
     let config = config.as_ref();
-    let item = store.block_item(
-        board.id,
+    let item = block_item(
+        &mut store,
+        &board,
+        config,
         &args.key,
         args.reason.as_deref(),
         own_pane_id().as_deref(),
@@ -1497,8 +1499,6 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     // It makes room for another one.
     start_queue::go_on(&mut store, &board, config, args.json);
     let herdr = Herdr::new();
-    let mode = config.workspace_mode_of(&board, &item);
-    refresh_item_badges(&herdr, &store, &item, mode);
     let mode = config.workspace_mode_for(&board.slug);
     refresh_workspace_summary(&herdr, &store, &board, mode);
 

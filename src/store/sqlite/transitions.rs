@@ -13,6 +13,7 @@ use super::now_rfc3339;
 use super::reviews::end_review_visit;
 use super::sprint_close::record_scope_event;
 use super::start_queue::{fail_dependents, leave_start_queue};
+use super::told_agents::tell_impediment;
 use crate::domain::{BlockedBy, EventKind, Item, QueuedStart, Status, ensure_transition};
 
 /// One human-initiated move inside an open transaction, which the history has as `kind`.
@@ -96,6 +97,7 @@ pub(super) fn apply_transition(
 ) -> Result<i64, StoreError> {
     let event_kind = event_kind.as_str();
     let now = now_rfc3339();
+    let declared_by = blocked_by;
     let blocked_by = blocked_by.map(BlockedBy::as_str);
     let completed_at = (to == Status::Done).then(|| now.clone());
 
@@ -137,6 +139,7 @@ pub(super) fn apply_transition(
     if item.status == Status::Ready && to != Status::Ready {
         leave_start_queue(tx, item.id)?;
     }
+    tell_impediment(tx, item, to, declared_by, note)?;
     end_with_item(tx, item, to)?;
     if to == Status::Cancelled {
         fail_dependents(tx, item, QueuedStart::CANCELLED)?;

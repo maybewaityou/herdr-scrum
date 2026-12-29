@@ -266,6 +266,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 44)?;
     }
 
+    if version < 45 {
+        add_columns(conn, SCHEMA_V45_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 45)?;
+    }
+
     if version < 46 {
         conn.execute_batch(SCHEMA_V46)?;
         conn.pragma_update(None, "user_version", 46)?;
@@ -1277,6 +1282,25 @@ const SCHEMA_V44_COLUMNS: &[(&str, &str, &str)] = &[
     ("dispatch", "lacks_commits", "INTEGER NOT NULL DEFAULT 0"),
     ("dispatch", "agent", "TEXT"),
 ];
+/// v45 (M16) adds what the two computers of a Dispatch have said and heard about its agent. An
+/// earlier version has not told anything, so there is nothing to fill in.
+///
+/// `dispatch.agent_status` is how the agent is, as its Machine said last. That was written at
+/// `agent_status_at`, and the last message about an Impediment there at `impediment_at`. What
+/// was written before has no effect if it comes later.
+///
+/// `received_dispatch.told_status` is what this computer has told the Main Machine last about
+/// the agent, and `told_at` when its last message about the agent or an Impediment was written.
+///
+/// Like the rest of the two tables, none of it is backed up or restored.
+const SCHEMA_V45_COLUMNS: &[(&str, &str, &str)] = &[
+    ("dispatch", "agent_status", "TEXT"),
+    ("dispatch", "agent_status_at", "TEXT"),
+    ("dispatch", "impediment_at", "TEXT"),
+    ("received_dispatch", "told_status", "TEXT"),
+    ("received_dispatch", "told_at", "TEXT"),
+];
+
 /// v46 (M16) records the attempts of the Main Machine to take in a Completion Report from
 /// another one. The report itself is an `incoming_message`, which waits until an attempt has
 /// succeeded.

@@ -6,6 +6,11 @@
 //! until something comes back. If no agent can go on with the item, that is as if the item had
 //! never been returned: it is in Review again, and up to the human.
 //!
+//! An agent may have exited after its report. That is no news to the Main Machine once the item
+//! is returned, because a new one starts for the Rework then, but the message may come late. So
+//! the Main Machine forgets how the agent was, and does not believe that it has exited until it
+//! has heard anything else: the other Machine says so of an agent that has got the reason.
+//!
 //! The other Machine records what it has to begin, and a process of its own does that. The
 //! answer goes together with the end of that record.
 
@@ -18,8 +23,10 @@ use super::messages::{Handling, send_in_tx};
 use super::received::answer;
 use super::rework::{NewRework, return_in_tx};
 use super::shared_boards::shared_board;
+use super::told_agents::tell_status;
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
+use crate::domain::agent_message::ToldStatus;
 use crate::domain::dispatch::{
     Dispatch, NOT_STARTED, REWORK, ReceivedDispatch, ReceivedStep, ReworkPayload, STARTED,
 };
@@ -87,7 +94,23 @@ fn forget(tx: &Transaction<'_>, dispatch: &Dispatch) -> Result<bool, StoreError>
     Ok(changed > 0)
 }
 
+/// Whatever the Machine has said about the agent is not about the one that does the Rework.
+fn forget_status(tx: &Transaction<'_>, dispatch: &Dispatch) -> Result<(), StoreError> {
+    let forget = "UPDATE dispatch SET agent_status = NULL WHERE id = ?1";
+    tx.execute(forget, [&dispatch.id])?;
+    Ok(())
+}
+
 impl Handling<'_> {
+    /// Whether nothing has come yet from the agent that is to do the Rework.
+    pub(super) fn agent_lacks_rework(&self, dispatch: &Dispatch) -> Result<bool, StoreError> {
+        let mut stmt = self.0.prepare_cached(
+            "SELECT 1 FROM dispatch
+             WHERE id = ?1 AND rework IS NOT NULL AND agent_status IS NULL",
+        )?;
+        Ok(stmt.exists([&dispatch.id])?)
+    }
+
     /// Return an item from Review to the Machine that has worked on it. `payload` is what that
     /// one gets, with the Bundle `file` if it lacks commits.
     pub fn return_to_machine(
@@ -104,6 +127,7 @@ impl Handling<'_> {
         let item = item_of(tx, dispatch)?;
         return_in_tx(tx, &item, rework, true)?;
         forget(tx, dispatch)?;
+        forget_status(tx, dispatch)?;
         send(tx, dispatch, &item, payload, file)
     }
 
@@ -124,17 +148,25 @@ impl Handling<'_> {
         if !forget(&self.0, dispatch)? {
             return Ok(());
         }
+        forget_status(&self.0, dispatch)?;
         let values = [agent.to_string(), dispatch.machine.clone()];
         let note = Message::new(event_note::STARTED_ON, values).to_string();
-        self.0.execute(
-            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                dispatch.item_id,
-                now_rfc3339(),
-                EventKind::Started.as_str(),
-                clean_text(Some(&note))
-            ],
-        )?;
+        let item = item_of(&self.0, dispatch)?;
+        if item.status == Status::Review {
+            // The earlier agent has stopped before the Rework got there.
+            let (to, kind) = (Status::InProgress, EventKind::Started);
+            apply_transition(&self.0, &item, to, None, kind, Some(&note))?;
+        } else {
+            self.0.execute(
+                "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    item.id,
+                    now_rfc3339(),
+                    EventKind::Started.as_str(),
+                    clean_text(Some(&note))
+                ],
+            )?;
+        }
         self.0.execute(
             "UPDATE item SET agent_name = ?2 WHERE id = ?1",
             params![dispatch.item_id, clean_text(Some(agent))],
@@ -280,7 +312,9 @@ impl Handling<'_> {
         Ok(true)
     }
 
-    /// An agent goes on with the item. The Main Machine hears of a `new` one, by its name.
+    /// An agent goes on with the item. The Main Machine hears of a `new` one, by its name. If
+    /// it is the one that has done the work before, how it is will be told as if that had
+    /// changed, because until then the Main Machine takes it that nobody has the reason.
     pub fn rework_is_begun(
         &self,
         received: &ReceivedDispatch,
@@ -288,10 +322,17 @@ impl Handling<'_> {
     ) -> Result<(), StoreError> {
         // It may have reported already.
         let step = self.received_step(&received.id)?.unwrap_or(received.step);
-        if is_begun(&self.0, received, step)?
-            && let Some(name) = new
-        {
+        if !is_begun(&self.0, received, step)? {
+            return Ok(());
+        }
+        if let Some(name) = new {
+            let forget = "UPDATE received_dispatch SET told_status = NULL WHERE id = ?1";
+            self.0.execute(forget, [&received.id])?;
             answer(&self.0, received, (step, STARTED), ("agent_name", name))?;
+        } else {
+            let select = format!("SELECT {ITEM_COLUMNS} FROM item WHERE id = ?1");
+            let item = self.0.query_row(&select, [received.item_id], map_item)?;
+            tell_status(&self.0, &item, ToldStatus::Unknown)?;
         }
         Ok(())
     }

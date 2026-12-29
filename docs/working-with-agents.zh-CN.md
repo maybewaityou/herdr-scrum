@@ -177,6 +177,8 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
 
+工作项的 Agent 也可能在[另一台机器](machines.zh-CN.md#agent-在另一台机器上工作时)上。这时由那台机器说明它的状态,主机上的 `sync` 不会改动这个工作项。
+
 ## 多个 Herdr 会话
 
 同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。Reviewer 和 Finalizer 也一样,它们可以和工作项的 Agent 不在同一个会话里:你在哪个会话里启动,它们就属于哪个会话。看板会显示所有工作项的状态。工作项的 Agent 此刻在做什么(例如卡片上的 `● 工作中`)只有它自己的会话知道,在别的会话里,卡片、详情和站会都不显示它的状态。只有当一个会话[已经结束](#会话结束以后)时,才由别的会话照看它的工作项。
