@@ -69,6 +69,12 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
             key,
             keymap.label(KeyAction::Start)
         ),
+        StoreError::WorkedOnHere { key, agent } => status_text!(
+            "{} is linked to {} on this computer; unlink it first ({})",
+            key,
+            agent,
+            keymap.label(KeyAction::Unlink)
+        ),
         StoreError::ReviewAlreadyPending(key) | StoreError::PendingReviewBlocksFinalize(key) => {
             status_text!(
                 "{} is being reviewed already; wait for the verdict, \
@@ -242,6 +248,13 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             "{} is {}; move it to Ready before starting",
             key,
             status_label(*status)
+        ),
+        Refusal::AssignedToMachine { key, machine } => status_text!(
+            "{} is assigned to the machine {}, so it cannot be started here; \
+             press {} to cancel the assignment",
+            key,
+            machine,
+            keymap.label(KeyAction::Assign)
         ),
         Refusal::ReviewOutsideReview { key, status } => status_text!(
             "{} is {}; only Review items can be reviewed",

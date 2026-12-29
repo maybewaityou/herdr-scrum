@@ -58,6 +58,10 @@ pub enum Refusal {
     #[error("{key} is {}; move it to Ready before starting", .status.label())]
     StartOutsideReady { key: String, status: Status },
 
+    /// The board would show another machine than the one where its agent is.
+    #[error("{key} is assigned to the machine {machine}, so it cannot be started here")]
+    AssignedToMachine { key: String, machine: String },
+
     #[error("{key} is {}; move it to Review before requesting a review", .status.label())]
     ReviewOutsideReview { key: String, status: Status },
 

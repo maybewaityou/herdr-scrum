@@ -67,6 +67,9 @@ pub enum EventKind {
     ParentChanged,
     DependencyAdded,
     DependencyRemoved,
+    /// The item was assigned to a Machine, to another one or to none any more; the note
+    /// says which.
+    MachineChanged,
     Blocked,
     Unblocked,
     AgentSync,
@@ -143,6 +146,7 @@ impl EventKind {
         EventKind::ParentChanged,
         EventKind::DependencyAdded,
         EventKind::DependencyRemoved,
+        EventKind::MachineChanged,
         EventKind::Blocked,
         EventKind::Unblocked,
         EventKind::AgentSync,
@@ -201,6 +205,7 @@ impl EventKind {
             EventKind::ParentChanged => "parent_changed",
             EventKind::DependencyAdded => "dependency_added",
             EventKind::DependencyRemoved => "dependency_removed",
+            EventKind::MachineChanged => "machine_changed",
             EventKind::Blocked => "blocked",
             EventKind::Unblocked => "unblocked",
             EventKind::AgentSync => "agent_sync",

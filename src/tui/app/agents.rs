@@ -359,7 +359,7 @@ impl App {
 
     /// The marked items as they stand on the board from top to bottom: that is the order
     /// in which they get into the Start Queue.
-    fn marked_in_order(&self) -> Vec<String> {
+    pub(super) fn marked_in_order(&self) -> Vec<String> {
         let marked = &self.view.marked;
         let place = |key: &String| self.view.items.iter().position(|item| item.key == **key);
         let mut keys: Vec<String> = marked.iter().cloned().collect();

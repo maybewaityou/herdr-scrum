@@ -5,8 +5,8 @@ use super::help::{Hint, overlay_key};
 use crate::domain::ScrumEvent;
 use crate::service::Round;
 use crate::tui::app::{
-    BoardView, KeyAction, LinkField, Modal, NewItemField, NoteAction, ReworkField, SprintEditField,
-    SprintField, SprintMode, StartField,
+    BoardView, KeyAction, LinkField, MachinePicker, Modal, NewItemField, NoteAction, ReworkField,
+    SprintEditField, SprintField, SprintMode, StartField,
 };
 
 type Key<'a> = (&'a str, &'static str);
@@ -68,6 +68,12 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
                 keys.push(("Ctrl-U", "Clear filter"));
             }
             (keys, ("⏎/Esc", "Close"))
+        }
+        Modal::Machines => {
+            let choices = view.machine_picker.as_ref().map(MachinePicker::choices);
+            let has_choices = choices.is_some_and(|choices| !choices.is_empty());
+            let assign = has_choices.then_some([CHOOSE, ("⏎", "Assign")]);
+            (assign.into_iter().flatten().collect(), CANCEL)
         }
         Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], CANCEL),
         Modal::StartForm => {
@@ -263,18 +269,18 @@ pub(super) mod tests {
     use crate::service::{ScopeChange, StandupReport};
     use crate::tui::app::{
         BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole, CloseSprintPreview,
-        DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkForm, MovePicker, NewItemForm,
-        NoteForm, PendingArchive, PendingUnplan, PlannerPreview, PromptForm, PromptPreview,
-        RenameForm, ReworkForm, RoundDialog, SprintEditForm, SprintEventPrompt, SprintForm,
-        SprintHistory, SprintReviewView, SprintView, StandupView, StartForm, StartMode,
-        SwimlaneGroup, SwimlaneView,
+        DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkForm, MachinePicker,
+        MovePicker, NewItemForm, NoteForm, PendingArchive, PendingUnplan, PlannerPreview,
+        PromptForm, PromptPreview, RenameForm, ReworkForm, RoundDialog, SprintEditForm,
+        SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView, StandupView,
+        StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::{StatusText, draw};
 
     /// All of them, in the order of the enum.
-    pub(in crate::tui::ui) const MODALS: [Modal; 35] = [
+    pub(in crate::tui::ui) const MODALS: [Modal; 36] = [
         Modal::PlannerPreview,
         Modal::Planner,
         Modal::Help,
@@ -295,6 +301,7 @@ pub(super) mod tests {
         Modal::BatchMove,
         Modal::MovePicker,
         Modal::Dependencies,
+        Modal::Machines,
         Modal::Dropdown,
         Modal::StartForm,
         Modal::LinkForm,
@@ -497,6 +504,12 @@ pub(super) mod tests {
                 let picker = DependencyPicker::new(&view.items[0], vec![other(8), other(9)]);
                 view.dependency_picker = Some(picker);
                 "Space Add / remove  • ↑/↓ Choose  • ⏎/Esc Close"
+            }
+            Modal::Machines => {
+                let known = ["主机", "笔记本"].map(str::to_string).into();
+                let current = ["主机".to_string()].into();
+                view.machine_picker = Some(MachinePicker::new(vec![key()], known, current));
+                "↑/↓ Choose  • ⏎ Assign  • Esc Cancel"
             }
             Modal::Dropdown => {
                 // Over the form that it belongs to.
@@ -814,6 +827,16 @@ pub(super) mod tests {
             Modal::Dependencies,
             &|view| view.dependency_picker.as_mut().unwrap().filter = "x".to_string(),
             "Space Add / remove  • ↑/↓ Choose  • Ctrl-U Clear filter  • ⏎/Esc Close",
+        );
+        // Nothing can be chosen with a text that is no name.
+        check(
+            Modal::Machines,
+            &|view| {
+                let picker = view.machine_picker.as_mut().unwrap();
+                picker.known.clear();
+                picker.input = "Mini".to_string();
+            },
+            "Esc Esc Discard",
         );
         check(Modal::Deleted, &|view| view.boards.clear(), "q/Esc Quit");
         let round = |round: Round, confirms| {

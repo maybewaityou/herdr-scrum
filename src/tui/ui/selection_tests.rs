@@ -14,8 +14,8 @@ use super::{draw_modal, tr};
 use crate::domain::{FollowUp, Item, Sprint, Status};
 use crate::service::retro::ProposedAction;
 use crate::tui::app::{
-    BoardList, BoardView, DependencyPicker, Dropdown, DropdownTarget, Modal, ReworkField,
-    SpawnKind, SprintView,
+    BoardList, BoardView, DependencyPicker, Dropdown, DropdownTarget, MachinePicker, Modal,
+    ReworkField, SpawnKind, SprintView,
 };
 
 /// One for each entry of a list. They take two columns each.
@@ -56,6 +56,7 @@ pub(super) fn select_entry(view: &mut BoardView, modal: Modal, index: usize) {
             view.sprint_history.as_mut().unwrap().selected = selected;
         }
         Modal::Dependencies => view.dependency_picker.as_mut().unwrap().selected = index,
+        Modal::Machines => view.machine_picker.as_mut().unwrap().selected = index,
         Modal::Dropdown => view.dropdown.as_mut().unwrap().selected = index,
         Modal::FollowUps => {
             let list = view.follow_up_list.as_mut().unwrap();
@@ -154,6 +155,19 @@ pub(super) fn selection_lists() -> Vec<SelectionList> {
             view.dependency_picker = Some(picker);
             view.dependencies.insert(view.items[0].id, vec![2, 4]);
         }),
+        list(
+            Modal::Machines,
+            [names(), vec!["cancel the assignment".to_string()]].concat(),
+            &[muted_text],
+            &|view| {
+                let known = names().into_iter().collect();
+                let current = [NAMES[0].to_string()].into();
+                let picker = MachinePicker::new(vec!["S-1".to_string()], known, current);
+                view.machine_picker = Some(picker);
+                // In the order of `NAMES`.
+                view.machine_picker.as_mut().unwrap().known = names();
+            },
+        ),
         list(Modal::Dropdown, names(), &[cyan], &|view| {
             view.dropdown = Some(Dropdown {
                 target: DropdownTarget::AgentKind,
@@ -341,6 +355,11 @@ fn nothing_is_highlighted_in_a_list_without_entries() {
         let picker = view.dependency_picker.as_mut().unwrap();
         picker.filter = "nowhere".to_string();
         assert!(picker.shown().is_empty() && !picker.items.is_empty());
+    });
+    empty(Modal::Machines, &|view| {
+        let picker = view.machine_picker.as_mut().unwrap();
+        picker.input = "Nowhere".to_string();
+        assert!(picker.choices().is_empty() && !picker.known.is_empty());
     });
     empty(Modal::FollowUps, &|view| view.follow_ups.clear());
     empty(Modal::Retro, &|view| {

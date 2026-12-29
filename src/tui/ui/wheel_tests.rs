@@ -55,6 +55,10 @@ pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
             let picker = view.dependency_picker.as_ref().unwrap();
             List(picker.selected, picker.shown().len())
         }
+        Modal::Machines => {
+            let picker = view.machine_picker.as_ref().unwrap();
+            List(picker.selected, picker.choices().len())
+        }
         Modal::Dropdown => {
             let dropdown = view.dropdown.as_ref().unwrap();
             List(dropdown.selected, dropdown.options.len())

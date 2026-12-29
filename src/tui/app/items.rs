@@ -186,6 +186,7 @@ impl App {
             estimate_minutes: None,
             spent_minutes: None,
             goal_item: false,
+            machine: None,
         };
 
         match self.store.create_item(self.board.id, &new, sprint_id) {

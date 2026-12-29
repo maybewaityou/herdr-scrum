@@ -27,6 +27,7 @@ mod forms;
 mod guide;
 mod help;
 mod i18n;
+mod machines;
 mod modal_hints;
 mod planner;
 mod refusal;
@@ -75,6 +76,7 @@ use self::forms::{
 };
 use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
+use self::machines::draw_machines;
 use self::planner::{draw_planner, draw_planner_preview};
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
 use self::theme::{accent, on_accent, selection_bg, text, yellow};
@@ -154,6 +156,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::Dependencies => {
             if let Some(picker) = &view.dependency_picker {
                 draw_dependencies(frame, view, picker, area);
+            }
+        }
+        Modal::Machines => {
+            if let Some(picker) = &view.machine_picker {
+                draw_machines(frame, view, picker, asks, area);
             }
         }
         Modal::BatchMove => {

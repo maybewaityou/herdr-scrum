@@ -53,6 +53,7 @@ pub(super) fn sample_view() -> BoardView {
         awaiting_agent_work: false,
         base_branch: None,
         goal_item: false,
+        machine: None,
     };
 
     BoardView {
@@ -340,6 +341,7 @@ pub(super) fn retro_view() -> RetroView {
         estimate_minutes: None,
         spent_minutes: None,
         goal_item: false,
+        machine: None,
     };
     let item = store.create_item(board.id, &new, Some(sprint.id)).unwrap();
     for status in [Status::Ready, Status::InProgress] {

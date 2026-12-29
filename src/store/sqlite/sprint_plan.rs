@@ -5,9 +5,18 @@ use rusqlite::params;
 
 use super::error::StoreError;
 use super::items::{query_item, validate_due_on};
+use super::machines::{assign_in_tx, record_assignment};
 use super::sprint_close::record_scope_event;
 use super::{Store, now_rfc3339};
 use crate::domain::{EventKind, Item, NewItem, Sprint, Status, is_valid_sprint_length};
+
+/// An item that a plan takes from the board instead of creating one.
+#[derive(Debug, Clone)]
+pub struct ReusedItem {
+    pub key: String,
+    /// The Machine to assign it to. Without one, its assignment stays as it is.
+    pub machine: Option<String>,
+}
 
 pub(super) fn insert_plan_items(
     tx: &rusqlite::Transaction<'_>,
@@ -45,11 +54,11 @@ pub(super) fn insert_plan_items(
                (board_id, key, kind, title, description, acceptance, status, priority, points,
                 sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
                 external_ref, created_at, updated_at, completed_at,
-                due_on, estimate_minutes, spent_minutes, goal_item)
+                due_on, estimate_minutes, spent_minutes, goal_item, machine)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, NULL, ?14,
-                ?15, ?16, ?16, NULL, ?17, ?18, ?19, ?20)",
+                ?15, ?16, ?16, NULL, ?17, ?18, ?19, ?20, ?21)",
             params![
                 board_id,
                 key,
@@ -71,6 +80,7 @@ pub(super) fn insert_plan_items(
                 new.estimate_minutes,
                 new.spent_minutes,
                 new.goal_item,
+                new.machine.as_deref(),
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -79,6 +89,7 @@ pub(super) fn insert_plan_items(
              VALUES (?1, ?2, 'created', NULL, 'backlog', ?3)",
             params![id, now, new.title.trim()],
         )?;
+        record_assignment(tx, id, None, new.machine.as_deref(), now)?;
         if let (Some(sprint_id), Some(name)) = (sprint_id, &sprint_name) {
             record_scope_event(tx, id, EventKind::AddedToSprint, sprint_id, name, now)?;
         }
@@ -93,10 +104,10 @@ fn assign_reused_items(
     board_id: i64,
     sprint_id: i64,
     sprint_name: &str,
-    reuse_keys: &[String],
+    reused: &[ReusedItem],
     now: &str,
 ) -> Result<(), StoreError> {
-    for key in reuse_keys {
+    for ReusedItem { key, machine } in reused {
         let key = key.trim();
         if key.is_empty() {
             return Err(StoreError::ItemNotFound(key.to_string()));
@@ -105,6 +116,9 @@ fn assign_reused_items(
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if matches!(item.status, Status::Done | Status::Cancelled) {
             return Err(StoreError::ItemNotPlannable(item.status));
+        }
+        if let Some(machine) = machine {
+            assign_in_tx(tx, &item, Some(machine), now)?;
         }
         if item.sprint_id == Some(sprint_id) {
             continue;
@@ -156,9 +170,9 @@ impl Store {
         days: u32,
         goal: Option<&str>,
         items: &[NewItem],
-        reuse_keys: &[String],
+        reused: &[ReusedItem],
     ) -> Result<(Sprint, Vec<Item>, Vec<Item>), StoreError> {
-        if items.is_empty() && reuse_keys.is_empty() {
+        if items.is_empty() && reused.is_empty() {
             return Err(StoreError::EmptySprintPlan);
         }
         if !is_valid_sprint_length(days) {
@@ -195,14 +209,15 @@ impl Store {
         let sprint_id = tx.last_insert_rowid();
 
         let keys = insert_plan_items(&tx, board_id, Some(sprint_id), items, &now)?;
-        assign_reused_items(&tx, board_id, sprint_id, name, reuse_keys, &now)?;
+        assign_reused_items(&tx, board_id, sprint_id, name, reused, &now)?;
         tx.commit()?;
 
         let sprint = self
             .sprint_by_id(sprint_id)?
             .ok_or_else(|| StoreError::NoActiveSprint(board_id))?;
         let created = self.items_by_keys(board_id, &keys)?;
-        let reused = self.items_by_keys(board_id, reuse_keys)?;
+        let keys: Vec<String> = reused.iter().map(|item| item.key.clone()).collect();
+        let reused = self.items_by_keys(board_id, &keys)?;
         Ok((sprint, created, reused))
     }
 
@@ -211,9 +226,9 @@ impl Store {
         &mut self,
         board_id: i64,
         items: &[NewItem],
-        reuse_keys: &[String],
+        reused: &[ReusedItem],
     ) -> Result<(Sprint, Vec<Item>, Vec<Item>), StoreError> {
-        if items.is_empty() && reuse_keys.is_empty() {
+        if items.is_empty() && reused.is_empty() {
             return Err(StoreError::EmptySprintPlan);
         }
         for item in items {
@@ -226,14 +241,15 @@ impl Store {
         let now = now_rfc3339();
         let tx = self.write_tx()?;
         let keys = insert_plan_items(&tx, board_id, Some(sprint.id), items, &now)?;
-        assign_reused_items(&tx, board_id, sprint.id, &sprint.name, reuse_keys, &now)?;
+        assign_reused_items(&tx, board_id, sprint.id, &sprint.name, reused, &now)?;
         tx.commit()?;
 
         let sprint = self
             .sprint_by_id(sprint.id)?
             .ok_or_else(|| StoreError::NoActiveSprint(board_id))?;
         let created = self.items_by_keys(board_id, &keys)?;
-        let reused = self.items_by_keys(board_id, reuse_keys)?;
+        let keys: Vec<String> = reused.iter().map(|item| item.key.clone()).collect();
+        let reused = self.items_by_keys(board_id, &keys)?;
         Ok((sprint, created, reused))
     }
 
@@ -271,9 +287,17 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use super::ReusedItem;
     use crate::domain::Status;
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
+
+    fn reuse(key: &str) -> [ReusedItem; 1] {
+        [ReusedItem {
+            key: key.to_string(),
+            machine: None,
+        }]
+    }
 
     #[test]
     fn starts_a_sprint_and_items_in_one_transaction() {
@@ -349,7 +373,7 @@ mod tests {
                 7,
                 Some("goal"),
                 &[new_item("fresh", Some(1))],
-                std::slice::from_ref(&reused.key),
+                &reuse(&reused.key),
             )
             .expect("start with reuse");
 
@@ -371,7 +395,7 @@ mod tests {
         let board = board(&mut store);
 
         let error = store
-            .start_sprint_with_plan(board.id, "next", 7, None, &[], &["S-99".to_string()])
+            .start_sprint_with_plan(board.id, "next", 7, None, &[], &reuse("S-99"))
             .expect_err("unknown key");
         assert!(matches!(error, StoreError::ItemNotFound(_)));
         assert!(store.current_sprint(board.id).expect("current").is_none());
@@ -395,14 +419,7 @@ mod tests {
         }
 
         let error = store
-            .start_sprint_with_plan(
-                board.id,
-                "next",
-                7,
-                None,
-                &[],
-                std::slice::from_ref(&done.key),
-            )
+            .start_sprint_with_plan(board.id, "next", 7, None, &[], &reuse(&done.key))
             .expect_err("done item");
         assert!(matches!(error, StoreError::ItemNotPlannable(Status::Done)));
         assert!(store.current_sprint(board.id).expect("current").is_none());
@@ -420,11 +437,7 @@ mod tests {
             .expect("item");
 
         let (same, created, reused_items) = store
-            .append_items_to_sprint(
-                board.id,
-                &[new_item("fresh", Some(1))],
-                std::slice::from_ref(&reused.key),
-            )
+            .append_items_to_sprint(board.id, &[new_item("fresh", Some(1))], &reuse(&reused.key))
             .expect("append");
 
         assert_eq!(same.id, sprint.id);

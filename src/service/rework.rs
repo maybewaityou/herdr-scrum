@@ -27,7 +27,7 @@ use super::moves::{
 };
 use super::prepare::PreparationStep;
 use super::refusal::Refusal;
-use super::start::{StartOptions, StartOutcome, finish_steps, start_rework};
+use super::start::{StartOptions, StartOutcome, finish_steps, guard_assignment, start_rework};
 use super::sync::HandBack;
 use super::worktree::{item_worktree_path, started_base_branch};
 
@@ -73,12 +73,13 @@ pub fn rework_recipient(
     force: bool,
 ) -> anyhow::Result<Recipient> {
     guard_rework(store, board, item, force)?;
+    let new = || guard_assignment(item).map(|()| Recipient::New);
     if item.pane_id.is_none() && item.agent_name.is_none() {
-        return Ok(Recipient::New);
+        return new();
     }
     // Here, its pane is somebody else's. The human takes the item to this session.
     if !store.is_in_this_session(item.id)? {
-        return Ok(Recipient::New);
+        return new();
     }
 
     let running = Herdr::new()
@@ -93,10 +94,10 @@ pub fn rework_recipient(
         |agent: &&crate::herdr::Agent| item.agent_name.is_some() && agent.name == item.agent_name;
     let agents = &running.agents;
     let Some(agent) = agents.iter().find(in_pane).or(agents.iter().find(by_name)) else {
-        return Ok(Recipient::New);
+        return new();
     };
     let Some(target) = agent.name.clone().or_else(|| agent.pane_id.clone()) else {
-        return Ok(Recipient::New);
+        return new();
     };
     if agent.status() == AgentStatus::Blocked {
         return Err(waiting_for_approval(item, target).into());
@@ -629,6 +630,7 @@ mod tests {
                 estimate_minutes: None,
                 spent_minutes: None,
                 goal_item: false,
+                machine: None,
             };
             let key = store.create_item(board.id, &new, None).expect("item").key;
             for status in [Status::Ready, Status::InProgress, Status::Review] {

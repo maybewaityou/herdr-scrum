@@ -28,6 +28,9 @@ struct Theme {
     cyan: Color,
     blue: Color,
     gray: Color,
+    /// Those of the Machines. None looks like red, yellow or green, which stand for the
+    /// state of an item.
+    machines: [Color; 6],
 }
 
 impl Theme {
@@ -41,6 +44,14 @@ impl Theme {
             hint_text: Color::Rgb(0xc0, 0xca, 0xf5),
             muted_text: Color::Rgb(0x9a, 0xa5, 0xce),
             muted_border: Color::Rgb(0x73, 0x7a, 0xa2),
+            machines: [
+                Color::Rgb(0x2e, 0xe2, 0xfa),
+                Color::Rgb(0x4d, 0xac, 0xcb),
+                Color::Rgb(0x6c, 0x9c, 0xff),
+                Color::Rgb(0xa9, 0x8b, 0xfb),
+                Color::Rgb(0xdf, 0xb0, 0xff),
+                Color::Rgb(0xfb, 0x68, 0xea),
+            ],
             ..Self::mono()
         }
     }
@@ -66,6 +77,14 @@ impl Theme {
             cyan: Color::Rgb(0x00, 0x54, 0x6e),
             blue: Color::Rgb(0x1d, 0x4a, 0x9e),
             gray: Color::Rgb(0x40, 0x47, 0x66),
+            machines: [
+                Color::Rgb(0x1f, 0x56, 0x6b),
+                Color::Rgb(0x00, 0x50, 0xb8),
+                Color::Rgb(0x1c, 0x1c, 0x8f),
+                Color::Rgb(0x6a, 0x10, 0xd8),
+                Color::Rgb(0x5b, 0x3a, 0x6e),
+                Color::Rgb(0x8a, 0x0a, 0x86),
+            ],
         }
     }
 
@@ -86,6 +105,14 @@ impl Theme {
             cyan: Color::Cyan,
             blue: Color::Blue,
             gray: Color::Gray,
+            machines: [
+                Color::Cyan,
+                Color::Blue,
+                Color::Magenta,
+                Color::LightCyan,
+                Color::LightBlue,
+                Color::LightMagenta,
+            ],
         }
     }
 
@@ -213,6 +240,10 @@ pub(super) fn gray() -> Color {
     theme().gray
 }
 
+pub(super) fn machine_colors() -> [Color; 6] {
+    theme().machines
+}
+
 pub(super) fn status_color(status: Status) -> Color {
     match status {
         Status::Backlog => gray(),
@@ -289,6 +320,12 @@ mod tests {
             let contrast = contrast(color, NIGHT);
             assert!(contrast >= 4.5, "{name}: {contrast:.2}");
         }
+        for color in theme.machines {
+            for background in [NIGHT, theme.selection_bg] {
+                let contrast = contrast(color, background);
+                assert!(contrast >= 4.5, "{color} on {background}: {contrast:.2}");
+            }
+        }
         let border = contrast(theme.muted_border, NIGHT);
         assert!(border >= 3.0, "{border:.2}");
         assert!(border < contrast(theme.accent, NIGHT), "{border:.2}");
@@ -313,6 +350,7 @@ mod tests {
             cyan,
             blue,
             gray,
+            machines,
         } = Theme::light();
         let dimmed = dimmed.fg.expect("a colour for finished items");
         for (name, color) in [
@@ -328,7 +366,10 @@ mod tests {
             ("cyan", cyan),
             ("blue", blue),
             ("gray", gray),
-        ] {
+        ]
+        .into_iter()
+        .chain(machines.map(|color| ("a machine", color)))
+        {
             for background in [DAY, selection_bg] {
                 let contrast = contrast(color, background);
                 assert!(contrast >= 4.5, "{name} on {background}: {contrast:.2}");
@@ -340,9 +381,38 @@ mod tests {
         assert!(border < contrast(accent, DAY), "{border:.2}");
     }
 
+    /// Red, yellow and green say how an item is doing.
+    #[test]
+    fn no_machine_looks_like_a_state() {
+        for theme in [Theme::dark(), Theme::light()] {
+            for (index, color) in theme.machines.into_iter().enumerate() {
+                let Color::Rgb(red, green, blue) = color else {
+                    panic!("{color}");
+                };
+                assert!(
+                    blue > red.max(green) || blue.abs_diff(red) < 0x20,
+                    "{color}"
+                );
+                assert!(blue > green, "{color}");
+                assert!(!theme.machines[..index].contains(&color), "{color}");
+            }
+        }
+        let theme = Theme::mono();
+        for (index, color) in theme.machines.into_iter().enumerate() {
+            assert!(!theme.machines[..index].contains(&color), "{color}");
+            let states = [Color::Red, Color::Yellow, Color::Green];
+            let light = [Color::LightRed, Color::LightYellow, Color::LightGreen];
+            assert!(
+                !states.contains(&color) && !light.contains(&color),
+                "{color}"
+            );
+        }
+    }
+
     /// A board with an item in every column, and as much on it as possible.
     fn busy_board() -> BoardView {
         let mut board = busy_card();
+        board.items[0].machine = Some("mini".to_string());
         let item = board.items[0].clone();
         board.marked.insert(item.key.clone());
         board.show_details = true;
@@ -489,6 +559,7 @@ mod tests {
             cyan,
             blue,
             gray,
+            machines,
         } = Theme::mono();
         assert_eq!(dimmed.fg, None);
         for color in [
@@ -506,7 +577,10 @@ mod tests {
             cyan,
             blue,
             gray,
-        ] {
+        ]
+        .into_iter()
+        .chain(machines)
+        {
             assert!(
                 !matches!(color, Color::Rgb(..) | Color::Indexed(_)),
                 "{color}"

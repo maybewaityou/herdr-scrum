@@ -294,6 +294,10 @@ impl BoardView {
                 let picker = self.dependency_picker.as_ref()?;
                 (picker.selected, picker.shown().len())
             }
+            Modal::Machines => {
+                let picker = self.machine_picker.as_ref()?;
+                (picker.selected, picker.choices().len())
+            }
             Modal::SprintHistory => {
                 let selected = self.sprint_history.as_ref()?.selected;
                 let views = self.sprint_views();
@@ -326,6 +330,7 @@ impl BoardView {
             Modal::BatchMove => self.batch_move.as_mut()?.selected = row,
             Modal::Dropdown => self.dropdown.as_mut()?.selected = row,
             Modal::Dependencies => self.dependency_picker.as_mut()?.selected = row,
+            Modal::Machines => self.machine_picker.as_mut()?.selected = row,
             Modal::SprintHistory => {
                 let selected = self.sprint_views()[row];
                 self.sprint_history.as_mut()?.selected = selected;

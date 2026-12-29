@@ -27,6 +27,9 @@ pub const UNQUEUED_BY_SETTINGS: &str = "it is not accepted automatically any mor
 pub const WAITS_FOR_ITEMS: &str = "waits for {}";
 pub const WAITS_FOR_ROOM: &str = "waits until In Progress has room";
 pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
+pub const ASSIGNED: &str = "assigned to {}";
+pub const REASSIGNED: &str = "reassigned from {} to {}";
+pub const UNASSIGNED: &str = "no longer assigned to {}";
 pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
 
 impl EventKind {
@@ -79,6 +82,7 @@ impl EventKind {
                 CHECKED,
             ],
             Self::DodCheckInterrupted => vec![CheckRound::STOPPED, CheckRound::NEVER_RAN],
+            Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED],
             Self::TabLeftOpen => vec![LEFT_OPEN],
             _ => Vec::new(),
         }

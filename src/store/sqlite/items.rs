@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::agents::{clear_link, link_payload};
 use super::error::StoreError;
+use super::machines::{assign_in_tx, record_assignment};
 use super::merge_queue::archive_queued;
 use super::sprint_close::record_scope_event;
 use super::sprint_plan::insert_plan_items;
@@ -23,7 +24,7 @@ pub(super) const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, descripti
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
                             archived_at, rank, parent_id, due_on, estimate_minutes,
-                            spent_minutes, awaiting_agent_work, goal_item, base_branch";
+                            spent_minutes, awaiting_agent_work, goal_item, base_branch, machine";
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
@@ -36,7 +37,7 @@ pub(super) const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.ke
                                       item.completed_at, item.archived_at, item.rank, \
                                       item.parent_id, item.due_on, item.estimate_minutes, \
                                       item.spent_minutes, item.awaiting_agent_work, \
-                                      item.goal_item, item.base_branch";
+                                      item.goal_item, item.base_branch, item.machine";
 
 /// Where an item should move inside its status + priority group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +106,7 @@ pub(super) fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         awaiting_agent_work: row.get::<_, i64>("awaiting_agent_work")? != 0,
         goal_item: row.get::<_, i64>("goal_item")? != 0,
         base_branch: row.get("base_branch")?,
+        machine: row.get("machine")?,
     })
 }
 
@@ -132,6 +134,7 @@ pub struct ItemEdit {
     pub due_on: Option<Option<String>>,
     pub estimate_minutes: Option<Option<u32>>,
     pub spent_minutes: Option<Option<u32>>,
+    pub machine: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -223,11 +226,11 @@ impl Store {
                (board_id, key, kind, title, description, acceptance, status, priority, points,
                 sprint_id, workspace_id, pane_id, tab_id, agent_name, blocked_by, labels,
                 external_ref, created_at, updated_at, completed_at,
-                due_on, estimate_minutes, spent_minutes, goal_item)
+                due_on, estimate_minutes, spent_minutes, goal_item, machine)
              VALUES
                (?1, ?2, ?3, ?4, ?5, ?6, 'backlog', ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, NULL, ?14, ?15,
-                ?16, ?16, NULL, ?17, ?18, ?19, ?20)",
+                ?16, ?16, NULL, ?17, ?18, ?19, ?20, ?21)",
             params![
                 board_id,
                 key,
@@ -249,6 +252,7 @@ impl Store {
                 new.estimate_minutes,
                 new.spent_minutes,
                 new.goal_item,
+                new.machine.as_deref(),
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -264,6 +268,7 @@ impl Store {
                 new.is_linked().then(link_payload)
             ],
         )?;
+        record_assignment(&tx, id, None, new.machine.as_deref(), &now)?;
         if let Some(sprint_id) = sprint_id {
             let name: String = tx.query_row(
                 "SELECT name FROM sprint WHERE id = ?1",
@@ -557,6 +562,7 @@ impl Store {
             estimate_minutes: source.estimate_minutes,
             spent_minutes: source.spent_minutes,
             goal_item: false,
+            machine: source.machine.clone(),
         };
         new.validate()?;
 
@@ -661,6 +667,9 @@ impl Store {
              VALUES (?1, ?2, 'edited', ?3, ?3, 'fields updated')",
             params![item.id, now, item.status.as_str()],
         )?;
+        if let Some(machine) = &edit.machine {
+            assign_in_tx(&tx, &item, machine.as_deref(), &now)?;
+        }
 
         tx.commit()?;
         self.get_item(board_id, key)?
@@ -1203,6 +1212,7 @@ mod tests {
             due_on: Some(Some("2027-01-15".to_string())),
             estimate_minutes: Some(Some(90)),
             spent_minutes: Some(Some(45)),
+            machine: None,
         };
         let updated = store
             .update_item(board.id, &item.key, &edit)

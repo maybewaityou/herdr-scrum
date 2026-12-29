@@ -20,7 +20,8 @@ impl App {
 
     fn run_key_action(&mut self, action: KeyAction) {
         // With marks this is about the marked items, whatever is selected.
-        let plans_marked = action == KeyAction::Plan && !self.view.marked.is_empty();
+        let is_for_marked =
+            matches!(action, KeyAction::Plan | KeyAction::Assign) && !self.view.marked.is_empty();
         // Only viewing, marking, toggling columns and the archive/restore
         // toggle are meaningful on an archived card.
         if matches!(
@@ -42,7 +43,8 @@ impl App {
                 | KeyAction::RankUp
                 | KeyAction::RankDown
                 | KeyAction::Depend
-        ) && !plans_marked
+                | KeyAction::Assign
+        ) && !is_for_marked
             && self.guard_archived_selection()
         {
             return;
@@ -63,9 +65,10 @@ impl App {
             KeyAction::Link => self.open_link_form(),
             KeyAction::Unlink => self.open_unlink(),
             KeyAction::Focus => self.focus_selected_item(),
-            KeyAction::Plan if plans_marked => self.plan_marked_items(),
+            KeyAction::Plan if is_for_marked => self.plan_marked_items(),
             KeyAction::Plan => self.plan_selected_item(),
             KeyAction::Depend => self.open_dependencies(),
+            KeyAction::Assign => self.open_machines(),
             KeyAction::Archive => self.archive_marked(),
             KeyAction::RankUp => self.rank_selected(false),
             KeyAction::RankDown => self.rank_selected(true),
@@ -189,6 +192,7 @@ impl App {
             Some(Modal::BatchMove) => self.key_batch_move(code),
             Some(Modal::MovePicker) => self.key_move_picker(code),
             Some(Modal::Dependencies) => self.key_dependencies(code, modifiers),
+            Some(Modal::Machines) => self.key_machines(code, modifiers),
             Some(Modal::Dropdown) => self.key_dropdown(code),
             Some(Modal::StartForm) => self.key_start_form(code),
             Some(Modal::LinkForm) => self.key_link_form(code),
@@ -303,7 +307,7 @@ impl App {
             }
             KeyCode::Char('g') => {
                 if let Some(swimlane) = self.view.swimlane.as_mut() {
-                    swimlane.group_by = swimlane.group_by.next();
+                    swimlane.group_by = swimlane.next_group();
                 }
             }
             _ => {}

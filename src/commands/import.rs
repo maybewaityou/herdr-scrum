@@ -137,6 +137,7 @@ fn github(args: ImportGithubArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             estimate_minutes: None,
             spent_minutes: None,
             goal_item: false,
+            machine: None,
         });
     }
 
@@ -200,6 +201,7 @@ fn parse_checklist_line(line: &str) -> Option<NewItem> {
         estimate_minutes: None,
         spent_minutes: None,
         goal_item: false,
+        machine: None,
     })
 }
 

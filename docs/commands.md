@@ -90,6 +90,12 @@ herdr-scrum item rank S-2 --after S-1
 herdr-scrum item list --kind bug --label api --priority 2 --text timeout --limit 20
 herdr-scrum item list --overdue
 
+# Assign items to your other machines (names: lowercase letters, digits, hyphens)
+herdr-scrum item new "Build the installer" --machine mini
+herdr-scrum item edit S-1 --machine mini
+herdr-scrum item edit S-1 --clear-machine
+herdr-scrum item list --machine mini
+
 # Due date and time tracking (dates are YYYY-MM-DD, time is minutes)
 herdr-scrum item new "Ship it" --due 2027-01-15 --estimate 90 --spent 30
 herdr-scrum item edit S-1 --due 2027-02-01 --estimate 120
@@ -253,13 +259,14 @@ same, except in Done, which the board sorts by completion time.
 ### Filter the list
 
 `item list` can filter by `--kind`, `--label` (repeatable, all must match),
-`--priority`, `--text` (key, title, description, acceptance, external ref, labels) and
-`--limit`.
+`--priority`, `--machine`, `--text` (key, title, description, acceptance, external ref,
+labels) and `--limit`.
 
-`item list --ready` shows the Ready items that are free to be worked on: their
-[blockers](#dependencies) are all finished, and they are not in the [start
-queue](working-with-agents.md#items-that-start-by-themselves). `--status ready` shows all of
-them. The column `START` says `queued` for an item in the start queue and `starting` while
+`item list --ready` shows the Ready items that are free to be worked on here: their
+[blockers](#dependencies) are all finished, and they are neither in the [start
+queue](working-with-agents.md#items-that-start-by-themselves) nor assigned to a
+[machine](#machines). With `--machine` as well, it shows those of that machine.
+`--status ready` shows all of them. The column `START` says `queued` for an item in the start queue and `starting` while
 its agent is being started; with `--json`, every item has the same `queued_start` as in
 `item show --json`, which is `null` outside the queue. So has every item of
 `sprint current --json`.
@@ -288,6 +295,30 @@ blanks around the key. With any other text, the cursor is on the first match. A 
 would close a cycle is refused, and the list names the item that already waits for this one.
 `Ctrl-U` clears the filter, Enter or `Esc` closes the list.
 
+### Machines
+
+An item can be assigned to one of your machines, so that you see on the board which computer
+it is meant for. For now this only says where the item is to be done; the board does not send
+it there yet.
+
+- `item new --machine NAME` and `item edit KEY --machine NAME` assign it, and
+  `item edit KEY --clear-machine` cancels that. On the board, `M` does the same for the
+  selected item, or for all marked ones. It offers the names that the board has used, also
+  those that are only in the history of its items. Typing filters them, and a name that is
+  not among them is a new machine.
+- A name has 1 to 32 lowercase letters, digits or hyphens, such as `mini` or `mac-studio`.
+- `item show`, the details and, below the title, the [card](board.md#cards) show the machine.
+  `item list` has a column `MACHINE` as soon as one of the listed items has one. With
+  `--json`, `machine` is the name or `null`.
+- Each assignment, change and cancellation is in the history of the item.
+- An assigned item cannot be started here or put into the [start
+  queue](working-with-agents.md#items-that-start-by-themselves), not even with `--force`:
+  otherwise the board would name a machine that does not do the work. Cancel the assignment
+  first. For the same reason, an item that waits in the start queue or is linked to an agent
+  here cannot be assigned. Moving it by hand is still possible.
+- A [plan](sprints.md#plan-a-sprint-from-a-file) can assign items as well, and an item keeps
+  its machine in a backup and on [another board](#move-an-item-to-another-board).
+
 ### Parents and subtasks
 
 Any item can be a parent for another (no extra `kind` is introduced).
@@ -315,8 +346,8 @@ board is skipped by repository auto-resolution (use `--board <slug>` or
 
 `item transfer` copies or moves an item to another board. The new item starts
 in the target board's product backlog and keeps kind, title, description,
-acceptance, priority, points, labels, external ref, due date, estimate and
-time spent. Links, events, dependencies, hierarchy and sprint membership are
+acceptance, priority, points, labels, external ref, due date, estimate,
+time spent and machine. Links, events, dependencies, hierarchy and sprint membership are
 **not** copied. `--copy` leaves the source visible; without it the source is
 archived (its history stays) and records a `moved_to_board` event. The target
 board must exist and must not be archived.

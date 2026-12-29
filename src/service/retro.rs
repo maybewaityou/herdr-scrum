@@ -113,6 +113,7 @@ pub fn add_action(
         estimate_minutes: None,
         spent_minutes: None,
         goal_item: false,
+        machine: None,
     };
     Ok(store.create_item(board.id, &new, None)?)
 }
@@ -961,6 +962,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             goal_item: false,
+            machine: None,
         }
     }
 

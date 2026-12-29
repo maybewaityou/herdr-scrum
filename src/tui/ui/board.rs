@@ -13,6 +13,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use super::boards::work_elsewhere;
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
+use super::machines::{MACHINE_MARK, machine_color};
 use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
 use super::wrap::{clamped, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
@@ -432,7 +433,9 @@ fn card_lines(
     } else {
         CARD_INDENT
     };
-    for (mark, text, color) in card_states(view, item) {
+    let machine = item.machine.as_ref();
+    let machine = machine.map(|name| (MACHINE_MARK, name.clone(), machine_color(view, name)));
+    for (mark, text, color) in machine.into_iter().chain(card_states(view, item)) {
         let style = style.fg(color);
         let first = Span::styled(format!("{indent}{mark}"), style);
         let further = Span::styled(" ".repeat(first.width()), style);
@@ -1337,7 +1340,7 @@ pub(super) mod tests {
 
             // Both steps are there at every width, with the key from the config.
             for (key, name) in [("Q", "Q"), (" ", "Space")] {
-                let keys = [("mark", "M"), ("quit", key)];
+                let keys = [("mark", "Z"), ("quit", key)];
                 let keys = keys.map(|(name, key)| (name.to_string(), key.to_string()));
                 view.keymap = Keymap::from_config(&keys.into());
                 for width in 24..=120 {
@@ -1801,6 +1804,83 @@ pub(super) mod tests {
             rows.pop();
         }
         rows
+    }
+
+    /// The cards of `two_cards`, assigned to a machine.
+    fn assigned_cards(names: [&str; 2]) -> BoardView {
+        let mut view = two_cards();
+        for (item, name) in view.items.iter_mut().zip(names) {
+            item.title = "登录支持短信验证码".to_string();
+            item.machine = Some(name.to_string());
+        }
+        view.machines = names.map(str::to_string).into();
+        view
+    }
+
+    #[test]
+    fn the_machine_of_an_item_is_right_below_its_title() {
+        let mut view = assigned_cards(["mini", "m4-pro"]);
+        view.completions.insert(1, Completion::Missing);
+        assert_eq!(
+            card(&view),
+            [
+                "  S-5 ◎  5pt · P1",
+                "    登录支持短信验证码",
+                "    ▣ mini",
+                "    ⚠ no report",
+                "    ● working",
+            ]
+        );
+        // Also once it is Done, where most of a card is gone.
+        for status in Status::ALL {
+            view.items[0].status = status;
+            view.show_cancelled = true;
+            assert_eq!(states(&view)[0], "    ▣ mini", "{status}");
+        }
+        // Without one, a card is as it always was.
+        view.items[0].machine = None;
+        assert!(card(&view).iter().all(|line| !line.contains('▣')));
+    }
+
+    #[test]
+    fn a_long_machine_name_wraps_in_a_narrow_column() {
+        let name = "studio-of-the-second-floor-no-42";
+        assert_eq!(name.len(), 32);
+        let view = assigned_cards([name, "mini"]);
+        for width in 8..=60 {
+            let lines = card_lines(&view, 2, 1, &view.items[0], width);
+            let rows: Vec<String> = lines.iter().map(Line::to_string).collect();
+            assert!(
+                lines.iter().all(|line| line.width() <= usize::from(width)),
+                "{width}: {rows:?}"
+            );
+            assert!(rows[0].contains("S-5"), "{width}: {rows:?}");
+            let from = rows.iter().position(|row| row.contains('▣')).expect("▣");
+            let to = rows.iter().position(|row| row.contains('●')).expect("●");
+            let shown: String = rows[from..to].iter().map(|row| row.trim()).collect();
+            assert_eq!(shown.replace("▣ ", ""), name, "{width}: {rows:?}");
+        }
+    }
+
+    #[test]
+    fn a_machine_has_its_own_color_on_every_card() {
+        let color = |view: &BoardView, row: usize| {
+            let lines = card_lines(view, 2, row, &view.items[row], 60);
+            let line = lines.iter().find(|line| line.to_string().contains('▣'));
+            let span = line.expect("▣").spans.last().expect("the name");
+            span.style.fg.expect("a colour")
+        };
+        in_every_theme(|theme| {
+            let view = assigned_cards(["mini", "m4-pro"]);
+            let colors = [color(&view, 0), color(&view, 1)];
+            assert_ne!(colors[0], colors[1], "{theme}");
+            for state in [red(), yellow(), green()] {
+                assert!(!colors.contains(&state), "{theme}");
+            }
+            // The order of the cards does not matter.
+            let turned = assigned_cards(["m4-pro", "mini"]);
+            assert_eq!([color(&turned, 1), color(&turned, 0)], colors, "{theme}");
+        });
     }
 
     #[test]

@@ -74,6 +74,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Some(starting @ StoreError::BeingStarted(key)) => {
             return Some(format!("{starting}; `item unqueue {key}` cancels that"));
         }
+        Some(linked @ StoreError::WorkedOnHere { key, .. }) => {
+            return Some(format!("{linked}; unlink it first (`item unlink {key}`)"));
+        }
         Some(in_use @ StoreError::BoardInUse { .. }) => {
             return Some(format!(
                 "{in_use}\nwait until that is over, or end it first: close the editor, or use \
@@ -114,6 +117,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
                 format!("\n`item link {key} --agent <name>` links it to one here")
             }
         },
+        Refusal::AssignedToMachine { key, .. } => {
+            format!("; `item edit {key} --clear-machine` cancels the assignment")
+        }
         Refusal::AlreadyLinked { key, .. } => {
             format!("; unlink it first (`item unlink {key}`)")
         }

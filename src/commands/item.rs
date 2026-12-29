@@ -301,6 +301,7 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         estimate_minutes: args.estimate,
         spent_minutes: args.spent,
         goal_item: args.goal_item,
+        machine: args.machine,
     };
 
     let mut item = store.create_item(board.id, &new, sprint_id)?;
@@ -369,6 +370,13 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.ready {
         // A human has already decided who works on those in the queue.
         items.retain(|item| !queue.contains_key(&item.id));
+        // Nobody can start those of another machine here.
+        if args.machine.is_none() {
+            items.retain(|item| item.machine.is_none());
+        }
+    }
+    if let Some(machine) = &args.machine {
+        items.retain(|item| item.machine.as_ref() == Some(machine));
     }
     if let Some(kind) = args.kind {
         let kind: ItemKind = kind.into();
@@ -437,25 +445,44 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
 
+    // Who has one computer never sees this column.
+    let machine_column = |name: &str| match widest_machine(&items) {
+        Some(width) => format!("{name:<width$} "),
+        None => String::new(),
+    };
     println!(
-        "{:<6} {:<11} {:<12} {:<4} {:<6} {:<8} TITLE",
-        "KEY", "KIND", "STATUS", "PRI", "PTS", "START"
+        "{:<6} {:<11} {:<12} {:<4} {:<6} {:<8} {}TITLE",
+        "KEY",
+        "KIND",
+        "STATUS",
+        "PRI",
+        "PTS",
+        "START",
+        machine_column("MACHINE")
     );
     for line in &listed {
         let item = line.item;
         println!(
-            "{:<6} {:<11} {:<12} {:<4} {:<6} {:<8} {}",
+            "{:<6} {:<11} {:<12} {:<4} {:<6} {:<8} {}{}",
             item.key,
             item.kind.as_str(),
             item.status.label(),
             item.priority_label(),
             item.points_label(),
             line.start(),
+            machine_column(item.machine.as_deref().unwrap_or_default()),
             item.title
         );
     }
 
     Ok(())
+}
+
+/// How wide the column with the machines of `items` is, if there are any.
+fn widest_machine(items: &[Item]) -> Option<usize> {
+    let names = items.iter().filter_map(|item| item.machine.as_deref());
+    let widest = names.map(str::len).max()?;
+    Some(widest.max("MACHINE".len()))
 }
 
 fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -529,6 +556,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if !item.labels.is_empty() {
         println!("  labels:      {}", item.labels.join(", "));
+    }
+    if let Some(machine) = &item.machine {
+        println!("  machine:     {machine}");
     }
     if let Some(agent) = &item.agent_name {
         println!("  agent:       {agent}");
@@ -1282,7 +1312,9 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         || args.estimate.is_some()
         || args.clear_estimate
         || args.spent.is_some()
-        || args.clear_spent;
+        || args.clear_spent
+        || args.machine.is_some()
+        || args.clear_machine;
     let has_parent_flags = args.parent.is_some() || args.clear_parent;
     let original = item.clone();
     let parent = if args.clear_parent {
@@ -1336,6 +1368,11 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         } else {
             args.spent.map(Some)
         };
+        let machine = if args.clear_machine {
+            Some(None)
+        } else {
+            args.machine.map(Some)
+        };
         let edit = ItemEdit {
             title: args.title.unwrap_or(item.title),
             kind: args.kind.map(Into::into).unwrap_or(item.kind),
@@ -1348,6 +1385,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             due_on,
             estimate_minutes,
             spent_minutes,
+            machine,
         };
         let updated = store.update_item(board.id, &args.key, &edit)?;
         if has_parent_flags {
@@ -1588,14 +1626,17 @@ fn in_brackets(detail: Option<(&'static str, String)>) -> String {
 }
 
 fn print_item(item: &Item) {
+    let goal = if item.goal_item { " · ◎ goal" } else { "" };
+    let machine = item.machine.as_deref();
+    let machine = machine.map(|name| format!(" · ▣ {name}"));
     println!(
-        "{} [{}] {} · {} · {}{}",
+        "{} [{}] {} · {} · {}{goal}{}",
         item.key,
         item.kind.as_str(),
         item.status.label(),
         item.priority_label(),
         item.points_label(),
-        if item.goal_item { " · ◎ goal" } else { "" }
+        machine.unwrap_or_default()
     );
     println!("  {}", item.title);
 }

@@ -60,7 +60,7 @@ Consequences for agents:
 | Command | Purpose |
 |---|---|
 | `item new <title> [flags]` | Create an item |
-| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
+| `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--machine NAME] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
 | `item show <key> [--json]` | One item with its Base Branch, plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
 | `item move <key> review (--summary TEXT\|--summary-file FILE) [--follow-up TEXT ...] [--json]` | Move to Review with a Completion Report, and leave [follow-ups](#follow-ups) |
@@ -105,6 +105,7 @@ Consequences for agents:
 - `--label TEXT` (repeatable)
 - `--external-ref TEXT`
 - `--parent KEY` (link the new item under an existing item)
+- `--machine NAME` (assign it to a [machine](#machines))
 - `--due YYYY-MM-DD`, `--estimate MINUTES`, `--spent MINUTES`
 - `--goal-item` (the item directly serves the Sprint Goal)
 - `--sprint auto|current|backlog` (default `auto`)
@@ -119,8 +120,9 @@ the item out of the sprint.
 `--title`, `--kind`, `--points`, `--clear-points`, `--priority`, `--desc`,
 `--clear-desc`, `--accept`, `--clear-accept`, `--label` (repeatable),
 `--clear-labels`, `--external-ref`, `--clear-external-ref`, `--parent KEY`,
-`--clear-parent`, `--due`, `--clear-due`, `--estimate`, `--clear-estimate`,
-`--spent`, `--clear-spent`, `--goal-item`, `--no-goal-item`, `--json`.
+`--clear-parent`, `--machine NAME`, `--clear-machine`, `--due`, `--clear-due`,
+`--estimate`, `--clear-estimate`, `--spent`, `--clear-spent`, `--goal-item`,
+`--no-goal-item`, `--json`.
 `--desc` and `--accept` take values that start with `-`, as in `item new`.
 
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR` /
@@ -262,7 +264,7 @@ if needed.
 board's product backlog; without `--copy` the source is archived instead
 (history stays) and records `moved_to_board`. Copied fields: kind, title,
 description, acceptance, priority, points, labels, external ref, due date,
-estimate and time spent. Links, events, dependencies, hierarchy and sprint
+estimate, time spent and machine. Links, events, dependencies, hierarchy and sprint
 membership are not copied. The target board must exist and must not be
 archived; same-board transfers are rejected.
 
@@ -276,6 +278,24 @@ archived; same-board transfers are rejected.
 - `item list --overdue` returns items whose `due_on` is before today.
   Done/Cancelled items are not marked overdue in the TUI.
 - Clearing uses `--clear-due`, `--clear-estimate`, `--clear-spent`.
+
+### Machines
+
+An item can be assigned to one of the user's machines. It only says where the item is to be
+done; nothing is sent there yet.
+
+- `item new ... --machine mini` and `item edit KEY --machine mini` assign it, and
+  `item edit KEY --clear-machine` cancels that. A name has 1 to 32 lowercase letters, digits
+  or hyphens; any other is refused.
+- `machine` is the name or `null`, in `item show --json`, `item list --json` and
+  `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
+  the listed items has a machine.
+- An assigned item cannot be started here or put into the [start queue](#start-queue), also
+  not with `--force`: `S-1 is assigned to the machine mini, so it cannot be started here`.
+  An item that is in the start queue or linked to an agent here cannot be assigned.
+- Events are recorded as `machine_changed`, with a note such as `assigned to mini`,
+  `reassigned from mini to studio` or `no longer assigned to studio`.
+- Backups, `restore` and `item transfer` keep the assignment.
 
 ### Parent / subtask hierarchy
 
@@ -424,8 +444,11 @@ that; archiving is the way to merely hide a board.
 
 - `--status backlog|ready|in-progress|blocked|review|done|cancelled`
 - `--sprint all|current|backlog` (default `all`)
-- `--ready` only Ready items that are free to be claimed: no open blockers, and not in the
-  [start queue](#start-queue) (overrides `--status`, `--sprint` and `--include-archived`)
+- `--ready` only Ready items that are free to be claimed: no open blockers, not in the
+  [start queue](#start-queue) and not assigned to a [machine](#machines) (overrides
+  `--status`, `--sprint` and `--include-archived`). With `--machine NAME`, those of that
+  machine
+- `--machine NAME` only items assigned to this machine
 - `--include-archived` include soft-archived items (hidden by default)
 - `--kind story|task|bug|spike|improvement`
 - `--label TEXT` (repeatable; every label must match)
@@ -539,6 +562,7 @@ in one SQLite transaction.
       "description": "...",
       "acceptance": "- one list item\n- per criterion",
       "existing_key": null,
+      "machine": null,
       "goal_item": true
     }
   ]
@@ -555,6 +579,8 @@ in one SQLite transaction.
   Only keys from `item list --sprint backlog` are valid; an unknown key aborts
   the whole plan. Done/Cancelled items cannot be reused, and a key may appear
   once.
+- `machine` is optional and assigns the item to a [machine](#machines). Without it, a new
+  item has none and a reused one keeps its own.
 - `requirements` is optional; when present it is written to
   `docs/requirements/<sprint-name>.md` and the path is stored on the sprint.
 
@@ -583,9 +609,9 @@ in one SQLite transaction.
   passed explicitly.
 - An existing document gets a `-2`, `-3`, … suffix.
 - New items are attached to the sprint in the `backlog` status, matching the
-  TUI planner. Reused items keep their fields and get `sprint_id` set in the
-  same transaction.
-- Dry-run output includes `mode` and each item's `existing_key`.
+  TUI planner. Reused items keep their fields, except for a `machine` in the plan, and
+  get `sprint_id` set in the same transaction.
+- Dry-run output includes `mode` and each item's `existing_key` and `machine`.
 - `--dry-run --json` returns:
 
 ```json

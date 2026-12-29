@@ -45,6 +45,7 @@ pub(super) fn new_item(title: &str, points: Option<u32>) -> NewItem {
         estimate_minutes: None,
         spent_minutes: None,
         goal_item: false,
+        machine: None,
     }
 }
 

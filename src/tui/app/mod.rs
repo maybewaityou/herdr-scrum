@@ -39,6 +39,7 @@ mod item_moves;
 mod items;
 mod keymap;
 mod keys;
+mod machines;
 mod mouse;
 mod planner;
 #[cfg(test)]
@@ -69,6 +70,7 @@ pub use self::forms::{
 #[cfg(test)]
 pub use self::forms::{DropdownTarget, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
+pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::targets::{FormField, Target};
 #[cfg(test)]
 pub use self::view::BoardList;
@@ -346,6 +348,7 @@ impl App {
         // The view may lack items that the board has.
         self.view.no_items = items.is_empty() && !self.store.has_items(self.board.id)?;
         self.view.refresh_items(items);
+        self.view.machines = self.store.assigned_machines(self.board.id)?;
         self.view.unsaved = unsaved_items(&unsaved_dir(), &self.board, &self.view.items);
         let sprint = self.view.viewed_sprint();
         let progress = sprint.map(|sprint| self.store.sprint_progress(sprint));

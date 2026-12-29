@@ -46,6 +46,7 @@ pub enum KeyAction {
     Boards,
     Depend,
     FollowUps,
+    Assign,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +94,7 @@ pub struct Keymap {
     boards: char,
     depend: char,
     follow_ups: char,
+    assign: char,
 }
 
 impl Default for Keymap {
@@ -141,6 +143,7 @@ impl Default for Keymap {
             boards: 'o',
             depend: 'a',
             follow_ups: 'O',
+            assign: 'M',
         }
     }
 }
@@ -148,8 +151,9 @@ impl Default for Keymap {
 /// Overrides are applied in this order.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     // First, because they came later than the others, the latest one on top: once
-    // they are bound elsewhere, an action that a user had on `o`, `O`, `a`, `y`, `i`, `w`
-    // or `T` before keeps that key.
+    // they are bound elsewhere, an action that a user had on `M`, `o`, `O`, `a`, `y`, `i`,
+    // `w` or `T` before keeps that key.
+    ("assign", KeyAction::Assign),
     ("boards", KeyAction::Boards),
     ("follow_ups", KeyAction::FollowUps),
     ("depend", KeyAction::Depend),
@@ -276,6 +280,7 @@ impl Keymap {
             KeyAction::Boards => self.boards,
             KeyAction::Depend => self.depend,
             KeyAction::FollowUps => self.follow_ups,
+            KeyAction::Assign => self.assign,
         }
     }
 
@@ -338,6 +343,7 @@ impl Keymap {
             KeyAction::Boards => self.boards = character,
             KeyAction::Depend => self.depend = character,
             KeyAction::FollowUps => self.follow_ups = character,
+            KeyAction::Assign => self.assign = character,
         }
     }
 }
@@ -384,6 +390,7 @@ mod tests {
             ("o", "boards", KeyAction::Boards),
             ("a", "depend", KeyAction::Depend),
             ("O", "follow_ups", KeyAction::FollowUps),
+            ("M", "assign", KeyAction::Assign),
         ] {
             let character = key.chars().next().unwrap();
             for (name, action) in [("start", KeyAction::Start), ("done", KeyAction::Done)] {

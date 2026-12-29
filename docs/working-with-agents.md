@@ -7,7 +7,8 @@
 `item start` requires a **Ready** item on a repo-backed board. It opens a tab for the
 item, starts the agent there and sends it the generated [task brief](#the-task-brief).
 The [workspace mode](#workspace-modes) decides in which workspace and checkout that
-happens.
+happens. An item that is assigned to a [machine](commands.md#machines) cannot be started
+here.
 
 Use `--dry-run` to inspect the prompt and labels without changing anything. Moving an
 item back to Ready (or Backlog/Cancelled) clears its link; in shared mode the managed

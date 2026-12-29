@@ -133,8 +133,8 @@ the documents that are written to `docs/`. Unknown locales fall back to English.
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
 `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`, `toggle_cancelled`,
 `toggle_archived`, `toggle_details`, `burndown`, `cfd`, `swimlane`, `your_turn`,
-`depend`, `follow_ups`, `boards`. A character already used by another action is ignored;
-arrows, Enter, Esc, Ctrl-* and the detail scroll keys stay fixed.
+`depend`, `assign`, `follow_ups`, `boards`. A character already used by another action is
+ignored; arrows, Enter, Esc, Ctrl-* and the detail scroll keys stay fixed.
 
 ```toml
 [keys]
@@ -143,6 +143,7 @@ boards = "o"
 follow_ups = "O"
 new_item = "n"
 move = "m"
+assign = "M"
 start = "s"
 review = "v"
 done = "d"

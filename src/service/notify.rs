@@ -181,6 +181,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             goal_item: false,
+            machine: None,
         };
         let key = store.create_item(board.id, &new, None).expect("item").key;
         store.move_item(board.id, &key, Status::Ready).unwrap();

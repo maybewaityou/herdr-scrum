@@ -310,3 +310,59 @@ fn a_branch_that_is_checked_out_in_the_main_checkout() {
          switch it away before starting S-1"
     );
 }
+
+/// Even `--force` starts no agent here, because the board would show another machine.
+#[test]
+fn an_item_that_is_assigned_to_a_machine() {
+    let board = board("");
+    board.ok(&["item", "edit", "S-1", "--machine", "mini"]);
+    let error = "S-1 is assigned to the machine mini, so it cannot be started here; \
+                 `item edit S-1 --clear-machine` cancels the assignment";
+    let started = || board.ok(&["item", "show", "S-1"]).contains("agent:");
+
+    for args in [
+        &["item", "start", "S-1"][..],
+        &["item", "start", "S-1", "--force"],
+        &["item", "start", "S-1", "--dry-run"],
+        &["item", "start", "S-1", "--queue"],
+    ] {
+        assert_eq!(refused(&board, args), error, "{args:?}");
+        assert!(!started());
+    }
+    // Nor does one for a Rework.
+    to_review(&board);
+    assert_eq!(
+        refused(&board, &["item", "rework", "S-1", "once more"]),
+        error
+    );
+    assert_eq!(board.show()["item"]["status"], "review");
+
+    board.ok(&["item", "edit", "S-1", "--clear-machine"]);
+    board.ok(&["item", "rework", "S-1", "once more"]);
+    assert!(started());
+
+    // An agent works on it here now.
+    let assign = ["item", "edit", "S-1", "--machine", "mini"];
+    let agent = board.show()["item"]["agent_name"].clone();
+    let agent = agent.as_str().expect("an agent");
+    assert_eq!(
+        refused(&board, &assign),
+        format!("S-1 is linked to {agent} on this computer; unlink it first (`item unlink S-1`)")
+    );
+}
+
+#[test]
+fn an_item_in_the_start_queue_is_not_assigned() {
+    let board = board("");
+    board.ok(&["item", "depend", "S-1", "--on", "S-2"]);
+    board.ok(&["item", "start", "S-1", "--queue"]);
+    let assign = ["item", "edit", "S-1", "--machine", "mini"];
+    assert_eq!(
+        refused(&board, &assign),
+        "S-1 is already in the start queue (queued to start · waits for S-2); \
+         `item unqueue S-1` takes it out of the queue"
+    );
+    board.ok(&["item", "unqueue", "S-1"]);
+    board.ok(&assign);
+    assert_eq!(board.show()["item"]["machine"], "mini");
+}

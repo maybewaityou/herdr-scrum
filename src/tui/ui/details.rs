@@ -11,6 +11,7 @@ use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{agent_status_label, event_label, fill, history_status, tr, translate};
+use super::machines::machine_color;
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
 use super::wrap::{blanks, hanging, wrapped};
@@ -191,6 +192,10 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             .collect();
         if !children.is_empty() {
             lines.extend(field("children", &children.join(", "), plain));
+        }
+        if let Some(machine) = &item.machine {
+            let style = Style::default().fg(machine_color(view, machine));
+            lines.extend(field("machine", machine, style));
         }
         if item.workspace_id.is_some()
             || item.tab_id.is_some()
@@ -393,6 +398,9 @@ pub(super) fn draw_item_detail(
     }
     if let Some(external_ref) = &item.external_ref {
         lines.extend(field("external_ref", external_ref));
+    }
+    if let Some(machine) = &item.machine {
+        lines.extend(field("machine", machine));
     }
     if item.workspace_id.is_some()
         || item.tab_id.is_some()
@@ -667,6 +675,8 @@ fn event_line(event: &ItemEvent) -> Line<'static> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -1569,6 +1579,41 @@ mod tests {
         let overlay = screen(&view);
         assert!(overlay.contains("Definition of Done"));
         assert!(overlay.contains("│ output 1."), "all there is");
+    }
+
+    #[test]
+    fn both_detail_views_show_the_machine() {
+        let mut view = sample_view();
+        view.show_details = true;
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let detail = |view: &BoardView| ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: Cell::default(),
+        };
+        let shown = |view: &BoardView| {
+            let cells = screen_cells(120, 40, |frame| draw(frame, view));
+            let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+            rows.join("\n")
+        };
+        for (locale, label) in [(Locale::En, "machine"), (Locale::Zh, "机器")] {
+            TEST_LOCALE.set(Some(locale));
+            let row = |view: &BoardView| {
+                let shown = shown(view);
+                let mut rows = shown.lines().filter(|row| row.contains(label));
+                rows.find(|row| row.contains("mini")).map(str::to_string)
+            };
+            for overlay in [false, true] {
+                view.items[0].machine = None;
+                view.item_detail = overlay.then(|| detail(&view));
+                assert_eq!(row(&view), None, "{label}");
+                view.items[0].machine = Some("mini".to_string());
+                view.item_detail = overlay.then(|| detail(&view));
+                assert!(row(&view).is_some(), "{label}: {}", shown(&view));
+            }
+            view.item_detail = None;
+        }
+        TEST_LOCALE.set(None);
     }
 
     #[test]

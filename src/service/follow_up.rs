@@ -27,6 +27,7 @@ pub fn file_follow_up(store: &mut Store, board: &Board, id: i64) -> Result<Item,
         estimate_minutes: None,
         spent_minutes: None,
         goal_item: false,
+        machine: None,
     };
     store.file_follow_up(board.id, id, &new)
 }
@@ -70,6 +71,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             goal_item: false,
+            machine: None,
         };
         let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
         let item = store.create_item(board.id, &new("upload"), Some(sprint.id));

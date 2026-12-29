@@ -95,6 +95,11 @@ impl App {
                     picker.filter_changed();
                 }
             }
+            Some(Modal::Machines) => {
+                if let Some(picker) = &mut self.view.machine_picker {
+                    picker.input_changed();
+                }
+            }
             _ => {}
         }
     }
@@ -122,6 +127,7 @@ impl App {
             Some(Modal::Dependencies) => {
                 Some(Input::line(&mut view.dependency_picker.as_mut()?.filter))
             }
+            Some(Modal::Machines) => Some(Input::line(&mut view.machine_picker.as_mut()?.input)),
             None => None,
             // Named one by one, so that a new overlay has to decide.
             Some(

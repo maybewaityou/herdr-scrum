@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::i18n::{fill, tr};
+use super::machines::{MACHINE_MARK, machine_color};
 use super::theme::{accent, green, muted_text, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
 use super::{
@@ -156,6 +157,11 @@ pub(super) fn draw_planner_preview(
             Style::default().fg(muted_text()),
         );
         let blank = blanks(&number);
+        let machine = item.machine.as_ref().map(|name| {
+            let style = Style::default().fg(machine_color(view, name));
+            Span::styled(format!("  {MACHINE_MARK}{name}"), style)
+        });
+        let machine = machine.unwrap_or_default();
         let item = Line::from(vec![
             Span::styled(
                 format!("[{}] ", tr(item.kind.as_str())),
@@ -171,6 +177,7 @@ pub(super) fn draw_planner_preview(
                 Style::default().fg(accent()),
             ),
             Span::raw(item.title.as_str()),
+            machine,
         ]);
         lines.extend(hanging_lines(number, blank, [item], width));
     }

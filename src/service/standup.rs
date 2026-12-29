@@ -437,6 +437,7 @@ mod tests {
             awaiting_agent_work: false,
             base_branch: None,
             goal_item: false,
+            machine: None,
         }
     }
 }

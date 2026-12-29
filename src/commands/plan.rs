@@ -6,7 +6,8 @@ use jiff::ZonedDateTime;
 
 use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::{Ctx, open_board};
-use crate::domain::{Board, NewItem};
+use crate::commands::refusal::with_advice;
+use crate::domain::Board;
 use crate::service::{
     SprintPlan, parse_plan, requirements_doc_path, save_requirements_doc,
     validate_requirements_document,
@@ -128,29 +129,20 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         _ => None,
     };
 
-    let new_items: Vec<NewItem> = plan
-        .items
-        .iter()
-        .filter(|item| item.existing_key.is_none())
-        .map(|item| item.to_new_item())
-        .collect();
-    let reuse_keys: Vec<String> = plan
-        .items
-        .iter()
-        .filter_map(|item| item.existing_key.clone())
-        .collect();
-
-    let (sprint, created, reused) = match args.mode {
+    let new_items = plan.new_items();
+    let reused = plan.reused_items();
+    let planned = match args.mode {
         PlanMode::New => store.start_sprint_with_plan(
             board.id,
             &name,
             plan.days,
             plan.goal.as_deref(),
             &new_items,
-            &reuse_keys,
-        )?,
-        PlanMode::Append => store.append_items_to_sprint(board.id, &new_items, &reuse_keys)?,
+            &reused,
+        ),
+        PlanMode::Append => store.append_items_to_sprint(board.id, &new_items, &reused),
     };
+    let (sprint, created, reused) = planned.map_err(|error| with_advice(error.into()))?;
     // Reused backlog items keep their own row, so their goal flag is applied
     // after the plan lands.
     let mut reused = reused;
@@ -201,13 +193,16 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         created.iter().filter_map(|item| item.points).sum::<u32>()
     );
     for item in &created {
+        let machine = item.machine.as_deref();
+        let machine = machine.map(|name| format!("  ▣ {name}"));
         println!(
-            "  {:<6} {:<11} {:<4} {:<5} {}",
+            "  {:<6} {:<11} {:<4} {:<5} {}{}",
             item.key,
             item.kind.as_str(),
             item.priority_label(),
             item.points_label(),
-            item.title
+            item.title,
+            machine.unwrap_or_default()
         );
     }
     if !reused.is_empty() {
@@ -270,6 +265,7 @@ fn print_preview(
                     "labels": item.labels,
                     "existing_key": item.existing_key,
                     "goal_item": item.goal_item,
+                    "machine": item.machine,
                 })
             })
             .collect();
@@ -314,8 +310,10 @@ fn print_preview(
             .as_deref()
             .map(|key| format!("  (reuse {key})"))
             .unwrap_or_default();
+        let machine = item.machine.as_deref();
+        let machine = machine.map(|name| format!("  ▣ {name}"));
         println!(
-            "{:<3} {:<11} {:<4} {:<5} {}{}",
+            "{:<3} {:<11} {:<4} {:<5} {}{}{}",
             index + 1,
             item.kind.as_str(),
             item.priority,
@@ -323,7 +321,8 @@ fn print_preview(
                 .map(|points| points.to_string())
                 .unwrap_or_else(|| "-".to_string()),
             item.title,
-            reuse
+            reuse,
+            machine.unwrap_or_default()
         );
     }
     if let Some(path) = document {
