@@ -8,8 +8,8 @@ use super::{App, KeyAction, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
 use crate::service::{
-    EditedText, FocusError, Refusal, Unsaved, block_item, focus_item, refresh_item_badges,
-    show_diff, unblock_item,
+    EditedItem, EditedText, FocusError, Refusal, Unsaved, block_item, focus_item,
+    refresh_item_badges, show_diff, unblock_item,
 };
 use crate::tui::ui::{self, StatusText, status_text};
 
@@ -31,6 +31,15 @@ impl App {
 
     pub fn take_long_text_request(&mut self) -> Option<TextEditRequest> {
         self.long_text_request.take()
+    }
+
+    /// Say that the item in the editor was saved, and what the human should know about it.
+    pub fn edited(&mut self, edited: &EditedItem) {
+        let mut message = status_text!("{} updated", edited.item.key);
+        if let Some(warning) = &edited.warning {
+            message.push(StatusText::from(warning));
+        }
+        self.view.info(message);
     }
 
     /// Say why the item in the editor was not saved, and how to go on. The status line

@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail};
 use jiff::civil::Date;
 
-use super::assign::update_item;
+use super::assign::{EditedItem, update_item};
 use super::unsaved::{UnsavedText, editor_command};
 use crate::config::{Config, unsaved_dir};
 use crate::domain::{Board, Difficulty, Item, ItemKind, machine_name};
@@ -18,7 +18,7 @@ pub fn edit_item_interactive(
     board: &Board,
     config: &Config,
     key: &str,
-) -> anyhow::Result<Item> {
+) -> anyhow::Result<EditedItem> {
     edit_item(store, board, config, key, &unsaved_dir(), &editor_command())
 }
 
@@ -29,7 +29,7 @@ fn edit_item(
     key: &str,
     unsaved: &Path,
     editor: &str,
-) -> anyhow::Result<Item> {
+) -> anyhow::Result<EditedItem> {
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
@@ -53,9 +53,9 @@ fn edit_item(
             update_item(store, board, config, key, &parse_template(&text)?)
         });
     match saved {
-        Ok(item) => {
+        Ok(edited) => {
             edit.saved();
-            Ok(item)
+            Ok(edited)
         }
         Err(problem) => Err(edit.keep(&current, problem)),
     }
@@ -508,8 +508,8 @@ mod tests {
         assert!(text.contains("Session expires after an hour."), "{text}");
 
         db.execute_batch("DROP TRIGGER refuse").unwrap();
-        let item = edit_item(&mut store, &board, &config, "S-1", &unsaved, "true").unwrap();
-        let description = item.description.as_deref();
+        let edited = edit_item(&mut store, &board, &config, "S-1", &unsaved, "true").unwrap();
+        let description = edited.item.description.as_deref();
         assert_eq!(description, Some("Session expires after an hour."));
         assert_eq!(std::fs::read_dir(&unsaved).unwrap().count(), 0);
     }
@@ -529,8 +529,9 @@ mod tests {
                 &format!("^difficulty: {from}$"),
                 &format!("difficulty: {to}"),
             );
-            let item =
+            let edited =
                 edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).expect("save");
+            let item = edited.item;
             assert_eq!(item.difficulty, expected, "{from:?} to {to:?}");
             assert_eq!(item.points, Some(3));
         }
@@ -582,7 +583,8 @@ mod tests {
 
         assign(&mut store, "vps");
         let editor = replacing("priority: 2", "priority: 1");
-        let item = edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap();
+        let edited = edit_item(&mut store, &board, &config, "S-1", &unsaved, &editor).unwrap();
+        let item = edited.item;
         assert_eq!((item.priority, item.machine.as_deref()), (1, Some("vps")));
     }
 }

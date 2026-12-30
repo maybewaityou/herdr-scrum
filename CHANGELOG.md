@@ -773,6 +773,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   board, does not take any more leaves it and is up to you; what is at work goes on. `hub status`,
   `doctor` and the list of `M` show the limit. `item transfer --copy` does not assign the copy to a
   machine that does not take it, also because of `assign = false`, and says so.
+- With a `max_difficulty` for the main machine alone, the start queue gives the harder items that
+  have no machine to another one that takes them, and the others start there as before. To change
+  the difficulty of an item so that it is too hard for its machine gives a warning, in the CLI and on
+  the board. If no machine takes an item, the refusal no longer suggests `item start --on NAME`.
 - If the config file has a name that is no setting, the board, the warning of a command and
   `doctor` say in which section it is. A setting that has ended up in a section although it
   belongs to the whole file, as after a section that was inserted at the start, is to be moved

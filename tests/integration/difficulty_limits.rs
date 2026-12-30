@@ -97,9 +97,8 @@ fn a_machine_refuses_what_is_too_hard_for_it() {
             &hard,
         ),
         (&["item", "start", "S-1", "--on", "mini", "--queue"], &hard),
-        // This computer is a machine like the others.
+        // This computer is a machine like the others. With the queue, `mini` would get it.
         (&["item", "start", "S-3"], &on_mac),
-        (&["item", "start", "S-3", "--queue"], &on_mac),
         (&["item", "start", "S-3", "--on", "mac"], &on_mac),
     ] {
         let said = machines.refused(args);
@@ -148,7 +147,12 @@ fn the_queue_only_chooses_machines_that_take_the_item() {
         let said = machines.refused(&args);
         let why = "S-5 cannot be queued: it is hard, and no machine of the board takes such items";
         assert!(said.contains(why), "{args:?}: {said}");
-        assert!(said.contains("[machines.NAME] max_difficulty"), "{said}");
+        let what_to_do = "see `[machines.NAME] max_difficulty` in config.toml; change the \
+                          difficulty of the item or such a setting\n";
+        assert!(
+            said.ends_with(what_to_do),
+            "there is no such machine: {said}"
+        );
     }
     assert!(!machines.is_queued("S-5"));
     // S-1 was at work here before that.
@@ -237,7 +241,148 @@ fn what_its_machine_does_not_take_any_more_leaves_the_queue() {
     assert_eq!(machines.starts().len(), 1);
 }
 
-/// Nothing chooses a machine here, so the items are for this computer.
+/// Only this computer has a limit, and nothing says which machine comes first. S-1 is hard, S-2
+/// easy, and nobody has said how hard the others are.
+#[test]
+fn what_is_too_hard_for_this_computer_goes_to_another_one() {
+    let machines = three_machines(5, &limit("mac", "medium"));
+    let mac = &machines.mac;
+    machines.set_difficulty("S-1", "hard");
+    machines.set_difficulty("S-2", "easy");
+    let all = ["S-1", "S-2", "S-3"];
+    let shown = mac.ok(&[&["item", "start"], &all[..], &["--queue", "--dry-run"]].concat());
+    let chosen = "chosen by the queue";
+    assert!(
+        shown.contains(&format!("machine: air, {chosen}\n")),
+        "{shown}"
+    );
+    assert_eq!(shown.matches(chosen).count(), 1, "{shown}");
+    assert!(machines.starts().is_empty());
+
+    let said = machines.queue(&all, &[]);
+    assert_eq!(outcomes(&said), ["air", "no choice", "no choice"]);
+    assert_eq!(machines.given_away(), ["S-1 air"]);
+    let choice = machines.history("S-1", "machine_changed");
+    assert_eq!(choice, ["the start queue chose air"]);
+    for key in ["S-2", "S-3"] {
+        assert_eq!(machines.status(key), "in_progress");
+        assert_eq!(machines.history(key, "machine_changed"), [""; 0]);
+    }
+
+    // Without the queue, the human says where.
+    machines.set_difficulty("S-4", "hard");
+    let said = machines.refused(&["item", "start", "S-4"]);
+    assert!(
+        said.contains(&too_hard("S-4", "hard", "mac", "medium")),
+        "{said}"
+    );
+    // Without a shared board, there is nobody else.
+    mac.ok(&["item", "take-back", "S-1"]);
+    mac.ok(&["boards", "unshare"]);
+    let said = machines.refused(&["item", "start", "S-4", "--queue"]);
+    assert!(
+        said.contains(&too_hard("S-4", "hard", "mac", "medium")),
+        "{said}"
+    );
+}
+
+/// There is no room on this computer, so its items wait.
+#[test]
+fn an_item_in_the_queue_goes_by_its_difficulty_and_the_limit_of_this_computer_now() {
+    let machines = three_machines(4, "[wip_limits.machines]\nmac = 0\n");
+    let mac = &machines.mac;
+    let configure = |limit: &str| {
+        let config = format!("enabled = true\n[wip_limits.machines]\nmac = 0\n{limit}");
+        mac.configure(&config);
+    };
+    let start = |key: &str| machines.show(key)["queued_start"].clone();
+    machines.queue(&["S-1", "S-2", "S-3"], &[]);
+    configure(&limit("mac", "medium"));
+    mac.ok(&["sync"]);
+    machines.tick();
+    assert!(machines.starts().is_empty(), "it takes them all");
+
+    // The difficulty changes.
+    machines.set_difficulty("S-1", "hard");
+    let expected = json!({ "now": "air", "waits_for": null });
+    assert_eq!(start("S-1")["machine_choice"], expected);
+    assert_eq!(start("S-2").get("machine_choice"), None);
+    machines.set_difficulty("S-1", "medium");
+    assert_eq!(start("S-1").get("machine_choice"), None);
+    machines.tick();
+    assert!(
+        machines.starts().is_empty(),
+        "it is for this computer again"
+    );
+    machines.set_difficulty("S-1", "hard");
+    machines.tick();
+    assert_eq!(machines.given_away(), ["S-1 air"]);
+
+    // The setting changes.
+    machines.set_difficulty("S-3", "easy");
+    configure(&limit("mac", "easy"));
+    machines.tick();
+    assert_eq!(machines.given_away(), ["S-1 air", "S-2 mini"]);
+    assert!(machines.is_queued("S-3"));
+
+    // Nobody takes it.
+    machines.set_difficulty("S-3", "hard");
+    let nobody = ["air", "mini", "mac"].map(|name| limit(name, "medium"));
+    configure(&nobody.concat());
+    mac.ok(&["sync"]);
+    let why = "no machine of the board takes hard items, see `[machines.NAME] max_difficulty` in \
+               config.toml";
+    machines.has_left_the_queue("S-3", why);
+    assert_eq!(machines.waiting_for_the_human(), 1);
+}
+
+/// S-1 is assigned to `mini`, which takes items up to medium.
+#[test]
+fn whoever_changes_a_difficulty_hears_that_the_item_is_too_hard_for_its_machine() {
+    let machines = Machines::new();
+    let mac = &machines.mac;
+    mac.ok(&["item", "edit", "S-1", "--machine", "mini"]);
+    mac.configure(&format!("enabled = true\n{}", limit("mini", "medium")));
+    let warning = |args: &[&str]| -> String {
+        let output = mac.run(args);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stderr).expect("UTF-8")
+    };
+    let edit = |difficulty: &str| {
+        let edit = ["item", "edit", "S-1", "--difficulty", difficulty, "--json"];
+        let said = warning(&edit);
+        assert_eq!(machines.show("S-1")["item"]["difficulty"], difficulty);
+        said
+    };
+    let expected = "warning: S-1 is hard now, and mini only takes items up to medium: \
+                    `[machines.mini] max_difficulty = \"medium\"` in config.toml; it cannot be \
+                    started there unless you change its difficulty or this setting, or assign it to \
+                    another machine\n";
+    assert_eq!(edit("hard"), expected);
+    assert_eq!(edit("easy"), "");
+    // An agent has judged it anew.
+    let refinement = mac.path("refinement.json");
+    fs::write(&refinement, r#"{"difficulty":"hard"}"#).expect("write");
+    let refinement = refinement.to_str().expect("UTF-8");
+    let refined = warning(&["item", "refine", "S-1", "--from", refinement, "--apply"]);
+    assert!(refined.contains(expected), "{refined}");
+    let said = machines.refused(&["item", "start", "S-1"]);
+    assert!(
+        said.contains(&too_hard("S-1", "hard", "mini", "medium")),
+        "{said}"
+    );
+
+    // What goes on is no reason to say anything: first on its way, and then at work there.
+    edit("medium");
+    mac.ok(&["item", "start", "S-1"]);
+    assert_eq!(edit("hard"), "");
+    edit("easy");
+    machines.started(&machines.start());
+    assert_eq!(machines.status("S-1"), "in_progress");
+    assert_eq!(edit("hard"), "");
+}
+
+/// S-2 is assigned to this computer, so it goes nowhere else.
 #[test]
 fn this_computer_keeps_to_its_limit_and_finishes_what_it_has() {
     let machines = Machines::new();
@@ -247,6 +392,7 @@ fn this_computer_keeps_to_its_limit_and_finishes_what_it_has() {
         mac.configure(&config);
     };
     configure("");
+    mac.ok(&["item", "edit", "S-2", "--machine", "mac"]);
     machines.start_here(&["item", "start", "S-1", "S-2", "S-3", "--queue"]);
     assert_eq!(machines.status("S-1"), "in_progress");
     machines.set_difficulty("S-3", "easy");

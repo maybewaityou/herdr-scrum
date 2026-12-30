@@ -380,7 +380,9 @@ the board, it can only be changed on its main machine: ask the user to go on the
      Then you need not propose machines.
    - **Difficulty limits.** `max_difficulty` of a machine in `hub status --json` is the hardest
      difficulty that it takes, and `null` means all. An item without a difficulty counts as
-     medium. The commands refuse a machine for a harder item, and the queue passes it over.
+     medium. The commands refuse a machine for a harder item, and the queue passes it over. If this
+     computer has one and the board is shared, the queue chooses another machine for each harder item
+     that has none, also without priorities.
    - **Acceptance and merge.** An item only starts once everything it depends on is Done.
      That needs nobody if `auto` and `auto_done` under `[review]` are both on. Otherwise the
      user has to accept each of those items, or to start its review if only `auto_done` is on.

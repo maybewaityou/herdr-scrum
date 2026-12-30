@@ -172,11 +172,16 @@ difficulty counts as medium.
 - If you name the machine yourself, in the CLI, on the board or in a plan, a harder item is
   refused, and so is its start there: `S-7 is hard, and next-m4 only takes items up to medium`.
   Change the difficulty of the item or the setting, or choose another machine.
-- With the name of this computer, harder items do not start here. That includes those that are
-  assigned to no machine, unless the queue chooses another one for them.
+- With the name of this computer, harder items do not start here. If you queue one that is assigned
+  to no machine, the queue [chooses another machine](#let-the-queue-choose-the-machine) that takes
+  it, also without a `priority`. The start is refused without the queue, or if the board is not
+  shared.
 - An item that waits in the start queue leaves it, and it is your turn, once its machine does not
   take it any more, or no machine of the board does. That is so after you have changed its
   difficulty or a setting. An item that no machine takes cannot be queued in the first place.
+- If you change the difficulty of an item so that it is too hard for the machine that it is assigned
+  to, the change is saved, and a warning names the machine and its limit: the item cannot be started
+  there. The CLI and the board both say so, but not once somebody has started the item.
 - What is at work on a machine goes on there, also with a Rework, however hard it turns out to be.
 
 `hub status`, `doctor` and the list of `M` show what differs from the defaults, such as
@@ -573,9 +578,11 @@ herdr-scrum item start S-20 S-21 --queue --anywhere       # these do, whatever t
 
 The queue chooses for the items that are not assigned to a machine, if the board is shared and
 the `config.toml` of the main machine has a [`priority`](#which-machines-get-new-items) for at
-least one machine or `assign = false` for this computer. That counts for `s` on the board as well.
-`--anywhere` asks for it without such a setting, and cancels the assignment of items that have
-one. Otherwise, and always without `--queue`, items without a machine start on this computer.
+least one machine or `assign = false` for this computer. If this computer only has a
+[`max_difficulty`](#which-machines-get-new-items), the queue chooses for the items that are harder,
+and the others start here. All of that counts for `s` on the board as well. `--anywhere` asks for
+it without such a setting, and cancels the assignment of items that have one. Otherwise, and always
+without `--queue`, items without a machine start on this computer.
 
 - **Which one.** Once everything the item depends on is Done, it goes to a machine that has joined
   the board, is online, has room, is not [away](#take-a-machine-with-you), is not excluded with
@@ -600,8 +607,10 @@ one. Otherwise, and always without `--queue`, items without a machine start on t
   machine. If the machine goes offline or gets full just before the item is sent, nothing has
   failed, and the queue chooses again.
 - What was in the queue before you changed the settings keeps to what was decided then. To have
-  the queue choose for it, take it out and queue it again. If you end the sharing, what the
-  queue was to choose for starts on this computer.
+  the queue choose for it, take it out and queue it again. Only the `max_difficulty` of this computer
+  counts at once, and so does the difficulty of the item: one that has become too hard for this
+  computer goes to another machine, and one that no longer is starts here, if there was no other
+  reason to choose. If you end the sharing, what the queue was to choose for starts on this computer.
 
 ### How an item starts there
 

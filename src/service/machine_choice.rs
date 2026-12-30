@@ -12,7 +12,9 @@ use super::auto_review::tab::is_overdue;
 use super::refusal::Refusal;
 use super::sessions::OtherSessions;
 use crate::config::{Config, MachineConfig, socket_path};
-use crate::domain::{Board, HubLink, Item, MachineRule, MachineRules, Presence, QueuedStart};
+use crate::domain::{
+    Board, Difficulty, HubLink, Item, MachineRule, MachineRules, Presence, QueuedStart,
+};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
@@ -26,10 +28,34 @@ fn link_if_shared(store: &Store, board: &Board) -> Result<Option<HubLink>, Store
 }
 
 /// Whether the queue chooses for all items without a Machine. A human wants that once they have
-/// said which Machines come first, or that this computer gets nothing new.
+/// said which Machines come first, or that this computer gets nothing new. If not, it still chooses
+/// for those that are above [`max_difficulty_here`].
 pub(super) fn is_usual(store: &Store, board: &Board, config: &Config) -> Result<bool, StoreError> {
     let link = link_if_shared(store, board)?;
     Ok(link.is_some_and(|link| config.ranks_machines() || !config.machine(&link.name).assign))
+}
+
+/// How hard the hardest items are that this computer takes, for which the queue chooses another
+/// Machine otherwise. `None` if it takes all, or if there is no other Machine: a harder item is
+/// refused then.
+pub(super) fn max_difficulty_here(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+) -> Result<Option<Difficulty>, StoreError> {
+    let link = link_if_shared(store, board)?;
+    Ok(link.and_then(|link| config.machine(&link.name).max_difficulty))
+}
+
+/// The Start Queue of the `board`, with a choice for each item that the queue chooses a Machine for
+/// by the settings and the difficulties as they are now. Which one is up to [`chosen_queue`].
+pub(super) fn start_queue(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+) -> Result<Vec<(String, QueuedStart)>, StoreError> {
+    let max_difficulty = max_difficulty_here(store, board, config)?;
+    store.start_queue_within(board.id, max_difficulty)
 }
 
 /// Why the queue can never choose a Machine for the `item`, however long that waits. `None` if
@@ -141,6 +167,7 @@ pub(super) fn machine_rules(
     let mut rules = MachineRules {
         machines: machines.collect(),
         unsettled: unsettled(&link, config),
+        max_difficulty_here: config.machine(&link.name).max_difficulty,
         ..MachineRules::default()
     };
     if !rules.machines.iter().any(|rule| link.is_this(&rule.name)) {
@@ -170,7 +197,7 @@ pub fn chosen_queue(
     board: &Board,
     config: &Config,
 ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
-    let queue = store.start_queue(board.id)?;
+    let queue = start_queue(store, board, config)?;
     if queue.iter().all(|(_, queued)| queued.choice.is_none()) {
         return Ok(queue);
     }

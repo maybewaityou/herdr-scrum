@@ -1847,6 +1847,12 @@ translations! {
             "{} 的难度是{}，超过了 {} 的难度上限（{}）：配置里写了 `[machines.{}] \
              max_difficulty = \"{}\"`；可以改工作项的难度或这项设置，也可以换一台机器"
         }
+        "{} is {} now, and {} only takes items up to {}: \
+         `[machines.{}] max_difficulty = \"{}\"` in config.toml; it cannot be started there unless you \
+         change its difficulty or this setting, or assign it to another machine" => {
+            "{} 的难度现在是{}，超过了 {} 的难度上限（{}）：配置里写了 `[machines.{}] \
+             max_difficulty = \"{}\"`；它不能在那里启动，除非改它的难度或这项设置，或者换一台机器"
+        }
         "{} cannot be queued: it is {}, and no machine of the board takes such items, see \
          `[machines.NAME] max_difficulty` in config.toml; change the difficulty of the item or \
          such a setting" => {

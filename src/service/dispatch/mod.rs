@@ -24,6 +24,7 @@ use super::earlier_work::EarlierWork;
 use super::finalize::rev_parse;
 use super::hub::{self, SOON, connection};
 use super::live_connection;
+use super::machine_choice;
 use super::messages::{Exchange, Files};
 use super::refusal::{NotStartable, Refusal};
 use super::rework;
@@ -38,7 +39,9 @@ use crate::config::Config;
 use crate::domain::dispatch::{
     Base, Continue, DispatchedItem, NewDispatch, START_WITH_CONTINUE, StartPayload,
 };
-use crate::domain::{Board, HubLink, Item, MESSAGE_FORMAT, MachineRules, Message, Presence};
+use crate::domain::{
+    Board, Difficulty, HubLink, Item, MESSAGE_FORMAT, MachineRules, Message, Presence,
+};
 use crate::herdr::Herdr;
 use crate::hub::{LARGEST_FILE, ListedBoard};
 use crate::store::{StartAt, Store, StoreError};
@@ -99,13 +102,13 @@ pub fn first_elsewhere(
     keys: &[String],
     queue_for: QueueFor<'_>,
 ) -> Result<Option<(String, Option<String>)>, StoreError> {
-    let link = store.hub()?;
     let at = queue_for.start_at(store, board, config)?;
+    let places = Places::in_the_queue(store, board, config, at)?;
     for key in keys {
         let Some(item) = store.get_item(board.id, key)? else {
             continue;
         };
-        match place_of(at, link.as_ref(), &item) {
+        match places.of(&item) {
             Place::There(machine) => return Ok(Some((item.key, Some(machine)))),
             Place::Chosen => return Ok(Some((item.key, None))),
             Place::Here => {}
@@ -127,8 +130,12 @@ pub fn plan_starts(
     on: Option<&str>,
     force: bool,
 ) -> anyhow::Result<StartPlan> {
-    let at = on.map_or(StartAt::Assigned, StartAt::Machine);
-    plan_with(store, board, config, keys, at, force, |_| Ok(()))
+    let places = Places {
+        at: on.map_or(StartAt::Assigned, StartAt::Machine),
+        link: store.hub()?,
+        max_difficulty_here: None,
+    };
+    plan_with(store, board, config, keys, &places, force, |_| Ok(()))
 }
 
 /// Where one item is to be started.
@@ -140,17 +147,47 @@ enum Place {
     Chosen,
 }
 
-fn place_of(at: StartAt<'_>, link: Option<&HubLink>, item: &Item) -> Place {
-    let machine = match at {
-        StartAt::Assigned | StartAt::AssignedOrChosen => item.machine.as_deref(),
-        StartAt::Machine(name) => Some(name),
-        StartAt::Chosen => None,
-    };
-    match machine {
-        Some(name) if link.is_some_and(|link| link.is_this(name)) => Place::Here,
-        Some(name) => Place::There(name.to_string()),
-        None if matches!(at, StartAt::Assigned) => Place::Here,
-        None => Place::Chosen,
+/// Where items are to be started, and what that depends on.
+struct Places<'a> {
+    at: StartAt<'a>,
+    link: Option<HubLink>,
+    /// The queue chooses for harder items without a Machine. `None` as well for a start without the
+    /// queue, which is refused then.
+    max_difficulty_here: Option<Difficulty>,
+}
+
+impl<'a> Places<'a> {
+    /// For items that wait in the Start Queue until they start `at` that place.
+    fn in_the_queue(
+        store: &Store,
+        board: &Board,
+        config: &Config,
+        at: StartAt<'a>,
+    ) -> Result<Self, StoreError> {
+        Ok(Self {
+            at,
+            link: store.hub()?,
+            max_difficulty_here: machine_choice::max_difficulty_here(store, board, config)?,
+        })
+    }
+
+    fn of(&self, item: &Item) -> Place {
+        let machine = match self.at {
+            StartAt::Assigned | StartAt::AssignedOrChosen => item.machine.as_deref(),
+            StartAt::Machine(name) => Some(name),
+            StartAt::Chosen => None,
+        };
+        let is_this = |name: &str| self.link.as_ref().is_some_and(|link| link.is_this(name));
+        let is_taken_here = || {
+            item.assumed_difficulty()
+                .is_within(self.max_difficulty_here)
+        };
+        match machine {
+            Some(name) if is_this(name) => Place::Here,
+            Some(name) => Place::There(name.to_string()),
+            None if matches!(self.at, StartAt::Assigned) && is_taken_here() => Place::Here,
+            None => Place::Chosen,
+        }
     }
 }
 
@@ -161,23 +198,22 @@ fn plan_with(
     board: &Board,
     config: &Config,
     keys: &[String],
-    at: StartAt<'_>,
+    places: &Places<'_>,
     force: bool,
     also: impl Fn(&Item) -> anyhow::Result<()>,
 ) -> anyhow::Result<StartPlan> {
-    let link = store.hub()?;
-    if let StartAt::Machine(name) = at {
-        guard_known(link.as_ref(), name)?;
+    let link = places.link.as_ref();
+    if let StartAt::Machine(name) = places.at {
+        guard_known(link, name)?;
     }
-    let place = |item: &Item| place_of(at, link.as_ref(), item);
     let items = load_items(store, board, keys, |item| {
-        match place(item) {
+        match places.of(item) {
             Place::There(machine) => {
-                guard_elsewhere(store, board, config, link.as_ref(), item, &machine, force)?;
+                guard_elsewhere(store, board, config, link, item, &machine, force)?;
             }
             Place::Here => {
                 guard_start_anywhere(store, board, item, force)?;
-                if let Some(link) = &link {
+                if let Some(link) = link {
                     guard_start_on(config, item, &link.name)?;
                 }
             }
@@ -186,11 +222,11 @@ fn plan_with(
         also(item)
     })?;
     let items = items.into_iter().map(|mut item| {
-        let machine = match place(&item) {
+        let machine = match places.of(&item) {
             Place::There(machine) => Some(machine),
             Place::Here | Place::Chosen => None,
         };
-        if let StartAt::Machine(name) = at
+        if let StartAt::Machine(name) = places.at
             && machine.is_none()
         {
             // The caller assigns it before it starts.

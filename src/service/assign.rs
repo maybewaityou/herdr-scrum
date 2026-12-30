@@ -13,8 +13,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::planner::SprintPlan;
 use super::refusal::Refusal;
+use super::warnings;
 use crate::config::Config;
-use crate::domain::{Board, Difficulty, HubLink, Item, NewItem};
+use crate::domain::{Board, Difficulty, HubLink, Item, Message, NewItem, Status};
 use crate::store::{ItemEdit, Store, StoreError};
 
 /// Refuse to create an item that is assigned to a Machine which does not take it.
@@ -142,6 +143,14 @@ pub fn copy_item(
     Ok((copy, refusal))
 }
 
+/// An item that the human has edited, as it is now.
+#[derive(Debug)]
+pub struct EditedItem {
+    pub item: Item,
+    /// See [`too_hard_by_now`].
+    pub warning: Option<Message>,
+}
+
 /// Save an item that the human has edited, who may have assigned it as well.
 pub fn update_item(
     store: &mut Store,
@@ -149,13 +158,46 @@ pub fn update_item(
     config: &Config,
     key: &str,
     edit: &ItemEdit,
-) -> anyhow::Result<Item> {
-    if let Some(to) = &edit.machine
-        && let Some(item) = store.get_item(board.id, key)?
-    {
-        guard_assignable(store, config, &item, edit.difficulty, to.as_deref())?;
+) -> anyhow::Result<EditedItem> {
+    let before = store.get_item(board.id, key)?;
+    if let (Some(to), Some(item)) = (&edit.machine, &before) {
+        guard_assignable(store, config, item, edit.difficulty, to.as_deref())?;
     }
-    Ok(store.update_item(board.id, key, edit)?)
+    let item = store.update_item(board.id, key, edit)?;
+    let warning = match &before {
+        Some(before) => too_hard_by_now(store, config, before, &item)?,
+        None => None,
+    };
+    Ok(EditedItem { item, warning })
+}
+
+/// That the item, as it is `now`, cannot be started on its Machine any more, because the human has
+/// changed its difficulty. They would only hear of it when they start it. `None` once somebody has
+/// started it: that goes on, however hard it is.
+pub fn too_hard_by_now(
+    store: &Store,
+    config: &Config,
+    before: &Item,
+    now: &Item,
+) -> Result<Option<Message>, StoreError> {
+    let Some(machine) = now.machine.as_deref() else {
+        return Ok(None);
+    };
+    let has_changed = before.difficulty != now.difficulty;
+    if !has_changed || !matches!(now.status, Status::Backlog | Status::Ready) {
+        return Ok(None);
+    }
+    let Err(Refusal::TooHard { limit, .. }) =
+        guard_difficulty(config, &now.key, now.difficulty, machine)
+    else {
+        return Ok(None);
+    };
+    let queued = store.queued_start(now)?;
+    if queued.is_some_and(|queued| queued.is_starting()) || store.open_dispatch(now.id)?.is_some() {
+        return Ok(None);
+    }
+    let warning = warnings::too_hard_by_now(&now.key, now.difficulty, machine, limit);
+    Ok(Some(warning))
 }
 
 /// Whether the items of a plan can go to the Machines that it names, before anything of it is
@@ -225,6 +267,7 @@ mod tests {
     use super::*;
 
     use crate::domain::NewItem;
+    use crate::service::edit::{parse_template, render_template};
     use crate::service::moves::tests::new_item;
     use crate::service::parse_plan;
     use crate::store::connect_to_sample_hub;
@@ -391,6 +434,93 @@ mod tests {
         assert_eq!(start("air"), Err(too_hard("S-2", "hard", "air", "easy")));
         assert_eq!(start("mini"), Ok(()));
         assert_eq!(guard_start_on(&Config::default(), &item, "air"), Ok(()));
+    }
+
+    /// S-1 is assigned to `vps`, which takes items up to medium.
+    #[test]
+    fn the_human_hears_that_an_item_has_become_too_hard_for_its_machine() {
+        let (mut store, board, _) = demo();
+        let config = limited();
+        let edit = |store: &mut Store, change: &dyn Fn(&mut ItemEdit)| {
+            let item = store.get_item(board.id, "S-1").expect("get").expect("item");
+            let mut edit = parse_template(&render_template(&item)).expect("template");
+            change(&mut edit);
+            let edited = update_item(store, &board, &config, "S-1", &edit).expect("saved");
+            (
+                edited.item.difficulty,
+                edited.warning.map(|it| it.to_string()),
+            )
+        };
+        let set = |store: &mut Store, difficulty| {
+            let edited = edit(store, &|edit| edit.difficulty = difficulty);
+            assert_eq!(edited.0, difficulty, "it is saved in any case");
+            edited.1
+        };
+        let (easy, hard) = (Some(Difficulty::Easy), Some(Difficulty::Hard));
+        let warning = |machine: &str, rating: &str, limit: &str| {
+            Some(format!(
+                "S-1 is {rating} now, and {machine} only takes items up to {limit}: \
+                 `[machines.{machine}] max_difficulty = \"{limit}\"` in config.toml; it cannot be \
+                 started there unless you change its difficulty or this setting, or assign it to \
+                 another machine"
+            ))
+        };
+        assert_eq!(set(&mut store, hard), warning("vps", "hard", "medium"));
+        // Only the difficulty is a reason to say so, and not what it was before.
+        let renamed = edit(&mut store, &|edit| edit.title = "other work".to_string());
+        assert_eq!(renamed, (hard, None));
+        assert_eq!(set(&mut store, None), None);
+        assert_eq!(set(&mut store, easy), None);
+
+        // The other one takes it, or takes even less.
+        let elsewhere = edit(&mut store, &|edit| {
+            edit.machine = Some(Some("mini".to_string()));
+            edit.difficulty = hard;
+        });
+        assert_eq!(elsewhere, (hard, None));
+        let easy_on_air = edit(&mut store, &|edit| {
+            edit.machine = Some(Some("air".to_string()));
+            edit.difficulty = easy;
+        });
+        assert_eq!(easy_on_air, (easy, None));
+        assert_eq!(
+            set(&mut store, None),
+            warning("air", "medium by default", "easy")
+        );
+        let nobody = edit(&mut store, &|edit| {
+            edit.machine = Some(None);
+            edit.difficulty = hard;
+        });
+        assert_eq!(nobody, (hard, None));
+    }
+
+    /// This computer, `mini`, takes easy items only. Its items are Ready until somebody starts them.
+    #[test]
+    fn what_somebody_works_on_already_may_become_as_hard_as_it_is() {
+        let (mut store, board, _) = demo();
+        let settings = "[machines.mini]\nmax_difficulty = \"easy\"\n";
+        let config: Config = toml::from_str(settings).expect("config");
+        let first = ["S-1".to_string()];
+        assign_items(&mut store, &board, &Config::default(), &first, Some("mini")).expect("assign");
+        let mut warns = |status: Option<Status>| {
+            if let Some(status) = status {
+                store.move_item(board.id, "S-1", status).expect("move");
+            }
+            let warnings = [Difficulty::Easy, Difficulty::Hard].map(|difficulty| {
+                let item = store.get_item(board.id, "S-1").expect("get").expect("item");
+                let mut edit = parse_template(&render_template(&item)).expect("template");
+                edit.difficulty = Some(difficulty);
+                let edited = update_item(&mut store, &board, &config, "S-1", &edit);
+                edited.expect("saved").warning.is_some()
+            });
+            assert!(!warnings[0], "it takes easy ones");
+            warnings[1]
+        };
+        assert!(warns(None), "it is in the Product Backlog");
+        assert!(warns(Some(Status::Ready)));
+        for status in [Status::InProgress, Status::Review, Status::Done] {
+            assert!(!warns(Some(status)), "{status:?}");
+        }
     }
 
     #[test]
