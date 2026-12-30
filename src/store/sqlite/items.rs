@@ -570,6 +570,27 @@ impl Store {
         key: &str,
         copy: bool,
     ) -> Result<Item, StoreError> {
+        self.transfer(source_board_id, target_board_id, key, copy, true)
+    }
+
+    /// Copy an item as [`Self::transfer_item`] does, but not the Machine that it is assigned to.
+    pub fn copy_item_unassigned(
+        &mut self,
+        source_board_id: i64,
+        target_board_id: i64,
+        key: &str,
+    ) -> Result<Item, StoreError> {
+        self.transfer(source_board_id, target_board_id, key, true, false)
+    }
+
+    fn transfer(
+        &mut self,
+        source_board_id: i64,
+        target_board_id: i64,
+        key: &str,
+        copy: bool,
+        stays_assigned: bool,
+    ) -> Result<Item, StoreError> {
         if source_board_id == target_board_id {
             return Err(StoreError::SameBoardTransfer);
         }
@@ -605,7 +626,7 @@ impl Store {
             estimate_minutes: source.estimate_minutes,
             spent_minutes: source.spent_minutes,
             goal_item: false,
-            machine: source.machine.clone(),
+            machine: source.machine.clone().filter(|_| stays_assigned),
         };
         new.validate()?;
 

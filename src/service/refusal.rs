@@ -12,7 +12,7 @@ use jiff::SignedDuration;
 
 use crate::config::session_name;
 use crate::domain::facilitator::format_lasted;
-use crate::domain::{CheckRound, Item, JoinedBoard, Message, Status, event_note};
+use crate::domain::{CheckRound, Difficulty, Item, JoinedBoard, Message, Status, event_note};
 use crate::herdr::Herdr;
 use crate::store::Store;
 
@@ -95,6 +95,33 @@ pub enum Refusal {
          `[machines.{machine}] assign = false` in config.toml"
     )]
     StartExcluded { key: String, machine: String },
+
+    /// The Machine only takes easier ones, whether the item is to be assigned to it or to be
+    /// started there. One that has yet to be created has a title and no key.
+    #[error(
+        "{item} is {}, and {machine} only takes items up to {limit}: \
+         `[machines.{machine}] max_difficulty = \"{limit}\"` in config.toml; \
+         change the difficulty of the item or this setting, or choose another machine",
+        Difficulty::rating(*.difficulty)
+    )]
+    TooHard {
+        item: String,
+        difficulty: Option<Difficulty>,
+        machine: String,
+        limit: Difficulty,
+    },
+
+    /// The queue is to choose, and all Machines that it could choose only take easier ones.
+    #[error(
+        "{key} cannot be queued: it is {}, and no machine of the board takes such items, see \
+         `[machines.NAME] max_difficulty` in config.toml; change the difficulty of the item or \
+         such a setting",
+        Difficulty::rating(*.difficulty)
+    )]
+    TooHardForAll {
+        key: String,
+        difficulty: Option<Difficulty>,
+    },
 
     /// The queue is to choose, and would wait for as long as the settings are like this.
     #[error(
@@ -283,10 +310,27 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// Why an Excluded Machine gets no item, also for the history of one that waited for it.
-    pub(super) fn excluded(machine: &str) -> Message {
+    fn excluded(machine: &str) -> Message {
         let machine = machine.to_string();
         Message::new(event_note::EXCLUDED, [machine.clone(), machine])
+    }
+
+    /// The same for the history of an item that has waited in the Start Queue until now. That
+    /// says which one it is.
+    pub(super) fn note(&self) -> Message {
+        match self {
+            Self::MachineExcluded { machine } | Self::StartExcluded { machine, .. } => {
+                Self::excluded(machine)
+            }
+            Self::TooHard {
+                difficulty,
+                machine,
+                limit,
+                ..
+            } => event_note::takes_none(machine, *limit, *difficulty),
+            Self::TooHardForAll { difficulty, .. } => event_note::none_takes(*difficulty),
+            other => Message::verbatim(other.to_string()),
+        }
     }
 
     /// Automatic Review keeps this as the reason why it has stopped.

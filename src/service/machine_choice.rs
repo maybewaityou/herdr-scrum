@@ -7,9 +7,10 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::auto_review::tab::is_overdue;
+use super::refusal::Refusal;
 use super::sessions::OtherSessions;
 use crate::config::{Config, socket_path};
-use crate::domain::{Board, HubLink, MachineRule, MachineRules, Presence, QueuedStart};
+use crate::domain::{Board, HubLink, Item, MachineRule, MachineRules, Presence, QueuedStart};
 use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
@@ -29,14 +30,18 @@ pub(super) fn is_usual(store: &Store, board: &Board, config: &Config) -> Result<
     Ok(link.is_some_and(|link| config.ranks_machines() || !config.machine(&link.name).assign))
 }
 
-/// Whether there is a Machine that the queue may choose one day: it gets new items, and is this
-/// computer or has joined the board.
-pub(super) fn has_candidates(
+/// Why the queue can never choose a Machine for the `item`, however long that waits. `None` if
+/// there is one that it may choose one day: it takes such items, and is this computer or has
+/// joined the board.
+pub(super) fn why_none(
     store: &Store,
     board: &Board,
     config: &Config,
     link: &HubLink,
-) -> Result<bool, StoreError> {
+    item: &Item,
+) -> Result<Option<Refusal>, StoreError> {
+    let key = item.key.clone();
+    let mut why = Refusal::NoMachineToChoose { key: key.clone() };
     for machine in &link.machines {
         let name = machine.name.as_str();
         let may_come = || {
@@ -45,11 +50,18 @@ pub(super) fn has_candidates(
                 presence != Presence::NeverConnected && store.has_joined(board.id, name)?,
             )
         };
-        if config.machine(name).assign && (link.is_this(name) || may_come()?) {
-            return Ok(true);
+        let settings = config.machine(name);
+        if !settings.assign || !link.is_this(name) && !may_come()? {
+            continue;
         }
+        let difficulty = item.difficulty;
+        if item.assumed_difficulty().is_within(settings.max_difficulty) {
+            return Ok(None);
+        }
+        let key = key.clone();
+        why = Refusal::TooHardForAll { key, difficulty };
     }
-    Ok(false)
+    Ok(Some(why))
 }
 
 /// What the queue has to know at the moment to choose. There is nothing to know as long as this
@@ -69,6 +81,7 @@ pub(super) fn machine_rules(
             name: name.to_string(),
             rank: settings.rank(),
             limit: config.wip_limits.in_progress_on(Some(name)),
+            max_difficulty: settings.max_difficulty,
         })
     });
     let mut rules = MachineRules {
