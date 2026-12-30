@@ -5,10 +5,10 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::App;
 use super::view::{
-    BurndownView, CfdView, ItemDetailView, SprintReviewView, StandupView, SwimlaneGroup,
-    SwimlaneView,
+    BoardColumn, BurndownView, CfdView, ItemDetailView, SprintReviewView, StandupView,
+    SwimlaneGroup, SwimlaneView,
 };
-use crate::domain::{Completion, Item, ScrumEvent, Sprint};
+use crate::domain::{Completion, Item, ScrumEvent, Sprint, Status};
 use crate::service::increment::{
     SprintReview, add_feedback, build_sprint_review, render_sprint_review_markdown, review_doc_path,
 };
@@ -80,9 +80,9 @@ impl App {
 
     pub(super) fn open_swimlane(&mut self) {
         let view = &self.view;
-        let items = view.items.iter();
-        let (shown, hidden): (Vec<&Item>, Vec<&Item>) = items
-            .filter(|item| SwimlaneView::has_column_for(item))
+        let columns = Status::BOARD.into_iter().map(BoardColumn::Status);
+        let (shown, hidden): (Vec<&Item>, Vec<&Item>) = columns
+            .flat_map(|column| view.items_of(column))
             .partition(|item| view.matches_filter(item));
         self.view.swimlane = Some(SwimlaneView {
             items: shown.into_iter().cloned().collect(),

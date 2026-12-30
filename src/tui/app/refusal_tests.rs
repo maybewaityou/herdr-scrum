@@ -236,6 +236,19 @@ fn the_order_of_done() {
 }
 
 #[test]
+fn the_order_of_review() {
+    let mut app = board("", &[Status::Review, Status::Review]);
+    app.select_item("S-1");
+    assert_eq!(
+        refused(&mut app, |app| press(app, KeyCode::Char(']'))),
+        [
+            "Review is sorted by what is dealt with first; its items cannot be reordered",
+            "“评审”列按处理的先后排序，不能调整其中工作项的顺序",
+        ]
+    );
+}
+
+#[test]
 fn a_failed_check_of_the_definition_of_done() {
     let checks = r#"
         [dod]
