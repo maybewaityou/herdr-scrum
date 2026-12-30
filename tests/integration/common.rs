@@ -832,12 +832,22 @@ pub fn fake_planner(dir: &Path, reply: &str) -> String {
 /// many times as long as it usually does.
 pub const PATIENCE: Duration = Duration::from_secs(60);
 
+/// Ask again and again until `done` says yes.
+///
+/// The longer it takes, the longer is the pause: a fifth of the time so far. So what happens
+/// soon is noticed soon, and a fast computer does not ask much more often than a slow one.
+///
+/// Many tests ask with `hub status`. That is two calls to the Hub, which only answers 600 calls
+/// of a machine in a minute. Once they are used up, the `hub run` of that machine gets no answer
+/// either, and what the test waits for never happens. With these pauses, a whole minute of
+/// waiting takes less than 300 calls, and the rest is for `hub run`.
 #[track_caller]
 pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + PATIENCE;
+    let begun = Instant::now();
     while !done() {
-        assert!(Instant::now() < deadline, "waited in vain: {what}");
-        sleep(Duration::from_millis(10));
+        let waited = begun.elapsed();
+        assert!(waited < PATIENCE, "waited in vain: {what}");
+        sleep((waited / 5).clamp(Duration::from_millis(10), Duration::from_millis(500)));
     }
 }
 
