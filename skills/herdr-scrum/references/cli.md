@@ -465,7 +465,8 @@ machine](#start-on-another-machine).
   there and only stops new items. An item that no other machine takes, mostly because of its
   difficulty, stays as well, and is finished there. `--json` returns `machine`, `away` (`since`,
   `keep`), `handed_over`, `staying`, `in_review` and `waiting_for_it` (keys, with the board if
-  several are shared). `hub back NAME` ends it; its JSON has `machine` and `was_away`.
+  several are shared). `hub back NAME` ends it; its JSON has `machine` and `was_away`. Both are
+  only for the main machine. A computer that shares no board refuses them.
 - `[machines.NAME] hand_over_after_mins` does the same by itself once the machine has been offline
   for that long, but only for items for which the queue chose it, and that another machine takes.
   Without it, items wait for their machine. Both are up to the user. The events are `taken_back` and, once the item goes on,

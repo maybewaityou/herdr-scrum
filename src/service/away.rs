@@ -15,7 +15,7 @@
 //! [`look_after`] is part of the step that every Machine does at least once a minute. Everything
 //! that it does can be interrupted: what is not done is done by the next one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -81,7 +81,7 @@ pub struct SendAway {
 impl SendAway {
     pub fn of(store: &Store, config: &Config, name: &str) -> anyhow::Result<Self> {
         let link = known(store, name)?;
-        let machine = other(&link, name)?;
+        let machine = other(store, &link, name)?;
         let boards = shared(store)?;
         let slug = |board: &Board| (boards.len() > 1).then(|| board.slug.clone());
         let there = |item: Item| -> Result<ItemThere, StoreError> {
@@ -274,16 +274,32 @@ fn known(store: &Store, name: &str) -> anyhow::Result<HubLink> {
 }
 
 /// The Machine called `name`, unless it is this computer. That gives the items to the others, so
-/// it cannot go away itself.
-fn other<'a>(link: &'a HubLink, name: &str) -> anyhow::Result<&'a Machine> {
+/// it cannot go away itself. If it gives none to any, nothing would come of it, and whoever is at
+/// the wrong computer would not notice.
+fn other<'a>(store: &Store, link: &'a HubLink, name: &str) -> anyhow::Result<&'a Machine> {
     if link.is_this(name) {
         bail!(
             "{name} is this computer: only another machine can be sent away, from the main \
              machine of its items"
         );
     }
-    link.machine(name)
-        .context("the hub has just forgotten the machine")
+    let machine = link.machine(name);
+    let machine = machine.context("the hub has just forgotten the machine")?;
+    if machine.away.is_none() && shared(store)?.is_empty() {
+        let joined = store.joined_boards()?.into_iter();
+        let mains: BTreeSet<String> = joined.map(|board| board.main_machine).collect();
+        let mains: Vec<String> = mains.into_iter().collect();
+        let which = if mains.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", mains.join(", "))
+        };
+        bail!(
+            "this computer gives no items to other machines, so it does not matter here whether \
+             {name} is away; run this on the main machine of the board{which}"
+        );
+    }
+    Ok(machine)
 }
 
 /// The boards that this computer gives items of to other Machines.
@@ -335,7 +351,7 @@ pub fn send_away(
     keep: bool,
 ) -> anyhow::Result<SentAway> {
     let link = known(store, name)?;
-    let machine = other(&link, name)?;
+    let machine = other(store, &link, name)?;
     let agent = default_agent_kind(config, None);
     let staying = staying_at(store, config, &link, machine)?;
     let handed_over = store.send_away(&machine.id, keep, &staying, &agent)?;
@@ -375,7 +391,7 @@ pub fn send_away(
 /// Have the Machine called `name` get items again. `false` if it was not away.
 pub fn call_back(store: &mut Store, name: &str) -> anyhow::Result<bool> {
     let link = known(store, name)?;
-    let was_away = store.is_back(&other(&link, name)?.id)?;
+    let was_away = store.is_back(&other(store, &link, name)?.id)?;
     live_connection::wake(store);
     Ok(was_away)
 }
@@ -631,7 +647,7 @@ pub mod tests {
 
     use std::fs;
 
-    use crate::store::{dispatched_to_mini, rate_hard};
+    use crate::store::{dispatched_to_mini, rate_hard, received_from_mac};
     use crate::test_script::write_script;
 
     /// The Main Machine `mac`, whose notifications end up in a file, with S-1 at `mini`.
@@ -844,6 +860,21 @@ pub mod tests {
         assert!(why.contains("mimi"), "{why}");
         let why = refused(send_away(&mut store, &config, "mac", false));
         assert!(why.starts_with("mac is this computer"), "{why}");
+
+        // This is `mini` now, which does not share the board.
+        let mut there = Store::open_in_memory().expect("store");
+        let board = there.get_or_create_board("demo", "Demo", None);
+        received_from_mac(&mut there, &board.expect("board"));
+        for refused in [
+            refused(send_away(&mut there, &config, "mac", false)),
+            call_back(&mut there, "mac")
+                .expect_err("refused")
+                .to_string(),
+        ] {
+            let why = "this computer gives no items to other machines";
+            assert!(refused.starts_with(why), "{refused}");
+        }
+
         let mut alone = Store::open_in_memory().expect("store");
         let why = call_back(&mut alone, "mini")
             .expect_err("refused")
