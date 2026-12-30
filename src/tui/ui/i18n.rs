@@ -1502,9 +1502,6 @@ translations! {
         "`[keys] {} = {}` has no effect: this is the key of `{}`" => {
             "`[keys] {} = {}` 不生效：这是 `{}` 的按键"
         }
-        "`[keys] {} = {}` has no effect: this is the default key of `{}`" => {
-            "`[keys] {} = {}` 不生效：这是 `{}` 的默认按键"
-        }
         "check config.toml: {}" => "请检查 config.toml：{}",
         "press {} to correct it" => "按 {} 修改",
         "edit the config: {}" => "修改配置：{}",
