@@ -54,6 +54,8 @@ mod planner;
 mod refusal_tests;
 mod reports;
 mod retro;
+#[cfg(test)]
+mod review_order_tests;
 mod rework;
 mod rounds;
 #[cfg(test)]
@@ -510,10 +512,18 @@ impl App {
         self.config.workspace_mode_of(&self.board, item)
     }
 
+    /// Bring up to date what follows from what has changed since the last frame. Called
+    /// before each draw, so that the keys and the mouse find what is on the screen.
+    pub fn prepare_frame(&mut self) {
+        self.view.arrange();
+        // Best effort: the details panel shows no events rather than failing.
+        let _ = self.ensure_selected_events();
+    }
+
     /// Load the selected item's events into the per-item cache when they are
     /// not there yet. Called before each draw, so moving the selection costs
     /// one indexed query and staying on an item costs nothing.
-    pub fn ensure_selected_events(&mut self) -> Result<(), StoreError> {
+    fn ensure_selected_events(&mut self) -> Result<(), StoreError> {
         let Some(item_id) = self.view.selected_item().map(|item| item.id) else {
             return Ok(());
         };

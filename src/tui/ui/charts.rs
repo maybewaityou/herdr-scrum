@@ -14,7 +14,7 @@ use super::theme::{muted_border, muted_text, status_color, text};
 use super::wrap::wrapped;
 use super::{centered_rect, clear_popup, fit_count, fit_line, padded};
 use crate::domain::{CfdPoint, Item, SprintSnapshot, SprintState, Status};
-use crate::tui::app::{BoardColumn, BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
+use crate::tui::app::{BurndownView, CfdView, SwimlaneGroup, SwimlaneView};
 
 pub(super) fn draw_burndown(frame: &mut Frame, burndown: &BurndownView, area: Rect) {
     let popup = centered_rect(90, 80, area);
@@ -839,12 +839,6 @@ fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<
                 .push(item);
         }
     }
-    // A narrow cell has room for the first keys only, so the order matters here too.
-    for buckets in grouped.values_mut() {
-        for (status, bucket) in Status::BOARD.into_iter().zip(buckets) {
-            BoardColumn::Status(status).sort(bucket);
-        }
-    }
     let groups = grouped.into_iter();
     groups.map(|((_, name), buckets)| (name, buckets)).collect()
 }
@@ -1667,18 +1661,15 @@ mod tests {
         }
     }
 
-    /// As in the Done column of the board; the other cells keep the order.
+    /// They come in the order of the columns of the board.
     #[test]
-    fn a_swimlane_has_what_was_completed_last_first() {
-        let mut items = labelled("a", 1..5);
-        items.extend(labelled("b", 5..9));
-        for (item, minute) in items.iter_mut().zip([10, 40, 20, 40, 1, 2, 3, 4]) {
-            item.completed_at = Some(format!("2026-12-27T10:{minute:02}:00Z"));
-            if item.id < 8 {
-                item.status = Status::Done;
-            }
+    fn a_swimlane_cell_keeps_the_order_of_the_items() {
+        let mut items = labelled("a", [2, 4, 3, 1]);
+        items.extend(labelled("b", [7, 6, 5]));
+        for item in &mut items {
+            item.status = Status::Done;
         }
-        items.extend(labelled("b", [12, 10, 11]));
+        items.extend(labelled("b", [8, 12, 10, 11]));
 
         let rows = swimlane_rows(200, items);
 

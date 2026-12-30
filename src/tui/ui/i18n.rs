@@ -1333,6 +1333,9 @@ translations! {
         "view: {}" => "切换视图：{}",
         "{} is already at the top of its priority group" => "{} 已在同一优先级组的最上面",
         "{} is already at the bottom of its priority group" => "{} 已在同一优先级组的最下面",
+        "Review is sorted by what is dealt with first; its items cannot be reordered" => {
+            "“评审”列按处理的先后排序，不能调整其中工作项的顺序"
+        }
         "Done is sorted by completion time; its items cannot be reordered" => {
             "“完成”列按完成时间排序，不能调整其中工作项的顺序"
         }
@@ -1491,9 +1494,6 @@ translations! {
         }
         "`[keys] {} = {}` has no effect: this is the key of `{}`" => {
             "`[keys] {} = {}` 不生效：这是 `{}` 的按键"
-        }
-        "`[keys] {} = {}` has no effect: this is the default key of `{}`" => {
-            "`[keys] {} = {}` 不生效：这是 `{}` 的默认按键"
         }
         "check config.toml: {}" => "请检查 config.toml：{}",
         "press {} to correct it" => "按 {} 修改",

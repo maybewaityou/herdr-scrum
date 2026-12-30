@@ -173,8 +173,7 @@ fn run_loop(
 
         // To draw a long board takes time, which an idle one must not take.
         if changed {
-            // Best effort: the details panel shows no events rather than failing.
-            let _ = app.ensure_selected_events();
+            app.prepare_frame();
             screen = terminal.draw(|frame| ui::draw(frame, &app.view))?.area;
         }
 

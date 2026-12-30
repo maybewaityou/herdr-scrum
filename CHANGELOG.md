@@ -102,10 +102,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in a Herdr pane over the board, by default `git diff {base}...{branch}`. The command
   can also use `{worktree}`, `{key}` and `{board}`. `docs/review-and-merge.md`
   shows how to comment on the diff with `plannotator-tui` and send the comments back as
-  Rework. If `[keys]` gives `D` to another action, that entry is ignored now; choose
-  another character.
-  For a Done item that the finalizer merged, it shows what the merge brought in. Its
-  worktree is gone by then, so the default runs if your command uses `{worktree}`.
+  Rework. For a Done item that the finalizer merged, it shows what the merge brought in.
+  Its worktree is gone by then, so the default runs if your command uses `{worktree}`.
 - `[review] auto = true` starts Automatic Review, for all boards or for one under
   `[boards.<slug>.review]`. It is off by default. An item that is moved to Review
   explicitly, normally with a Completion Report, has its Definition of Done checks
@@ -557,8 +555,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   what happens if the configuration file has a mistake.
 - The review brief has the Reviewer record a problem below the bar for a rejection as a
   follow-up, if it is worth handling later, and no longer as a suggestion in the note.
-- `[keys]` has a new action `follow_ups` on `O`. If you have another action on `O`, that
-  entry is ignored now; choose another character, or give `follow_ups` one.
 - The board and the CLI answer faster. Every call of `herdr` took at least 25 ms, although
   Herdr needs about 2 ms, and one operation often makes several. The board now goes on as
   soon as `herdr` has answered. The same goes for checks, the setup of a worktree and the
@@ -605,16 +601,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - The Done column of the TUI has the items completed last on top, and so has Done in the
   swimlanes. It went by priority and rank, so a finished item could end up far below. `[`
   and `]` do not reorder Done any more and say why. `item list` and `item rank` are as before.
+- The Review column of the TUI goes by what is dealt with first: the item that is being merged,
+  what is your turn, the merge queue, what is being checked or reviewed, and the rest. It went
+  by priority and rank, so the item that was being merged was often at the very bottom. The
+  swimlanes have the same order. `[` and `]` do not reorder Review any more and say why.
+  `item list` and `item rank` are as before.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
   started, instead of always the active or last closed one. `T` does the same.
-- `T` on the board is now taken by the new `retro` action. If you had bound
-  another action to `T` under `[keys]`, that binding is ignored until you also
-  bind `retro` to a free key.
-- `a` on the board is now taken by the new `depend` action. If you had bound
-  another action to `a` under `[keys]`, that binding is ignored until you also
-  bind `depend` to a free key.
 
 - A `sync` without `--watch` runs the Facilitator as well, once.
 - `sync --watch` remembers in the database when it last said that a sprint is
@@ -686,21 +681,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   shows it for the selected item and hides it again; its scroll keys only work while
   it is shown. To have it from the start, as before, set `[ui] details = true`. The
   footer calls the key `i Details`, and Enter `⏎ Full details`.
-- `i` on the board is now taken by the new `toggle_details` action. If you had bound
-  another action to `i` under `[keys]`, that binding is ignored until you also bind
-  `toggle_details` to a free key.
-- `y` on the board is now taken by the new `your_turn` action. If you had bound
-  another action to `y` under `[keys]`, that binding is ignored until you also bind
-  `your_turn` to a free key.
-- `o` on the board is now taken by the new `boards` action. If you had bound another
-  action to `o` under `[keys]`, that binding is ignored until you also bind `boards` to a
-  free key.
 - The TUI header has a line of its own for what an action came to. The board, the
   Product Goal and the sprint moved into its border. The number of marked items
   stays there for as long as there are any.
-- `w` on the board is now taken by the new `rework` action. If you had bound
-  another action to `w` under `[keys]`, that binding is ignored until you also
-  bind `rework` to a free key.
 - An item that is edited while it starts in `worktree` mode is briefed as it is
   when the agent starts, and one that has left Ready by then is not started.
 - Task briefs tell the agent to report with that command when it is finished,
@@ -754,8 +737,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   line name the other machine that has too many: `WIP over: In Progress mini 3/2`. `review`
   still counts the whole board, and nothing changes for a board whose items are all done
   here. On a board in Chinese, the warning of a move is in Chinese now.
-- `M` on the board is now taken by the new `assign` action. If you had bound another action
-  to `M` under `[keys]`, that binding is ignored until you also bind `assign` to a free key.
 - A plain `item start` (also with `--on`) and `item unblock` warn when the machine they put
   work on goes over `[wip_limits] in_progress`, and still do it. For another machine, items
   dispatched there that have not started count as well, and a batch warns once for each
@@ -777,13 +758,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   above the first `[...]`, and they say that too.
 - When an item is blocked whose agent is on another machine, the notification, the Facilitator's
   reminder and its daily standup name the machine: `S-12 needs you: blocked (on mini) · which key?`.
-- An update no longer takes a key away that you have bound under `[keys]`. If you had another
-  action on `D`, `w`, `T`, `i`, `y`, `o`, `a`, `O` or `M`, it keeps that key, as with `,`, whatever
-  the entries about these keys here say. The new action has no key then, and the help (`?`) says
-  which name to set. The board and `doctor` now warn of everything under `[keys]` that has no
-  effect, and why: the name is no action, the value is not a single character, or another action
-  has the key. `default_sprint_days` under `[wip_limits.machines]` is to be moved above the first
-  `[...]`, instead of being called a wrong name of a machine.
+- An update no longer takes a key away that you have bound under `[keys]`. New actions are `diff`
+  (`D`), `rework` (`w`), `retro` (`T`), `toggle_details` (`i`), `your_turn` (`y`), `boards` (`o`),
+  `depend` (`a`), `follow_ups` (`O`), `assign` (`M`) and `edit_config` (`,`). If you had another
+  action on one of these keys, it keeps that key. The new action has no key then, and the help
+  (`?`) says which name to set. The board and `doctor` now warn of everything under `[keys]` that
+  has no effect, and why: the name is no action, the value is not a single character, or another
+  action has the key. `default_sprint_days` under `[wip_limits.machines]` is to be moved above the
+  first `[...]`, instead of being called a wrong name of a machine.
 
 ### Removed
 
@@ -1177,6 +1159,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   code that has nothing to do with the item. `item check` and accepting are refused now,
   Automatic Review stops and leaves the item to you, and all of them give the command that
   opens the worktree again. A Rework records the commit of the branch.
+- Under `[keys]`, an action can have the key of another one that you move to a different key, as
+  with `new_item = "e"` and `edit = "x"`, and two actions can change places. That only worked for
+  some actions, and never for two that change places.
 
 ## [0.3.0] - 2026-12-26
 

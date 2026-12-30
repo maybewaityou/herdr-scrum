@@ -7,7 +7,6 @@ use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use ratatui::layout::Size;
 
-use super::PendingOperation;
 use super::follow_ups::FollowUpsView;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkForm, MovePicker,
@@ -18,6 +17,7 @@ use super::keymap::Keymap;
 use super::machines::MachinePicker;
 use super::take_back::TakeBackDialog;
 use super::targets::Targets;
+use super::{PendingOperation, SpawnKind};
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
@@ -304,7 +304,7 @@ impl SwimlaneGroup {
 /// Read-only swimlane overlay built from the items currently shown on the board.
 #[derive(Debug, Clone)]
 pub struct SwimlaneView {
-    /// Those that match the filter.
+    /// Those that match the filter. The items of each status are in the order of its column.
     pub items: Vec<Item>,
     /// The filter of the board, or empty without one.
     pub filter: String,
@@ -369,22 +369,24 @@ impl BoardColumn {
             BoardColumn::Status(Status::Cancelled) | BoardColumn::Archived
         )
     }
+}
 
-    /// Bring the items of this column from the order of the store, which is by
-    /// priority and rank, into the order that the board shows. Done and Archived
-    /// are for looking back, so they have the latest on top. Among items of the
-    /// same time the order of the store remains.
-    pub fn sort(self, items: &mut [&Item]) {
-        match self {
-            BoardColumn::Status(Status::Done) => {
-                items.sort_by(|left, right| right.completed_at.cmp(&left.completed_at));
-            }
-            BoardColumn::Archived => {
-                items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
-            }
-            BoardColumn::Status(_) => {}
-        }
-    }
+/// Where an item stands in the Review column, from the top: in the order in which the items
+/// are dealt with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReviewPlace {
+    /// Its Finalizer is at work or being started. The board merges one item at a time.
+    Merging,
+    /// This board has just set out to have it merged, which the database does not say yet.
+    /// It may have to queue behind the one that is being merged.
+    AboutToMerge,
+    /// It does not go on without the human.
+    YourTurn,
+    /// In the Merge Queue, with this many items before it.
+    Queued(u32),
+    /// Its checks and its review have gone on since then.
+    Reviewing(Timestamp),
+    Rest,
 }
 
 /// Why there is no card on the board, if there is something to say about it.
@@ -532,6 +534,8 @@ pub struct BoardView {
     pub queued_by_machine: BTreeMap<String, Vec<String>>,
     /// Set if the board is shared with those.
     pub shared: Option<SharedBoard>,
+    /// The order of the Review column per item id, see [`Self::arrange`].
+    pub review_places: HashMap<i64, ReviewPlace>,
     pub filter: String,
     pub filter_mode: bool,
     /// The column that the human was in before the filter being typed selected
@@ -927,22 +931,92 @@ impl BoardView {
         })
     }
 
+    /// When the review of an item was requested that is under way.
+    fn review_requested_at(&self, item_id: i64) -> Option<&String> {
+        let review = self.review(item_id);
+        let review = review.filter(|round| round.state == ReviewState::Pending);
+        review.map(|round| &round.requested_at)
+    }
+
+    /// When the checks of an item were requested that are under way.
+    fn checks_requested_at(&self, item_id: i64) -> Option<&String> {
+        let checks = self.checks.get(&item_id);
+        let checks =
+            checks.filter(|round| matches!(round.state, CheckState::Pending | CheckState::Running));
+        checks.map(|round| &round.requested_at)
+    }
+
     /// Since when the current step of an item goes on: the merge or the wait for it, the
     /// review or the checks that are under way, or else its status.
     fn step_since(&self, item_id: i64) -> Option<Timestamp> {
         let status_since = *self.status_since.get(&item_id)?;
         let finalize = self.finalize(item_id).filter(|round| round.is_open());
-        let review = self.review(item_id);
-        let review = review.filter(|round| round.state == ReviewState::Pending);
-        let checks = self.checks.get(&item_id);
-        let checks =
-            checks.filter(|round| matches!(round.state, CheckState::Pending | CheckState::Running));
         let requested_at = finalize
             .map(|round| &round.requested_at)
-            .or(review.map(|round| &round.requested_at))
-            .or(checks.map(|round| &round.requested_at));
+            .or_else(|| self.review_requested_at(item_id))
+            .or_else(|| self.checks_requested_at(item_id));
         let step_since = requested_at.and_then(|at| at.parse().ok());
         Some(step_since.unwrap_or(status_since))
+    }
+
+    /// Since when an item has been checked and reviewed, if it is now. The checks before the
+    /// review count, so that an item does not change places when its Reviewer begins.
+    fn reviewed_since(&self, item: &Item) -> Option<Timestamp> {
+        let automatic = self.auto_reviews.get(&item.id);
+        let automatic = automatic.filter(|review| review.is_under_way());
+        let since = [
+            automatic.map(|review| &review.requested_at),
+            self.review_requested_at(item.id),
+            self.checks_requested_at(item.id),
+        ];
+        let since = since.into_iter().flatten().filter_map(|at| at.parse().ok());
+        // It has only just been asked for, and is the last to have begun.
+        let asked = self.pending.get(&item.key);
+        let asked = asked.filter(|operation| operation.kind == SpawnKind::Review);
+        since.min().or(asked.map(|_| Timestamp::MAX))
+    }
+
+    /// Where an item in Review belongs now.
+    fn review_place(&self, item: &Item) -> ReviewPlace {
+        // As long as a Finalizer is Waiting for Approval, others are merged.
+        let needs_human = self.your_turns.contains(&item.key);
+        let merge = self.finalize(item.id).filter(|round| round.is_open());
+        if let Some(round) = merge.filter(|_| !needs_human) {
+            return match round.ahead.filter(|_| !round.is_starting()) {
+                Some(ahead) => ReviewPlace::Queued(ahead),
+                None => ReviewPlace::Merging,
+            };
+        }
+        match self.pending.get(&item.key).map(|operation| operation.kind) {
+            Some(SpawnKind::Finalize) => return ReviewPlace::AboutToMerge,
+            Some(SpawnKind::Review) => {}
+            // Also while the human returns it or writes to its agent, although it is not
+            // among `turns` then. It would take the selection to the end of the column and
+            // back, and leave the top out of sight.
+            _ if needs_human => return ReviewPlace::YourTurn,
+            _ => {}
+        }
+        let since = self.reviewed_since(item);
+        since.map_or(ReviewPlace::Rest, ReviewPlace::Reviewing)
+    }
+
+    fn find_review_places(&self) -> HashMap<i64, ReviewPlace> {
+        let items = self.items_of(BoardColumn::Status(Status::Review));
+        let places = items
+            .into_iter()
+            .map(|item| (item.id, self.review_place(item)));
+        places.collect()
+    }
+
+    /// Bring the Review column into the order in which its items are dealt with now.
+    ///
+    /// Everything that depends on the order takes it from [`Self::items_of`], and it stays
+    /// the same until this or [`Self::refresh_items`] is called. If it followed at once what
+    /// a worker or a key changes, the selected row would be that of another item.
+    pub fn arrange(&mut self) {
+        if self.review_places != self.find_review_places() {
+            self.keep_places(|_| {});
+        }
     }
 
     /// For how long the current step of an item has gone on. `None` if it is not In
@@ -1137,9 +1211,14 @@ impl BoardView {
         self.details_scroll.set(0);
     }
 
-    /// Replace the items with a newer state of them. Each column keeps its place:
-    /// the same item stays selected, and the same card stays the first on the screen.
+    /// Replace the items with a newer state of them.
     pub fn refresh_items(&mut self, items: Vec<Item>) {
+        self.keep_places(|view| view.items = items);
+    }
+
+    /// Change the items or what their order depends on. Each column keeps its place: the
+    /// same item stays selected, and the same card stays the first on the screen.
+    fn keep_places(&mut self, change: impl FnOnce(&mut Self)) {
         let ids = |items: Vec<&Item>| -> Vec<i64> { items.iter().map(|item| item.id).collect() };
         let before = self.columns().into_iter().enumerate();
         let before: Vec<_> = before
@@ -1149,7 +1228,8 @@ impl BoardView {
             })
             .collect();
         let selected = self.selected_item().map(|item| item.id);
-        self.items = items;
+        change(self);
+        self.review_places = self.find_review_places();
 
         for (index, (column, shown, all)) in before.into_iter().enumerate() {
             let shown_now = ids(self.items_in_column(index));
@@ -1186,14 +1266,29 @@ impl BoardView {
         items
     }
 
-    /// Everything in a column, whatever the filter.
-    fn items_of(&self, column: BoardColumn) -> Vec<&Item> {
+    /// Everything in a column, whatever the filter, in the order that the board shows. That
+    /// is the order of the store, by priority and rank, unless the column has one of its
+    /// own. Where that makes no difference, the order of the store remains.
+    pub(super) fn items_of(&self, column: BoardColumn) -> Vec<&Item> {
         let is_in_column = |item: &&Item| match column {
             BoardColumn::Status(status) => item.archived_at.is_none() && item.status == status,
             BoardColumn::Archived => item.archived_at.is_some(),
         };
         let mut items: Vec<&Item> = self.items.iter().filter(is_in_column).collect();
-        column.sort(&mut items);
+        match column {
+            BoardColumn::Status(Status::Review) => items.sort_by_key(|item| {
+                let place = self.review_places.get(&item.id).copied();
+                place.unwrap_or(ReviewPlace::Rest)
+            }),
+            // These are for looking back, so they have the latest on top.
+            BoardColumn::Status(Status::Done) => {
+                items.sort_by(|left, right| right.completed_at.cmp(&left.completed_at));
+            }
+            BoardColumn::Archived => {
+                items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
+            }
+            BoardColumn::Status(_) => {}
+        }
         items
     }
 
