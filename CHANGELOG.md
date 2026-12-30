@@ -517,6 +517,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `[machines.NAME] hand_over_after_mins`, that also happens by itself to items that the queue gave
   to a machine, once it has been offline for that long. Without it, items wait as before. The
   database moves to schema v54.
+- `hub away` without a name says on the computer itself that it leaves, for example before you take
+  a laptop along. The main machine hands its items over as for `hub away NAME`, and the command
+  says that you can disconnect only once the hub has the last of the work. It waits for two minutes
+  at most, and otherwise says what was not handed over, how much of it is saved, and what
+  disconnecting comes to. `hub back` without a name says that it is back. Update the main machine
+  first: an older version does not know the message. The database moves to schema v55.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
@@ -791,6 +797,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Several commands or tabs at the same moment no longer take one that has just begun for one
+  that was killed. On a busy computer, `item start --queue` then failed with `the start of S-4
+  was cancelled while its agent started`, and the item left the Start Queue as interrupted. The
+  same could happen to a merge, to a step of Automatic Review, and to a Completion Report or a
+  Rework that arrives from another Machine.
+- An item that arrives from the Main Machine together with new commits of the Base Branch starts
+  also if this computer is busy. Its start and `hub follow` could be in each other's way, and one
+  of them failed with `cannot lock ref 'refs/remotes/hub/main'`. They take turns now.
 - With `[ui] locale = "zh"`, the board's own warnings after a move, a Rework, an
   acceptance or unblocking are in Chinese too: uncommitted work in the worktree, the
   Definition of Ready and Definition of Done, Automatic Review, notifications, the Merge

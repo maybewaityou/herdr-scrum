@@ -5,6 +5,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::base_branches;
 use super::context::as_of;
+use super::leaving;
 use super::watch::{self, ago};
 use crate::cli::{
     HubArgs, HubAwayArgs, HubBackArgs, HubCommand, HubConnectArgs, HubDisconnectArgs, HubNameArgs,
@@ -123,8 +124,8 @@ fn read_code() -> anyhow::Result<String> {
     Ok(code)
 }
 
-const TIMER_WARNING: &str = "the background timer does not run, so the other machines will see \
-                             this computer as offline; run `herdr-scrum watch install`";
+pub(super) const TIMER_WARNING: &str = "the background timer does not run, so the other machines will see this computer as offline; \
+     run `herdr-scrum watch install`";
 
 /// What keeps this computer, which is connected to a Hub, from what the others do. Without
 /// the Background Timer they take it for Offline.
@@ -168,6 +169,12 @@ fn status(args: HubStatusArgs) -> anyhow::Result<()> {
     }
     if let Some(link) = &status.link {
         println!("  this computer: {}", link.name);
+    }
+    if let Some(at) = status.said_away {
+        println!(
+            "    it has said at {} that it is away; `herdr-scrum hub back` says that it is back",
+            as_of(at)
+        );
     }
     print_live(&status.live);
     print_messages(&status.messages);
@@ -467,6 +474,7 @@ fn status_json(status: Option<&HubStatus>, config: &Config) -> serde_json::Value
         "url": status.url.as_str(),
         "machine": link.map(|link| &link.name),
         "can_invite": link.is_some_and(|link| link.can_invite),
+        "said_away_at": status.said_away.map(|at| at.to_string()),
         "problem": problem.map(|problem| serde_json::json!({
             "kind": problem.kind(),
             "message": problem.to_string(),
@@ -536,11 +544,20 @@ fn away_json(away: Away) -> serde_json::Value {
     serde_json::json!({ "since": away.since.to_string(), "keep": away.keep })
 }
 
+/// The name of the Machine that is meant, unless that is this computer: it can be named or not.
+fn another<'a>(store: &Store, name: Option<&'a str>) -> anyhow::Result<Option<&'a str>> {
+    let this = store.hub()?;
+    Ok(name.filter(|name| !this.is_some_and(|link| link.is_this(name))))
+}
+
 /// Show what becomes of the items of a Machine, ask if any goes on elsewhere, and send it away.
 fn away(args: &HubAwayArgs) -> anyhow::Result<()> {
     let mut store = open()?;
+    let Some(name) = another(&store, args.name.as_deref())? else {
+        return leaving::away(&mut store, args);
+    };
     let config = Config::load();
-    let plan = SendAway::of(&store, &config, &args.name)?;
+    let plan = SendAway::of(&store, &config, name)?;
     // Not to stdout, which is for the result.
     for (text, items) in plan.groups(args.keep, as_of) {
         eprintln!("{text}");
@@ -552,15 +569,15 @@ fn away(args: &HubAwayArgs) -> anyhow::Result<()> {
         eprintln!("{text}");
     }
     if !args.keep && !args.yes && plan.hands_over() {
-        confirm_away(&args.name)?;
+        confirm_away(name)?;
     }
 
-    let sent = send_away(&mut store, &config, &args.name, args.keep)?;
+    let sent = send_away(&mut store, &config, name, args.keep)?;
     if args.json {
-        let since = store.hub()?.and_then(|link| link.away(&args.name));
+        let since = store.hub()?.and_then(|link| link.away(name));
         let names = |items: &[ItemThere]| items.iter().map(ItemThere::name).collect::<Vec<_>>();
         let json = serde_json::json!({
-            "machine": args.name,
+            "machine": name,
             "away": since.map(away_json),
             "handed_over": sent.handed_over,
             "staying": sent.staying,
@@ -569,7 +586,6 @@ fn away(args: &HubAwayArgs) -> anyhow::Result<()> {
         });
         println!("{}", serde_json::to_string_pretty(&json)?);
     } else {
-        let name = &args.name;
         println!("{name} is away; `herdr-scrum hub back {name}` says that it is back");
         if !sent.handed_over.is_empty() {
             let items = sent.handed_over.join(", ");
@@ -592,7 +608,7 @@ fn away(args: &HubAwayArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn confirm_away(name: &str) -> anyhow::Result<()> {
+pub(super) fn confirm_away(name: &str) -> anyhow::Result<()> {
     let stdin = std::io::stdin();
     if !stdin.is_terminal() || !output::stderr().is_terminal() {
         bail!(
@@ -611,7 +627,10 @@ fn confirm_away(name: &str) -> anyhow::Result<()> {
 }
 
 fn back(args: &HubBackArgs) -> anyhow::Result<()> {
-    let (mut store, name) = (open()?, &args.name);
+    let mut store = open()?;
+    let Some(name) = another(&store, args.name.as_deref())? else {
+        return leaving::back(&mut store, args.json);
+    };
     let was_away = call_back(&mut store, name)?;
     if args.json {
         let json = serde_json::json!({ "machine": name, "was_away": was_away });

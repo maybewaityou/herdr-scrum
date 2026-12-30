@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use jiff::Timestamp;
+use tempfile::NamedTempFile;
 
 use crate::config;
 use crate::domain::Board;
@@ -87,8 +88,9 @@ pub struct Alive {
 enum Tried {
     Held(Alive),
     Taken,
-    /// The process that had it before has removed the file since it was opened. Another one
-    /// would make a new file and lock that, so this lock keeps nobody away.
+    /// The file at the path is not the one that was looked for: the process that had it before
+    /// has removed it since, or another one has just made it. So a lock on it would keep nobody
+    /// away, and it is time to look again.
     Gone,
 }
 
@@ -103,11 +105,33 @@ impl Alive {
             return Ok(Some(Self { lock: None }));
         };
         loop {
-            match Self::lock(&path, File::create(&path)?)? {
+            let tried = match File::options().write(true).open(&path) {
+                Ok(file) => Self::lock(&path, file)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Self::create(&path)?,
+                Err(error) => return Err(error),
+            };
+            match tried {
                 Tried::Held(alive) => return Ok(Some(alive)),
                 Tried::Taken => return Ok(None),
                 Tried::Gone => {}
             }
+        }
+    }
+
+    /// Make the file, which is locked before anybody can find it: to others, one without a lock
+    /// is from a process that was killed.
+    fn create(path: &Path) -> io::Result<Tried> {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let new = NamedTempFile::with_prefix_in("lock-", dir)?;
+        new.as_file().lock()?;
+        match new.persist_noclobber(path) {
+            Ok(file) => {
+                let lock = Some((path.to_path_buf(), file));
+                Ok(Tried::Held(Self { lock }))
+            }
+            // Another process was faster.
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(Tried::Gone),
+            Err(error) => Err(error.error),
         }
     }
 
@@ -154,8 +178,12 @@ impl Alive {
 
     /// Whether a process that did `name` was killed.
     pub(in crate::service) fn was_killed(store: &Store, name: &str) -> bool {
-        // The file is removed when a process ends by itself.
-        Self::path(store, name).is_some_and(|path| path.exists()) && !Self::is_held(store, name)
+        let Some(path) = Self::path(store, name) else {
+            return false;
+        };
+        // A process that ends by itself removes the file, maybe since it was opened here.
+        File::open(&path)
+            .is_ok_and(|file| file.try_lock().is_ok() && is_at(&file, &path).unwrap_or_default())
     }
 
     /// Remove what a killed process leaves behind.
@@ -187,6 +215,8 @@ impl Drop for Alive {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Whoever ends removes the file, and others may have just opened it.
     #[test]
@@ -221,5 +251,29 @@ mod tests {
         // A process that another test starts just now has the file for a moment as well.
         let next = Alive::hold_in_turn(&store, "work").expect("lock");
         assert!(next.is_some());
+    }
+
+    /// Others look for killed processes at any moment, also while one begins or ends.
+    #[test]
+    fn whoever_begins_or_ends_is_not_taken_for_one_that_was_killed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::open(&dir.path().join("scrum.db")).expect("store");
+        let is_over = AtomicBool::new(false);
+        let killed = thread::scope(|scope| {
+            let looks = scope.spawn(|| {
+                let store = Store::open(&dir.path().join("scrum.db")).expect("store");
+                let mut killed = 0;
+                while !is_over.load(Ordering::Relaxed) {
+                    killed += u32::from(Alive::was_killed(&store, "work"));
+                }
+                killed
+            });
+            for _ in 0..2000 {
+                drop(Alive::hold(&store, "work").expect("lock"));
+            }
+            is_over.store(true, Ordering::Relaxed);
+            looks.join().expect("no panic")
+        });
+        assert_eq!(killed, 0);
     }
 }

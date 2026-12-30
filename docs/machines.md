@@ -927,6 +927,47 @@ goes on with. With `[notifications] enabled` you are told once. If uncommitted c
 large to send, both say that these are only on the first machine. That machine keeps its worktrees
 and branches in any case, and what its agents report later has no effect.
 
+### Say it on the machine itself
+
+You can also say it on the computer that you take along, without a name:
+
+```console
+$ herdr-scrum hub away
+These go on at another machine, which mac chooses if any can take them. Their agents here are stopped, and all that they have done is sent there first:
+  S-12
+macbook-pro gets no new items until it is back.
+Send macbook-pro away? [y/N] y
+waiting for mac, for two minutes at most
+S-12: handed over to mac
+handed over, with all that was done here: S-12
+macbook-pro is away and can be disconnected now; `herdr-scrum hub back` here says that it is back
+```
+
+It tells the main machine of every board that this computer has joined, and that does the same as
+above. The command says that you can disconnect only once every unfinished item was taken back and
+the hub has the last of the work.
+
+- **It waits for two minutes at most**, and not at all for a main machine that is offline. One that
+  has just lost its connection counts as online for up to two and a half minutes, so the command
+  waits for it, and then says since when it has not been heard of. The newest state of the work
+  goes to the hub in any case. Then the command names each item that was
+  not handed over, why, as of when its work is saved, and what it means to disconnect now. It ends
+  with an error, and you can run it again.
+- **A main machine that was offline** hands the items over as soon as it is there, from what is
+  saved. This computer may be gone by then.
+- **What no other machine takes** counts as not handed over. The main machine does not say why it
+  leaves an item here, so the command waits the full two minutes. `hub away macbook-pro` over there
+  gives the reason.
+- **A main machine with an older version** does not know what the message means and hands nothing
+  over. The command says so. Update herdr-scrum there first.
+- `--keep` and `--yes` do the same as on the main machine.
+
+`herdr-scrum hub back` without a name says that this computer is back. Until then it gets no new
+items, and `hub status` on it says since when.
+
+On a computer that is only a main machine, both are refused and change nothing: its boards can only
+be changed there, so everything stands still while it is gone.
+
 ### When a machine is offline for too long
 
 By default the items of a machine that is offline [wait for it](#while-a-machine-is-offline). For a

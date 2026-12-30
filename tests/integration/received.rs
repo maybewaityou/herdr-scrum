@@ -745,7 +745,9 @@ impl Mini {
         mac.configure(config);
         mac.ok(&["watch", "install"]);
         mac.ok(&["item", "move", "S-1", "ready"]);
-        // It hears which commits `mini` has.
+        // It hears which commits `mini` has. The live connection may have ended before it sent
+        // that.
+        mini.step();
         mini.step_of_mac();
         mini
     }
@@ -762,6 +764,25 @@ impl Mini {
         let answers = self.answers().into_iter();
         let kinds = answers.map(|it| it.split(' ').next().unwrap_or_default().to_string());
         kinds.collect()
+    }
+
+    /// The step only starts a process for the Base Branch that has arrived. Wait until that is
+    /// done with it, and would not touch another clone any more.
+    #[track_caller]
+    fn wait_for_the_base_branch(&self) {
+        let database = rusqlite::Connection::open(self.home().path("state/scrum.db"));
+        let database = database.expect("open");
+        let is_done = "SELECT EXISTS (SELECT 1 FROM received_base WHERE try_at IS NULL)";
+        wait_until("the base branch has arrived", || {
+            let is_done = database.query_row(is_done, [], |row| row.get(0));
+            is_done.expect("read")
+        });
+    }
+
+    /// The answers so far are of these kinds. If not, the last one says why.
+    #[track_caller]
+    fn has_answered(&self, kinds: &[&str]) {
+        assert_eq!(self.kinds(), kinds, "{}", self.answer());
     }
 
     fn shown_on_mac(&self) -> Value {
@@ -819,7 +840,7 @@ fn a_start_on_the_main_machine_starts_an_agent_on_the_other_one() {
     assert_eq!(mini.shown_on_mac()["item"]["status"], "ready");
     mini.step();
     mini.step_of_mac();
-    assert_eq!(mini.kinds(), ["not_started", "started"]);
+    mini.has_answered(&["not_started", "started"]);
     let shown = mini.shown_on_mac();
     let agent = mini.agents().pop().expect("an agent");
     assert_eq!(shown["item"]["status"], "in_progress");
@@ -904,10 +925,10 @@ fn a_clone_that_has_lost_commits_gets_them_without_the_human() {
     let from = mac.path("demo");
     git(&from, &["branch", "old"]);
     mini.commit_on_mac("one");
-    // It arrives with the Base Branch. The step only starts a process for that.
+    // It arrives with the Base Branch.
     mini.step_of_mac();
     mini.step();
-    mini.home().ok(&["hub", "follow"]);
+    mini.wait_for_the_base_branch();
     mini.step();
     mini.step_of_mac();
     let old = git(&from, &["rev-parse", "old"]);
@@ -924,7 +945,7 @@ fn a_clone_that_has_lost_commits_gets_them_without_the_human() {
     mini.step();
     mini.run_tab();
     mini.step();
-    assert_eq!(mini.kinds(), ["has"]);
+    mini.has_answered(&["has"]);
     mini.step_of_mac();
     let shown = mini.shown_on_mac();
     assert_eq!(shown["item"]["status"], "ready");
@@ -933,7 +954,7 @@ fn a_clone_that_has_lost_commits_gets_them_without_the_human() {
     mini.run_tab();
     mini.step();
     mini.step_of_mac();
-    assert_eq!(mini.kinds(), ["has", "started"]);
+    mini.has_answered(&["has", "started"]);
     assert_eq!(mini.shown_on_mac()["item"]["status"], "in_progress");
     let worktree = mini.worktree(BRANCH);
     assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), new);
@@ -960,7 +981,7 @@ fn an_item_that_is_taken_back_before_it_starts_can_be_dispatched_again() {
     mini.run_tab();
     mini.step();
     mini.step_of_mac();
-    assert_eq!(mini.kinds(), ["started"]);
+    mini.has_answered(&["started"]);
     assert_eq!(mini.shown_on_mac()["item"]["status"], "in_progress");
     assert_eq!(mini.agents().len(), 1);
     assert_eq!(mac.notifications(), "");
@@ -983,7 +1004,7 @@ fn a_start_whose_commits_the_hub_has_lost_is_up_to_the_human() {
         succeeded(mini.job().output().expect("run the job"));
     }
     mini.step_of_mac();
-    assert_eq!(mini.kinds(), ["not_started"]);
+    mini.has_answered(&["not_started"]);
     assert_eq!(mini.tabs(), [""; 0]);
     let shown = mini.shown_on_mac();
     assert_eq!(shown["item"]["status"], "ready");

@@ -1449,10 +1449,10 @@ pub enum HubCommand {
     Invite(HubNameArgs),
     /// Have the hub accept nothing any more from another machine
     Revoke(HubNameArgs),
-    /// Take another machine out for a while: it gets no new items, and what is not finished
-    /// there goes on elsewhere
+    /// Take a machine out for a while: it gets no new items, and what is not finished there goes on
+    /// elsewhere; without a name it is this computer, which waits until it can be disconnected
     Away(HubAwayArgs),
-    /// Say that a machine that was sent away gets items again
+    /// Say that a machine that was away gets items again; without a name it is this computer
     Back(HubBackArgs),
     /// Forget the hub, with the token and the key of this computer
     Disconnect(HubDisconnectArgs),
@@ -1531,9 +1531,9 @@ pub struct HubNameArgs {
 
 #[derive(Debug, Args)]
 pub struct HubAwayArgs {
-    /// Name of the machine
+    /// Name of the machine, on the main machine of its items; this computer if there is none
     #[arg(value_parser = machine_name)]
-    pub name: String,
+    pub name: Option<String>,
 
     /// Leave there what it is at work on; it only gets nothing new
     #[arg(long)]
@@ -1549,9 +1549,9 @@ pub struct HubAwayArgs {
 
 #[derive(Debug, Args)]
 pub struct HubBackArgs {
-    /// Name of the machine
+    /// Name of the machine, on the main machine of its items; this computer if there is none
     #[arg(value_parser = machine_name)]
-    pub name: String,
+    pub name: Option<String>,
 
     #[arg(long)]
     pub json: bool,

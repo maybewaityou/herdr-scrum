@@ -35,16 +35,16 @@ const BRANCH: &str = "scrum/demo/s-1";
 const SAVED: &str = "refs/scrum/saved/s-1";
 
 /// S-1 of `mac` is at `mini`, whose agent is at work there.
-struct Pair {
-    hub: TestHub,
-    mac: Computer,
-    mini: Computer,
+pub(super) struct Pair {
+    pub hub: TestHub,
+    pub mac: Computer,
+    pub mini: Computer,
     demo: Board,
     dispatch: TestDispatch,
     base: String,
 }
 
-fn database(computer: &Computer) -> Connection {
+pub(super) fn database(computer: &Computer) -> Connection {
     Connection::open(computer.dir.path().join("scrum.db")).expect("open")
 }
 
@@ -52,12 +52,12 @@ fn repo(computer: &Computer) -> PathBuf {
     computer.dir.path().join("repo")
 }
 
-fn worktree(computer: &Computer) -> PathBuf {
+pub(super) fn worktree(computer: &Computer) -> PathBuf {
     computer.dir.path().join("s-1")
 }
 
 impl Pair {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let hub = TestHub::start();
         let (mut mac, demo) = main_machine(&hub);
         let origin = repo(&mac);
@@ -166,7 +166,7 @@ impl Pair {
         assert_eq!(self.messages().pop().expect("a message").file, None);
     }
 
-    fn write(&self, name: &str, content: &str) {
+    pub fn write(&self, name: &str, content: &str) {
         fs::write(worktree(&self.mini).join(name), content).expect("write");
     }
 
@@ -175,7 +175,7 @@ impl Pair {
     }
 
     /// `mini` looks at its worktree, and writes a message if there is something new.
-    fn tell(&mut self) -> usize {
+    pub fn tell(&mut self) -> usize {
         progress_back::tell(&mut self.mini.store).expect("look")
     }
 
@@ -189,7 +189,7 @@ impl Pair {
     }
 
     /// What `mini` has told goes to `mac`, which keeps it.
-    fn pass_on(&mut self) {
+    pub fn pass_on(&mut self) {
         self.mini.check_in().expect("send");
         self.mac.check_in().expect("receive");
         saved_progress::keep(&mut self.mac.store).expect("keep");
@@ -219,12 +219,12 @@ impl Pair {
         self.tell()
     }
 
-    fn item(&self) -> Item {
+    pub fn item(&self) -> Item {
         let item = self.mac.store.get_item(self.demo.id, "S-1");
         item.expect("look up").expect("S-1")
     }
 
-    fn saved(&self) -> Option<SavedProgress> {
+    pub fn saved(&self) -> Option<SavedProgress> {
         let saved = self.mac.store.saved_progress(self.item().id);
         saved.expect("look up")
     }
@@ -240,12 +240,12 @@ impl Pair {
     }
 
     /// The content of a file in what is saved on `mac`.
-    fn file(&self, name: &str) -> String {
+    pub fn file(&self, name: &str) -> String {
         git(&repo(&self.mac), &["show", &format!("{SAVED}:{name}")])
     }
 
     /// The messages about the progress that the Hub got.
-    fn messages(&self) -> Vec<Message> {
+    pub fn messages(&self) -> Vec<Message> {
         let mut messages = self.hub.messages();
         messages.retain(|message| message.kind == "progress");
         messages
