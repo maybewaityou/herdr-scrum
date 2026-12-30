@@ -229,8 +229,8 @@ const LATER_ACTIONS: &[KeyAction] = &[
     KeyAction::Diff,
 ];
 
-/// Overrides are applied in this order. If two actions are bound to the same key, the first
-/// one gets it, so a change of the order changes the keys of users.
+/// If two actions are bound to the same key, this order decides which one gets it, see
+/// [`Keymap::bind`]. So a change of the order changes the keys of users.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("edit_config", KeyAction::EditConfig),
     ("assign", KeyAction::Assign),
@@ -279,43 +279,59 @@ const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("sprint_review", KeyAction::SprintReview),
 ];
 
-/// An entry of `[keys]` that has no effect.
-struct Refused {
-    name: &'static str,
-    /// The action that had the key when this one was to get it. `None` if the value is not a
-    /// single character.
-    holder: Option<KeyAction>,
-}
-
 impl Keymap {
-    /// Apply valid single-character overrides from `[keys]`. A character
-    /// already used by another action is ignored, so defaults stay reachable.
-    /// [`Self::ignored`] says what that was.
+    /// Apply valid single-character overrides from `[keys]`. A character that another action
+    /// has is ignored, so that every action stays reachable. [`Self::ignored`] says what that
+    /// was.
     pub fn from_config(keys: &HashMap<String, String>) -> Self {
         Self::bind(keys).0
     }
 
-    fn bind(keys: &HashMap<String, String>) -> (Self, Vec<Refused>) {
+    /// The keys, and the names of the entries that have no effect.
+    ///
+    /// All actions that are to move leave their keys before the first one gets its new key, so
+    /// one can have the key that another one leaves, and two can change places. One that cannot
+    /// get its new key does not move: it is back on its own, which nobody else can have then.
+    fn bind(keys: &HashMap<String, String>) -> (Self, Vec<&'static str>) {
         let mut keymap = Self::default();
         keymap.give_way(keys);
         let mut refused = Vec::new();
+        let mut moves = Vec::new();
         for (name, action) in KEY_NAMES {
             let Some(value) = keys.get(*name) else {
                 continue;
             };
-            let mut chars = value.chars();
-            let (Some(character), None) = (chars.next(), chars.next()) else {
-                refused.push(Refused { name, holder: None });
-                continue;
-            };
-            let holder = keymap.action_for(character);
-            if holder.is_none_or(|current| current == *action) {
-                keymap.set(*action, character);
-            } else {
-                refused.push(Refused { name, holder });
+            match single_character(value) {
+                None => refused.push(*name),
+                Some(character) if character == keymap.get(*action) => {}
+                Some(character) => moves.push((*name, *action, character)),
             }
         }
-        (keymap, refused)
+        // The first one that wants a key gets it. The actions after the one that leaves the key
+        // come before those in front of it: up to 0.3.0, only they could have it, and an update
+        // must not take it away from them.
+        let place = |action| KEY_NAMES.iter().position(|(_, named)| *named == action);
+        moves.sort_by_key(|(_, action, character)| {
+            let leaves = keymap.action_for(*character);
+            leaves.is_some_and(|leaves| place(*action) < place(leaves))
+        });
+        loop {
+            let mut moved = keymap.clone();
+            for (_, action, _) in &moves {
+                moved.set(*action, NO_KEY);
+            }
+            let conflict = moves.iter().position(|(_, action, character)| {
+                let is_free = moved.action_for(*character).is_none();
+                if is_free {
+                    moved.set(*action, *character);
+                }
+                !is_free
+            });
+            let Some(conflict) = conflict else {
+                return (moved, refused);
+            };
+            refused.push(moves.remove(conflict).0);
+        }
     }
 
     /// Leave the default key of an action that came later to the one that the user has bound
@@ -340,27 +356,24 @@ impl Keymap {
         let names = config.keys.keys().map(String::as_str);
         let unknown = names.filter(|name| !is_action(name));
         let unknown = unknown.map(|name| (name, config.unknown_key(name)));
-        let refused = refused.iter().map(|Refused { name, holder }| {
-            let value = &config.keys[*name];
+        let refused = refused.into_iter().map(|name| {
+            let value = &config.keys[name];
             let entry = [name.to_string(), format!("{value:?}")];
+            let holder = single_character(value).and_then(|key| keymap.action_for(key));
             let why = match holder {
                 None => Message::new(
                     "`[keys] {} = {}` has no effect: a key is a single character",
                     entry,
                 ),
-                Some(before) => {
-                    // What had the key may have got another one after that.
-                    let now = value.chars().next().and_then(|key| keymap.action_for(key));
-                    let template = match now {
-                        Some(_) => "`[keys] {} = {}` has no effect: this is the key of `{}`",
-                        None => "`[keys] {} = {}` has no effect: this is the default key of `{}`",
-                    };
+                Some(holder) => {
                     let [name, value] = entry;
-                    let holder = Self::name(now.unwrap_or(*before)).to_string();
-                    Message::new(template, [name, value, holder])
+                    Message::new(
+                        "`[keys] {} = {}` has no effect: this is the key of `{}`",
+                        [name, value, Self::name(holder).to_string()],
+                    )
                 }
             };
-            (*name, why)
+            (name, why)
         });
         let by_name: BTreeMap<&str, Message> = unknown.chain(refused).collect();
         by_name.into_values().collect()
@@ -502,6 +515,13 @@ impl Keymap {
     }
 }
 
+/// The key that a value under `[keys]` stands for. `None` if it is not a single character.
+fn single_character(value: &str) -> Option<char> {
+    let mut characters = value.chars();
+    let character = characters.next()?;
+    characters.next().is_none().then_some(character)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,11 +577,12 @@ mod tests {
             let character = Keymap::default().get(*later);
             let (name, key) = (Keymap::name(*later), &*character.to_string());
             for (other, action) in KEY_NAMES.iter().filter(|(other, _)| *other != name) {
+                let taken = if *other == "help" { "q" } else { "?" };
                 for (bound, holder, moved) in [
                     (&[(*other, key)][..], action, None),
                     (&[(*other, key), (name, "x")], action, Some("x")),
                     // It cannot get this one, so it has not moved.
-                    (&[(*other, key), (name, "?")], action, None),
+                    (&[(*other, key), (name, taken)], action, None),
                     (&[(*other, key), (name, "F5")], action, None),
                     // Both were chosen, and only one can have it.
                     (&[(*other, key), (name, key)], later, Some(key)),
@@ -604,11 +625,66 @@ mod tests {
             (&[("start", "x"), ("rework", "x")], KeyAction::Start, "s"),
             (&[("start", "x"), ("diff", "x")], KeyAction::Start, "x"),
             (&[("start", "x"), ("diff", "x")], KeyAction::Diff, "D"),
-            // `e` is free only after `new_item` had its turn, and before `start` has it.
-            (&[("new_item", "e"), ("edit", "x")], KeyAction::NewItem, "n"),
-            (&[("start", "e"), ("edit", "x")], KeyAction::Start, "e"),
         ] {
             assert_eq!(bind(bound).key(action).as_deref(), Some(key), "{bound:?}");
+        }
+    }
+
+    #[test]
+    fn the_key_of_an_action_that_moves_is_free_for_another_one() {
+        let all_count = |bound: &[(&str, &str)]| {
+            let keymap = bind(bound);
+            for (name, key) in bound {
+                let character = key.chars().next().expect("a key");
+                let has_it = keymap.action_for(character).map(Keymap::name);
+                assert_eq!(has_it, Some(*name), "{key} in {bound:?}");
+            }
+            let config = Config {
+                keys: keys(bound),
+                ..Config::default()
+            };
+            assert!(Keymap::ignored(&config).is_empty(), "{bound:?}");
+        };
+        let default = Keymap::default();
+        let bindings = KEY_NAMES.iter();
+        let bindings = bindings.map(|(name, action)| (*name, default.get(*action).to_string()));
+        let bindings: Vec<_> = bindings.collect();
+        for (index, (name, key)) in bindings.iter().enumerate() {
+            for (other, theirs) in bindings.iter().filter(|(other, _)| other != name) {
+                all_count(&[(name, theirs), (other, "x")]);
+                all_count(&[(name, theirs), (other, key)]);
+            }
+            // Three in a circle, in both directions.
+            let after = |steps| &bindings[(index + steps) % bindings.len()];
+            let ((second, two), (third, three)) = (after(1), after(2));
+            all_count(&[(name, two), (second, three), (third, key)]);
+            all_count(&[(name, three), (second, key), (third, two)]);
+        }
+    }
+
+    #[test]
+    fn an_action_that_cannot_move_keeps_its_key() {
+        for (bound, moved) in [
+            // `?` belongs to `help`, so `edit` stays on `e`, and `new_item` on `n`.
+            (&[("new_item", "e"), ("edit", "?")][..], &[][..]),
+            (&[("start", "n"), ("new_item", "e"), ("edit", "?")], &[]),
+            (&[("start", "e"), ("edit", "F5")], &[]),
+            // Only one of them gets `x`, and the other one is still on `s`.
+            (
+                &[("done", "s"), ("start", "x"), ("rework", "x")],
+                &[(KeyAction::Rework, 'x')],
+            ),
+            // Two change places, and a third one wants one of the keys.
+            (
+                &[("start", "e"), ("edit", "s"), ("move", "s")],
+                &[(KeyAction::Start, 'e'), (KeyAction::Edit, 's')],
+            ),
+        ] {
+            let mut expected = Keymap::default();
+            for (action, key) in moved {
+                expected.set(*action, *key);
+            }
+            assert_eq!(all_keys(&bind(bound)), all_keys(&expected), "{bound:?}");
         }
     }
 
@@ -661,12 +737,6 @@ mod tests {
                 "`[keys] done = \"w\"` has no effect: this is the key of `start`",
                 "`[keys] done = \"w\"` 不生效：这是 `start` 的按键",
             ),
-            // `edit` has moved away by the time that somebody reads this.
-            (
-                &[("new_item", "e"), ("edit", "x")],
-                "`[keys] new_item = \"e\"` has no effect: this is the default key of `edit`",
-                "`[keys] new_item = \"e\"` 不生效：这是 `edit` 的默认按键",
-            ),
             (
                 &[("new_item", "e"), ("edit", "x"), ("start", "e")],
                 "`[keys] new_item = \"e\"` has no effect: this is the key of `start`",
@@ -685,6 +755,15 @@ mod tests {
         ] {
             assert_eq!(ignored(right), (vec![], vec![]), "{right:?}");
         }
+        // `start` cannot move, so it still has the key that `done` wants.
+        let (said, _) = ignored(&[("done", "s"), ("start", "x"), ("rework", "x")]);
+        assert_eq!(
+            said,
+            [
+                "`[keys] done = \"s\"` has no effect: this is the key of `start`",
+                "`[keys] start = \"x\"` has no effect: this is the key of `rework`",
+            ]
+        );
         // All of them, in the order of the names.
         let (said, _) = ignored(&[
             ("strat", "x"),
