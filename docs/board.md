@@ -73,8 +73,21 @@ you see.
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
-The Done column has the items completed last on top. The columns before it go by
-priority, and `[` / `]` move an item within its priority.
+The Backlog, Ready, In Progress and Blocked columns go by priority, and `[` / `]` move an
+item within its priority. The Done column has the items completed last on top.
+
+The Review column has on top what is dealt with first:
+
+1. the item that is [being merged](review-and-merge.md#one-merge-at-a-time);
+2. what is [your turn](#your-turn), such as an item to accept or one whose Finalizer waits
+   for you;
+3. the merge queue, with the next one first;
+4. what is being checked or reviewed, with the one that began first on top;
+5. the rest.
+
+Within these groups it goes by priority as well. A card moves by itself as soon as its state
+changes, so the item that is being merged is always the first one. `[` and `]` change nothing
+in Review and Done, and say why.
 
 A column that is too long for the screen has the number of items out of sight in its
 lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
@@ -238,7 +251,7 @@ TUI item actions mirror the CLI:
 | `item unarchive` | `H` shows the Archived column, `A` restores marked archived items |
 | `item depend` / `item undepend` | `a` (list of items; type to filter, `Space` adds or removes) |
 | — | `P` (into the active sprint or back to the backlog, also for all marked items) |
-| `item rank` | `[` / `]` (within the same priority group; not in Done) |
+| `item rank` | `[` / `]` (within the same priority group; [not in Review and Done](#columns)) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |

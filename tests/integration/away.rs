@@ -13,7 +13,7 @@ use crate::auto_review::succeeded;
 use crate::common::*;
 use crate::dispatching::payload;
 use crate::messages::signed;
-use crate::progress_from_machines::wait_until_saved;
+use crate::progress_from_machines::minutes_pass;
 use crate::reports_from_machines::*;
 use crate::test_dispatch::{AGENT, PANE};
 use crate::test_hub::Message;
@@ -100,6 +100,16 @@ impl Machines {
         commit
     }
 
+    /// Both go on until `mac` has saved some work on S-1. `mini` looks at it every half a minute,
+    /// and has perhaps just done so.
+    pub fn save_the_first(&self) {
+        wait_until("the work is saved", || {
+            minutes_pass(&self.mini);
+            self.pass_on();
+            show(&self.mac, 1)["saved_progress"].is_object()
+        });
+    }
+
     pub fn work_at_mini(&self, at: usize, commit: &str, draft: &str) -> String {
         let commit = self.commit(at, commit);
         fs::write(self.worktree(at).join("draft"), draft).expect("write");
@@ -132,7 +142,7 @@ fn what_a_machine_has_begun_goes_on_elsewhere_when_it_is_taken_out() {
     let machines = three(3, NOT_HERE);
     let Machines { mac, .. } = &machines;
     machines.work_at_mini(1, "one", "half");
-    wait_until_saved(&machines, "the work is saved", Value::is_object);
+    machines.save_the_first();
     // It goes on until `mini` hears of it.
     let second = machines.work_at_mini(1, "two", "nearly");
     let reported = machines.is_reported(2);
@@ -284,7 +294,7 @@ fn an_item_can_go_on_at_the_main_machine() {
     let Machines { mac, mini, .. } = &machines;
     list_agent(&mini.path("herdr.log"), AGENT, PANE, "working");
     let commit = machines.work_at_mini(1, "one", "half");
-    wait_until_saved(&machines, "the work is saved", Value::is_object);
+    machines.save_the_first();
     let said = mac.ok(&["hub", "away", "mini", "--yes"]);
     assert!(
         said.contains("on their way to another machine: S-1\n"),
@@ -327,7 +337,7 @@ fn a_machine_that_is_offline_can_be_taken_out_as_well() {
     let machines = three(1, NOT_HERE);
     let Machines { mac, mini, .. } = &machines;
     let first = machines.work_at_mini(1, "one", "half");
-    wait_until_saved(&machines, "the work is saved", Value::is_object);
+    machines.save_the_first();
     let late = machines.work_at_mini(1, "two", "nearly");
     machines.mini_is_offline_for(3);
 
@@ -495,7 +505,7 @@ fn work_of_the_queue_goes_on_elsewhere_once_a_machine_is_offline_for_too_long() 
     let machines = three(2, &format!("{NOT_HERE}hand_over_after_mins = 20\n"));
     let Machines { mac, .. } = &machines;
     let first = machines.work_at_mini(1, "one", "half");
-    wait_until_saved(&machines, "the work is saved", Value::is_object);
+    machines.save_the_first();
     machines.was_chosen(1);
 
     // It is there, and then not for long enough yet.
@@ -595,7 +605,7 @@ fn an_item_whose_next_machine_is_too_old_is_up_to_the_human() {
     let machines = three(1, NOT_HERE);
     let Machines { hub, mac, .. } = &machines;
     machines.work_at_mini(1, "one", "half");
-    wait_until_saved(&machines, "the work is saved", Value::is_object);
+    machines.save_the_first();
     machines.mini_is_offline_for(3);
     mac.ok(&["hub", "away", "mini", "--yes"]);
     machines.mac_goes_on();

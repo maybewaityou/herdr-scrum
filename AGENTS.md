@@ -19,7 +19,7 @@ Release builds have no such guard. Set both variables yourself for `cargo run --
 
 ## Checks
 
-A change is finished when all of these pass, as in CI:
+A change is ready for review when all of these pass, as in CI:
 
 ```bash
 cargo fmt --all -- --check
@@ -27,11 +27,22 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --all-targets --locked
 ```
 
-The tests take about 7 minutes of processor time, and several agents share the machine, so all of this runs once per change, on its last commit:
+The tests take about 7 minutes of processor time, and several agents share the machine, so the Developer Agent runs all of this once per change, on its last commit:
 
 1. While you work, run only the tests of what you change, such as `cargo test --locked --test integration all_boards::` or `cargo test --locked --bin herdr-scrum service::dod`.
 2. Commit, then `git merge main`.
 3. For an item of the board, run `herdr-scrum item check KEY`, which records the result for that commit, so that nobody repeats it. Otherwise run the three commands.
+
+A Finalizer whose merge of `main` brings new commits runs only this, on the merged commit:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+RUST_TEST_THREADS=6 nice -n 10 cargo test --locked --bin herdr-scrum
+RUST_TEST_THREADS=6 nice -n 10 cargo test --locked --test integration -- received:: docs::
+```
+
+`received::` and `docs::` are examples: name every module of `tests/integration` that the item adds or changes, that you touched to resolve a conflict, or that covers behaviour the item changes. Do not run `item check` or the whole integration suite: it passed before the report, and it runs again before the next item's report and in CI after the push.
 
 CI also builds with Rust 1.89, the minimum version, so use only APIs that exist there.
 

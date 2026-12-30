@@ -465,7 +465,8 @@ machine](#start-on-another-machine).
   there and only stops new items. An item that no other machine takes, mostly because of its
   difficulty, stays as well, and is finished there. `--json` returns `machine`, `away` (`since`,
   `keep`), `handed_over`, `staying`, `in_review` and `waiting_for_it` (keys, with the board if
-  several are shared). `hub back NAME` ends it; its JSON has `machine` and `was_away`.
+  several are shared). `hub back NAME` ends it; its JSON has `machine` and `was_away`. With a
+  name, both are only for the main machine. A computer that shares no board refuses them.
 - `hub away` without a name, on a computer that has joined the board of another one, says that this
   computer leaves. It tells the main machines, waits for two minutes at most until they have taken
   the items back and the hub has the last of the work, and only then says that the computer `can be
@@ -639,8 +640,10 @@ accepting the item it was found on. Agents leave them; the human decides about t
   `item rank KEY --after OTHER` places it right after `OTHER`; both must have
   the same status and priority. Items in other groups are unaffected.
 - The TUI uses `[` / `]` for the same reordering with the neighbouring item in
-  the same status + priority group, except in Done: the board shows that column
-  with the items completed last on top. `item list` keeps the rank order there.
+  the same status + priority group, except in Review and Done. The board shows
+  Review in the order in which the items are dealt with (being merged, waiting for
+  the human, merge queue, being checked or reviewed, the rest) and Done with the
+  items completed last on top. `item list` keeps the rank order there.
 
 ### Dependencies: `item depend`
 

@@ -33,14 +33,8 @@ fn progress_line(home: &Home) -> Option<String> {
 }
 
 /// Both computers go on until `mac` has saved something that `is_it`.
-///
-/// `mini` may have looked at the worktree right before the test wrote anything there. It does not
-/// wait here until it looks again.
 pub fn wait_until_saved(machines: &Machines, what: &str, is_it: impl Fn(&Value) -> bool) -> Value {
-    let mini = database(&machines.mini);
     wait_until(what, || {
-        let again = "UPDATE sent_progress SET look_again_at = NULL WHERE sent_at IS NULL";
-        mini.execute(again, []).expect("time passes");
         machines.pass_on();
         is_it(&saved(&machines.mac))
     });

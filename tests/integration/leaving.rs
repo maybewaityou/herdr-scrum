@@ -11,7 +11,6 @@ use crate::away::{NOT_HERE, json_of, three};
 use crate::common::*;
 use crate::dispatching::payload;
 use crate::messages::signed;
-use crate::progress_from_machines::wait_until_saved;
 use crate::reports_from_machines::*;
 use crate::watch::Home;
 
@@ -69,7 +68,7 @@ fn a_computer_that_is_taken_along_says_so_itself_and_when_it_can_be_disconnected
     let machines = joined(2);
     let Machines { mac, mini, .. } = &machines;
     machines.work_at_mini(1, "one", "half");
-    wait_until_saved(&machines, "the work is saved", Value::is_object);
+    machines.save_the_first();
     let second = machines.work_at_mini(1, "two", "nearly");
     let reported = machines.is_reported(2);
 
@@ -145,7 +144,7 @@ fn it_says_what_is_not_handed_over_while_the_main_machine_is_offline() {
     let machines = joined(1);
     let Machines { hub, mac, mini, .. } = &machines;
     machines.work_at_mini(1, "one", "half");
-    wait_until_saved(&machines, "the work is saved", Value::is_object);
+    machines.save_the_first();
     machines.work_at_mini(1, "two", "nearly");
     hub.last_seen("mac", SignedDuration::from_mins(12));
     let before = Timestamp::now();
