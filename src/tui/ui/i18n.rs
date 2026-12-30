@@ -395,6 +395,7 @@ translations! {
         }
         "(now)" => "（当前）",
         "no new items" => "不分配",
+        "up to {}" => "难度上限：{}",
         "new:" => "新机器：",
         "cancel the assignment" => "取消分配",
         "only machines that are registered with the hub; \
@@ -785,6 +786,7 @@ translations! {
         "easy" => "简单",
         "medium" => "中等",
         "hard" => "困难",
+        "medium by default" => "中等（没有标明）",
         "not set" => "未标明",
         "no difficulty" => "不标难度",
         // Kinds
@@ -1493,9 +1495,6 @@ translations! {
         "`[keys] {} = {}` has no effect: this is the key of `{}`" => {
             "`[keys] {} = {}` 不生效：这是 `{}` 的按键"
         }
-        "`[keys] {} = {}` has no effect: this is the default key of `{}`" => {
-            "`[keys] {} = {}` 不生效：这是 `{}` 的默认按键"
-        }
         "check config.toml: {}" => "请检查 config.toml：{}",
         "press {} to correct it" => "按 {} 修改",
         "edit the config: {}" => "修改配置：{}",
@@ -1677,7 +1676,7 @@ translations! {
             "排队等待启动 · 等机器有空位，前面 {} 项"
         }
         "queued to start · waits until a machine is online" => "排队等待启动 · 等机器上线",
-        "queued to start · no machine gets new items" => "排队等待启动 · 没有可选的机器",
+        "queued to start · no machine takes it" => "排队等待启动 · 没有可选的机器",
         "queued to start · waits for a machine" => "排队等待启动 · 等机器",
         "already queued · goes to {} next" => "已经在排队 · 接下来去 {}",
         "already queued · next once a machine has room" => {
@@ -1687,13 +1686,13 @@ translations! {
             "已经在排队 · 等机器有空位，前面 {} 项"
         }
         "already queued · waits until a machine is online" => "已经在排队 · 等机器上线",
-        "already queued · no machine gets new items" => "已经在排队 · 没有可选的机器",
+        "already queued · no machine takes it" => "已经在排队 · 没有可选的机器",
         "already queued · waits for a machine" => "已经在排队 · 等机器",
         "goes to {} next" => "接下来去 {}",
         "waits until a machine has room" => "等机器有空位",
         "waits until a machine has room, {} ahead" => "等机器有空位，前面 {} 项",
         "waits until a machine is online" | "once one is online" => "等机器上线",
-        "no machine gets new items" | "no machine to choose" => "没有可选的机器",
+        "no machine takes it" | "no machine to choose" => "没有可选的机器",
         "waits for a machine" => "等机器",
         "for a machine that the queue chooses" => "由队列选机器",
         "the start queue chose {}" => "由队列选定 {}",
@@ -1734,6 +1733,43 @@ translations! {
          `[machines.{}] assign = false` in config.toml; press {} to choose another machine" => {
             "{} 不能在 {} 上启动，不给它分配新的工作项：配置里写了 `[machines.{}] \
              assign = false`；按 {} 可以换一台机器"
+        }
+        "{} is {}, and {} only takes items up to {}: \
+         `[machines.{}] max_difficulty = \"{}\"` in config.toml; \
+         change the difficulty of the item or this setting, or choose another machine" => {
+            "{} 的难度是{}，超过了 {} 的难度上限（{}）：配置里写了 `[machines.{}] \
+             max_difficulty = \"{}\"`；可以改工作项的难度或这项设置，也可以换一台机器"
+        }
+        "{} cannot be queued: it is {}, and no machine of the board takes such items, see \
+         `[machines.NAME] max_difficulty` in config.toml; change the difficulty of the item or \
+         such a setting" => {
+            "{} 不能排队：它的难度是{}，这块看板的机器都不接受这样的工作项，见配置里的 \
+             `[machines.NAME] max_difficulty`；可以改工作项的难度或这项设置"
+        }
+        // Why an item has left the Start Queue.
+        "{} takes no hard items: `[machines.{}] max_difficulty = \"{}\"` in config.toml" => {
+            "{} 不接受困难的工作项：配置里写了 `[machines.{}] max_difficulty = \"{}\"`"
+        }
+        "{} takes no medium items: `[machines.{}] max_difficulty = \"{}\"` in config.toml" => {
+            "{} 不接受中等难度的工作项：配置里写了 `[machines.{}] max_difficulty = \"{}\"`"
+        }
+        "{} takes no medium items, which this one is by default: \
+         `[machines.{}] max_difficulty = \"{}\"` in config.toml" => {
+            "{} 不接受中等难度的工作项，这一项没有标明难度，按中等看待：配置里写了 \
+             `[machines.{}] max_difficulty = \"{}\"`"
+        }
+        "no machine of the board takes hard items, see `[machines.NAME] max_difficulty` in \
+         config.toml" => {
+            "这块看板的机器都不接受困难的工作项，见配置里的 `[machines.NAME] max_difficulty`"
+        }
+        "no machine of the board takes medium items, see `[machines.NAME] max_difficulty` in \
+         config.toml" => {
+            "这块看板的机器都不接受中等难度的工作项，见配置里的 `[machines.NAME] max_difficulty`"
+        }
+        "no machine of the board takes medium items, which this one is by default, see \
+         `[machines.NAME] max_difficulty` in config.toml" => {
+            "这块看板的机器都不接受中等难度的工作项，这一项没有标明难度，按中等看待，见配置里的 \
+             `[machines.NAME] max_difficulty`"
         }
         "{} cannot be queued: no machine gets new items that has joined the board, see \
          `[machines.NAME] assign` in config.toml" => {

@@ -26,7 +26,8 @@ use super::{
 use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
-    Board, Destination, EventKind, Item, MachineRules, Message, Presence, QueuedStart, event_note,
+    Board, Destination, EventKind, HubLink, Item, MachineRules, Message, Presence, QueuedStart,
+    event_note,
 };
 use crate::service::assign::guard_start_on;
 use crate::service::auto_review::{Notice, Progress};
@@ -60,12 +61,16 @@ pub(in crate::service) fn guard_queueable(
     };
     let mut problems = Vec::new();
     let chosen = plan.items.iter().map(|(item, _)| item);
-    let mut chosen = chosen.filter(|item| matches!(place_of(at, Some(&link), item), Place::Chosen));
-    if let Some(item) = chosen.next()
-        && !machine_choice::has_candidates(store, board, config, &link)?
-    {
-        let key = item.key.clone();
-        problems.push(Refusal::NoMachineToChoose { key }.into());
+    for item in chosen.filter(|item| matches!(place_of(at, Some(&link), item), Place::Chosen)) {
+        let Some(why) = machine_choice::why_none(store, board, config, &link, item)? else {
+            continue;
+        };
+        // That is so for all of them.
+        let is_said = matches!(why, Refusal::NoMachineToChoose { .. });
+        problems.push(why.into());
+        if is_said {
+            break;
+        }
     }
     for (machine, items) in plan.elsewhere() {
         if link.presence(machine, Timestamp::now()) == Presence::NeverConnected {
@@ -407,8 +412,9 @@ fn has_changed(error: &anyhow::Error) -> bool {
 }
 
 /// Leave the items to the human that no Machine can get any more, however long they wait: theirs
-/// was revoked, has left the board or is excluded by the settings, or the board is not shared any
-/// more. One that the queue chooses for waits for another Machine then.
+/// was revoked, has left the board or does not take them any more, or the board is not shared any
+/// more. One that the queue chooses for waits for another Machine then, unless it is too hard for
+/// all that are left.
 fn give_up_unreachable(
     store: &mut Store,
     board: &Board,
@@ -416,7 +422,7 @@ fn give_up_unreachable(
     done: &mut Dispatched,
 ) -> anyhow::Result<()> {
     let mut queue = store.start_queue(board.id)?;
-    queue.retain(|(_, queued)| queued.machine().is_some());
+    queue.retain(|(_, queued)| queued.may_start_elsewhere());
     if queue.is_empty() {
         return Ok(());
     }
@@ -425,32 +431,63 @@ fn give_up_unreachable(
         None => None,
     };
     for (key, queued) in queue {
-        let name = queued.machine().unwrap_or_default();
-        let machine = name.to_string();
-        let says = |why| Message::new(why, [name.to_string()]);
-        let (why, error) = match &link {
-            None => {
-                let key = key.clone();
-                let error = Refusal::AssignedButNotShared { key, machine };
-                (says(event_note::NOT_SHARED), error.into())
-            }
-            Some(link) => match guard_registered(link, name) {
-                Err(error) => (says(event_note::NOT_REGISTERED), error.into()),
-                Ok(()) if !store.has_joined(board.id, name)? => {
-                    let error = not_joined(board, name, vec![key.clone()]);
-                    (says(event_note::HAS_LEFT), error)
-                }
-                Ok(()) => match guard_start_on(config, &key, name) {
-                    Err(refusal) => (Refusal::excluded(name), refusal.into()),
-                    Ok(()) => continue,
-                },
-            },
+        let Some(item) = store.get_item(board.id, &key)? else {
+            continue;
         };
-        if store.fail_queued_start(queued.id, &why.to_string())? {
+        let why = match queued.machine() {
+            Some(name) => why_not_there(store, board, config, link.as_ref(), &item, name)?,
+            None => why_nowhere(store, board, config, link.as_ref(), &item)?,
+        };
+        if let Some((why, error)) = why
+            && store.fail_queued_start(queued.id, &why.to_string())?
+        {
             done.results.push((key, Err(error)));
         }
     }
     Ok(())
+}
+
+/// Why the `item` can never get to its Machine called `name`: for its history, and as an error.
+fn why_not_there(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    link: Option<&HubLink>,
+    item: &Item,
+    name: &str,
+) -> Result<Option<(Message, anyhow::Error)>, StoreError> {
+    let (key, machine) = (item.key.clone(), name.to_string());
+    let says = |why| Message::new(why, [name.to_string()]);
+    let Some(link) = link else {
+        let error = Refusal::AssignedButNotShared { key, machine };
+        return Ok(Some((says(event_note::NOT_SHARED), error.into())));
+    };
+    if let Err(error) = guard_registered(link, name) {
+        return Ok(Some((says(event_note::NOT_REGISTERED), error.into())));
+    }
+    if !store.has_joined(board.id, name)? {
+        let error = not_joined(board, name, vec![key]);
+        return Ok(Some((says(event_note::HAS_LEFT), error)));
+    }
+    let refused = guard_start_on(config, item, name).err();
+    Ok(refused.map(|refusal| (refusal.note(), refusal.into())))
+}
+
+/// The same for an `item` that the queue chooses for. If no Machine gets anything new at the
+/// moment, that is so for the whole queue, which waits until the human wants it to go on.
+fn why_nowhere(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    link: Option<&HubLink>,
+    item: &Item,
+) -> Result<Option<(Message, anyhow::Error)>, StoreError> {
+    let Some(link) = link else {
+        return Ok(None);
+    };
+    let why = machine_choice::why_none(store, board, config, link, item)?;
+    let too_hard = why.filter(|why| matches!(why, Refusal::TooHardForAll { .. }));
+    Ok(too_hard.map(|refusal| (refusal.note(), refusal.into())))
 }
 
 #[cfg(test)]

@@ -134,7 +134,7 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 let chosen = |machine| {
                     queued.choice.as_ref().map(|_| QueueChoice {
                         now: machine,
-                        waits_for: None,
+                        ..QueueChoice::default()
                     })
                 };
                 match &mut line {

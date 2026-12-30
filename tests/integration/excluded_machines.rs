@@ -42,7 +42,14 @@ fn the_settings_of_the_machines_are_shown_where_they_are_listed() {
         let status = mac.ok(&["hub", "status", "--json"]);
         let status: Value = serde_json::from_str(&status).expect("json");
         let machines = status["machines"].as_array().expect("machines").iter();
-        let settings = |it: &Value| json!([it["name"], it["priority"], it["assign"]]);
+        let settings = |it: &Value| {
+            json!([
+                it["name"],
+                it["priority"],
+                it["assign"],
+                it["max_difficulty"]
+            ])
+        };
         machines.map(settings).collect()
     };
     let without = mac.ok(&["hub", "status"]);
@@ -53,29 +60,34 @@ fn the_settings_of_the_machines_are_shown_where_they_are_listed() {
     assert_eq!(
         listed(mac),
         [
-            json!(["air", 3, true]),
-            json!(["mac", 3, true]),
-            json!(["mini", 3, true])
+            json!(["air", 3, true, null]),
+            json!(["mac", 3, true, null]),
+            json!(["mini", 3, true, null])
         ]
     );
     assert!(!mac.ok(&["doctor"]).contains("[machines."));
 
     mac.configure(
         "enabled = true\n[machines.air]\npriority = 5\nassign = false\n\
-         [machines.mac]\npriority = 1\n[machines.mini]\npriority = 3\n\
+         [machines.mac]\npriority = 1\nmax_difficulty = \"medium\"\n\
+         [machines.mini]\npriority = 3\nmax_difficulty = \"easy\"\n\
          [machines.minni]\nassign = false\n",
     );
     let shown = mac.ok(&["hub", "status"]);
     assert_eq!(
         settings(&shown),
-        ["priority 5, no new items", "priority 1", "online"]
+        [
+            "priority 5, no new items",
+            "priority 1, up to medium",
+            "up to easy"
+        ]
     );
     assert_eq!(
         listed(mac),
         [
-            json!(["air", 5, false]),
-            json!(["mac", 1, true]),
-            json!(["mini", 3, true])
+            json!(["air", 5, false, null]),
+            json!(["mac", 1, true, "medium"]),
+            json!(["mini", 3, true, "easy"])
         ]
     );
     let doctor = mac.ok(&["doctor"]);
@@ -87,7 +99,8 @@ fn the_settings_of_the_machines_are_shown_where_they_are_listed() {
         about,
         [
             "[machines.air]: OK (priority 5, no new items)",
-            "[machines.mac]: OK (priority 1)",
+            "[machines.mac]: OK (priority 1, up to medium)",
+            "[machines.mini]: OK (up to easy)",
             "[machines.minni]: WARNING the hub knows no machine with this name",
         ]
     );
@@ -97,6 +110,13 @@ fn the_settings_of_the_machines_are_shown_where_they_are_listed() {
     assert!(doctor.contains("config: ERROR"), "{doctor}");
     assert!(
         doctor.contains("[machines.mini] priority must be 1 to 5, not 6"),
+        "{doctor}"
+    );
+    mac.configure("enabled = true\n[machines.mini]\nmax_difficulty = \"tricky\"\n");
+    let doctor = mac.ok(&["doctor"]);
+    let wrong = "max_difficulty must be one of easy, medium, hard, not \"tricky\"";
+    assert!(
+        doctor.contains("config: ERROR") && doctor.contains(wrong),
         "{doctor}"
     );
 }

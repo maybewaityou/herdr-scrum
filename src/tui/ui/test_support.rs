@@ -256,7 +256,7 @@ pub(super) fn queued_on(machine: &str, is_online: bool, queued: QueuedStart) -> 
 pub(super) fn queued_anywhere(now: &str, queued: QueuedStart) -> QueuedStart {
     let choice = QueueChoice {
         now: Some(now.to_string()),
-        waits_for: None,
+        ..QueueChoice::default()
     };
     QueuedStart {
         choice: Some(choice),
@@ -267,8 +267,8 @@ pub(super) fn queued_anywhere(now: &str, queued: QueuedStart) -> QueuedStart {
 /// The same if there is none that it could choose.
 pub(super) fn queued_without(lack: Lack, queued: QueuedStart) -> QueuedStart {
     let choice = QueueChoice {
-        now: None,
         waits_for: Some(lack),
+        ..QueueChoice::default()
     };
     QueuedStart {
         choice: Some(choice),

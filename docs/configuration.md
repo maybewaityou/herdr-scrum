@@ -52,7 +52,7 @@ of the computer that you are looking at.
 | `[sprint_planner]` `backend`, `command`, `args`, `timeout_secs` | what the planner runs | [Planner backend](sprints.md#planner-backend) |
 | `[sprint_review]` `tag`, `tag_prefix` | a Git tag for each closed sprint | [Sprint Review](sprints.md#sprint-review) |
 | `[wip_limits]` `in_progress`, `review`, `machines` | when a move, start or unblock warns about too much work, and when queued items [start](working-with-agents.md#items-that-start-by-themselves) | [Capacity and WIP limits](sprints.md#capacity-and-wip-limits) |
-| `[machines.<name>]` `priority`, `assign` | which machines get new items, and which of them first | [Which machines get new items](machines.md#which-machines-get-new-items) |
+| `[machines.<name>]` `priority`, `assign`, `max_difficulty` | which machines get new items, which of them first, and how hard their items may be | [Which machines get new items](machines.md#which-machines-get-new-items) |
 | `[facilitator]` `enabled`, `standup_at`, `approval_after_mins`, `impediment_after_hours` | reminders and Escalations | [Facilitator](facilitator-and-notifications.md#facilitator) |
 | `[notifications]` `enabled`, `command` | desktop notifications | [Notifications](facilitator-and-notifications.md#notifications) |
 | `[backup]` `dir`, `interval_hours`, `keep` | automatic backups | [Backup and restore](commands.md#backup-and-restore) |
@@ -157,7 +157,11 @@ An entry has no effect if its name is no action, if its value is not a single ch
 another action has that key. The line above the columns names each of these entries with the
 reason until you have corrected it, and so does `doctor`. A setting that belongs above the first
 `[...]`, such as `workspace_mode`, is to be moved there. If two entries want the same key, only
-one of them gets it.
+one of them gets it, and the other action keeps the key it had.
+
+The key of an action that you move to another one is free: with `edit = "x"`, `new_item` can have
+`e`. Two actions can also change places, as with `start = "e"` and `edit = "s"`. The order of the
+entries does not matter.
 
 Some actions came after version 0.3.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
 `toggle_details` (`i`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`), `follow_ups` (`O`),
