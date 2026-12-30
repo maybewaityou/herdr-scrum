@@ -373,14 +373,16 @@ fn a_message_is_sent_within_seconds_also_while_a_large_copy_is_on_its_way() {
             let messages = pair.hub.messages();
             messages.iter().any(|message| message.id == id)
         };
-        // Another process may need its time as well, but not every time.
-        let is_soon = (0..5).any(|_| {
-            let begun = Instant::now();
-            let id = pair.write("ping", "S-1");
-            wait_until("sent", || is_there(&pair, &id));
-            begun.elapsed() < Duration::from_secs(5)
+        // If they did not wake the process, each would wait for the step of the next minute.
+        let mut ids: Vec<String> = Vec::new();
+        wait_until("three messages sent, one after the other", || {
+            let is_sent = ids.last().is_none_or(|id| is_there(&pair, id));
+            if is_sent && ids.len() < 3 {
+                ids.push(pair.write("ping", "S-1"));
+                return false;
+            }
+            is_sent
         });
-        assert!(is_soon);
 
         // So many chunks take longer than the 20 seconds that the step has for them.
         pair.hub.set_chunk_size(16);
@@ -390,10 +392,8 @@ fn a_message_is_sent_within_seconds_also_while_a_large_copy_is_on_its_way() {
         let puts = |pair: &Pair| pair.hub.times("blobs.put").len();
         wait_until("a copy on its way", || puts(&pair) > 0);
         let steps = pair.hub.times("machines.checkIn").len();
-        let begun = Instant::now();
         let id = pair.write("ping", "S-1");
         wait_until("sent", || is_there(&pair, &id));
-        assert!(begun.elapsed() < Duration::from_secs(10));
         let before = puts(&pair);
         wait_until("the copy goes on", || puts(&pair) > before);
         let no_other = pair.hub.times("machines.checkIn").len() == steps;

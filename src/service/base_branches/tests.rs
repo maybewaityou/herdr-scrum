@@ -229,6 +229,29 @@ fn what_is_new_on_the_main_machine_gets_to_all_others() {
     assert_eq!(machines.hub.messages().len(), messages);
 }
 
+/// An item that was dispatched together with them needs the same ones.
+#[test]
+fn it_waits_for_a_process_that_takes_in_the_same_commits() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    let new = machines.commit("new");
+    machines.step();
+    mini.step();
+    // The other process is in the middle of it.
+    let alone = hold_worktrees(&mini.clone, Duration::ZERO).expect("nobody else has it");
+    let lock = mini.clone.join(".git/refs/remotes/hub/main.lock");
+    std::fs::write(&lock, "").expect("lock");
+    let outcome = thread::scope(|scope| {
+        let following = scope.spawn(|| mini.follow());
+        // Git would have given up by now.
+        thread::sleep(Duration::from_millis(500));
+        std::fs::remove_file(&lock).expect("unlock");
+        drop(alone);
+        following.join().expect("no problem")
+    });
+    assert_eq!(outcome, FastForward::Advanced(1));
+    assert_eq!(mini.at("refs/remotes/hub/main"), new);
+}
+
 #[test]
 fn a_machine_that_was_off_gets_only_the_last_state() {
     let (mut machines, [mut mini, mut air]) = Machines::with(["mini", "air"]);
