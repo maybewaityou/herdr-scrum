@@ -129,12 +129,13 @@ impl Queue {
     fn everybody_syncs(&self) {
         let start = |args: &[&str]| {
             let mut command = self.board.command(args);
-            command.stdout(Stdio::null()).spawn().expect("start a sync")
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            command.spawn().expect("start a sync")
         };
         let all = ["sync", "--watch", "--all-boards", "--polls", "1"];
         let syncs = [&["sync"][..], &["sync"], &["sync"], &all, &all].map(start);
-        for mut sync in syncs {
-            assert!(sync.wait().expect("wait").success());
+        for sync in syncs {
+            succeeded(sync.wait_with_output().expect("wait"));
         }
     }
 }
@@ -278,10 +279,11 @@ fn what_another_machine_works_on_takes_up_no_room_here() {
         let mut command = queue
             .board
             .command(&["item", "start", &format!("S-{at}"), "--queue"]);
-        command.stdout(Stdio::null()).spawn().expect("start")
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.spawn().expect("start")
     };
-    for mut started in [4, 5, 6, 7].map(start) {
-        assert!(started.wait().expect("wait").success());
+    for started in [4, 5, 6, 7].map(start) {
+        succeeded(started.wait_with_output().expect("wait"));
     }
     let here = || {
         let statuses = queue.statuses().split_off(3);

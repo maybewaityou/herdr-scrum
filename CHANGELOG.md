@@ -786,6 +786,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Several commands or tabs at the same moment no longer take one that has just begun for one
+  that was killed. On a busy computer, `item start --queue` then failed with `the start of S-4
+  was cancelled while its agent started`, and the item left the Start Queue as interrupted. The
+  same could happen to a merge, to a step of Automatic Review, and to a Completion Report or a
+  Rework that arrives from another Machine.
 - With `[ui] locale = "zh"`, the board's own warnings after a move, a Rework, an
   acceptance or unblocking are in Chinese too: uncommitted work in the worktree, the
   Definition of Ready and Definition of Done, Automatic Review, notifications, the Merge
