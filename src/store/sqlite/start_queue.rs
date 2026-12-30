@@ -18,8 +18,8 @@ use super::received::is_not_started;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::machine_choice::count_ahead;
 use crate::domain::{
-    Destination, Item, MachineRules, Message, Presence, QueueChoice, QueuedStart, StartState,
-    Status, event_note,
+    Destination, Difficulty, Item, MachineRules, Message, Presence, QueueChoice, QueuedStart,
+    StartState, Status, event_note,
 };
 
 /// SQL: how many agents of the board `?1` are at work on this computer or about to be: the
@@ -50,6 +50,8 @@ fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
     let waits_for: String = row.get("waits_for")?;
     let state: String = row.get("state")?;
     let machine: Option<String> = row.get("elsewhere")?;
+    let difficulty: Option<String> = row.get("difficulty")?;
+    let difficulty: Option<Difficulty> = difficulty.and_then(|value| value.parse().ok());
     let queued = QueuedStart {
         id: row.get("id")?,
         item_id: row.get("item_id")?,
@@ -71,7 +73,10 @@ fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
             machine,
             waits_until_online: true,
         }),
-        choice: row.get::<_, bool>("is_chosen")?.then(QueueChoice::default),
+        choice: row.get::<_, bool>("is_chosen")?.then(|| QueueChoice {
+            difficulty: difficulty.unwrap_or_default(),
+            ..QueueChoice::default()
+        }),
     };
     Ok((row.get("key")?, queued))
 }
@@ -79,7 +84,7 @@ fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
 /// SQL: entries of the queue with the keys of their items and of what those depend on, the
 /// other Machine that they are for, and whether the queue is to choose one. That is over as soon
 /// as a human has assigned the item.
-const ENTRIES: &str = "SELECT i.key, q.*,
+const ENTRIES: &str = "SELECT i.key, i.difficulty, q.*,
                               CASE WHEN i.machine IS NOT (SELECT name FROM hub)
                                    THEN i.machine END AS elsewhere,
                               q.anywhere AND i.machine IS NULL

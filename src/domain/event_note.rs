@@ -4,8 +4,8 @@
 
 use super::auto_review::values_in;
 use super::{
-    Assignment, AutoReview, CheckRound, EventKind, ItemFinalize, Message, QueuedStart, StopCause,
-    Undeliverable, Value, agent_sync,
+    Assignment, AutoReview, CheckRound, Difficulty, EventKind, ItemFinalize, Message, QueuedStart,
+    StopCause, Undeliverable, Value, agent_sync,
 };
 
 pub const VERDICT: &str = "reviewer {}";
@@ -39,6 +39,23 @@ pub const NOT_SHARED: &str = "the board is not shared with {} any more";
 /// Why an item does not wait for its Machine any more: the human has excluded that one, whose
 /// name is in the setting once more.
 pub const EXCLUDED: &str = "{} gets no new items: `[machines.{}] assign = false` in config.toml";
+/// The same if the item is too hard for its Machine, whose name and Difficulty Limit are in the
+/// setting. No Machine refuses the easy ones.
+pub const TAKES_NO_HARD: &str =
+    "{} takes no hard items: `[machines.{}] max_difficulty = \"{}\"` in config.toml";
+pub const TAKES_NO_MEDIUM: &str =
+    "{} takes no medium items: `[machines.{}] max_difficulty = \"{}\"` in config.toml";
+/// Nobody has said how hard the item is.
+pub const TAKES_NO_UNRATED: &str = "{} takes no medium items, which this one is by default: \
+                                    `[machines.{}] max_difficulty = \"{}\"` in config.toml";
+/// Why an item does not wait any more until the Start Queue chooses a Machine for it.
+pub const NONE_TAKES_HARD: &str = "no machine of the board takes hard items, see \
+                                   `[machines.NAME] max_difficulty` in config.toml";
+pub const NONE_TAKES_MEDIUM: &str = "no machine of the board takes medium items, see \
+                                     `[machines.NAME] max_difficulty` in config.toml";
+pub const NONE_TAKES_UNRATED: &str = "no machine of the board takes medium items, which this one \
+                                      is by default, see `[machines.NAME] max_difficulty` in \
+                                      config.toml";
 pub const STARTED_BY_HUMAN: &str = "a human started it before its turn";
 /// The Machine, and the Base Branch with the commit that it is at.
 pub const DISPATCHED: &str = "to {} from {} at {}";
@@ -88,6 +105,29 @@ pub const LATE_REPORT: &str = "{} has reported {} for an earlier dispatch; it is
 pub const UNUSABLE_REPORT: &str = "the report from {} cannot be used: {}";
 pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
 
+/// Why `machine` with this `limit` does not take an item of that difficulty, or without any.
+pub fn takes_none(machine: &str, limit: Difficulty, difficulty: Option<Difficulty>) -> Message {
+    let template = match difficulty {
+        Some(Difficulty::Hard) => TAKES_NO_HARD,
+        Some(Difficulty::Easy | Difficulty::Medium) => TAKES_NO_MEDIUM,
+        None => TAKES_NO_UNRATED,
+    };
+    Message::new(
+        template,
+        [machine, machine, limit.as_str()].map(str::to_string),
+    )
+}
+
+/// Why no Machine takes an item of that difficulty, or without any.
+pub fn none_takes(difficulty: Option<Difficulty>) -> Message {
+    let template = match difficulty {
+        Some(Difficulty::Hard) => NONE_TAKES_HARD,
+        Some(Difficulty::Easy | Difficulty::Medium) => NONE_TAKES_MEDIUM,
+        None => NONE_TAKES_UNRATED,
+    };
+    Message::new(template, [])
+}
+
 impl EventKind {
     /// The notes that the program writes for such an event and the TUI shows. One that
     /// begins like another comes before it.
@@ -128,6 +168,12 @@ impl EventKind {
                 NOT_REGISTERED,
                 NOT_SHARED,
                 EXCLUDED,
+                TAKES_NO_HARD,
+                TAKES_NO_MEDIUM,
+                TAKES_NO_UNRATED,
+                NONE_TAKES_HARD,
+                NONE_TAKES_MEDIUM,
+                NONE_TAKES_UNRATED,
             ],
             Self::Started => vec![STARTED_ON],
             Self::Dispatched => vec![

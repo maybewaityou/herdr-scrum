@@ -221,27 +221,30 @@ in [`[machines.NAME]`](#machines), or `assign = false` for this computer. `--any
 without these settings, and first cancels the assignment of items that have one; it needs
 `--queue` and excludes `--on`. In all other cases items without a machine start on this computer.
 
-- The queue chooses once every dependency is Done, among the machines that have joined the
-  board, are online, have room (`[wip_limits]`) and do not have `assign = false`. The lowest
-  `priority` comes first (3 if it is not set), then the fewest items at work, then this computer,
-  then the name. If there is none, the item waits for the first one that fits.
+- The queue chooses once every dependency is Done, among the machines that have joined the board,
+  are online, have room (`[wip_limits]`), do not have `assign = false` and [take items of this
+  difficulty](#machines). The lowest `priority` comes first (3 if it is not set), then the fewest
+  items at work, then this computer, then the name. If there is none, the item waits for the first
+  one that fits.
 - An item of another machine is assigned to it from then on; one that starts on this computer
   stays unassigned. Nothing changes the machine later, and a start that fails is not tried on
   another one.
 - To have an item done on a certain machine, use `--on NAME`, for this computer with its own name.
 - `queued_start` has `machine_choice` for such an item: `now` is the machine that it would be at
   the moment or `null`, and `waits_for` is `room`, `online` (none of them is online), `machine`
-  (none that has joined gets new items) or `null`. An item that has just started or was dispatched
+  (none that has joined takes it) or `null`. An item that has just started or was dispatched
   has `machine_choice` with the chosen one in `now`. Both are missing for all other items. `ahead`
   counts only items that the queue chooses for as well.
 - The text says so after what the item waits for: `S-2: queued to start · waits for S-1 · chosen
   by the queue, now mini`. Other states are `goes to mini next`, `next once a machine has room`,
   `waits until a machine has room, 2 ahead`, `waits until a machine is online` and `no machine
-  gets new items`. `item show` has `machine: chosen by the queue, now mini`. With `--dry-run`, it
+  takes it`. `item show` has `machine: chosen by the queue, now mini`. With `--dry-run`, it
   says what would be chosen now.
 - It is refused if no machine that has joined the board gets new items: `S-1 cannot be queued: no
-  machine gets new items that has joined the board`. `--anywhere` is also refused without a
-  [hub](#hub) and on a board that is not shared.
+  machine gets new items that has joined the board`. So is an item that is too hard for all of
+  them: `S-1 cannot be queued: it is hard, and no machine of the board takes such items`; one that
+  waits already leaves the queue then, and it is the user's turn. `--anywhere` is also refused
+  without a [hub](#hub) and on a board that is not shared.
 - The note of `start_queued` is `for a machine that the queue chooses`, unless the item waits for
   others, which it names then. The choice is recorded
   as `machine_changed` with the note `the start queue chose mini`.
@@ -258,11 +261,11 @@ the main machine of a [shared board](#hub) that the other one has joined.
   committed. The worktree here stays as it is; its changes are also kept at
   `refs/scrum/outgoing/s-12`. What only the other machine has of the item is kept there, at
   `refs/scrum/kept/s-12-...`, and its history there says so (`own_work_kept`).
-- The conditions are those of a start here. It is also refused if the machine is offline, has
-  not joined the board or gets [no new items](#machines), or if the item is on its way already
-  (`S-1 has been dispatched to mini; take it back first`). Nothing is started then. With
-  [`--queue`](#start-queue) an offline machine is no obstacle: the item waits. `--agent-arg` is
-  only for this computer.
+- The conditions are those of a start here. It is also refused if the machine is offline, has not
+  joined the board, gets [no new items](#machines) or only easier ones, or if the item is on its
+  way already (`S-1 has been dispatched to mini; take it back first`). Nothing is started then.
+  With [`--queue`](#start-queue) an offline machine is no obstacle: the item waits. `--agent-arg`
+  is only for this computer.
 - The command does not wait for the agent. It prints `dispatched S-1 to mini; ...`, and with
   `--json` an object with `key`, `machine`, `dispatch`, `agent`, `branch`, `base_branch`,
   `base_commit`, `setup`, `dry_run`, `earlier_work` and `warning`.
@@ -438,6 +441,13 @@ machine](#start-on-another-machine).
   refusal says `mini gets no new items` and names the setting. What was assigned to it stays so,
   what waits for it leaves the [start queue](#start-queue), and what is at work there goes on,
   also with a Rework. Only the user changes this setting: tell them, or propose another machine.
+- `[machines.NAME] max_difficulty`, `easy`, `medium` or `hard`, is the hardest difficulty that a
+  machine takes; without it, it takes all. An item without a difficulty counts as medium. A harder
+  item cannot be assigned to it, also not in a plan, or started on it, also not with `--force`:
+  `S-1 is hard, and mini only takes items up to medium`. For the name of this computer that includes
+  items without a machine, as with `assign`. An item that waits for it and is too hard by now
+  leaves the [start queue](#start-queue), and what is at work there goes on, also with a Rework. Do
+  not lower the difficulty of an item to get around this: propose another machine, or ask the user.
 - `[machines.NAME] priority`, from 1 (first) to 5, says which machine [the queue
   chooses](#the-queue-chooses-the-machine) first. This is also up to the user.
 - Events are recorded as `machine_changed`, with a note such as `assigned to mini`,
@@ -467,7 +477,9 @@ machine](#start-on-another-machine).
   as well while items are at another machine. They name the items and the commands that take them
   back. `hub disconnect --force` on the other machine stops the agents of these items and keeps
   their branches; it is for when the main machine or the hub is gone for good.
-- Backups, `restore` and `item transfer` keep the assignment.
+- Backups, `restore` and `item transfer` keep the assignment. Only a copy (`--copy`) is not
+  assigned to a machine that does not take it, because of `assign` or `max_difficulty`; the output
+  has a warning then.
 
 ### Parent / subtask hierarchy
 
@@ -1384,7 +1396,8 @@ and returns:
 - `machines`: `name`, `this_computer`, `platform`, `program_version`, `last_seen_at`,
   `state` (`online`, `offline`, `never_connected`, or `unknown` while the hub does not answer),
   what [`[machines]`](#machines) in the `config.toml` of this computer says, which is `priority`
-  (1 to 5) and `assign` (`false` if the machine gets no new items),
+  (1 to 5), `assign` (`false` if the machine gets no new items) and `max_difficulty` (the hardest
+  that it takes, `null` for all),
   and `without_live_connection_since`: since when another machine that is online has had no live
   connection. That is `null` until it has lasted for 2 minutes, and if the hub does not say. Such
   a machine is up to a minute late, and items that are started there begin later. It is not an
@@ -1515,7 +1528,8 @@ review = 5                # on the whole board
 mini = 2                  # instead of in_progress, on this machine
 
 [machines.vps]
-priority = 5              # 1 (first) to 5 (last), 3 by default; only shown so far
+priority = 5              # 1 (first) to 5 (last), 3 by default
+max_difficulty = "medium" # the hardest items that it takes: easy | medium | hard; all by default
 assign = false            # this machine gets no new items
 
 [backup]
