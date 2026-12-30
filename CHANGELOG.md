@@ -614,6 +614,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   by priority and rank, so the item that was being merged was often at the very bottom. The
   swimlanes have the same order. `[` and `]` do not reorder Review any more and say why.
   `item list` and `item rank` are as before.
+- The Ready, In Progress and Blocked columns of the TUI go by what is dealt with first, too. In
+  Progress and Blocked have what is your turn on top, then what has been there longest; Ready has
+  what is being started, then the start queue in its order, then what is not queued by priority.
+  They went by priority and rank, so an item that had just been started could be above one that
+  had been worked on for hours. `[` and `]` still reorder the Ready items that are not queued,
+  and say of the others why they do not. `item list` and `item rank` are as before.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has
@@ -788,6 +794,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Several commands or tabs at the same moment no longer take one that has just begun for one
+  that was killed. On a busy computer, `item start --queue` then failed with `the start of S-4
+  was cancelled while its agent started`, and the item left the Start Queue as interrupted. The
+  same could happen to a merge, to a step of Automatic Review, and to a Completion Report or a
+  Rework that arrives from another Machine.
+- An item that arrives from the Main Machine together with new commits of the Base Branch starts
+  also if this computer is busy. Its start and `hub follow` could be in each other's way, and one
+  of them failed with `cannot lock ref 'refs/remotes/hub/main'`. They take turns now.
 - With `[ui] locale = "zh"`, the board's own warnings after a move, a Rework, an
   acceptance or unblocking are in Chinese too: uncommitted work in the worktree, the
   Definition of Ready and Definition of Done, Automatic Review, notifications, the Merge

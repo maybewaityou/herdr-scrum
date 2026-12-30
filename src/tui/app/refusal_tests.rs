@@ -249,6 +249,70 @@ fn the_order_of_review() {
 }
 
 #[test]
+fn the_order_of_what_goes_on() {
+    let mut app = board("", &[Status::InProgress, Status::InProgress]);
+    app.store
+        .move_item(app.board.id, "S-2", Status::Blocked)
+        .expect("block");
+    load_all_items(&mut app);
+    for (key, english, chinese) in [("S-1", "In Progress", "进行中"), ("S-2", "Blocked", "阻塞")]
+    {
+        app.select_item(key);
+        for bracket in ['[', ']'] {
+            assert_eq!(
+                refused(&mut app, |app| press(app, KeyCode::Char(bracket))),
+                [
+                    format!(
+                        "{english} is sorted by how long its items have been there; \
+                         they cannot be reordered"
+                    ),
+                    format!("“{chinese}”列按进入这一列的时间排序，不能调整其中工作项的顺序"),
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn the_order_of_the_start_queue() {
+    let mut app = board("", &[Status::Ready, Status::Ready, Status::Ready]);
+    // S-1 starts at once, and S-2 waits for its place.
+    for key in ["S-1", "S-2"] {
+        let request = NewQueuedStart {
+            agent: "claude",
+            agent_args: None,
+            limit: Some(1),
+        };
+        app.store
+            .queue_starts(app.board.id, &[key.to_string()], request)
+            .expect("queue");
+    }
+    app.reload();
+    for (key, expected) in [
+        (
+            "S-1",
+            [
+                "S-1 is being started; it cannot be reordered",
+                "S-1 正在启动，不能调整它的顺序",
+            ],
+        ),
+        (
+            "S-2",
+            [
+                "S-2 is sorted by its place in the start queue; it cannot be reordered",
+                "S-2 按启动队列的先后排序，不能调整它的顺序",
+            ],
+        ),
+    ] {
+        app.select_item(key);
+        for bracket in ['[', ']'] {
+            let said = refused(&mut app, |app| press(app, KeyCode::Char(bracket)));
+            assert_eq!(said, expected);
+        }
+    }
+}
+
+#[test]
 fn a_failed_check_of_the_definition_of_done() {
     let checks = r#"
         [dod]

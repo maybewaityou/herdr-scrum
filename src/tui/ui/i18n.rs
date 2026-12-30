@@ -1412,6 +1412,13 @@ translations! {
         "view: {}" => "切换视图：{}",
         "{} is already at the top of its priority group" => "{} 已在同一优先级组的最上面",
         "{} is already at the bottom of its priority group" => "{} 已在同一优先级组的最下面",
+        "{} is being started; it cannot be reordered" => "{} 正在启动，不能调整它的顺序",
+        "{} is sorted by its place in the start queue; it cannot be reordered" => {
+            "{} 按启动队列的先后排序，不能调整它的顺序"
+        }
+        "{} is sorted by how long its items have been there; they cannot be reordered" => {
+            "“{}”列按进入这一列的时间排序，不能调整其中工作项的顺序"
+        }
         "Review is sorted by what is dealt with first; its items cannot be reordered" => {
             "“评审”列按处理的先后排序，不能调整其中工作项的顺序"
         }

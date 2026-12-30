@@ -2,6 +2,7 @@
 
 use super::App;
 use super::forms::{BatchMovePicker, MovePicker, PendingArchive};
+use super::view::{Place, ReadyPlace};
 use crate::domain::{Item, Status, allowed_transitions};
 use crate::herdr::Herdr;
 use crate::service::dod::why_uncheckable;
@@ -30,8 +31,26 @@ impl App {
             self.view.error(status_text!("no item selected"));
             return;
         };
+        let place = self.view.places.get(&item.id).copied();
         // The rank would change, but nothing on the board.
         let sorted = match item.status {
+            Status::Ready => match place {
+                Some(Place::Ready(ReadyPlace::Starting)) => Some(status_text!(
+                    "{} is being started; it cannot be reordered",
+                    item.key
+                )),
+                Some(Place::Ready(
+                    ReadyPlace::WaitsForRoom { .. } | ReadyPlace::WaitsForMore(_),
+                )) => Some(status_text!(
+                    "{} is sorted by its place in the start queue; it cannot be reordered",
+                    item.key
+                )),
+                _ => None,
+            },
+            Status::InProgress | Status::Blocked => Some(status_text!(
+                "{} is sorted by how long its items have been there; they cannot be reordered",
+                ui::status_label(item.status)
+            )),
             Status::Review => Some(status_text!(
                 "Review is sorted by what is dealt with first; its items cannot be reordered"
             )),
@@ -51,7 +70,9 @@ impl App {
                 .iter()
                 .copied()
                 .filter(|candidate| {
-                    candidate.status == item.status && candidate.priority == item.priority
+                    candidate.status == item.status
+                        && candidate.priority == item.priority
+                        && self.view.places.get(&candidate.id).copied() == place
                 })
                 .collect();
             let Some(index) = candidates

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use jiff::ZonedDateTime;
 
 use crate::config::{Config, ConfigError, UiConfig, WorkspaceMode, unsaved_dir};
-use crate::domain::{Board, Item, Message, Status};
+use crate::domain::{Board, Item, Message, QueuedStart, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review::{self, Progress};
 use crate::service::moves;
@@ -50,6 +50,8 @@ mod keymap;
 mod keys;
 mod machines;
 mod mouse;
+#[cfg(test)]
+mod order_tests;
 mod planner;
 #[cfg(test)]
 mod refusal_tests;
@@ -744,9 +746,6 @@ impl App {
             Err(error) => problems.push(status_text!("sprints: {}", error)),
         }
 
-        if let Err(error) = self.load_items() {
-            problems.push(status_text!("items: {}", error));
-        }
         // Not before: what is done above can bring an item another agent.
         match agent_statuses(&self.store, &self.board, agents) {
             Ok(statuses) => self.view.agent_status = statuses,
@@ -766,9 +765,10 @@ impl App {
         }
         match chosen_queue(&self.store, &self.board, &self.config) {
             Ok(queue) => {
-                let queue = queue
-                    .into_iter()
-                    .map(|(_, queued)| (queued.item_id, queued));
+                let queue = queue.into_iter().map(|(_, queued)| queued);
+                let queue: Vec<QueuedStart> = queue.collect();
+                self.view.start_order = queue.iter().map(|queued| queued.item_id).collect();
+                let queue = queue.into_iter().map(|queued| (queued.item_id, queued));
                 self.view.queued_starts = queue.collect();
             }
             Err(error) => problems.push(status_text!("start queue: {}", error)),
@@ -806,6 +806,11 @@ impl App {
         match your_turns(&self.store, &self.board, &self.config) {
             Ok(keys) => self.view.your_turns = keys,
             Err(error) => problems.push(status_text!("your turn: {}", error)),
+        }
+        // The order of the columns depends on what is read above. If the items came first, the
+        // selection would go to one in the old order and follow it from there.
+        if let Err(error) = self.load_items() {
+            problems.push(status_text!("items: {}", error));
         }
         if let Err(error) = self.refresh_boards() {
             problems.push(status_text!("boards: {}", error));
