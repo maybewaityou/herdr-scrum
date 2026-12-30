@@ -371,8 +371,44 @@ impl BoardColumn {
     }
 }
 
-/// Where an item stands in the Review column, from the top: in the order in which the items
-/// are dealt with.
+/// Where an item stands in its column, from the top. Only a column that goes by what happens to
+/// its items has such places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    Ready(ReadyPlace),
+    /// In Progress or Blocked.
+    Lasting(LastingPlace),
+    Review(ReviewPlace),
+}
+
+/// Where an item stands in the Ready column: in the order in which the items start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReadyPlace {
+    /// Its agent is being started, on this computer or at another Machine.
+    Starting,
+    /// In the Start Queue, and it waits for nothing but room.
+    WaitsForRoom {
+        /// How many others are before it that do so too, as its card says.
+        ahead: u32,
+        /// Its number in the queue: the items for each Machine are counted on their own.
+        number: usize,
+    },
+    /// In the Start Queue with this number, but it also waits for other items or for a Machine.
+    WaitsForMore(usize),
+    /// Not in the Start Queue. Only here the human decides about the order.
+    NotQueued,
+}
+
+/// Where an item stands in the columns In Progress and Blocked. The one that came first is on
+/// top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LastingPlace {
+    /// It does not go on without the human.
+    YourTurn(Timestamp),
+    Since(Timestamp),
+}
+
+/// Where an item stands in the Review column: in the order in which the items are dealt with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReviewPlace {
     /// Its Finalizer is at work or being started. The board merges one item at a time.
@@ -487,6 +523,8 @@ pub struct BoardView {
     pub finalizes: HashMap<i64, ItemFinalize>,
     /// The place in the Start Queue per item id, also while the agent is being started.
     pub queued_starts: HashMap<i64, QueuedStart>,
+    /// The ids of these items in the order of the queue.
+    pub start_order: Vec<i64>,
     /// The Completion Report from another machine per item id, until the item is in Review
     /// with it.
     pub arrived_reports: HashMap<i64, ArrivedReport>,
@@ -534,8 +572,8 @@ pub struct BoardView {
     pub queued_by_machine: BTreeMap<String, Vec<String>>,
     /// Set if the board is shared with those.
     pub shared: Option<SharedBoard>,
-    /// The order of the Review column per item id, see [`Self::arrange`].
-    pub review_places: HashMap<i64, ReviewPlace>,
+    /// Where the items stand in their columns per item id, see [`Self::arrange`].
+    pub places: HashMap<i64, Place>,
     pub filter: String,
     pub filter_mode: bool,
     /// The column that the human was in before the filter being typed selected
@@ -1000,21 +1038,65 @@ impl BoardView {
         since.map_or(ReviewPlace::Rest, ReviewPlace::Reviewing)
     }
 
-    fn find_review_places(&self) -> HashMap<i64, ReviewPlace> {
-        let items = self.items_of(BoardColumn::Status(Status::Review));
-        let places = items
-            .into_iter()
-            .map(|item| (item.id, self.review_place(item)));
+    /// Where an item in Ready belongs now.
+    fn ready_place(&self, item: &Item) -> ReadyPlace {
+        let pending = self.pending.get(&item.key).map(|operation| operation.kind);
+        let queued = self.queued_starts.get(&item.id);
+        if matches!(pending, Some(SpawnKind::Start | SpawnKind::Dispatch))
+            || self.starting_elsewhere(item).is_some()
+            || queued.is_some_and(QueuedStart::is_starting)
+        {
+            return ReadyPlace::Starting;
+        }
+        let Some(queued) = queued else {
+            return ReadyPlace::NotQueued;
+        };
+        let number = self.start_order.iter().position(|id| *id == item.id);
+        let number = number.unwrap_or(usize::MAX);
+        // One that a Machine has room for is about to go there.
+        if queued.waits_for_room() || queued.next_machine().is_some() {
+            let ahead = queued.ahead;
+            return ReadyPlace::WaitsForRoom { ahead, number };
+        }
+        ReadyPlace::WaitsForMore(number)
+    }
+
+    /// Where an item that is In Progress or Blocked belongs now.
+    fn lasting_place(&self, item: &Item) -> LastingPlace {
+        // Without a time it has only just come, and that has not been read yet.
+        let since = self.status_since.get(&item.id).copied();
+        let since = since.unwrap_or(Timestamp::MAX);
+        // Not `turns`, for the same reason as in Review.
+        if self.your_turns.contains(&item.key) {
+            LastingPlace::YourTurn(since)
+        } else {
+            LastingPlace::Since(since)
+        }
+    }
+
+    /// Where an item belongs now, if its column has places.
+    fn place(&self, item: &Item) -> Option<Place> {
+        Some(match item.status {
+            Status::Ready => Place::Ready(self.ready_place(item)),
+            Status::InProgress | Status::Blocked => Place::Lasting(self.lasting_place(item)),
+            Status::Review => Place::Review(self.review_place(item)),
+            Status::Backlog | Status::Done | Status::Cancelled => return None,
+        })
+    }
+
+    fn find_places(&self) -> HashMap<i64, Place> {
+        let items = self.items.iter().filter(|item| item.archived_at.is_none());
+        let places = items.filter_map(|item| Some((item.id, self.place(item)?)));
         places.collect()
     }
 
-    /// Bring the Review column into the order in which its items are dealt with now.
+    /// Bring the columns into the order that follows from what happens to their items now.
     ///
     /// Everything that depends on the order takes it from [`Self::items_of`], and it stays
     /// the same until this or [`Self::refresh_items`] is called. If it followed at once what
     /// a worker or a key changes, the selected row would be that of another item.
     pub fn arrange(&mut self) {
-        if self.review_places != self.find_review_places() {
+        if self.places != self.find_places() {
             self.keep_places(|_| {});
         }
     }
@@ -1229,7 +1311,7 @@ impl BoardView {
             .collect();
         let selected = self.selected_item().map(|item| item.id);
         change(self);
-        self.review_places = self.find_review_places();
+        self.places = self.find_places();
 
         for (index, (column, shown, all)) in before.into_iter().enumerate() {
             let shown_now = ids(self.items_in_column(index));
@@ -1276,10 +1358,6 @@ impl BoardView {
         };
         let mut items: Vec<&Item> = self.items.iter().filter(is_in_column).collect();
         match column {
-            BoardColumn::Status(Status::Review) => items.sort_by_key(|item| {
-                let place = self.review_places.get(&item.id).copied();
-                place.unwrap_or(ReviewPlace::Rest)
-            }),
             // These are for looking back, so they have the latest on top.
             BoardColumn::Status(Status::Done) => {
                 items.sort_by(|left, right| right.completed_at.cmp(&left.completed_at));
@@ -1287,7 +1365,7 @@ impl BoardView {
             BoardColumn::Archived => {
                 items.sort_by(|left, right| right.archived_at.cmp(&left.archived_at));
             }
-            BoardColumn::Status(_) => {}
+            BoardColumn::Status(_) => items.sort_by_key(|item| self.places.get(&item.id)),
         }
         items
     }

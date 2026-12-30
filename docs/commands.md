@@ -296,8 +296,8 @@ The state machine is strict: `Ready → In Progress → Review → Done`.
 `item move --to STATUS --key KEY ...` moves several items in one SQLite transaction; an
 illegal transition rolls the whole batch back. `item rank` reorders inside the same
 status + priority group (`--top` or `--after KEY`), and the TUI `[` / `]` keys do the
-same, except in Review and Done, which [the board sorts in its own way](board.md#columns).
-`item list` keeps the rank order there.
+same in Backlog, and in Ready for what is not in the start queue. The board sorts [everything
+else in its own way](board.md#columns), and `item list` keeps the rank order there.
 
 ### Filter the list
 
