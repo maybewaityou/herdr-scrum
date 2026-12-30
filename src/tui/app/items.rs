@@ -661,11 +661,13 @@ mod tests {
         }
         app.load_items().unwrap();
         app.view.your_turns = your_turns(&app.store, &app.board, &app.config).unwrap();
+        app.prepare_frame();
         app
     }
 
     /// The item that is selected after `y`.
     fn next_turn(app: &mut App) -> String {
+        app.prepare_frame();
         app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
         let selected = app.view.selected_item().expect("a selected item");
         selected.key.clone()
@@ -680,9 +682,9 @@ mod tests {
             assert_eq!(next_turn(&mut app), expected);
             assert_eq!(app.view.status, "");
         }
-        // On from an item that is not one of them.
+        // On from an item that is not one of them. S-2 is below those in Review that are.
         app.select_item("S-2");
-        assert_eq!(next_turn(&mut app), "S-3");
+        assert_eq!(next_turn(&mut app), "S-4");
         app.select_item("S-5");
         assert_eq!(next_turn(&mut app), "S-4");
 
