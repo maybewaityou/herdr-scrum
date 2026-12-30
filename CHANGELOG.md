@@ -616,10 +616,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `item list` and `item rank` are as before.
 - The Ready, In Progress and Blocked columns of the TUI go by what is dealt with first, too. In
   Progress and Blocked have what is your turn on top, then what has been there longest; Ready has
-  what is being started, then the start queue in its order, then what is not queued by priority.
-  They went by priority and rank, so an item that had just been started could be above one that
-  had been worked on for hours. `[` and `]` still reorder the Ready items that are not queued,
-  and say of the others why they do not. `item list` and `item rank` are as before.
+  what is your turn because its start failed, then what is being started, then the start queue in
+  its order, then what is not queued by priority. They went by priority and rank, so an item that
+  had just been started could be above one that had been worked on for hours. `[` and `]` still
+  reorder the Ready items that are not queued, and say of the others why they do not. `item list`
+  and `item rank` are as before.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has

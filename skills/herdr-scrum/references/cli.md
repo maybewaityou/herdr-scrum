@@ -628,8 +628,10 @@ accepting the item it was found on. Agents leave them; the human decides about t
   the same status and priority. Items in other groups are unaffected.
 - The TUI uses `[` / `]` for the same reordering with the neighbouring item in
   the same status + priority group, but only in Backlog, and in Ready among the
-  items that are not in the start queue. The board shows the rest in its own way:
-  - Ready has what is being started on top, then the start queue, then the others.
+  items that are not in the start queue: those whose start failed among themselves,
+  and the others among themselves. The board shows the rest in its own way:
+  - Ready has what waits for the human on top, because its start failed, then what is
+    being started, then the start queue, then the others.
   - In Progress and Blocked have what waits for the human on top, then the others,
     each by when the item came to the column, the earliest first.
   - Review goes by what is dealt with first: being merged, waiting for the human,
