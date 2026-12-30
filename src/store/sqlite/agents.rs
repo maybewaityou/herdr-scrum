@@ -10,6 +10,7 @@ use serde::Serialize;
 use super::boards::{BOARD_COLUMNS, map_board};
 use super::dispatches::{NOT_DISPATCHED, guard_not_dispatched};
 use super::error::StoreError;
+use super::hand_over::goes_on_here;
 use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::received::is_started;
 use super::rework::NewAgentLink;
@@ -390,6 +391,7 @@ impl Store {
         ensure_transition(item.status, Status::InProgress)?;
         guard_not_dispatched(&tx, &item)?;
         end_queued_start(&tx, &item, turn)?;
+        goes_on_here(&tx, item.id)?;
 
         let now = now_rfc3339();
         tx.execute(

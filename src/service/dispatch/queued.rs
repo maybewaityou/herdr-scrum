@@ -105,6 +105,7 @@ pub(in crate::service) fn preview(
                 queued.destination = Some(Destination {
                     machine,
                     waits_until_online: false,
+                    is_away: false,
                 });
                 queued.starting_since = Some(Timestamp::now().to_string());
             }
@@ -396,6 +397,7 @@ fn has_changed(error: &anyhow::Error) -> bool {
                 | Refusal::StartArchived { .. }
                 | Refusal::AssignedToMachine { .. }
                 | Refusal::AssignedButNotShared { .. }
+                | Refusal::StartAway { .. }
         )
     );
     let store = matches!(

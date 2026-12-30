@@ -21,6 +21,7 @@ pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("item_review", ON_AN_ITEM),
     ("item_finalize", ON_AN_ITEM),
     ("item_check", ON_AN_ITEM),
+    ("hand_over", ON_AN_ITEM),
     ("queued_start", ON_AN_ITEM),
     ("dispatch", ON_AN_ITEM),
     ("saved_progress", ON_AN_ITEM),
@@ -162,7 +163,8 @@ pub(super) mod tests {
     /// The tables whose rows are not those of a board. Deleting one leaves them alone.
     /// The messages are named after the board as the Hub knows it, and go when that is unshared,
     /// which has to come first.
-    pub(in super::super) const OF_NO_BOARD: [&str; 8] = [
+    pub(in super::super) const OF_NO_BOARD: [&str; 9] = [
+        "away_machine",
         "hub",
         "incoming_message",
         "machine",
@@ -214,6 +216,9 @@ pub(super) mod tests {
                                        dispatched_at, ended_at, outcome)
                    SELECT 'd-{slug}', id, 'm_air', 'air', 'main', '', '', '', 'done'
                    FROM new_item;
+                 INSERT INTO hand_over (turn, item_id, dispatch, at, waits_until)
+                   SELECT q.id, q.item_id, 'd-{slug}', '', ''
+                   FROM queued_start q JOIN new_item ON new_item.id = q.item_id;
                  INSERT INTO received_dispatch (id, hub_board_id, main_machine, key, payload,
                                                 item_id, step, stop_reason, received_at)
                    SELECT 'd-{slug}', 'b_of_{slug}', 'm_mac', 'S-1', '{{}}', id, 'ended', 'done', ''

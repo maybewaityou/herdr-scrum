@@ -30,6 +30,7 @@ use crate::tui::ui::{self, StatusText, status_text};
 mod agents;
 #[cfg(test)]
 mod another_session_tests;
+mod away;
 mod boards;
 mod dependencies;
 #[cfg(test)]
@@ -78,6 +79,7 @@ pub use self::forms::{
     SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
 };
 // Only the UI tests name these directly.
+pub use self::away::AwayDialog;
 #[cfg(test)]
 pub use self::forms::{DropdownTarget, PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
@@ -788,6 +790,7 @@ impl App {
         }
         problems.extend(self.refresh_round_dialog());
         problems.extend(self.refresh_take_back());
+        problems.extend(self.refresh_away());
         self.refresh_start_form();
         match self.store.current_checks(self.board.id) {
             Ok(checks) => self.view.checks = checks,

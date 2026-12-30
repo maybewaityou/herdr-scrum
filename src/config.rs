@@ -1,3 +1,4 @@
+use jiff::SignedDuration;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -830,6 +831,10 @@ pub struct MachineConfig {
     pub priority: Option<i64>,
     /// Whether it gets new items. What is at work there goes on either way.
     pub assign: bool,
+    /// After how many minutes without it the others go on with what the Start Queue has given to
+    /// it. `None` to wait for it, however long that takes. Read it through
+    /// [`Self::hand_over_after`].
+    pub hand_over_after_mins: Option<u32>,
     /// How hard the hardest items are that it gets. `None` if it gets all.
     #[serde(deserialize_with = "difficulty_limit")]
     pub max_difficulty: Option<Difficulty>,
@@ -840,6 +845,7 @@ impl Default for MachineConfig {
         Self {
             priority: None,
             assign: true,
+            hand_over_after_mins: None,
             max_difficulty: None,
         }
     }
@@ -859,6 +865,13 @@ impl MachineConfig {
         self.priority
             .filter(|priority| *priority != Self::USUAL_PRIORITY)
     }
+
+    /// For how long it may be Offline before the others go on with its work. `None` for as long
+    /// as it takes.
+    pub fn hand_over_after(&self) -> Option<SignedDuration> {
+        let minutes = self.hand_over_after_mins?;
+        Some(SignedDuration::from_mins(minutes.into()))
+    }
 }
 
 fn difficulty_limit<'de, D: Deserializer<'de>>(
@@ -874,16 +887,23 @@ fn difficulty_limit<'de, D: Deserializer<'de>>(
     Ok(Some(limit))
 }
 
-/// [`by_machine`] for `[machines]`. The error names the Machine, which the line that a priority
-/// is in does not.
+/// [`by_machine`] for `[machines]`. The error names the Machine, which the line that a wrong
+/// number is in does not.
 fn machine_settings<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, MachineConfig>, D::Error> {
     let settings: BTreeMap<String, MachineConfig> = by_machine(deserializer)?;
-    for (name, MachineConfig { priority, .. }) in &settings {
+    for (name, machine) in &settings {
+        let priority = machine.priority;
         if let Some(priority) = priority.filter(|priority| !(1..=5).contains(priority)) {
             return Err(D::Error::custom(format!(
                 "[machines.{name}] priority must be 1 to 5, not {priority}"
+            )));
+        }
+        if machine.hand_over_after_mins == Some(0) {
+            return Err(D::Error::custom(format!(
+                "[machines.{name}] hand_over_after_mins must be at least 1; leave it out to wait \
+                 for the machine"
             )));
         }
     }
@@ -2854,7 +2874,8 @@ mod tests {
             ),
             (
                 "[machines.vps]\nasign = false\n".to_string(),
-                "unknown field `asign`, expected one of `priority`, `assign`, `max_difficulty`"
+                "unknown field `asign`, expected one of `priority`, `assign`, \
+                 `hand_over_after_mins`, `max_difficulty`"
                     .to_string(),
             ),
         ] {

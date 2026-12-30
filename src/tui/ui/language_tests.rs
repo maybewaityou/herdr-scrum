@@ -15,7 +15,7 @@ use super::test_support::*;
 use crate::domain::dispatch::{Dispatch, SavedProgress};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AutoReview, AutoReviewStep, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
+    AutoReview, AutoReviewStep, Away, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
     DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
     FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop, Item, ItemEvent, ItemFinalize,
     ItemKind, ItemReview, Message, Presence, QueueChoice, QueuedStart, ReviewState, Rework,
@@ -1055,6 +1055,9 @@ fn forms(screens: &mut Screens) {
         form.recipient = Recipient::Linked("甲".to_string());
         form.text = "缺少测试".to_string();
     });
+    screens.overlay(Modal::ReworkForm, "because its machine is away", |view| {
+        view.rework_form.as_mut().unwrap().recipient = Recipient::InsteadOf("甲".to_string());
+    });
     screens.overlay(Modal::ReworkForm, "to another machine", |view| {
         view.rework_form.as_mut().unwrap().recipient = Recipient::Elsewhere("甲".to_string());
     });
@@ -1090,7 +1093,37 @@ fn dialogs(screens: &mut Screens) {
         picker.only_known = true;
         view.hub = Some(hub);
     });
+    for keep in [false, true] {
+        screens.overlay(Modal::Machines, &format!("away, {keep}"), |view| {
+            view.now = Timestamp::now();
+            let mut hub = hub(view.now);
+            let since = view.now - SignedDuration::from_mins(5);
+            hub.machines[0].away = Some(Away { since, keep });
+            let picker = view.machine_picker.as_mut().unwrap();
+            picker.known = hub.machines.iter().map(|it| it.name.clone()).collect();
+            picker.only_known = true;
+            view.hub = Some(hub);
+        });
+    }
     let offline = Presence::Offline(SignedDuration::from_mins(12));
+    for presence in [Presence::Online, offline] {
+        screens.overlay(Modal::Away, &format!("{presence:?}"), |view| {
+            view.away.as_mut().unwrap().plan.presence = presence;
+        });
+    }
+    for (name, saved, awaited_from) in saved_elsewhere() {
+        screens.overlay(Modal::Away, &name, |view| {
+            let unfinished = &mut view.away.as_mut().unwrap().plan.unfinished;
+            unfinished[0].1.started_at = Some(Timestamp::now());
+            unfinished[0].2 = ProgressElsewhere {
+                saved,
+                awaited_from,
+            };
+        });
+    }
+    screens.overlay(Modal::Away, "nothing there", |view| {
+        view.away.as_mut().unwrap().plan.unfinished.clear();
+    });
     for status in Status::ALL {
         for presence in [Presence::Online, offline, Presence::Unknown] {
             for has_reported in [false, true] {

@@ -278,6 +278,12 @@ fn try_advance(
             Some(_) => queued.next_machine() != here.as_deref(),
             None => queued.destination.is_some(),
         };
+        if queued.awaits_work() && !queued.has_open_dependencies() {
+            // It gets its place in a moment. The queue has kept that for one that it chooses for.
+            let is_for_here = queued.choice.is_none() && queued.destination.is_none();
+            reserved += u32::from(is_for_here);
+            continue;
+        }
         if is_elsewhere || queued.is_starting() || queued.has_open_dependencies() {
             continue;
         }

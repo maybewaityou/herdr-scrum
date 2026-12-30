@@ -7,6 +7,7 @@ use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use ratatui::layout::Size;
 
+use super::away::AwayDialog;
 use super::follow_ups::FollowUpsView;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkForm, MovePicker,
@@ -595,6 +596,7 @@ pub struct BoardView {
     pub batch_move: Option<BatchMovePicker>,
     pub dependency_picker: Option<DependencyPicker>,
     pub machine_picker: Option<MachinePicker>,
+    pub away: Option<AwayDialog>,
     pub take_back: Option<TakeBackDialog>,
     /// Item keys marked with Space for batch actions.
     pub marked: HashSet<String>,
@@ -680,6 +682,7 @@ pub enum Modal {
     BatchMove,
     MovePicker,
     Dependencies,
+    Away,
     Machines,
     TakeBack,
     Dropdown,
@@ -741,6 +744,8 @@ impl BoardView {
             (self.batch_move.is_some(), Modal::BatchMove),
             (self.move_picker.is_some(), Modal::MovePicker),
             (self.dependency_picker.is_some(), Modal::Dependencies),
+            // Asked from the next two.
+            (self.away.is_some(), Modal::Away),
             (self.machine_picker.is_some(), Modal::Machines),
             (self.take_back.is_some(), Modal::TakeBack),
             // The dropdown sits above every form so its keys are captured

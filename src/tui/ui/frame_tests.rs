@@ -224,6 +224,10 @@ fn full(modal: Modal, text: &str) -> BoardView {
         view.planner.say(role, format!("{}\n{last}", list(text)));
     }
     view.planner.input = text.repeat(2);
+    if let Some(dialog) = &mut view.away {
+        let there = dialog.plan.unfinished.remove(0);
+        dialog.plan.unfinished = vec![there; 30];
+    }
     if let Some(burndown) = &mut view.burndown {
         burndown.sprint = sprint(text);
         // What it says then is wrapped.
@@ -470,6 +474,7 @@ fn scroll_of(view: &BoardView, modal: Modal) -> &Cell<u16> {
         Modal::PendingDone => Some(&view.done_scroll),
         Modal::PromptPreview => view.prompt_preview.as_ref().map(|it| &it.scroll),
         Modal::ReworkForm => view.rework_form.as_ref().map(|it| &it.scroll),
+        Modal::Away => view.away.as_ref().map(|it| &it.scroll),
         _ => None,
     };
     scroll.unwrap_or_else(|| panic!("{modal:?} does not scroll"))
@@ -506,6 +511,7 @@ fn overlays_scroll_to_the_last_line_of_chinese_text_and_no_further() {
             (Modal::PromptPreview, END, 1),
             // A blank line and the button.
             (Modal::ReworkForm, END, 3),
+            (Modal::Away, "工作项。", 1),
         ] {
             let mut view = full(modal, &text);
             view.planner.input.clear();
@@ -558,6 +564,7 @@ fn the_first_key_back_moves_the_text_after_any_number_past_its_end() {
         (Some(Modal::PendingDone), PageDown, by_1_and_10, false),
         (Some(Modal::PromptPreview), PageDown, by_3, false),
         (Some(Modal::ReworkForm), PageDown, by_1_and_10, false),
+        (Some(Modal::Away), PageDown, by_1_and_10, false),
         (None, PageDown, [(KeyCode::Char('K'), 3), (PageUp, 3)], true),
     ] {
         for width in [80, 97, 140] {

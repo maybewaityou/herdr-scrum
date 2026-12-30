@@ -162,6 +162,13 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::StartExcluded { .. } => {
             "; `item start --on NAME` starts it on another machine".to_string()
         }
+        Refusal::MachineAway { machine, .. } => {
+            format!("; `hub back {machine}` says that it is back")
+        }
+        Refusal::StartAway { machine, .. } => format!(
+            "; `item start --on NAME` starts it on another machine, and `hub back {machine}` says \
+             that this one is back"
+        ),
         Refusal::TooHardForAll { .. } => {
             "; `item start --on NAME` starts it on another machine that takes it".to_string()
         }

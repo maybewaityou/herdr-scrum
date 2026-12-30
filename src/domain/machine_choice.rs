@@ -32,6 +32,9 @@ pub struct MachineRules {
     /// The entries of the queue whose turn it has been here for minutes, without a look from
     /// their Herdr session.
     pub overdue: HashSet<i64>,
+    /// The names of the Machines that are online again, but perhaps only for a moment, see
+    /// [`Absence`](super::Absence).
+    pub unsettled: HashSet<String>,
 }
 
 impl MachineRules {
@@ -174,7 +177,8 @@ pub fn count_ahead(queue: &mut [(String, QueuedStart)], here: Option<&str>) {
                 let machine = (here != Some(name)).then(|| name.clone());
                 *there.entry(machine).or_default() += 1;
             }
-            None => anywhere += u32::from(queued.waits_for_room()),
+            // One that waits for its work gets the next room as well.
+            None => anywhere += u32::from(queued.waits_for_room() || queued.awaits_work()),
         }
     }
 }
@@ -224,8 +228,10 @@ mod tests {
                 destination: other.then(|| Destination {
                     machine: name.to_string(),
                     waits_until_online: false,
+                    is_away: false,
                 }),
                 choice: (name == "?").then(QueueChoice::default),
+                awaits_work_from: None,
             };
             (format!("S-{id}"), queued)
         });

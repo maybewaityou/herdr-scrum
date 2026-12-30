@@ -363,6 +363,8 @@ const OTHERS: &[&str] = &[
     "boards unarchive",
     "boards unshare",
     "doctor",
+    "hub away",
+    "hub back",
     "hub connect",
     "hub disconnect",
     "hub follow",

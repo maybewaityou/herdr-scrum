@@ -82,6 +82,11 @@ pub const UNASSIGNED: &str = "no longer assigned to {}";
 pub const CHOSEN: &str = "the start queue chose {}";
 pub const DISPATCHED_AGAIN: &str = "dispatched again by the main machine of its board";
 pub const TAKEN_BACK: &str = "taken back from {}";
+/// The same because that Machine is not there: the human has said so, or it has been Offline for
+/// that long.
+pub const TAKEN_FROM_AWAY: &str = "taken back from {}, which is away; it goes on elsewhere";
+pub const TAKEN_FROM_OFFLINE: &str =
+    "taken back from {}, which has been offline for {}; it goes on elsewhere";
 /// The same on the Machine that has had the item.
 pub const TAKEN_BACK_BY: &str = "the main machine of the board took it back";
 /// Where the work of another Machine is once its item was taken back: the Machine, the branch of
@@ -95,6 +100,15 @@ pub const PROGRESS_APART: &str = "the work from {} is kept at {}; the branch {} 
      not part of that work";
 pub const PROGRESS_NOT_ON_BRANCH: &str =
     "the work from {} is kept at {}; the branch {} stays as it is: {}";
+/// From which Machine to which an item was handed over, and from when the work is that it goes on
+/// with.
+pub const HANDED_OVER: &str = "from {} to {}, with the work as of {}";
+/// The last value is the first Machine again.
+pub const HANDED_OVER_LEFT_OUT: &str = "from {} to {}, with what was committed by {}; what was not committed was too large to send \
+     and is only on {}";
+pub const HANDED_OVER_UNSAVED: &str =
+    "from {} to {}; nothing of what was done on {} is saved, so that is begun anew";
+pub const HANDED_OVER_UNSTARTED: &str = "from {} to {}; no agent had started on {}";
 /// Why an item is Done or cancelled on the Machine that has had it.
 pub const ENDED_BY: &str = "the main machine of the board says so";
 /// The same if something of it stays there: what, and why.
@@ -217,7 +231,18 @@ impl EventKind {
             ],
             Self::Moved => vec![DISPATCHED_AGAIN, ENDED_BUT_KEPT, ENDED_BY],
             Self::MachineChanged => vec![ASSIGNED, REASSIGNED, UNASSIGNED, CHOSEN],
-            Self::TakenBack => vec![TAKEN_BACK, TAKEN_BACK_BY],
+            Self::TakenBack => vec![
+                TAKEN_FROM_AWAY,
+                TAKEN_FROM_OFFLINE,
+                TAKEN_BACK,
+                TAKEN_BACK_BY,
+            ],
+            Self::HandedOver => vec![
+                HANDED_OVER_LEFT_OUT,
+                HANDED_OVER,
+                HANDED_OVER_UNSAVED,
+                HANDED_OVER_UNSTARTED,
+            ],
             Self::ProgressSaved => vec![
                 PROGRESS_WITH_CHANGES,
                 PROGRESS_ON_BRANCH,

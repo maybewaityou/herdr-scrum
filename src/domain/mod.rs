@@ -1,3 +1,4 @@
+pub mod absence;
 pub mod acceptance;
 pub mod agent_message;
 pub mod agent_sync;
@@ -34,6 +35,7 @@ pub mod status;
 pub mod turn;
 pub mod verdict;
 
+pub use absence::{Absence, Away};
 pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, agent_settles_in,

@@ -3,12 +3,14 @@ pub mod sqlite;
 
 pub use sqlite::{
     AgentStateUpdate, AgentSyncChange, ArrivedProgress, DueProgress, EntryVerdicts, FirstStep,
-    Handling, IncomingReport, ItemDependency, ItemEdit, ItemElsewhere, ItemFilter, ItemTiming,
-    KnownProgress, NewAgentLink, NewFinalize, NewJoin, NewMerge, NewQueuedStart, NewReport,
-    NewReview, NewRework, NewStarts, NextStep, OpenRework, ProgressElsewhere,
+    HandOver, Handling, IncomingReport, ItemDependency, ItemEdit, ItemElsewhere, ItemFilter,
+    ItemTiming, KnownProgress, NewAgentLink, NewFinalize, NewJoin, NewMerge, NewQueuedStart,
+    NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere, OpenRework, ProgressElsewhere,
     REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt, ReceivedRework, RecordedReport, ReorderTarget,
     RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter, StartAt, Starting,
-    Store, StoreError, TakeOver, Unmerged,
+    Store, StoreError, TakeOver, Unmerged, WentOn, WorkGoesOn,
 };
 #[cfg(test)]
-pub use sqlite::{connect_to_sample_hub, dispatched_to_mini, link_in_session, received_from_mac};
+pub use sqlite::{
+    connect_to_sample_hub, dispatched_to_mini, link_in_session, rate_hard, received_from_mac,
+};

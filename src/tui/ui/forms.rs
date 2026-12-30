@@ -560,6 +560,10 @@ pub(super) fn draw_rework_form(
         Recipient::Linked(agent) => fill("To: {} (still running)", &[agent]),
         Recipient::New => tr("To: a new agent, with all earlier reasons").to_string(),
         Recipient::Elsewhere(machine) => fill("To: the agent on {}", &[machine]),
+        Recipient::InsteadOf(machine) => fill(
+            "To: a new agent on another machine, because {} is away",
+            &[machine],
+        ),
     };
     frame.render_widget(Paragraph::new(recipient), chunks[0]);
 
