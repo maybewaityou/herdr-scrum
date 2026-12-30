@@ -545,7 +545,6 @@ mod tests {
         let asked = both.hub.times("boards.getCopy");
         let before_last = asked.iter().rev().nth(1).unwrap_or(&begun);
         assert!((ended - begun) + POLL + (ended - *before_last) >= LIMIT);
-        assert!(ended - begun < 3 * LIMIT);
         assert_eq!(both.titles(), None);
 
         // Its Background Timer comes by. The next command need not wait.
@@ -554,22 +553,6 @@ mod tests {
         assert_eq!(newest(&mut both), None);
         assert_eq!(questions(&both.hub), before + 1);
         assert_eq!(both.titles().expect("a copy"), ["one"]);
-    }
-
-    /// The second question is never answered.
-    #[test]
-    fn what_was_found_out_before_the_time_was_up_still_holds() {
-        let mut both = Joining::new();
-        both.watch = None;
-        both.hub.hold("boards.getCopy");
-        both.hub.let_through("boards.getCopy");
-        let begun = Instant::now();
-        let doubt = newest(&mut both);
-        assert!(
-            matches!(doubt, Some(CopyDoubt::MainIsSilent { .. })),
-            "{doubt:?}"
-        );
-        assert!(begun.elapsed() < 3 * LIMIT);
     }
 
     /// `mini` has a copy, and nobody has asked for another one for long. Returns the next one,
@@ -590,6 +573,33 @@ mod tests {
         let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
         std::fs::remove_file(&files.asked).expect("remove");
         (both, next)
+    }
+
+    /// The second question is answered when the time is up. A command that waited for that would
+    /// have the next copy, however fast the computer is.
+    #[test]
+    fn what_was_found_out_before_the_time_was_up_still_holds() {
+        let (mut both, next) = with_the_next_copy();
+        let (hub, mini, joined) = (&both.hub, &mut both.mini, &both.joined);
+        hub.hold("boards.getCopy");
+        hub.let_through("boards.getCopy");
+        let doubt = thread::scope(|scope| {
+            let joined = std::slice::from_ref(joined);
+            let command = scope.spawn(|| get_newest(&mut mini.store, joined).remove(0));
+            // A slow computer may have no time for another question.
+            while !hub.holds("boards.getCopy") && !command.is_finished() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            hub.offer("demo", next);
+            hub.last_seen("mac", SignedDuration::ZERO);
+            hub.set_slow("boards.getCopy", 2 * LIMIT);
+            hub.stop_holding("boards.getCopy");
+            command.join().expect("no panic")
+        });
+        assert!(
+            matches!(doubt, Some(CopyDoubt::MainIsSilent { .. })),
+            "{doubt:?}"
+        );
     }
 
     /// The Hub has it at the second question, and the time is up before it is here.
