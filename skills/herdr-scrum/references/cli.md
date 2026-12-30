@@ -220,9 +220,11 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
 
 With `item start <key>... --queue`, the queue chooses the machine of items that have none, if the
 board is shared and the `config.toml` of the main machine has a `priority` for at least one machine
-in [`[machines.NAME]`](#machines), or `assign = false` for this computer. `--anywhere` has it choose
-without these settings, and first cancels the assignment of items that have one; it needs
-`--queue` and excludes `--on`. In all other cases items without a machine start on this computer.
+in [`[machines.NAME]`](#machines), or `assign = false` for this computer. With only a
+`max_difficulty` for this computer, it chooses for the items that are harder, and the others start
+here. `--anywhere` has it choose without these settings, and first cancels the assignment of items
+that have one; it needs `--queue` and excludes `--on`. In all other cases items without a machine
+start on this computer.
 
 - The queue chooses once every dependency is Done, among the machines that have joined the board,
   are online, have room (`[wip_limits]`), do not have `assign = false` and [take items of this
@@ -251,6 +253,9 @@ without these settings, and first cancels the assignment of items that have one;
 - The note of `start_queued` is `for a machine that the queue chooses`, unless the item waits for
   others, which it names then. The choice is recorded
   as `machine_changed` with the note `the start queue chose mini`.
+- An item that waits already keeps to what was decided when it was queued, whatever `priority` or
+  `assign` say since. Its difficulty and the `max_difficulty` of this computer count as they are now:
+  once it is too hard for this computer, the queue chooses another machine for it.
 
 #### Start on another machine
 
@@ -451,9 +456,15 @@ machine](#start-on-another-machine).
   machine takes; without it, it takes all. An item without a difficulty counts as medium. A harder
   item cannot be assigned to it, also not in a plan, or started on it, also not with `--force`:
   `S-1 is hard, and mini only takes items up to medium`. For the name of this computer that includes
-  items without a machine, as with `assign`. An item that waits for it and is too hard by now
-  leaves the [start queue](#start-queue), and what is at work there goes on, also with a Rework. Do
-  not lower the difficulty of an item to get around this: propose another machine, or ask the user.
+  items without a machine, unless they are queued and [the queue
+  chooses](#the-queue-chooses-the-machine) another one that takes them. An item that is assigned to
+  it, waits and is too hard by now leaves the [start queue](#start-queue), and what is at work there
+  goes on, also with a Rework. Do not lower the difficulty of an item to get around this: propose
+  another machine, or ask the user.
+- `item edit` and `item refine` save a difficulty that is too hard for the machine of the item, and
+  warn on stderr as long as nobody has started it: `S-1 is hard now, and mini only takes items up to
+  medium: ...; it cannot be started there unless you change its difficulty or this setting, or assign
+  it to another machine`. Tell the user.
 - `[machines.NAME] priority`, from 1 (first) to 5, says which machine [the queue
   chooses](#the-queue-chooses-the-machine) first. This is also up to the user.
 - `hub away NAME` says that a machine is gone for a while. It gets no new items, also not from the

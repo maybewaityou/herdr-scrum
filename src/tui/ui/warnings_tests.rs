@@ -5,13 +5,13 @@ use std::path::Path;
 
 use super::i18n::{in_chinese, is_translated};
 use super::translate;
-use crate::domain::{DodCheckResult, Message, Status};
+use crate::domain::{Difficulty, DodCheckResult, Message, Status};
 use crate::service::warnings::{
     TEMPLATES, auto_review_did_not_start, auto_review_failed, auto_review_step_failed,
     dod_bypassed, dod_check_failure, dod_no_worktree, dod_not_met, dod_skipped_no_checkout,
     hand_back_unknown, handed_back_blocked, handed_back_exited, merge_queue_failed, not_ready,
     not_ready_bypassed, notification_failed, notifications_failed, reviewer_failure,
-    rework_offline, start_queue_failed, uncommitted_review, wip_limit,
+    rework_offline, start_queue_failed, too_hard_by_now, uncommitted_review, wip_limit,
 };
 
 /// The English to display and the Chinese on the board.
@@ -40,6 +40,18 @@ fn work_left_uncommitted() {
          reviewer diff and finalize merge include them",
         "S-1 的 worktree 里有未提交的改动（/demo/wt）；请在移到“评审”前提交，这样审核者的改动和\
          收尾合并才会包含它们",
+    );
+}
+
+#[test]
+fn an_item_that_has_become_too_hard_for_its_machine() {
+    both(
+        too_hard_by_now("S-1", Some(Difficulty::Hard), "mini", Difficulty::Medium),
+        "S-1 is hard now, and mini only takes items up to medium: `[machines.mini] max_difficulty = \
+         \"medium\"` in config.toml; it cannot be started there unless you change its difficulty or \
+         this setting, or assign it to another machine",
+        "S-1 的难度现在是困难，超过了 mini 的难度上限（中等）：配置里写了 `[machines.mini] \
+         max_difficulty = \"medium\"`；它不能在那里启动，除非改它的难度或这项设置，或者换一台机器",
     );
 }
 

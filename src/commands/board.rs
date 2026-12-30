@@ -227,7 +227,7 @@ fn do_what_was_asked_for(
         let result = edit_item_interactive(&mut app.store, &app.board, &app.config, &item_key);
         resume_terminal(terminal, mouse)?;
         match result {
-            Ok(item) => app.view.info(status_text!("{} updated", item.key)),
+            Ok(edited) => app.edited(&edited),
             Err(error) => app.edit_failed(&error),
         }
         app.reload_requested = true;

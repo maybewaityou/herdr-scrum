@@ -39,7 +39,11 @@ pub(super) fn at_work_here(conn: &Connection, board_id: i64) -> Result<u32, Stor
     Ok(stmt.query_row([board_id], |row| row.get(0))?)
 }
 
-fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
+/// `max_difficulty_here` is that of the [`MachineRules`].
+fn map_queued(
+    row: &Row<'_>,
+    max_difficulty_here: Option<Difficulty>,
+) -> rusqlite::Result<(String, QueuedStart)> {
     let from_json = |column: &str, json: &str| {
         serde_json::from_str::<Vec<String>>(json).map_err(|error| {
             let index = row.as_ref().column_index(column).unwrap_or_default();
@@ -53,6 +57,8 @@ fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
     let machine: Option<String> = row.get("elsewhere")?;
     let difficulty: Option<String> = row.get("difficulty")?;
     let difficulty: Option<Difficulty> = difficulty.and_then(|value| value.parse().ok());
+    let difficulty = difficulty.unwrap_or_default();
+    let is_too_hard = row.get("is_for_here")? && !difficulty.is_within(max_difficulty_here);
     let queued = QueuedStart {
         id: row.get("id")?,
         item_id: row.get("item_id")?,
@@ -75,8 +81,8 @@ fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
             waits_until_online: true,
             is_away: false,
         }),
-        choice: row.get::<_, bool>("is_chosen")?.then(|| QueueChoice {
-            difficulty: difficulty.unwrap_or_default(),
+        choice: (is_too_hard || row.get("is_chosen")?).then(|| QueueChoice {
+            difficulty,
             ..QueueChoice::default()
         }),
         awaits_work_from: None,
@@ -86,12 +92,15 @@ fn map_queued(row: &Row<'_>) -> rusqlite::Result<(String, QueuedStart)> {
 
 /// SQL: entries of the queue with the keys of their items and of what those depend on, the
 /// other Machine that they are for, and whether the queue is to choose one. That is over as soon
-/// as a human has assigned the item.
+/// as a human has assigned the item. `is_for_here` are those without a Machine whose agent nobody is
+/// starting yet: they start on this computer, unless the queue is to choose.
 const ENTRIES: &str = "SELECT i.key, i.difficulty, q.*,
                               CASE WHEN i.machine IS NOT (SELECT name FROM hub)
                                    THEN i.machine END AS elsewhere,
                               q.anywhere AND i.machine IS NULL
                                 AND q.state = 'queued' AS is_chosen,
+                              i.machine IS NULL AND q.state = 'queued'
+                                AND q.opened_at IS NULL AS is_for_here,
                               (SELECT json_group_array(b.key ORDER BY b.id)
                                FROM item_dependency d JOIN item b ON b.id = d.blocker_id
                                WHERE d.blocked_id = i.id AND b.board_id = i.board_id
@@ -104,10 +113,19 @@ pub(super) fn start_queue(
     conn: &Connection,
     board_id: i64,
 ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
+    start_queue_within(conn, board_id, None)
+}
+
+/// See [`Store::start_queue_within`].
+pub(super) fn start_queue_within(
+    conn: &Connection,
+    board_id: i64,
+    max_difficulty_here: Option<Difficulty>,
+) -> Result<Vec<(String, QueuedStart)>, StoreError> {
     let mut stmt = conn.prepare_cached(&format!(
         "{ENTRIES} WHERE i.board_id = ?1 AND q.state = 'queued' ORDER BY q.is_first DESC, q.id"
     ))?;
-    let rows = stmt.query_map([board_id], map_queued)?;
+    let rows = stmt.query_map([board_id], |row| map_queued(row, max_difficulty_here))?;
     let mut queue = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     find_absent(conn, queue.iter_mut().map(|(_, queued)| queued))?;
     find_awaiting(conn, queue.iter_mut().map(|(_, queued)| queued))?;
@@ -261,9 +279,10 @@ pub struct NewQueuedStart<'a> {
 /// Where the agents of the items are to start that a human puts into the Start Queue.
 #[derive(Debug, Clone, Copy)]
 pub enum StartAt<'a> {
-    /// Each at the Machine that it is assigned to, and the others on this computer.
+    /// Each at the Machine that it is assigned to, and the others on this computer. The queue
+    /// chooses for those that are [too hard for it](MachineRules::max_difficulty_here).
     Assigned,
-    /// The same, but the queue chooses a Machine for the others.
+    /// The same, but the queue chooses a Machine for all of the others.
     AssignedOrChosen,
     /// All at this Machine, which they are assigned to first. It may be this computer.
     Machine(&'a str),
@@ -477,6 +496,16 @@ impl Store {
         start_queue(&self.conn, board_id)
     }
 
+    /// The same, in which the queue also chooses for the items without a Machine that are harder
+    /// than `max_difficulty_here`. Which Machine that is now, [`Self::chosen_queue`] says.
+    pub fn start_queue_within(
+        &self,
+        board_id: i64,
+        max_difficulty_here: Option<Difficulty>,
+    ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
+        start_queue_within(&self.conn, board_id, max_difficulty_here)
+    }
+
     /// The place of an item in the Start Queue, also while its agent is being started.
     pub fn queued_start(&self, item: &Item) -> Result<Option<QueuedStart>, StoreError> {
         queued_start(&self.conn, item)
@@ -490,7 +519,8 @@ impl Store {
         rules: &MachineRules,
     ) -> Result<Option<QueuedStart>, StoreError> {
         let query = format!("{ENTRIES} WHERE q.id = ?1");
-        let found = self.conn.query_row(&query, [id], map_queued).optional()?;
+        let map = |row: &Row<'_>| map_queued(row, rules.max_difficulty_here);
+        let found = self.conn.query_row(&query, [id], map).optional()?;
         let Some((_, over)) = found else {
             return Ok(None);
         };

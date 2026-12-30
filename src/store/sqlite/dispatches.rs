@@ -34,7 +34,7 @@ use super::machines::{assign_chosen, assign_in_tx};
 use super::messages::{Handling, send_in_tx, time};
 use super::saved_progress::progress_is_over;
 use super::shared_boards::shared_board;
-use super::start_queue::{end_queued_start, leave_start_queue, queued_start};
+use super::start_queue::{end_queued_start, leave_start_queue};
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::{
     Base, Dispatch, DispatchEnd, NewDispatch, ReceivedDispatch, ReceivedStep, START, STOP,
@@ -311,10 +311,8 @@ impl Handling<'_> {
             (None, Some(old)) => return Err(StoreError::DispatchOver(old.to_string())),
             (Some(_), _) => guard_not_dispatched(tx, &item)?,
         }
-        let is_chosen = match new.turn {
-            Some(_) => queued_start(tx, &item)?.is_some_and(|queued| queued.choice.is_some()),
-            None => false,
-        };
+        // What the queue gives to another Machine is assigned to it, or the queue has chosen it.
+        let is_chosen = new.turn.is_some() && item.machine.is_none();
         end_queued_start(tx, &item, new.turn)?;
         goes_on_at(tx, item.id, &machine.name)?;
         let now = now_rfc3339();

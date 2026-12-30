@@ -70,7 +70,8 @@ impl QueuedAgent {
 #[derive(Debug, Clone, Copy, Default)]
 pub enum QueueFor<'a> {
     /// Nothing. Each goes where it is assigned to. The others start on this computer, or the queue
-    /// chooses for them if the settings say so.
+    /// chooses for them if the settings say so, for all or for those that are too hard for this
+    /// computer.
     #[default]
     Usual,
     /// All are assigned to this one, which may be this computer.
@@ -316,13 +317,13 @@ fn try_advance(
 
 /// Leave the items to the human that wait for room on this computer, although its settings say by
 /// now that it does not take them. One whose agent is being started goes on, and one that the
-/// queue chooses for waits for another Machine.
+/// queue chooses for waits for another Machine, also if that is only because it is too hard by now.
 fn give_up_here(store: &mut Store, board: &Board, config: &Config) -> anyhow::Result<()> {
     // Without a connection to the Hub it has no name, so nothing is set for it.
     let Some(here) = store.hub()?.map(|hub| hub.name) else {
         return Ok(());
     };
-    for (key, queued) in store.start_queue(board.id)? {
+    for (key, queued) in machine_choice::start_queue(store, board, config)? {
         let has_to_start_here = queued.destination.is_none() && queued.choice.is_none();
         if !has_to_start_here || queued.is_starting() {
             continue;

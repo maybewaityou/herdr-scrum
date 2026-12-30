@@ -38,11 +38,11 @@ use crate::service::refine;
 use crate::service::saved_progress;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
-    LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn, Undelivered,
-    announce, arrived_reports, block_item, chosen_queue, copy_item, edit_item_interactive,
-    focus_item, guard_new_item, move_many, move_one, planner_cwd, refresh_item_badges,
-    refresh_workspace_summary, release_items, report_completion, rework_item, send_prompt,
-    take_in_arrived, take_in_by_hand, unblock_item, update_item,
+    EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn,
+    Undelivered, announce, arrived_reports, block_item, chosen_queue, copy_item,
+    edit_item_interactive, focus_item, guard_new_item, move_many, move_one, planner_cwd,
+    refresh_item_badges, refresh_workspace_summary, release_items, report_completion, rework_item,
+    send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item, update_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -127,6 +127,9 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     let (updated, children) = refine::apply_refinement(&mut store, &board, &item, &refinement)?;
+    if let Some(warning) = too_hard_by_now(&store, config, &item, &updated)? {
+        eprintln!("warning: {warning}");
+    }
     refresh_item_badges(
         &Herdr::new(),
         &store,
@@ -1445,6 +1448,14 @@ fn take_back(args: ItemTakeBackArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The item, after what the human should know about it.
+fn saved(edited: EditedItem) -> Item {
+    if let Some(warning) = &edited.warning {
+        eprintln!("warning: {warning}");
+    }
+    edited.item
+}
+
 fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
@@ -1553,7 +1564,8 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             spent_minutes,
             machine,
         };
-        let updated = update_item(&mut store, &board, ctx.config, &args.key, &edit)?;
+        let edited = update_item(&mut store, &board, ctx.config, &args.key, &edit)?;
+        let updated = saved(edited);
         if has_parent_flags {
             store.set_parent(board.id, &updated.key, parent)?
         } else {
@@ -1564,7 +1576,9 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else if args.goal_item || args.no_goal_item {
         original
     } else {
-        edit_item_interactive(&mut store, &board, ctx.config, &args.key)?
+        saved(edit_item_interactive(
+            &mut store, &board, ctx.config, &args.key,
+        )?)
     };
     let updated = if args.goal_item || args.no_goal_item {
         store.set_goal_item(board.id, &updated.key, args.goal_item)?

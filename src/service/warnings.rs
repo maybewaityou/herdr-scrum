@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::domain::{CheckRound, DodCheckResult, Message, Status, Value};
+use crate::domain::{CheckRound, Difficulty, DodCheckResult, Message, Status, Value};
 
 /// Every template that the service puts into a warning of a move or a Rework.
 pub(crate) const TEMPLATES: &[&str] = &[
@@ -41,6 +41,7 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "Review has {} item(s); the WIP limit is {}",
     "In Progress has {} item(s); the WIP limit is {}",
     "{} is offline; it gets the reason once it is back",
+    TOO_HARD_BY_NOW,
     "no acceptance criteria",
     "no description",
     "not estimated",
@@ -48,6 +49,12 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{} open dependency",
     "{} open dependencies",
 ];
+
+/// The item, how hard it is, its Machine with the Difficulty Limit of that, and both once more as they
+/// are in the settings.
+const TOO_HARD_BY_NOW: &str = "{} is {} now, and {} only takes items up to {}: \
+     `[machines.{}] max_difficulty = \"{}\"` in config.toml; it cannot be started there unless you \
+     change its difficulty or this setting, or assign it to another machine";
 
 /// Whether `template` is one of the warnings that [`TEMPLATES`] lists.
 pub(crate) const fn is_registered(template: &str) -> bool {
@@ -307,4 +314,23 @@ pub(crate) fn rework_offline(machine: &str) -> Message {
         "{} is offline; it gets the reason once it is back",
         machine.to_string()
     )
+}
+
+/// The human has changed the `difficulty` of the item, which is assigned to a Machine that only
+/// takes easier ones.
+pub(crate) fn too_hard_by_now(
+    key: &str,
+    difficulty: Option<Difficulty>,
+    machine: &str,
+    limit: Difficulty,
+) -> Message {
+    let values: Vec<Value> = vec![
+        key.to_string().into(),
+        Difficulty::rating(difficulty).into(),
+        machine.to_string().into(),
+        Difficulty::rating(Some(limit)).into(),
+        machine.to_string().into(),
+        limit.as_str().to_string().into(),
+    ];
+    Message::parts(TOO_HARD_BY_NOW, values)
 }

@@ -35,6 +35,9 @@ pub struct MachineRules {
     /// The names of the Machines that are online again, but perhaps only for a moment, see
     /// [`Absence`](super::Absence).
     pub unsettled: HashSet<String>,
+    /// How hard the hardest items are that this computer takes; `None` if it takes all. The queue
+    /// chooses a Machine for harder ones that have none, whatever they were queued for.
+    pub max_difficulty_here: Option<Difficulty>,
 }
 
 impl MachineRules {

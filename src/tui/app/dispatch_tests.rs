@@ -8,9 +8,10 @@ use super::App;
 use super::test_support::*;
 use crate::config::Config;
 use crate::domain::dispatch::{DispatchEnd, NewDispatch, StartPayload};
-use crate::domain::{Message, Status, event_note};
-use crate::service::DispatchOutcome;
-use crate::store::{NewQueuedStart, connect_to_sample_hub};
+use crate::domain::{Difficulty, Message, Status, event_note};
+use crate::service::edit::{parse_template, render_template};
+use crate::service::{DispatchOutcome, update_item};
+use crate::store::{ItemEdit, NewQueuedStart, connect_to_sample_hub};
 use crate::test_dispatch::TestDispatch;
 use crate::tui::app::{PlannedOutcome, SpawnKind, StartResult, WorkerUpdate};
 use crate::tui::ui::{self, StatusText};
@@ -251,10 +252,153 @@ fn the_queue_chooses_for_an_item_without_a_machine_if_this_computer_is_excluded(
     assert_eq!(chosen, "air, chosen by the queue");
 }
 
-/// S-1 is assigned to `air`, and S-3 is for this computer, `mini`. Nobody has said how hard they are.
+/// `mini`, which is this computer, takes items up to medium, and nothing else is set. S-1 to S-3 are
+/// for no Machine, S-1 is hard, and nobody has said how hard the others are.
+#[test]
+fn the_queue_chooses_only_for_what_is_too_hard_for_this_computer() {
+    let mut app = board();
+    let joined = ["m_air".to_string()];
+    app.store.keep_machines("b_1", &joined).expect("joined");
+    let keys = ["S-1", "S-2"].map(str::to_string);
+    let unassigned = app.store.assign_items(app.board.id, &keys, None);
+    unassigned.expect("assign");
+    app.config = toml::from_str("[machines.mini]\nmax_difficulty = \"medium\"\n").expect("config");
+    edit(&mut app, "S-1", |edit| {
+        edit.difficulty = Some(Difficulty::Hard)
+    });
+    mark(&mut app, &["S-1", "S-3"]);
+    press(&mut app, KeyCode::Char('s'));
+    let form = app.view.start_form.as_ref().expect("the form");
+    let plan = form.plan.iter().map(|planned| match &planned.outcome {
+        PlannedOutcome::Queued(queued) => (
+            planned.key.as_str(),
+            queued.outlook().to_string(),
+            queued.chosen().map(|chosen| chosen.to_string()),
+        ),
+        other => panic!("{other:?}"),
+    });
+    let chosen = "air, chosen by the queue".to_string();
+    assert_eq!(
+        plan.collect::<Vec<_>>(),
+        [
+            ("S-1", "starts now on air".to_string(), Some(chosen)),
+            ("S-3", "starts now".to_string(), None),
+        ]
+    );
+    press(&mut app, KeyCode::Esc);
+
+    // Once it waits in the queue, its card goes by what is set at that moment.
+    let blocker = app
+        .store
+        .create_item(app.board.id, &sample_new_item("fourth"), None);
+    let blocker = blocker.expect("item").key;
+    let depend = app.store.add_dependency(app.board.id, "S-1", &blocker);
+    depend.expect("dependency");
+    mark(&mut app, &[]);
+    app.reload();
+    app.select_item("S-1");
+    press(&mut app, KeyCode::Char('s'));
+    confirm(&mut app);
+    assert_eq!(app.view.status, "queued to start by itself: S-1");
+    let goes_to = |app: &mut App| {
+        app.reload();
+        let queued = app.view.queued_starts.values().next().expect("queued");
+        queued.chosen().map(|chosen| chosen.to_string())
+    };
+    let on_air = Some("chosen by the queue, now air".to_string());
+    assert_eq!(goes_to(&mut app), on_air);
+    edit(&mut app, "S-1", |edit| edit.difficulty = None);
+    assert_eq!(goes_to(&mut app), None, "this computer takes it");
+    app.config = toml::from_str("[machines.mini]\nmax_difficulty = \"easy\"\n").expect("config");
+    assert_eq!(goes_to(&mut app), on_air);
+
+    // Without another machine there is nothing to choose from.
+    app.store.unshare_board(app.board.id).expect("unshare");
+    app.reload();
+    app.select_item("S-3");
+    press(&mut app, KeyCode::Char('s'));
+    let status = app.view.status.to_string();
+    let why = "S-3 is medium by default, and mini only takes items up to easy";
+    assert!(status.starts_with(why), "{status}");
+}
+
+/// No machine takes hard items, `mini` included, which is this computer.
+#[test]
+fn an_item_that_is_too_hard_for_all_machines_cannot_be_queued() {
+    let mut app = board();
+    let limits = ["air", "mini", "studio", "vps"]
+        .map(|name| format!("[machines.{name}]\nmax_difficulty = \"medium\"\n"));
+    app.config = toml::from_str(&limits.concat()).expect("config");
+    edit(&mut app, "S-3", |edit| {
+        edit.difficulty = Some(Difficulty::Hard)
+    });
+    app.select_item("S-3");
+    let texts = both(&mut app, |app| {
+        press(app, KeyCode::Char('s'));
+        app.view.status.to_string()
+    });
+    assert_eq!(
+        texts,
+        [
+            "S-3 cannot be queued: it is hard, and no machine of the board takes such items, see \
+             `[machines.NAME] max_difficulty` in config.toml; change the difficulty of the item or \
+             such a setting",
+            "S-3 不能排队：它的难度是困难，这块看板的机器都不接受这样的工作项，见配置里的 \
+             `[machines.NAME] max_difficulty`；可以改工作项的难度或这项设置",
+        ]
+    );
+    assert!(app.view.status_is_error && app.view.start_form.is_none());
+}
+
+/// What the key `e` does once the human has closed their editor.
+fn edit(app: &mut App, key: &str, change: impl Fn(&mut ItemEdit)) {
+    let item = app.store.get_item(app.board.id, key).expect("get");
+    let mut edit = parse_template(&render_template(&item.expect("item"))).expect("template");
+    change(&mut edit);
+    let edited = update_item(&mut app.store, &app.board, &app.config, key, &edit);
+    app.edited(&edited.expect("saved"));
+    app.reload();
+}
+
+/// S-1 is assigned to `air`.
+#[test]
+fn the_board_says_that_an_edited_item_is_too_hard_for_its_machine() {
+    let mut app = board();
+    app.config = toml::from_str("[machines.air]\nmax_difficulty = \"medium\"\n").expect("config");
+    let texts = both(&mut app, |app| {
+        edit(app, "S-1", |edit| edit.difficulty = Some(Difficulty::Easy));
+        let fits = app.view.status.to_string();
+        edit(app, "S-1", |edit| edit.difficulty = Some(Difficulty::Hard));
+        assert!(!app.view.status_is_error, "it is saved");
+        [fits, app.view.status.to_string()]
+    });
+    let item = app.store.get_item(app.board.id, "S-1").expect("get");
+    assert_eq!(item.expect("item").difficulty, Some(Difficulty::Hard));
+    assert_eq!(
+        texts,
+        [
+            [
+                "S-1 updated",
+                "S-1 updated · S-1 is hard now, and air only takes items up to medium: \
+                 `[machines.air] max_difficulty = \"medium\"` in config.toml; it cannot be started \
+                 there unless you change its difficulty or this setting, or assign it to another \
+                 machine",
+            ],
+            [
+                "已更新 S-1",
+                "已更新 S-1 · S-1 的难度现在是困难，超过了 air 的难度上限（中等）：配置里写了 \
+                 `[machines.air] max_difficulty = \"medium\"`；它不能在那里启动，除非改它的难度或\
+                 这项设置，或者换一台机器",
+            ],
+        ]
+    );
+}
+
+/// S-1 is assigned to `air`, and S-3 to this computer, `mini`. Nobody has said how hard they are.
 #[test]
 fn an_item_does_not_start_on_a_machine_that_only_takes_easier_ones() {
     let mut app = board();
+    assign(&mut app, &["S-3"], "mini");
     let settings =
         "[machines.air]\nmax_difficulty = \"easy\"\n[machines.mini]\nmax_difficulty = \"easy\"\n";
     app.config = toml::from_str(settings).expect("config");

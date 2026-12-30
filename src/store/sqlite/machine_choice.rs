@@ -15,7 +15,7 @@ use super::error::StoreError;
 use super::hub::hub_link;
 use super::machines::record_choice;
 use super::messages::Handling;
-use super::start_queue::{at_work_here, start_queue};
+use super::start_queue::{at_work_here, start_queue_within};
 use super::{Store, now_rfc3339};
 use crate::domain::machine_choice::{Candidate, choose, count_ahead};
 use crate::domain::{HubLink, MachineRules, Presence, QueuedStart};
@@ -74,7 +74,7 @@ pub(super) fn chosen_queue(
     board_id: i64,
     rules: &MachineRules,
 ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
-    let mut queue = start_queue(conn, board_id)?;
+    let mut queue = start_queue_within(conn, board_id, rules.max_difficulty_here)?;
     if queue.iter().all(|(_, queued)| queued.choice.is_none()) {
         return Ok(queue);
     }
@@ -396,6 +396,58 @@ mod tests {
         let last = turn(&store, &board, "S-4");
         assert!(store.claim_chosen(board.id, last, &rules).expect("claim"));
         assert!(!store.claim_chosen(board.id, last, &rules).expect("claim"));
+    }
+
+    /// This computer, `mini`, takes items up to medium, and nobody has asked the queue to choose.
+    /// S-3 is assigned to it.
+    #[test]
+    fn the_queue_chooses_for_what_is_too_hard_for_this_computer_at_the_moment() {
+        let mut store = store();
+        let (board, keys) = main_machine(&mut store, 3);
+        let set = |store: &Store, key: &str, difficulty: &str| {
+            let update = "UPDATE item SET difficulty = ?1 WHERE key = ?2";
+            store.conn.execute(update, [difficulty, key]).unwrap();
+        };
+        for key in ["S-1", "S-3"] {
+            set(&store, key, "hard");
+        }
+        store
+            .assign_items(board.id, &keys[2..], Some("mini"))
+            .expect("assign");
+        let mut full = rules([("air", 3, 1), ("mini", 3, 0)]);
+        full.max_difficulty_here = Some(Difficulty::Medium);
+        full.machines[1].max_difficulty = full.max_difficulty_here;
+        let request = claude(Some(0));
+        store
+            .queue_starts_at(board.id, &keys, StartAt::Assigned, &full, request)
+            .expect("queue");
+        let to_air = "queued to start · goes to air next (chosen by the queue, now air)";
+        let here = "queued to start · next once In Progress has room";
+        let behind = "S-3 queued to start · waits for room, 1 ahead".to_string();
+        let expected = |first: &str, second: &str| {
+            [
+                format!("S-1 {first}"),
+                format!("S-2 {second}"),
+                behind.clone(),
+            ]
+        };
+        assert_eq!(says(&store, &board, &full), expected(to_air, here));
+
+        // The human changes their mind about both.
+        set(&store, "S-1", "medium");
+        set(&store, "S-2", "hard");
+        assert_eq!(says(&store, &board, &full), expected(here, to_air));
+        let [first, second] = ["S-1", "S-2"].map(|key| turn(&store, &board, key));
+        assert!(!dispatch(&mut store, &board, ("S-1", first), "air", &full));
+        assert!(dispatch(&mut store, &board, ("S-2", second), "air", &full));
+        let chosen = machine_notes(&store, &board, "S-2");
+        assert_eq!(chosen, ["the start queue chose air"]);
+
+        // Once its agent is being started here, it stays.
+        let claimed = store.claim_start(board.id, first, Some(1), 0);
+        assert!(claimed.expect("claim"));
+        set(&store, "S-1", "hard");
+        assert_eq!(says(&store, &board, &full)[0], "S-1 starting its agent");
     }
 
     #[test]

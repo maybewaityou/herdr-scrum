@@ -19,9 +19,9 @@ use anyhow::Context;
 use jiff::Timestamp;
 
 use super::{
-    DispatchOptions, DispatchOutcome, Dispatched, NotItsTurn, Order, Parcels, Place, Turn, absent,
-    ask_hub, dispatch, guard_connected, guard_registered, keys_of, not_joined, not_startable,
-    place_of, plan_with, send_dispatched, somebody_listens, worktree_branch,
+    DispatchOptions, DispatchOutcome, Dispatched, NotItsTurn, Order, Parcels, Place, Places, Turn,
+    absent, ask_hub, dispatch, guard_connected, guard_registered, keys_of, not_joined,
+    not_startable, plan_with, send_dispatched, somebody_listens, worktree_branch,
 };
 use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
@@ -55,14 +55,15 @@ pub(in crate::service) fn guard_queueable(
         }
     }
     let is_not_queued = |item: &Item| Ok(store.guard_start_not_queued(item)?);
-    let plan = plan_with(store, board, config, keys, at, true, is_not_queued)?;
-    let Some(link) = store.hub()? else {
+    let places = Places::in_the_queue(store, board, config, at)?;
+    let plan = plan_with(store, board, config, keys, &places, true, is_not_queued)?;
+    let Some(link) = &places.link else {
         return Ok(());
     };
     let mut problems = Vec::new();
     let chosen = plan.items.iter().map(|(item, _)| item);
-    for item in chosen.filter(|item| matches!(place_of(at, Some(&link), item), Place::Chosen)) {
-        let Some(why) = machine_choice::why_none(store, board, config, &link, item)? else {
+    for item in chosen.filter(|item| matches!(places.of(item), Place::Chosen)) {
+        let Some(why) = machine_choice::why_none(store, board, config, link, item)? else {
             continue;
         };
         // That is so for all of them.
@@ -74,7 +75,7 @@ pub(in crate::service) fn guard_queueable(
     }
     for (machine, items) in plan.elsewhere() {
         if link.presence(machine, Timestamp::now()) == Presence::NeverConnected {
-            problems.extend(absent(&link, machine, &items));
+            problems.extend(absent(link, machine, &items));
         } else if !store.has_joined(board.id, machine)? {
             problems.push(not_joined(board, machine, keys_of(&items)));
         }
@@ -172,7 +173,7 @@ pub fn dispatch_queued(
     }
     if done.results.iter().any(|(_, result)| result.is_ok()) {
         done.warnings = send_dispatched(store, config);
-    } else if waits_for_machine(store, board)? && !somebody_listens(store) {
+    } else if waits_for_machine(store, board, config)? && !somebody_listens(store) {
         done.warnings.push(
             "nothing on this computer listens to the hub, so what waits for another machine is \
              not started until `herdr-scrum watch install` has set that up"
@@ -198,8 +199,8 @@ pub fn dispatch_queued(
 
 /// Whether anything in the queue waits for nothing but a Machine other than this computer, or for
 /// any that the queue may choose.
-fn waits_for_machine(store: &Store, board: &Board) -> Result<bool, StoreError> {
-    let queue = store.start_queue(board.id)?;
+fn waits_for_machine(store: &Store, board: &Board, config: &Config) -> Result<bool, StoreError> {
+    let queue = machine_choice::start_queue(store, board, config)?;
     let mut queue = queue.iter().map(|(_, queued)| queued);
     Ok(queue.any(|queued| queued.may_start_elsewhere() && !queued.has_open_dependencies()))
 }
@@ -423,7 +424,7 @@ fn give_up_unreachable(
     config: &Config,
     done: &mut Dispatched,
 ) -> anyhow::Result<()> {
-    let mut queue = store.start_queue(board.id)?;
+    let mut queue = machine_choice::start_queue(store, board, config)?;
     queue.retain(|(_, queued)| queued.may_start_elsewhere());
     if queue.is_empty() {
         return Ok(());
