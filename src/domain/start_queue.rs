@@ -188,7 +188,7 @@ impl QueuedStart {
             for_room_anywhere: "queued to start · next once a machine has room",
             for_room_anywhere_behind: "queued to start · waits until a machine has room, {} ahead",
             until_any_online: "queued to start · waits until a machine is online",
-            for_any_machine: "queued to start · no machine gets new items",
+            for_any_machine: "queued to start · no machine takes it",
             for_a_machine: "queued to start · waits for a machine",
         })
     }
@@ -210,7 +210,7 @@ impl QueuedStart {
             for_room_anywhere: "already queued · next once a machine has room",
             for_room_anywhere_behind: "already queued · waits until a machine has room, {} ahead",
             until_any_online: "already queued · waits until a machine is online",
-            for_any_machine: "already queued · no machine gets new items",
+            for_any_machine: "already queued · no machine takes it",
             for_a_machine: "already queued · waits for a machine",
         })
     }
@@ -235,7 +235,7 @@ impl QueuedStart {
             for_room_anywhere: "waits until a machine has room",
             for_room_anywhere_behind: "waits until a machine has room, {} ahead",
             until_any_online: "waits until a machine is online",
-            for_any_machine: "no machine gets new items",
+            for_any_machine: "no machine takes it",
             for_a_machine: "waits for a machine",
         })
     }
@@ -483,7 +483,7 @@ mod tests {
             destination: None,
             choice: Some(QueueChoice {
                 now: Some("air".to_string()),
-                waits_for: None,
+                ..QueueChoice::default()
             }),
         };
         let mut says = |change: fn(&mut QueuedStart)| {
@@ -500,8 +500,8 @@ mod tests {
         let lacks = |queued: &mut QueuedStart, lack| {
             let waits_for = Some(lack);
             queued.choice = Some(QueueChoice {
-                now: None,
                 waits_for,
+                ..QueueChoice::default()
             });
         };
         assert_eq!(
@@ -570,9 +570,9 @@ mod tests {
         assert_eq!(
             standing(Lack::Machine, 0),
             [
-                "queued to start · no machine gets new items",
-                "already queued · no machine gets new items",
-                "no machine gets new items"
+                "queued to start · no machine takes it",
+                "already queued · no machine takes it",
+                "no machine takes it"
             ]
         );
         // On the copy of a board, nobody knows the settings.

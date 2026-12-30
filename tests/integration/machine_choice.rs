@@ -13,11 +13,11 @@ use crate::screen::Screen;
 
 const ONE_EACH: &str = "[wip_limits]\nin_progress = 1\n";
 /// `air` comes first, then `mini`, and `mac` last, which is this computer.
-const RANKED: &str = "[machines.air]\npriority = 1\n[machines.mini]\npriority = 2\n";
+pub const RANKED: &str = "[machines.air]\npriority = 1\n[machines.mini]\npriority = 2\n";
 
 /// `air` has joined the board as well, so that there are three machines, all of them online.
 /// There are as many Ready items, and none has a machine.
-fn three_machines(items: usize, config: &str) -> Machines {
+pub fn three_machines(items: usize, config: &str) -> Machines {
     let machines = Machines::new();
     let Machines { hub, mac, .. } = &machines;
     mac.ok(&["hub", "invite", "air"]);
@@ -38,7 +38,7 @@ fn set(machines: &Machines, config: &str) {
 
 impl Machines {
     /// Queue the items, and return what the command says of each.
-    fn queue(&self, keys: &[&str], more: &[&str]) -> Vec<Value> {
+    pub fn queue(&self, keys: &[&str], more: &[&str]) -> Vec<Value> {
         let args = [&["item", "start"], keys, &["--queue", "--json"], more].concat();
         let said: Value = serde_json::from_str(&self.start_here(&args)).expect("json");
         match said {
@@ -48,7 +48,7 @@ impl Machines {
     }
 
     /// The items that were dispatched, each with the machine that has it.
-    fn given_away(&self) -> Vec<String> {
+    pub fn given_away(&self) -> Vec<String> {
         let starts = self.starts().into_iter().map(|it| key(&it));
         let with_machine = starts.map(|key| {
             let machine = &self.show(&key)["item"]["machine"];
@@ -77,7 +77,7 @@ fn outcome(said: &Value) -> String {
         .unwrap_or_else(|| "no choice".to_string())
 }
 
-fn outcomes(said: &[Value]) -> Vec<String> {
+pub fn outcomes(said: &[Value]) -> Vec<String> {
     said.iter().map(outcome).collect()
 }
 
