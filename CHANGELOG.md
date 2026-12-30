@@ -791,6 +791,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   was cancelled while its agent started`, and the item left the Start Queue as interrupted. The
   same could happen to a merge, to a step of Automatic Review, and to a Completion Report or a
   Rework that arrives from another Machine.
+- An item that arrives from the Main Machine together with new commits of the Base Branch starts
+  also if this computer is busy. Its start and `hub follow` could be in each other's way, and one
+  of them failed with `cannot lock ref 'refs/remotes/hub/main'`. They take turns now.
 - With `[ui] locale = "zh"`, the board's own warnings after a move, a Rework, an
   acceptance or unblocking are in Chinese too: uncommitted work in the worktree, the
   Definition of Ready and Definition of Done, Automatic Review, notifications, the Merge

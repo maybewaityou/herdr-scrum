@@ -22,7 +22,7 @@ use super::finalize::{branch_is_merged, rev_parse};
 use super::follow::{self, FastForward, count, fast_forward};
 use super::messages::Files;
 use super::messages::commits::{commits_of, tell};
-use super::worktree::configured_or_current_branch;
+use super::worktree::{CREATION_LIMIT, configured_or_current_branch, hold_worktrees};
 use crate::config::Config;
 use crate::domain::{JoinedBoard, ReceivedBase, SharedBoard};
 use crate::process;
@@ -159,6 +159,9 @@ fn take_over(
 ) -> anyhow::Result<FastForward> {
     let repo = repo_of(store, board.board_id)?;
     let to = Destination::Branch(&base.branch);
+    // An item that has just been dispatched may take in the same commits. Git only waits for a
+    // moment while another process changes a branch, and one of the two would fail.
+    let alone = hold_worktrees(&repo, CREATION_LIMIT)?;
     let received = match (bundle::receive(&repo, None, &base.commit, to), &base.file) {
         // The first time, it is only in the Bundle.
         (Err(BundleError::MissingCommits(_)), Some(name)) => {
@@ -171,6 +174,7 @@ fn take_over(
         }
         (received, _) => received,
     };
+    drop(alone);
     received?;
     fast_forward(&repo, &base.branch)
 }
