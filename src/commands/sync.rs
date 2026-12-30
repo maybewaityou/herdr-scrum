@@ -468,7 +468,7 @@ fn run_facilitator(
         store,
         board,
         &settings,
-        config.sprint.auto_close,
+        config,
         Timestamp::now(),
         &TimeZone::system(),
         agents,

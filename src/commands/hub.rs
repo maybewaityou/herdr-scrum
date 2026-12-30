@@ -7,13 +7,14 @@ use super::base_branches;
 use super::context::as_of;
 use super::watch::{self, ago};
 use crate::cli::{
-    HubArgs, HubCommand, HubConnectArgs, HubDisconnectArgs, HubNameArgs, HubReworkArgs,
-    HubStatusArgs,
+    HubArgs, HubAwayArgs, HubBackArgs, HubCommand, HubConnectArgs, HubDisconnectArgs, HubNameArgs,
+    HubReworkArgs, HubStatusArgs,
 };
 use crate::config::{Config, MachineConfig};
 use crate::domain::facilitator::format_lasted;
-use crate::domain::{HubLink, JoinedBoard, MessageStatus, Presence, SharedBoard};
+use crate::domain::{Away, HubLink, JoinedBoard, MessageStatus, Presence, SharedBoard};
 use crate::output;
+use crate::service::away::{ItemThere, SendAway, call_back, send_away};
 use crate::service::deliver_prompts;
 use crate::service::finished_elsewhere::{self, CleanedUp, Kept};
 use crate::service::hub::{self, HubStatus, NotStopped};
@@ -22,6 +23,7 @@ use crate::service::live_connection::{self, End, LiveState, LiveStatus};
 use crate::service::progress_back;
 use crate::service::received_rework;
 use crate::service::saved_progress;
+use crate::service::settling_since;
 use crate::service::watch::{BackgroundTimer, TimerStatus};
 use crate::store::Store;
 
@@ -33,6 +35,8 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::Status(args) => status(args),
         HubCommand::Invite(args) => invite(args),
         HubCommand::Revoke(args) => revoke(args),
+        HubCommand::Away(args) => away(&args),
+        HubCommand::Back(args) => back(&args),
         HubCommand::Disconnect(args) => disconnect(&args),
         HubCommand::Follow(args) => base_branches::run(args),
         HubCommand::CleanUp => clean_up(),
@@ -356,6 +360,18 @@ fn print_machines(link: &HubLink, config: &Config) {
                 .map(|settings| format!("  {settings}"))
                 .unwrap_or_default(),
         );
+        if let Some(away) = machine.away {
+            println!("    {:<name$}  {}", "", away_text(&machine.name, away));
+        }
+        let settings = config.machine(&machine.name);
+        if let Some(since) = settling_since(link, &settings, &machine.name, now) {
+            let since = as_of(since);
+            println!(
+                "    {:<name$}  back since {since}: the queue chooses it again after 5 minutes \
+                 online",
+                ""
+            );
+        }
         if let Some(late) = late_text(link, &machine.name, now) {
             println!("    {:<name$}  {late}", "");
         }
@@ -369,8 +385,22 @@ pub(super) fn settings_text(settings: &MachineConfig) -> Option<String> {
     let excluded = (!settings.assign).then(|| "no new items".to_string());
     let limit = settings.max_difficulty;
     let limit = limit.map(|limit| format!("up to {limit}"));
-    let texts: Vec<String> = priority.into_iter().chain(limit).chain(excluded).collect();
+    let hand_over = settings.hand_over_after();
+    let hand_over = hand_over.map(|after| format!("hands over after {}", format_lasted(after)));
+    let texts = priority.into_iter().chain(limit).chain(excluded);
+    let texts: Vec<String> = texts.chain(hand_over).collect();
     (!texts.is_empty()).then(|| texts.join(", "))
+}
+
+/// Since when a Machine is away, and what that means for the items that it has.
+fn away_text(name: &str, away: Away) -> String {
+    let since = as_of(away.since);
+    let back = format!("`herdr-scrum hub back {name}`");
+    if away.keep {
+        format!("away since {since}: it finishes what it has and gets no new items until {back}")
+    } else {
+        format!("away since {since}: it gets no items until {back}")
+    }
 }
 
 /// What there is to say about a Machine that is online, and late because it has no Live
@@ -421,6 +451,10 @@ fn status_json(status: Option<&HubStatus>, config: &Config) -> serde_json::Value
                 "priority": settings.rank(),
                 "assign": settings.assign,
                 "max_difficulty": settings.max_difficulty,
+                "hand_over_after_mins": settings.hand_over_after_mins,
+                "away": machine.away.map(away_json),
+                "back_since": settling_since(link, &settings, &machine.name, now)
+                    .map(|at| at.to_string()),
                 "without_live_connection_since": link
                     .late_since(&machine.name, now)
                     .map(|at| at.to_string()),
@@ -494,6 +528,98 @@ fn invite(args: HubNameArgs) -> anyhow::Result<()> {
             "warning: the address of the hub in this code leads to this computer only; for \
              another one, connect this computer with an address that both can reach"
         );
+    }
+    Ok(())
+}
+
+fn away_json(away: Away) -> serde_json::Value {
+    serde_json::json!({ "since": away.since.to_string(), "keep": away.keep })
+}
+
+/// Show what becomes of the items of a Machine, ask if any goes on elsewhere, and send it away.
+fn away(args: &HubAwayArgs) -> anyhow::Result<()> {
+    let mut store = open()?;
+    let config = Config::load();
+    let plan = SendAway::of(&store, &config, &args.name)?;
+    // Not to stdout, which is for the result.
+    for (text, items) in plan.groups(args.keep, as_of) {
+        eprintln!("{text}");
+        for item in items {
+            eprintln!("  {item}");
+        }
+    }
+    for text in plan.rest(args.keep) {
+        eprintln!("{text}");
+    }
+    if !args.keep && !args.yes && plan.hands_over() {
+        confirm_away(&args.name)?;
+    }
+
+    let sent = send_away(&mut store, &config, &args.name, args.keep)?;
+    if args.json {
+        let since = store.hub()?.and_then(|link| link.away(&args.name));
+        let names = |items: &[ItemThere]| items.iter().map(ItemThere::name).collect::<Vec<_>>();
+        let json = serde_json::json!({
+            "machine": args.name,
+            "away": since.map(away_json),
+            "handed_over": sent.handed_over,
+            "staying": sent.staying,
+            "in_review": names(&plan.reported),
+            "waiting_for_it": names(&plan.waiting),
+        });
+        println!("{}", serde_json::to_string_pretty(&json)?);
+    } else {
+        let name = &args.name;
+        println!("{name} is away; `herdr-scrum hub back {name}` says that it is back");
+        if !sent.handed_over.is_empty() {
+            let items = sent.handed_over.join(", ");
+            println!("on their way to another machine: {items}");
+        }
+        if !args.keep && !sent.staying.is_empty() {
+            let items = sent.staying.join(", ");
+            println!("no other machine could go on with these, so they stay there: {items}");
+        }
+        for (item, saved) in &sent.saved {
+            println!("{item}: {saved}");
+        }
+    }
+    for warning in &sent.progress.warnings {
+        eprintln!("warning: {warning}");
+    }
+    if !sent.is_seen_to {
+        eprintln!("warning: {TIMER_WARNING}");
+    }
+    Ok(())
+}
+
+fn confirm_away(name: &str) -> anyhow::Result<()> {
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() || !output::stderr().is_terminal() {
+        bail!(
+            "{name} stays as it is: confirm it in a terminal, or pass --yes; `--keep` leaves the \
+             items there"
+        );
+    }
+    eprint!("Send {name} away? [y/N] ");
+    output::stderr().flush()?;
+    let mut answer = String::new();
+    stdin.read_line(&mut answer).context("read the answer")?;
+    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        bail!("{name} stays as it is");
+    }
+    Ok(())
+}
+
+fn back(args: &HubBackArgs) -> anyhow::Result<()> {
+    let (mut store, name) = (open()?, &args.name);
+    let was_away = call_back(&mut store, name)?;
+    if args.json {
+        let json = serde_json::json!({ "machine": name, "was_away": was_away });
+        println!("{}", serde_json::to_string_pretty(&json)?);
+    } else if was_away {
+        println!("{name} is back and gets items again");
+    } else {
+        println!("{name} was not away");
     }
     Ok(())
 }

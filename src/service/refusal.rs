@@ -89,6 +89,24 @@ pub enum Refusal {
     #[error("{}", Self::excluded(.machine))]
     MachineExcluded { machine: String },
 
+    /// The human has sent it away, see [`away`](super::away).
+    #[error("{machine} has been away for {} and gets no new items", format_lasted(*.lasted))]
+    MachineAway {
+        machine: String,
+        lasted: SignedDuration,
+    },
+
+    /// The item was assigned to it before that.
+    #[error(
+        "{key} cannot be started on {machine}, which has been away for {}",
+        format_lasted(*.lasted)
+    )]
+    StartAway {
+        key: String,
+        machine: String,
+        lasted: SignedDuration,
+    },
+
     /// The item was assigned to it before that, or it is this computer.
     #[error(
         "{key} cannot be started on {machine}, which gets no new items: \

@@ -38,6 +38,7 @@ pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
         Modal::ItemDetail => Text(view.item_detail.as_ref().unwrap().scroll.get()),
         Modal::PendingDone => Text(view.done_scroll.get()),
         Modal::PromptPreview => Text(view.prompt_preview.as_ref().unwrap().scroll.get()),
+        Modal::Away => Text(view.away.as_ref().unwrap().scroll.get()),
         Modal::ReworkForm => Text(view.rework_form.as_ref().unwrap().scroll.get()),
         Modal::FollowUps => List(
             view.selected_follow_up().unwrap(),

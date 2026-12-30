@@ -251,6 +251,7 @@ TUI item actions mirror the CLI:
 | `item edit` | `e` |
 | `item edit --machine` / `--clear-machine` | `M` (also for all marked items; choose a machine, type the name of a new one unless there is a [hub](machines.md#assign-items), or cancel the assignment) |
 | `item take-back` | `M` on an item that is [at another machine](machines.md#take-an-item-back); asks first |
+| `hub away` / `hub back` | `Ctrl-O` in the list of `M`, on the [machine that leaves](machines.md#take-a-machine-with-you) or is back; asks first |
 | `item move` | `m` (only legal transitions are listed) |
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |

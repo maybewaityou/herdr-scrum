@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 use std::process::Command;
 
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
+
 use super::arrived_reports;
 use super::warnings as own_warnings;
 use crate::config::{Config, NotificationsConfig};
@@ -104,6 +107,14 @@ fn try_announce(
         }
     }
     Ok(())
+}
+
+/// The local time, with the day unless it is today.
+pub fn as_of(at: Timestamp) -> String {
+    let at = at.to_zoned_datetime(TimeZone::system());
+    let is_today = at.date() == ZonedDateTime::now().date();
+    let format = if is_today { "%H:%M" } else { "%Y-%m-%d %H:%M" };
+    at.strftime(format).to_string()
 }
 
 /// `herdr-scrum`, or `herdr-scrum · <board>`.

@@ -1,5 +1,6 @@
 //! Which Machines get which new items: in the settings of the Main Machine, the human can exclude
 //! one (`[machines.NAME] assign = false`), or say how hard its items may be (`max_difficulty`).
+//! And they can [send one away](super::away) for a while.
 //!
 //! The store does not know the settings. So whoever assigns an item, or starts one, asks here
 //! first. What is at work on a Machine already goes on, whatever the settings say now and however
@@ -8,52 +9,71 @@
 
 use std::collections::BTreeMap;
 
+use jiff::{SignedDuration, Timestamp};
+
 use super::planner::SprintPlan;
 use super::refusal::Refusal;
 use crate::config::Config;
-use crate::domain::{Board, Difficulty, Item, NewItem};
+use crate::domain::{Board, Difficulty, HubLink, Item, NewItem};
 use crate::store::{ItemEdit, Store, StoreError};
 
 /// Refuse to create an item that is assigned to a Machine which does not take it.
-pub fn guard_new_item(config: &Config, new: &NewItem) -> Result<(), Refusal> {
-    match new.machine.as_deref().map(str::trim) {
-        Some(machine) => {
-            let title = format!("\"{}\"", new.title.trim());
-            guard_takes(config, &title, new.difficulty, machine)
-        }
-        None => Ok(()),
+pub fn guard_new_item(store: &Store, config: &Config, new: &NewItem) -> anyhow::Result<()> {
+    if let Some(machine) = new.machine.as_deref().map(str::trim) {
+        let title = format!("\"{}\"", new.title.trim());
+        guard_takes(store, config, &title, new.difficulty, machine)?;
     }
+    Ok(())
 }
 
 /// Refuse to assign the `item`, which has this `difficulty` from then on, to a Machine that does
 /// not take it. If it is assigned to that already, nothing changes.
 fn guard_assignable(
+    store: &Store,
     config: &Config,
     item: &Item,
     difficulty: Option<Difficulty>,
     to: Option<&str>,
-) -> Result<(), Refusal> {
+) -> anyhow::Result<()> {
     match to.map(str::trim) {
         Some(machine) if item.machine.as_deref() != Some(machine) => {
-            guard_takes(config, &item.key, difficulty, machine)
+            guard_takes(store, config, &item.key, difficulty, machine)
         }
         _ => Ok(()),
     }
 }
 
-/// Whether a Machine takes an item of this difficulty, or without any, that nobody has worked on
-/// there. The `item` is what a refusal calls it.
 fn guard_takes(
+    store: &Store,
     config: &Config,
     item: &str,
     difficulty: Option<Difficulty>,
     machine: &str,
-) -> Result<(), Refusal> {
+) -> anyhow::Result<()> {
+    match why_not_taken(store, config, item, difficulty, machine)? {
+        Some(refusal) => Err(refusal.into()),
+        None => Ok(()),
+    }
+}
+
+/// Why a Machine does not take an item of this difficulty, or without any, that nobody has worked
+/// on there. `None` if it does. The `item` is what a refusal calls it.
+fn why_not_taken(
+    store: &Store,
+    config: &Config,
+    item: &str,
+    difficulty: Option<Difficulty>,
+    machine: &str,
+) -> Result<Option<Refusal>, StoreError> {
     if !config.machine(machine).assign {
         let machine = machine.to_string();
-        return Err(Refusal::MachineExcluded { machine });
+        return Ok(Some(Refusal::MachineExcluded { machine }));
     }
-    guard_difficulty(config, item, difficulty, machine)
+    if let Some(lasted) = away_for(store.hub()?.as_ref(), machine) {
+        let machine = machine.to_string();
+        return Ok(Some(Refusal::MachineAway { machine, lasted }));
+    }
+    Ok(guard_difficulty(config, item, difficulty, machine).err())
 }
 
 fn guard_difficulty(
@@ -75,6 +95,13 @@ fn guard_difficulty(
     }
 }
 
+/// For how long the Machine has been away, if it is.
+fn away_for(link: Option<&HubLink>, machine: &str) -> Option<SignedDuration> {
+    let away = link?.away(machine)?;
+    // The clock may have been set back.
+    Some(Timestamp::now().duration_since(away.since)).map(|lasted| lasted.max(SignedDuration::ZERO))
+}
+
 /// Assign the items to `machine`, or to none: all of them, or none if one is refused.
 pub fn assign_items(
     store: &mut Store,
@@ -85,7 +112,7 @@ pub fn assign_items(
 ) -> anyhow::Result<()> {
     for key in keys {
         if let Some(item) = store.get_item(board.id, key)? {
-            guard_assignable(config, &item, item.difficulty, machine)?;
+            guard_assignable(store, config, &item, item.difficulty, machine)?;
         }
     }
     Ok(store.assign_items(board.id, keys, machine)?)
@@ -101,10 +128,13 @@ pub fn copy_item(
     key: &str,
 ) -> anyhow::Result<(Item, Option<Refusal>)> {
     let item = store.get_item(from.id, key)?;
-    let refusal = item.and_then(|item| {
-        let machine = item.machine.as_deref()?;
-        guard_takes(config, &item.key, item.difficulty, machine).err()
-    });
+    let refusal = match item
+        .as_ref()
+        .and_then(|item| Some((item, item.machine.as_deref()?)))
+    {
+        Some((item, machine)) => why_not_taken(store, config, &item.key, item.difficulty, machine)?,
+        None => None,
+    };
     let copy = match refusal {
         Some(_) => store.copy_item_unassigned(from.id, to.id, key)?,
         None => store.transfer_item(from.id, to.id, key, true)?,
@@ -123,7 +153,7 @@ pub fn update_item(
     if let Some(to) = &edit.machine
         && let Some(item) = store.get_item(board.id, key)?
     {
-        guard_assignable(config, &item, edit.difficulty, to.as_deref())?;
+        guard_assignable(store, config, &item, edit.difficulty, to.as_deref())?;
     }
     Ok(store.update_item(board.id, key, edit)?)
 }
@@ -139,26 +169,28 @@ pub fn guard_plan_machines(
     let (new, reused) = (plan.new_items(), plan.reused_items());
     store.guard_plan_machines(board.id, &new, &reused)?;
     for item in &new {
-        guard_new_item(config, item)?;
+        guard_new_item(store, config, item)?;
     }
     for reused in &reused {
         if let Some(item) = store.get_item(board.id, &reused.key)? {
             let difficulty = reused.difficulty.unwrap_or(item.difficulty);
-            guard_assignable(config, &item, difficulty, reused.machine.as_deref())?;
+            guard_assignable(store, config, &item, difficulty, reused.machine.as_deref())?;
         }
     }
     Ok(())
 }
 
 /// The Machines that a plan can name, each with its Difficulty Limit: those that the board knows,
-/// without the excluded ones.
+/// without the excluded ones and those that are away.
 pub fn assignable_machines(
     store: &Store,
     board: &Board,
     config: &Config,
 ) -> Result<BTreeMap<String, Option<Difficulty>>, StoreError> {
+    let link = store.hub()?;
+    let is_away = |name: &str| away_for(link.as_ref(), name).is_some();
     let known = store.known_machines(board.id)?.into_iter();
-    let machines = known.filter_map(|name| {
+    let machines = known.filter(|name| !is_away(name)).filter_map(|name| {
         let settings = config.machine(&name);
         settings.assign.then_some((name, settings.max_difficulty))
     });
@@ -172,6 +204,20 @@ pub(super) fn guard_start_on(config: &Config, item: &Item, machine: &str) -> Res
         return Err(Refusal::StartExcluded { key, machine });
     }
     guard_difficulty(config, &item.key, item.difficulty, machine)
+}
+
+/// Refuse to start the item `key` on `machine` while that is away. One that waits for it in the
+/// Start Queue goes on waiting.
+pub(super) fn guard_not_away(link: &HubLink, key: &str, machine: &str) -> Result<(), Refusal> {
+    let Some(lasted) = away_for(Some(link), machine) else {
+        return Ok(());
+    };
+    let (key, machine) = (key.to_string(), machine.to_string());
+    Err(Refusal::StartAway {
+        key,
+        machine,
+        lasted,
+    })
 }
 
 #[cfg(test)]
@@ -228,6 +274,28 @@ mod tests {
         // Without the setting, everything is as ever.
         let config = Config::default();
         assign_items(&mut store, &board, &config, &both, Some("vps")).expect("assign");
+    }
+
+    #[test]
+    fn a_machine_that_is_away_gets_no_items_until_it_is_back() {
+        let (mut store, board, config) = demo();
+        let first = ["S-1".to_string()];
+        assign_items(&mut store, &board, &config, &first, Some("air")).expect("assign");
+        for keep in [false, true] {
+            store.send_away("m_air", keep, &[], "claude").expect("away");
+            let both = ["S-1", "S-2"].map(str::to_string);
+            let refused = assign_items(&mut store, &board, &config, &both, Some("air"));
+            let why = "air has been away for 0m and gets no new items";
+            assert_eq!(refused.expect_err("away").to_string(), why);
+            assert_eq!(machine(&store, &board, "S-2"), None);
+            let kept = assign_items(&mut store, &board, &config, &first, Some("air"));
+            kept.expect("it stays as it is");
+            let names = assignable_machines(&store, &board, &config).expect("machines");
+            assert!(!names.contains_key("air"), "{names:?}");
+        }
+        store.is_back("m_air").expect("back");
+        let second = ["S-2".to_string()];
+        assign_items(&mut store, &board, &config, &second, Some("air")).expect("assign");
     }
 
     #[test]
@@ -373,6 +441,14 @@ mod tests {
             assert_eq!(copy.machine.as_deref(), machine);
             assert_eq!(refusal.map(|refusal| refusal.to_string()), why);
         }
+        store.send_away("m_vps", true, &[], "claude").expect("away");
+        let copied = copy_item(&mut store, &Config::default(), &board, &other, "S-1");
+        let (copy, refusal) = copied.expect("copy");
+        let why = "vps has been away for 0m and gets no new items";
+        assert_eq!(
+            (copy.machine, refusal.expect("why").to_string()),
+            (None, why.to_string())
+        );
         let first = machine(&store, &board, "S-1");
         assert_eq!(first.as_deref(), Some("vps"), "the other one stays");
     }

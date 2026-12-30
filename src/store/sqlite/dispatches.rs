@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::error::StoreError;
+use super::hand_over::goes_on_at;
 use super::hub::hub_link;
 use super::items::{mark_always_worktree, query_item};
 use super::machines::{assign_chosen, assign_in_tx};
@@ -315,6 +316,7 @@ impl Handling<'_> {
             None => false,
         };
         end_queued_start(tx, &item, new.turn)?;
+        goes_on_at(tx, item.id, &machine.name)?;
         let now = now_rfc3339();
         if is_chosen {
             assign_chosen(tx, &item, &machine.name, &now)?;
@@ -337,8 +339,10 @@ impl Handling<'_> {
         let id = send_in_tx(tx, &message)?;
         tx.execute(
             "INSERT INTO dispatch
-               (id, item_id, machine_id, machine, base_branch, base_commit, dispatched_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+               (id, item_id, machine_id, machine, base_branch, base_commit, dispatched_at,
+                is_chosen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                     ?8 OR EXISTS (SELECT 1 FROM dispatch WHERE id = ?9 AND is_chosen))",
             params![
                 id,
                 item.id,
@@ -346,7 +350,9 @@ impl Handling<'_> {
                 machine.name,
                 base.branch,
                 base.commit,
-                now
+                now,
+                is_chosen,
+                new.replaces
             ],
         )?;
         open_dispatch(tx, item.id)?.ok_or(StoreError::DispatchOver(id))

@@ -14,9 +14,10 @@ use crate::store::migrations::{SCHEMA_VERSION, schema_version};
 /// take in a Completion Report, and how far the work on an item has come elsewhere. With that
 /// in it, a copy would differ from the one before although the board does not, and be sent
 /// because of that.
-const LEFT_OUT: [&str; 6] = [
+const LEFT_OUT: [&str; 7] = [
     "shared_board",
     "joined_board",
+    "hand_over",
     "report_attempt",
     "saved_progress",
     "sent_progress",
