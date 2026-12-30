@@ -758,6 +758,7 @@ fn an_item_is_dispatched_once_although_the_command_is_killed_again_and_again() {
     let starting = |key: &str| machines.show(key)["dispatch"].is_object();
     let keys = ["S-1", "S-2", "S-3"];
     let mut in_the_middle = 0;
+    let mut timer_in_the_middle = 0;
     let mut done = false;
     for index in 0..60 {
         let before = hub.requests().len();
@@ -767,13 +768,14 @@ fn an_item_is_dispatched_once_although_the_command_is_killed_again_and_again() {
             done = true;
             break;
         }
-        // The first ones cannot be done before the test notices how far they are.
-        if index < 4 {
+        // None can be done before the test kills it, until the timer has been killed twice. How
+        // many commands come before the timer depends on the computer.
+        if timer_in_the_middle < 2 {
             hub.hold("messages.send");
         }
         // The background timer goes on where there is nothing left to dispatch.
         let mut process = if left.is_empty() {
-            Process::start(mac.command(&["sync"]))
+            Process::start(mac.start(&mac.job()))
         } else {
             let args = [&["item", "start"], &left[..], &start[5..]].concat();
             Process::start(mac.command(&args))
@@ -785,7 +787,10 @@ fn an_item_is_dispatched_once_although_the_command_is_killed_again_and_again() {
                 || hub.requests().len() > before + index / 4
         });
         sleep(Duration::from_millis(index as u64 * 7 % 40));
-        in_the_middle += usize::from(!process.has_ended());
+        if !process.has_ended() {
+            in_the_middle += 1;
+            timer_in_the_middle += usize::from(left.is_empty());
+        }
         drop(process);
         hub.stop_holding("messages.send");
         for key in keys {
@@ -796,12 +801,10 @@ fn an_item_is_dispatched_once_although_the_command_is_killed_again_and_again() {
                 shown["dispatch"].is_object()
             );
         }
-        if left.is_empty() {
-            machines.tick();
-        }
     }
     assert!(done, "{:?}", machines.starts());
     assert!(in_the_middle > 2, "{in_the_middle}");
+    assert!(timer_in_the_middle > 1, "{timer_in_the_middle}");
     machines.tick();
     let mut starts: Vec<_> = machines.starts().iter().map(key).collect();
     starts.sort_unstable();
