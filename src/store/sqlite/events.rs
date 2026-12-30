@@ -157,29 +157,29 @@ impl Store {
         )?;
         Ok(())
     }
+
+    /// Test helper: have the last event of an item be from `at`.
+    #[cfg(test)]
+    pub fn backdate_last_event(&self, item_id: i64, at: &str) {
+        let update = "UPDATE item_event SET at = ?2
+                      WHERE id = (SELECT MAX(id) FROM item_event WHERE item_id = ?1)";
+        let updated = self.conn.execute(update, params![item_id, at]);
+        assert_eq!(updated.expect("backdate"), 1);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use crate::domain::Item;
     use crate::store::sqlite::test_support::*;
-
-    /// Have the last event of `item` be from `at`.
-    fn backdate_last_event(store: &Store, item: &Item, at: &str) {
-        let update = "UPDATE item_event SET at = ?2
-                      WHERE id = (SELECT MAX(id) FROM item_event WHERE item_id = ?1)";
-        let updated = store.conn.execute(update, params![item.id, at]);
-        assert_eq!(updated.expect("backdate"), 1);
-    }
 
     #[test]
     fn a_status_counts_from_the_last_event_that_changed_it() {
         let mut store = store();
         let board = board(&mut store);
         let item = item_in_review(&mut store, board.id, "work");
-        backdate_last_event(&store, &item, "2026-12-01T08:00:00Z");
+        store.backdate_last_event(item.id, "2026-12-01T08:00:00Z");
         let since = |store: &Store| {
             let since = store.status_since(board.id).expect("since");
             since.get(&item.id).map(Timestamp::to_string)
@@ -201,7 +201,7 @@ mod tests {
             (Status::Review, "2026-12-04T08:00:00Z"),
         ] {
             store.move_item(board.id, &item.key, status).expect("move");
-            backdate_last_event(&store, &item, at);
+            store.backdate_last_event(item.id, at);
             assert_eq!(since(&store).as_deref(), Some(at), "{status}");
         }
         store

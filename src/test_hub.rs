@@ -560,7 +560,8 @@ impl TestHub {
         });
     }
 
-    /// Have each request for `procedure` be on its way for so long. Others do not wait for it.
+    /// Have each request for `procedure` be on its way for so long, one that [`Self::hold`] has
+    /// kept once it goes on. Others do not wait for it.
     pub fn set_slow(&self, procedure: &str, by: Duration) {
         self.state().slow.insert(procedure.to_string(), by);
     }
@@ -734,11 +735,6 @@ struct Refusal(u16, &'static str, Value);
 fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
     let request = read(&stream)?;
     let mut shared = state.lock().expect("the state");
-    if let Some(slow) = shared.slow.get(&request.procedure).copied() {
-        drop(shared);
-        thread::sleep(slow);
-        shared = state.lock().expect("the state");
-    }
     let mut held_by = None;
     while let Some(held) = shared.held.get_mut(&request.procedure) {
         if held_by.is_none() {
@@ -759,6 +755,11 @@ fn serve(state: &Mutex<State>, mut stream: TcpStream) -> std::io::Result<()> {
         if shared.is_closing {
             return Ok(());
         }
+    }
+    if let Some(slow) = shared.slow.get(&request.procedure).copied() {
+        drop(shared);
+        thread::sleep(slow);
+        shared = state.lock().expect("the state");
     }
     shared.requests.push(request.procedure.clone());
     shared.asked_at.push(Instant::now());

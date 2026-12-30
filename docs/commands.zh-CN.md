@@ -269,7 +269,7 @@ herdr-scrum doctor
 
 状态机是严格的:`Ready → In Progress → Review → Done`。
 
-`item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 做同样的事,但 Review 和 Done 列除外:[看板用自己的顺序排列它们](board.zh-CN.md#列)。`item list` 在这两列仍按 rank 排列。
+`item move --to STATUS --key KEY ...` 在同一个 SQLite 事务中移动多个工作项;只要有一个非法流转,整批都会回滚。`item rank` 在相同的状态 + 优先级组内排序(`--top` 或 `--after KEY`),TUI 的 `[` / `]` 在 Backlog 里、以及对 Ready 里没有排队的工作项做同样的事。其余的,[看板用自己的顺序排列](board.zh-CN.md#列),`item list` 仍按 rank 排列。
 
 ### 过滤列表
 

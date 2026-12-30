@@ -73,11 +73,11 @@ fn what_an_action_came_to() {
             ["archived 1 item(s)", "已归档 1 个工作项"],
         ),
         (
-            "S-2",
+            "S-1",
             &[Char('[')],
             [
-                "S-2 is already at the top of its priority group",
-                "S-2 已在同一优先级组的最上面",
+                "S-1 is already at the top of its priority group",
+                "S-1 已在同一优先级组的最上面",
             ],
         ),
         (
