@@ -92,6 +92,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | A [message](machines.md#messages-between-machines) between your machines was changed on its way, refused by the hub, or has lost its file | `[notifications] enabled` |
 | What [another machine has finished](machines.md#what-another-machine-has-finished) has to wait, or cannot be used | `[notifications] enabled` |
 | The items of a machine that is [away](machines.md#take-a-machine-with-you), or [offline for too long](machines.md#when-a-machine-is-offline-for-too-long), were handed over to others | `[notifications] enabled` |
+| A main machine is too old to know that this computer [is away](machines.md#say-it-on-the-machine-itself) | `[notifications] enabled` |
 | Nobody goes on with an item that was [returned to another machine](machines.md#return-an-item-for-rework) | `[notifications] enabled` |
 | An item of another machine [is finished](machines.md#when-the-item-is-finished), but its worktree or branch stays on this computer | `[notifications] enabled` |
 | What you [wrote to an agent on another machine](machines.md#write-to-an-agent-there) was not delivered | `[notifications] enabled` |

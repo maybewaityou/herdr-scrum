@@ -476,8 +476,21 @@ machine](#start-on-another-machine).
   there and only stops new items. An item that no other machine takes, mostly because of its
   difficulty, stays as well, and is finished there. `--json` returns `machine`, `away` (`since`,
   `keep`), `handed_over`, `staying`, `in_review` and `waiting_for_it` (keys, with the board if
-  several are shared). `hub back NAME` ends it; its JSON has `machine` and `was_away`. Both are
-  only for the main machine. A computer that shares no board refuses them.
+  several are shared). `hub back NAME` ends it; its JSON has `machine` and `was_away`. With a
+  name, both are only for the main machine. A computer that shares no board refuses them.
+- `hub away` without a name, on a computer that has joined the board of another one, says that this
+  computer leaves. It tells the main machines, waits for two minutes at most until they have taken
+  the items back and the hub has the last of the work, and only then says that the computer `can be
+  disconnected now`. `--keep` and `--yes` mean the same. If any item still needs this computer, it
+  fails after it has sent the newest state, and says why and what disconnecting comes to. `--json`
+  returns `machine`, `main_machines`, `can_disconnect`, `handed_over`, `not_ready`, `kept`,
+  `in_review` and `not_told` (main machines that hear of it only once the hub can be reached), also
+  when it fails. Each in `not_ready` has `item`, `main_machine`, `message`, `taken_back`,
+  `saved_as_of` and `reason`: `main_machine_offline`, `main_machine_too_old`, `timeout` (also if no
+  other machine takes the item), `hub_unreachable`, `agent_not_stopped` or `not_sent`. `hub back`
+  without a name ends it; its JSON has `machine`, `told` and `not_told`. `said_away_at` in `hub
+  status --json` is since when this computer is away by its own word. On a computer that is only a
+  main machine both are refused, because its boards stand still without it.
 - `[machines.NAME] hand_over_after_mins` does the same by itself once the machine has been offline
   for that long, but only for items for which the queue chose it, and that another machine takes.
   Without it, items wait for their machine. Both are up to the user. The events are `taken_back` and, once the item goes on,
@@ -639,8 +652,10 @@ accepting the item it was found on. Agents leave them; the human decides about t
   the same status and priority. Items in other groups are unaffected.
 - The TUI uses `[` / `]` for the same reordering with the neighbouring item in
   the same status + priority group, but only in Backlog, and in Ready among the
-  items that are not in the start queue. The board shows the rest in its own way:
-  - Ready has what is being started on top, then the start queue, then the others.
+  items that are not in the start queue: those whose start failed among themselves,
+  and the others among themselves. The board shows the rest in its own way:
+  - Ready has what waits for the human on top, because its start failed, then what is
+    being started, then the start queue, then the others.
   - In Progress and Blocked have what waits for the human on top, then the others,
     each by when the item came to the column, the earliest first.
   - Review goes by what is dealt with first: being merged, waiting for the human,
@@ -935,8 +950,8 @@ in one SQLite transaction.
 | `hub status [--json]` | The machines that are connected through a hub, and whether this one can reach it (read-only) |
 | `hub connect CODE\|-` | Connect this computer; `-` reads the code from stdin; adds the live connection if the background timer is installed; only when the user asks |
 | `hub invite NAME` | Register another machine and print its connection code, once; leave it to the user |
-| `hub away NAME [--keep] [--yes] [--json]` | [Take another machine out](#machines) for a while and hand its unfinished items over; only when the user asks |
-| `hub back NAME [--json]` | Say that it is back; only when the user asks |
+| `hub away [NAME] [--keep] [--yes] [--json]` | [Take another machine out](#machines) for a while, or this one without a name, and hand its unfinished items over; only when the user asks |
+| `hub back [NAME] [--json]` | Say that it is back; only when the user asks |
 | `hub revoke NAME` | Remove another machine; only when the user asks |
 | `hub disconnect [--force]` | Delete the token and the key of this computer, and remove the live connection; `--force` gives up the items from other machines; only when the user asks |
 | `hub run` | The live connection, which launchd or systemd runs; agents must not run it |

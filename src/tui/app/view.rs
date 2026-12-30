@@ -382,9 +382,13 @@ pub enum Place {
     Review(ReviewPlace),
 }
 
-/// Where an item stands in the Ready column: in the order in which the items start.
+/// Where an item stands in the Ready column: what needs the human first, then the rest in the
+/// order in which the items start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReadyPlace {
+    /// It does not start without the human, because its last start has failed. That took it out
+    /// of the Start Queue, so the human decides about the order here, too.
+    YourTurn,
     /// Its agent is being started, on this computer or at another Machine.
     Starting,
     /// In the Start Queue, and it waits for nothing but room.
@@ -396,7 +400,7 @@ pub enum ReadyPlace {
     },
     /// In the Start Queue with this number, but it also waits for other items or for a Machine.
     WaitsForMore(usize),
-    /// Not in the Start Queue. Only here the human decides about the order.
+    /// Not in the Start Queue. The human decides about the order.
     NotQueued,
 }
 
@@ -1052,6 +1056,10 @@ impl BoardView {
             || queued.is_some_and(QueuedStart::is_starting)
         {
             return ReadyPlace::Starting;
+        }
+        // Not `turns`, for the same reason as in Review.
+        if self.your_turns.contains(&item.key) {
+            return ReadyPlace::YourTurn;
         }
         let Some(queued) = queued else {
             return ReadyPlace::NotQueued;

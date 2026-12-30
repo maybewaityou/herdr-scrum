@@ -6,9 +6,9 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use super::test_support::*;
 use super::view::BoardColumn;
 use super::{App, SpawnKind};
-use crate::domain::dispatch::{NewDispatch, StartPayload};
+use crate::domain::dispatch::{DispatchEnd, NewDispatch, StartPayload};
 use crate::domain::machine_choice::Lack;
-use crate::domain::{NewItem, QueuedStart, ReworkBy, Status};
+use crate::domain::{Message, NewItem, QueuedStart, ReworkBy, Status};
 use crate::store::{ItemFilter, NewQueuedStart, NewRework, SprintFilter, connect_to_sample_hub};
 use crate::test_dispatch::TestDispatch;
 
@@ -249,6 +249,91 @@ fn the_selection_stays_on_its_item_when_the_queue_goes_on() {
     }
 }
 
+/// Put an item in the Start Queue, unless it is there already, and let its start fail.
+fn fail_start(app: &mut App, key: &str) {
+    if !app.view.queued_starts.contains_key(&id(app, key)) {
+        queue_start(app, key);
+    }
+    let item = app.store.get_item(app.board.id, key).expect("look up");
+    let queued = app.store.queued_start(&item.expect("an item"));
+    let queued = queued.expect("read").expect("in the queue");
+    let failed = app.store.fail_queued_start(queued.id, "setup failed");
+    assert!(failed.expect("fail"));
+    app.reload();
+}
+
+fn queue_start(app: &mut App, key: &str) {
+    let request = NewQueuedStart {
+        agent: "claude",
+        agent_args: None,
+        limit: Some(1),
+    };
+    app.store
+        .queue_starts(app.board.id, &[key.to_string()], request)
+        .expect("queue");
+    app.reload();
+}
+
+#[test]
+fn what_could_not_be_started_is_on_top_of_ready_until_it_is_started_again() {
+    let mut app = queue();
+    app.prepare_frame();
+    app.select_item("S-6");
+    // The last one of the queue, and the last one of the column.
+    for key in ["S-6", "S-1"] {
+        fail_start(&mut app, key);
+    }
+    // They go by priority. S-2 has a higher one, but does not need the human. No worker is
+    // starting S-10, as the reload finds out.
+    let order = [
+        "S-6", "S-1", "S-8", "S-9", "S-5", "S-7", "S-4", "S-3", "S-2", "S-10",
+    ];
+    assert_eq!(keys(&mut app, Status::Ready), order);
+    assert_eq!(selected(&app), "S-6");
+
+    // It stays there while the human writes to an agent, but not while it is being started.
+    for (kind, first) in [
+        (SpawnKind::Prompt, ["S-6", "S-1"]),
+        (SpawnKind::Start, ["S-1", "S-6"]),
+        (SpawnKind::Dispatch, ["S-1", "S-6"]),
+    ] {
+        app.view.pending.insert("S-6".to_string(), kind.into());
+        let shown = keys(&mut app, Status::Ready);
+        assert_eq!(shown[..2], first, "{kind:?}");
+        assert_eq!(shown[2..], order[2..], "{kind:?}");
+        assert_eq!(selected(&app), "S-6");
+    }
+    app.view.pending.remove("S-6");
+    assert_eq!(keys(&mut app, Status::Ready), order);
+
+    // Back in the queue, it waits for studio again.
+    queue_start(&mut app, "S-6");
+    let order = [
+        "S-1", "S-8", "S-9", "S-5", "S-7", "S-4", "S-3", "S-6", "S-2", "S-10",
+    ];
+    assert_eq!(keys(&mut app, Status::Ready), order);
+    assert_eq!(selected(&app), "S-6");
+}
+
+#[test]
+fn what_another_machine_could_not_start_is_on_top_of_ready() {
+    let mut app = queue();
+    app.prepare_frame();
+    app.select_item("S-8");
+    fail_start(&mut app, "S-6");
+    let dispatch = app.store.open_dispatch(id(&app, "S-8")).expect("read");
+    let dispatch = dispatch.expect("a dispatch");
+    let end = DispatchEnd::NotStarted("setup failed".to_string());
+    let note = Message::verbatim("setup failed");
+    let failed = app
+        .store
+        .in_one_transaction(|it| it.dispatch_has_failed(&dispatch, &end, &note));
+    failed.expect("fail");
+    app.reload();
+    assert_eq!(keys(&mut app, Status::Ready)[..3], ["S-6", "S-8", "S-9"]);
+    assert_eq!(selected(&app), "S-8");
+}
+
 /// What the order depends on is read together with the items.
 #[test]
 fn a_board_that_is_opened_has_its_first_card_selected() {
@@ -313,9 +398,46 @@ fn bracket_keys_move_an_item_among_those_that_are_not_queued() {
 }
 
 #[test]
+fn bracket_keys_move_an_item_among_those_that_could_not_be_started() {
+    let mut app = ready(&[2, 2, 2, 2, 3]);
+    for key in ["S-2", "S-4", "S-5"] {
+        fail_start(&mut app, key);
+    }
+    let order = ["S-2", "S-4", "S-5", "S-1", "S-3"];
+    assert_eq!(keys(&mut app, Status::Ready), order);
+
+    // Among all items of this priority, S-3 is the one below S-2.
+    app.select_item("S-2");
+    press(&mut app, ']');
+    assert!(app.reload_requested && !app.view.status_is_error);
+    app.reload();
+    let moved = ["S-4", "S-2", "S-5", "S-1", "S-3"];
+    assert_eq!(keys(&mut app, Status::Ready), moved);
+    assert_eq!(selected(&app), "S-2");
+
+    // Neither past one of another priority, nor past one that does not need the human.
+    for (key, bracket, end) in [("S-2", ']', "bottom"), ("S-1", '[', "top")] {
+        app.reload_requested = false;
+        app.select_item(key);
+        press(&mut app, bracket);
+        let status = format!("{key} is already at the {end} of its priority group");
+        assert_eq!(app.view.status, status.as_str());
+        assert!(!app.reload_requested);
+    }
+
+    app.select_item("S-2");
+    press(&mut app, '[');
+    app.reload();
+    assert_eq!(keys(&mut app, Status::Ready), order);
+}
+
+#[test]
 fn the_swimlanes_have_these_orders_too() {
+    let mut failed = queue();
+    fail_start(&mut failed, "S-1");
     for (mut app, status) in [
         (queue(), Status::Ready),
+        (failed, Status::Ready),
         (
             since(Status::InProgress, &[(1, 3), (2, 1), (3, 2)]),
             Status::InProgress,

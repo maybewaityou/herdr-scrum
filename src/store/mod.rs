@@ -4,11 +4,11 @@ pub mod sqlite;
 pub use sqlite::{
     AgentStateUpdate, AgentSyncChange, ArrivedProgress, DueProgress, EntryVerdicts, FirstStep,
     HandOver, Handling, IncomingReport, ItemDependency, ItemEdit, ItemElsewhere, ItemFilter,
-    ItemTiming, KnownProgress, NewAgentLink, NewFinalize, NewJoin, NewMerge, NewQueuedStart,
-    NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere, OpenRework, ProgressElsewhere,
-    REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt, ReceivedRework, RecordedReport, ReorderTarget,
-    RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter, StartAt, Starting,
-    Store, StoreError, TakeOver, Unmerged, WentOn, WorkGoesOn,
+    ItemHere, ItemTiming, KnownProgress, NewAgentLink, NewFinalize, NewJoin, NewMerge,
+    NewQueuedStart, NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere, OpenRework,
+    ProgressElsewhere, REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt, ReceivedRework, RecordedReport,
+    ReorderTarget, RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter,
+    StartAt, Starting, Store, StoreError, TakeOver, Told, Unmerged, WentOn, WorkGoesOn,
 };
 #[cfg(test)]
 pub use sqlite::{

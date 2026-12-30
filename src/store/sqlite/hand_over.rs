@@ -23,7 +23,7 @@ use super::reviews::guard_unattended;
 use super::rework::{NewRework, return_in_tx};
 use super::take_back::{call_off, is_online, let_go};
 use super::{Store, now_rfc3339, rfc3339};
-use crate::domain::dispatch::Dispatch;
+use crate::domain::dispatch::{Dispatch, PROGRESS};
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{EventKind, Item, Message, QueuedStart, REPORT, event_note};
 
@@ -154,6 +154,12 @@ const UNFINISHED: &str = "i.archived_at IS NULL AND i.status IN ('ready', 'in_pr
                         AND m.from_machine = d.machine_id
                         AND json_extract(m.payload, '$.dispatch') = d.id)";
 
+/// SQL: how far the work of the Dispatch `?1` has come is here, but has not taken effect yet. Its
+/// file may still be on its way. If something is wrong with it, nobody knows whether it ever will.
+const HAS_NEWS: &str = "SELECT 1 FROM incoming_message
+     WHERE state = 'waiting' AND kind = ?2 AND note IS NULL AND from_machine = ?3
+       AND json_extract(payload, '$.dispatch') = ?1";
+
 /// The open Dispatches at a Machine of what is not finished there, with their items, in the order
 /// in which they were dispatched.
 fn unfinished(
@@ -198,13 +204,18 @@ fn to_hand_over(
     Ok(items)
 }
 
-/// See [`Store::hand_over`].
+/// See [`Store::hand_over`]. Only if it `waits_for_news`, an item can stay for now.
 fn hand_over_in_tx(
     tx: &Transaction<'_>,
     hand_over: HandOver<'_>,
+    waits_for_news: bool,
 ) -> Result<Vec<HandedOver>, StoreError> {
     let mut handed_over = Vec::new();
     for (item, open) in to_hand_over(tx, hand_over)? {
+        let news = params![open.id, PROGRESS, hand_over.machine_id];
+        if waits_for_news && tx.prepare_cached(HAS_NEWS)?.exists(news)? {
+            continue;
+        }
         // Nobody else is to be at work on one that is not in Review. If somebody is, the next step
         // tries again.
         if guard_unattended(tx, &item).is_ok() {
@@ -346,6 +357,34 @@ pub(super) fn goes_on_here(tx: &Transaction<'_>, item_id: i64) -> Result<(), Sto
 }
 
 impl Handling<'_> {
+    /// Record that the human has sent a Machine away, on this computer or on that one, and whether
+    /// they want to `keep` there what is not finished. If it was away already, it stays so since
+    /// then.
+    ///
+    /// Until the Machine is back, every step hands over what is not finished there, see
+    /// [`Store::hand_over`].
+    pub fn is_away(&self, machine_id: &str, keep: bool) -> Result<(), StoreError> {
+        self.0.execute(
+            "INSERT INTO away_machine (machine_id, since, keep) VALUES (?1, ?2, ?3)
+             ON CONFLICT (machine_id) DO UPDATE SET keep = excluded.keep",
+            params![machine_id, now_rfc3339(), keep],
+        )?;
+        Ok(())
+    }
+
+    /// Record that a Machine is back, whatever has kept it from getting new items. `false` if it
+    /// was not away.
+    pub fn is_back(&self, machine_id: &str) -> Result<bool, StoreError> {
+        let was_away = "DELETE FROM away_machine WHERE machine_id = ?1";
+        let was_away = self.0.execute(was_away, [machine_id])? > 0;
+        self.0.execute(
+            "UPDATE machine SET absent_since = NULL, absence_noticed_at = NULL, back_since = NULL
+             WHERE id = ?1 AND absent_since IS NOT NULL",
+            [machine_id],
+        )?;
+        Ok(was_away)
+    }
+
     /// Return an item from Review whose Machine is away, and have another one do the Rework.
     ///
     /// All that was done is in the Completion Report, so nothing is waited for.
@@ -385,15 +424,11 @@ impl Store {
         staying: &[i64],
         agent: &str,
     ) -> Result<Vec<HandedOver>, StoreError> {
-        let tx = self.write_tx()?;
-        tx.execute(
-            "INSERT INTO away_machine (machine_id, since, keep) VALUES (?1, ?2, ?3)
-             ON CONFLICT (machine_id) DO UPDATE SET keep = excluded.keep",
-            params![machine_id, now_rfc3339(), keep],
-        )?;
-        let handed_over = if keep {
-            Vec::new()
-        } else {
+        self.in_one_transaction(|handling| {
+            handling.is_away(machine_id, keep)?;
+            if keep {
+                return Ok(Vec::new());
+            }
             let hand_over = HandOver {
                 machine_id,
                 why: NotThere::Away,
@@ -401,29 +436,21 @@ impl Store {
                 staying,
                 agent,
             };
-            hand_over_in_tx(&tx, hand_over)?
-        };
-        tx.commit()?;
-        Ok(handed_over)
+            hand_over_in_tx(&handling.0, hand_over, false)
+        })
     }
 
-    /// Record that a Machine is back, whatever has kept it from getting new items. `false` if it
-    /// was not away.
+    /// See [`Handling::is_back`].
     pub fn is_back(&mut self, machine_id: &str) -> Result<bool, StoreError> {
-        let tx = self.write_tx()?;
-        let was_away = "DELETE FROM away_machine WHERE machine_id = ?1";
-        let was_away = tx.execute(was_away, [machine_id])? > 0;
-        tx.execute(
-            "UPDATE machine SET absent_since = NULL, absence_noticed_at = NULL, back_since = NULL
-             WHERE id = ?1 AND absent_since IS NOT NULL",
-            [machine_id],
-        )?;
-        tx.commit()?;
-        Ok(was_away)
+        self.in_one_transaction(|handling| handling.is_back(machine_id))
     }
 
     /// Take the items from a Machine that are not finished there, and put them into the Start
     /// Queue of their boards. The queue chooses other Machines for them.
+    ///
+    /// One of which something has just come that has yet to take effect stays for now. The Machine
+    /// may have sent that right before it was gone, and once the Dispatch is over, it has no
+    /// effect any more. The next call takes the item.
     ///
     /// Whoever calls this has to call `live_connection::wake` afterwards.
     pub fn hand_over(&mut self, hand_over: HandOver<'_>) -> Result<Vec<HandedOver>, StoreError> {
@@ -432,7 +459,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let tx = self.write_tx()?;
-        let handed_over = hand_over_in_tx(&tx, hand_over)?;
+        let handed_over = hand_over_in_tx(&tx, hand_over, true)?;
         tx.commit()?;
         Ok(handed_over)
     }
@@ -535,7 +562,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use crate::domain::dispatch::{NewDispatch, PROGRESS, STOP, StartPayload};
+    use crate::domain::dispatch::{NewDispatch, STOP, StartPayload};
     use crate::domain::{Board, Incoming, MachineRules, Status};
     use crate::store::sqlite::test_support::*;
     use crate::store::{NewQueuedStart, StartAt};
@@ -777,6 +804,35 @@ mod tests {
         );
         assert_eq!(away(&mut store), std::slice::from_ref(&dispatch.key));
         assert!(!waits(&store, &board, &dispatch.key));
+    }
+
+    /// Its message that it leaves came together with the newest state of its work.
+    #[test]
+    fn what_has_come_and_is_not_taken_in_yet_is_not_lost() {
+        let (mut store, board, dispatch) = mac();
+        let other = another(&mut store, &board);
+        let is_away = store.in_one_transaction(|handling| handling.is_away(MINI, false));
+        is_away.expect("away");
+        let mut payload = dispatch.payload();
+        payload["commit"] = json!("c1");
+        let news = message(&dispatch, PROGRESS, payload);
+        store.take_in_messages(&[news]).expect("take in");
+        let away = HandOver {
+            why: NotThere::Away,
+            ..offline(false)
+        };
+        let hand_over = |store: &mut Store| -> Vec<String> {
+            let handed_over = store.hand_over(away).expect("hand over");
+            handed_over.into_iter().map(|it| it.item.key).collect()
+        };
+        assert_eq!(hand_over(&mut store), std::slice::from_ref(&other.key));
+        assert_eq!(hand_over(&mut store), [""; 0]);
+        // Something is wrong with it, so it never is.
+        set(
+            &store,
+            "UPDATE incoming_message SET note = 'the file is gone'",
+        );
+        assert_eq!(hand_over(&mut store), [dispatch.key]);
     }
 
     #[test]

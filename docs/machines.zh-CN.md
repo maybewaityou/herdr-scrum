@@ -549,6 +549,34 @@ herdr-scrum hub back macbook-pro
 
 每个工作项的历史会写明从哪台机器转到哪台,接着哪一刻的进度。设了 `[notifications] enabled` 时会通知你一次。没有提交的改动太大、没有传过来时,两处都会说明它们只在原来那台机器上。无论怎样,原来的机器都保留自己的 worktree 和分支,它的 Agent 之后的报告不起作用。
 
+### 在要带走的机器上说
+
+也可以就在要带走的那台电脑上说,不写名称:
+
+```console
+$ herdr-scrum hub away
+These go on at another machine, which mac chooses if any can take them. Their agents here are stopped, and all that they have done is sent there first:
+  S-12
+macbook-pro gets no new items until it is back.
+Send macbook-pro away? [y/N] y
+waiting for mac, for two minutes at most
+S-12: handed over to mac
+handed over, with all that was done here: S-12
+macbook-pro is away and can be disconnected now; `herdr-scrum hub back` here says that it is back
+```
+
+它会告诉这台电脑加入的每块看板的主机,主机做的和上面完全一样。所有没做完的工作项都已收回、最后一份进度也到了同步服务以后,命令才说可以断开。
+
+- **最多等两分钟**;主机离线时不等。刚断线的主机在最多两分半内仍算在线,所以命令会等它,然后写明从什么时候起没有它的消息。无论怎样,都会先把最新的进度送到同步服务。然后命令逐项列出没有转交的工作项、原因、进度存到了哪一刻,以及现在断开意味着什么。这时命令以错误结束,可以再运行一次。
+- **离线的主机**一恢复联网就转交,从存下的进度接着做;那时这台电脑可以已经断开。
+- **没有别的机器接受的**算作没有转交。主机不会说明为什么把工作项留在这里,所以命令会等满两分钟。在主机上运行 `hub away macbook-pro` 可以看到原因。
+- **主机的版本较旧时**,它不认识这条消息,什么也不转交。命令会说明;请先更新主机上的 herdr-scrum。
+- `--keep` 和 `--yes` 与在主机上时相同。
+
+不写名称的 `herdr-scrum hub back` 说明这台电脑回来了。在那之前它不再得到新的工作项,在它上面运行 `hub status` 会写明从什么时候起。
+
+只是主机的电脑上,这两条命令都会被拒绝,什么也不改:它的看板只能在它上面改动,它离开期间一切都会停下。
+
 ### 机器离线太久时
 
 默认情况下,离线的机器上的工作项[一直等它](#机器离线时)。随时可能合上的笔记本电脑,可以设定离线多少分钟以后由其他机器接着做:

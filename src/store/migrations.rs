@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 54;
+pub const SCHEMA_VERSION: i64 = 55;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -316,6 +316,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         add_columns(conn, SCHEMA_V54_COLUMNS)?;
         conn.execute_batch(SCHEMA_V54)?;
         conn.pragma_update(None, "user_version", 54)?;
+    }
+
+    if version < 55 {
+        add_columns(conn, SCHEMA_V55_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V55)?;
+        conn.pragma_update(None, "user_version", 55)?;
     }
 
     Ok(())
@@ -1528,4 +1534,28 @@ CREATE TABLE IF NOT EXISTS hand_over (
   told_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_hand_over_item ON hand_over(item_id);
+"#;
+
+/// v55 (M16) records what this computer has told the Main Machines about being away.
+///
+/// `said_away` has the last statement about each board that it has joined: `message` is the id of
+/// the message, and `away` is 0 if it says that this computer is back. `is_not_understood` says that
+/// the Main Machine is too old for it, and `is_told` that the human has heard of that.
+///
+/// `progress_message.at` is the time that the message says the work is from. Nobody knows it of the
+/// earlier ones.
+///
+/// Like the messages, this is between the computer and the Hub, so it is not backed up or restored,
+/// and a copy for other Machines does not have it.
+const SCHEMA_V55_COLUMNS: &[(&str, &str, &str)] = &[("progress_message", "at", "TEXT")];
+
+const SCHEMA_V55: &str = r#"
+CREATE TABLE IF NOT EXISTS said_away (
+  hub_board_id TEXT PRIMARY KEY,
+  message TEXT NOT NULL,
+  away INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  is_not_understood INTEGER NOT NULL DEFAULT 0,
+  is_told INTEGER NOT NULL DEFAULT 0
+);
 "#;

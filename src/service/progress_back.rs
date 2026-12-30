@@ -4,7 +4,8 @@
 //! with the Hub. If something has changed, the Main Machine of the item gets all of it, also what
 //! is not committed, so that another computer can go on if this one is not there any more. When
 //! the Main Machine takes an item back, it can ask for the last state, which is sent once the
-//! agent is gone.
+//! agent is gone. And if this computer is about to be disconnected, it gets everything once more
+//! before that, however lately it has heard of it, see [`tell_before_leaving`].
 //!
 //! Git can take many seconds in a large repository, and no message is to wait for that. So the
 //! step only starts a process of its own, [`tell`]. That writes the messages, and the next step
@@ -12,10 +13,11 @@
 //!
 //! A Completion Report does not depend on any of this. It has everything itself.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use jiff::Timestamp;
@@ -84,7 +86,7 @@ pub fn tell(store: &mut Store) -> anyhow::Result<usize> {
             break;
         };
         seen.insert((due.received.id.clone(), due.is_last));
-        let has_told = tell_one(store, &due)?;
+        let has_told = tell_one(store, &due)? == Told::News;
         told += usize::from(has_told);
         if has_told || due.is_last {
             // The message has to go. The item may have been dispatched again, which waits for
@@ -93,6 +95,44 @@ pub fn tell(store: &mut Store) -> anyhow::Result<usize> {
         }
     }
     Ok(told)
+}
+
+/// The same for every item whose agent is at work, because this computer is about to be
+/// disconnected. Returns those of which the Main Machine is told everything now, by their
+/// Dispatches, each with the time from which that is.
+///
+/// What another process has just written may be older than that. So this waits for it, but no longer
+/// than `patience`.
+pub(super) fn tell_before_leaving(
+    store: &mut Store,
+    patience: Duration,
+) -> anyhow::Result<HashMap<String, Timestamp>> {
+    let until = Instant::now() + patience;
+    let mut complete = HashMap::new();
+    let _alive = loop {
+        if let Some(alive) = Alive::hold(store, LOCK)? {
+            break alive;
+        }
+        if Instant::now() >= until {
+            return Ok(complete);
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    for mut due in store.progress_before_leaving()? {
+        for _ in 0..ATTEMPTS {
+            let at = Timestamp::now();
+            match tell_one(store, &due)? {
+                Told::News | Told::NoNews => {
+                    complete.insert(due.received.id.clone(), at);
+                    break;
+                }
+                Told::TooLarge => break,
+                Told::Failed => due.attempts += 1,
+            }
+        }
+    }
+    live_connection::wake(store);
+    Ok(complete)
 }
 
 /// The Hub has these, so nobody needs them here any more. Only this process writes and removes
@@ -142,7 +182,19 @@ impl From<News> for Seen {
     }
 }
 
-fn tell_one(store: &mut Store, due: &DueProgress) -> anyhow::Result<bool> {
+/// What has become of a look at a worktree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Told {
+    /// There is a message with it now.
+    News,
+    /// The Main Machine was told everything before, or does not want to hear it any more.
+    NoNews,
+    /// Not even what is committed can be sent.
+    TooLarge,
+    Failed,
+}
+
+fn tell_one(store: &mut Store, due: &DueProgress) -> anyhow::Result<Told> {
     // As exact as the protocol writes it.
     let begun = Timestamp::now();
     let at = Timestamp::from_second(begun.as_second())?;
@@ -156,7 +208,7 @@ fn tell_one(store: &mut Store, due: &DueProgress) -> anyhow::Result<bool> {
     match seen.map(|seen| seen.news) {
         Ok(News::None(problem)) => {
             store.progress_is_known(due, now + pause, problem.as_deref())?;
-            Ok(false)
+            Ok(Told::NoNews)
         }
         Ok(News::Some(state)) => {
             let received = &due.received;
@@ -178,20 +230,21 @@ fn tell_one(store: &mut Store, due: &DueProgress) -> anyhow::Result<bool> {
                 file: state.file.as_deref(),
             };
             let problem = state.problem.as_deref();
-            Ok(store.send_progress(due, &state.known, &message, now + pause, problem)?)
+            let is_wanted = store.send_progress(due, &state.known, &message, now + pause, problem);
+            Ok(if is_wanted? { Told::News } else { Told::NoNews })
         }
         Ok(News::TooLarge(why)) => {
             // The agent of the last one is gone, so that does not become smaller.
             let again = (!due.is_last).then_some(now + pause);
             store.progress_has_failed(due, again, &why)?;
-            Ok(false)
+            Ok(Told::TooLarge)
         }
         Err(error) => {
             let gives_up = due.is_last && due.attempts + 1 >= 2 * ATTEMPTS;
             let pause = if due.is_last { Duration::ZERO } else { pause };
             let again = (!gives_up).then_some(now + pause);
             store.progress_has_failed(due, again, &format!("{error:#}"))?;
-            Ok(false)
+            Ok(Told::Failed)
         }
     }
 }
@@ -217,7 +270,7 @@ fn look(store: &Store, due: &DueProgress, now: Timestamp) -> anyhow::Result<Seen
         anyhow::bail!("there is no branch {} any more", start.branch);
     };
     let worktree = branch_worktree(repo, &start.branch);
-    if worktree.is_none() && !due.is_last {
+    if worktree.is_none() && !due.is_last && !due.is_leaving {
         // In the middle of a rebase, for example, no worktree is on the branch. That passes.
         return Ok(News::None(None).into());
     }

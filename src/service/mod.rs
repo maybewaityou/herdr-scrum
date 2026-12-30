@@ -32,6 +32,7 @@ pub mod hub;
 mod incoming;
 pub mod increment;
 pub mod joined_boards;
+pub mod leaving;
 pub mod live_connection;
 mod machine_choice;
 pub mod merge_queue;

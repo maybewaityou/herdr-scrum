@@ -77,7 +77,8 @@ From top to bottom, the columns have:
 
 - **Backlog**: the items by priority, and within a priority in the order that you set with `[`
   and `]`.
-- **Ready**: what is being started, then the [start
+- **Ready**: what is [your turn](#your-turn) because its start failed, by priority as in Backlog,
+  then what is being started, then the [start
   queue](working-with-agents.md#items-that-start-by-themselves), where what only waits for room
   comes before what also waits for other items or for a machine, and then what is not queued, as
   in Backlog.
@@ -92,9 +93,10 @@ An item that is returned from Review comes to the end of In Progress, because it
 return. A card moves by itself as soon as its state changes, and the selection stays on the same
 item. So the item that is being merged is always the first one in Review.
 
-`[` and `]` move an item in Backlog, and in Ready one that is not queued among the others that are
-not. In In Progress, Blocked, Review and Done, and on an item that is queued or being started,
-they change nothing and say why.
+`[` and `]` move an item in Backlog. In Ready they move one whose start failed among the others
+that are your turn, and one that is not queued among the others that are not. In In Progress,
+Blocked, Review and Done, and on an item that is queued or being started, they change nothing and
+say why.
 
 A column that is too long for the screen has the number of items out of sight in its
 lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
