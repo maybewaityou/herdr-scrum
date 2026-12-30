@@ -304,6 +304,24 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             machine,
             machine
         ),
+        Refusal::MachineAway { machine, lasted } => status_text!(
+            "{} has been away for {} and gets no new items; press Ctrl-O on it to say that it is \
+             back",
+            machine,
+            lasted_label(Lasted::of(*lasted))
+        ),
+        Refusal::StartAway {
+            key,
+            machine,
+            lasted,
+        } => status_text!(
+            "{} cannot be started on {}, which has been away for {}; press {} to choose another \
+             machine, or Ctrl-O there to say that it is back",
+            key,
+            machine,
+            lasted_label(Lasted::of(*lasted)),
+            keymap.label(KeyAction::Assign)
+        ),
         Refusal::StartExcluded { key, machine } => status_text!(
             "{} cannot be started on {}, which gets no new items: \
              `[machines.{}] assign = false` in config.toml; press {} to choose another machine",
@@ -547,6 +565,8 @@ pub(super) fn joined(messages: &[Message], separator: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::SignedDuration;
+
     use crate::domain::{Assignment, EventKind, event_note};
     use crate::tui::ui::in_chinese;
 
@@ -906,6 +926,35 @@ mod tests {
                 StoreError::ItemNotFound(key()),
                 "item not found: S-1",
                 "找不到工作项 S-1",
+            ),
+        ];
+        check(cases.map(|(refusal, english, chinese)| (refusal.into(), english, chinese)));
+    }
+
+    #[test]
+    fn a_machine_that_is_away() {
+        let lasted = SignedDuration::from_hours(3);
+        let machine = || "mini".to_string();
+        let cases = [
+            (
+                Refusal::MachineAway {
+                    machine: machine(),
+                    lasted,
+                },
+                "mini has been away for 3h and gets no new items; press Ctrl-O on it to say that it \
+                 is back",
+                "mini 已离开 3小时，不给它分配新的工作项；在它上面按 Ctrl-O 表示它回来了",
+            ),
+            (
+                Refusal::StartAway {
+                    key: "S-1".to_string(),
+                    machine: machine(),
+                    lasted,
+                },
+                "S-1 cannot be started on mini, which has been away for 3h; press M to choose \
+                 another machine, or Ctrl-O there to say that it is back",
+                "S-1 不能在 mini 上启动：这台机器已离开 3小时；按 M 可以换一台机器，在那里按 Ctrl-O \
+                 表示它回来了",
             ),
         ];
         check(cases.map(|(refusal, english, chinese)| (refusal.into(), english, chinese)));

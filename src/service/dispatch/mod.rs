@@ -18,7 +18,7 @@ use anyhow::{Context, bail, ensure};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use super::assign::guard_start_on;
+use super::assign::{guard_not_away, guard_start_on};
 use super::bundle::{self, Packed};
 use super::earlier_work::EarlierWork;
 use super::finalize::rev_parse;
@@ -251,7 +251,8 @@ fn guard_elsewhere(
         });
     }
     guard_registered(link, machine)?;
-    Ok(guard_start_on(config, item, machine)?)
+    guard_start_on(config, item, machine)?;
+    Ok(guard_not_away(link, &item.key, machine)?)
 }
 
 /// Refuse items for a Machine that is known to be Offline, without asking the Hub. For a dry run,
@@ -840,14 +841,12 @@ fn start_payload(
     let done = config.dod_for(&board.slug);
     let language = config.agent_language();
     let mut description = item.description.clone();
-    if parcel.continues.is_some() {
-        // The agent that goes on with the work has to know what is wrong with it, and the message
-        // has no other place for that.
-        let reworks = rework::brief_section(&store.reworks(item.id)?, None, &language);
-        if !reworks.is_empty() {
-            let own = description.map(|own| format!("{}\n\n", own.trim_end()));
-            description = Some(format!("{}{}", own.unwrap_or_default(), reworks.trim_end()));
-        }
+    // The agent that goes on with the work has to know what is wrong with it, and the message has no
+    // other place for that. The same goes for one that begins anew, if nothing of the work is left.
+    let reworks = rework::brief_section(&store.reworks(item.id)?, None, &language);
+    if !reworks.is_empty() {
+        let own = description.map(|own| format!("{}\n\n", own.trim_end()));
+        description = Some(format!("{}{}", own.unwrap_or_default(), reworks.trim_end()));
     }
     Ok(StartPayload {
         format: match parcel.continues {
@@ -900,7 +899,7 @@ fn send_dispatched(store: &mut Store, config: &Config) -> Vec<String> {
 }
 
 /// Whether anything on this computer goes on with what is dispatched once this process is gone.
-fn somebody_listens(store: &Store) -> bool {
+pub(super) fn somebody_listens(store: &Store) -> bool {
     store.path().is_some_and(live_connection::runs) || watch::has_run_lately(store)
 }
 

@@ -1449,6 +1449,11 @@ pub enum HubCommand {
     Invite(HubNameArgs),
     /// Have the hub accept nothing any more from another machine
     Revoke(HubNameArgs),
+    /// Take another machine out for a while: it gets no new items, and what is not finished
+    /// there goes on elsewhere
+    Away(HubAwayArgs),
+    /// Say that a machine that was sent away gets items again
+    Back(HubBackArgs),
     /// Forget the hub, with the token and the key of this computer
     Disconnect(HubDisconnectArgs),
     /// Have the base branches here follow those of the main machines now; this computer does it
@@ -1522,6 +1527,34 @@ pub struct HubNameArgs {
     /// Name of the machine: up to 32 lowercase letters, digits or hyphens
     #[arg(value_parser = machine_name)]
     pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct HubAwayArgs {
+    /// Name of the machine
+    #[arg(value_parser = machine_name)]
+    pub name: String,
+
+    /// Leave there what it is at work on; it only gets nothing new
+    #[arg(long)]
+    pub keep: bool,
+
+    /// Do not ask before items go on elsewhere
+    #[arg(long)]
+    pub yes: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HubBackArgs {
+    /// Name of the machine
+    #[arg(value_parser = machine_name)]
+    pub name: String,
+
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Default, Args)]

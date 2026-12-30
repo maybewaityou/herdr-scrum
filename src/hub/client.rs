@@ -218,6 +218,7 @@ impl Hub {
                 last_seen_at: last_seen_at.transpose().map_err(not_understood)?,
                 online: machine.online,
                 without_live_since: (machine.online && machine.live == Some(false)).then_some(now),
+                ..Machine::default()
             })
         });
         let mut machines = machines.collect::<Result<Vec<_>, HubError>>()?;

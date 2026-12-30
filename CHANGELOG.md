@@ -509,6 +509,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   would be now, and the history says which one the queue chose. An item that you have assigned to a
   machine never goes to another one, and a start that fails is not tried elsewhere. The database
   moves to schema v53.
+- `hub away NAME`, or `Ctrl-O` in the list of `M`, takes a machine out for a while: it gets no new
+  items, and what is not finished there goes on at another machine from the last saved progress,
+  with uncommitted changes and before everything else in the start queue. The command first lists
+  the items. What no other machine takes, for example because it is too hard for them, stays.
+  `--keep` lets the machine finish everything, and `hub back NAME` ends it. With
+  `[machines.NAME] hand_over_after_mins`, that also happens by itself to items that the queue gave
+  to a machine, once it has been offline for that long. Without it, items wait as before. The
+  database moves to schema v54.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
@@ -606,6 +614,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   by priority and rank, so the item that was being merged was often at the very bottom. The
   swimlanes have the same order. `[` and `]` do not reorder Review any more and say why.
   `item list` and `item rank` are as before.
+- The Ready, In Progress and Blocked columns of the TUI go by what is dealt with first, too. In
+  Progress and Blocked have what is your turn on top, then what has been there longest; Ready has
+  what is being started, then the start queue in its order, then what is not queued by priority.
+  They went by priority and rank, so an item that had just been started could be above one that
+  had been worked on for hours. `[` and `]` still reorder the Ready items that are not queued,
+  and say of the others why they do not. `item list` and `item rank` are as before.
 - `E` edits the active sprint unless you are viewing another one, so it no longer
   needs `V` first.
 - `I` opens the Sprint Review of the sprint you are viewing (`V`), once that has

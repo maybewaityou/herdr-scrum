@@ -23,7 +23,7 @@ use super::live_connection;
 use super::messages::{Exchange, Files};
 use super::moves::{MoveOptions, MoveOutcome, merge_next, settle_move};
 use super::rework::ReworkOutcome;
-use super::start::worktree_branch;
+use super::start::{default_agent_kind, worktree_branch};
 use crate::config::Config;
 use crate::domain::dispatch::{Dispatch, ReturnedBy, ReworkPayload};
 use crate::domain::{Board, Item, MESSAGE_FORMAT, Message, Presence, ReworkBy, event_note};
@@ -96,6 +96,46 @@ pub(super) fn return_item(
         item: after,
         agent: agent.unwrap_or_else(|| machine.to_string()),
         machine: Some(machine.to_string()),
+        handed_over_from: None,
+        started: None,
+        warnings: outcome.warnings,
+    })
+}
+
+/// Return `before`, which is in Review, although the Machine that it was dispatched to is away:
+/// another one does the Rework. The item waits for that in the Start Queue, and whoever starts it
+/// gives the reason to the agent, see [`super::dispatch`] and [`super::start`].
+pub(super) fn return_to_another(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    before: Item,
+    dispatch: &Dispatch,
+    rework: NewRework<'_>,
+) -> anyhow::Result<ReworkOutcome> {
+    let agent = default_agent_kind(config, None);
+    let handed_over =
+        store.in_one_transaction(|handling| handling.hand_over_rework(dispatch, rework, &agent))?;
+    live_connection::wake(store);
+
+    let mut outcome = MoveOutcome::default();
+    let (after, options) = (handed_over.item, MoveOptions::default());
+    settle_move(
+        store,
+        board,
+        config,
+        before,
+        after.clone(),
+        options,
+        &mut outcome,
+    );
+    merge_next(store, board, config, &mut outcome);
+    let queued = store.queued_start(&after)?;
+    Ok(ReworkOutcome {
+        item: store.get_item(board.id, &after.key)?.unwrap_or(after),
+        agent: queued.map_or(agent, |queued| queued.agent),
+        machine: None,
+        handed_over_from: Some(handed_over.machine),
         started: None,
         warnings: outcome.warnings,
     })

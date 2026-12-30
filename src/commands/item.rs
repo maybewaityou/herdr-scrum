@@ -325,7 +325,7 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         machine: args.machine,
     };
 
-    guard_new_item(ctx.config, &new)?;
+    guard_new_item(&store, ctx.config, &new)?;
     let mut item = store.create_item(board.id, &new, sprint_id)?;
     if let Some(parent) = args.parent.as_deref() {
         item = store.set_parent(board.id, &item.key, Some(parent))?;
@@ -1217,6 +1217,13 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         match (&outcome.started, &outcome.machine) {
             (_, Some(machine)) => {
                 println!("{key} is {status} again; {machine} gets the reason and goes on with it");
+            }
+            _ if outcome.handed_over_from.is_some() => {
+                let from = outcome.handed_over_from.as_deref().unwrap_or_default();
+                println!(
+                    "{key} is {status} again and first in the start queue: {from} is away, so \
+                     another machine gets the reason and goes on with it"
+                );
             }
             (None, None) => println!("{key} is {status} again; sent the reason to {agent}"),
             (Some(started), None) => {

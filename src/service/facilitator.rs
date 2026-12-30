@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
-use crate::config::FacilitatorSettings;
+use crate::config::{Config, FacilitatorSettings};
 use crate::domain::facilitator::{
     CadenceInput, Escalation, EscalationKind, EscalationThresholds, OfflineStep, OfflineWork,
     Reminder, STANDUP_MARK, approval_escalation_due, cadence_due, date_key, escalation_due,
@@ -22,6 +22,7 @@ use crate::domain::{Board, EventKind, Item, Sprint, Status};
 use crate::herdr::Agent;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
+use super::away;
 use super::flow::overdue_message;
 use super::standup::{StandupReport, attach_sprint_goal, build_standup_report};
 use super::sync::agent_statuses;
@@ -54,7 +55,7 @@ impl NoticeKind {
 
 /// Run every Facilitator rule for `board` at `now` (local time in `tz`).
 ///
-/// `auto_close` is `[sprint] auto_close`. `agents` are those of this Herdr session, for
+/// `settings` are those of `config` for the board. `agents` are those of this Herdr session, for
 /// the standup digest. Escalations are recorded before they are returned, so a failed
 /// notification is not retried; reminder marks likewise.
 ///
@@ -64,7 +65,7 @@ pub fn facilitate(
     store: &mut Store,
     board: &Board,
     settings: &FacilitatorSettings,
-    auto_close: bool,
+    config: &Config,
     now: Timestamp,
     tz: &TimeZone,
     agents: &[Agent],
@@ -72,7 +73,7 @@ pub fn facilitate(
     let _lock = super::sync::lock(store, "facilitator").context("lock the Facilitator")?;
     let mut notices = Vec::new();
     escalate(store, board, settings, now, &mut notices)?;
-    report_offline_machines(store, board, now, &mut notices)?;
+    report_offline_machines(store, board, config, now, &mut notices)?;
 
     let local = now.to_zoned_datetime(tz.clone());
     let active = store.current_sprint(board.id)?;
@@ -99,7 +100,7 @@ pub fn facilitate(
         today: local.date(),
         tz,
         active: active.as_ref(),
-        auto_close,
+        auto_close: config.sprint.auto_close,
         last_finished: last_finished.as_ref(),
         last_activity,
     };
@@ -186,6 +187,7 @@ fn escalate(
 fn report_offline_machines(
     store: &mut Store,
     board: &Board,
+    config: &Config,
     now: Timestamp,
     notices: &mut Vec<Notice>,
 ) -> anyhow::Result<()> {
@@ -204,7 +206,12 @@ fn report_offline_machines(
             }
             Some(OfflineStep::Tell(mark)) => {
                 store.set_facilitator_mark(board.id, &key, &mark)?;
-                notices.push(notice(board, NoticeKind::Reminder, offline_text(&offline)));
+                let mut text = offline_text(&offline);
+                if let Some(next) = away::what_goes_on(store, board, config, &hub, offline.machine)?
+                {
+                    text += &format!("; {next}");
+                }
+                notices.push(notice(board, NoticeKind::Reminder, text));
             }
             None => {}
         }
@@ -450,7 +457,16 @@ mod tests {
     }
 
     fn run(store: &mut Store, board: &Board, now: Timestamp) -> Vec<Notice> {
-        facilitate(store, board, &settings(), false, now, &TimeZone::UTC, &[]).expect("facilitate")
+        facilitate(
+            store,
+            board,
+            &settings(),
+            &Config::default(),
+            now,
+            &TimeZone::UTC,
+            &[],
+        )
+        .expect("facilitate")
     }
 
     fn kinds(notices: &[Notice]) -> Vec<NoticeKind> {

@@ -73,21 +73,28 @@ you see.
 The Backlog column has the items that are not in a sprint yet. An item in the
 active sprint stays there until it is Ready; its card says `this sprint`.
 
-The Backlog, Ready, In Progress and Blocked columns go by priority, and `[` / `]` move an
-item within its priority. The Done column has the items completed last on top.
+From top to bottom, the columns have:
 
-The Review column has on top what is dealt with first:
+- **Backlog**: the items by priority, and within a priority in the order that you set with `[`
+  and `]`.
+- **Ready**: what is being started, then the [start
+  queue](working-with-agents.md#items-that-start-by-themselves), where what only waits for room
+  comes before what also waits for other items or for a machine, and then what is not queued, as
+  in Backlog.
+- **In Progress** and **Blocked**: what is [your turn](#your-turn), then the rest, each with the
+  item on top that has been in the column longest.
+- **Review**: the item that is [being merged](review-and-merge.md#one-merge-at-a-time), what is
+  your turn, the merge queue with the next one first, what is being checked or reviewed with the
+  one that began first on top, and then the rest by priority.
+- **Done**: the items completed last on top.
 
-1. the item that is [being merged](review-and-merge.md#one-merge-at-a-time);
-2. what is [your turn](#your-turn), such as an item to accept or one whose Finalizer waits
-   for you;
-3. the merge queue, with the next one first;
-4. what is being checked or reviewed, with the one that began first on top;
-5. the rest.
+An item that is returned from Review comes to the end of In Progress, because it counts from its
+return. A card moves by itself as soon as its state changes, and the selection stays on the same
+item. So the item that is being merged is always the first one in Review.
 
-Within these groups it goes by priority as well. A card moves by itself as soon as its state
-changes, so the item that is being merged is always the first one. `[` and `]` change nothing
-in Review and Done, and say why.
+`[` and `]` move an item in Backlog, and in Ready one that is not queued among the others that are
+not. In In Progress, Blocked, Review and Done, and on an item that is queued or being started,
+they change nothing and say why.
 
 A column that is too long for the screen has the number of items out of sight in its
 lower border: `↑ 2  ↓ 13` means two above and thirteen below. It scrolls by whole cards,
@@ -244,13 +251,14 @@ TUI item actions mirror the CLI:
 | `item edit` | `e` |
 | `item edit --machine` / `--clear-machine` | `M` (also for all marked items; choose a machine, type the name of a new one unless there is a [hub](machines.md#assign-items), or cancel the assignment) |
 | `item take-back` | `M` on an item that is [at another machine](machines.md#take-an-item-back); asks first |
+| `hub away` / `hub back` | `Ctrl-O` in the list of `M`, on the [machine that leaves](machines.md#take-a-machine-with-you) or is back; asks first |
 | `item move` | `m` (only legal transitions are listed) |
 | `item move --to` (batch) | Space marks items, then `m` moves them together |
 | `item archive` (batch) | `A` archives all marked items |
 | `item unarchive` | `H` shows the Archived column, `A` restores marked archived items |
 | `item depend` / `item undepend` | `a` (list of items; type to filter, `Space` adds or removes) |
 | — | `P` (into the active sprint or back to the backlog, also for all marked items) |
-| `item rank` | `[` / `]` (within the same priority group; [not in Review and Done](#columns)) |
+| `item rank` | `[` / `]` (within the same priority group; [only in Backlog, and in Ready for what is not queued](#columns)) |
 | undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |

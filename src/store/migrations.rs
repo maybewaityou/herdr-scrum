@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 53;
+pub const SCHEMA_VERSION: i64 = 54;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -310,6 +310,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 53 {
         add_columns(conn, SCHEMA_V53_COLUMNS)?;
         conn.pragma_update(None, "user_version", 53)?;
+    }
+
+    if version < 54 {
+        add_columns(conn, SCHEMA_V54_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V54)?;
+        conn.pragma_update(None, "user_version", 54)?;
     }
 
     Ok(())
@@ -1478,3 +1484,48 @@ CREATE INDEX IF NOT EXISTS idx_progress_message_dispatch ON progress_message(dis
 /// rest of the table, this is not backed up or restored.
 const SCHEMA_V53_COLUMNS: &[(&str, &str, &str)] =
     &[("queued_start", "anywhere", "INTEGER NOT NULL DEFAULT 0")];
+
+/// v54 (M16) records which Machines are not there, and what becomes of the work that they had.
+///
+/// `away_machine` has those that the human has sent away, by their ids in the Hub. The table
+/// `machine` is written anew with every list from the Hub. Its new columns are what
+/// [`crate::domain::Absence`] goes on from.
+///
+/// `hand_over` has the items that were taken from such a Machine: the entry of the Start Queue
+/// that each got for that (`turn`), and the Dispatch that has ended. The item is not started before
+/// `waits_until` as long as the Machine may still tell how far the work has come. `went_to`,
+/// `work_at` and `left_out` say how it went on, and `told_at` that the human has heard of it.
+/// `queued_start.is_first` puts such an item before those that a human has queued.
+///
+/// `dispatch.is_chosen` says that the queue has chosen the Machine. Nobody knows that of the
+/// earlier ones, so they count as the choice of the human, and are never handed over without them.
+///
+/// None of this is backed up or restored, like the tables that it belongs to. The copies for other
+/// Machines have neither table.
+const SCHEMA_V54_COLUMNS: &[(&str, &str, &str)] = &[
+    ("machine", "absent_since", "TEXT"),
+    ("machine", "absence_noticed_at", "TEXT"),
+    ("machine", "back_since", "TEXT"),
+    ("queued_start", "is_first", "INTEGER NOT NULL DEFAULT 0"),
+    ("dispatch", "is_chosen", "INTEGER NOT NULL DEFAULT 0"),
+];
+
+const SCHEMA_V54: &str = r#"
+CREATE TABLE IF NOT EXISTS away_machine (
+  machine_id TEXT PRIMARY KEY,
+  since TEXT NOT NULL,
+  keep INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hand_over (
+  turn INTEGER PRIMARY KEY REFERENCES queued_start(id),
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  dispatch TEXT NOT NULL REFERENCES dispatch(id),
+  at TEXT NOT NULL,
+  waits_until TEXT NOT NULL,
+  went_to TEXT,
+  work_at TEXT,
+  left_out INTEGER NOT NULL DEFAULT 0,
+  told_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_hand_over_item ON hand_over(item_id);
+"#;

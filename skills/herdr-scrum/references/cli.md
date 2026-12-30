@@ -197,7 +197,10 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
   `queued_at`, `starting_since` (`null` until its agent is being started), `waits_for` (keys
   that are not Done) and `ahead` (the items before it that could take the next place, for
   another machine those of the same one). For another machine it also has `machine` and
-  `waits_until_online`. Once dispatched, the item has `dispatch` instead.
+  `waits_until_online`, and `waits_until_back` while the user has [sent that machine
+  away](#machines). `awaits_work_from` is there for up to two minutes after an item was handed
+  over, and names the machine whose last work is still to come. Once dispatched, the item has
+  `dispatch` instead.
 - With `--dry-run` nothing is started or queued.
 - `item unqueue` leaves the item in Ready and assigned, also if it was dispatched and its agent
   is not at work yet; `--json` prints `[{"key", "was_starting"}]`. The
@@ -325,6 +328,9 @@ returns it, that machine goes on with it:
 - `machine` is its name, and `started` is `null`. The command prints `S-12 is In Progress again;
   mini gets the reason and goes on with it` and does not wait. If the machine is offline, a
   warning says so. `--agent` and `--agent-arg` have no effect.
+- While the user has [sent that machine away](#machines), another one goes on instead: the item is
+  Ready and first in the start queue, `handed_over_from` names the machine that had it, and
+  `machine` and `started` are `null`.
 - There, the linked agent gets the reason, or a new one starts in the same worktree. The latter
   is a `started` event (`scrum-demo-s-12 on mini`) on the main machine.
 - The branch there first gets what the main machine has added to it. If the agent has work that
@@ -450,6 +456,21 @@ machine](#start-on-another-machine).
   not lower the difficulty of an item to get around this: propose another machine, or ask the user.
 - `[machines.NAME] priority`, from 1 (first) to 5, says which machine [the queue
   chooses](#the-queue-chooses-the-machine) first. This is also up to the user.
+- `hub away NAME` says that a machine is gone for a while. It gets no new items, also not from the
+  queue: `mini has been away for 5m and gets no new items`. What is In Progress, Blocked or about
+  to start there is taken back, goes first in the [start queue](#start-queue), and another machine
+  goes on with it, or this computer. The command lists these items on stderr and asks; without a
+  terminal it needs `--yes`. An item in Review stays, and another machine does its Rework. An item
+  in the queue that is assigned to the machine waits until it is back. `--keep` leaves everything
+  there and only stops new items. An item that no other machine takes, mostly because of its
+  difficulty, stays as well, and is finished there. `--json` returns `machine`, `away` (`since`,
+  `keep`), `handed_over`, `staying`, `in_review` and `waiting_for_it` (keys, with the board if
+  several are shared). `hub back NAME` ends it; its JSON has `machine` and `was_away`. Both are
+  only for the main machine. A computer that shares no board refuses them.
+- `[machines.NAME] hand_over_after_mins` does the same by itself once the machine has been offline
+  for that long, but only for items for which the queue chose it, and that another machine takes.
+  Without it, items wait for their machine. Both are up to the user. The events are `taken_back` and, once the item goes on,
+  `handed_over`: `from mini to air, with the work as of 2026-12-29 14:05`.
 - Events are recorded as `machine_changed`, with a note such as `assigned to mini`,
   `reassigned from mini to studio` or `no longer assigned to studio`.
 - `item take-back KEY...` takes items back from the machine that works on them, whether or not
@@ -467,7 +488,7 @@ machine](#start-on-another-machine).
   `null` on the copy of the board of another machine.
 - When an item is taken back, `commit` goes on its branch here, unless that has other commits. A
   machine that is online sends its last state after that (`last` is `true`), which nothing waits
-  for. The event `progress_saved` says each time what became of it. The next agent goes on with
+  for but an item that is handed over. The event `progress_saved` says each time what became of it. The next agent goes on with
   the branch and with `changes`, wherever the item is started. Once somebody has started the
   item again, or it is reported, Done or cancelled, `saved_progress` is `null`.
 - Until then `S-1 has been dispatched to mini; take it back first` refuses to assign or archive
@@ -606,10 +627,16 @@ accepting the item it was found on. Agents leave them; the human decides about t
   `item rank KEY --after OTHER` places it right after `OTHER`; both must have
   the same status and priority. Items in other groups are unaffected.
 - The TUI uses `[` / `]` for the same reordering with the neighbouring item in
-  the same status + priority group, except in Review and Done. The board shows
-  Review in the order in which the items are dealt with (being merged, waiting for
-  the human, merge queue, being checked or reviewed, the rest) and Done with the
-  items completed last on top. `item list` keeps the rank order there.
+  the same status + priority group, but only in Backlog, and in Ready among the
+  items that are not in the start queue. The board shows the rest in its own way:
+  - Ready has what is being started on top, then the start queue, then the others.
+  - In Progress and Blocked have what waits for the human on top, then the others,
+    each by when the item came to the column, the earliest first.
+  - Review goes by what is dealt with first: being merged, waiting for the human,
+    merge queue, being checked or reviewed, the rest.
+  - Done has the items completed last on top.
+
+  `item list` keeps the rank order everywhere.
 
 ### Dependencies: `item depend`
 
@@ -897,6 +924,8 @@ in one SQLite transaction.
 | `hub status [--json]` | The machines that are connected through a hub, and whether this one can reach it (read-only) |
 | `hub connect CODE\|-` | Connect this computer; `-` reads the code from stdin; adds the live connection if the background timer is installed; only when the user asks |
 | `hub invite NAME` | Register another machine and print its connection code, once; leave it to the user |
+| `hub away NAME [--keep] [--yes] [--json]` | [Take another machine out](#machines) for a while and hand its unfinished items over; only when the user asks |
+| `hub back NAME [--json]` | Say that it is back; only when the user asks |
 | `hub revoke NAME` | Remove another machine; only when the user asks |
 | `hub disconnect [--force]` | Delete the token and the key of this computer, and remove the live connection; `--force` gives up the items from other machines; only when the user asks |
 | `hub run` | The live connection, which launchd or systemd runs; agents must not run it |
@@ -1346,7 +1375,8 @@ timestamped full-board backup once the interval elapses, keeping the newest
 The last step of every `sync` is the Facilitator, on boards that have it on: it may
 notify the human and record `escalated` events, also about a Reviewer or Finalizer that
 is waiting for approval. It also reports a [machine](#machines) that has been offline for 30
-minutes while items are In Progress or Blocked on it, once and without an event. With
+minutes while items are In Progress or Blocked on it, once and without an event, and says how
+others can go on with them. With
 `--json` its lines go to stderr.
 A sync only judges agents of the Herdr session it runs in; items whose agent was
 started in another session stay as they are. A Reviewer or Finalizer belongs to the
@@ -1398,8 +1428,11 @@ and returns:
 - `machines`: `name`, `this_computer`, `platform`, `program_version`, `last_seen_at`,
   `state` (`online`, `offline`, `never_connected`, or `unknown` while the hub does not answer),
   what [`[machines]`](#machines) in the `config.toml` of this computer says, which is `priority`
-  (1 to 5), `assign` (`false` if the machine gets no new items) and `max_difficulty` (the hardest
-  that it takes, `null` for all),
+  (1 to 5), `assign` (`false` if the machine gets no new items), `max_difficulty` (the hardest
+  that it takes, `null` for all) and `hand_over_after_mins` (or `null`), `away` (`null`, or since
+  when the user has [sent it away](#machines) as `since`, with `keep` if it finishes what it has),
+  `back_since` (`null`, or since when it is online again without the queue choosing it yet, which
+  takes five minutes for a machine with `hand_over_after_mins`),
   and `without_live_connection_since`: since when another machine that is online has had no live
   connection. That is `null` until it has lasted for 2 minutes, and if the hub does not say. Such
   a machine is up to a minute late, and items that are started there begin later. It is not an

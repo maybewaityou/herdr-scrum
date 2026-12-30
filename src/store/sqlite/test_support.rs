@@ -61,6 +61,12 @@ pub fn dispatched_to_mini(store: &mut Store, board: &Board) -> TestDispatch {
     test_dispatch::dispatched(&store.conn, &key, "mini")
 }
 
+/// Only a Machine without a Difficulty Limit takes the item `key` from now on.
+pub fn rate_hard(store: &Store, key: &str) {
+    let rate = "UPDATE item SET difficulty = 'hard' WHERE key = ?1";
+    store.conn.execute(rate, [key]).expect("rate the item");
+}
+
 /// This computer is `mini`, and the board has a new item that came from `mac`, whose agent is
 /// at work in [`test_dispatch::PANE`].
 pub fn received_from_mac(store: &mut Store, board: &Board) -> TestDispatch {

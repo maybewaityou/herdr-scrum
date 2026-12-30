@@ -20,8 +20,8 @@ use super::{Store, now_rfc3339};
 use crate::domain::machine_choice::{Candidate, choose, count_ahead};
 use crate::domain::{HubLink, MachineRules, Presence, QueuedStart};
 
-/// Those of the Machines that have joined the board, as they are now. The Hub has to have said so:
-/// nothing goes to a Machine on a guess. `None` if the board is not shared from this computer, as
+/// Those of the Machines that have joined the board, as they are now, without those that are away.
+/// The Hub has to have said so: nothing goes to a Machine on a guess. `None` if the board is not shared from this computer, as
 /// a copy of it: the `rules` say nothing about that.
 fn candidates(
     conn: &Connection,
@@ -50,13 +50,14 @@ fn candidates(
             let machine = link.machine(&rule.name);
             machine.is_some_and(|machine| joined.contains(&machine.id))
         };
-        if !is_here && !has_joined() {
+        if !is_here && (!has_joined() || link.away(&rule.name).is_some()) {
             continue;
         }
         machines.push(Candidate {
             rule: rule.clone(),
             is_here,
-            is_online: is_here || presence == Presence::Online,
+            is_online: is_here
+                || presence == Presence::Online && !rules.unsettled.contains(&rule.name),
             at_work: if is_here {
                 at_work_here(conn, board_id)?
             } else {
@@ -575,6 +576,50 @@ mod tests {
         assert_eq!(store.outgoing_messages().expect("messages").len(), 1);
         assert_eq!(at_work_on(&store.conn, board.id, "air").unwrap(), 1);
         assert!(at_work_here(&store.conn, board.id).unwrap() <= 1);
+    }
+
+    #[test]
+    fn a_machine_that_is_away_is_not_chosen_and_one_that_is_just_back_not_yet() {
+        let mut store = store();
+        let (board, keys) = main_machine(&mut store, 1);
+        let mut rules = rules([("air", 1, 1)]);
+        queue_all(&mut store, &board, &keys, &rules);
+        let goes = "S-1 queued to start · goes to air next (chosen by the queue, now air)";
+        assert_eq!(says(&store, &board, &rules), [goes]);
+        // Whether it finishes what it has makes no difference.
+        for keep in [false, true] {
+            store.send_away("m_air", keep, &[], "claude").expect("away");
+            let nobody = "S-1 queued to start · no machine takes it (chosen by the queue)";
+            assert_eq!(says(&store, &board, &rules), [nobody]);
+            let turn = turn(&store, &board, "S-1");
+            assert!(!dispatch(&mut store, &board, ("S-1", turn), "air", &rules));
+        }
+        assert!(store.is_back("m_air").expect("back"));
+        assert_eq!(says(&store, &board, &rules), [goes]);
+
+        rules.unsettled = ["air".to_string()].into();
+        let waits = "S-1 queued to start · waits until a machine is online (chosen by the queue)";
+        assert_eq!(says(&store, &board, &rules), [waits]);
+    }
+
+    /// An item that waits for its Machine to come back is no reason to give it up.
+    #[test]
+    fn an_item_for_a_machine_that_is_away_waits_until_it_is_back() {
+        let mut store = store();
+        let (board, keys) = main_machine(&mut store, 1);
+        store
+            .assign_items(board.id, &keys, Some("air"))
+            .expect("assign");
+        let rules = rules([("air", 1, 1), ("mini", 2, 1)]);
+        store
+            .send_away("m_air", false, &[], "claude")
+            .expect("away");
+        queue_all(&mut store, &board, &keys, &rules);
+        let waits = "S-1 queued to start on air · waits until it is back";
+        assert_eq!(says(&store, &board, &rules), [waits]);
+        store.is_back("m_air").expect("back");
+        let next = "S-1 queued to start on air · next once it has room";
+        assert_eq!(says(&store, &board, &rules), [next]);
     }
 
     /// Another computer that shows the board does not know the settings of this one.

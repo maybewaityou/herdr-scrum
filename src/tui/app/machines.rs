@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::App;
+use super::away::is_away_key;
 use crate::config::MachineConfig;
 use crate::domain::machine_name;
 use crate::service::assign_items;
@@ -77,6 +78,14 @@ impl MachinePicker {
             choices.push(MachineChoice::New(text));
         }
         choices
+    }
+
+    /// The Machine that is selected, if it is not a new one.
+    pub fn known(&self) -> Option<&str> {
+        match self.choices().get(self.selected)? {
+            MachineChoice::Known(name) => Some(name),
+            MachineChoice::New(_) | MachineChoice::Nobody => None,
+        }
     }
 
     /// Whether the input leads to no Machine: it is no name, nor a part of a known one.
@@ -159,6 +168,12 @@ impl App {
             KeyCode::Enter => self.assign_to_selected_machine(),
             KeyCode::Up => picker.select(-1),
             KeyCode::Down => picker.select(1),
+            _ if is_away_key(code, modifiers) => {
+                // One that nobody knows can only be assigned to.
+                if let Some(name) = picker.known().map(str::to_string) {
+                    self.send_away_or_call_back(&name);
+                }
+            }
             KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
                 picker.input.clear();
                 picker.input_changed();

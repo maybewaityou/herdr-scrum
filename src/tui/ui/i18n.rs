@@ -123,6 +123,7 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::MachineChanged => "分配机器",
         EventKind::TakenBack => "收回",
         EventKind::ProgressSaved => "存下进度",
+        EventKind::HandedOver => "转交",
         EventKind::Blocked => "阻塞",
         EventKind::Unblocked => "解除阻塞",
         EventKind::AgentSync => "同步 Agent",
@@ -1128,6 +1129,9 @@ translations! {
         "Rework" => "返工",
         "To: {} (still running)" => "发给：{}（仍在运行）",
         "To: the agent on {}" => "发给：{} 上的 Agent",
+        "To: a new agent on another machine, because {} is away" => {
+            "发给：另一台机器上新启动的 Agent，因为 {} 已离开"
+        }
         "To: a new agent, with all earlier reasons" => "发给：新启动的 Agent，附历次退回原因",
         "(empty)" => "（空）",
         "(empty: type the reason, or write it in $EDITOR)" => {
@@ -1167,6 +1171,21 @@ translations! {
             "看板的主机上已经如此；{} 留在这里：{}"
         }
         "taken back from {}" => "从 {} 收回",
+        "taken back from {}, which is away; it goes on elsewhere" => {
+            "从 {} 收回：它已离开，转给其他机器接着做"
+        }
+        "taken back from {}, which has been offline for {}; it goes on elsewhere" => {
+            "从 {} 收回：它已离线 {}，转给其他机器接着做"
+        }
+        "from {} to {}, with the work as of {}" => "从 {} 转到 {}，接着 {} 的进度",
+        "from {} to {}, with what was committed by {}; what was not committed was too large to \
+         send and is only on {}" => {
+            "从 {} 转到 {}，接着 {} 之前提交的进度；没有提交的改动太大，没有传过来，只在 {} 上"
+        }
+        "from {} to {}; nothing of what was done on {} is saved, so that is begun anew" => {
+            "从 {} 转到 {}；{} 上做的没有存下，所以从头做"
+        }
+        "from {} to {}; no agent had started on {}" => "从 {} 转到 {}；{} 上还没有启动 Agent",
         "the work from {} is on the branch {}, at {}" => "{} 上做的已放到分支 {}，提交为 {}",
         "the work from {} is on the branch {}, at {}; what was not committed is kept at {}" => {
             "{} 上做的已放到分支 {}，提交为 {}；没有提交的改动保存在 {}"
@@ -1192,6 +1211,66 @@ translations! {
         "rework: a reason is required" => "返工：必须填写原因",
         "rework cancelled" => "已取消返工",
         "returning {} for rework…" => "正在把 {} 退回返工…",
+        "{} is Ready again and first in the start queue: {} is away, so another machine goes on \
+         with it" => "{} 已回到“就绪”，排在启动队列最前面：{} 已离开，由另一台机器接着做",
+        // Machines that are sent away
+        "Take a machine out" => "机器离开",
+        "Take it out" => "让它离开",
+        "It is back" => "它回来了",
+        "Send away" => "离开",
+        "Hand over" => "转交",
+        "Keep them there" => "留在那里做完",
+        "Send {} away?" => "让 {} 离开？",
+        "away since {}" => "{} 起离开",
+        "away since {}, finishes its items" => "{} 起离开，手上的做完",
+        "back since {}" => "{} 起恢复联网",
+        "the queue chooses {} again after 5 minutes online" => {
+            "{} 连续在线满 5 分钟以后，队列才会再选它"
+        }
+        "{} · {} · {}" => "{} · {} · {}",
+        "no agent has started yet" => "还没有启动 Agent",
+        "These stay on {} and are finished there:" => "这些留在 {} 上做完：",
+        "These stay on {} and are finished there, because no other machine takes items this \
+         hard:" => "这些留在 {} 上做完，因为没有别的机器接受这么难的：",
+        "These stay on {} and are finished there, because no other machine gets new items of the \
+         board:" => "这些留在 {} 上做完，因为没有别的机器接这个看板的新工作项：",
+        "These go on at another machine, which the start queue chooses. {} is asked for what is \
+         not saved here yet, which takes two minutes at most:" => {
+            "这些转给其他机器接着做，由启动队列选机器。先向 {} 要还没有存到这里的进度，\
+             最多两分钟："
+        }
+        "These go on at another machine, which the start queue chooses, with what is saved here. \
+         Whatever else was done stays on {}:" => {
+            "这些转给其他机器接着做，由启动队列选机器，从存在这里的进度开始。其余的改动留在 {} 上："
+        }
+        "No item is being worked on at {}." => "{} 上没有正在做的工作项。",
+        "In Review, and stay there: {}." => "在“评审”里的留在那里：{}。",
+        "In Review, and stay there: {}. If one is returned in the meantime, another machine does \
+         the rework." => {
+            "在“评审”里的留在那里：{}。离开期间被退回返工的，由另一台机器来做。"
+        }
+        "In Review, and stay there: {}. If one is returned in the meantime, it goes back to {}, \
+         because no other machine could do the rework." => {
+            "在“评审”里的留在那里：{}。离开期间被退回返工的仍然回到 {}，因为没有别的机器能做。"
+        }
+        "Assigned to {} in the start queue, and wait until it is back: {}." => {
+            "指定给 {}、还在排队的等它回来：{}。"
+        }
+        "{} gets no new items until it is back." => "回来之前，{} 不再得到新的工作项。",
+        "{} is back and gets items again" => "{} 回来了，会再得到工作项",
+        "{} gets no new items; it finishes what it has" => {
+            "{} 不再得到新的工作项，手上的留在那里做完"
+        }
+        "{} is away and gets no items" => "{} 已离开，不会得到工作项",
+        "{} is away; on their way to another machine: {}" => {
+            "{} 已离开；正在转给其他机器：{}"
+        }
+        "{} is away; on their way to another machine: {}; finished there: {}" => {
+            "{} 已离开；正在转给其他机器：{}；留在那里做完：{}"
+        }
+        "the background timer does not run; `herdr-scrum watch install` starts it" => {
+            "后台定时器没有运行；用 `herdr-scrum watch install` 启动"
+        }
         "{} is back In Progress; {} goes on with it" => "{} 已回到进行中，由 {} 继续",
         "{} is offline; it gets the reason once it is back" => {
             "{} 离线；恢复连接后会收到原因"
@@ -1333,6 +1412,13 @@ translations! {
         "view: {}" => "切换视图：{}",
         "{} is already at the top of its priority group" => "{} 已在同一优先级组的最上面",
         "{} is already at the bottom of its priority group" => "{} 已在同一优先级组的最下面",
+        "{} is being started; it cannot be reordered" => "{} 正在启动，不能调整它的顺序",
+        "{} is sorted by its place in the start queue; it cannot be reordered" => {
+            "{} 按启动队列的先后排序，不能调整它的顺序"
+        }
+        "{} is sorted by how long its items have been there; they cannot be reordered" => {
+            "“{}”列按进入这一列的时间排序，不能调整其中工作项的顺序"
+        }
         "Review is sorted by what is dealt with first; its items cannot be reordered" => {
             "“评审”列按处理的先后排序，不能调整其中工作项的顺序"
         }
@@ -1654,6 +1740,20 @@ translations! {
         "queued to start on {} · waits for room there, {} ahead" => {
             "排队等待在 {} 上启动 · 等那里有空位，前面 {} 项"
         }
+        "queued to start on {} · waits until it is back" => {
+            "排队等待在 {} 上启动 · 它已离开，等它回来"
+        }
+        "already queued for {} · waits until it is back" => {
+            "已经在排队，去 {} · 它已离开，等它回来"
+        }
+        "waits until {} is back" => "{} 已离开，等它回来",
+        "queued to start · waits for the last work from {}" => {
+            "排队等待启动 · 等 {} 传来最后的进度"
+        }
+        "already queued · waits for the last work from {}" => {
+            "已经在排队 · 等 {} 传来最后的进度"
+        }
+        "waits for the last work from {}" => "等 {} 传来最后的进度",
         "already queued for {} · waits for {}" => "已经在排队，去 {} · 等 {}",
         "already queued for {} · waits until it is online" => "已经在排队，去 {} · 等它上线",
         "already queued for {} · next once it has room" => {
@@ -1728,6 +1828,13 @@ translations! {
         "the board is not shared with {} any more" => "这块看板已经不再和 {} 共享",
         "{} gets no new items: `[machines.{}] assign = false` in config.toml" => {
             "不给 {} 分配新的工作项：配置里写了 `[machines.{}] assign = false`"
+        }
+        "{} has been away for {} and gets no new items; press Ctrl-O on it to say that it is \
+         back" => "{} 已离开 {}，不给它分配新的工作项；在它上面按 Ctrl-O 表示它回来了",
+        "{} cannot be started on {}, which has been away for {}; press {} to choose another \
+         machine, or Ctrl-O there to say that it is back" => {
+            "{} 不能在 {} 上启动：这台机器已离开 {}；按 {} 可以换一台机器，在那里按 Ctrl-O \
+             表示它回来了"
         }
         "{} cannot be started on {}, which gets no new items: \
          `[machines.{}] assign = false` in config.toml; press {} to choose another machine" => {
