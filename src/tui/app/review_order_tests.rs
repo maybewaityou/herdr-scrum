@@ -141,6 +141,11 @@ fn keys(app: &App) -> Vec<&str> {
     items.map(|item| item.key.as_str()).collect()
 }
 
+fn keys_of(app: &App, column: BoardColumn) -> Vec<&str> {
+    let items = app.view.items_of(column).into_iter();
+    items.map(|item| item.key.as_str()).collect()
+}
+
 /// The order once the board is drawn again.
 fn keys_now(app: &mut App) -> Vec<&str> {
     app.prepare_frame();
@@ -171,26 +176,44 @@ fn review_goes_by_what_is_dealt_with_first() {
     assert_eq!(keys_now(&mut app), ORDER);
 }
 
+/// What goes on for the items makes no difference there.
 #[test]
-fn every_other_column_keeps_its_order() {
+fn backlog_done_cancelled_and_archived_keep_their_order() {
+    let by_priority = [
+        "S-7", "S-1", "S-2", "S-3", "S-4", "S-5", "S-6", "S-8", "S-9",
+    ];
+    // S-2 is the last one that was completed or archived, and S-9 the first.
+    let latest_first = [
+        "S-2", "S-7", "S-1", "S-3", "S-4", "S-5", "S-6", "S-8", "S-9",
+    ];
     let mut app = board();
     app.view.toggle_cancelled();
-    for (column, status) in Status::BOARD_WITH_CANCELLED.into_iter().enumerate() {
+    app.view.toggle_archived();
+    for item in &mut app.view.items {
+        let hour = match item.key.as_str() {
+            "S-2" => 12,
+            "S-9" => 10,
+            _ => 11,
+        };
+        item.completed_at = Some(format!("2026-12-27T{hour}:00:00Z"));
+    }
+    for (status, order) in [
+        (Status::Backlog, by_priority),
+        (Status::Done, latest_first),
+        (Status::Cancelled, by_priority),
+    ] {
         for item in &mut app.view.items {
             item.status = status;
         }
         app.prepare_frame();
-        let items = app.view.items_in_column(column).into_iter();
-        let keys: Vec<&str> = items.map(|item| item.key.as_str()).collect();
-        if status == Status::Review {
-            assert_eq!(keys, ORDER);
-        } else {
-            let by_priority = [
-                "S-7", "S-1", "S-2", "S-3", "S-4", "S-5", "S-6", "S-8", "S-9",
-            ];
-            assert_eq!(keys, by_priority, "{status:?}");
-        }
+        assert_eq!(keys_of(&app, BoardColumn::Status(status)), order);
     }
+    for item in &mut app.view.items {
+        item.status = Status::Review;
+        item.archived_at.clone_from(&item.completed_at);
+    }
+    app.prepare_frame();
+    assert_eq!(keys_of(&app, BoardColumn::Archived), latest_first);
 }
 
 #[test]

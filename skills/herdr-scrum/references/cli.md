@@ -627,10 +627,16 @@ accepting the item it was found on. Agents leave them; the human decides about t
   `item rank KEY --after OTHER` places it right after `OTHER`; both must have
   the same status and priority. Items in other groups are unaffected.
 - The TUI uses `[` / `]` for the same reordering with the neighbouring item in
-  the same status + priority group, except in Review and Done. The board shows
-  Review in the order in which the items are dealt with (being merged, waiting for
-  the human, merge queue, being checked or reviewed, the rest) and Done with the
-  items completed last on top. `item list` keeps the rank order there.
+  the same status + priority group, but only in Backlog, and in Ready among the
+  items that are not in the start queue. The board shows the rest in its own way:
+  - Ready has what is being started on top, then the start queue, then the others.
+  - In Progress and Blocked have what waits for the human on top, then the others,
+    each by when the item came to the column, the earliest first.
+  - Review goes by what is dealt with first: being merged, waiting for the human,
+    merge queue, being checked or reviewed, the rest.
+  - Done has the items completed last on top.
+
+  `item list` keeps the rank order everywhere.
 
 ### Dependencies: `item depend`
 
