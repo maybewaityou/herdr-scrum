@@ -31,10 +31,17 @@ impl App {
             return;
         };
         // The rank would change, but nothing on the board.
-        if item.status == Status::Done {
-            self.view.error(status_text!(
+        let sorted = match item.status {
+            Status::Review => Some(status_text!(
+                "Review is sorted by what is dealt with first; its items cannot be reordered"
+            )),
+            Status::Done => Some(status_text!(
                 "Done is sorted by completion time; its items cannot be reordered"
-            ));
+            )),
+            _ => None,
+        };
+        if let Some(sorted) = sorted {
+            self.view.error(sorted);
             return;
         }
 
@@ -536,37 +543,45 @@ mod tests {
 
     /// `item list` still goes by the rank, so it must not change unnoticed.
     #[test]
-    fn bracket_keys_leave_done_alone() {
+    fn bracket_keys_leave_review_and_done_alone() {
         let mut app = test_app();
         for key in ["S-1", "S-2"] {
             app.store
                 .create_item(app.board.id, &sample_new_item(key), None)
                 .expect("item");
-            for status in [
-                Status::Ready,
-                Status::InProgress,
-                Status::Review,
-                Status::Done,
-            ] {
+            for status in [Status::Ready, Status::InProgress] {
                 app.store
                     .move_item(app.board.id, key, status)
                     .expect("move");
             }
         }
-        for (key, code) in [("S-1", ']'), ("S-2", '['), ("S-1", '[')] {
-            load_all_items(&mut app);
-            app.select_item(key);
-            app.view.clear_status();
+        for (status, why) in [
+            (
+                Status::Review,
+                "Review is sorted by what is dealt with first; its items cannot be reordered",
+            ),
+            (
+                Status::Done,
+                "Done is sorted by completion time; its items cannot be reordered",
+            ),
+        ] {
+            for key in ["S-1", "S-2"] {
+                app.store
+                    .move_item(app.board.id, key, status)
+                    .expect("move");
+            }
+            for (key, code) in [("S-1", ']'), ("S-2", '['), ("S-1", '[')] {
+                load_all_items(&mut app);
+                app.select_item(key);
+                app.view.clear_status();
 
-            app.handle_key(KeyCode::Char(code), KeyModifiers::NONE);
+                app.handle_key(KeyCode::Char(code), KeyModifiers::NONE);
 
-            assert_eq!(
-                app.view.status,
-                "Done is sorted by completion time; its items cannot be reordered"
-            );
-            assert!(!app.reload_requested);
-            load_all_items(&mut app);
-            assert!(app.view.items.iter().all(|item| item.rank == 0));
+                assert_eq!(app.view.status, why);
+                assert!(!app.reload_requested);
+                load_all_items(&mut app);
+                assert!(app.view.items.iter().all(|item| item.rank == 0));
+            }
         }
     }
 

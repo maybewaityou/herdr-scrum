@@ -217,6 +217,14 @@ impl AutoReview {
         )
     }
 
+    /// Whether it goes on without a human. Otherwise it is over.
+    pub fn is_under_way(&self) -> bool {
+        !matches!(
+            self.step,
+            AutoReviewStep::Approved | AutoReviewStep::Stopped
+        )
+    }
+
     /// Whether it is about accepting the item, which `review.auto_done` allows
     /// even where Automatic Review is off.
     pub fn is_acceptance(&self) -> bool {

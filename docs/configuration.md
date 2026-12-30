@@ -157,7 +157,11 @@ An entry has no effect if its name is no action, if its value is not a single ch
 another action has that key. The line above the columns names each of these entries with the
 reason until you have corrected it, and so does `doctor`. A setting that belongs above the first
 `[...]`, such as `workspace_mode`, is to be moved there. If two entries want the same key, only
-one of them gets it.
+one of them gets it, and the other action keeps the key it had.
+
+The key of an action that you move to another one is free: with `edit = "x"`, `new_item` can have
+`e`. Two actions can also change places, as with `start = "e"` and `edit = "s"`. The order of the
+entries does not matter.
 
 Some actions came after version 0.3.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
 `toggle_details` (`i`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`), `follow_ups` (`O`),
