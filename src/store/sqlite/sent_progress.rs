@@ -53,6 +53,8 @@ pub struct DueProgress {
     pub known: Option<KnownProgress>,
     /// Whether the Main Machine wants the last one, because it has taken the item back.
     pub is_last: bool,
+    /// Whether this computer is about to be disconnected although the agent is at work.
+    pub is_leaving: bool,
     /// Whether the agent had not started by then. The item is as the `start` message has it.
     pub not_begun: bool,
     /// How often it has failed.
@@ -72,6 +74,7 @@ fn map_due(row: &Row<'_>) -> Result<DueProgress, StoreError> {
         received: map_received(row)?,
         known,
         is_last: row.get("is_last")?,
+        is_leaving: row.get("is_leaving")?,
         not_begun: row.get("not_begun")?,
         attempts: row.get("attempts")?,
     })
@@ -162,25 +165,38 @@ impl Store {
     /// while, and those whose last progress it wants. The agents of the latter are gone, and
     /// somebody may be about to go on with the item, so they come first.
     pub fn due_progress(&self) -> Result<Vec<DueProgress>, StoreError> {
+        self.progress_to_look_at(false)
+    }
+
+    /// All whose agents are at work, however lately the Main Machine has heard of them, because
+    /// this computer is about to be disconnected.
+    pub fn progress_before_leaving(&self) -> Result<Vec<DueProgress>, StoreError> {
+        self.progress_to_look_at(true)
+    }
+
+    fn progress_to_look_at(&self, is_leaving: bool) -> Result<Vec<DueProgress>, StoreError> {
         let now = Timestamp::now();
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT r.*, s.commit_id AS known_commit, s.tree AS known_tree,
                     COALESCE(s.left_out, 0) AS known_left_out,
                     COALESCE(s.not_begun, 0) AS not_begun,
-                    COALESCE(s.attempts, 0) AS attempts, r.step = 'ended' AS is_last
+                    COALESCE(s.attempts, 0) AS attempts, r.step = 'ended' AS is_last,
+                    ?3 AS is_leaving
              FROM received_dispatch r LEFT JOIN sent_progress s ON s.dispatch = r.id
              LEFT JOIN item ON item.id = r.item_id
              WHERE r.superseded_at IS NULL
-               AND (s.look_again_at IS NULL OR s.look_again_at <= ?1)
+               AND (?3 OR s.look_again_at IS NULL OR s.look_again_at <= ?1)
                AND CASE r.step
                      WHEN 'started' THEN NOT COALESCE(s.not_understood, 0)
-                       AND (s.sent_at IS NULL OR s.sent_at <= ?2) AND NOT {UNSENT}
-                     WHEN 'ended' THEN {LAST_IS_WANTED} AND NOT COALESCE({UNSETTLED}, 0)
+                       AND (?3 OR ((s.sent_at IS NULL OR s.sent_at <= ?2) AND NOT {UNSENT}))
+                     WHEN 'ended' THEN NOT ?3 AND {LAST_IS_WANTED}
+                       AND NOT COALESCE({UNSETTLED}, 0)
                      ELSE 0
                    END
              ORDER BY is_last DESC, r.seq"
         ))?;
-        let mut rows = stmt.query(params![rfc3339(now), rfc3339(now - BETWEEN_TWO)])?;
+        let until = rfc3339(now - BETWEEN_TWO);
+        let mut rows = stmt.query(params![rfc3339(now), until, is_leaving])?;
         let mut due = Vec::new();
         while let Some(row) = rows.next()? {
             due.push(map_due(row)?);
@@ -257,8 +273,8 @@ impl Store {
         drop_unsent(&tx, dispatch)?;
         let id = send_in_tx(&tx, message)?;
         tx.execute(
-            "INSERT INTO progress_message (id, dispatch, file) VALUES (?1, ?2, ?3)",
-            params![id, dispatch, message.file],
+            "INSERT INTO progress_message (id, dispatch, file, at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, dispatch, message.file, message.payload["at"].as_str()],
         )?;
         tx.execute(
             "DELETE FROM progress_message WHERE dispatch = ?1 AND is_gone AND seq <= (
