@@ -61,22 +61,28 @@ fn marked_items_start_or_wait_as_the_dialog_says() {
 #[test]
 fn an_item_in_the_queue_does_not_keep_the_other_marked_ones_out() {
     let mut board = board();
-    board.scrum(&["item", "start", "S-2", "--queue", "--json"]);
+    // What is in the queue is above the rest, so S-1 is below S-2 now.
+    let queue = |board: &mut Screen| {
+        board.scrum(&["item", "start", "S-2", "--queue", "--json"]);
+        board.wait_to_see("starts after");
+    };
+    queue(&mut board);
     // Without the mark of S-1, everything is in the queue. The hint says what to press.
-    board.send("k s");
+    board.send("j s");
     board.wait_to_see("all marked items are queued already; press Esc to clear");
     board.send("\x1b");
     board.wait_to_see("selection cleared");
-    board.send("js");
+    board.send("ks");
     board.wait_to_see("c Leave the queue");
     board.send("cy");
     board.wait_to_see("S-2: taken out of the queue; it stays Ready");
     assert_eq!(queued(&board, "S-2"), Value::Null);
+    board.wait_until("out of the queue", |shown| !shown.contains("starts after"));
 
-    board.scrum(&["item", "start", "S-2", "--queue", "--json"]);
+    queue(&mut board);
     let before = queued(&board, "S-2");
     assert_eq!(before["waits_for"][0], "S-1");
-    board.send(" k s");
+    board.send(" j s");
     board.wait_to_see("S-1  starts now");
     board.wait_to_see("S-2  already queued · waits for S-1");
     board.send("\t\t\r");
