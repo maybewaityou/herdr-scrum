@@ -947,8 +947,10 @@ It tells the main machine of every board that this computer has joined, and that
 above. The command says that you can disconnect only once every unfinished item was taken back and
 the hub has the last of the work.
 
-- **It waits for two minutes at most**, and not at all for a main machine that is offline. The
-  newest state of the work goes to the hub in any case. Then the command names each item that was
+- **It waits for two minutes at most**, and not at all for a main machine that is offline. One that
+  has just lost its connection counts as online for up to two and a half minutes, so the command
+  waits for it, and then says since when it has not been heard of. The newest state of the work
+  goes to the hub in any case. Then the command names each item that was
   not handed over, why, as of when its work is saved, and what it means to disconnect now. It ends
   with an error, and you can run it again.
 - **A main machine that was offline** hands the items over as soon as it is there, from what is

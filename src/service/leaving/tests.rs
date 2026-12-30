@@ -78,6 +78,12 @@ fn an_hour_passes(pair: &Pair) {
     database(&pair.mini).execute(past, []).expect("time passes");
 }
 
+/// Act as if `mac` came once more a little later, when the Hub has the message for it, and took
+/// nothing back.
+fn comes_later(pair: &Pair) {
+    pair.hub.last_seen("mac", SignedDuration::from_secs(-60));
+}
+
 fn is_away(pair: &Pair) -> bool {
     let link = pair.mac.store.hub().expect("read").expect("a connection");
     link.away("mini").is_some()
@@ -229,6 +235,7 @@ fn a_hub_that_does_not_answer_is_not_waited_for_for_long() {
 #[test]
 fn when_the_time_is_up_it_says_how_much_is_saved() {
     let mut pair = pair();
+    comes_later(&pair);
     let (left, _) = leave_with(&mut pair, HASTY);
     assert_eq!(only(&left).why, Why::TimeIsUp);
 
@@ -265,13 +272,45 @@ fn when_the_time_is_up_it_says_how_much_is_saved() {
 fn an_item_that_no_other_machine_takes_stays_and_counts_as_not_handed_over() {
     let mut pair = Pair::new();
     let (left, _) = leave_with(&mut pair, HASTY);
-    assert_eq!(only(&left).why, Why::TimeIsUp);
+    assert!(matches!(only(&left).why, Why::NotHeardOf(_)), "{left:?}");
     hub::check_in(&mut pair.mac.store, &config_of_mac()).expect("receive");
     assert!(is_away(&pair));
     assert_eq!(pair.item().status, Status::InProgress);
+    comes_later(&pair);
     let (left, _) = leave_with(&mut pair, HASTY);
     let item = only(&left);
     assert_eq!((&item.why, &item.told), (&Why::TimeIsUp, &Told::Sent));
+}
+
+/// The Hub calls a machine Online for some time after it is gone.
+#[test]
+fn a_main_machine_that_has_just_gone_is_not_said_to_know_of_it() {
+    // The clock of this computer does not matter.
+    for ahead in [0, 60, -60] {
+        let mut pair = pair();
+        pair.hub.set_clock_ahead(SignedDuration::from_mins(ahead));
+        let seen = |ago: i64| {
+            pair.hub.last_seen("mac", SignedDuration::from_secs(ago));
+            Timestamp::now() + SignedDuration::from_mins(ahead) - SignedDuration::from_secs(ago)
+        };
+        let gone_at = seen(90);
+        let (left, _) = leave_with(&mut pair, HASTY);
+        let item = only(&left);
+        let Why::NotHeardOf(since) = item.why else {
+            panic!("{ahead}: {item:?}");
+        };
+        let off = since.duration_since(gone_at).abs();
+        assert!(off < SignedDuration::from_secs(1), "{ahead}: {off:#}");
+        assert_eq!(
+            (&item.told, item.why.as_str()),
+            (&Told::Sent, "main_machine_offline")
+        );
+
+        // It comes, has the message by then, and leaves the item here.
+        comes_later(&pair);
+        let (left, _) = leave_with(&mut pair, HASTY);
+        assert_eq!(only(&left).why, Why::TimeIsUp, "{ahead}");
+    }
 }
 
 /// The program on `mac` before there was `away`.
@@ -324,7 +363,7 @@ fn an_agent_that_cannot_be_stopped_keeps_the_last_of_its_work_here() {
     pair.tell();
     pair.pass_on();
     let (left, _) = leave_with(&mut pair, HASTY);
-    assert_eq!(only(&left).why, Why::TimeIsUp);
+    assert!(matches!(only(&left).why, Why::NotHeardOf(_)), "{left:?}");
     hub::check_in(&mut pair.mac.store, &config_of_mac()).expect("take it back");
 
     let herdr = pair.mini.dir.path().join("herdr");
@@ -408,7 +447,7 @@ fn it_is_not_ready_before_the_hub_has_the_last_of_the_work() {
     pair.tell();
     pair.pass_on();
     let (left, _) = leave_with(&mut pair, HASTY);
-    assert_eq!(only(&left).why, Why::TimeIsUp);
+    assert!(matches!(only(&left).why, Why::NotHeardOf(_)), "{left:?}");
     hub::check_in(&mut pair.mac.store, &config_of_mac()).expect("take it back");
     pair.write("draft", "nearly");
 

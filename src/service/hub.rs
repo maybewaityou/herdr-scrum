@@ -169,6 +169,16 @@ fn contact(hub: &Hub) -> Result<(CheckedIn, Vec<Machine>), HubError> {
     Ok((hub.check_in()?, hub.machines()?))
 }
 
+/// Ask the Hub for the Machines, and record nothing. When it has last heard from each of them is
+/// exact here. In the [`HubLink`] that can be older.
+pub(super) fn machines(store: &mut Store) -> anyhow::Result<Vec<Machine>> {
+    match Standing::of(store)? {
+        Standing::Connected(credentials) => Ok(hub(&credentials).machines()?),
+        Standing::Stopped(stop) => Err(HubError::from(stop).into()),
+        Standing::NotConnected => Ok(Vec::new()),
+    }
+}
+
 /// Connect this computer to a Hub with the connection code `text`.
 ///
 /// A new code for the same Hub replaces the token, for example after the old one was

@@ -172,9 +172,12 @@ pub struct NotReady {
 pub enum Why {
     /// Its Main Machine has not taken it back, because that is Offline.
     Offline(SignedDuration),
+    /// Its Main Machine has not come since the Hub has had the message, so it does not know of it.
+    /// This is when the Hub has last heard from it, which calls it Online for a while after that.
+    NotHeardOf(Timestamp),
     /// Its Main Machine is too old to do so.
     TooOld,
-    /// Its Main Machine has not taken it back in time.
+    /// Its Main Machine has not taken it back in time, although it has come since then.
     TimeIsUp,
     /// The Hub does not answer or does not take the message, for this reason.
     NoHub(String),
@@ -190,7 +193,7 @@ impl Why {
     /// In one word, for programs.
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::Offline(_) => "main_machine_offline",
+            Self::Offline(_) | Self::NotHeardOf(_) => "main_machine_offline",
             Self::TooOld => "main_machine_too_old",
             Self::TimeIsUp => "timeout",
             Self::NoHub(_) => "hub_unreachable",
@@ -209,6 +212,13 @@ pub enum Saved {
     Nothing,
     /// There is none: no agent has started yet.
     NotStarted,
+}
+
+impl Saved {
+    /// Whether another machine has nothing to go on from.
+    pub fn is_nothing(self) -> bool {
+        matches!(self, Self::Nothing | Self::NotStarted)
+    }
 }
 
 /// How far an item is from not needing this computer any more.
@@ -250,6 +260,9 @@ struct Contact {
     failing: Option<(Instant, String)>,
     /// Asking again is of no use.
     is_over: bool,
+    /// When the Hub has had what was said about each board, by its own clock. The clock of this
+    /// computer may be wrong.
+    arrived: HashMap<String, Timestamp>,
 }
 
 impl Contact {
@@ -270,6 +283,49 @@ impl Contact {
             let since = self.failing.as_ref().map(|(since, _)| *since);
             (since.unwrap_or_else(Instant::now), problem)
         });
+        if self.failing.is_none() {
+            // The next step tries again.
+            let _ = self.note_arrivals(store);
+        }
+    }
+
+    /// The Hub does not say when it has got a message. But it says when it has last heard from each
+    /// Machine, also from the one that asks. So this asks right after the message has gone.
+    fn note_arrivals(&mut self, store: &mut Store) -> anyhow::Result<()> {
+        let said = store.said_away()?.into_iter();
+        let sent = said.filter(|said| said.told == Told::Sent);
+        let mut new: Vec<String> = sent.map(|said| said.board.hub_id).collect();
+        new.retain(|board| !self.arrived.contains_key(board));
+        if new.is_empty() {
+            return Ok(());
+        }
+        let link = connected(store)?;
+        let mut machines = hub::machines(store)?.into_iter();
+        let this = machines.find(|machine| link.is_this(&machine.name));
+        if let Some(at) = this.and_then(|machine| machine.last_seen_at) {
+            self.arrived
+                .extend(new.into_iter().map(|board| (board, at)));
+        }
+        Ok(())
+    }
+
+    /// The Main Machines that have not come since the Hub has had the message for them, by the
+    /// boards of the items, with when it has last heard from them.
+    fn not_heard_of(&self, store: &mut Store, seen: &[Seen]) -> HashMap<String, Timestamp> {
+        let is_open = |seen: &&Seen| seen.stage == Stage::Here && seen.told == Told::Sent;
+        if self.failing.is_some() || !seen.iter().any(|seen| is_open(&seen)) {
+            return HashMap::new();
+        }
+        let machines = hub::machines(store).unwrap_or_default();
+        let since = |seen: &Seen| {
+            let board = &seen.item.board;
+            let mut machines = machines.iter();
+            let main_machine = machines.find(|machine| machine.id == board.main_machine_id)?;
+            let last = main_machine.last_seen_at?;
+            let is_before = last < *self.arrived.get(&board.hub_id)?;
+            is_before.then(|| (board.hub_id.clone(), last))
+        };
+        seen.iter().filter(is_open).filter_map(since).collect()
     }
 
     fn has_failed_for(&self, long: Duration) -> bool {
@@ -446,13 +502,15 @@ fn leave_at(
     };
     let seen = items.look(store)?;
     items.announce(&seen, &mut say);
+    let not_heard_of = contact.not_heard_of(store, &seen);
     for seen in seen {
         let name = name(&seen.item, items.with_board);
         match seen.stage {
             Stage::HandedOver => left.handed_over.push(name),
             Stage::Over => {}
             Stage::Here | Stage::Ending => {
-                let why = why_not(&seen, &contact);
+                let not_heard_of = not_heard_of.get(&seen.item.board.hub_id).copied();
+                let why = why_not(&seen, &contact, not_heard_of);
                 left.not_ready.push(NotReady {
                     name,
                     key: seen.item.received.start.key.clone(),
@@ -505,7 +563,7 @@ fn send_newest(
     }
 }
 
-fn why_not(seen: &Seen, contact: &Contact) -> Why {
+fn why_not(seen: &Seen, contact: &Contact, not_heard_of: Option<Timestamp>) -> Why {
     if seen.stage == Stage::Ending {
         return if seen.item.is_ending {
             Why::NotStopped
@@ -523,7 +581,7 @@ fn why_not(seen: &Seen, contact: &Contact) -> Why {
     }
     match seen.presence {
         Presence::Offline(lasted) => Why::Offline(lasted),
-        _ => Why::TimeIsUp,
+        _ => not_heard_of.map_or(Why::TimeIsUp, Why::NotHeardOf),
     }
 }
 

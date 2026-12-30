@@ -121,6 +121,10 @@ fn why_not(item: &NotReady) -> String {
             let lasted = format_lasted(*lasted);
             format!("not handed over: {main_machine} has been offline for {lasted}")
         }
+        Why::NotHeardOf(since) => {
+            let since = as_of(*since);
+            format!("not handed over: {main_machine} has not been heard of since {since}")
+        }
         Why::TooOld => format!(
             "not handed over: herdr-scrum on {main_machine} is too old to know that a machine can \
              be away"
@@ -184,37 +188,61 @@ impl Then {
         }
     }
 
-    /// In words, for `items` that all come to this.
-    fn text(self, machine: &str, items: &[&NotReady]) -> String {
+    /// In words, for `items` that all come to this. If nothing `is_saved` of any of them, whoever
+    /// gets them begins anew.
+    fn text(self, is_saved: bool, machine: &str, items: &[&NotReady]) -> String {
         let names: Vec<&str> = items.iter().map(|item| &*item.name).collect();
         let names = names.join(", ");
         let main_machines: BTreeSet<&str> = items.iter().map(|item| &*item.main_machine).collect();
-        let main_machines = main_machines.into_iter().collect::<Vec<_>>().join(", ");
-        let then = match self {
-            Self::GoesOn => format!(
+        let main = main_machines.into_iter().collect::<Vec<_>>().join(", ");
+        let then = match (self, is_saved) {
+            (Self::GoesOn, true) => format!(
                 "another machine goes on with {names} from what is saved, and the rest stays on \
                  {machine}."
             ),
-            Self::HandedOver => format!(
-                "{main_machines} hands over {names} from what is saved as soon as it is there. \
-                 What is done here after that stays on {machine}."
+            (Self::GoesOn, false) => format!(
+                "another machine begins {names} anew, and what was done here stays on {machine}."
             ),
-            Self::MayWait => format!(
-                "{names} will wait for {machine} if no other machine can go on with it. `herdr-scrum \
-                 hub away {machine}` on {main_machines} says whether that is so."
+            (Self::HandedOver, true) => format!(
+                "{main} hands over {names} from what is saved as soon as it is there. What is \
+                 done here after that stays on {machine}."
             ),
-            Self::WaitsForUpdate => {
+            (Self::HandedOver, false) => format!(
+                "{main} hands over {names} as soon as it is there, and another machine begins \
+                 anew. What is done here stays on {machine}."
+            ),
+            (Self::MayWait, true) => format!(
+                "{names} will wait for {machine} if no other machine can go on with it. \
+                 `herdr-scrum hub away {machine}` on {main} says whether that is so."
+            ),
+            (Self::MayWait, false) => format!(
+                "{names} will wait for {machine} if no other machine can take it; one that can \
+                 begins anew. `herdr-scrum hub away {machine}` on {main} says whether that is so."
+            ),
+            (Self::WaitsForUpdate, _) => {
                 let keys: Vec<&str> = items.iter().map(|item| &*item.key).collect();
                 let keys = keys.join(" ");
+                let then = if is_saved {
+                    "."
+                } else {
+                    ": then another machine begins anew."
+                };
                 format!(
-                    "{names} will wait for {machine}. Update herdr-scrum on {main_machines} and run \
-                     this again, or run `herdr-scrum item take-back {keys}` there."
+                    "{names} will wait for {machine}. Update herdr-scrum on {main} and run this \
+                     again, or run `herdr-scrum item take-back {keys}` there{then}"
                 )
             }
-            Self::Waits => format!(
-                "{names} will wait for {machine}, unless you run `herdr-scrum hub away {machine}` on \
-                 {main_machines}: then another machine goes on from what is saved."
-            ),
+            (Self::Waits, _) => {
+                let then = if is_saved {
+                    "goes on from what is saved"
+                } else {
+                    "begins anew"
+                };
+                format!(
+                    "{names} will wait for {machine}, unless you run `herdr-scrum hub away \
+                     {machine}` on {main}: then another machine {then}."
+                )
+            }
         };
         format!("If you disconnect now, {then}")
     }
@@ -222,11 +250,13 @@ impl Then {
 
 /// What it means to disconnect this computer now, in one line for all items that come to the same.
 fn consequences(machine: &str, items: &[NotReady]) -> Vec<String> {
-    let mut groups: BTreeMap<Then, Vec<&NotReady>> = BTreeMap::new();
+    let mut groups: BTreeMap<(Then, bool), Vec<&NotReady>> = BTreeMap::new();
     for item in items {
-        groups.entry(Then::of(item)).or_default().push(item);
+        let group = (Then::of(item), !item.saved.is_nothing());
+        groups.entry(group).or_default().push(item);
     }
-    let texts = groups.iter().map(|(then, items)| then.text(machine, items));
+    let texts = groups.into_iter();
+    let texts = texts.map(|((then, is_saved), items)| then.text(is_saved, machine, &items));
     texts.collect()
 }
 
@@ -293,7 +323,7 @@ pub(super) fn back(store: &mut Store, as_json: bool) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use jiff::SignedDuration;
+    use jiff::{SignedDuration, Timestamp};
 
     use super::*;
 
@@ -305,39 +335,96 @@ mod tests {
             is_taken_back: matches!(why, Why::NotStopped),
             why,
             told,
-            saved: Saved::Nothing,
+            saved: Saved::AsOf(Timestamp::UNIX_EPOCH),
         }
     }
 
-    #[test]
-    fn it_says_once_what_disconnecting_comes_to_for_several_items() {
+    /// One of everything that can come of it.
+    fn items() -> Vec<NotReady> {
         let offline = Why::Offline(SignedDuration::from_mins(12));
         let gone = Why::NoHub("no answer".to_string());
-        let items = [
-            item("S-1", offline.clone(), Told::Sent),
+        vec![
+            item("S-1", offline, Told::Sent),
             item("S-2", gone.clone(), Told::NotYet),
-            item("S-3", offline, Told::Sent),
+            item("S-3", Why::NotHeardOf(Timestamp::UNIX_EPOCH), Told::Sent),
             item("S-4", Why::NotStopped, Told::Sent),
             item("S-5", Why::TimeIsUp, Told::Sent),
             item("S-6", Why::TooOld, Told::NotUnderstood),
             // The board is not shared any more.
             item("S-7", gone, Told::Refused("no such board".to_string())),
             item("S-8", Why::TooOld, Told::NotUnderstood),
-        ];
+        ]
+    }
+
+    #[test]
+    fn it_says_once_what_disconnecting_comes_to_for_several_items() {
         assert_eq!(
-            consequences("mini", &items),
+            consequences("mini", &items()),
             [
                 "If you disconnect now, another machine goes on with S-4 from what is saved, and \
                  the rest stays on mini.",
                 "If you disconnect now, mac hands over S-1, S-3 from what is saved as soon as it \
                  is there. What is done here after that stays on mini.",
-                "If you disconnect now, S-5 will wait for mini if no other machine can go on with it. \
-                 `herdr-scrum hub away mini` on mac says whether that is so.",
-                "If you disconnect now, S-6, S-8 will wait for mini. Update herdr-scrum on mac and \
-                 run this again, or run `herdr-scrum item take-back S-6 S-8` there.",
-                "If you disconnect now, S-2, S-7 will wait for mini, unless you run `herdr-scrum hub \
-                 away mini` on mac: then another machine goes on from what is saved.",
+                "If you disconnect now, S-5 will wait for mini if no other machine can go on with \
+                 it. `herdr-scrum hub away mini` on mac says whether that is so.",
+                "If you disconnect now, S-6, S-8 will wait for mini. Update herdr-scrum on mac \
+                 and run this again, or run `herdr-scrum item take-back S-6 S-8` there.",
+                "If you disconnect now, S-2, S-7 will wait for mini, unless you run `herdr-scrum \
+                 hub away mini` on mac: then another machine goes on from what is saved.",
             ]
         );
+    }
+
+    #[test]
+    fn nobody_goes_on_from_what_is_saved_if_that_is_nothing() {
+        for saved in [Saved::Nothing, Saved::NotStarted] {
+            let items: Vec<NotReady> = { items().into_iter() }
+                .map(|item| NotReady { saved, ..item })
+                .collect();
+            assert_eq!(
+                consequences("mini", &items),
+                [
+                    "If you disconnect now, another machine begins S-4 anew, and what was done \
+                     here stays on mini.",
+                    "If you disconnect now, mac hands over S-1, S-3 as soon as it is there, and \
+                     another machine begins anew. What is done here stays on mini.",
+                    "If you disconnect now, S-5 will wait for mini if no other machine can take \
+                     it; one that can begins anew. `herdr-scrum hub away mini` on mac says \
+                     whether that is so.",
+                    "If you disconnect now, S-6, S-8 will wait for mini. Update herdr-scrum on \
+                     mac and run this again, or run `herdr-scrum item take-back S-6 S-8` there: \
+                     then another machine begins anew.",
+                    "If you disconnect now, S-2, S-7 will wait for mini, unless you run \
+                     `herdr-scrum hub away mini` on mac: then another machine begins anew.",
+                ]
+            );
+        }
+
+        // Of two that wait for the same, only one is saved.
+        let mut items = items();
+        items.retain(|item| ["S-1", "S-3"].contains(&&*item.name));
+        items[0].saved = Saved::Nothing;
+        let [anew, goes_on] = &consequences("mini", &items)[..] else {
+            panic!("one line for each");
+        };
+        assert!(
+            anew.contains("mac hands over S-1 as soon as it is there"),
+            "{anew}"
+        );
+        assert!(
+            goes_on.contains("mac hands over S-3 from what is saved"),
+            "{goes_on}"
+        );
+    }
+
+    #[test]
+    fn a_main_machine_that_has_not_come_is_not_said_to_have_left_the_item() {
+        let since: Timestamp = "2026-12-29T12:00:00Z".parse().expect("a time");
+        let said = why_not(&item("S-1", Why::NotHeardOf(since), Told::Sent));
+        let expected = format!(
+            "S-1: not handed over: mac has not been heard of since {}; its work is saved as of ",
+            as_of(since)
+        );
+        assert!(said.starts_with(&expected), "{said}");
     }
 }
