@@ -1180,6 +1180,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   took up to a minute, because the main machine waited for machines with a slow connection. These
   now finish the copy that they are getting and go on with the newest, also if one takes several
   attempts. This needs a hub that keeps replaced copies; with an older one, all is as before.
+- On another machine, a base branch that could not follow leaves nothing half done and says why in
+  three more cases. If writing the files fails in the middle, such as on a full disk, they are put
+  back, except for those that you have just changed. Changes that `git status` does not show
+  (`--skip-worktree`, `--assume-unchanged`) are named instead of an error of Git. After a rewrite
+  on the main machine, its commits no longer count as yours once Git has forgotten them after 30
+  days.
 - On a board in `worktree` mode, an item whose branch exists, but has no worktree, is not
   checked in the main checkout any more. That lacks its work, so the checks could pass for
   code that has nothing to do with the item. `item check` and accepting are refused now,
