@@ -745,6 +745,9 @@ and `item show` say from when it is:
   progress:    saved as of 14:05, with what was not committed
 ```
 
+On the copy of the board at another machine, the details and `item show` leave that line out:
+only the Main Machine has the Saved Progress.
+
 - Something is sent only if there are changes, and at most every two minutes.
 - **The agent does not notice.** Its branch, its files and what it has staged stay as they are,
   and no Git hook runs.

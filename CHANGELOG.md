@@ -853,6 +853,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An agent that runs `item check` and had to get approval for it no longer leaves the badges
+  of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
+  found nothing to change and left the badges as they were; the command now refreshes them
+  when it records the change.
+- On the copy of a board at another machine, `item show` no longer prints `progress:
+  nothing saved so far` for an item that was dispatched to another machine and has started
+  there. The copy does not have the Saved Progress of its Main Machine, so the line is left
+  out there, as the details already did.
 - On a board without `[finalize] agent`, a queued item no longer starts while the branch of an
   item that it depends on is Done but not merged. It started without that work, and nothing said
   so. Now it stays in the Start Queue, and `item show`, the details and the dialog say which branch
@@ -1300,6 +1308,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   code that has nothing to do with the item. `item check` and accepting are refused now,
   Automatic Review stops and leaves the item to you, and all of them give the command that
   opens the worktree again. A Rework records the commit of the branch.
+- A worktree whose directory somebody deleted, while Git still has it on record, is created
+  again at its old path when the item is started or restarted, returned for Rework with a
+  new agent, a Reviewer starts, the work of another machine arrives, or the checks run
+  (including accepting and Automatic Review). A warning says that uncommitted changes that
+  were in it are gone. Only that worktree's registration is cleared, not those of others,
+  and a locked worktree (`git worktree lock`, for example on a disk that is not mounted) is
+  left alone with a refusal that says why. If the directory exists, but another branch or a
+  detached HEAD is checked out in it, nothing is changed: the refusal gives the `git -C ...
+  switch ...` command that switches it back to the item's branch.
 - Under `[keys]`, an action can have the key of another one that you move to a different key, as
   with `new_item = "e"` and `edit = "x"`, and two actions can change places. That only worked for
   some actions, and never for two that change places.

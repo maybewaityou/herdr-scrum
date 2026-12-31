@@ -339,16 +339,33 @@ case "$1" in
         if [ -f "$state/worktree_path" ]; then
           path=$(cat "$state/worktree_path")
           branch=$(cat "$state/worktree_branch")
+          detached=false
+          if [ -d "$path" ] && git -C "$path" rev-parse --git-dir >/dev/null 2>&1; then
+            if actual=$(git -C "$path" symbolic-ref --quiet --short HEAD 2>/dev/null); then
+              branch="$actual"
+            else
+              branch=""
+              detached=true
+            fi
+          fi
+          if [ -z "$branch" ]; then branch_json=null; detached=true; else branch_json="\"$branch\""; fi
           label=$(cat "$state/worktree_label")
           ws=$(cat "$state/worktree_workspace" 2>/dev/null || echo "")
           if [ -n "$ws" ]; then open="\"$ws\""; else open="null"; fi
           if [ -d "$path" ]; then prunable=false; else prunable=true; fi
-          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[%s{"path":"%s","branch":"%s","label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":%s}]}}\n' "$(cat "$state/earlier_worktrees" 2>/dev/null)" "$path" "$branch" "$label" "$open" "$prunable"
+          printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[%s{"path":"%s","branch":%s,"label":"%s","open_workspace_id":%s,"is_linked_worktree":true,"is_bare":false,"is_detached":%s,"is_prunable":%s}]}}\n' "$(cat "$state/earlier_worktrees" 2>/dev/null)" "$path" "$branch_json" "$label" "$open" "$detached" "$prunable"
         else
           echo '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[]}}'
         fi
         ;;
       create|open)
+        if [ "$2" = open ]; then
+          open_path=$(flag_value --path "$@")
+          if [ -z "$open_path" ] || [ ! -d "$open_path" ]; then
+            echo '{"error":{"code":"worktree_not_found","message":"worktree path not found"}}' >&2
+            exit 1
+          fi
+        fi
         branch=$(flag_value --branch "$@")
         if [ -z "$branch" ]; then branch=$(cat "$state/worktree_branch" 2>/dev/null || echo ""); fi
         if [ "$branch" = "${FAKE_BROKEN_BRANCH:-none}" ]; then

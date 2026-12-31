@@ -675,8 +675,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             println!("               {way_out}");
         }
     }
-    // The copy of a board of another Machine leaves this out, and has no connection to the Hub.
-    if store.hub()?.is_some()
+    // The copy of a board of another Machine does not have the Saved Progress, which stays on
+    // its Main Machine.
+    if !is_copy
         && let Some(standing) = saved_progress::standing(&elsewhere, dispatch.as_ref(), as_of)
     {
         println!("  progress:    {standing}");
@@ -1085,12 +1086,16 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let CheckRun::Finished {
         results,
         void,
+        warning,
         alive,
     } = run
     else {
         eprintln!("{key}: this check round is over; `item check {key}` runs the checks by hand");
         return Ok(());
     };
+    if let Some(warning) = &warning {
+        eprintln!("warning: {warning}");
+    }
 
     let failed = results.iter().filter(|result| !result.passed).count();
     let commit = results.iter().find_map(|result| result.commit.as_deref());
