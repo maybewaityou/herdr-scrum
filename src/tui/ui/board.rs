@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use super::boards::work_elsewhere;
+use super::details::format_timestamp;
 use super::glide::{GlidingCard, mark_landed, take_gliding};
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
@@ -21,7 +22,7 @@ use super::theme::{
     accent, bar_rest, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
     red, yellow,
 };
-use super::wrap::{clamped_parts, hanging, wrapped};
+use super::wrap::{clamped_hanging, clamped_parts, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
@@ -42,7 +43,8 @@ const CARD_GUTTER: &str = "  ";
 /// Before the title and the states of a card: two cells more than before its key.
 const CARD_INDENT: &str = "    ";
 
-/// A longer title is cut; the details have all of it.
+/// A longer title is cut in a column of its own width; an expanded column shows all of it,
+/// and so do the details.
 const TITLE_ROWS: usize = 2;
 
 /// Narrower columns have the states of a card below its key instead of its title, so
@@ -577,13 +579,16 @@ fn card_lines(
     width: u16,
 ) -> Vec<Line<'static>> {
     let selected = column == view.selected_col && row == view.selected_row;
-    card_lines_in(view, view.columns()[column], selected, item, width)
+    let expanded = view.is_expanded(column);
+    let column = view.columns()[column];
+    card_lines_in(view, column, expanded, selected, item, width)
 }
 
 /// The same for a `column` that the board need not have.
 pub(super) fn card_lines_in(
     view: &BoardView,
     column: BoardColumn,
+    expanded: bool,
     selected: bool,
     item: &Item,
     width: u16,
@@ -612,12 +617,14 @@ pub(super) fn card_lines_in(
     let kind = Some(kind).filter(|kind| indent.width() + kind.width() <= width);
     let title = Span::styled(item.title.as_str(), style);
     let title = kind.into_iter().chain([title]);
-    lines.extend(clamped_parts(indent, title, width, TITLE_ROWS));
-    let indent = if width < INDENTED_STATES_WIDTH {
+    let title_rows = if expanded { usize::MAX } else { TITLE_ROWS };
+    lines.extend(clamped_parts(indent, title, width, title_rows));
+    let indent_text = if width < INDENTED_STATES_WIDTH {
         CARD_GUTTER
     } else {
         CARD_INDENT
     };
+    let indent = indent_text;
     let machine = item.machine.as_ref();
     let machine = machine.map(|name| {
         let color = machine_color(view, name);
@@ -645,7 +652,140 @@ pub(super) fn card_lines_in(
     let indent = Span::styled(indent, style);
     lines.extend(card_changes(view, item, indent, style, width));
     lines.extend(card_rounds(view, item, room).into_iter().flat_map(state));
+    if expanded {
+        lines.extend(card_more_lines(
+            view,
+            column,
+            item,
+            indent_text,
+            style,
+            width,
+        ));
+    }
     lines
+}
+
+/// What a card in an expanded column shows in addition to what every card of its column
+/// shows: at most three lines, which differ by the column.
+fn card_more_lines(
+    view: &BoardView,
+    column: BoardColumn,
+    item: &Item,
+    indent: &str,
+    style: Style,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let Some(more) = view.card_more.get(&item.id) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    let row = |label: &'static str, text: &str| more_row(indent, label, text, style, width);
+    match column {
+        BoardColumn::Status(Status::Backlog | Status::Ready | Status::Cancelled)
+        | BoardColumn::Archived => {
+            if let Some(text) = &more.description {
+                lines.extend(row("description: ", text));
+            }
+            if let Some(text) = &more.labels {
+                lines.extend(row("labels: ", text));
+            }
+            if let Some(text) = &more.waits_for {
+                lines.extend(row("waits for: ", text));
+            }
+        }
+        BoardColumn::Status(Status::InProgress) => {
+            if let Some((step, total)) = more.step {
+                let text = fill("step {} of {}", &[step.to_string(), total.to_string()]);
+                lines.extend(more_rows(indent, "", &text, style, style, width, 1));
+            }
+            if let Some(text) = &more.acceptance {
+                lines.extend(row("acceptance: ", text));
+            }
+        }
+        BoardColumn::Status(Status::Blocked) => {
+            if let Some(reason) = &more.blocked {
+                let message = reason.kind.and_then(|kind| kind.read_note(&reason.note));
+                let text = match message {
+                    Some(message) => translate(&message),
+                    None => reason.note.clone(),
+                };
+                lines.extend(more_rows(
+                    indent,
+                    "blocked: ",
+                    &text,
+                    style.fg(muted_text()),
+                    style.fg(yellow()),
+                    width,
+                    3,
+                ));
+            }
+        }
+        BoardColumn::Status(Status::Review) => {
+            if let Some(text) = &more.report {
+                lines.extend(row("report: ", text));
+            }
+            if let Some(text) = &more.review {
+                lines.extend(row("review: ", text));
+            }
+        }
+        BoardColumn::Status(Status::Done) => {
+            if let Some(text) = &more.report {
+                lines.extend(row("report: ", text));
+            }
+            if let Some(completed) = item.completed_at.as_deref() {
+                let time = format_timestamp(completed);
+                lines.extend(row("completed: ", &time));
+            }
+        }
+    }
+    lines
+}
+
+/// One line of what an expanded card shows, or `None` if there is no room for it at all.
+fn more_row(
+    indent: &str,
+    label: &'static str,
+    value: &str,
+    style: Style,
+    width: usize,
+) -> Option<Line<'static>> {
+    more_rows(
+        indent,
+        label,
+        value,
+        style.fg(muted_text()),
+        style,
+        width,
+        1,
+    )
+    .into_iter()
+    .next()
+}
+
+/// `label` behind `indent` and `value` after it, in at most `max_rows` lines of at most
+/// `width` columns. What continues on another line stays aligned behind the label, and a
+/// value that does not fit ends its last line with `…`.
+fn more_rows(
+    indent: &str,
+    label: &'static str,
+    value: &str,
+    label_style: Style,
+    value_style: Style,
+    width: usize,
+    max_rows: usize,
+) -> Vec<Line<'static>> {
+    let label = tr(label);
+    let first = format!("{indent}{label}");
+    let aligned = " ".repeat(Span::raw(first.as_str()).width());
+    let first = Span::styled(first, label_style);
+    let further = Span::raw(aligned);
+    clamped_hanging(
+        first,
+        further,
+        [Span::styled(value.to_string(), value_style)],
+        width,
+        max_rows,
+    )
 }
 
 /// How far an item has come, such as `━━━━━━──── 3/5`, as wide as its title can be. If nobody
@@ -1541,9 +1681,9 @@ pub(super) mod tests {
     use crate::domain::dispatch::Dispatch;
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        AGENT_QUEUED, AgentRole, Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize,
-        ItemKind, Message, OpenCheck, ReviewStages, ReviewState, Sprint, SprintState, StageState,
-        Status, Steps, StopCause, Waiting,
+        AGENT_QUEUED, AgentRole, Assignment, AutoReviewStep, Difficulty, HubLink, ItemEvent,
+        ItemFinalize, ItemKind, Message, OpenCheck, ReviewStages, ReviewState, Sprint, SprintState,
+        StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -5833,5 +5973,534 @@ pub(super) mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(contents.contains("due 2099-01-15"), "contents: {contents}");
+    }
+    /// A view with one item that has everything an expanded card can show, and the two
+    /// items that it waits for: S-2, which is open, and S-3, which is Done.
+    fn expanded_item_view(status: Status) -> BoardView {
+        let mut view = sample_view();
+        let mut item = view.items.remove(0);
+        item.id = 1;
+        item.key = "S-1".to_string();
+        item.status = status;
+        item.title = "title".to_string();
+        item.description = Some(
+            "First **paragraph** with `code`.\nstill the same paragraph.\n\nSecond paragraph."
+                .to_string(),
+        );
+        item.labels = vec!["tui".to_string(), "board".to_string()];
+        item.acceptance = Some("- one\n- two\n- three".to_string());
+        item.completed_at = Some("2026-12-31T10:26:00Z".to_string());
+        item.sprint_id = None;
+        item.due_on = None;
+        item.machine = None;
+        item.agent_name = None;
+        item.pane_id = None;
+        item.workspace_id = None;
+        item.tab_id = None;
+        item.difficulty = None;
+        item.goal_item = false;
+        item.archived_at = None;
+        view.items.push(item);
+        for (id, key, status) in [(2, "S-2", Status::Ready), (3, "S-3", Status::Done)] {
+            let mut blocker = view.items[0].clone();
+            blocker.id = id;
+            blocker.key = key.to_string();
+            blocker.status = status;
+            blocker.title = "blocker".to_string();
+            blocker.description = None;
+            blocker.labels.clear();
+            view.items.push(blocker);
+        }
+        view.dependencies.insert(1, vec![2, 3]);
+        view.blocked_reasons.insert(
+            1,
+            ItemEvent {
+                id: 5,
+                item_id: 1,
+                at: "2026-12-31T09:00:00Z".to_string(),
+                kind: "blocked".to_string(),
+                from_status: Some(Status::InProgress),
+                to_status: Some(Status::Blocked),
+                note: Some("waiting for the API key".to_string()),
+            },
+        );
+        view.completions.insert(
+            1,
+            Completion::Reported {
+                event_id: 9,
+                at: "2026-12-31T10:26:00Z".to_string(),
+                summary: "Added **retry** for login.\n\n- tests pass".to_string(),
+            },
+        );
+        let mut review = finished_review(ReviewState::Rejected);
+        review.note = Some("Tests are **missing**.\n\nAdd one.".to_string());
+        view.reviews.insert(1, review);
+        view.steps.insert(1, Steps { done: 2, total: 5 });
+        view.refresh_card_more();
+        view
+    }
+
+    /// The lines of the card of item `id` in `column`, at the width that an expanded column
+    /// has on a screen of 120 columns.
+    fn expanded_card_lines(view: &BoardView, column: usize, id: i64) -> Vec<Line<'static>> {
+        let layout = board_layout(view, Rect::new(0, 0, 120, 40));
+        let shown = view.visible_columns();
+        let position = shown
+            .iter()
+            .position(|(index, _)| *index == column)
+            .expect("a visible column");
+        let inner = Block::bordered().inner(layout.columns[position]);
+        let items = view.items_in_column(column);
+        let row = items.iter().position(|item| item.id == id).expect("item");
+        card_lines(view, column, row, items[row], inner.width)
+    }
+
+    fn card_of(view: &BoardView, status: Status) -> usize {
+        let column = BoardColumn::Status(status);
+        let columns = view.columns();
+        columns.iter().position(|it| *it == column).expect("column")
+    }
+
+    /// The lines after the card without the extra rows of an expanded column. `width` is the
+    /// width that the card has when the column is expanded.
+    fn base_card_lines(view: &BoardView, column: usize, id: i64, width: usize) -> Vec<String> {
+        let items = view.items_in_column(column);
+        let row = items.iter().position(|item| item.id == id).expect("item");
+        card_lines(
+            view,
+            column,
+            row,
+            items[row],
+            u16::try_from(width).expect("width"),
+        )
+        .iter()
+        .map(Line::to_string)
+        .collect()
+    }
+
+    #[test]
+    fn an_expanded_card_shows_more_content_that_differs_by_column() {
+        let time = format_timestamp("2026-12-31T10:26:00Z");
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            let zh = locale == Locale::Zh;
+            let backlog: Vec<String> = [
+                if zh {
+                    "    描述：First paragraph with code. still the same paragraph."
+                } else {
+                    "    description: First paragraph with code. still the same paragraph."
+                },
+                if zh {
+                    "    标签：tui, board"
+                } else {
+                    "    labels: tui, board"
+                },
+                if zh {
+                    "    等待：S-2"
+                } else {
+                    "    waits for: S-2"
+                },
+            ]
+            .map(str::to_string)
+            .to_vec();
+            let mut cases: Vec<(Status, bool, bool, Vec<String>)> = vec![
+                (Status::Backlog, false, false, backlog.to_vec()),
+                (Status::Ready, false, false, backlog.to_vec()),
+                (
+                    Status::InProgress,
+                    false,
+                    false,
+                    vec![
+                        if zh {
+                            "    第 3 步，共 5 步".to_string()
+                        } else {
+                            "    step 3 of 5".to_string()
+                        },
+                        if zh {
+                            "    验收标准：0/3".to_string()
+                        } else {
+                            "    acceptance: 0/3".to_string()
+                        },
+                    ],
+                ),
+                (
+                    Status::Blocked,
+                    false,
+                    false,
+                    vec![if zh {
+                        "    阻塞：waiting for the API key".to_string()
+                    } else {
+                        "    blocked: waiting for the API key".to_string()
+                    }],
+                ),
+                (
+                    Status::Review,
+                    false,
+                    false,
+                    vec![
+                        if zh {
+                            "    完工报告：Added retry for login.".to_string()
+                        } else {
+                            "    report: Added retry for login.".to_string()
+                        },
+                        if zh {
+                            "    审核：Tests are missing.".to_string()
+                        } else {
+                            "    review: Tests are missing.".to_string()
+                        },
+                    ],
+                ),
+                (
+                    Status::Done,
+                    false,
+                    false,
+                    vec![
+                        if zh {
+                            "    完工报告：Added retry for login.".to_string()
+                        } else {
+                            "    report: Added retry for login.".to_string()
+                        },
+                        if zh {
+                            format!("    完成时间：{time}")
+                        } else {
+                            format!("    completed: {time}")
+                        },
+                    ],
+                ),
+                (Status::Cancelled, true, false, backlog.to_vec()),
+                (Status::Backlog, false, true, backlog.to_vec()),
+            ];
+            for (status, cancelled, archived, expected) in cases.drain(..) {
+                let mut view =
+                    expanded_item_view(if cancelled { Status::Cancelled } else { status });
+                if cancelled {
+                    view.show_cancelled = true;
+                }
+                if archived {
+                    view.show_archived = true;
+                    view.items[0].archived_at = Some("2026-12-31T11:00:00Z".to_string());
+                }
+                let column = if archived {
+                    let columns = view.columns();
+                    columns
+                        .iter()
+                        .position(|it| *it == BoardColumn::Archived)
+                        .expect("Archived")
+                } else {
+                    card_of(&view, if cancelled { Status::Cancelled } else { status })
+                };
+                view.refresh_card_more();
+                view.expand_column(column);
+                let inner_width = expanded_inner_width(&view, column);
+                let expanded: Vec<String> = expanded_card_lines(&view, column, 1)
+                    .iter()
+                    .map(Line::to_string)
+                    .collect();
+                view.collapse_columns();
+                let base = base_card_lines(&view, column, 1, inner_width);
+                assert!(expected.len() <= 3, "at most three lines: {expected:?}");
+                assert_eq!(
+                    expanded.len(),
+                    base.len() + expected.len(),
+                    "{locale:?} {status:?} {archived}: {expanded:#?}"
+                );
+                assert_eq!(&expanded[..base.len()], &base[..], "{locale:?} {status:?}");
+                assert_eq!(
+                    &expanded[base.len()..],
+                    &expected[..],
+                    "{locale:?} {status:?}"
+                );
+                for line in &expanded {
+                    assert!(!line.contains('*') && !line.contains('`'), "{line}");
+                }
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    fn expanded_inner_width(view: &BoardView, column: usize) -> usize {
+        let layout = board_layout(view, Rect::new(0, 0, 120, 40));
+        let shown = view.visible_columns();
+        let position = shown
+            .iter()
+            .position(|(index, _)| *index == column)
+            .expect("a visible column");
+        usize::from(Block::bordered().inner(layout.columns[position]).width)
+    }
+
+    #[test]
+    fn an_expanded_card_keeps_its_whole_title() {
+        for (locale, kind, title) in [
+            (
+                Locale::En,
+                "task",
+                "Sync as soon as an agent changes its status and every other thing that happens "
+                    .repeat(3),
+            ),
+            (
+                Locale::Zh,
+                "任务",
+                "重试全部失败时用户能看到原因并且再次尝试直到成功".repeat(4),
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sample_view();
+            view.items[0].status = Status::Backlog;
+            view.items[0].title = title.clone();
+            view.items[0].description = None;
+            view.items[0].labels.clear();
+            view.refresh_card_more();
+            let column = card_of(&view, Status::Backlog);
+            view.expand_column(column);
+            let lines = expanded_card_lines(&view, column, 1);
+            let text: Vec<String> = lines.iter().map(Line::to_string).collect();
+            assert!(text.len() > 3, "a long title takes more than two rows");
+            let all = text.join("");
+            assert!(!all.contains('…'), "{locale:?}: {all}");
+            let compact: String = all.chars().filter(|ch| !ch.is_whitespace()).collect();
+            let wanted: String = format!("{kind}{title}")
+                .chars()
+                .filter(|ch| !ch.is_whitespace())
+                .collect();
+            assert!(compact.contains(&wanted), "{locale:?}: {all}");
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn long_words_and_chinese_end_in_an_ellipsis_and_fit_the_card() {
+        for (locale, long) in [
+            (Locale::En, "averyveryverylongwordwithoutanyspace".repeat(8)),
+            (
+                Locale::Zh,
+                "很长的描述没有空格用来检查中文不会超出卡片".repeat(8),
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let zh = locale == Locale::Zh;
+            // The description stays on one line.
+            let mut view = expanded_item_view(Status::Backlog);
+            view.items[0].description = Some(long.clone());
+            view.refresh_card_more();
+            let column = card_of(&view, Status::Backlog);
+            view.expand_column(column);
+            let inner = expanded_inner_width(&view, column);
+            let lines = expanded_card_lines(&view, column, 1);
+            for line in &lines {
+                assert!(line.width() <= inner, "{locale:?}: {line}");
+            }
+            let text: Vec<String> = lines.iter().map(Line::to_string).collect();
+            let row = text
+                .iter()
+                .find(|line| {
+                    line.trim_start()
+                        .starts_with(if zh { "描述：" } else { "description: " })
+                })
+                .expect("description row");
+            assert!(row.ends_with('…'), "{locale:?}: {row}");
+            let used = Span::raw(row.as_str()).width();
+            assert!(
+                used <= inner && used + 1 >= inner,
+                "{locale:?}: {used} in {inner}: {row}"
+            );
+
+            // A blocked reason has at most three lines.
+            let mut view = expanded_item_view(Status::Blocked);
+            view.blocked_reasons.get_mut(&1).expect("reason").note = Some(long.clone());
+            view.refresh_card_more();
+            let column = card_of(&view, Status::Blocked);
+            view.expand_column(column);
+            let inner = expanded_inner_width(&view, column);
+            let expanded = expanded_card_lines(&view, column, 1);
+            view.collapse_columns();
+            let base = base_card_lines(&view, column, 1, inner);
+            let extra: Vec<Line<'static>> = expanded[base.len()..].to_vec();
+            assert_eq!(extra.len(), 3, "{locale:?}: {extra:#?}");
+            for line in &expanded {
+                assert!(line.width() <= inner, "{locale:?}: {line}");
+            }
+            let last = Line::to_string(extra.last().expect("last"));
+            assert!(last.ends_with('…'), "{locale:?}: {last}");
+            for line in &extra {
+                let text = Line::to_string(line);
+                assert!(
+                    text.starts_with("     ") || text.starts_with("    "),
+                    "{text}"
+                );
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_program_note_of_a_block_is_shown_in_the_language_of_the_tui() {
+        for (locale, expected) in [
+            (Locale::En, "    blocked: agent blocked"),
+            (Locale::Zh, "    阻塞：Agent 等待确认"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = expanded_item_view(Status::Blocked);
+            view.blocked_reasons.insert(
+                1,
+                ItemEvent {
+                    id: 5,
+                    item_id: 1,
+                    at: "2026-12-31T09:00:00Z".to_string(),
+                    kind: "agent_sync".to_string(),
+                    from_status: Some(Status::InProgress),
+                    to_status: Some(Status::Blocked),
+                    note: Some("agent blocked".to_string()),
+                },
+            );
+            view.refresh_card_more();
+            let column = card_of(&view, Status::Blocked);
+            view.expand_column(column);
+            let inner = expanded_inner_width(&view, column);
+            let expanded: Vec<String> = expanded_card_lines(&view, column, 1)
+                .iter()
+                .map(Line::to_string)
+                .collect();
+            view.collapse_columns();
+            let base = base_card_lines(&view, column, 1, inner);
+            assert_eq!(&expanded[base.len()..], &[expected.to_string()]);
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn only_the_expanded_column_shows_more_content() {
+        let mut view = expanded_item_view(Status::Ready);
+        let mut in_backlog = view.items[0].clone();
+        in_backlog.id = 4;
+        in_backlog.key = "S-4".to_string();
+        in_backlog.status = Status::Backlog;
+        let mut in_progress = view.items[0].clone();
+        in_progress.id = 5;
+        in_progress.key = "S-5".to_string();
+        in_progress.status = Status::InProgress;
+        view.items.push(in_backlog);
+        view.items.push(in_progress);
+        view.refresh_card_more();
+
+        let columns = view.columns();
+        let collapsed: Vec<Vec<String>> = (0..columns.len())
+            .map(|column| column_rows(&view, 120, column))
+            .collect();
+        view.refresh_card_more();
+        let again: Vec<Vec<String>> = (0..columns.len())
+            .map(|column| column_rows(&view, 120, column))
+            .collect();
+        assert_eq!(collapsed, again, "no column is expanded");
+
+        view.expand_column(1);
+        assert_eq!(column_rows(&view, 120, 0), collapsed[0], "Backlog");
+        assert_eq!(column_rows(&view, 120, 2), collapsed[2], "In Progress");
+        assert_ne!(column_rows(&view, 120, 1), collapsed[1], "Ready");
+    }
+
+    #[test]
+    fn rows_without_content_take_no_space() {
+        for status in Status::ALL {
+            let mut view = sample_view();
+            view.show_cancelled = true;
+            view.items[0].status = status;
+            view.items[0].description = None;
+            view.items[0].labels.clear();
+            view.items[0].acceptance = None;
+            view.items[0].completed_at = None;
+            view.items[0].agent_name = None;
+            view.refresh_card_more();
+            let column = card_of(&view, status);
+            view.expand_column(column);
+            let inner = expanded_inner_width(&view, column);
+            let expanded: Vec<String> = expanded_card_lines(&view, column, 1)
+                .iter()
+                .map(Line::to_string)
+                .collect();
+            view.collapse_columns();
+            let base = base_card_lines(&view, column, 1, inner);
+            assert_eq!(expanded, base, "{status}");
+        }
+        // A description that holds nothing but marks is no content either.
+        let mut view = sample_view();
+        view.items[0].description = Some("---\n\n***\n".to_string());
+        view.items[0].labels.clear();
+        view.refresh_card_more();
+        assert!(view.card_more[&1].description.is_none());
+        // All steps done: no step is being done.
+        let mut view = expanded_item_view(Status::InProgress);
+        view.steps.insert(1, Steps { done: 5, total: 5 });
+        view.refresh_card_more();
+        assert!(view.card_more[&1].step.is_none());
+        // A missing report is said already, and has no report to show.
+        let mut view = expanded_item_view(Status::Review);
+        view.completions.insert(1, Completion::Missing);
+        view.refresh_card_more();
+        assert!(view.card_more[&1].report.is_none());
+    }
+
+    /// Twelve cards of four lines each, in the Backlog column, which is expanded.
+    fn tall_expanded_column() -> BoardView {
+        let mut view = sample_view();
+        let template = view.items.remove(0);
+        view.items = (1..=12)
+            .map(|n| {
+                let mut item = template.clone();
+                item.id = n;
+                item.key = format!("S-{n}");
+                item.title = format!("item {n}");
+                item.status = Status::Backlog;
+                item.description = Some(format!("details for item {n}"));
+                item.labels = vec!["ui".to_string()];
+                item.agent_name = None;
+                item
+            })
+            .collect();
+        view.refresh_card_more();
+        view.selected_col = 0;
+        view.selected_row = 0;
+        view.expand_column(0);
+        view
+    }
+
+    #[test]
+    fn taller_cards_of_an_expanded_column_scroll_and_catch_the_mouse() {
+        let mut view = tall_expanded_column();
+        let inner = Block::bordered().inner(board_layout(&view, SCREEN).columns[0]);
+        let (cards, label) = cards_on_screen(&view, 0);
+        assert!(cards.len() < 12);
+        assert_eq!(label, format!(" ↓ {} ", 12 - cards.len()));
+
+        // Every row of every card on the screen belongs to that card.
+        let check_clicks = |view: &BoardView, cards: &[(String, usize)]| {
+            let end = usize::from(inner.bottom()) - 1;
+            for (index, (key, y)) in cards.iter().enumerate() {
+                let next = cards.get(index + 1).map_or(end, |(_, y)| *y);
+                for y in *y..next {
+                    let hit = card_at(view, inner.x + 1, y as u16);
+                    let (column, row) = hit.unwrap_or_else(|| panic!("{key} at row {y}"));
+                    assert_eq!(column, 0, "{key}");
+                    assert_eq!(view.items_in_column(0)[row].key, *key, "{key} at row {y}");
+                }
+            }
+        };
+        check_clicks(&view, &cards);
+
+        // The last card comes into sight as a whole, and the border counts what is above.
+        view.selected_row = 11;
+        let (cards, label) = cards_on_screen(&view, 0);
+        assert_eq!(keys(&cards).last(), Some(&"S-12"));
+        assert_eq!(label, format!(" ↑ {} ", 12 - cards.len()));
+        let (_, y) = cards.iter().find(|(key, _)| key == "S-12").expect("S-12");
+        let height = expanded_card_lines(&view, 0, 12).len();
+        assert!(*y + height <= usize::from(inner.bottom()), "{y} {height}");
+        check_clicks(&view, &cards);
+
+        // A click selects the card under the pointer after the scroll as well.
+        let (key, y) = &cards[1];
+        let (column, row) = card_at(&view, inner.x + 1, *y as u16).expect("a card");
+        assert_eq!(column, 0);
+        view.select(column, row);
+        assert_eq!(&view.items_in_column(0)[row].key, key);
     }
 }

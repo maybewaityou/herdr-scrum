@@ -319,10 +319,10 @@ mod tests {
         muted_border, muted_text, on_accent, priority_color, red, selection_bg, status_color,
         yellow,
     };
-    use crate::domain::Status;
+    use crate::domain::{Completion, ItemEvent, Status, Steps};
     use crate::tui::app::{
-        BoardView, ItemDetailView, Modal, NewItemField, NewItemForm, PlannerPreview, SprintForm,
-        SprintMode,
+        BoardColumn, BoardView, ItemDetailView, Modal, NewItemField, NewItemForm, PlannerPreview,
+        SprintForm, SprintMode,
     };
     use crate::tui::ui::board::tests::busy_card;
     use crate::tui::ui::modal_hints::tests::{MODALS, opened};
@@ -584,6 +584,123 @@ mod tests {
             }
         }
         TEST_THEME.set(None);
+    }
+
+    /// The busy board with everything that the cards of an expanded column can show.
+    fn expanded_board() -> BoardView {
+        let mut board = busy_board();
+        board.show_details = false;
+        for item in &mut board.items {
+            item.description = Some("**read** the `board` carefully".to_string());
+            item.labels = vec!["ui".to_string()];
+            item.acceptance = Some("- one\n- two".to_string());
+            item.completed_at = Some("2026-12-31T10:26:00Z".to_string());
+            board.steps.insert(item.id, Steps { done: 1, total: 3 });
+            board.completions.insert(
+                item.id,
+                Completion::Reported {
+                    event_id: 7,
+                    at: "2026-12-31T10:26:00Z".to_string(),
+                    summary: "done **well**".to_string(),
+                },
+            );
+            if item.column() == Status::Blocked {
+                board.blocked_reasons.insert(
+                    item.id,
+                    ItemEvent {
+                        id: 7,
+                        item_id: item.id,
+                        at: "2026-12-31T09:00:00Z".to_string(),
+                        kind: "agent_sync".to_string(),
+                        from_status: Some(Status::InProgress),
+                        to_status: Some(Status::Blocked),
+                        note: Some("agent blocked".to_string()),
+                    },
+                );
+            }
+        }
+        board.refresh_card_more();
+        board
+    }
+
+    #[test]
+    fn everything_on_a_light_screen_is_readable_in_an_expanded_column() {
+        TEST_THEME.set(Some(Theme::light()));
+        let mut board = expanded_board();
+        for column in 0..board.columns().len() {
+            board.selected_col = column;
+            board.expand_column(column);
+            assert_readable(&format!("expanded column {column}"), &board);
+        }
+        TEST_THEME.set(None);
+    }
+
+    #[test]
+    fn an_expanded_card_is_readable_in_dark_and_mono() {
+        in_every_theme(|theme| {
+            let mut board = expanded_board();
+            for column in 0..board.columns().len() {
+                board.selected_col = column;
+                board.expand_column(column);
+                let kind = board.columns()[column];
+                let mut terminal = Terminal::new(TestBackend::new(160, 50)).expect("terminal");
+                terminal.draw(|frame| draw(frame, &board)).expect("draw");
+                let buffer = terminal.backend().buffer();
+                let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+                let expected = match kind {
+                    BoardColumn::Status(Status::Backlog | Status::Ready | Status::Cancelled) => {
+                        Some("description: read the board carefully")
+                    }
+                    BoardColumn::Status(Status::InProgress) => Some("step 2 of 3"),
+                    BoardColumn::Status(Status::Blocked) => Some("blocked: agent blocked"),
+                    BoardColumn::Status(Status::Review | Status::Done) => Some("report: done well"),
+                    BoardColumn::Archived => None,
+                };
+                if let Some(expected) = expected {
+                    assert!(
+                        text.contains(expected),
+                        "{theme}, column {column}: {expected} missing"
+                    );
+                }
+                if kind == BoardColumn::Status(Status::Done) {
+                    assert!(text.contains("completed: "), "{theme}: done time missing");
+                }
+                for cell in buffer.content() {
+                    let symbol = cell.symbol();
+                    if symbol.trim().is_empty() {
+                        continue;
+                    }
+                    match theme {
+                        "mono" => assert!(
+                            !matches!(cell.fg, Color::Rgb(..))
+                                && !matches!(cell.bg, Color::Rgb(..)),
+                            "{symbol} in mono: {:?} on {:?}",
+                            cell.fg,
+                            cell.bg
+                        ),
+                        "dark" => {
+                            let background = if cell.bg == Color::Reset {
+                                NIGHT
+                            } else {
+                                cell.bg
+                            };
+                            if matches!(cell.fg, Color::Rgb(..)) {
+                                let is_line = symbol.starts_with(|it| {
+                                    matches!(it, '\u{2500}'..='\u{257f}' | '\u{2800}'..='\u{28ff}')
+                                });
+                                let needed = if is_line { 3.0 } else { 4.5 };
+                                let contrast = contrast(cell.fg, background);
+                                assert!(
+                                    contrast >= needed,
+                                    "{symbol} in dark, column {column}: {contrast:.2}"
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        });
     }
 
     #[test]

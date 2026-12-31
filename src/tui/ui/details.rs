@@ -722,7 +722,7 @@ fn detail_section(lines: &mut Vec<Line<'static>>, title: &'static str) {
 }
 
 /// Show stored RFC 3339 timestamps in the reader's local time zone.
-fn format_timestamp(value: &str) -> String {
+pub(super) fn format_timestamp(value: &str) -> String {
     value
         .parse::<Timestamp>()
         .map(|at| {

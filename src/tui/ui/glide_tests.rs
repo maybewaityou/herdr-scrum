@@ -10,7 +10,7 @@ use super::draw;
 use super::i18n::in_chinese;
 use super::test_support::{burndown_sprint, frame_buffer, sample_view, waits};
 use super::theme::{in_every_theme, landed_bg, selection_bg};
-use crate::domain::{AgentRole, Item, Status};
+use crate::domain::{AgentRole, Completion, Item, Status};
 use crate::tui::app::{BoardColumn, BoardView, MovePicker, SprintView, Target};
 
 /// Six columns of 20 cells each.
@@ -39,6 +39,21 @@ fn board(items: &[(Status, &str)]) -> BoardView {
     view.items = items.collect();
     view.animations = true;
     view
+}
+
+/// Give all items what only the cards of an expanded column show.
+fn tell_more(view: &mut BoardView) {
+    for item in &mut view.items {
+        item.description = Some("描述 of **what** to do，不会错位".repeat(9));
+        item.acceptance = Some("- one\n- two".to_string());
+        let report = Completion::Reported {
+            event_id: 7,
+            at: "2026-12-31T10:26:00Z".to_string(),
+            summary: "完工报告 says what is done".repeat(9),
+        };
+        view.completions.insert(item.id, report);
+    }
+    view.refresh_card_more();
 }
 
 /// Have these items be in these columns, as after a reload.
@@ -559,6 +574,33 @@ fn a_card_takes_the_width_of_an_expanded_column_on_its_way() {
     assert!(last >= 79, "{last}");
 }
 
+/// On its way it already shows what it is going to show there.
+#[test]
+fn only_a_card_that_glides_to_an_expanded_column_shows_more() {
+    let items = [
+        (Status::Ready, "gets expanded"),
+        (Status::InProgress, "gets hidden"),
+        (Status::InProgress, "stays"),
+    ];
+    let mut view = expanded(&items);
+    tell_more(&mut view);
+    view.selected_row = 1;
+    let mut film = Film::new(view, SCREEN);
+    let more = |frame: &Buffer| find(frame, "acceptance: 0/2").len();
+    assert_eq!(more(&film.last), 2);
+    film.frame_after(&[(1, Status::InProgress)], 0);
+    assert_eq!(more(film.frame(400)), 3);
+    assert_eq!(more(film.frame(OVER)), 3);
+
+    film.frame_after(&[(2, Status::Done)], 2000);
+    // It has left the place that the card below it gets.
+    let frame = film.frame(2200).clone();
+    assert_eq!((find(&frame, "S-2").len(), more(&frame)), (1, 2));
+    assert_eq!(find(&frame, "report: "), vec![]);
+    film.frame(2000 + OVER);
+    film.assert_still();
+}
+
 /// The selection stays on the item, so its new column is expanded in the same frame.
 #[test]
 fn a_selected_card_glides_when_the_expanded_column_changes_with_it() {
@@ -775,6 +817,7 @@ fn no_frame_has_half_a_character_or_anything_left_from_the_one_before() {
                     let mut view = board(&items);
                     view.show_details = chinese;
                     if let Some(column) = expand {
+                        tell_more(&mut view);
                         view.expand_column(column);
                     }
                     check(Rect::new(0, 0, 131, 40), view);

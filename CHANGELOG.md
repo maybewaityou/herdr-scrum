@@ -22,6 +22,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   or an item that changes status expands the column of the card it selects. The expanded
   column belongs to the open board and is not saved; `[keys] toggle_expand = "..."` changes
   the key.
+- The cards of an expanded column show more: the title is not cut and what a narrow column
+  shortens or leaves out is written in full. Beyond the ordinary lines, at most three more
+  show the beginning of the description, the labels and the items it waits for in Backlog,
+  Ready, Cancelled and Archived; the step being done and how many acceptance criteria are met
+  in In Progress; the reason in Blocked, in at most three lines; the beginning of the
+  Completion Report and of the Reviewer's note in Review; and the Completion Report and the
+  completion time in Done. Markdown marks are stripped, lines that do not fit end in `…`, and
+  rows without content take no room.
 - `hub status` on the main machine, and `hub status --json`, now say why the Base Branch of
   another machine did not follow: which machine, which branch, how far behind it is, the reason
   and what to do there. The machine sends the reason and a code in `has` (`not_followed`)

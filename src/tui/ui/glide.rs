@@ -47,7 +47,7 @@ pub(super) fn take_gliding(
         let lines = in_columns.or_else(|| {
             let item = view.items.iter().find(|item| item.id == at.item_id)?;
             let column = BoardColumn::of(item);
-            Some(card_lines_in(view, column, false, item, at.width))
+            Some(card_lines_in(view, column, false, false, item, at.width))
         })?;
         Some(GlidingCard { at, lines })
     });
