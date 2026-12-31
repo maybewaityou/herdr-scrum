@@ -102,6 +102,12 @@ fn m3_standup_reports_sections() {
         report["blockers"][0]["note"],
         "blocked by human for 0h: need API key"
     );
+    // Worked on here, so no machine is named.
+    for section in ["yesterday", "today", "blockers"] {
+        let item = &report[section][0];
+        assert_eq!(item["machine"], serde_json::Value::Null, "{item}");
+        assert!(item.get("machine").is_some(), "{item}");
+    }
 
     let markdown_path = temp.path().join("standup.md");
     let output = scrum_with_fake(
@@ -117,6 +123,7 @@ fn m3_standup_reports_sections() {
     let markdown = fs::read_to_string(&markdown_path).expect("read standup");
     assert!(markdown.contains("# Standup"), "markdown: {markdown}");
     assert!(markdown.contains("S-1"));
+    assert!(!markdown.contains("(on "), "markdown: {markdown}");
 }
 
 #[test]

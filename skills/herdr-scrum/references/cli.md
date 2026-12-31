@@ -1132,7 +1132,7 @@ event to completion.
   "since": "...",
   "yesterday": [
     { "key": "S-1", "title": "...", "status": "review", "points": 3,
-      "agent": null, "agent_status": null, "note": null }
+      "agent": null, "agent_status": null, "machine": null, "note": null }
   ],
   "today": [ ... ],
   "blockers": [ ... ]
@@ -1144,7 +1144,10 @@ items currently In Progress; `blockers` = every Blocked item, with a note
 saying whether a human or an agent owns the block. `agent_status` is what the
 item's agent is doing now, such as `working` or `blocked`. It is `null`, and the
 Markdown has only the agent's name, if Herdr does not list that agent or the item
-belongs to another Herdr session. `--since` accepts `24h`, `7d`, `90m`, or an RFC3339
+belongs to another Herdr session. `machine` is the name of the Machine that works on
+the item when that is another one, and `null` when it is worked on here; the
+Markdown and the board's standup say `(on NAME)` after the status, as the daily
+standup digest does. `--since` accepts `24h`, `7d`, `90m`, or an RFC3339
 timestamp.
 
 ### Automatic Review

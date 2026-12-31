@@ -4,7 +4,7 @@
 
 ## 站会
 
-`standup` 报告昨天(在时间窗口内到达 Review/Done 的工作项)、今天(In Progress)以及阻塞项。`--out` 会把 Markdown 报告写入文件。
+`standup` 报告昨天(在时间窗口内到达 Review/Done 的工作项)、今天(In Progress)以及阻塞项。`--out` 会把 Markdown 报告写入文件。由另一台[机器](machines.zh-CN.md)在做的工作项会写明是哪台机器,例如 `Blocked (on mini)`;`--json` 里对应 `machine` 字段,在本机做时为 `null`。看板里的站会也一样,中文写作「阻塞（在 mini 上）」。
 
 在 TUI 中,`t` 会把同一份报告作为可滚动浮层打开,覆盖整个看板(而不只是当前视图中的冲刺)。`↑`/`↓`、`j`/`k` 和 PageUp/PageDown 滚动;`r` 根据最新看板状态重建快照,`w` 把 `standup-YYYY-MM-DD.md` 写到仓库根目录旁(若看板没有仓库,则写到当前工作目录)。Esc 或 `t` 关闭。
 
