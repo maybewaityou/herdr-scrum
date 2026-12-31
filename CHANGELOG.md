@@ -959,6 +959,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `boards leave` and `hub disconnect` no longer leave an old agent at work on an item that was
+  taken back while Herdr did not answer on that computer. They try once more to stop it first, and
+  go on if that works. Otherwise they change nothing, and say which item it is, why its agent could
+  not be stopped and what you can do. `boards leave` only looks at the board that you leave. `hub
+  disconnect --force` still disconnects in any case, and its warning about an agent that may still
+  be at work now names the board as well.
 - On Linux, a change that was not committed yet could be left out when an item went on from
   earlier work, on another machine for example: the file was as long as before and was written in
   the same second in which Git had last noted it. The next agent then went on without that

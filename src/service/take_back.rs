@@ -13,12 +13,13 @@ use jiff::{SignedDuration, Timestamp};
 use super::auto_review::Progress;
 use super::badges::refresh_workspace_summary;
 use super::live_connection;
+use super::messages::stop::{NotStopped, stop_taken_back};
 use super::queue;
 use super::saved_progress;
 use super::start::worktree_branch;
 use crate::config::Config;
 use crate::domain::dispatch::SavedProgress;
-use crate::domain::{Board, Item, Message, Presence, Status};
+use crate::domain::{Board, Item, JoinedBoard, Message, Presence, Status};
 use crate::herdr::Herdr;
 use crate::store::{ItemElsewhere, Store, StoreError};
 
@@ -230,18 +231,17 @@ pub(super) fn guard_nothing_elsewhere(
     )
 }
 
-/// The same while this computer has items of other Machines, on all boards or only on the one
-/// that the Hub calls `board`.
+/// The same while this computer has items of other Machines, on all boards or only on `board`.
 pub(super) fn guard_nothing_here(
     store: &Store,
     refused: &str,
-    board: Option<&str>,
+    board: Option<&JoinedBoard>,
 ) -> anyhow::Result<()> {
     let mut boards: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut machines: BTreeMap<String, String> = BTreeMap::new();
     let joined = store.joined_boards()?;
     for received in store.open_received()? {
-        if board.is_some_and(|board| board != received.board) {
+        if board.is_some_and(|board| board.hub_id != received.board) {
             continue;
         }
         let place = joined.iter().find(|joined| joined.hub_id == received.board);
@@ -270,6 +270,31 @@ pub(super) fn guard_nothing_here(
         "{refused}, because this computer has items of another machine:{items}\n\
          if that machine or the hub is gone for good, `herdr-scrum hub disconnect --force` stops \
          the agents of these items and keeps their branches"
+    )
+}
+
+/// Stop the agents that are still at work on items that were taken back from this computer, on all
+/// boards or only on `board`. Refused while that does not work, because nobody would try it again
+/// after what the caller is about to do.
+pub(super) fn guard_agents_stopped(
+    store: &mut Store,
+    refused: &str,
+    board: Option<&JoinedBoard>,
+) -> anyhow::Result<()> {
+    let left = stop_taken_back(store, board.map(|board| board.board_id))?;
+    if left.is_empty() {
+        return Ok(());
+    }
+    let items = left
+        .iter()
+        .map(|NotStopped { board, key, why }| format!("\n  {board}: {key}: {why}"));
+    bail!(
+        "{refused}, because the agents of these items could not be stopped, and may still be at \
+         work although the items were taken back:{}\n\
+         run this again once Herdr answers; if it does and still cannot close the pane of an \
+         agent, close that yourself first. `herdr-scrum hub disconnect --force` disconnects all \
+         the same, and nobody stops these agents after that",
+        items.collect::<String>()
     )
 }
 

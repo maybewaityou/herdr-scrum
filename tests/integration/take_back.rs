@@ -2,6 +2,7 @@
 //! stand-in for the hub. The databases get what is there once the agent has started.
 
 use std::fs;
+use std::process::Output;
 
 use jiff::SignedDuration;
 use rusqlite::Connection;
@@ -317,6 +318,65 @@ fn neither_computer_ends_the_connection_while_an_item_is_at_the_other_one() {
     }
     drop(three.mac_live);
     three.machines.mac.ok(&["hub", "disconnect"]);
+}
+
+/// `mini` knows that S-1 was taken back, but Herdr did not answer when it was to stop the agent.
+fn is_taken_back_but_at_work(mini: &Home) {
+    let end = "UPDATE received_dispatch SET step = 'ended', stop_reason = 'taken_back'";
+    database(mini).execute(end, []).expect("end");
+}
+
+/// A command while Herdr does not answer.
+fn without_herdr(home: &Home, args: &[&str]) -> Output {
+    let mut command = home.command(args);
+    let output = command.env("HERDR_BIN_PATH", "/nonexistent/herdr").output();
+    output.expect("run herdr-scrum")
+}
+
+#[test]
+fn a_board_is_left_only_once_the_old_agent_is_stopped() {
+    let three = Three::new();
+    let mini = three.mini();
+    three.mac().ok(&["item", "take-back", "S-1"]);
+    is_taken_back_but_at_work(mini);
+
+    for args in [&["boards", "leave"][..], &["hub", "disconnect"]] {
+        let output = without_herdr(mini, args);
+        let says = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        for part in [
+            "demo: S-1: look for the agent: failed to run herdr",
+            "run this again once Herdr answers",
+            "hub disconnect --force",
+        ] {
+            assert!(says.contains(part), "{args:?}: no {part:?} in {says}");
+        }
+        let at_work = ("in_progress".to_string(), Some(PANE.to_string()));
+        assert_eq!(local_item(mini), at_work);
+    }
+    assert_eq!(three.machines.hub.joined("demo"), ["mini", "vps"]);
+
+    let mut leave = mini.command(&["boards", "leave"]);
+    let output = leave.env("FAKE_HERDR_LOG", herdr_log(mini)).output();
+    let output = output.expect("run herdr-scrum");
+    assert!(output.status.success(), "{output:?}");
+    three.wait_for_mini();
+    assert_eq!(three.machines.hub.joined("demo"), ["vps"]);
+}
+
+#[test]
+fn a_forced_end_names_the_agents_that_may_still_be_at_work() {
+    let three = Three::new();
+    let mini = three.mini();
+    is_taken_back_but_at_work(mini);
+    let output = without_herdr(mini, &["hub", "disconnect", "--force"]);
+    let says = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{output:?}");
+    let warning = "warning: the agent of S-1 on board demo may still be at work; close its pane \
+                   yourself: look for the agent: failed to run herdr";
+    assert!(says.contains(warning), "{says}");
+    let ended = mini.ok(&["hub", "disconnect"]);
+    assert_eq!(ended, "this computer is not connected to a hub\n");
 }
 
 #[test]
