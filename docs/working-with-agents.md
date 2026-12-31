@@ -250,7 +250,8 @@ it, run a command there, or are looking at it.
 
 The workspace of an item closes with everything in it when the Finalizer has merged the item. In
 `worktree` mode it also closes when you cancel the item, but the worktree stays. If you have opened
-a tab of your own in there or cancel the item from there, the workspace stays as well.
+a tab of your own in there or cancel the item from there, the workspace stays as well. What the
+agent has left in the background [ends too](#programs-that-an-agent-leaves-running).
 
 An older version may have opened the shared workspace of a board in the worktree of an item. It is
 not used any more, in `shared` mode either, and also when the worktree is gone by now: the board
@@ -578,6 +579,45 @@ block does not. The Rework message asks the agent to report anew.
 The agent of an item that this computer works on [for another
 machine](#items-from-another-machine) reports in the same way, and the board of that machine
 [shows it as well](machines.md#while-an-agent-works-on-another-machine).
+
+## Programs that an agent leaves running
+
+An agent may start a server or a long command in the background and forget about it. When the
+board ends the agent, it ends these programs as well:
+
+- when you [take the item back](machines.md#take-an-item-back), on the computer where the agent
+  is
+- when you cancel the item
+- when the item is Done and its tabs are cleaned up
+- for a Reviewer or a Finalizer, when the board closes its tab. What the agent of the item has
+  started goes on.
+
+While an item is in Review, everything that its agent has started goes on: it may have left a
+server running for you to try. Nothing ends either if the board leaves the pane of the agent open,
+for example because you cancel the item from its workspace or have a tab of your own in there.
+
+The programs are asked to end (`SIGTERM`), and what still runs after five seconds is killed. That
+happens in the background, so neither the board nor a command waits for it, and nothing fails
+because of it. The history of the item then says what has ended, such as `ended what an agent had
+left running: node (1), yes (32)`.
+
+**Your own programs go on**, also those in the worktree of the item. So a program only ends if it
+is certain that the agent has started it: it comes from the agent's pane, or has the id of that
+pane in its environment, or was started by such a program or together with one. Where it works is
+never enough. Other agents, their checks and what the board itself runs are not touched.
+
+These go on as well, and you are told which they are, with their process ids:
+
+- what has begun in the worktree of the item since its first agent, has no terminal and may be
+  yours. On macOS that includes programs of the system, such as `sleep` or `yes`, if nothing else
+  that the agent has started belongs to them: the system does not say where they come from.
+- what others may use by now, such as `tmux`, `ssh-agent` or Docker
+- what was in the pane before you linked the item to it by hand
+- what even the system cannot end
+
+They are in the history of the item. If the board is open, its status line says it once, and with
+[notifications](facilitator-and-notifications.md#notifications) on, you get one. To end such a
+program, run `kill` with its process id.
 
 ## Several Herdr sessions
 

@@ -419,7 +419,8 @@ own workspace](working-with-agents.md#one-workspace-per-item), which opens again
 closed it. In `per-item` mode, the checks and the Finalizer are in the workspace of the agent,
 or in the board's shared one if that is closed. A `worktree` item's workspace closes as soon as
 the item is Done, and a finalizer in it closes too; what it reported stays in the item's event
-history.
+history. What these agents have left in the background [ends as
+well](working-with-agents.md#programs-that-an-agent-leaves-running).
 
 ### One merge at a time
 

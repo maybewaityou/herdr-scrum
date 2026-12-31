@@ -22,8 +22,10 @@ use crate::domain::{Incoming, Item, Outcome};
 use crate::herdr::{Herdr, HerdrError};
 use crate::hub::Hub;
 use crate::service::badges::clear_item_badges;
+use crate::service::leftovers::Leftovers;
 use crate::service::live_connection;
 use crate::service::start::is_agent_of;
+use crate::service::worktree::item_worktree_path;
 use crate::store::{Handling, Store, StoreError};
 
 /// The Main Machine ends a Dispatch.
@@ -115,27 +117,44 @@ pub(in crate::service) fn let_go_together(
     Ok(not_stopped)
 }
 
-/// Close the pane of the agent that works on an item. Whatever else is open in the workspace of
-/// its worktree stays; if that was all, Herdr closes the workspace too.
+/// Close the pane of the agent that works on an item, and have the programs ended that it has left
+/// running. Whatever else is open in the workspace of its worktree stays; if that was all, Herdr
+/// closes the workspace too.
 pub(in crate::service) fn stop_agent(store: &Store, item: &Item) -> anyhow::Result<()> {
     if item.linked_to().is_none() {
         return Ok(());
     }
     let herdr = herdr_of(store, item)?;
+    let leftovers = |panes: &[&str]| {
+        let Some(board) = store.board_by_id(item.board_id)? else {
+            return Ok(Leftovers::default());
+        };
+        let worktree = item_worktree_path(&board, item);
+        let worktree = worktree.as_deref();
+        Ok::<_, StoreError>(Leftovers::of_item(
+            store, &herdr, &board, item, panes, worktree,
+        ))
+    };
     let agents = match herdr.agents() {
         Ok(list) => list.agents,
         // The agent has ended with its session.
-        Err(error) if error.is_not_running() => return Ok(()),
+        Err(error) if error.is_not_running() => {
+            leftovers(&[])?.end();
+            return Ok(());
+        }
         Err(error) => return Err(error).context("look for the agent"),
     };
     clear_item_badges(&herdr, store, item, WorkspaceMode::Worktree);
     let its_own = agents.iter().filter(|agent| is_agent_of(agent, item));
-    for pane in its_own.filter_map(|agent| agent.pane_id.as_deref()) {
+    let panes: Vec<&str> = its_own.filter_map(|it| it.pane_id.as_deref()).collect();
+    let leftovers = leftovers(&panes)?;
+    for pane in panes {
         match herdr.pane_close(pane) {
             Err(error) if !is_gone(&error) => return Err(error).context("close its pane"),
             _ => {}
         }
     }
+    leftovers.end();
     Ok(())
 }
 

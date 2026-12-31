@@ -260,6 +260,8 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::DodCheckInterrupted => "校验被中断",
         EventKind::AutoReviewStopped => "自动审核停下",
         EventKind::TabLeftOpen => "标签页未关",
+        EventKind::LeftoversEnded => "结束留下的程序",
+        EventKind::LeftoversKept => "程序仍在运行",
         EventKind::ReportNotUsed => "完工报告未采用",
         EventKind::DodBypassed => "跳过完成定义",
         EventKind::DorBypassed => "跳过就绪定义",
@@ -1449,6 +1451,13 @@ translations! {
         "the tab of {} stays open in the Herdr session {}"
         | "the tabs of {} stay open in the Herdr session {}" => {
             "{} 的标签页留在 Herdr 会话 {} 里，没有关闭"
+        }
+        "ended what an agent had left running: {}" => "已结束 Agent 留下的程序：{}",
+        "an agent has left programs running that cannot be ended: {}" => {
+            "Agent 留下的这些程序结束不了，仍在运行：{}"
+        }
+        "still running, because it is not certain that an agent of the item has started them: {}" => {
+            "这些程序仍在运行，因为不能确定是这个工作项的 Agent 启动的：{}"
         }
         "{} marked" => "已标记 {} 项",
         "selection cleared" => "已清除选择",

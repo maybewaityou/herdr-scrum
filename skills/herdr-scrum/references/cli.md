@@ -1640,6 +1640,15 @@ about two minutes, its agents count as exited: `sync` reports `In Progress -> Re
 gone)`, `review aborted (reviewer exited)` or `finalize aborted (finalizer exited)`, as for
 an agent of its own session. A block by the human stays.
 
+When the board ends an agent (`item take-back`, `item move KEY cancelled`, Done, the tab of a
+Reviewer or Finalizer that closes), the programs that it has left running in the background end a
+few seconds later, in a process of their own that no command waits for. The history gets a
+`leftovers_ended` event with their names and numbers, such as `ended what an agent had left
+running: node (1), yes (32)`, and a `leftovers_kept` event with the names and process ids of those
+that cannot be ended or may be the human's. Do not end the latter: the human decides. A program
+that has to outlive the item has to be started by the human. Nothing ends while the item is in
+Review.
+
 `--watch` polls on an interval (default 10s, minimum 1s) and is meant for a human who
 wants to see what happens; with `--json` it prints one NDJSON array per
 change-bearing poll and stays quiet while idle. Each poll reports every change

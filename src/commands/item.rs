@@ -8,14 +8,14 @@ use serde::Serialize;
 
 use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCheckArgs, ItemCommand, ItemDependArgs,
-    ItemEditArgs, ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs,
-    ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs,
-    ItemStepsArgs, ItemTakeBackArgs, ItemTakeInArgs, ItemTransferArgs, ItemUnblockArgs,
-    ItemUnlinkArgs, SprintArg,
+    ItemEditArgs, ItemEndLeftoversArgs, ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs,
+    ItemListArgs, ItemMoveArgs, ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs,
+    ItemReworkArgs, ItemShowArgs, ItemStepsArgs, ItemTakeBackArgs, ItemTakeInArgs,
+    ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
     Ctx, Place, as_of, board_named, guard_own, look_up_board, look_up_board_of,
-    look_up_focus_board, resolve_board, resolve_board_of,
+    look_up_focus_board, resolve_board, resolve_board_of, resolve_own_board,
 };
 use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::hub::presence_text;
@@ -38,6 +38,7 @@ use crate::service::check_queue;
 use crate::service::dod::dod_status;
 use crate::service::focus::FocusError;
 use crate::service::focus_elsewhere::{self, SeenOn};
+use crate::service::leftovers;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::saved_progress;
@@ -62,6 +63,7 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Start(args) => start::start(args, ctx),
         ItemCommand::Unqueue(args) => start_queue::unqueue(args, ctx),
         ItemCommand::StartQueued(args) => start_queue::start_queued(args, ctx),
+        ItemCommand::EndLeftovers(args) => end_leftovers(args, ctx),
         ItemCommand::TakeIn(args) => take_in(args, ctx),
         ItemCommand::Review(args) => crate::commands::review::run(args, ctx),
         ItemCommand::Check(args) => check(args, ctx),
@@ -960,6 +962,16 @@ fn completion_summary(args: &ItemMoveArgs) -> anyhow::Result<Option<String>> {
         Some(path) => read_text_file(path).map(Some),
         None => Ok(args.summary.clone()),
     }
+}
+
+/// What [`leftovers`] has begun, in a process of its own.
+fn end_leftovers(args: ItemEndLeftoversArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    // An item that was dispatched to this computer has programs here as well.
+    let board = resolve_own_board(&mut store, ctx)?;
+    let programs = serde_json::from_str(&args.programs).context("read the programs")?;
+    leftovers::end(&mut store, ctx.config, &board, &args.key, programs);
+    Ok(())
 }
 
 /// Bring the work of another Machine into Review, for a human or in the tab that was opened for

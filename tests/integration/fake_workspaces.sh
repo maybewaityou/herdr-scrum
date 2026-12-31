@@ -345,9 +345,10 @@ case "$1 $2" in
   "pane process-info")
     pane=$(flag_value --pane "$@")
     need_pane "$pane"
-    runs=100
-    grep -qxF "$pane" "$state/busy" 2>/dev/null && runs=101
-    printf '{"id":"cli:pane:process_info","result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":100,"foreground_processes":[{"pid":%s}]}}}\n' "$pane" "$runs"
+    shell=$(cat "$state/shells/$pane" 2>/dev/null || echo 100)
+    runs=$shell
+    grep -qxF "$pane" "$state/busy" 2>/dev/null && runs=$((shell + 1))
+    printf '{"id":"cli:pane:process_info","result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_processes":[{"pid":%s}]}}}\n' "$pane" "$shell" "$runs"
     exit 0
     ;;
   "worktree list")

@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
@@ -18,9 +16,9 @@ use crate::herdr::Herdr;
 use crate::output;
 use crate::service::auto_review::fail_merge;
 use crate::service::{
-    FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, close_workspace,
-    finish_finalize, merge_queue, prepare_ahead, queue, refresh_item_badges,
-    refresh_workspace_summary, removed_checkouts, request_merge,
+    FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, finish_finalize,
+    merge_queue, prepare_ahead, queue, refresh_item_badges, refresh_workspace_summary,
+    removed_checkouts, request_merge,
 };
 use crate::store::{Store, Tester};
 
@@ -227,11 +225,8 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     // Nothing may follow this: when the finalizer runs in that workspace, Herdr
     // kills it together with this command.
-    if let Some(workspace) = &outcome.worktree_workspace
-        && let Err(error) =
-            close_workspace(&herdr, workspace, board.repo_root.as_deref().map(Path::new))
-    {
-        eprintln!("warning: close workspace {workspace}: {error}");
+    if let Some(warning) = outcome.close(&board) {
+        eprintln!("warning: {warning}");
     }
     Ok(())
 }

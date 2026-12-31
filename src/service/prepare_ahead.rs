@@ -28,6 +28,7 @@ use super::finalize::{
     FinalizeFinish, FinalizeOptions, FinalizeTarget, MergeError, Plan, complete, covers, git,
     guard_reviewed, has_become, merge_round, rev_parse, target_to_merge, worktree_registered,
 };
+use super::leftovers::Leftovers;
 use super::merge_queue::{self, go_on_from_tab};
 use super::prepare::prepare;
 use super::queue::is_gone;
@@ -267,11 +268,16 @@ fn tidy_up(
         if round.is_some_and(|round| round.is_pending()) {
             return Ok(());
         }
-    } else if let Some(tab) = &ahead.tab_id
-        && store.other_session_of_ahead(ahead.id)?.is_none()
-        && !is_closed(herdr, tab)
-    {
-        return Ok(());
+    }
+    if store.other_session_of_ahead(ahead.id)?.is_none() {
+        let leftovers = Leftovers::of_ahead(store, herdr, repo, ahead);
+        if ahead.state != AheadState::Used
+            && let Some(tab) = &ahead.tab_id
+            && !is_closed(herdr, tab)
+        {
+            return Ok(());
+        }
+        leftovers.end();
     }
     // Whoever creates a worktree may take long.
     let Ok(alone) = hold_worktrees(repo, SYNC_LIMIT) else {

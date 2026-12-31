@@ -73,6 +73,7 @@ standup_at = "off"
 | 主机的版本太旧,不知道这台电脑[已经离开](machines.zh-CN.md#在要带走的机器上说) | `[notifications] enabled` |
 | [退回给另一台机器](machines.zh-CN.md#退回返工)的工作项,那里没有人继续 | `[notifications] enabled` |
 | 其他机器的工作项[已经完成](machines.zh-CN.md#工作项完成以后),但它的 worktree 或分支留在这台电脑上 | `[notifications] enabled` |
+| [Agent 留在后台的程序](working-with-agents.zh-CN.md#agent-留在后台的程序)还在运行,因为结束不了,或者可能是你的 | `[notifications] enabled` |
 | 你[发给另一台机器上的 Agent](machines.zh-CN.md#给那里的-agent-发消息) 的消息没有送到 | `[notifications] enabled` |
 | 看板没有开启 Facilitator,Agent、审核者或 Finalizer 进入 Waiting for Approval | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |

@@ -136,6 +136,12 @@ pub const ENDED_BUT_KEPT: &str = "the main machine of the board says so; {} stay
 pub const LATE_REPORT: &str = "{} has reported {} for an earlier dispatch; it is kept at {}: {}";
 pub const UNUSABLE_REPORT: &str = "the report from {} cannot be used: {}";
 pub const LEFT_OPEN: &str = "the tab of {} stays open in the Herdr session {}";
+/// The Leftover Programs that were ended with an agent: how many, and of which name.
+pub const LEFTOVERS_ENDED: &str = "ended what an agent had left running: {}";
+/// Those that still run, with their process ids.
+pub const LEFTOVERS_STUCK: &str = "an agent has left programs running that cannot be ended: {}";
+pub const LEFTOVERS_UNSURE: &str =
+    "still running, because it is not certain that an agent of the item has started them: {}";
 
 /// Why `machine` with this `limit` does not take an item of that difficulty, or without any.
 pub fn takes_none(machine: &str, limit: Difficulty, difficulty: Option<Difficulty>) -> Message {
@@ -292,6 +298,8 @@ impl EventKind {
                 PROGRESS_NOT_ON_BRANCH,
             ],
             Self::TabLeftOpen => vec![LEFT_OPEN],
+            Self::LeftoversEnded => vec![LEFTOVERS_ENDED],
+            Self::LeftoversKept => vec![LEFTOVERS_STUCK, LEFTOVERS_UNSURE],
             Self::ReportNotUsed => vec![LATE_REPORT, UNUSABLE_REPORT],
             Self::PromptNotDelivered => Undeliverable::NOTES.to_vec(),
             _ => Vec::new(),

@@ -17,6 +17,7 @@ use anyhow::{Context, anyhow};
 
 use super::board_pane::{self, close_tab, close_workspace};
 use super::file_lock::FileLock;
+use super::leftovers::Leftovers;
 use super::start::worktree_branch;
 use super::worktree::hold_worktrees;
 use crate::domain::{Board, Item};
@@ -599,7 +600,8 @@ fn has_run_a_command(text: &str) -> bool {
     lines.any(|line| line.starts_with(start))
 }
 
-/// Close what a cancelled item has open in the workspace of its worktree. The worktree stays.
+/// Close what a cancelled item has open in the workspace of its worktree, and have the programs
+/// ended that its agents have left running. The worktree stays.
 ///
 /// The workspace closes too, unless the human has opened a tab in it, or runs this in there.
 /// Best effort: what caused it must succeed even when Herdr is down.
@@ -613,6 +615,9 @@ pub(super) fn close_cancelled(herdr: &Herdr, store: &Store, board: &Board, item:
     let Some(worktree) = worktree_of(&listed, board, item) else {
         return;
     };
+    // They may be all that is left. If the workspace stays open, so do they.
+    let checkout = Some(Path::new(&worktree.path));
+    Leftovers::of_item(store, herdr, board, item, &[], checkout).end();
     let Ok(OwnWorkspace::Open(id)) = own_workspace(store, herdr, &listed, worktree) else {
         return;
     };

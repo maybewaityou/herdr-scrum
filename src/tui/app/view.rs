@@ -2095,6 +2095,8 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "dod_check_interrupted"
             | "auto_review_stopped"
             | "tab_left_open"
+            | "leftovers_ended"
+            | "leftovers_kept"
             | "report_not_used"
             | "prompt_not_delivered"
     ) {

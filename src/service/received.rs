@@ -16,6 +16,7 @@ use super::bundle::{self, Bundle, BundleError, Destination};
 use super::earlier_work::EarlierWork;
 use super::finalize::{branch_is_merged, rev_parse};
 use super::incoming::move_branch;
+use super::leftovers::Leftovers;
 use super::live_connection;
 use super::messages::commits::{commits_of, has};
 use super::messages::files::Files;
@@ -262,11 +263,19 @@ fn stop_agents(store: &Store, herdr: &Herdr, board: &Board, item: &Item) -> anyh
         };
         is_named || (is_linked && agent.pane_id == item.pane_id)
     };
-    for agent in herdr.agents()?.agents.iter().filter(|it| is_of_item(it)) {
-        if let Some(pane) = &agent.pane_id {
-            herdr.pane_close(pane)?;
-        }
+    let agents = herdr.agents()?.agents;
+    let panes = agents.iter().filter(|it| is_of_item(it));
+    let panes: Vec<&str> = panes.filter_map(|it| it.pane_id.as_deref()).collect();
+    if panes.is_empty() && !is_linked {
+        return Ok(false);
     }
+    let worktree = item_worktree_path(board, item);
+    let worktree = worktree.as_deref();
+    let leftovers = Leftovers::of_item(store, herdr, board, item, &panes, worktree);
+    for pane in panes {
+        herdr.pane_close(pane)?;
+    }
+    leftovers.end();
     Ok(is_linked)
 }
 

@@ -1002,7 +1002,9 @@ here](#unfinished-work-is-saved-here) and where the rest stays.
   a reviewer or a finalizer works on it, cancel that first.
 - **The other machine stops the agent** once it hears of this. That takes seconds with the
   [live connection](facilitator-and-notifications.md#live-connection), and a minute or two
-  without it. If it is offline, it does so when it is back. What the agent reports until then has
+  without it. If it is offline, it does so when it is back. What the agent has left in the
+  background [ends as well](working-with-agents.md#programs-that-an-agent-leaves-running); the
+  history of the item on that computer says what that was. What the agent reports until then has
   no effect.
 - **The commits that are saved here go on the branch of the item**, such as `scrum/demo/s-12`.
   What was not committed stays at `refs/scrum/saved/s-12`, on top of that branch. If the branch

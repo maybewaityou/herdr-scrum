@@ -19,6 +19,7 @@ use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
 use crate::service::dod::{PassedChecks, changes};
 use crate::service::earlier_work;
+use crate::service::leftovers::Leftovers;
 use crate::service::merge_queue;
 use crate::service::moves::tell_its_machine;
 use crate::service::refusal::Refusal;
@@ -134,7 +135,22 @@ pub struct FinalizeFinish {
     /// Workspace of the removed worktree, still open. The finalizer usually runs
     /// in it and dies with it, so the caller closes it as its very last step.
     #[serde(skip)]
-    pub worktree_workspace: Option<String>,
+    worktree_workspace: Option<String>,
+    /// What its agents have left running, which ends together with that.
+    #[serde(skip)]
+    leftovers: Leftovers,
+}
+
+impl FinalizeFinish {
+    /// Close what is still open of the item. Nothing may follow this: if this process runs in
+    /// there, Herdr ends it as well. Returns what went wrong.
+    pub fn close(self, board: &Board) -> Option<String> {
+        self.leftovers.end();
+        let workspace = self.worktree_workspace?;
+        let repo = board.repo_root.as_deref().map(Path::new);
+        let error = close_workspace(&Herdr::new(), &workspace, repo).err()?;
+        Some(format!("close workspace {workspace}: {error}"))
+    }
 }
 
 /// Resolve the merge/cleanup target for an item.
@@ -617,6 +633,9 @@ pub(super) fn complete(
     let mut warnings = Vec::new();
     let path = finalize.worktree_path.as_deref();
     let branch = finalize.head_ref.as_deref();
+    // While Git still knows the worktree. Nothing ends before the item is Done.
+    let worktree = path.map(Path::new);
+    let leftovers = Leftovers::of_item(store, &herdr, board, item, &[], worktree);
     let worktree_workspace =
         match remove_worktree(store, &herdr, board, path, branch, &mut warnings) {
             Ok(workspace) => workspace,
@@ -658,6 +677,7 @@ pub(super) fn complete(
         item: outcome.item,
         warnings,
         worktree_workspace,
+        leftovers,
     })
 }
 

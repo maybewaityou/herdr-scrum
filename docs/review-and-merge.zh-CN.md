@@ -216,7 +216,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 `item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示「排队合并」/ `finalizing` / `finalize failed` /「⚠ 需要你处理」。
 
-有 worktree 的工作项,审核 Agent、校验和收尾 Agent 都在[它自己的工作区](working-with-agents.zh-CN.md#每个工作项一个工作区)里新建标签页;你关掉了它,就重新打开。`per-item` 模式下,校验和收尾 Agent 在实现 Agent 的工作区里;它已经关闭时,使用看板的共享工作区。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾 Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
+有 worktree 的工作项,审核 Agent、校验和收尾 Agent 都在[它自己的工作区](working-with-agents.zh-CN.md#每个工作项一个工作区)里新建标签页;你关掉了它,就重新打开。`per-item` 模式下,校验和收尾 Agent 在实现 Agent 的工作区里;它已经关闭时,使用看板的共享工作区。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾 Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。这些 Agent 留在后台的程序[也会一起结束](working-with-agents.zh-CN.md#agent-留在后台的程序)。
 
 ### 一次只合并一项
 

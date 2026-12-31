@@ -1153,6 +1153,27 @@ impl App {
         }
     }
 
+    /// Say what the agents of the board have left running since the last look, because it could
+    /// not be ended, or because it may not be theirs.
+    pub(super) fn report_leftovers(&mut self) {
+        let before = self.last_leftovers;
+        let since = before.unwrap_or(0);
+        let Ok(kept) = self.store.leftovers_kept_after(self.board.id, since) else {
+            return;
+        };
+        self.last_leftovers = Some(kept.last().map_or(since, |last| last.event_id));
+        if before.is_none() || kept.is_empty() {
+            return;
+        }
+        let texts = kept.into_iter().map(|kept| {
+            let note = EventKind::LeftoversKept.read_note(&kept.note);
+            let note = note.map_or(kept.note, |note| ui::translate(&note));
+            status_text!("{}: {}", kept.key, note)
+        });
+        let texts: Vec<StatusText> = texts.collect();
+        self.report(StatusText::joined(&texts, " | "), true);
+    }
+
     /// Show whether a message arrived. If it did not, `p` brings it back.
     fn finish_prompt(&mut self, key: String, result: anyhow::Result<PromptOutcome>) {
         self.starting.remove(&key);
@@ -1191,7 +1212,7 @@ mod tests {
 
     use super::{shortened, status_text};
     use crate::config::Config;
-    use crate::domain::{EventKind, QueuedStart, Status};
+    use crate::domain::{EventKind, Message, QueuedStart, Status, event_note};
     use crate::service::{
         PreparationStep, PromptOutcome, QueueFor, QueuedAgent, Refusal, StartUpdate, prompt_item,
         queue_starts,
@@ -2145,5 +2166,44 @@ mod tests {
             app.view.start_form.as_ref().expect("form").agent_kind,
             "codex"
         );
+    }
+
+    /// Ending them takes seconds. By then, whoever has cancelled the item does something else.
+    #[test]
+    fn the_board_says_once_which_programs_of_an_agent_still_run() {
+        let mut app = app_with_ready_items();
+        let record = |app: &mut App, key: &str, template, programs: &str| {
+            let note = Message::new(template, [programs.to_string()]).to_string();
+            let kind = match template {
+                event_note::LEFTOVERS_ENDED => EventKind::LeftoversEnded,
+                _ => EventKind::LeftoversKept,
+            };
+            let recorded = app
+                .store
+                .record_item_event(app.board.id, key, kind, Some(&note));
+            recorded.expect("record");
+        };
+        let unsure = event_note::LEFTOVERS_UNSURE;
+        record(&mut app, "S-1", unsure, "yes (PID 7)");
+        app.reload();
+        assert_eq!(app.view.status, "", "it is in the history");
+
+        record(&mut app, "S-1", event_note::LEFTOVERS_ENDED, "node (2)");
+        app.reload();
+        assert_eq!(app.view.status, "", "nobody has to do anything");
+
+        record(&mut app, "S-1", unsure, "yes (PID 8)");
+        record(&mut app, "S-2", event_note::LEFTOVERS_STUCK, "node (PID 9)");
+        ui::in_chinese(|| app.reload());
+        assert_eq!(
+            app.view.status,
+            "S-1：这些程序仍在运行，因为不能确定是这个工作项的 Agent 启动的：yes (PID 8) | \
+             S-2：Agent 留下的这些程序结束不了，仍在运行：node (PID 9)"
+        );
+        assert!(app.view.status_is_error);
+
+        app.view.clear_status();
+        app.reload();
+        assert_eq!(app.view.status, "");
     }
 }

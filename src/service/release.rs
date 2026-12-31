@@ -12,6 +12,7 @@ use crate::store::{Store, StoreError};
 
 use super::badges::{clear_item_badges, item_workspace_mode};
 use super::board_pane::close_tab;
+use super::leftovers::Leftovers;
 use super::sessions::has_ended;
 
 /// The items whose tabs stay open because they are in another Herdr session.
@@ -116,7 +117,8 @@ pub fn release_item(
     release_managed_tab(herdr, store, item, configured, left_open);
 }
 
-/// Close the tab scrum created for an item when the shared workspace owns it.
+/// Close the tab scrum created for an item when the shared workspace owns it, and have the programs
+/// ended that its agent has left running.
 /// Dedicated modes (per-item and worktree) never close on unlink: the
 /// workspace or checkout may still hold work the user wants to keep.
 pub(super) fn release_managed_tab(
@@ -138,9 +140,14 @@ pub(super) fn release_managed_tab(
     if item_workspace_mode(store, item, configured) != WorkspaceMode::Shared {
         return;
     }
-    if let Some(tab_id) = item.tab_id.as_deref() {
-        let _ = close_tab(herdr, tab_id);
+    let Some(tab_id) = item.tab_id.as_deref() else {
+        return;
+    };
+    if let Ok(Some(board)) = store.board_by_id(item.board_id) {
+        // First, because this may run in that tab.
+        Leftovers::of_item(store, herdr, &board, item, &[], None).end();
     }
+    let _ = close_tab(herdr, tab_id);
 }
 
 #[cfg(test)]
