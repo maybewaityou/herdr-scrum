@@ -1,6 +1,7 @@
 //! Commands that read the board of another machine: they get its newest copy first, and say
 //! whether there may be a newer one.
 
+use std::cell::Cell;
 use std::fs;
 use std::process::Output;
 use std::thread::sleep;
@@ -11,7 +12,9 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::wait_until;
-use crate::joined_boards::{LiveConnection, Machines, json_of, open_board, run_until_answered};
+use crate::joined_boards::{
+    LiveConnection, Machines, json_of, open_board, problem_until_confirmed,
+};
 use crate::test_dispatch::{PANE, TestDispatch, received};
 use crate::test_hub::{Fault, TestHub};
 use crate::watch::Home;
@@ -121,9 +124,18 @@ fn a_main_machine_that_is_busy_is_not_said_to_have_no_live_connection() {
     assert!(says.starts_with(note) && says.contains(warning), "{says}");
     assert!(!says.contains("live connection"), "{says}");
     assert!(says.contains("; run the command again in a few seconds"));
+
+    // The tests do that, but whatever else is wrong with a run stays wrong.
+    let runs = Cell::new(0);
+    let is_right = |_: &Output| {
+        runs.set(runs.get() + 1);
+        false
+    };
+    let problem = problem_until_confirmed(mini, &["item", "list"], is_right);
+    assert!(problem.is_some());
+    assert_eq!(runs.get(), 1);
+    // The main machine may have given up on its step by now, and here the next one is far away.
     hub.stop_holding("boards.list");
-    let [_, says] = texts(run_until_answered(mini, &["item", "list"]));
-    assert!(says.contains(", up to date: "), "{says}");
 }
 
 #[test]

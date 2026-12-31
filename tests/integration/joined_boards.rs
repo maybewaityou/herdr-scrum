@@ -117,20 +117,32 @@ pub fn refused(home: &Home, args: &[&str]) -> String {
     String::from_utf8(output.stderr).expect("utf-8")
 }
 
-/// Run a command that reads the board of another machine, and again for as long as it asks for
-/// that: it waits for three seconds, and on a busy computer the main machine may need longer to
-/// say whether anything has changed. Whatever else the command says is for the test to judge.
-pub fn run_until_answered(home: &Home, args: &[&str]) -> Output {
+/// Run a command that reads the board `demo` of `mac` until it calls that up to date, and return
+/// what is wrong with it.
+///
+/// It waits for three seconds, and on a busy computer the main machine may need longer to say
+/// whether anything has changed. Then the command asks to be run again. That is all that a run may
+/// lack: `is_right` judges each of them.
+pub fn problem_until_confirmed(
+    home: &Home,
+    args: &[&str],
+    is_right: impl Fn(&Output) -> bool,
+) -> Option<String> {
     let begun = Instant::now();
     loop {
         let output = home.run(args);
         let says = String::from_utf8_lossy(&output.stderr);
-        let is_late = says.contains("; run the command again in a few seconds");
+        let is_confirmed = says.contains("note: this is board demo of mac, up to date: ");
+        let is_late = says.contains("note: this is board demo of mac only as of ")
+            && says.contains("; run the command again in a few seconds");
         // PATIENCE only keeps a main machine that never answers from hanging the test.
-        if !is_late || begun.elapsed() >= PATIENCE {
-            return output;
+        let may_run_again = is_late && begun.elapsed() < PATIENCE;
+        if !is_right(&output) || !(is_confirmed || may_run_again) {
+            return Some(format!("{args:?}: {output:?}"));
         }
-        assert!(says.contains(" of mac only as of "), "{args:?}: {says}");
+        if is_confirmed {
+            return None;
+        }
     }
 }
 
@@ -446,23 +458,16 @@ fn every_command_that_changes_the_board_names_the_main_machine_instead() {
     }
     for command in SHOWS {
         let args: Vec<&str> = command.split(' ').collect();
-        let output = run_until_answered(mini, &args);
-        let says = String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() || !says.contains("note: this is board demo of mac, up to date")
-        {
-            wrong.push(format!("{command}: {output:?}"));
-        }
+        let is_right = |output: &Output| output.status.success();
+        wrong.extend(problem_until_confirmed(mini, &args, is_right));
     }
     for command in FOCUS {
         let args: Vec<&str> = command.split(' ').collect();
-        let output = run_until_answered(mini, &args);
-        let says = String::from_utf8_lossy(&output.stderr);
-        if output.status.success()
-            || !says.contains("note: this is board demo of mac, up to date")
-            || !says.contains("S-1 has not been started yet")
-        {
-            wrong.push(format!("{command}: {output:?}"));
-        }
+        let is_right = |output: &Output| {
+            let says = String::from_utf8_lossy(&output.stderr);
+            !output.status.success() && says.contains("S-1 has not been started yet")
+        };
+        wrong.extend(problem_until_confirmed(mini, &args, is_right));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(mac.ok(&["export"]), before);
