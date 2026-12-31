@@ -767,7 +767,9 @@ translations! {
         "Forms" => "表单",
         "Lists" => "列表",
         "Questions" => "提问",
-        "show / hide Cancelled / Archived, expand a column" => "显示或隐藏已取消列 / 已归档列 / 展开一列",
+        "show/hide Cancelled / Archived, expand a column for more" => {
+            "显示或隐藏已取消列 / 已归档列 / 展开看更多"
+        }
         "up / down within the priority group" => "在同一优先级组内上移 / 下移",
         "start or plan / edit / close a sprint" => "开始或计划 / 编辑 / 关闭冲刺",
         "burndown / cumulative flow / swimlanes" => "燃尽图 / 累积流图 / 泳道图",
@@ -867,6 +869,16 @@ translations! {
         "once {} is merged" => "等 {} 合并",
         "start queue · next" => "排队启动 · 下一项",
         "start queue · {} ahead" => "排队启动 · 前面 {} 项",
+        // What the cards of an expanded column show
+        "description: " => "描述：",
+        "labels: " => "标签：",
+        "waits for: " => "等待：",
+        "step {} of {}" => "第 {} 步，共 {} 步",
+        "acceptance: " => "验收标准：",
+        "blocked: " => "阻塞：",
+        "report: " => "完工报告：",
+        "review: " => "审核：",
+        "completed: " => "完成时间：",
         // Details
         "No item selected. Use h/l and j/k to navigate." => "未选择工作项。用 h/l 和 j/k 移动。",
         "unsaved" => "未保存",
@@ -1769,6 +1781,7 @@ translations! {
         "product goal: {}" => "产品目标：{}",
         "sprints: {}" => "冲刺列表：{}",
         "items: {}" => "工作项：{}",
+        "blocked reasons: {}" => "阻塞原因：{}",
         "reviews: {}" => "审核：{}",
         "finalizes: {}" => "收尾：{}",
         "start queue: {}" => "启动队列：{}",

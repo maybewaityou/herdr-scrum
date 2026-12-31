@@ -108,7 +108,7 @@ diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 
 `[keys]` 可覆盖单字符动作键。动作名:`new_item`、`edit`、`move`、`start`、`review`、`rework`、`diff`、`prompt`、`done`、`block`、`unblock`、`rename`、`link`、`unlink`、`focus`、`plan`、`archive`、`rank_up`、`rank_down`、`mark`、`filter`、`clear_filter`、`reload`、`help`、`quit`、`sprint_start`、`sprint_edit`、`sprint_close`、`sprint_history`、`sprint_review`、`retro`、`standup`、`planner`、`toggle_cancelled`、`toggle_archived`、`toggle_details`、`toggle_expand`、`burndown`、`cfd`、`swimlane`、`your_turn`、`depend`、`assign`、`follow_ups`、`boards`、`edit_config`。方向键、Enter、Esc、Ctrl-* 与详情滚动键保持固定。
 
-`toggle_expand`(`z`)展开当前列,或恢复全部列;展开时旁边两列保持原宽度,其余列隐藏。见[列](board.zh-CN.md#列)。
+`toggle_expand`(`z`)展开当前列,或恢复全部列;展开时旁边两列保持原宽度,其余列隐藏,展开列里的卡片会多显示内容。见[列](board.zh-CN.md#列)和[展开的列里的卡片](board.zh-CN.md#展开的列里的卡片)。
 
 名称不是动作名、值不是一个字符,或者这个键已经是另一个动作的,这一项就不生效。各列上方的那一行会逐项说明是哪一个、为什么,直到改好为止;`doctor` 也会说明。`workspace_mode` 这类应该写在第一个 `[...]` 之前的设置,会提示移到那里。两项设了同一个键时,只有一项得到它,另一个动作保留原来的键。
 
