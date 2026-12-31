@@ -393,10 +393,11 @@ pub fn is_running(pid: Pid) -> bool {
 }
 
 /// Wait until somebody has asked for the exit status of a killed process: it exists for
-/// that long.
+/// that long. The deadline only keeps a program that never reaps it from hanging the test; a
+/// busy machine can take a while.
 #[cfg(test)]
 pub fn assert_gone(pid: Pid) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while is_running(pid) {
         assert!(std::time::Instant::now() < deadline, "it is still running");
         std::thread::sleep(Duration::from_millis(5));
@@ -411,7 +412,9 @@ mod tests {
     use std::path::Path;
     use std::time::Instant;
 
-    /// More than any machine needs.
+    /// More than any machine needs. It is only the limit of a wait for something that has to
+    /// happen: a busy machine can take long, and a program that does nothing fails instead of
+    /// waiting forever.
     const LONG: Duration = Duration::from_secs(60);
 
     fn sh(script: &str) -> Command {
@@ -570,6 +573,7 @@ mod tests {
             if let Some(pid) = pid_in(&dir.path().join("pid")) {
                 break pid;
             }
+            // LONG only keeps a process that never gets there from hanging the test.
             assert!(started.elapsed() < LONG, "it did not start");
             std::thread::sleep(Duration::from_millis(5));
         };
@@ -627,6 +631,7 @@ mod tests {
             let output = output_within(sh(script).current_dir(dir.path()), limit).expect("run");
 
             assert!(output.is_none());
+            // A lower bound: a busy machine only waits longer than the limit.
             assert!(started.elapsed() >= limit);
             let child = pid_in(&dir.path().join("child"))?;
             assert!(is_running(child), "it waited");

@@ -453,7 +453,9 @@ pub(super) mod tests {
     use crate::service::bundle::tests::{commit, git, identify, path};
     use crate::test_script::write_script;
 
-    /// More than any machine needs.
+    /// More than any machine needs. It is only the limit of a wait for something that has to
+    /// happen: a busy machine can take long, and a program that does nothing fails instead of
+    /// waiting forever.
     const LONG: Duration = Duration::from_secs(60);
 
     thread_local! {
@@ -630,6 +632,7 @@ pub(super) mod tests {
                     let lock = repository.repo.join(".git/refs/heads/main.lock");
                     let started = Instant::now();
                     while std::fs::read(&lock).unwrap_or_default().is_empty() {
+                        // LONG only keeps Git that never gets there from hanging the test.
                         assert!(started.elapsed() < LONG, "it does not begin");
                         thread::sleep(Duration::from_millis(1));
                     }
@@ -656,6 +659,7 @@ pub(super) mod tests {
             let started = Instant::now();
             repository.assert_stuck(repository.hold());
 
+            // A lower bound: a busy machine only waits longer than the limit.
             assert!(started.elapsed() >= limit);
             assert_gone(repository.pid("pid")?);
             Some(())

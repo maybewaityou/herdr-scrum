@@ -214,6 +214,11 @@ impl Question {
     /// For how much longer to hold back what may be an answer. `None` if there is
     /// nothing. Esc is also a key, which must not feel slow.
     fn left(&self) -> Option<Duration> {
+        self.left_at(Instant::now())
+    }
+
+    /// The same at `now`, so that a test can ask without waiting.
+    fn left_at(&self, now: Instant) -> Option<Duration> {
         if self.text.is_empty() {
             return None;
         }
@@ -222,7 +227,7 @@ impl Question {
         } else {
             Duration::from_millis(25)
         };
-        Some(patience.saturating_sub(self.last.elapsed()))
+        Some(patience.saturating_sub(now.saturating_duration_since(self.last)))
     }
 }
 
@@ -352,7 +357,17 @@ mod tests {
         assert_eq!(question.left(), None);
         let esc = keys("\x1b", false);
         assert_eq!(take_all(&mut question, esc.clone()), (Vec::new(), None));
-        assert!(question.left().expect("held back") <= Duration::from_millis(25));
+        let last = question.last;
+        assert_eq!(
+            question.left_at(last),
+            Some(Duration::from_millis(25)),
+            "held back"
+        );
+        assert_eq!(
+            question.left_at(last + Duration::from_millis(26)),
+            Some(Duration::ZERO),
+            "let go after its moment"
+        );
         assert_eq!(question.give_up(), esc);
         assert_eq!(question.left(), None);
     }
@@ -363,7 +378,17 @@ mod tests {
             let mut question = Question::new();
             let half = keys("\x1b]11;rgb:e1e1/e2", true);
             assert_eq!(take_all(&mut question, half), (Vec::new(), None));
-            assert!(question.left().expect("held back") > Duration::from_millis(25));
+            let last = question.last;
+            assert_eq!(
+                question.left_at(last),
+                Some(Duration::from_secs(1)),
+                "held back"
+            );
+            assert_eq!(
+                question.left_at(last + Duration::from_secs(1)),
+                Some(Duration::ZERO),
+                "let go after its second"
+            );
             assert_eq!(take_all(&mut question, rest.clone()), (rest, None));
             assert_eq!(question.give_up(), Vec::new());
         }
