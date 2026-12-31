@@ -843,6 +843,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An agent that runs `item check` in the background and ends its turn until the checks are
+  through no longer counts as stopped. The item went to Review as having no Completion Report
+  and became your turn, and the Start Queue started another item in its place, until the agent
+  went on some minutes later. Now it stays In Progress, and the card, the details and `standup`
+  say `checking`. Once the checks have ended, or their process was killed, the agent has a minute
+  to go on. An agent that exits meanwhile is still noticed at once, and one that is Waiting for
+  Approval is still Blocked. A machine that works on an item for another one does not report such
+  an agent as stopped either; the main machine needs no update for that.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of

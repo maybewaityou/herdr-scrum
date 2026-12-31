@@ -1,12 +1,16 @@
 //! A Developer Agent runs the Definition of Done checks itself, once, before it reports.
-//! What has passed then does not run again.
+//! What has passed then does not run again, and an agent that waits for them has not stopped.
 
 use std::fs;
 use std::io::Read;
-use std::process::{Child, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
+
+use crate::agent_event::hook_args;
 use crate::auto_review::{AUTO, Board, CHECKS, PANE, succeeded};
-use crate::common::list_agent;
+use crate::common::{list_agent, list_agents, wait_until};
 
 const REFUSED: &str = "only In Progress and Review items can be checked";
 
@@ -29,9 +33,20 @@ impl Slow {
     }
 
     fn started_with(options: &[&str]) -> Self {
-        let board = Board::new(&format!("{AUTO}{SLOW}"));
+        Self::started_on(Board::new(&format!("{AUTO}{SLOW}")), None, options)
+    }
+
+    /// The agent of S-1 has started them in the background and is still at work.
+    fn by_the_agent(config: &str) -> Self {
+        let board = Board::new(&format!("{config}{SLOW}"));
+        list_agent(&board.log, "dev", PANE, "working");
+        Self::started_on(board, Some(PANE), &[])
+    }
+
+    fn started_on(board: Board, pane: Option<&str>, options: &[&str]) -> Self {
         fs::write(board.temp.path().join("hold"), "").expect("hold the check");
         let mut run = board.command(&["item", "check", "S-1"]);
+        run.envs(pane.map(|pane| ("HERDR_PANE_ID", pane)));
         let run = run.args(options);
         let run = run.stdout(Stdio::piped()).stderr(Stdio::piped());
         let run = run.spawn().expect("item check");
@@ -72,6 +87,43 @@ impl Slow {
         self.run.wait().expect("wait");
     }
 }
+
+/// The agent of S-1 is like this from now on. Nothing has happened to the item for a while, and a
+/// sync looks at both. Returns what that says.
+fn agent_is(board: &Board, status: &str) -> String {
+    list_agent(&board.log, "dev", PANE, status);
+    board.age("item", "updated_at", 60);
+    board.ok(&["sync"])
+}
+
+/// The status of S-1, and how many items wait for the human.
+fn state(board: &Board) -> (String, i64) {
+    let status = board.show()["item"]["status"].clone();
+    let boards: Value = serde_json::from_str(&board.ok(&["boards", "--json"])).expect("json");
+    let turns = boards[0]["your_turn"].as_i64().expect("your_turn");
+    (status.as_str().expect("status").to_string(), turns)
+}
+
+fn in_progress() -> (String, i64) {
+    ("in_progress".to_string(), 0)
+}
+
+fn in_review_for_the_human() -> (String, i64) {
+    ("review".to_string(), 1)
+}
+
+/// What the board says about the agent of S-1.
+fn agent_status(board: &Board) -> Value {
+    let standup: Value = serde_json::from_str(&board.ok(&["standup", "--json"])).expect("json");
+    standup["today"][0]["agent_status"].clone()
+}
+
+/// The checks of S-1 have ended so long ago that its agent would have gone on by now.
+fn let_grace_pass(board: &Board) {
+    board.age("item_check", "finished_at", 60);
+}
+
+const STOPPED: &str = "S-1 needs you: agent stopped without a Completion Report";
 
 #[test]
 fn only_what_is_in_progress_or_in_review_can_be_checked() {
@@ -289,6 +341,191 @@ fn a_run_that_ends_with_its_agent_after_the_report_starts_over_in_a_tab() {
     succeeded(slow.board.run_tab());
     assert_eq!(slow.board.step(), "reviewing");
     assert_eq!(slow.board.notifications(), "");
+}
+
+#[test]
+fn an_agent_that_ends_its_turn_until_its_checks_are_through_has_not_stopped() {
+    for rest in ["done", "idle"] {
+        let mut slow = Slow::by_the_agent("");
+        assert_eq!(agent_status(&slow.board), "working");
+        let said = agent_is(&slow.board, rest);
+        assert!(said.contains("no agent-driven status changes"), "{said}");
+        assert_eq!(state(&slow.board), in_progress());
+        assert_eq!(agent_status(&slow.board), "checking");
+
+        // It has yet to notice that they are through.
+        succeeded(slow.end());
+        agent_is(&slow.board, rest);
+        assert_eq!(state(&slow.board), in_progress());
+        assert_eq!(agent_status(&slow.board), rest);
+
+        agent_is(&slow.board, "working");
+        slow.board.report();
+        agent_is(&slow.board, rest);
+        let shown = slow.board.show();
+        assert_eq!(shown["item"]["status"], "review");
+        assert_eq!(shown["completion_report"]["state"], "reported", "{shown}");
+        assert_eq!(slow.board.events("agent_sync"), 0);
+        assert!(!slow.board.notifications().contains("agent stopped"));
+    }
+}
+
+#[test]
+fn an_agent_that_does_not_go_on_after_its_checks_has_stopped() {
+    let mut slow = Slow::by_the_agent("");
+    agent_is(&slow.board, "idle");
+    succeeded(slow.end());
+    agent_is(&slow.board, "idle");
+    assert_eq!(state(&slow.board), in_progress());
+    assert_eq!(slow.board.notifications(), "");
+
+    let_grace_pass(&slow.board);
+    let said = agent_is(&slow.board, "idle");
+    assert!(said.contains("no Completion Report"), "{said}");
+    assert_eq!(state(&slow.board), in_review_for_the_human());
+    assert_eq!(slow.board.show()["completion_report"]["state"], "missing");
+    let told = slow.board.notifications();
+    assert!(told.contains(STOPPED), "{told}");
+}
+
+/// The database still says that they run, as after a restart of the computer.
+#[test]
+fn an_agent_does_not_wait_forever_for_checks_that_were_killed() {
+    let mut slow = Slow::by_the_agent("");
+    agent_is(&slow.board, "idle");
+    slow.kill();
+    assert_eq!(slow.board.round()["state"], "running");
+    assert_eq!(agent_status(&slow.board), "idle", "nobody runs them");
+    agent_is(&slow.board, "idle");
+    assert_eq!(slow.board.round()["state"], "cancelled");
+    assert_eq!(state(&slow.board), in_progress(), "it may start over");
+
+    let_grace_pass(&slow.board);
+    agent_is(&slow.board, "idle");
+    assert_eq!(state(&slow.board), in_review_for_the_human());
+}
+
+#[test]
+fn an_agent_that_exits_while_its_checks_run_is_noticed_at_once() {
+    let mut slow = Slow::by_the_agent("");
+    agent_is(&slow.board, "idle");
+    list_agents(&slow.board.log, &[]);
+    slow.board.ok(&["sync"]);
+    assert_eq!(state(&slow.board), in_review_for_the_human());
+    let told = slow.board.notifications();
+    let exited = "S-1 needs you: agent exited without a Completion Report";
+    assert!(told.contains(exited), "{told}");
+    slow.kill();
+}
+
+#[test]
+fn an_agent_that_waits_for_approval_while_its_checks_run_is_blocked() {
+    let mut slow = Slow::by_the_agent("");
+    agent_is(&slow.board, "blocked");
+    assert_eq!(slow.board.show()["item"]["blocked_by"], "agent");
+    assert_eq!(state(&slow.board), ("blocked".to_string(), 1));
+
+    // It got the approval, and its turn was over before a sync saw it at work.
+    agent_is(&slow.board, "done");
+    assert_eq!(state(&slow.board), in_progress());
+    succeeded(slow.end());
+}
+
+/// The agent cannot run them a second time meanwhile, so it may wait for these.
+#[test]
+fn it_does_not_matter_that_a_human_has_started_the_checks() {
+    let mut slow = Slow::started();
+    agent_is(&slow.board, "done");
+    assert_eq!(state(&slow.board), in_progress());
+    succeeded(slow.end());
+    let_grace_pass(&slow.board);
+    agent_is(&slow.board, "done");
+    assert_eq!(state(&slow.board), in_review_for_the_human());
+}
+
+/// They were about what the agent had reported. Nobody waits for them any more.
+#[test]
+fn checks_of_an_automatic_review_excuse_no_agent_that_has_the_item_back() {
+    let board = Board::new(&format!("{AUTO}{SLOW}"));
+    fs::write(board.temp.path().join("hold"), "").expect("hold the check");
+    board.report();
+    let mut tab = board.tab();
+    let tab = tab.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut tab = tab.spawn().expect("run the tab's command");
+    board.wait_until_ran("begin");
+    board.ok(&["item", "move", "S-1", "in-progress"]);
+    agent_is(&board, "working");
+    assert_eq!(state(&board), in_progress());
+    agent_is(&board, "done");
+    assert_eq!(state(&board), in_review_for_the_human());
+    fs::remove_file(board.temp.path().join("hold")).expect("let it end");
+    tab.wait().expect("wait");
+}
+
+#[test]
+fn an_item_whose_agent_waits_for_its_checks_keeps_its_place_in_progress() {
+    let mut slow = Slow::by_the_agent("[wip_limits]\nin_progress = 1\n");
+    let board = &slow.board;
+    board.ok(&["item", "new", "next"]);
+    board.ok(&["item", "move", "S-2", "ready"]);
+    board.ok(&["item", "start", "S-2", "--queue", "--agent", "claude"]);
+    let started = |board: &Board| {
+        let commands = board.tab_commands().into_iter();
+        commands
+            .filter(|command| command.contains(" item start-queued S-2"))
+            .count()
+    };
+    agent_is(board, "idle");
+    assert_eq!(started(board), 0);
+
+    succeeded(slow.end());
+    let board = &slow.board;
+    agent_is(board, "idle");
+    assert_eq!(started(board), 0);
+    let_grace_pass(board);
+    agent_is(board, "idle");
+    assert_eq!(started(board), 1, "there is room now");
+}
+
+/// Herdr says that the agent has stopped, and nothing when the checks are through.
+#[test]
+fn the_event_hook_comes_back_after_the_checks() {
+    let mut slow = Slow::by_the_agent("");
+    let args = hook_args();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let hook = |board: &Board| -> Command {
+        let event = json!({
+            "event": "pane_agent_status_changed",
+            "data": { "type": "pane_agent_status_changed", "pane_id": PANE },
+        });
+        let mut hook = board.command(&args);
+        hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+        hook.stdout(Stdio::piped());
+        hook
+    };
+    list_agent(&slow.board.log, "dev", PANE, "done");
+    slow.board.age("item", "updated_at", 60);
+    let calls = || {
+        let log = fs::read_to_string(&slow.board.log).unwrap_or_default();
+        log.matches("agent list").count()
+    };
+    let before = calls();
+    let mut waiting = hook(&slow.board).spawn().expect("start the hook");
+    wait_until("the hook reads the agents", || calls() > before);
+    std::thread::sleep(Duration::from_millis(500));
+    let ended = waiting.try_wait().expect("ask for its end");
+    assert!(ended.is_none(), "it did not wait: {ended:?}");
+    waiting.kill().expect("kill");
+    waiting.wait().expect("wait");
+    assert_eq!(state(&slow.board), in_progress());
+
+    succeeded(slow.end());
+    slow.board.age("item_check", "finished_at", 58);
+    let started = Instant::now();
+    let said = succeeded(hook(&slow.board).output().expect("run the hook"));
+    assert!(said.contains("S-1: In Progress -> Review"), "{said}");
+    assert!(started.elapsed() < Duration::from_secs(30), "in full");
+    assert_eq!(state(&slow.board), in_review_for_the_human());
 }
 
 /// It had to ask before it could run the command, so the board shows it as blocked.
