@@ -21,6 +21,7 @@ use anyhow::{Context, bail, ensure};
 use super::bundle::{Destination, command, finished, git, line_of, without_hooks};
 use super::dod::is_clean;
 use super::finalize::{branch_is_merged, rev_parse};
+use super::held_index::copy_index;
 use super::incoming::move_branch;
 use super::prepare::{is_free, split_paths};
 use super::start::worktree_branch;
@@ -457,10 +458,11 @@ pub(super) fn snapshot(worktree: &Path) -> anyhow::Result<Option<String>> {
     let index = directory.path().join("index");
     // With what Git knows about the files, it does not have to read all of them again.
     let own = git_path(worktree, "index")?;
-    match fs::copy(&own, &index) {
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).with_context(|| format!("read {}", own.display())),
+    match copy_index(&own, &index) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(error).with_context(|| format!("copy {}", own.display()));
+        }
+        _ => {}
     }
 
     let date = git(worktree, &["show", "--no-patch", "--format=%ct", &head])?;
@@ -572,6 +574,8 @@ fn run(checkout: &Path, args: &[&str]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::time::{Duration, SystemTime};
 
     use crate::service::bundle::tests::{commit, git, identify, path};
     use crate::service::moves::tests::new_item;
@@ -728,6 +732,35 @@ mod tests {
         assert_eq!(again, Some(first.clone()));
         let author = git(&here.repo, &["show", "-s", "--format=%an %cn", &first]);
         assert_eq!(author, "herdr-scrum herdr-scrum");
+    }
+
+    /// The file has the size and the date that the index says, and still Git has to look at what
+    /// is in it, see [`copy_index`]. This sets the dates, so that it happens on every computer.
+    #[test]
+    fn a_change_in_the_same_second_is_in_the_snapshot() {
+        let here = Here::new();
+        let edited = here.worktree.join("edited");
+        let index = git_path(&here.worktree, "index").expect("the index");
+        let second = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let set_date = |path: &Path| {
+            let file = fs::File::options().write(true).open(path).expect("open");
+            file.set_modified(second).expect("set the date");
+        };
+        // Nobody can set the other date of a file, and the next second may begin meanwhile.
+        git(&here.repo, &["config", "core.trustctime", "false"]);
+        // The index says when the file was changed last. It is from the same second.
+        set_date(&edited);
+        git(&here.worktree, &["update-index", "--refresh"]);
+        set_date(&index);
+        assert_eq!(here.read("edited").len(), "from here\n".len());
+        here.write("edited", "from here\n");
+        set_date(&edited);
+
+        let snapshot = snapshot(&here.worktree).expect("a snapshot");
+
+        let snapshot = snapshot.expect("a change");
+        let changed = git(&here.repo, &["show", &format!("{snapshot}:edited")]);
+        assert_eq!(changed, "from here");
     }
 
     #[test]

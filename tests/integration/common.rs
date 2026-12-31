@@ -23,7 +23,7 @@ use serde_json::Value;
 mod test_script;
 #[path = "../../src/test_signals.rs"]
 mod test_signals;
-pub use test_script::write_script;
+pub use test_script::{while_test_runs, write_script};
 pub use test_signals::restore_default_handlers;
 
 const FAKE_HERDR: &str = r#"#!/bin/sh

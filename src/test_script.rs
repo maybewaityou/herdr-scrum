@@ -24,3 +24,13 @@ pub fn write_script(path: impl AsRef<Path>, body: impl AsRef<str>) {
         .expect("run sh");
     assert!(status.success(), "write {}: {status}", path.display());
 }
+
+/// The condition of a shell loop that goes on until the test ends: that has removed its
+/// directory `dir` then, or the process of the tests is gone.
+///
+/// A script that is to stand still waits like this. Otherwise it stays forever, and whoever waits
+/// for it as well, when a test fails or is killed before it has ended what it started.
+pub fn while_test_runs(dir: &Path) -> String {
+    let tests = std::process::id();
+    format!("[ -d '{}' ] && kill -0 {tests} 2>/dev/null", dir.display())
+}
