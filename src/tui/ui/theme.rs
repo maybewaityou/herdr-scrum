@@ -16,6 +16,10 @@ struct Theme {
     selection_bg: Color,
     /// Behind a card that has just come from another column.
     landed_bg: Color,
+    /// What stands out most from the background: where the light on a progress bar is brightest.
+    glow: Color,
+    /// Whether the terminal can show any shade between two colours.
+    has_shades: bool,
     hint_key: Color,
     hint_text: Color,
     /// Text that matters less than the rest but still has to be readable.
@@ -47,6 +51,8 @@ impl Theme {
             on_accent: Color::Rgb(0x1a, 0x1b, 0x26),
             selection_bg: Color::Rgb(0x28, 0x34, 0x57),
             landed_bg: Color::Rgb(0x1b, 0x35, 0x32),
+            glow: Color::Rgb(0xff, 0xff, 0xff),
+            has_shades: true,
             hint_key: Color::Rgb(0x7d, 0xcf, 0xff),
             hint_text: Color::Rgb(0xc0, 0xca, 0xf5),
             muted_text: Color::Rgb(0x9a, 0xa5, 0xce),
@@ -82,6 +88,8 @@ impl Theme {
             on_accent: Color::Rgb(0xff, 0xff, 0xff),
             selection_bg: Color::Rgb(0xc0, 0xca, 0xec),
             landed_bg: Color::Rgb(0xcf, 0xe6, 0xd3),
+            glow: Color::Rgb(0x00, 0x00, 0x00),
+            has_shades: true,
             hint_key: Color::Rgb(0x00, 0x54, 0x6e),
             hint_text: Color::Rgb(0x34, 0x3b, 0x58),
             muted_text,
@@ -120,6 +128,8 @@ impl Theme {
             selection_bg: Color::DarkGray,
             // The bars beside the card have to do: a colour of the terminal could hide its text.
             landed_bg: Color::Reset,
+            glow: Color::White,
+            has_shades: false,
             hint_key: Color::White,
             hint_text: Color::Gray,
             muted_text: Color::Gray,
@@ -164,6 +174,13 @@ impl Theme {
     }
 }
 
+/// Whether a terminal that sets these variables is known to show any RGB colour as it is, and not
+/// as the nearest one of a few. `COLORTERM` does not come along through `ssh`.
+fn shows_all_colors(colorterm: &str, term: &str) -> bool {
+    let known = ["direct", "kitty", "ghostty", "alacritty", "wezterm", "foot"];
+    matches!(colorterm, "truecolor" | "24bit") || known.iter().any(|name| term.contains(name))
+}
+
 /// The relative luminance of WCAG 2, from 0 to 1.
 fn luminance((red, green, blue): Rgb) -> f64 {
     let linear = |channel: u8| {
@@ -187,7 +204,10 @@ static THEME: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
 /// Select the TUI palette once, before the first draw. `background` asks the
 /// terminal for its colour, which takes time, and is only called if it matters.
 pub fn set_theme(name: &str, background: impl FnOnce() -> Option<Rgb>) {
-    let _ = THEME.set(Theme::choose(name, background));
+    let mut theme = Theme::choose(name, background);
+    let [colorterm, term] = ["COLORTERM", "TERM"].map(|it| std::env::var(it).unwrap_or_default());
+    theme.has_shades &= shows_all_colors(&colorterm, &term);
+    let _ = THEME.set(theme);
 }
 
 fn theme() -> Theme {
@@ -216,6 +236,19 @@ pub(super) fn in_every_theme(mut check: impl FnMut(&str)) {
         check(name);
     }
     TEST_THEME.set(None);
+}
+
+/// The same for a terminal that shows too few colours to mix any.
+#[cfg(test)]
+pub(super) fn without_shades(mut check: impl FnMut(&str)) {
+    in_every_theme(|name| {
+        let theme = Theme {
+            has_shades: false,
+            ..theme()
+        };
+        TEST_THEME.set(Some(theme));
+        check(&format!("{name} without shades"));
+    });
 }
 
 pub(super) fn text() -> Style {
@@ -264,6 +297,32 @@ pub(super) fn bar_rest(selected: bool) -> Color {
         theme().selected_border
     } else {
         theme().muted_border
+    }
+}
+
+/// For a cell of a progress bar with the light on it, which is as bright as `light` there, from 0
+/// to 1. What is done has the colour of the `priority`, and the light makes it stand out more from
+/// the background. On the rest, that colour shines through. Where the terminal has no shades, the
+/// light has two steps.
+pub(super) fn lit_bar(is_done: bool, selected: bool, priority: Color, light: f64) -> Color {
+    let theme = theme();
+    let (from, between, to, most) = if is_done {
+        (priority, theme.hint_text, theme.glow, 0.75)
+    } else {
+        (bar_rest(selected), theme.muted_text, priority, 0.8)
+    };
+    match (from, to) {
+        (Color::Rgb(r, g, b), Color::Rgb(to_r, to_g, to_b)) if theme.has_shades => {
+            let part = light * most;
+            let mix = |from: u8, to: u8| {
+                let (from, to) = (f64::from(from), f64::from(to));
+                (from + (to - from) * part).round() as u8
+            };
+            Color::Rgb(mix(r, to_r), mix(g, to_g), mix(b, to_b))
+        }
+        _ if light > 0.6 => to,
+        _ if light > 0.2 => between,
+        _ => from,
     }
 }
 
@@ -316,8 +375,8 @@ mod tests {
 
     use super::{
         TEST_THEME, Theme, accent, bar_rest, green, hint_text, in_every_theme, is_light, landed_bg,
-        muted_border, muted_text, on_accent, priority_color, red, selection_bg, status_color,
-        yellow,
+        lit_bar, muted_border, muted_text, on_accent, priority_color, red, selection_bg,
+        shows_all_colors, status_color, without_shades, yellow,
     };
     use crate::domain::{Completion, ItemEvent, Status, Steps};
     use crate::tui::app::{
@@ -400,6 +459,8 @@ mod tests {
             on_accent,
             selection_bg,
             landed_bg,
+            glow,
+            has_shades: _,
             hint_key,
             hint_text,
             muted_text,
@@ -419,6 +480,7 @@ mod tests {
         for (name, color) in [
             ("text", text),
             ("accent", accent),
+            ("glow", glow),
             ("hint_key", hint_key),
             ("hint_text", hint_text),
             ("muted_text", muted_text),
@@ -510,6 +572,88 @@ mod tests {
             }
             assert_eq!(bar_rest(false), muted_border(), "{theme}");
         });
+    }
+
+    #[test]
+    fn the_light_mixes_the_colours_of_the_bar() {
+        // In the dark theme, S-1 with P2 is orange, and the rest of its bar is grey.
+        let colors = |is_done, light| lit_bar(is_done, false, priority_color(2), light);
+        in_every_theme(|theme| {
+            assert_eq!(colors(true, 0.0), priority_color(2), "{theme}");
+            assert_eq!(colors(false, 0.0), bar_rest(false), "{theme}");
+            let selected = lit_bar(false, true, priority_color(2), 0.0);
+            assert_eq!(selected, bar_rest(true), "{theme}");
+        });
+        // Three quarters of the way to white, and four fifths of that to orange.
+        TEST_THEME.set(Some(Theme::dark()));
+        assert_eq!(colors(true, 1.0), Color::Rgb(255, 233, 213));
+        assert_eq!(colors(true, 0.5), Color::Rgb(255, 199, 150));
+        assert_eq!(colors(false, 1.0), Color::Rgb(227, 157, 102));
+        // On a light background to black.
+        TEST_THEME.set(Some(Theme::light()));
+        assert_eq!(colors(true, 1.0), Color::Rgb(35, 15, 0));
+        TEST_THEME.set(None);
+    }
+
+    /// Without shades it has two steps, of colours that the theme has anyway.
+    #[test]
+    fn the_light_shows_on_every_card_and_leaves_the_bar_readable() {
+        let check = |theme: &str| {
+            for priority in (1..=5).map(priority_color) {
+                for (is_done, selected) in
+                    [(true, false), (true, true), (false, false), (false, true)]
+                {
+                    let light = |light| lit_bar(is_done, selected, priority, light);
+                    let mut colors: Vec<Color> =
+                        (0..=20).map(|it| light(f64::from(it) / 20.0)).collect();
+                    colors.dedup();
+                    let what = format!("{theme}, {priority}, {is_done}, {selected}: {colors:?}");
+                    assert!(colors.len() > 1, "{what}");
+                    if theme.contains("without") || theme == "mono" {
+                        assert!(colors.len() <= 3, "{what}");
+                    }
+                    if theme.starts_with("mono") {
+                        assert!(
+                            !colors.iter().any(|it| matches!(it, Color::Rgb(..))),
+                            "{what}"
+                        );
+                        continue;
+                    }
+                    let backgrounds = match (selected, theme.starts_with("dark")) {
+                        (true, _) => vec![selection_bg()],
+                        (false, true) => vec![NIGHT, landed_bg()],
+                        (false, false) => vec![DAY, landed_bg()],
+                    };
+                    for background in backgrounds {
+                        for color in &colors {
+                            let contrast = contrast(*color, background);
+                            assert!(contrast >= 3.0, "{what}: {color}, {contrast:.2}");
+                        }
+                    }
+                    let most = contrast(light(1.0), light(0.0));
+                    assert!(most >= 1.3, "{what}: {most:.2}");
+                }
+            }
+        };
+        in_every_theme(check);
+        without_shades(check);
+    }
+
+    #[test]
+    fn a_terminal_says_whether_it_shows_all_colours() {
+        for (colorterm, term) in [
+            ("truecolor", "xterm-256color"),
+            ("24bit", "screen"),
+            // Through `ssh`.
+            ("", "xterm-ghostty"),
+            ("", "xterm-kitty"),
+            ("", "tmux-direct"),
+        ] {
+            assert!(shows_all_colors(colorterm, term), "{colorterm}, {term}");
+        }
+        for (colorterm, term) in [("", "xterm-256color"), ("", "screen"), ("yes", "")] {
+            assert!(!shows_all_colors(colorterm, term), "{colorterm}, {term}");
+        }
     }
 
     /// A card that has just come from another column is not taken for the selected one.
@@ -775,6 +919,8 @@ mod tests {
             on_accent,
             selection_bg,
             landed_bg,
+            glow,
+            has_shades: _,
             hint_key,
             hint_text,
             muted_text,
@@ -797,6 +943,7 @@ mod tests {
             on_accent,
             selection_bg,
             landed_bg,
+            glow,
             hint_key,
             hint_text,
             muted_text,

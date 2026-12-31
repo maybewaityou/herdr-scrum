@@ -109,14 +109,16 @@ theme = "default"   # follows the terminal; or "dark", "light", "mono"
 locale = "en"       # or "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
 details = false     # true: the board opens with the Details panel
-animations = true   # false: cards jump to another column
+animations = true   # false: cards jump to another column, and progress bars stay still
 diff_command = "git diff {base}...{branch}"   # what `D` runs
 ```
 
 `[ui] columns` sets the column subset and order; unknown or duplicate names are ignored
 and an empty list restores the standard six. The board page explains
-[`details`](board.md#details), [`animations`](board.md#cards-that-change-columns), and [`mouse`
-and `refresh_secs`](board.md#mouse-undo-and-refresh).
+[`details`](board.md#details), `animations` for [cards that change
+columns](board.md#cards-that-change-columns) and [the light on a progress
+bar](board.md#the-light-on-a-progress-bar), and [`mouse` and
+`refresh_secs`](board.md#mouse-undo-and-refresh).
 
 ### Theme
 

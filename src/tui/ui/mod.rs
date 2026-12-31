@@ -7,7 +7,7 @@
 use std::cell::Cell;
 
 use ratatui::Frame;
-use ratatui::buffer::CellWidth;
+use ratatui::buffer::{self, CellWidth};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -49,6 +49,8 @@ mod frame_tests;
 mod glide_tests;
 #[cfg(test)]
 mod language_tests;
+#[cfg(test)]
+mod lit_bar_tests;
 #[cfg(test)]
 mod selection_tests;
 #[cfg(test)]
@@ -102,11 +104,12 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     let mut list_tops = view.list_tops.borrow_mut();
     list_tops.retain(|modal, _| open.contains(modal));
     drop(list_tops);
+    let mut lit_bars = Vec::new();
     // The planner takes the place of the board, and so does the news that it is deleted.
     if !view.planner_open && !view.is_deleted {
         let layout = board_layout(view, frame.area());
         draw_header(frame, view, layout.header);
-        let gliding = draw_columns(frame, view, &layout.columns);
+        let moving = draw_columns(frame, view, &layout.columns);
         if let Some(area) = layout.details {
             draw_details(frame, view, area);
         }
@@ -115,10 +118,12 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
             draw_guide(frame, view, &layout.columns);
             draw_footer(frame, view, layout.footer);
         }
-        draw_gliding(frame, gliding, &layout.columns);
+        draw_gliding(frame, moving.gliding, &layout.columns);
+        lit_bars = moving.lit_bars;
     } else {
         view.forget_motion();
     }
+    view.follow_light(!lit_bars.is_empty());
     let Some(top) = top else {
         return;
     };
@@ -127,13 +132,24 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     let [area, footer] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
     let mut scrolls = false;
+    let bars = cells_at(frame, &lit_bars);
     // Paint bottom-up so the overlay that owns the keyboard is on top.
     for modal in open.into_iter().rev() {
         // A click only hits what is in the overlay on top.
         view.targets.borrow_mut().clear();
         scrolls = draw_modal(frame, view, modal, area);
     }
+    // Behind an overlay, nobody sees the light.
+    let left = cells_at(frame, &lit_bars);
+    view.follow_light(bars.iter().zip(&left).any(|(bar, left)| bar == left));
     draw_modal_footer(frame, view, top, scrolls, footer);
+}
+
+/// What the frame has at `areas` so far.
+fn cells_at(frame: &mut Frame, areas: &[Rect]) -> Vec<buffer::Cell> {
+    let buffer = frame.buffer_mut();
+    let positions = areas.iter().flat_map(|area| area.positions());
+    positions.map(|at| buffer[at].clone()).collect()
 }
 
 /// Whether there is more text than fits into the overlay, so that it scrolls.

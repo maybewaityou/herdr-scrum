@@ -149,6 +149,29 @@ the background. Another order within a column does not count either.
 
 `[ui] animations = false` turns it all off. That counts at once, without reopening the board.
 
+### The light on a progress bar
+
+While somebody is at work on an item, a short light moves over the [bar](#cards) on its card, from
+left to right in about two seconds and then again. It goes over what is done and the step that is
+being done, or over the whole bar if nobody has said how many steps there are. Nothing but the
+colours changes. On a dark background the light is brighter than the bar, and on a light one it is
+darker. With the theme `mono`, and in a terminal that does not say with `COLORTERM` or `TERM` that
+it shows all colours, it only has two steps.
+
+The light goes by what the card says. It moves while the agent is `working`, and while the checks,
+the review or the merge are under way or being started. It does not move
+
+- while the item waits in the start, check or merge queue, also if it is [prepared
+  ahead](review-and-merge.md#prepare-the-next-merge-ahead) there,
+- while the card says that the agent or something else waits for you,
+- when the agent has stopped or is gone, or nobody knows how it is,
+- when the machine where the agent works is [offline](machines.md#while-a-machine-is-offline), and
+- on the board of [another machine](machines.md#open-a-board-on-another-machine), when no new copies
+  of it come in.
+
+The board is drawn ten times a second for this, but only while such a bar is on the screen and no
+overlay covers it. `[ui] animations = false` turns the light off as well.
+
 ### Cards
 
 A card shows what you need to scan the board; the details have the rest:
@@ -235,7 +258,7 @@ while its checks wait, it leaves out that its agent is `queued`. In a narrow col
 
 The bar says how far an item has come, and the number after it how many parts of how many are
 done. The part that is done has the colour of the priority. It is full only once everything is
-done.
+done. While somebody is at work, [a light](#the-light-on-a-progress-bar) moves over it.
 
 - In Progress, it has the
   [steps that the agent reports](working-with-agents.md#how-far-an-agent-is). An empty bar without

@@ -224,7 +224,7 @@ fn run_loop(
             continue;
         }
 
-        // Only a card on its way needs more frames than that.
+        // Only what moves on the screen needs more frames than that.
         let next_frame = app.view.next_frame(Timestamp::now());
         let wait = next_frame.map_or(IDLE, |next| next.min(IDLE));
         let Some((event, came)) = input.next(wait)? else {
@@ -255,8 +255,8 @@ fn run_loop(
     Ok(())
 }
 
-/// Draw a frame, and return the area of the screen. While cards can glide, the terminal is asked
-/// to show each frame as a whole; one that cannot do that ignores it.
+/// Draw a frame, and return the area of the screen. If anything can move, the terminal is asked to
+/// show each frame as a whole; one that cannot do that ignores it.
 fn draw(terminal: &mut Terminal<CrosstermBackend<Stdout>>, app: &App) -> std::io::Result<Rect> {
     let as_a_whole = app.view.animations;
     if as_a_whole {

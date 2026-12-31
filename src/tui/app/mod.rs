@@ -99,7 +99,7 @@ pub use self::keymap::{KeyAction, Keymap};
 #[cfg(test)]
 pub use self::machines::MachineBranch;
 pub use self::machines::{MachineChoice, MachinePicker};
-pub use self::motion::{CardPlace, Gliding, ShownCards};
+pub use self::motion::{CardPlace, Gliding, ShownCards, light_phase};
 pub use self::take_back::TakeBackDialog;
 pub use self::targets::{FormField, Target};
 #[cfg(test)]
