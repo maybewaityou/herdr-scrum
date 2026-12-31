@@ -657,3 +657,9 @@ the terminal back before it stops: the shell gets a normal terminal with the fir
 the board's alternate screen. With `fg`, or a SIGCONT, it takes the terminal again in raw mode
 and draws the board again, also when the window has changed its size in between. If the SIGCONT
 comes before the board has stopped, it goes on without stopping.
+
+In a pane of its own there is no shell that could bring the board back, and the system stops no
+process there. The board gives the terminal back all the same and waits for the SIGCONT, although
+`ps` does not show it as stopped, and it ends when the pane is closed. An editor that you stop with
+`Ctrl-Z` stops together with the board if you have started that from a shell; in a pane of its own,
+neither stops.

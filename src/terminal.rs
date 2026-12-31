@@ -6,9 +6,13 @@
 //! then on, there is always the end of the input to read.
 //!
 //! A SIGTERM ends the board in the same way as a lost terminal: it tidies up and gives the
-//! terminal back. A SIGTSTP stops the process in the background. Before it stops, it gives the
-//! terminal back like it does for an editor, and it takes the terminal again once the process
-//! goes on after a SIGCONT. If that comes before the process has stopped, it does not stop.
+//! terminal back.
+//!
+//! A SIGTSTP stops the process in the background. Before it stops, it gives the terminal back
+//! like it does for an editor, and it takes the terminal again once it goes on after a SIGCONT.
+//! No handler gets the SIGTSTP: it would have to stop the process by itself, and a SIGCONT that
+//! came shortly before that would be lost. Instead all threads block the signal, and the board
+//! looks for it between two frames, see [`stop_if_asked`].
 
 use std::io;
 use std::mem;
@@ -18,11 +22,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
-use rustix::process::{Signal, getpid, kill_process};
+use rustix::io::{Errno, retry_on_intr};
 use rustix::stdio::{stdin, stdout};
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcsetattr};
-use signal_hook::consts::{SIGHUP, SIGTERM, SIGTSTP};
+use signal_hook::consts::{SIGHUP, SIGTERM};
 
 /// Whether there was a SIGHUP or a SIGTERM. Not set in a command that does not [`watch`].
 static GONE: OnceLock<Arc<AtomicBool>> = OnceLock::new();
@@ -37,21 +40,19 @@ static SCREEN: OnceLock<Screen> = OnceLock::new();
 /// The modes of the terminal before the board took it, and its modes while the board has it.
 static ORIGINAL: OnceLock<Termios> = OnceLock::new();
 static RAW: OnceLock<Termios> = OnceLock::new();
-/// Whether the board has the terminal in raw mode and on its screen. The handler of SIGTSTP
-/// reads it.
-static ON_SCREEN: AtomicBool = AtomicBool::new(false);
 /// Whether the board has just come back from the background, so it has to draw again.
 static RESUMED: AtomicBool = AtomicBool::new(false);
-/// Whether there was a SIGCONT since the last SIGTSTP.
+/// Whether there was a SIGCONT since [`stop_if_asked`] has begun to look for a SIGTSTP.
 static CONTINUED: AtomicBool = AtomicBool::new(false);
 
 /// From now on, a SIGHUP or a SIGTERM does not kill this process, and [`is_gone`] has to be
-/// asked again and again. A SIGTSTP gives the terminal back and stops the process until a
-/// SIGCONT; then [`take_resumed`] says that the board has to draw again. What this process
-/// starts still gets the signals as usual.
+/// asked again and again. A SIGTSTP has to wait for [`stop_if_asked`]. What this process starts
+/// still gets the signals as usual.
 ///
-/// `enter` and `leave` are the sequences that [`screen_on`] and [`screen_off`] stand for, to
-/// be written straight to the terminal while no other code can run.
+/// This has to come before any other thread starts: one that does not block SIGTSTP would let it
+/// stop the process at once.
+///
+/// `enter` and `leave` are the sequences that take the screen from the shell and give it back.
 pub fn watch(enter: Vec<u8>, leave: Vec<u8>) -> io::Result<()> {
     let original = tcgetattr(stdin())?;
     let mut raw = original.clone();
@@ -66,13 +67,65 @@ pub fn watch(enter: Vec<u8>, leave: Vec<u8>) -> io::Result<()> {
     signal_hook::flag::register(SIGHUP, gone.clone())?;
     signal_hook::flag::register(SIGTERM, gone.clone())?;
     notice_sigcont()?;
-    // SAFETY: the handler reads only statics that are set before and never change, or are
-    // atomic, and writes, restores modes and stops the process with direct system calls. It
-    // neither allocates nor takes a lock nor panics.
-    unsafe {
-        signal_hook::low_level::register(SIGTSTP, stop_and_resume)?;
+    hold_sigtstp()
+}
+
+/// Whether the threads of this process hold a SIGTSTP back, and so would all that they start.
+pub fn holds_sigtstp() -> bool {
+    SCREEN.get().is_some()
+}
+
+/// Have a SIGTSTP do what it does to every program while this thread does `work`, which is to wait
+/// for an editor. Many editors send it to all that runs in their terminal, also to the board: if
+/// that comes from a shell, both have to stop before the shell takes the terminal.
+///
+/// Threads that start in there do not hold the signal back either, so none may outlive it.
+pub fn with_usual_sigtstp<T>(work: impl FnOnce() -> T) -> T {
+    if !holds_sigtstp() {
+        return work();
     }
-    Ok(())
+    let _ = release_sigtstp();
+    let result = work();
+    let _ = hold_sigtstp();
+    result
+}
+
+/// From now on, a SIGTSTP waits until this thread calls [`stop_if_asked`]. So the board always has
+/// the time to give its terminal back.
+pub fn hold_sigtstp() -> io::Result<()> {
+    set_sigtstp_mask(libc::SIG_BLOCK)
+}
+
+/// From now on, a SIGTSTP does what it does to every program, also one that has been waiting.
+pub fn release_sigtstp() -> io::Result<()> {
+    set_sigtstp_mask(libc::SIG_UNBLOCK)
+}
+
+fn set_sigtstp_mask(how: libc::c_int) -> io::Result<()> {
+    // SAFETY: `sigemptyset` makes a valid set of the zeros, and all of these functions may be
+    // called at any time, also between fork and exec.
+    let error = unsafe {
+        let mut signals: libc::sigset_t = mem::zeroed();
+        libc::sigemptyset(&raw mut signals);
+        libc::sigaddset(&raw mut signals, libc::SIGTSTP);
+        libc::pthread_sigmask(how, &raw const signals, ptr::null_mut())
+    };
+    if error == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(error))
+    }
+}
+
+/// Whether a SIGTSTP waits, and no SIGCONT has come after it.
+fn is_asked_to_stop() -> bool {
+    // SAFETY: as above.
+    unsafe {
+        let mut signals: libc::sigset_t = mem::zeroed();
+        libc::sigemptyset(&raw mut signals);
+        libc::sigpending(&raw mut signals) == 0
+            && libc::sigismember(&raw const signals, libc::SIGTSTP) == 1
+    }
 }
 
 /// From now on, a SIGCONT sets [`CONTINUED`].
@@ -100,16 +153,6 @@ fn notice_sigcont() -> io::Result<()> {
     }
 }
 
-/// From now on, the board has the terminal in raw mode and its screen, until [`screen_off`].
-pub fn screen_on() {
-    ON_SCREEN.store(true, Ordering::Release);
-}
-
-/// From now on, the board does not have the terminal, for example because an editor has it.
-pub fn screen_off() {
-    ON_SCREEN.store(false, Ordering::Release);
-}
-
 /// Whether the board has just come back from the background. Clears it.
 pub fn take_resumed() -> bool {
     RESUMED.swap(false, Ordering::AcqRel)
@@ -119,53 +162,71 @@ pub fn take_resumed() -> bool {
 /// command that does not [`watch`]: its input may be a pipe, which ends without any harm.
 pub fn is_gone() -> bool {
     GONE.get()
-        .is_some_and(|gone| gone.load(Ordering::Relaxed) || has_hung_up(io::stdin().as_fd()))
+        .is_some_and(|gone| gone.load(Ordering::Relaxed) || has_hung_up(io::stdin().as_fd(), NOW))
 }
 
-fn has_hung_up(terminal: BorrowedFd<'_>) -> bool {
+const NOW: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 0,
+};
+
+/// Whether the terminal hangs up within `limit`, or before the next signal.
+fn has_hung_up(terminal: BorrowedFd<'_>, limit: Timespec) -> bool {
     // macOS only reports what it is asked for.
     let mut fds = [PollFd::from_borrowed_fd(terminal, PollFlags::HUP)];
-    let asked = poll(&mut fds, Some(&Timespec::default()));
+    let asked = poll(&mut fds, Some(&limit));
     asked.is_ok() && fds[0].revents().contains(PollFlags::HUP)
 }
 
-/// Gives the terminal back, stops until a SIGCONT, and takes the terminal again. Without the
-/// terminal, as while an editor has it, it only stops.
-fn stop_and_resume() {
+/// If there was a SIGTSTP, give the terminal back, stop until a SIGCONT and take the terminal
+/// again. Returns whether that has happened; then [`take_resumed`] says so as well.
+///
+/// No SIGCONT gets lost, however soon it comes after the SIGTSTP. With it, the system drops a
+/// SIGTSTP that still waits, so this process either has not stopped yet and never does, or it has
+/// stopped already and goes on.
+pub fn stop_if_asked() -> bool {
+    let Some(screen) = SCREEN.get() else {
+        return false;
+    };
+    // Before it looks: a SIGCONT from before the SIGTSTP does not count, and none has come
+    // since if that still waits.
     CONTINUED.store(false, Ordering::Release);
-    if !ON_SCREEN.load(Ordering::Acquire) {
-        stop();
-        return;
+    if !is_asked_to_stop() {
+        return false;
     }
     set_modes(ORIGINAL.get());
-    if let Some(screen) = SCREEN.get() {
-        write(&screen.leave);
+    write(&screen.leave);
+    // It stops in here, for as long as nobody wants it to go on.
+    let _ = release_sigtstp();
+    let _ = hold_sigtstp();
+    // If there is no shell that could have it go on, as in a pane of its own, the system does not
+    // stop any process for a SIGTSTP. Then it waits for the SIGCONT by itself.
+    while !CONTINUED.load(Ordering::Acquire) && !is_gone() {
+        // A signal ends this. One that comes right before it is noticed soon enough.
+        has_hung_up(io::stdin().as_fd(), LOOK);
     }
-    stop();
-    set_modes(RAW.get());
-    if let Some(screen) = SCREEN.get() {
+    if !is_gone() {
+        set_modes(RAW.get());
         write(&screen.enter);
+        RESUMED.store(true, Ordering::Release);
     }
-    RESUMED.store(true, Ordering::Release);
+    true
 }
 
-/// Stops until a SIGCONT, unless there was one since the SIGTSTP. By itself, it only counts for a
-/// process that has stopped already, and this one would wait for another one. To give the
-/// terminal back takes a while, above all if nobody reads what is written there.
-fn stop() {
-    if !CONTINUED.load(Ordering::Acquire) {
-        // SIGSTOP cannot be caught, so it stops this process where it is.
-        let _ = kill_process(getpid(), Signal::STOP);
-    }
-}
+/// How often a board that waits for a SIGCONT looks for it, if it has just missed the signal.
+const LOOK: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 100_000_000,
+};
 
 fn set_modes(modes: Option<&Termios>) {
     if let Some(modes) = modes {
-        let _ = tcsetattr(stdin(), OptionalActions::Now, modes);
+        // In the background, it stops here until it is in the foreground.
+        let _ = retry_on_intr(|| tcsetattr(stdin(), OptionalActions::Now, modes));
     }
 }
 
-/// Write all of `bytes` to the terminal, also from a signal handler.
+/// Write all of `bytes` to the terminal.
 fn write(mut bytes: &[u8]) {
     while !bytes.is_empty() {
         match rustix::io::write(stdout(), bytes) {
@@ -195,14 +256,17 @@ mod tests {
         let mut options = File::options();
         let terminal = options.read(true).write(true).open(name).expect("open it");
 
-        assert!(!has_hung_up(terminal.as_fd()));
+        assert!(!has_hung_up(terminal.as_fd(), NOW));
         rustix::io::write(&user, b"unread\n").expect("press keys");
-        assert!(!has_hung_up(terminal.as_fd()), "there is something to read");
+        assert!(
+            !has_hung_up(terminal.as_fd(), NOW),
+            "there is something to read"
+        );
         drop(user);
         // Another test may just be starting a process, which has it until it is replaced.
         // The deadline only keeps a broken test from hanging; a busy machine can take long.
         let start = std::time::Instant::now();
-        while !has_hung_up(terminal.as_fd()) {
+        while !has_hung_up(terminal.as_fd(), NOW) {
             assert!(start.elapsed().as_secs() < 120, "it has not hung up");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
