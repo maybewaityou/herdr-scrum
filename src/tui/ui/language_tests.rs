@@ -1437,6 +1437,7 @@ fn reports(screens: &mut Screens) {
             points: Some(3),
             agent: text("甲"),
             agent_status: text("working"),
+            machine: None,
             note: block,
         };
         let blocks = [
@@ -1449,9 +1450,12 @@ fn reports(screens: &mut Screens) {
             let reason = reason.map(str::to_string);
             entry(3, Status::Blocked, Some(Block { by, hours, reason }))
         });
-        let blocked = Vec::from(blocked);
+        let mut blocked = Vec::from(blocked);
+        blocked[0].machine = text("笔记本");
+        let mut yesterday = entry(1, Status::Done, None);
+        yesterday.machine = text("甲");
         let report = &mut view.standup.as_mut().unwrap().report;
-        report.yesterday = vec![entry(1, Status::Done, None)];
+        report.yesterday = vec![yesterday];
         report.today = vec![entry(2, Status::InProgress, None)];
         report.sprint_goal = Some(StandupGoal {
             sprint: "第1期".to_string(),

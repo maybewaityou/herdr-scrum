@@ -352,12 +352,13 @@ fn standup_section(
                 Style::default().fg(accent()).add_modifier(Modifier::BOLD),
             );
             let blank = blanks(&key);
+            let status = match &item.machine {
+                Some(machine) => fill("{} (on {})", &[tr(item.status.label()), machine.as_str()]),
+                None => tr(item.status.label()).to_string(),
+            };
             let mut spans = vec![
                 Span::raw(item.title.clone()),
-                Span::styled(
-                    format!("  — {}", tr(item.status.label())),
-                    Style::default().fg(gray()),
-                ),
+                Span::styled(format!("  — {status}"), Style::default().fg(gray())),
             ];
             if item.points.is_some() {
                 spans.push(Span::styled(
@@ -517,12 +518,15 @@ mod tests {
                 points: Some(3),
                 agent: Some("claude".to_string()),
                 agent_status: Some("done".to_string()),
+                machine: None,
                 note: by.map(|by| standup::Block {
                     by: Some(by),
                     hours: None,
                     reason: None,
                 }),
             };
+        let mut blocker = standup_item("S-3", "stuck", Status::Blocked, Some(BlockedBy::Human));
+        blocker.machine = Some("mini".to_string());
         view.standup = Some(StandupView {
             report: crate::service::StandupReport {
                 generated_at: "2026-12-10T09:41:00Z".to_string(),
@@ -534,12 +538,7 @@ mod tests {
                     None,
                 )],
                 today: vec![standup_item("S-2", "working now", Status::InProgress, None)],
-                blockers: vec![standup_item(
-                    "S-3",
-                    "stuck",
-                    Status::Blocked,
-                    Some(BlockedBy::Human),
-                )],
+                blockers: vec![blocker],
                 sprint_goal: None,
             },
             scroll: Default::default(),
@@ -561,6 +560,7 @@ mod tests {
         assert!(contents.contains("Yesterday"));
         assert!(contents.contains("reviewed yesterday"));
         assert!(contents.contains("working now"));
+        assert!(contents.contains("Blocked (on mini)"));
         assert!(contents.contains("blocked by human"));
         assert!(contents.contains("w Write Markdown"));
     }

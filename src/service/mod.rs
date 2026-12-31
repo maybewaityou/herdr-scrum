@@ -76,6 +76,7 @@ pub mod start_queue;
 mod steps;
 pub mod sync;
 pub mod take_back;
+pub mod tips;
 mod unmerged;
 mod unsaved;
 pub(crate) mod warnings;
@@ -102,7 +103,7 @@ pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_rou
 pub use cleanup::cleanup_finished_rounds;
 pub use config_file::edit_config_interactive;
 pub use delete_board::{Backups, delete_board, guard_unused};
-pub use diff::{Changes, count_changes, is_elsewhere, show_diff};
+pub use diff::{Changes, Counted, count_changes, is_elsewhere, show_diff};
 pub use dispatch::queued::{GivenUp, dispatch_queued, look_around, preview_dispatches};
 pub use dispatch::{
     DispatchOptions, DispatchOutcome, dispatch_planned, first_elsewhere, plan_starts,
@@ -144,7 +145,8 @@ pub use running_build::test_support::install as install_plugin;
 pub use scope::{ScopeChange, ScopeSkip, apply_scope_change, scope_change};
 pub use skills::detect_workflow;
 pub use standup::{
-    StandupItem, StandupReport, attach_sprint_goal, build_standup_report, render_standup_markdown,
+    StandupItem, StandupReport, attach_sprint_goal, build_standup_report, machines_elsewhere,
+    render_standup_markdown,
 };
 pub use start::{
     ReviewOptions, StartOptions, StartOutcome, StartUpdate, request_review, start_item,
@@ -159,6 +161,7 @@ pub use sync::{
     AgentChanges, AgentKinds, AgentSync, agent_kinds, agent_statuses, boards_of_agent,
     refresh_changed_badges, sync_agents,
 };
+pub use tips::Tips;
 pub use unsaved::{
     EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, retro_text,
     run_editor, unsaved_items,
