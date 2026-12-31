@@ -25,7 +25,10 @@ use anyhow::anyhow;
 use jiff::{SignedDuration, Timestamp};
 
 use super::boot::is_waiting;
-use super::dod::{check_dir, clean_commit, head, is_clean, is_in_repository};
+use super::check_queue::{self, Runner};
+use super::dod::{
+    Checks, check_dir, check_dir_ready, clean_commit, head, is_clean, is_in_repository,
+};
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
 use super::queue;
@@ -442,6 +445,17 @@ pub(super) fn confirm(
 
 fn checkout_dir(board: &Board, config: &Config, item: &Item) -> anyhow::Result<PathBuf> {
     check_dir(board, item, config.workspace_mode_of(board, item))?
+        .ok_or_else(|| anyhow!("the board has no repository checkout"))
+}
+
+/// Where the checks and agents of Automatic Review run, creating the worktree again if its
+/// directory was deleted. Returns the warning that uncommitted changes are gone then.
+fn checkout_dir_ready(
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<(PathBuf, Option<Message>)> {
+    check_dir_ready(board, item, config.workspace_mode_of(board, item))?
         .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 
@@ -1036,7 +1050,7 @@ impl<'a> Conductor<'a> {
         review: &AutoReview,
         what: &str,
     ) -> anyhow::Result<String> {
-        let dir = checkout_dir(self.board, self.config, item)?;
+        let (dir, _) = checkout_dir_ready(self.board, self.config, item)?;
         let label = format!("{} · {what}", item_label(item));
         let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
         if let Some(old) = &review.tab_id
@@ -1203,10 +1217,30 @@ impl<'a> Conductor<'a> {
         let _ = writeln!(out, "\naccepting {key}…");
         // Accepting runs the checks that have not passed yet. Whether the checkout
         // can be used at all is for `move_one` to say.
-        let _turn = (self.config.dod_for(&self.board.slug).gate_active())
+        let dod = self.config.dod_for(&self.board.slug);
+        let dir = (dod.gate_active())
             .then(|| checkout_dir(self.board, self.config, item).ok())
-            .flatten()
-            .and_then(|dir| checks::take_turn(&dir, out).ok());
+            .flatten();
+        let checks = dir
+            .clone()
+            .map(|dir| Checks::plan(self.store, dod, item, dir));
+        let _turn = if checks.is_some_and(|checks| checks.is_ok_and(|it| !it.all_passed())) {
+            let store = &*self.store;
+            // If nobody wants it any more, `move_one` finds that out as well.
+            let mut is_wanted = || store.is_accepting(review.id).unwrap_or(true);
+            let runner = Runner::Acceptance(item.id);
+            let mut say = |ahead| checks::say_ahead(ahead, out);
+            match check_queue::take_turn(store, self.config, runner, &mut is_wanted, &mut say) {
+                Ok(turn) => turn,
+                Err(error) => {
+                    let why = format!("{error:#}");
+                    return self.stop(review, StopCause::NotAccepted, Some(&why));
+                }
+            }
+        } else {
+            None
+        };
+        let _checkout = dir.and_then(|dir| checks::take_turn(&dir, out).ok());
         let options = MoveOptions {
             accepting: Some(review.id),
             ..MoveOptions::default()

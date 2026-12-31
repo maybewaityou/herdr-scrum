@@ -33,6 +33,7 @@ use crate::domain::{
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
 use crate::service::auto_review::{self, CheckRun, check_item};
+use crate::service::check_queue;
 use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
@@ -569,7 +570,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (blocked_by, blocks) = store.dependencies_for_item(board.id, &args.key)?;
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
-    let check_round = store.current_check(item.id)?;
+    let check_round = check_queue::current_check(&store, item.id)?;
     let auto_review = auto_review::current(&store, config, &board)?.remove(&item.id);
     let finalize = store.current_finalize(item.id)?;
     let queue = chosen_queue(&store, &board, config)?.into_iter();
@@ -675,8 +676,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             println!("               {way_out}");
         }
     }
-    // The copy of a board of another Machine leaves this out, and has no connection to the Hub.
-    if store.hub()?.is_some()
+    // The copy of a board of another Machine does not have the Saved Progress, which stays on
+    // its Main Machine.
+    if !is_copy
         && let Some(standing) = saved_progress::standing(&elsewhere, dispatch.as_ref(), as_of)
     {
         println!("  progress:    {standing}");
@@ -759,7 +761,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     if let Some(round) = &check_round {
-        let state = round.state.label().trim_start_matches("checks ");
+        let state = round.label().trim_start_matches("checks ");
         println!("  dod checks:  {state}{}", in_brackets(round.detail()));
     }
     let queued = finalize.as_ref().filter(|round| round.is_queued());
@@ -947,6 +949,9 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let config = config.as_ref();
     let options = MoveOptions {
         force: args.force,
+        say_ahead: Some(|ahead| {
+            eprintln!("waiting for other checks on this computer: {ahead} ahead");
+        }),
         ..MoveOptions::default()
     };
 
@@ -1085,12 +1090,16 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let CheckRun::Finished {
         results,
         void,
+        warning,
         alive,
     } = run
     else {
         eprintln!("{key}: this check round is over; `item check {key}` runs the checks by hand");
         return Ok(());
     };
+    if let Some(warning) = &warning {
+        eprintln!("warning: {warning}");
+    }
 
     let failed = results.iter().filter(|result| !result.passed).count();
     let commit = results.iter().find_map(|result| result.commit.as_deref());

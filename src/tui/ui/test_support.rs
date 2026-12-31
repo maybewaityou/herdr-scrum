@@ -173,6 +173,7 @@ pub(super) fn check_round(state: CheckState, requested_at: &str) -> CheckRound {
         commit: None,
         note: None,
         finished_at: None,
+        ahead: None,
     }
 }
 

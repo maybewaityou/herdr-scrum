@@ -39,8 +39,9 @@ use super::steps::{Round, steps_instructions};
 use super::unmerged;
 use super::warnings as own_warnings;
 use super::worktree::{
-    CREATION_LIMIT, base_branch_for_start, commit_for_start, configured_or_current_branch,
-    hold_worktrees, item_worktree_path, local_branch_exists, started_base_branch,
+    BranchCheckout, CREATION_LIMIT, base_branch_for_start, branch_checkout, commit_for_start,
+    configured_or_current_branch, guard_worktree_place, hold_worktrees, item_worktree_path,
+    local_branch_exists, recreate_deleted_worktree, started_base_branch,
 };
 
 #[derive(Debug, Clone)]
@@ -456,6 +457,9 @@ fn launch(
         branch,
     } = resolve_launch(board, item, requested, item_label(item))?;
     let repo = Path::new(repo_root);
+    if let Some(branch) = branch.as_deref() {
+        guard_worktree_place(repo, branch, &item.key)?;
+    }
     let base_branch = branch
         .as_deref()
         .map(|branch| match &options.hub_base {
@@ -554,7 +558,7 @@ fn launch(
         // Whoever reviews and merges it has to find the worktree as well.
         store.set_always_worktree(board.id, &item.key, true)?;
     }
-    let mut target = create_target(
+    let (mut target, target_warning) = create_target(
         store,
         &herdr,
         board,
@@ -721,7 +725,7 @@ fn launch(
         dry_run: false,
         prompt_error,
         earlier_work: goes_on,
-        warning: join_warnings([warning, prepared.warning.take()]),
+        warning: join_warnings([warning, target_warning, prepared.warning.take()]),
         left_open,
     })
 }
@@ -1028,6 +1032,9 @@ pub fn request_review(
         let key = item.key.clone();
         return Err(Refusal::ReviewArchived { key }.into());
     }
+    if let Some(branch) = branch.as_deref() {
+        guard_worktree_place(repo, branch, &item.key)?;
+    }
     store.guard_unattended(item)?;
 
     close_waiting(&herdr, board, item);
@@ -1041,7 +1048,7 @@ pub fn request_review(
     }
     store.take_over_item(item.id)?;
 
-    let target = create_target(
+    let (target, target_warning) = create_target(
         store,
         &herdr,
         board,
@@ -1151,7 +1158,7 @@ pub fn request_review(
         dry_run: false,
         prompt_error: None,
         earlier_work: None,
-        warning,
+        warning: join_warnings([warning, target_warning]),
         left_open: LeftOpen::default(),
     })
 }
@@ -1770,9 +1777,10 @@ fn create_target(
     workspace_label: &str,
     branch: Option<&str>,
     start_point: Option<&str>,
-) -> anyhow::Result<StartTarget> {
+) -> anyhow::Result<(StartTarget, Option<Message>)> {
     match mode {
         WorkspaceMode::Shared => create_shared_tab(store, herdr, board, repo, tab_label)
+            .map(|target| (target, None))
             .with_context(|| format!("open a tab for {}", item.key)),
         WorkspaceMode::PerItem => {
             let created = herdr
@@ -1789,13 +1797,16 @@ fn create_target(
                 let _ = herdr.workspace_close(&workspace_id);
                 return Err(anyhow!("herdr returned an incomplete workspace/pane id"));
             }
-            Ok(StartTarget {
-                workspace_id,
-                tab_id,
-                pane_id,
-                worktree_path: None,
-                cleanup: StartCleanup::Workspace,
-            })
+            Ok((
+                StartTarget {
+                    workspace_id,
+                    tab_id,
+                    pane_id,
+                    worktree_path: None,
+                    cleanup: StartCleanup::Workspace,
+                },
+                None,
+            ))
         }
         WorkspaceMode::Worktree => {
             let branch = branch.expect("worktree mode always has a branch");
@@ -2088,17 +2099,24 @@ fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
 }
 
 /// The worktree of an item whose branch exists. If it has none yet, Herdr creates one, in the
-/// same place as for a start. Nobody works in it for now, so nothing stays open.
-pub(super) fn ensure_worktree(board: &Board, item: &Item, repo: &Path) -> anyhow::Result<PathBuf> {
+/// same place as for a start. Nobody works in it for now, so nothing stays open. Returns the
+/// warning if the worktree was created again because its directory had been deleted.
+pub(super) fn ensure_worktree(
+    board: &Board,
+    item: &Item,
+    repo: &Path,
+) -> anyhow::Result<(PathBuf, Option<Message>)> {
     let existing = || item_worktree_path(board, item).filter(|path| path.is_dir());
     if let Some(path) = existing() {
-        return Ok(path);
+        return Ok((path, None));
     }
     let herdr = Herdr::new();
     let branch = worktree_branch(board, item);
-    let target = worktree_target(&herdr, item, repo, &branch, None, &item_label(item))?;
+    let (target, warning) = worktree_target(&herdr, item, repo, &branch, None, &item_label(item))?;
     close_start_target(&herdr, &target);
-    existing().ok_or_else(|| anyhow!("Herdr has not created a worktree for {}", item.key))
+    let path =
+        existing().ok_or_else(|| anyhow!("Herdr has not created a worktree for {}", item.key))?;
+    Ok((path, warning))
 }
 
 /// Create, reopen or reuse the worktree workspace for an item. One at a time gets to do
@@ -2110,8 +2128,26 @@ fn worktree_target(
     branch: &str,
     start_point: Option<&str>,
     label: &str,
-) -> anyhow::Result<StartTarget> {
+) -> anyhow::Result<(StartTarget, Option<Message>)> {
     let _alone = hold_worktrees(repo, CREATION_LIMIT)?;
+    let mut warning = None;
+    let mut recovered = None;
+    match branch_checkout(repo, branch) {
+        BranchCheckout::Deleted { path, locked } => {
+            warning = Some(recreate_deleted_worktree(
+                repo, branch, &path, &item.key, locked,
+            )?);
+            recovered = Some(path);
+        }
+        BranchCheckout::Elsewhere { switch, .. } => {
+            return Err(Refusal::WorktreeElsewhere {
+                key: item.key.clone(),
+                switch,
+            }
+            .into());
+        }
+        _ => {}
+    }
     let listed = match herdr.worktree_list(repo) {
         Ok(listed) => listed,
         Err(error) => {
@@ -2132,6 +2168,21 @@ fn worktree_target(
             .into());
         }
         let path = existing.path;
+        if !Path::new(&path).is_dir()
+            && warning.is_none()
+            && let BranchCheckout::Deleted {
+                path: registered,
+                locked,
+            } = branch_checkout(repo, branch)
+        {
+            warning = Some(recreate_deleted_worktree(
+                repo,
+                branch,
+                &registered,
+                &item.key,
+                locked,
+            )?);
+        }
         if let Some(workspace_id) = existing
             .open_workspace_id
             .filter(|workspace_id| !workspace_id.is_empty())
@@ -2140,13 +2191,27 @@ fn worktree_target(
             // previous tab may still hold a finished agent.
             let cwd = path.clone();
             return open_tab(herdr, &workspace_id, Path::new(&cwd), label, Some(path))
+                .map(|target| (target, warning))
                 .with_context(|| format!("open worktree {cwd} for {}", item.key));
         }
 
         let opened = herdr
             .worktree_open(repo, &path, label, false)
             .with_context(|| format!("open worktree {path} for {}", item.key))?;
-        return target_from_worktree(herdr, opened, Some(path));
+        return target_from_worktree(herdr, opened, Some(path)).map(|target| (target, warning));
+    }
+
+    // Herdr may no longer list a worktree whose directory was deleted, but Git still does.
+    let recovered = recovered.or_else(|| match branch_checkout(repo, branch) {
+        BranchCheckout::Worktree(path) => Some(path),
+        _ => None,
+    });
+    if let Some(path) = recovered {
+        let path = path.display().to_string();
+        let opened = herdr
+            .worktree_open(repo, &path, label, false)
+            .with_context(|| format!("open worktree {path} for {}", item.key))?;
+        return target_from_worktree(herdr, opened, Some(path)).map(|target| (target, warning));
     }
 
     // Herdr checks out a branch that already exists; only a new one has a base.
@@ -2154,7 +2219,7 @@ fn worktree_target(
     let created = herdr
         .worktree_create(repo, branch, base, label)
         .with_context(|| format!("create worktree {branch} for {}", item.key))?;
-    target_from_worktree(herdr, created, None)
+    target_from_worktree(herdr, created, None).map(|target| (target, warning))
 }
 
 fn target_from_worktree(
@@ -2869,6 +2934,7 @@ mod tests {
             commit: Some("0123456789".to_string()),
             note: None,
             finished_at: None,
+            ahead: None,
         };
         let checks = (round, vec![result("lint", true), result("tests", false)]);
         for (language, heading, passed, failed, by_hand, automatic) in [

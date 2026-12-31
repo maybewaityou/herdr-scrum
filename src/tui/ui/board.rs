@@ -24,9 +24,9 @@ use super::wrap::{clamped_parts, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AGENT_CHECKING, AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize,
-    ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState,
-    Status,
+    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, CheckRound, CheckState, Completion, FinalizeState,
+    Item, ItemFinalize, ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress,
+    SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -802,14 +802,17 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
         }
     }
     // Its agent waits for them, and the line about that says so already.
-    if let Some(round) = view
+    if let Some(ahead) = view.checks_ahead(item.id) {
+        let text = check_queue_label(ahead, room);
+        states.push(("", text, muted_text()));
+    } else if let Some(round) = view
         .checks
         .get(&item.id)
         .filter(|_| !waits_for_checks(view, item))
         .filter(|round| matches!(round.state, CheckState::Pending | CheckState::Running))
     {
-        let text = tr(round.state.label()).to_string();
-        states.push(("", text, check_color(round.state)));
+        let text = tr(round.label()).to_string();
+        states.push(("", text, check_color(round)));
     }
     let auto_review = view.auto_review(item);
     if let Some(review) = auto_review.filter(|review| review.needs_process()) {
@@ -819,21 +822,25 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
 }
 
 /// The agent of an item and what it is doing. While the item waits in the Merge Queue
-/// its `idle` says no more than the line above, and is left out.
+/// its `idle` says no more than the line above, and is left out; the same holds for
+/// `queued` or `checking` while that line already shows the Check Queue.
 fn card_agent(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
     let mut states = Vec::new();
     // Its name is in the details: it repeats the board and the key.
-    let status = view.agent_status.get(&item.id).map(String::as_str);
+    let raw_status = view.agent_status.get(&item.id).map(String::as_str);
+    let queued_merge =
+        item.is_in_review() && view.finalize(item.id).is_some_and(ItemFinalize::is_queued);
+    let queued_checks = item.is_in_review() && view.checks_ahead(item.id).is_some();
+    let status = raw_status.filter(|status| {
+        !(queued_merge && *status == "idle")
+            && !(queued_checks && matches!(*status, AGENT_CHECKING | AGENT_QUEUED))
+    });
     let color = match status.map(AgentStatus::parse) {
-        _ if waits_for_checks(view, item) => check_color(CheckState::Running),
+        _ if status == Some(AGENT_CHECKING) => yellow(),
         Some(AgentStatus::Working) => green(),
         Some(AgentStatus::Blocked) => yellow(),
         Some(AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_)) | None => gray(),
     };
-    let queued_merge =
-        item.is_in_review() && view.finalize(item.id).is_some_and(ItemFinalize::is_queued);
-    let status =
-        status.filter(|status| !(queued_merge && AgentStatus::parse(status) == AgentStatus::Idle));
     let is_worked_on = item.archived_at.is_none()
         && matches!(
             item.status,
@@ -896,7 +903,7 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
         && !(item.is_in_review() && finalize.is_open())
     {
         let color = match finalize.state {
-            FinalizeState::Queued => gray(),
+            FinalizeState::Queued => muted_text(),
             FinalizeState::Pending => yellow(),
             FinalizeState::Completed => green(),
             FinalizeState::Failed => red(),
@@ -940,11 +947,16 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     }
     // Its agent waits for them, and the line about that says so already.
     let round = view.checks.get(&item.id);
-    if let Some(round) = round.filter(|_| !waits_for_checks(view, item)) {
+    if let Some(ahead) = view.checks_ahead(item.id) {
+        if !item.is_in_review() {
+            let text = check_queue_label(ahead, usize::MAX);
+            states.push(("", text, muted_text()));
+        }
+    } else if let Some(round) = round.filter(|_| !waits_for_checks(view, item)) {
         let active = matches!(round.state, CheckState::Pending | CheckState::Running);
         if !(item.is_in_review() && active) {
-            let text = tr(round.state.label()).to_string();
-            states.push(("", text, check_color(round.state)));
+            let text = tr(round.label()).to_string();
+            states.push(("", text, check_color(round)));
         }
     }
     let auto_review = view.auto_review(item);
@@ -992,6 +1004,21 @@ fn merge_queue_label(round: &ItemFinalize, room: usize) -> String {
         }
         None => tr(round.label()).to_string(),
     }
+}
+
+/// What a Check Queue card says in a column with `room` cells behind its indent: the
+/// full label if it fits, then shorter forms, such as `check · 2 ahead` and `check +2`
+/// (in Chinese `校验 · 前面 2 项` and `校验 +2`). No form cuts the number.
+fn check_queue_label(ahead: u32, room: usize) -> String {
+    let ahead = ahead.to_string();
+    fitting_form(
+        room,
+        [
+            fill("check queue · {} ahead", &[ahead.as_str()]),
+            fill("check · {} ahead", &[ahead.as_str()]),
+            fill("check +{}", &[ahead.as_str()]),
+        ],
+    )
 }
 
 /// The first of `forms` that fits into `room` columns, or the shortest if none does.
@@ -1246,8 +1273,10 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
     }
 }
 
-pub(super) fn check_color(state: CheckState) -> Color {
-    match state {
+pub(super) fn check_color(round: &CheckRound) -> Color {
+    match round.state {
+        // As in the other queues.
+        CheckState::Pending if round.ahead.is_some() => muted_text(),
         CheckState::Pending | CheckState::Running | CheckState::Cancelled => yellow(),
         CheckState::Passed => green(),
         CheckState::Failed => red(),
@@ -1295,16 +1324,16 @@ pub(super) mod tests {
 
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, ItemKind, Message,
-        ReviewStages, ReviewState, Sprint, SprintState, StageState, Status, Steps, StopCause,
-        Waiting,
+        AGENT_QUEUED, Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, ItemKind,
+        Message, ReviewStages, ReviewState, Sprint, SprintState, StageState, Status, Steps,
+        StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::theme::in_every_theme;
-    use crate::tui::ui::{StatusText, draw};
+    use crate::tui::ui::{StatusText, draw, in_chinese};
 
     #[test]
     fn renders_empty_board_without_panicking() {
@@ -2062,7 +2091,7 @@ pub(super) mod tests {
     #[test]
     fn a_card_in_review_names_each_state_that_it_is_under_way_or_starting() {
         type Change = fn(&mut BoardView);
-        let cases: [(&str, &str, Change); 12] = [
+        let cases: [(&str, &str, Change); 14] = [
             (
                 "merge queue · 2 ahead",
                 "排队合并 · 前面 2 项",
@@ -2119,6 +2148,24 @@ pub(super) mod tests {
                 view.checks
                     .insert(1, check_round(CheckState::Pending, "2026-12-26T00:00:00Z"));
             }),
+            (
+                "check queue · 2 ahead",
+                "排队校验 · 前面 2 项",
+                |view| {
+                    let mut round = check_round(CheckState::Pending, "2026-12-26T00:00:00Z");
+                    round.ahead = Some(2);
+                    view.checks.insert(1, round);
+                },
+            ),
+            (
+                "check queue · 3 ahead",
+                "排队校验 · 前面 3 项",
+                |view| {
+                    view.checks
+                        .insert(1, check_round(CheckState::Failed, "2026-12-26T00:00:00Z"));
+                    view.acceptances_ahead.insert(1, 3);
+                },
+            ),
         ];
         for locale in [Locale::En, Locale::Zh] {
             TEST_LOCALE.set(Some(locale));
@@ -2311,6 +2358,200 @@ pub(super) mod tests {
             view.finalizes.insert(1, queued_finalize(1, 0));
             assert_eq!(shown(&view, width).as_deref(), Some(expected), "{width}");
             assert_eq!(shown(&view, compact_width).as_deref(), Some(compact));
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_card_in_review_shows_queued_checks_at_the_top_and_not_twice() {
+        for (locale, warning, now, kind, agent_queued, checking, failed, ahead3) in [
+            (
+                Locale::En,
+                "⚠ no report",
+                "check queue · 2 ahead",
+                "✳ claude",
+                "claude · queued",
+                "checking",
+                "checks failed",
+                "check queue · 3 ahead",
+            ),
+            (
+                Locale::Zh,
+                "⚠ 未报告完工",
+                "排队校验 · 前面 2 项",
+                "✳ claude",
+                "claude · 排队中",
+                "校验中",
+                "校验未通过",
+                "排队校验 · 前面 3 项",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = two_cards();
+            view.items.truncate(1);
+            view.items[0].status = Status::Review;
+            view.items[0].title = "T".to_string();
+            view.agent_kinds.developers.insert(1, "claude".to_string());
+            view.agent_status.insert(1, AGENT_QUEUED.to_string());
+            view.completions.insert(1, Completion::Missing);
+            let mut round = check_round(CheckState::Pending, &view.now.to_string());
+            round.ahead = Some(2);
+            view.checks.insert(1, round);
+            let lines = card(&view);
+            let text = lines.join("\n");
+            assert_eq!(text.matches(now).count(), 1, "{text}");
+            assert!(text.contains(kind), "{text}");
+            assert!(!text.contains(agent_queued), "{text}");
+            assert!(!text.contains(checking), "{text}");
+            let at = |needle: &str| {
+                lines
+                    .iter()
+                    .position(|line| line.contains(needle))
+                    .unwrap_or_else(|| panic!("{needle} in {lines:#?}"))
+            };
+            assert_eq!(at(warning) + 1, at(now), "{lines:#?}");
+            assert_eq!(at(now) + 1, at(kind), "{lines:#?}");
+            let bar = lines.iter().position(|line| is_bar(line)).expect("a bar");
+            assert!(at(kind) < bar, "{lines:#?}");
+
+            // Waiting to accept shows the queue instead of an earlier failed run.
+            view.agent_status.clear();
+            view.checks
+                .insert(1, check_round(CheckState::Failed, &view.now.to_string()));
+            view.acceptances_ahead.insert(1, 3);
+            let text = card(&view).join("\n");
+            assert!(text.contains(ahead3), "{text}");
+            assert!(!text.contains(failed), "{text}");
+            assert!(!text.contains(checking), "{text}");
+
+            // Without a known kind, a repeated status takes its whole line with it.
+            view.acceptances_ahead.clear();
+            let mut round = check_round(CheckState::Pending, &view.now.to_string());
+            round.ahead = Some(2);
+            view.checks.insert(1, round);
+            view.agent_status.insert(1, AGENT_QUEUED.to_string());
+            view.agent_kinds.developers.clear();
+            let text = card(&view).join("\n");
+            assert!(!text.contains(agent_queued), "{text}");
+            assert!(!text.contains("● "), "{text}");
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_check_queue_card_is_readable_in_every_theme_and_mono() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        let mut round = check_round(CheckState::Pending, "2026-12-26T00:00:00Z");
+        round.ahead = Some(2);
+        assert_eq!(check_color(&round), muted_text());
+        view.checks.insert(1, round);
+        for (locale, expected) in [
+            (Locale::En, "check queue · 2 ahead"),
+            (Locale::Zh, "排队校验 · 前面 2 项"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            for selected in [false, true] {
+                view.selected_col = if selected { 4 } else { 0 };
+                in_every_theme(|theme| {
+                    let lines = card_lines(&view, 4, 0, &view.items[0], 60);
+                    let line = lines
+                        .iter()
+                        .find(|line| line.to_string().contains(expected))
+                        .unwrap_or_else(|| panic!("{expected} in {lines:#?}"));
+                    let text = line.to_string();
+                    let styled = line
+                        .spans
+                        .iter()
+                        .filter(|span| !span.content.trim().is_empty());
+                    let styled: Vec<_> = styled.collect();
+                    assert!(!styled.is_empty(), "{theme}: {text}");
+                    let modifier = if selected {
+                        Modifier::BOLD
+                    } else {
+                        Modifier::empty()
+                    };
+                    for span in styled {
+                        assert_eq!(span.style.fg, Some(muted_text()), "{theme}: {text}");
+                        assert_eq!(span.style.add_modifier, modifier, "{theme}: {text}");
+                    }
+                    assert!(text.contains(expected), "{theme}: {text}");
+                });
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_check_queue_label_gets_shorter_and_never_cuts_a_number() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        let set = |view: &mut BoardView, ahead: u32| {
+            let mut round = check_round(CheckState::Pending, "2026-12-26T00:00:00Z");
+            round.ahead = Some(ahead);
+            view.checks.insert(1, round);
+        };
+        let shown = |view: &BoardView, width: u16| {
+            let lines = card_lines(view, 4, 0, &view.items[0], width);
+            lines
+                .into_iter()
+                .map(|line| line.to_string())
+                .find(|line| line.contains("check") || line.contains("校验"))
+        };
+        for (locale, forms) in [
+            (
+                Locale::En,
+                [
+                    (40, "    check queue · 2 ahead"),
+                    (20, "    check · 2 ahead"),
+                    (11, "  check +2"),
+                ],
+            ),
+            (
+                Locale::Zh,
+                [
+                    (40, "    排队校验 · 前面 2 项"),
+                    (20, "    校验 · 前面 2 项"),
+                    (11, "  校验 +2"),
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            set(&mut view, 2);
+            for (width, expected) in forms {
+                assert_eq!(shown(&view, width).as_deref(), Some(expected), "{width}");
+            }
+            for width in 11..=40 {
+                let line = shown(&view, width).expect("a check queue line");
+                assert!(
+                    Span::raw(&line).width() <= usize::from(width),
+                    "{width}: {line}"
+                );
+                assert!(line.contains('2'), "{width}: {line}");
+            }
+            // A number is never cut, however many digits it has.
+            set(&mut view, 1234);
+            let lines: Vec<String> = card_lines(&view, 4, 0, &view.items[0], 11)
+                .iter()
+                .map(Line::to_string)
+                .collect();
+            let text = lines.join("\n");
+            assert!(text.contains("+1234"), "{text:#?}");
+            let queue: Vec<_> = lines
+                .iter()
+                .filter(|line| line.contains("check") || line.contains("校验"))
+                .collect();
+            assert!(!queue.is_empty(), "{lines:#?}");
+            assert!(queue.iter().all(|line| !line.contains('…')), "{lines:#?}");
+            set(&mut view, 12);
+            for width in 11..=40 {
+                let line = shown(&view, width).expect("a check queue line");
+                assert!(
+                    Span::raw(&line).width() <= usize::from(width),
+                    "{width}: {line}"
+                );
+                assert!(line.contains("12"), "{width}: {line}");
+            }
         }
         TEST_LOCALE.set(None);
     }
@@ -3731,6 +3972,33 @@ pub(super) mod tests {
         view.agent_kinds.developers.clear();
         let (count, text) = says(&view);
         assert!(count == 1 && text.contains("● checking"), "{text}");
+    }
+
+    #[test]
+    fn a_card_says_how_many_runs_come_before_its_checks() {
+        let mut view = two_cards();
+        view.agent_kinds.developers.insert(1, "claude".to_string());
+        view.agent_status.insert(1, AGENT_QUEUED.to_string());
+        let mut round = check_round(CheckState::Pending, &view.now.to_string());
+        round.ahead = Some(2);
+        assert_eq!(check_color(&round), muted_text());
+        view.checks.insert(1, round);
+        let text = card(&view).join("\n");
+        assert!(text.contains("claude · queued"), "{text}");
+        assert!(text.contains("check queue · 2 ahead"), "{text}");
+        assert!(!text.contains("checking"), "{text}");
+        let chinese = in_chinese(|| card(&view).join("\n"));
+        assert!(chinese.contains("claude · 排队中"), "{chinese}");
+        assert!(chinese.contains("排队校验 · 前面 2 项"), "{chinese}");
+
+        // Whoever accepts it waits as well. What an earlier run has found says nothing new.
+        view.agent_status.clear();
+        view.checks
+            .insert(1, check_round(CheckState::Failed, &view.now.to_string()));
+        view.acceptances_ahead.insert(1, 3);
+        let text = card(&view).join("\n");
+        assert!(text.contains("check queue · 3 ahead"), "{text}");
+        assert!(!text.contains("checks failed"), "{text}");
     }
 
     #[test]

@@ -236,7 +236,8 @@ seconds, without it a minute or two.
   means nothing. Once the other machine says that the agent has exited, the item goes to Review
   without a Completion Report.
 - While the agent waits for the checks of its item, the board of the main machine says that it is
-  `working`: only the other machine knows about these checks.
+  `working`: only the other machine knows about these checks, and whether they are
+  [queued](review-and-merge.md#check-queue) there.
 - While the other machine is offline, the item stays as it is. As soon as the machine is back, the
   item catches up with what has happened there. A message that comes late does not undo a later one.
 
@@ -448,6 +449,7 @@ git update-index --no-assume-unchanged config.local
 lost its connection, everything is put back as it was, and it is tried again a minute later. What
 you have changed in the meantime is not touched. If a file cannot be put back either, the reason
 says that it is not a change of yours, and gives the command that puts it aside with `git stash`.
+It also works when one of the files is already deleted in the index, and with spaces in their names.
 
 <a id="interrupted"></a>**If the process is killed while it writes the files,** or the computer goes
 off, the next attempt puts back what was written and then follows as usual. You need not do
@@ -457,10 +459,17 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
   because they can also hold parts of the new version. Commit, stash or undo the changes, and the
   branch follows.
 - If you have gone to another commit in the meantime, no old file is written there. The reason
-  names what is left of the new version.
+  names what is left of the new version, except for files that you have changed since then: those
+  stay as your uncommitted changes.
 - What an attempt is doing is in the file `scrum-follow` in the Git directory of the checkout, until
   it is over. If that file is damaged or from another version, nothing is put back, and the reason
   says so.
+- The files `scrum-half-written-<commit>` and `scrum-interrupted-<commit>` there name what is left
+  for a commit. Once the branch has followed, those of other commits are removed; one for the
+  commit that the branch is at stays as long as its files still differ.
+- A killed attempt may also leave a directory `tmp_objdir-scrum-*` in `.git/objects`. The next
+  attempt removes it when no process uses it any more, without waiting for `git gc`. Other
+  directories stay.
 
 **If Git gets stuck** while the branch is locked for this, it is stopped after 10 seconds, and
 nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a minute later.
@@ -474,16 +483,25 @@ Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub st
 process and how to end it. That does no harm: [the next attempt tidies up](#interrupted).
 
 **How far each machine is.** `hub status` on the main machine says it for all that have joined
-the board, as far as they have told:
+the board, as far as they have told, and `--json` has the same. When a branch did not follow, it
+names the machine and the branch, says how far behind it is, why it did not follow and what to do
+there, which it translates from the code that the machine sent:
 
 ```console
   shared boards:
     demo  last copy 12m ago
           main on air: up to date
-          main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why
+          main on mini: 1 commit behind; the checkout has uncommitted changes: /Users/me/demo has uncommitted changes; commit, stash or undo them on mini
 ```
 
-The reason is only known on the other machine, so ask there:
+`hub status --json` has `behind` and, in `not_followed`, `branch`, `code`, `reason` and `advice`,
+or `null` when the branch followed or the other machine is an older version that does not say
+why. Then it keeps the old hint, main on mini: 1 commit behind; what it lacks has arrived, but
+the branch stays as it is, and `herdr-scrum hub status` on mini says why, and you ask there. The
+list of `M` on the board shows `main does not follow` and the same reason and advice in its
+language. An older main machine ignores the reason and shows what it did before.
+
+The joined machine itself shows the reason too:
 
 ```console
   joined boards:
@@ -654,7 +672,8 @@ without `--queue`, items without a machine start on this computer.
 - Several items start at the same time, each in its own tab. One whose setup is slow or fails does
   not hold up the others, and the WIP limit there does not either.
 - The Definition of Done, the time limit of its checks, the language and the setup command come
-  from the main machine. Only `[agent_args]` and a custom brief are those of the computer itself.
+  from the main machine. Only `[agent_args]`, a custom brief and [how many items it checks at a
+  time](review-and-merge.md#check-queue) are those of the computer itself.
 - If the setup has to be another one there, put it into the
   [configuration](configuration.md) of that computer, under the name of the board. It then
   replaces that of the main machine. A setup for all boards there does not:
@@ -732,6 +751,9 @@ and `item show` say from when it is:
 ```console
   progress:    saved as of 14:05, with what was not committed
 ```
+
+On the copy of the board at another machine, the details and `item show` leave that line out:
+only the Main Machine has the Saved Progress.
 
 - Something is sent only if there are changes, and at most every two minutes.
 - **The agent does not notice.** Its branch, its files and what it has staged stay as they are,

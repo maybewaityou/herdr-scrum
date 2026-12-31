@@ -8,6 +8,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `hub status` on the main machine, and `hub status --json`, now say why the Base Branch of
+  another machine did not follow: which machine, which branch, how far behind it is, the reason
+  and what to do there. The machine sends the reason and a code in `has` (`not_followed`)
+  whenever it appears, changes or goes away; the main machine translates known codes and shows
+  an unknown code's reason. An older machine still gets the old hint, an older main machine
+  ignores the new field, and `M` on the board shows the same reason and advice in English and
+  Chinese.
 - Boards can have their own `workspace_mode`, `[worktree]`, `[review]` and
   `[finalize]` settings under `[boards.<slug>]`. The sections are merged field
   by field over the global ones, and an empty string goes back to the default,
@@ -565,15 +572,28 @@ intends to follow [Semantic Versioning](https://semver.org/).
   schema v57.
 - `doctor` shows the version of Git, and warns if it is older than 2.30. `docs/machines.md` names
   this version among the supported systems.
+- `[dod] max_running` limits how many items a computer checks at the same time, whichever boards
+  they are on. The others wait in the Check Queue, first come, first served: `item check`,
+  Automatic Review, and an acceptance that still has something to check. The card says
+  `check queue · 2 ahead`, the details and `item show` `queued to be checked`, and `item show
+  --json` has the number in `check_round.ahead`. The time in the queue does not count towards
+  `timeout_secs`. A run that is stopped or killed lets the next one go on at once. An agent that
+  ends its turn while its checks are queued has not stopped; its status is `queued`. Each machine
+  goes by its own setting, also for items that another one has given to it, and `doctor` shows it.
+  Without the setting nothing changes. Before you set it, reopen the boards that are still open
+  from before the update: an older version cannot read a configuration with this setting, and
+  after two minutes it takes queued checks for interrupted ones.
 
 ### Changed
 
 - A card in Review says right below what needs you what it does or waits for now, such as
-  `merge queue · 2 ahead`, `finalizing`, `reviewing` or `checking`, before the bar and the
-  rest of the card, so it stays visible when a column cuts the card off. Completed stages
-  such as `checks passed` stay at the end. A card in the Merge Queue no longer repeats that
-  its agent is `idle`, and a narrow column shortens `merge queue · 2 ahead` to `merge · 2 ahead`
-  and then `merge +2` without cutting the number.
+  `merge queue · 2 ahead`, `check queue · 2 ahead`, `finalizing`, `reviewing` or `checking`,
+  before the bar and the rest of the card, so it stays visible when a column cuts the card
+  off. Completed stages such as `checks passed` stay at the end. A card in the Merge Queue no
+  longer repeats that its agent is `idle`, nor does a Review card in the Check Queue repeat
+  that it is `queued`. In a narrow column `merge queue · 2 ahead` becomes `merge · 2 ahead`
+  and then `merge +2`, and `check queue · 2 ahead` becomes `check · 2 ahead` and then
+  `check +2`, without cutting the number. Both queues have the same readable colour.
 - `standup`, its `--json` and `t` on the board name the Machine of an item that another
   Machine works on, such as `Blocked (on mini)`, in both languages. Items worked on here
   say nothing; `machine` in `--json` is `null` for them.
@@ -852,6 +872,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An agent that runs `item check` and had to get approval for it no longer leaves the badges
+  of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
+  found nothing to change and left the badges as they were; the command now refreshes them
+  when it records the change.
+- On the copy of a board at another machine, `item show` no longer prints `progress:
+  nothing saved so far` for an item that was dispatched to another machine and has started
+  there. The copy does not have the Saved Progress of its Main Machine, so the line is left
+  out there, as the details already did.
 - On a board without `[finalize] agent`, a queued item no longer starts while the branch of an
   item that it depends on is Done but not merged. It started without that work, and nothing said
   so. Now it stays in the Start Queue, and `item show`, the details and the dialog say which branch
@@ -894,6 +922,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   yours, and the branch did not follow any more. Files that you have changed since then stay as they
   are, and the reason names them. Nothing old is written if you have moved the branch in the
   meantime, and locks that a killed Git has left are removed.
+- The `git stash` command that `hub follow` suggests for files that could not be put back now also
+  works when one of them is already deleted in the index, as after a failed index restore, and with
+  spaces in their names. It resets the index of those paths first.
+- If `hub follow` fails while the branch is at another commit, only files that still hold what Git
+  wrote go into the half-written note. Files that you changed in the meantime no longer count as
+  not changes of yours, are not named with the command that stashes them, and stay as changes of
+  your own.
+- The next attempt to follow removes temporary directories `tmp_objdir-scrum-*` in `.git/objects`
+  that killed attempts have left and that no process uses any more, instead of waiting for
+  `git gc` and losing the space of large Git LFS files. Directories in use and everything else
+  stay.
+- Once the branch has followed, the notes `scrum-half-written-*` and `scrum-interrupted-*` in the
+  Git directories of its checkouts for other commits are removed. One for the commit that the
+  branch is at stays while its files still differ.
 - With Git 2.30, the Base Branch stays as it is while a locked worktree that is on it is not
   there, for example because its drive is not connected. That needed Git 2.31.
 - Several commands or tabs at the same moment no longer take one that has just begun for one
@@ -1294,6 +1336,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   code that has nothing to do with the item. `item check` and accepting are refused now,
   Automatic Review stops and leaves the item to you, and all of them give the command that
   opens the worktree again. A Rework records the commit of the branch.
+- A worktree whose directory somebody deleted, while Git still has it on record, is created
+  again at its old path when the item is started or restarted, returned for Rework with a
+  new agent, a Reviewer starts, the work of another machine arrives, or the checks run
+  (including accepting and Automatic Review). A warning says that uncommitted changes that
+  were in it are gone. Only that worktree's registration is cleared, not those of others,
+  and a locked worktree (`git worktree lock`, for example on a disk that is not mounted) is
+  left alone with a refusal that says why. If the directory exists, but another branch or a
+  detached HEAD is checked out in it, nothing is changed: the refusal gives the `git -C ...
+  switch ...` command that switches it back to the item's branch.
 - Under `[keys]`, an action can have the key of another one that you move to a different key, as
   with `new_item = "e"` and `edit = "x"`, and two actions can change places. That only worked for
   some actions, and never for two that change places.

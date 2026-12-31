@@ -15,12 +15,12 @@ use super::test_support::*;
 use crate::domain::dispatch::{Dispatch, SavedProgress};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AutoReview, AutoReviewStep, Away, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
-    DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
-    FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop, Item, ItemEvent, ItemFinalize,
-    ItemKind, ItemReview, Message, Presence, QueueChoice, QueuedStart, ReviewStages, ReviewState,
-    Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState, StageState,
-    StartState, Status, StopCause, Value,
+    AGENT_QUEUED, AutoReview, AutoReviewStep, Away, BlockedBy, CfdPoint, CheckRound, CheckState,
+    Completion, DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind,
+    FinalizeState, FollowUp, FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop, Item,
+    ItemEvent, ItemFinalize, ItemKind, ItemReview, Message, Presence, QueueChoice, QueuedStart,
+    ReviewStages, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress,
+    SprintSnapshot, SprintState, StageState, StartState, Status, StopCause, Value,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -119,6 +119,7 @@ fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     overlay.reviews = view.reviews.clone();
     overlay.finalizes = view.finalizes.clone();
     overlay.checks = view.checks.clone();
+    overlay.acceptances_ahead = view.acceptances_ahead.clone();
     overlay.auto_reviews = view.auto_reviews.clone();
     overlay.completions = view.completions.clone();
     overlay.changes = view.changes.clone();
@@ -852,6 +853,17 @@ fn items_in_review(screens: &mut Screens) {
             ..check_round(CheckState::Pending)
         };
         view.checks.insert(1, round);
+    });
+    in_review("checks queued".to_string(), &|view| {
+        let round = CheckRound {
+            ahead: Some(2),
+            ..check_round(CheckState::Pending)
+        };
+        view.checks.insert(1, round);
+        view.agent_status.insert(1, AGENT_QUEUED.to_string());
+    });
+    in_review("the checks of its acceptance queued".to_string(), &|view| {
+        view.acceptances_ahead.insert(1, 2);
     });
     in_review("checks never ran".to_string(), &|view| {
         let round = CheckRound {

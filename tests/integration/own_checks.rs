@@ -540,11 +540,19 @@ fn an_agent_that_got_the_approval_for_it_is_not_refused() {
     let error = board.fails(&["item", "check", "S-1"]);
     assert!(error.contains("S-1 is Blocked"), "a human: {error}");
 
+    fs::write(&board.log, "").expect("forget the calls so far");
     let mut check = board.command(&["item", "check", "S-1"]);
     let check = check.env("HERDR_PANE_ID", PANE).output();
     succeeded(check.expect("item check"));
     assert_eq!(board.show()["item"]["status"], "in_progress");
     assert_eq!(board.round()["state"], "passed");
+    let calls = fs::read_to_string(&board.log).expect("the log");
+    let badge = format!("pane report-metadata {PANE} ");
+    let is_current = |call: &str| call.contains(&badge) && call.contains("status=in_progress");
+    assert!(
+        calls.lines().any(is_current),
+        "the badge follows at once: {calls}"
+    );
 }
 
 #[test]

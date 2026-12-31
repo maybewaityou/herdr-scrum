@@ -40,12 +40,12 @@ pub mod verdict;
 pub use absence::{AWAY, Absence, Away, AwayPayload};
 pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
-    AGENT_CHECKING, AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, ItemChecks,
-    agent_settles_in, agent_sync_transition, waits_for_checks,
+    AGENT_CHECKING, AGENT_GONE, AGENT_QUEUED, AGENT_WORKING, AgentStatus, AgentSyncDecision,
+    ItemChecks, agent_settles_in, agent_sync_transition, waits_for_checks,
 };
 pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
-pub use base_branch::{ReceivedBase, SentBase};
+pub use base_branch::{MachineCommits, NotFollowed, ReceivedBase, SentBase, not_followed};
 pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
 pub use completion::{Completion, REPORT, ReportPayload, ReportedCheck};

@@ -141,7 +141,7 @@ Agent [在另一台机器上](#让-agent-在另一台机器上工作)的工作�
 - 工作项按同样的规则[跟随 Agent](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。卡片、详情、`standup` 和[轮到你的数量](board.zh-CN.md#轮到你)都以此为准。
 - 那里的 Agent 需要你时,通知会写明在哪台机器上:`S-12 needs you: its agent on mini is Waiting for Approval`;它运行了 `item block` 时是 `S-12 needs you: blocked (on mini) · which key?`。[Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) 的提醒也一样,每日站会里写作 `S-12 (blocked, on mini)`。要到那台机器的 Herdr 里答复它。在主机上就能处理的事(例如合并失败)不写机器;[收回](#收回工作项)以后的工作项也不再写。
 - 只以那台机器说的为准。主机的 Herdr 里没有这个 Agent,不说明任何问题。那台机器说 Agent 已经退出时,工作项才会进入 Review,并标明没有完工报告。
-- 那里的 Agent 在等工作项的校验时,主机的看板上写`工作中`:只有那台机器知道校验在运行。
+- 那里的 Agent 在等工作项的校验时,主机的看板上写`工作中`:只有那台机器知道校验在运行,还是在那里[排队](review-and-merge.zh-CN.md#校验队列check-queue)。
 - 那台机器离线时,工作项保持原样。它一恢复,工作项就会跟上那里发生的事。迟到的消息不会推翻更晚的消息。
 
 ## 共享看板
@@ -265,28 +265,32 @@ git update-index --no-skip-worktree config.local
 git update-index --no-assume-unchanged config.local
 ```
 
-**文件写到一半失败时,**例如磁盘满了,或者 Git LFS 断了网,所有内容都会恢复原样,一分钟后再试。你在这期间改的内容不会动。如果有文件连恢复也失败了,原因里会说明那不是你的改动,并给出用 `git stash` 把它们收起来的命令。
+**文件写到一半失败时,**例如磁盘满了,或者 Git LFS 断了网,所有内容都会恢复原样,一分钟后再试。你在这期间改的内容不会动。如果有文件连恢复也失败了,原因里会说明那不是你的改动,并给出用 `git stash` 把它们收起来的命令。暂存区里已经删除了其中某个文件时,这条命令也能用;文件名里有空格时也一样。
 
 <a id="interrupted"></a>**写文件时进程被结束,**或者电脑关机、断电,下一次会先把写了一半的内容恢复原样,再照常跟上,你不用做任何事。在那之前,Git 可能因为 `index.lock` 存在而拒绝在这个检出里提交。
 
 - 中断以后你改过的文件保持原样。原因里会列出它们,因为其中可能也有新版本的内容。提交、贮藏或撤销这些改动以后,分支就会跟上。
-- 如果你在这期间去了别的提交,旧文件不会写到那里。原因里会列出新版本留下的文件。
+- 如果你在这期间去了别的提交,旧文件不会写到那里。原因里会列出新版本留下的文件;你在那期间改过的文件不算在内,它们仍是你未提交的改动。
 - 正在做什么,记在这个检出的 Git 目录里的 `scrum-follow` 文件中,做完就删除。这个文件损坏或来自别的版本时,什么都不会恢复,原因里会写明。
+- Git 目录里的 `scrum-half-written-<提交>` 和 `scrum-interrupted-<提交>` 文件记着某个提交留下的内容。分支跟上以后,其他提交留下的会被删掉;停在当前提交、文件仍然不同的那一份保留。
+- 进程被结束的那一次还可能在 `.git/objects` 里留下 `tmp_objdir-scrum-*` 目录。下一次跟上时,如果已经没有进程在用它,就会把它删掉,不用等 `git gc`;别的目录不动。
 
 **Git 卡住时。** 为了更新分支,要先让 Git 锁住它。Git 10 秒没有回答就会被停下,不留下任何锁;`hub follow` 和 `hub status` 会写明原因,一分钟后再试。只有分支还在原来的提交上时,才会恢复旧文件。如果分支其实已经有了新的提交,新文件就留着,你在它们之后又提交了内容时也一样。如果分支在别的地方,新文件也留着,原因里会写明分支在哪里、这些文件来自哪个提交。
 
 有时一次更新本来就很久,例如在等同一个仓库里的合并,或者 Git LFS 很慢。它结束以前,别的更新都开始不了,所以超过 3 分钟时,`hub status` 会写明是哪个进程、怎样结束它。结束它没有坏处:[下一次会收拾好](#interrupted)。
 
-**每台机器到了哪里。** 在主机上,`hub status` 按各台机器告诉它的情况,列出所有加入了这块看板的机器:
+**每台机器到了哪里。** 在主机上,`hub status` 按各台机器告诉它的情况,列出所有加入了这块看板的机器,`--json` 里也有同样的内容。分支没有跟上时,它会写明是哪台机器、哪个分支、落后多少、为什么没有跟上以及在那台机器上该怎么做;这些由机器发来的代码翻译而来:
 
 ```console
   shared boards:
     demo  last copy 12m ago
           main on air: up to date
-          main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why
+          main on mini: 1 commit behind; the checkout has uncommitted changes: /Users/me/demo has uncommitted changes; commit, stash or undo them on mini
 ```
 
-具体原因只有那台机器知道,要在那里查看:
+`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。
+
+加入看板的机器自己也显示原因:
 
 ```console
   joined boards:
@@ -381,7 +385,7 @@ herdr-scrum item start S-20 S-21 --queue --anywhere       # 不管怎样设置,�
 
 - 它总有自己的 worktree,不管那里的 `workspace_mode` 是什么,并从主机指定的提交开始。那个克隆的 `main` 分支[比较旧](#每台机器上的基础分支)也没关系。Agent 最后合并的是 `hub/main`,也就是从主机来的内容。
 - 几个工作项会同时启动,各有自己的标签页。其中一个 setup 很慢或者失败,不会耽误其他几个;那里的 WIP 上限也不会。
-- 完成定义(DoD)、校验的时限、语言和 setup 命令都来自主机。只有 `[agent_args]` 和自定义的任务简报用那台电脑自己的。
+- 完成定义(DoD)、校验的时限、语言和 setup 命令都来自主机。只有 `[agent_args]`、自定义的任务简报和[最多同时校验几个工作项](review-and-merge.zh-CN.md#校验队列check-queue)用那台电脑自己的。
 - 如果 setup 在那里要用别的命令,把它写进那台电脑的[配置](configuration.zh-CN.md),放在这块看板的名称下面。这时用它,不用主机的。那里为所有看板写的 setup 不起这个作用:
 
   ```toml
@@ -429,6 +433,8 @@ Agent 在另一台机器上工作时,主机每隔几分钟就会得到它的进�
 ```console
   progress:    saved as of 14:05, with what was not committed
 ```
+
+在另一台机器的看板副本上,详情和 `item show` 不显示这一行:存下的进度只在主机上。
 
 - 有变化时才发送,最多每两分钟一次。
 - **Agent 不会察觉。** 它的分支、文件和暂存的内容都不变,也不会运行 Git 的 hook。

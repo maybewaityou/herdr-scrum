@@ -621,12 +621,16 @@ move to Review. All its checks together keep the machine busy for minutes, so th
    resolve conflicts.
 3. Run `herdr-scrum item check S-12` once instead of the listed check commands. It runs
    them in the item's checkout and records the results for its commit. Raise the timeout
-   of your tool: a run that is stopped has no result.
+   of your tool: a run that is stopped has no result. If it says `waiting for other checks
+   on this computer: 2 ahead`, let it wait: a run that is stopped loses its place.
 4. If it exits with an error, fix that, commit and run it again. If it warns that the
    results do not count, commit and run it again as well. If the error says that the checks
    `have no result`, somebody has moved or reported the item meanwhile: do what it says
    instead. If it says that the item's branch `has no worktree here`, you have left that
-   branch: go back to it. Once it passes without a warning, report.
+   branch: go back to it. If it says that its worktree is on another branch or a detached
+   HEAD, run the `git -C ... switch ...` command it gives. If a deleted worktree was created
+   again and the warning says so, what was not committed is gone. Once it passes without a
+   warning, report.
 
 In `shared` and `per-item` mode, run each listed check command yourself instead: without a
 commit, a result cannot be recorded for later.

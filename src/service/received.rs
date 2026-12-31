@@ -180,8 +180,15 @@ pub(super) fn take_turn(
         && let Ok(repo) = start_queue::repository(board)
         && let Ok(commits) = commits_of(repo, &dispatch.start.base.branch)
     {
+        let not_followed =
+            crate::service::base_branches::not_followed_now(store, &dispatch.board, repo);
         let main_machine = (dispatch.board.as_str(), dispatch.main_machine.as_str());
-        let has = has(main_machine, &commits, Some(&dispatch.id));
+        let has = has(
+            main_machine,
+            &commits,
+            Some(&dispatch.id),
+            not_followed.as_ref(),
+        );
         let told = store.in_one_transaction(|handling| {
             handling.lacks_commits(dispatch, queued.id, &has, &note)
         });
@@ -442,7 +449,8 @@ mod tests {
         start.check_timeout_secs = 77;
         let settings = "[worktree]\nsetup = \"of all boards\"\nsetup_timeout_secs = 9\n\
                         [agent_args]\nclaude = [\"--yes\"]\n\
-                        [dod]\nitems = [{ text = \"here\" }]\nenforce = \"block\"\n";
+                        [dod]\nitems = [{ text = \"here\" }]\nenforce = \"block\"\n\
+                        max_running = 3\n";
         let of = |more: &str, start: &StartPayload| {
             let config: Config = toml::from_str(&format!("{settings}{more}")).expect("settings");
             config_for(&clones.store, &config, &clones.board, start).expect("read")
@@ -456,6 +464,11 @@ mod tests {
         assert_eq!(of_mac.agent_language.as_deref(), Some("zh"));
         assert_eq!(of_mac.dod_for(slug).items, start.definition_of_done);
         assert_eq!(of_mac.dod_for(slug).timeout_secs, Some(77));
+        assert_eq!(
+            of_mac.max_running_checks(),
+            Some(3),
+            "that of this computer"
+        );
         assert_eq!(of_mac.agent_args["claude"], ["--yes"]);
 
         for name in ["demo", "demo-2"] {

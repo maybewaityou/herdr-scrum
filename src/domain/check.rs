@@ -7,7 +7,8 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckState {
-    /// Requested, but no process runs the checks yet.
+    /// Requested, but no process runs the checks yet. One may wait for its turn to do so, see
+    /// [`CheckRound::ahead`].
     Pending,
     Running,
     Passed,
@@ -58,7 +59,7 @@ pub struct CheckRound {
     pub item_id: i64,
     pub state: CheckState,
     pub requested_at: String,
-    /// When some process set out to open the tab for this round.
+    /// When some process set out to open the tab for this round, or to run it without one.
     pub opened_at: Option<String>,
     pub workspace_id: Option<String>,
     pub tab_id: Option<String>,
@@ -67,6 +68,9 @@ pub struct CheckRound {
     pub commit: Option<String>,
     pub note: Option<String>,
     pub finished_at: Option<String>,
+    /// How many runs are before this one in the Check Queue of this computer, those that go on
+    /// included. `None` unless it waits there. The database does not know it.
+    pub ahead: Option<u32>,
 }
 
 impl CheckRound {
@@ -77,10 +81,41 @@ impl CheckRound {
     /// it in the same words.
     pub const WORKTREE_GONE: &str =
         "{} cannot be checked: its branch has no worktree here; open it again with `{}`";
+    /// The item, and the command that switches its worktree back to its branch. Nothing was
+    /// changed: the directory may hold somebody's work.
+    pub const WORKTREE_ELSEWHERE: &str = "{}: its worktree is on another branch or a detached HEAD; switch back to the item's \
+         branch in it with `{}`";
+    /// The item, the locked worktree, the lock reason and the command that unlocks it.
+    pub const WORKTREE_LOCKED: &str = "{}: its worktree {} is locked ({}), so its registration stays; unlock it with `{}` if \
+         the directory is gone";
+    /// The same for a lock without a reason.
+    pub const WORKTREE_LOCKED_NO_REASON: &str = "{}: its worktree {} is locked, so its registration stays; unlock it with `{}` if the \
+         directory is gone";
+
+    /// Whether some process has taken it on: to open a tab for it, to wait for its turn or to
+    /// run the checks. That process may be gone since.
+    pub fn is_under_way(&self) -> bool {
+        match self.state {
+            CheckState::Pending => self.opened_at.is_some(),
+            CheckState::Running => true,
+            CheckState::Passed | CheckState::Failed | CheckState::Cancelled => false,
+        }
+    }
+
+    /// [`CheckState::label`], unless it waits in the Check Queue.
+    pub fn label(&self) -> &'static str {
+        match self.ahead {
+            Some(_) => "queued to be checked",
+            None => self.state.label(),
+        }
+    }
 
     /// What there is to know besides the label, if anything: a template that
     /// the TUI translates, and the value for its `{}`.
     pub fn detail(&self) -> Option<(&'static str, String)> {
+        if let Some(ahead) = self.ahead {
+            return Some(("{} ahead", ahead.to_string()));
+        }
         match self.state {
             CheckState::Pending if self.opened_at.is_none() => {
                 Some(("the next sync starts them", String::new()))
@@ -105,4 +140,53 @@ impl CheckRound {
 /// A commit id as people read it.
 pub fn short_commit(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn round(state: CheckState) -> CheckRound {
+        CheckRound {
+            id: 1,
+            item_id: 1,
+            state,
+            requested_at: "2026-12-31T00:00:00Z".to_string(),
+            opened_at: Some("2026-12-31T00:00:00Z".to_string()),
+            workspace_id: None,
+            tab_id: Some("w1:t2".to_string()),
+            commit: None,
+            note: None,
+            finished_at: None,
+            ahead: None,
+        }
+    }
+
+    #[test]
+    fn a_round_in_the_queue_says_that_and_not_that_it_runs() {
+        let mut waiting = round(CheckState::Pending);
+        assert_eq!(waiting.label(), "checking");
+        assert_eq!(waiting.detail(), Some(("tab {}", "w1:t2".to_string())));
+        waiting.ahead = Some(2);
+        assert_eq!(waiting.label(), "queued to be checked");
+        assert_eq!(waiting.detail(), Some(("{} ahead", "2".to_string())));
+    }
+
+    #[test]
+    fn a_round_is_under_way_once_a_process_has_taken_it_on() {
+        assert!(round(CheckState::Pending).is_under_way());
+        assert!(round(CheckState::Running).is_under_way());
+        let nobody = CheckRound {
+            opened_at: None,
+            ..round(CheckState::Pending)
+        };
+        assert!(!nobody.is_under_way());
+        for over in [
+            CheckState::Passed,
+            CheckState::Failed,
+            CheckState::Cancelled,
+        ] {
+            assert!(!round(over).is_under_way(), "{over:?}");
+        }
+    }
 }
