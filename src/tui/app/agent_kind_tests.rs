@@ -23,6 +23,8 @@ fn open(dir: &Path) -> App {
     let mut store = Store::open(&dir.join("scrum.db")).expect("open the database");
     let board = store.get_or_create_board("demo", "Demo", None);
     let mut app = App::for_board(store, board.expect("board"), Config::default());
+    // All frames are of the same moment, when a card has only just set out.
+    app.view.animations = false;
     app.reload();
     app
 }
