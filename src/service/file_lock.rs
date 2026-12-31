@@ -54,6 +54,12 @@ impl FileLock {
         Ok(self.0.try_clone()?.into())
     }
 
+    /// The file descriptor that keeps the lock, which a child process can inherit.
+    pub(super) fn raw_fd(&self) -> std::os::unix::io::RawFd {
+        use std::os::unix::io::AsRawFd;
+        self.0.as_raw_fd()
+    }
+
     /// Put `text` into the file in place of what is there, for whoever finds it locked.
     pub(super) fn write(&self, text: &str) -> io::Result<()> {
         let mut file = &self.0;

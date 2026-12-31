@@ -448,6 +448,7 @@ git update-index --no-assume-unchanged config.local
 lost its connection, everything is put back as it was, and it is tried again a minute later. What
 you have changed in the meantime is not touched. If a file cannot be put back either, the reason
 says that it is not a change of yours, and gives the command that puts it aside with `git stash`.
+It also works when one of the files is already deleted in the index, and with spaces in their names.
 
 <a id="interrupted"></a>**If the process is killed while it writes the files,** or the computer goes
 off, the next attempt puts back what was written and then follows as usual. You need not do
@@ -457,10 +458,17 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
   because they can also hold parts of the new version. Commit, stash or undo the changes, and the
   branch follows.
 - If you have gone to another commit in the meantime, no old file is written there. The reason
-  names what is left of the new version.
+  names what is left of the new version, except for files that you have changed since then: those
+  stay as your uncommitted changes.
 - What an attempt is doing is in the file `scrum-follow` in the Git directory of the checkout, until
   it is over. If that file is damaged or from another version, nothing is put back, and the reason
   says so.
+- The files `scrum-half-written-<commit>` and `scrum-interrupted-<commit>` there name what is left
+  for a commit. Once the branch has followed, those of other commits are removed; one for the
+  commit that the branch is at stays as long as its files still differ.
+- A killed attempt may also leave a directory `tmp_objdir-scrum-*` in `.git/objects`. The next
+  attempt removes it when no process uses it any more, without waiting for `git gc`. Other
+  directories stay.
 
 **If Git gets stuck** while the branch is locked for this, it is stopped after 10 seconds, and
 nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a minute later.
