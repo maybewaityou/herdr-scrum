@@ -20,7 +20,7 @@ herdr-scrum --board my-repo item move S-12 review --summary "加了重试;测试
 
 ## 查看改动
 
-在 TUI 中按 `D` 查看工作项改了什么,接受之前先看一眼。看板不自带 diff 查看器,而是在盖住看板的 Herdr 窗格里运行你配置的命令,工作目录是工作项的 worktree。命令结束后回到看板。
+在 TUI 中按 `D` 查看工作项改了什么,接受之前先看一眼。工作项在 Review 时,改动有多大(例如 `+131 -36`)[写在卡片上](board.zh-CN.md#卡片)。看板不自带 diff 查看器,而是在盖住看板的 Herdr 窗格里运行你配置的命令,工作目录是工作项的 worktree。命令结束后回到看板。
 
 ```toml
 [ui]

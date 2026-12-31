@@ -1,14 +1,17 @@
-//! Showing an item's changes with the user's own tool, in a pane over the board.
+//! An item's changes: showing them with the user's own tool, in a pane over the board, and
+//! counting them.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow};
 
-use super::finalize::{git, shell_quote};
+use super::finalize::{git, rev_parse, shell_quote};
 use super::refusal::Refusal;
 use super::start::{expand_prompt_template, worktree_branch};
 use super::worktree::{item_worktree_path, local_branch_exists, started_base_branch};
 use crate::config::{Config, DEFAULT_DIFF_COMMAND};
+use crate::domain::dispatch::Dispatch;
 use crate::domain::{Board, EventKind, Item, ItemFinalize, Status};
 use crate::herdr::Herdr;
 use crate::store::Store;
@@ -49,23 +52,12 @@ fn diff_command(
     let (base, branch) = match merged_commits(store, repo, item)? {
         Some(commits) => commits,
         None => {
-            // What this computer has of the branch before that is older, or nothing.
-            if let Some(dispatch) = &dispatch
-                && dispatch.reported_at.is_none()
-            {
+            if let Some(dispatch) = dispatch.as_ref().filter(|it| is_elsewhere(it)) {
                 let (key, machine) = (item.key.clone(), dispatch.machine.clone());
                 return Err(Refusal::CodeElsewhere { key, machine }.into());
             }
-            let branch = worktree_branch(board, item);
-            if !local_branch_exists(repo, &branch) {
-                return Err(anyhow!(
-                    "{} has no branch {branch}; only items started in worktree mode have changes of their own",
-                    item.key
-                ));
-            }
             let configured = config.base_branch_for(&board.slug);
-            let base = started_base_branch(repo, item, configured.as_deref())?;
-            (base, branch)
+            branches(board, repo, item, configured.as_deref())?
         }
     };
 
@@ -96,6 +88,88 @@ fn diff_command(
         ],
     );
     Ok((cwd, command))
+}
+
+/// Whether the work on an item is still at another Machine. What this computer has of its
+/// branch is older then, or nothing.
+pub fn is_elsewhere(dispatch: &Dispatch) -> bool {
+    dispatch.reported_at.is_none()
+}
+
+/// The Base Branch of an item that is not merged yet, and the branch with its work.
+fn branches(
+    board: &Board,
+    repo: &Path,
+    item: &Item,
+    configured: Option<&str>,
+) -> anyhow::Result<(String, String)> {
+    let branch = worktree_branch(board, item);
+    if !local_branch_exists(repo, &branch) {
+        return Err(anyhow!(
+            "{} has no branch {branch}; only items started in worktree mode have changes of their own",
+            item.key
+        ));
+    }
+    Ok((started_base_branch(repo, item, configured)?, branch))
+}
+
+/// How much an item changes, as `git diff --numstat` counts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changes {
+    pub added: u64,
+    pub removed: u64,
+    /// Also the binary ones, of which no lines are counted.
+    pub files: usize,
+    /// The commits that this is about: the tips of the Base Branch and of the item's branch.
+    pub tips: [String; 2],
+}
+
+/// How much each of `items` changes, by its id: what [`show_diff`] shows by default for an item
+/// that is not merged yet. `configured` is the Base Branch in the settings.
+///
+/// What is `known` is not counted again as long as both branches are where they were. An item
+/// without a branch of its own is left out, and so is one for which Git fails. Git can take as
+/// long as it likes, so nobody should call this who has something else to do.
+pub fn count_changes(
+    board: &Board,
+    items: &[Item],
+    configured: Option<&str>,
+    known: &HashMap<i64, Changes>,
+) -> HashMap<i64, Changes> {
+    let Some(repo) = board.repo_root.as_deref().map(Path::new) else {
+        return HashMap::new();
+    };
+    let count = |item: &Item| {
+        let (base, branch) = branches(board, repo, item, configured).ok()?;
+        let tips = [rev_parse(repo, &base)?, rev_parse(repo, &branch)?];
+        match known.get(&item.id).filter(|known| known.tips == tips) {
+            Some(known) => Some(known.clone()),
+            None => changes_between(repo, tips).ok(),
+        }
+    };
+    let counted = items
+        .iter()
+        .filter_map(|item| Some((item.id, count(item)?)));
+    counted.collect()
+}
+
+fn changes_between(repo: &Path, tips: [String; 2]) -> anyhow::Result<Changes> {
+    let [base, work] = &tips;
+    let listed = git(repo, &["diff", "--numstat", &format!("{base}...{work}")])?;
+    let (mut added, mut removed, mut files) = (0, 0, 0);
+    // One line for each file, such as `131\t36\tsrc/main.rs`. A binary one has `-` for both.
+    for line in String::from_utf8_lossy(&listed).lines() {
+        let mut counts = line.split('\t').map(|count| count.parse().unwrap_or(0));
+        added += counts.next().unwrap_or(0);
+        removed += counts.next().unwrap_or(0);
+        files += 1;
+    }
+    Ok(Changes {
+        added,
+        removed,
+        files,
+        tips,
+    })
 }
 
 /// The two commits that the merge of a Done item joined: the Base Branch before
@@ -252,14 +326,26 @@ mod tests {
         fn merge(&self, args: &[&str]) {
             let worktree = self.start();
             std::fs::write(worktree.join("work.txt"), "mine\n").expect("work");
+            self.commit_work(&worktree);
             let worktree = worktree.to_str().expect("utf-8");
-            self.git(&["-C", worktree, "add", "."]);
-            self.git(&["-C", worktree, "commit", "-q", "-m", "work"]);
             self.commit("theirs.txt");
             self.git(&["-C", worktree, "merge", "-q", "main"]);
             self.git(&[&["merge", "-q"], args, &["scrum/demo/s-1"]].concat());
             self.git(&["worktree", "remove", worktree]);
             self.git(&["branch", "-q", "-D", "scrum/demo/s-1"]);
+        }
+
+        /// Commit all that is in the item's worktree.
+        fn commit_work(&self, worktree: &Path) {
+            let worktree = worktree.to_str().expect("utf-8");
+            self.git(&["-C", worktree, "add", "."]);
+            self.git(&["-C", worktree, "commit", "-q", "-m", "work"]);
+        }
+
+        /// What the item changes, if it was counted with this `known`.
+        fn count(&self, known: &HashMap<i64, Changes>) -> Option<Changes> {
+            let items = std::slice::from_ref(&self.item);
+            count_changes(&self.board, items, None, known).remove(&self.item.id)
         }
 
         /// Commit `file` on `main`.
@@ -337,6 +423,110 @@ mod tests {
         let (_, command) =
             diff_command(&desk.store, &desk.board, &desk.item, &desk.config).expect("command");
         assert_eq!(command, "git diff develop...scrum/demo/s-1");
+    }
+
+    #[test]
+    fn the_count_is_that_of_the_default_diff() {
+        let desk = Desk::new();
+        let lines = |from: usize, to: usize| {
+            let lines = (from..to).map(|line| format!("line {line}\n"));
+            lines.collect::<String>()
+        };
+        let main = desk.repo();
+        std::fs::write(main.join("changed.txt"), lines(0, 20)).expect("write");
+        std::fs::write(main.join("moved.txt"), lines(100, 120)).expect("write");
+        desk.commit("theirs.txt");
+        let worktree = desk.start();
+        let write = |name: &str, bytes: &[u8]| {
+            std::fs::write(worktree.join(name), bytes).expect("write");
+        };
+        write("changed.txt", lines(5, 30).as_bytes());
+        write("新 文件\t.txt", b"one\ntwo\n");
+        write("picture.png", &[0, 1, 2, b'\n', 0]);
+        std::fs::rename(worktree.join("moved.txt"), worktree.join("there.txt")).expect("move");
+        desk.commit_work(&worktree);
+        // Neither of these is a part of it.
+        write("changed.txt", b"not committed\n");
+        desk.commit("later.txt");
+
+        let changes = desk.count(&HashMap::new()).expect("changes");
+        // The added ones are lines 20 to 29 and both of the new file.
+        let counted = (changes.added, changes.removed, changes.files);
+        assert_eq!(counted, (12, 5, 4));
+
+        let (cwd, command) = desk
+            .command("git diff --numstat {base}...{branch}")
+            .expect("command");
+        let listed = process::output(Command::new("sh").args(["-c", &command]).current_dir(cwd));
+        let listed = String::from_utf8(listed.expect("run").stdout).expect("utf-8");
+        let sum = |column: usize| -> u64 {
+            let counts = listed.lines().map(|line| line.split('\t').nth(column));
+            counts.filter_map(|count| count?.parse::<u64>().ok()).sum()
+        };
+        assert_eq!((sum(0), sum(1)), (12, 5), "{listed}");
+        assert_eq!(listed.lines().count(), 4, "{listed}");
+    }
+
+    #[test]
+    fn changes_are_only_counted_again_if_one_of_the_branches_has_moved() {
+        let desk = Desk::new();
+        let worktree = desk.start();
+        let work = |name: &str| {
+            std::fs::write(worktree.join(name), "mine\n").expect("write");
+            desk.commit_work(&worktree);
+        };
+        let counted = |known: &Changes| {
+            let known = HashMap::from([(desk.item.id, known.clone())]);
+            desk.count(&known).expect("changes")
+        };
+        // Nothing is committed yet.
+        let none = desk.count(&HashMap::new()).expect("changes");
+        assert_eq!((none.added, none.removed, none.files), (0, 0, 0));
+
+        // Nobody counts this many, so whoever says so has not counted.
+        let made_up = |changes: &Changes| Changes {
+            added: 1000,
+            ..changes.clone()
+        };
+        assert_eq!(counted(&made_up(&none)), made_up(&none));
+
+        work("one.txt");
+        let one = counted(&made_up(&none));
+        assert_eq!((one.added, one.files), (1, 1));
+        assert_eq!(counted(&made_up(&one)), made_up(&one));
+
+        // What others have done does not count, neither before nor after it is merged.
+        desk.commit("theirs.txt");
+        let behind = counted(&made_up(&one));
+        assert_eq!((behind.added, behind.files), (1, 1));
+        desk.git(&["-C", &worktree.to_string_lossy(), "merge", "-q", "main"]);
+        let merged = counted(&made_up(&behind));
+        assert_eq!((merged.added, merged.files), (1, 1));
+        work("two.txt");
+        assert_eq!(counted(&made_up(&merged)).added, 2);
+    }
+
+    #[test]
+    fn changes_that_cannot_be_counted_are_left_out() {
+        let mut desk = Desk::new();
+        let nothing = HashMap::new();
+        assert_eq!(desk.count(&nothing), None, "it has no branch");
+        desk.start();
+        let known = desk.count(&nothing).expect("changes");
+        let known = HashMap::from([(desk.item.id, known)]);
+
+        desk.item.base_branch = Some("gone".to_string());
+        assert_eq!(desk.count(&known), None, "it has no Base Branch");
+        // A history of its own has nothing in common with the branch.
+        desk.git(&["checkout", "-q", "--orphan", "apart"]);
+        desk.git(&["commit", "-q", "--allow-empty", "-m", "apart"]);
+        desk.item.base_branch = Some("apart".to_string());
+        assert_eq!(desk.count(&known), None, "Git cannot compare them");
+        desk.item.base_branch = None;
+        std::fs::remove_dir_all(desk.repo()).expect("remove");
+        assert_eq!(desk.count(&known), None, "the repository is gone");
+        desk.board.repo_root = None;
+        assert_eq!(desk.count(&known), None, "the board never had one");
     }
 
     #[test]

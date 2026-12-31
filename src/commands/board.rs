@@ -165,6 +165,7 @@ fn run_loop(
         changed |= app.poll_start_results();
         changed |= app.poll_planner_results();
         changed |= app.poll_left_boards();
+        changed |= app.poll_changes();
         changed |= app.reload_if_changed();
         changed |= app.view.advance_to(Timestamp::now());
         if app.take_loss() {

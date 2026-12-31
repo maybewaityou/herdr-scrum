@@ -111,6 +111,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             }
             None => {}
         }
+        if let Some(changes) = changes_text(view, item) {
+            lines.extend(field("changes", &changes, plain));
+        }
         if let Some(outcome) = review_text(view, item.id) {
             let text = with_note(outcome);
             lines.extend(field("review", &text, plain));
@@ -461,6 +464,9 @@ pub(super) fn draw_item_detail(
     if let Some(base) = &item.base_branch {
         lines.extend(field("base branch", base));
     }
+    if let Some(changes) = changes_text(view, item) {
+        lines.extend(field("changes", &changes));
+    }
     if let Some(accepted) = accepted_text(&detail.events) {
         lines.extend(field("accepted", &accepted));
     }
@@ -603,6 +609,16 @@ fn arrived_report_text(view: &BoardView, item_id: i64) -> Option<(String, bool)>
     Some(match &report.problem {
         Some(problem) => (problem.clone(), true),
         None => (fill(TAKEN_IN_NOW, &[&report.machine]), false),
+    })
+}
+
+/// How much an item in Review changes.
+fn changes_text(view: &BoardView, item: &Item) -> Option<String> {
+    let changes = view.changes_of(item)?;
+    let lines = format!("+{} -{}", changes.added, changes.removed);
+    Some(match changes.files {
+        1 => fill("{} in 1 file", &[lines]),
+        files => fill("{} in {} files", &[lines, files.to_string()]),
     })
 }
 
@@ -2034,6 +2050,49 @@ mod tests {
             screen(&view).contains("base branch  develop"),
             "detail overlay"
         );
+    }
+
+    #[test]
+    fn both_detail_views_show_how_much_an_item_in_review_changes() {
+        let mut view = sample_view();
+        view.selected_col = 4; // Review
+        view.items[0].status = Status::Review;
+        let shown = |view: &mut BoardView, locale| {
+            TEST_LOCALE.set(Some(locale));
+            let panel = panel(view).join("\n");
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(view, 60);
+            view.item_detail = None;
+            TEST_LOCALE.set(None);
+            // Wide characters take two cells.
+            [panel, overlay].map(|text| text.replace(' ', ""))
+        };
+        let label = |locale| match locale {
+            Locale::En => "changes",
+            Locale::Zh => "改动",
+        };
+        for (files, locale, text) in [
+            (7, Locale::En, "+131-36in7files"),
+            (1, Locale::En, "+131-36in1file"),
+            (7, Locale::Zh, "+131-36，7个文件"),
+            (1, Locale::Zh, "+131-36，1个文件"),
+        ] {
+            let mut changes = changes(131, 36);
+            changes.files = files;
+            view.changes.insert(1, changes);
+            let [panel, overlay] = shown(&mut view, locale);
+            let label = label(locale);
+            assert!(panel.contains(&format!("{label}:{text}")), "{panel}");
+            assert!(overlay.contains(&format!("{label}{text}")), "{overlay}");
+        }
+        view.changes.clear();
+        for text in shown(&mut view, Locale::En) {
+            assert!(!text.contains("changes"), "{text}");
+        }
     }
 
     #[test]

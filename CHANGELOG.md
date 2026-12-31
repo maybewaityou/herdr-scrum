@@ -527,6 +527,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
   database moves to schema v51.
+- A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
+  on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
+  them in the background, and only again once the branch or its Base Branch has moved.
 
 ### Changed
 

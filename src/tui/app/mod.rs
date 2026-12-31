@@ -32,6 +32,7 @@ mod agents;
 mod another_session_tests;
 mod away;
 mod boards;
+mod changes;
 mod dependencies;
 #[cfg(test)]
 mod dispatch_tests;
@@ -98,6 +99,7 @@ pub use self::view::{
 };
 
 use self::agents::StartReport;
+use self::changes::Counting;
 use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
 use self::joined::{Joined, ListedCopies};
@@ -263,6 +265,7 @@ pub struct App {
     /// [`Self::own_board`].
     joined: Option<Box<Joined>>,
     listed_copies: ListedCopies,
+    counting: Counting,
     /// Board id -> a board that was open here before, as the human left it. Only the
     /// one that is open has any. See [`boards`].
     left: HashMap<i64, App>,
@@ -337,6 +340,7 @@ impl App {
             running_build: None,
             joined: None,
             listed_copies: ListedCopies::default(),
+            counting: Counting::default(),
             left: HashMap::new(),
             is_left: false,
             has_arrived: false,
@@ -405,6 +409,7 @@ impl App {
         let sprint = self.view.viewed_sprint();
         let progress = sprint.map(|sprint| self.store.sprint_progress(sprint));
         self.view.progress = progress.transpose()?;
+        self.count_changes();
         Ok(())
     }
 
