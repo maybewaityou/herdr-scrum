@@ -531,9 +531,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   appended, or in the place of `{steps_instructions}`. Agents that work for the board of another
   machine are not asked. The database moves to schema v56.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
-  in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
-  list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
-  database moves to schema v51.
+  in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`△`) and hard (`▲`)
+  items, and the details, the form and the preview of a sprint plan have the word next to the
+  mark. `item list --difficulty` filters by it, and the planner, `item refine` and the skill
+  judge it. The database moves to schema v51.
+- The help (`?`) explains the marks on the cards, such as `⛓`, `◎` and those of the agents, next
+  to the keys. To make room for them, some keys that belong together share a line.
 - Cards in In Progress, Blocked and Review name the kind of agent that works on the item, with a
   mark of its own, and what it is doing, such as `✳ claude · working`. The colour stands for the
   status. The kind is recorded when the agent is started, so it stays after the pane is closed
@@ -905,6 +908,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Definition of Ready and Definition of Done, Automatic Review, notifications, the Merge
   Queue, the Start Queue and handing an item back to its agent. Paths, commands and
   errors from elsewhere stay as they are; the CLI and `--json` keep their English text.
+- The board's own warnings when an agent starts, when an item is dispatched to another
+  machine or when work from another machine is taken in are in Chinese with
+  `[ui] locale = "zh"` too: falling back from worktree mode, files not copied during
+  preparation, other work kept on this computer, a branch that was rewritten, the Hub
+  not having the Dispatch yet, nothing listening for the answer or the Hub, and failures
+  in `sync` and `review finish`. Text quoted from Git, Herdr, the Hub or the system stays
+  as it is; the CLI and `--json` keep their English text.
 - The wheel no longer leaves the column. Fingers on a trackpad never move quite straight, and
   what went sideways changed the column, like `h` and `l`. The wheel now scrolls the column
   under the pointer instead of the current one, or the Details panel, and stops at the ends;

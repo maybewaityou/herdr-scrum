@@ -20,7 +20,9 @@ use super::file_lock::FileLock;
 use super::finalize::git;
 use super::refusal::Refusal;
 use super::shell;
+use super::warnings;
 use crate::config::SetupSettings;
+use crate::domain::Message;
 use crate::process;
 
 /// Names the files to copy, in the syntax of `.gitignore`.
@@ -50,7 +52,7 @@ impl fmt::Display for PreparationStep {
 /// A worktree that is ready for its agent.
 #[derive(Debug, Default)]
 pub(super) struct Prepared {
-    pub warning: Option<String>,
+    pub warning: Option<Message>,
     /// Keeps other starts out of the worktree until it is dropped.
     _claim: Option<FileLock>,
 }
@@ -274,7 +276,7 @@ fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
         })
 }
 
-fn not_copied_warning(worktree: &Path, files: &[PathBuf]) -> Option<String> {
+fn not_copied_warning(worktree: &Path, files: &[PathBuf]) -> Option<Message> {
     const SHOWN: usize = 3;
     if files.is_empty() {
         return None;
@@ -287,10 +289,9 @@ fn not_copied_warning(worktree: &Path, files: &[PathBuf]) -> Option<String> {
     if files.len() > SHOWN {
         names.push(format!("{} more", files.len() - SHOWN));
     }
-    Some(format!(
-        "not copied, because Git does not ignore them in {}: {}",
-        worktree.display(),
-        names.join(", ")
+    Some(warnings::not_copied(
+        &worktree.display().to_string(),
+        &names.join(", "),
     ))
 }
 
@@ -457,7 +458,7 @@ mod tests {
 
         assert_eq!(read(&worktree, ".env"), "secret");
         assert!(!worktree.join("local").exists());
-        let warning = prepared.warning.expect("warning");
+        let warning = prepared.warning.expect("warning").to_string();
         assert!(
             warning.ends_with(": local/a, local/b, local/c, 1 more"),
             "{warning}"

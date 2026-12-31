@@ -496,7 +496,7 @@ fn dispatched(key: &str, warning: Option<&str>) -> (String, Result<DispatchOutco
         setup: None,
         dry_run: false,
         earlier_work: None,
-        warning: warning.map(str::to_string),
+        warning: warning.map(Message::verbatim),
     };
     (key.to_string(), Ok(outcome))
 }

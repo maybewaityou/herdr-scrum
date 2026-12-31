@@ -14,18 +14,14 @@ use super::boards::work_elsewhere;
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
 use super::joined::{joined_label, joined_problem};
-use super::machines::{
-    MACHINE_MARK, chosen_on_card, machine_color, machine_on_card, offline_machines,
-};
+use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
+use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, WAITS, agent_mark, difficulty_mark};
 use super::theme::{
     accent, bar_rest, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
     red, yellow,
 };
 use super::wrap::{clamped_parts, hanging, wrapped};
-use super::{
-    agent_mark, difficulty_mark, fit_count, fit_line, pending_label, points_label, selection_style,
-    step_label,
-};
+use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AGENT_CHECKING, AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize,
@@ -514,12 +510,12 @@ fn card_lines(
     let machine = item.machine.as_ref();
     let machine = machine.map(|name| {
         let color = machine_color(view, name);
-        (MACHINE_MARK, machine_on_card(view, item, name), color)
+        (MACHINE.symbol, machine_on_card(view, item, name), color)
     });
     let machine = machine.or_else(|| {
         let queued = view.queued_starts.get(&item.id)?;
         let (text, color) = chosen_on_card(view, queued)?;
-        Some((MACHINE_MARK, text, color))
+        Some((MACHINE.symbol, text, color))
     });
     let state = |(mark, text, color): (&str, String, Color)| {
         let style = style.fg(color);
@@ -625,18 +621,15 @@ fn card_heading(
         Span::styled(format!("{arrow} "), style.fg(accent())),
         Span::styled(item.key.clone(), style.fg(accent())),
     ]);
-    for (shown, mark, color) in [
-        (view.marked.contains(&item.key), " ✓", green()),
-        (has_open_blockers(view, item), " ⛓", yellow()),
-        (item.goal_item, " ◎", accent()),
-    ] {
-        if shown {
-            heading.push_span(Span::styled(mark, style.fg(color)));
-        }
-    }
-    if let Some(mark) = difficulty_mark(item.difficulty) {
-        heading.push_span(Span::styled(format!(" {mark}"), style.fg(gray())));
-    }
+    let marks = [
+        (view.marked.contains(&item.key), MARKED),
+        (has_open_blockers(view, item), WAITS),
+        (item.goal_item, GOAL),
+    ];
+    let marks = marks.into_iter().filter(|(is_shown, _)| *is_shown);
+    let marks = marks.map(|(_, mark)| mark);
+    let marks = marks.chain(item.difficulty.map(difficulty_mark));
+    heading.extend(marks.map(|mark| mark.behind(style)));
 
     // A narrow column gets a shorter form, never a part of a number. The time is the
     // first to go if even the shortest form has no room for it.
@@ -717,7 +710,7 @@ fn agent_lines(
 /// its colour. What needs the human comes first, where a long card is least likely to be
 /// cut off. `room` is what a line has for all of that.
 fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
-    const WARNING: &str = "⚠ ";
+    const WARNING: &str = NEEDS_YOU.symbol;
     let mut states = Vec::new();
 
     let auto_review = view.auto_review(item);
@@ -2771,25 +2764,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_mark_of_an_agent_takes_one_cell_and_is_no_other_mark_of_a_card() {
-        let kinds = ["claude", "codex", "pi", "omp", "gemini", "cursor"];
-        let marks = kinds.map(agent_mark);
-        assert_eq!(agent_mark("agy"), agent_mark("gemini"));
-        for (at, mark) in marks.into_iter().enumerate() {
-            assert_eq!(
-                Span::raw(mark).width(),
-                2,
-                "{mark}: with the blank after it"
-            );
-            assert_eq!(mark.chars().count(), 2, "{mark}");
-            assert!(!marks[..at].contains(&mark), "{mark}");
-            let icon = mark.trim_end();
-            assert_eq!(Span::raw(icon).width(), 1, "{mark}");
-            assert!(!"▸✓⛓◎▽▲▣⚠●".contains(icon), "{mark}");
-        }
-    }
-
-    #[test]
     fn a_card_without_an_agent_or_a_state_has_at_most_three_lines() {
         let mut view = two_cards();
         view.agent_status.clear();
@@ -3016,12 +2990,12 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_card_marks_what_is_easy_or_hard_and_nothing_else() {
+    fn a_card_marks_how_hard_its_item_is_if_anybody_has_said_that() {
         let mut view = two_cards();
         let marks = [
             (None, "  S-5 ◎  5pt · P1"),
             (Some(Difficulty::Easy), "  S-5 ◎ ▽  5pt · P1"),
-            (Some(Difficulty::Medium), "  S-5 ◎  5pt · P1"),
+            (Some(Difficulty::Medium), "  S-5 ◎ △  5pt · P1"),
             (Some(Difficulty::Hard), "  S-5 ◎ ▲  5pt · P1"),
         ];
         for (difficulty, text) in marks {
@@ -3029,8 +3003,23 @@ pub(super) mod tests {
             assert_eq!(heading(&view, 40), text, "{difficulty:?}");
         }
         // In a narrow column it leaves the numbers their shorter forms.
-        assert_eq!(heading(&view, 16), "  S-5 ◎ ▲ 5pt·P1");
-        assert_eq!(heading(&view, 14), "  S-5 ◎ ▲ 5·P1");
+        for (difficulty, mark) in [(Difficulty::Medium, "△"), (Difficulty::Hard, "▲")] {
+            view.items[0].difficulty = Some(difficulty);
+            for (width, rest) in [
+                (19, "  5pt · P1"),
+                (18, " 5pt·P1"),
+                (16, " 5pt·P1"),
+                (15, " 5·P1"),
+                (14, " 5·P1"),
+                (13, " P1"),
+                (12, " P1"),
+                (11, ""),
+                (9, ""),
+            ] {
+                let text = format!("  S-5 ◎ {mark}{rest}");
+                assert_eq!(heading(&view, width), text, "{width}");
+            }
+        }
     }
 
     #[test]
@@ -3045,7 +3034,7 @@ pub(super) mod tests {
         for (difficulty, english, chinese) in [
             (None, "P1·5pt", "P1·5点"),
             (Some(Difficulty::Easy), "P1·5pt·▽easy", "P1·5点·▽简单"),
-            (Some(Difficulty::Medium), "P1·5pt·medium", "P1·5点·中等"),
+            (Some(Difficulty::Medium), "P1·5pt·△medium", "P1·5点·△中等"),
             (Some(Difficulty::Hard), "P1·5pt·▲hard", "P1·5点·▲困难"),
         ] {
             view.items[0].difficulty = difficulty;
