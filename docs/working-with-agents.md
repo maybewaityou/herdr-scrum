@@ -563,8 +563,9 @@ Each round of work begins without any, so starting an item, returning it for
 [Rework](review-and-merge.md#rework), reopening it and moving it back to Ready clear them. A
 block does not. The Rework message asks the agent to report anew.
 
-An item that this computer works on [for another machine](#items-from-another-machine) has no
-steps: its agent is not asked for them, because they would not reach the board of that machine.
+The agent of an item that this computer works on [for another
+machine](#items-from-another-machine) reports in the same way, and the board of that machine
+[shows it as well](machines.md#while-an-agent-works-on-another-machine).
 
 ## Several Herdr sessions
 

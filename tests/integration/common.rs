@@ -21,7 +21,10 @@ use serde_json::Value;
 
 #[path = "../../src/test_script.rs"]
 mod test_script;
+#[path = "../../src/test_signals.rs"]
+mod test_signals;
 pub use test_script::write_script;
+pub use test_signals::restore_default_handlers;
 
 const FAKE_HERDR: &str = r#"#!/bin/sh
 log="${FAKE_HERDR_LOG:-/dev/null}"
@@ -536,7 +539,9 @@ pub fn add_pane(log: &Path, pane: &str, tab: &str, tokens: &str) {
 
 /// Close a tab or workspace of the fake herdr, as the user would.
 pub fn close_surface(herdr: &Path, log: &Path, kind: &str, id: &str) {
-    let status = Command::new(herdr)
+    let mut command = Command::new(herdr);
+    restore_default_handlers(&mut command);
+    let status = command
         .args([kind, "close", id])
         .env("FAKE_HERDR_LOG", log)
         .stdout(Stdio::null())
@@ -555,7 +560,9 @@ pub fn path_with_git(path: &str) -> String {
         if !cfg!(target_os = "macos") {
             return None;
         }
-        let found = Command::new("xcrun").args(["-f", "git"]).output().ok()?;
+        let mut xcrun = Command::new("xcrun");
+        restore_default_handlers(&mut xcrun);
+        let found = xcrun.args(["-f", "git"]).output().ok()?;
         let git = String::from_utf8(found.stdout).ok()?;
         let dir = git.trim_end().strip_suffix("/git")?;
         found.status.success().then(|| dir.to_string())
@@ -581,6 +588,7 @@ pub fn with_git(program: impl AsRef<OsStr>) -> Command {
     command.envs(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].map(|file| (file, "/dev/null")));
     command.envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "Test")));
     command.envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|name| (name, "t@example.com")));
+    restore_default_handlers(&mut command);
     command
 }
 
@@ -859,6 +867,7 @@ pub fn without_own_steps(command: &mut Command) {
 #[track_caller]
 pub fn output_within(mut command: Command, what: &str) -> Output {
     command.stdin(Stdio::null());
+    restore_default_handlers(&mut command);
     let mut child = command.spawn().expect("start the command");
     let begun = Instant::now();
     loop {
@@ -948,6 +957,7 @@ pub fn open_terminal() -> (File, File) {
 pub fn in_terminal(mut command: Command, terminal: &File) -> Command {
     let handle = || Stdio::from(terminal.try_clone().expect("clone the terminal"));
     command.stdin(handle()).stdout(handle()).stderr(handle());
+    restore_default_handlers(&mut command);
     // SAFETY: both functions may be called between fork and exec, and stdin is open.
     unsafe {
         command.pre_exec(|| {
@@ -1007,4 +1017,26 @@ fn programs_find_the_real_git_after_what_a_test_brings_along() {
     let bin = temp.path().display();
     write_script(temp.path().join("git"), "#!/bin/sh\n");
     assert_eq!(found(&format!("{bin}:{path}")), format!("{bin}/git\n"));
+}
+
+/// A shell that runs a command in the background ignores `INT` and `QUIT`, and `nohup` also
+/// `HUP`. Tests give their children the default handlers back.
+#[test]
+fn the_processes_of_tests_start_with_the_default_signal_handlers() {
+    use std::os::unix::process::ExitStatusExt;
+
+    for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM, libc::SIGQUIT] {
+        let mut command = Command::new("sh");
+        command.args(["-c", &format!("kill -{signal} $$")]);
+        // SAFETY: `signal` may be called between fork and exec.
+        unsafe {
+            command.pre_exec(move || {
+                libc::signal(signal, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+        restore_default_handlers(&mut command);
+        let status = command.status().expect("run sh");
+        assert_eq!(status.signal(), Some(signal), "{signal}");
+    }
 }

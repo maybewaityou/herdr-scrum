@@ -389,7 +389,8 @@ fn an_agent_starts_where_the_main_machine_says_and_works_with_the_data_of_this_c
         assert!(brief.contains(part), "{part}: {brief}");
     }
     assert!(!brief.contains("only here"), "{brief}");
-    assert!(!brief.contains("item steps"), "nobody sees them: {brief}");
+    let steps = "item steps S-1 0/N\n";
+    assert_eq!(brief.matches(steps).count(), 1, "{brief}");
 
     // The agent has all of it from here, and everybody else sees the board of `mac`.
     let show = ["item", "show", "S-1", "--json"];

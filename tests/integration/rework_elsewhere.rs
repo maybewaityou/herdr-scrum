@@ -342,7 +342,8 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
         panic!("{:?}", machines.told_there(AGENT));
     };
     assert!(told.contains("\nthe numbers are wrong\n"), "{told}");
-    assert!(!told.contains("item steps"), "{told}");
+    let steps = "--board demo item steps S-1 0/N\n";
+    assert_eq!(told.matches(steps).count(), 1, "{told}");
     assert_eq!(status(&machines.mini, 1), "in_progress");
     assert_eq!(machines.last("rework")["by"], "human");
     assert_eq!(machines.last("rework")["head"], first);
@@ -367,7 +368,9 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
     for part in ["no tests", "the numbers are wrong", "git merge hub/main"] {
         assert!(brief.contains(part), "{part}: {brief}");
     }
-    assert!(!brief.contains("item steps"), "{brief}");
+    // It has the same name as the one before.
+    let last = machines.told_there(agent).pop().expect("a brief");
+    assert_eq!(last.matches(steps).count(), 1, "{last}");
     machines.pass_on();
     assert_eq!(show(mac, 1)["item"]["agent_name"], json!(agent));
     assert_eq!(status(mac, 1), "in_progress");
@@ -410,6 +413,53 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
     let closed: Vec<_> = closed.collect();
     assert_eq!(closed, ["tab close w1:t2", "workspace close w1"]);
     assert_eq!(machines.mini.notifications(), "");
+}
+
+/// What was said before `mini` had the reason is about the round before, however late it comes.
+#[test]
+fn a_rework_elsewhere_begins_without_the_steps_of_the_round_before() {
+    let machines = Machines::with_agent("");
+    let Machines { hub, mac, mini, .. } = &machines;
+    let steps = |home: &Home| show(home, 1).get("steps").cloned();
+    let all = json!({ "done": 5, "total": 5 });
+    machines.agent_is("working");
+    succeeded(machines.agent(1, &["item", "steps", "S-1", "5/5"]));
+    let commit = machines.commit(1, "work");
+    machines.reported(&commit);
+    assert_eq!(steps(mac), Some(all.clone()));
+    let mut told = vec![json!(["working", all, null])];
+    assert_eq!(hub.told_about("S-1"), told);
+    let kinds = hub.messages().into_iter().map(|message| message.kind);
+    let kinds: Vec<_> = kinds.filter(|it| it == "agent" || it == "report").collect();
+    assert_eq!(kinds, ["agent", "report"]);
+
+    machines.agent_is("idle");
+    mini.ok(&["sync"]);
+    succeeded(mini.tick());
+    machines.return_it("no tests");
+    assert_eq!(steps(mac), None);
+    succeeded(mac.tick());
+    told.push(json!(["idle", all, null]));
+    assert_eq!(hub.told_about("S-1"), told);
+    assert_eq!(steps(mac), None);
+
+    machines.mini_takes_it_up();
+    assert_eq!(steps(mini), None);
+    machines.pass_on();
+    // The agent has yet to pick it up, which `mini` may have said as well by now.
+    let since = hub.told_about("S-1").split_off(told.len());
+    assert_eq!(since[0], json!(["unknown", null, null]));
+    assert!(since.iter().all(|told| told[1].is_null()), "{since:?}");
+    assert_eq!(steps(mac), None);
+
+    machines.agent_is("working");
+    succeeded(machines.agent(1, &["item", "steps", "S-1", "0/2"]));
+    mini.ok(&["sync"]);
+    machines.pass_on();
+    let none = json!({ "done": 0, "total": 2 });
+    let last = hub.told_about("S-1").pop();
+    assert_eq!(last, Some(json!(["working", none, null])));
+    assert_eq!(steps(mac), Some(none));
 }
 
 /// The human has merged `main` into the branch of the item before they return it.

@@ -984,10 +984,10 @@ mod tests {
             );
             assert!(!text(WorkspaceMode::Shared).contains(commit));
 
-            // The board where somebody looks at the item is on another Machine.
+            // The Main Machine is told about them.
             options.hub_base = Some("main".to_string());
-            let again = steps_instructions(&board, &item, Round::Again, &options);
-            assert_eq!(again, "");
+            let from_another_machine = steps_instructions(&board, &item, Round::Again, &options);
+            assert_eq!(from_another_machine, again);
         }
     }
 

@@ -8,6 +8,7 @@ use crate::store::{Store, StoreError};
 use super::badges::{refresh_item_badges, refresh_workspace_summary};
 use super::finalize::own_command;
 use super::start::StartOptions;
+use super::steps_back;
 
 /// Take down how far the agent of an item In Progress says that it has come. That changes neither
 /// the status nor the history of the item, unless its agent had to get approval for this.
@@ -22,6 +23,7 @@ pub fn report_steps(
 ) -> Result<Item, StoreError> {
     let before = store.get_item(board.id, key)?;
     let item = store.report_steps(board.id, key, steps, caller_pane)?;
+    steps_back::wake(store, item.id);
     if before.is_some_and(|before| before.status != item.status) {
         // The next sync finds nothing to change, so it would leave the badges as they are.
         let herdr = Herdr::new();
@@ -43,18 +45,12 @@ pub(super) enum Round {
 
 /// The `{steps_instructions}` of a task brief for an agent that works on `item` as `options` say,
 /// and the same for a Rework message.
-///
-/// Empty for an item that another Machine has dispatched to this computer: the Steps would stay
-/// here, where nobody looks for them.
 pub(super) fn steps_instructions(
     board: &Board,
     item: &Item,
     round: Round,
     options: &StartOptions,
 ) -> String {
-    if options.hub_base.is_some() {
-        return String::new();
-    }
     let (scrum, slug, key) = (own_command(), &board.slug, &item.key);
     let command = format!("{scrum} --board {slug} item steps {key} 0/N");
     if options.language.is_chinese() {

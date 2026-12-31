@@ -34,7 +34,7 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
 
     let mut store = Store::open_default().context("open scrum database")?;
     loop {
-        let sync = sync_agents(&mut store, &herdr, &boards)?;
+        let sync = sync_agents(&mut store, &herdr, config, &boards)?;
         let mut settles_in = None;
         for (board, changes) in boards.iter().zip(sync.boards) {
             let changes = changes?;

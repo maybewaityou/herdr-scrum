@@ -11,8 +11,8 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, herdr_scrum, open_workspace, path_with_git, track_workspaces, wait_until,
-    write_config, write_script,
+    fake_herdr, herdr_scrum, open_workspace, path_with_git, restore_default_handlers,
+    track_workspaces, wait_until, write_config, write_script,
 };
 
 /// Stands in for `launchctl` and `systemctl`: remembers whether the timer (`loaded`) and
@@ -159,6 +159,7 @@ impl Home {
     /// Start a job as the scheduler does.
     pub fn start(&self, job: &Job) -> Command {
         let mut command = Command::new(&job.command[0]);
+        restore_default_handlers(&mut command);
         command
             .args(&job.command[1..])
             .current_dir("/")
