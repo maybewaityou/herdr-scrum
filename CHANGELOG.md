@@ -599,7 +599,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   machine sends at most one message in ten seconds because of them. If one of the two machines has
   an older version, the item looks as before. The database moves to schema v64.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
-  in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`△`) and hard (`▲`)
+  in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`◐`) and hard (`▲`)
   items, and the details, the form and the preview of a sprint plan have the word next to the
   mark. `item list --difficulty` filters by it, and the planner, `item refine` and the skill
   judge it. The database moves to schema v51.
@@ -967,6 +967,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   of an item, a Base Branch that follows, or the removal of what a finished item has left.
 - Checkouts that were not deleted to the end (`*-ahead-<number>.removed`) are deleted by the next
   sync, also those that an earlier version has left.
+- With `[finalize] prepare_ahead = true`, when the Finalizer of the first item stopped without
+  a result or waited for you, the history of the next item said `main has new commits` even
+  though the first item was simply not merged. It now says which item was not merged, as in
+  `S-1 was not merged`. `main has new commits` is only written when the Base Branch really got
+  other commits than the first item brought.
 - A reason why a Base Branch did not follow becomes one line only at line breaks and the
   whitespace around them, so a `git -C` command in it keeps a path with two spaces in a row.
   The reason that a joined machine shows for its own branch in `hub status` is on one line

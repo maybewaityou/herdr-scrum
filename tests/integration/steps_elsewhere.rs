@@ -19,8 +19,10 @@ use crate::watch::Home;
 
 /// A check that goes on while `hold-NAME` is in the home directory.
 fn slow(name: &str) -> String {
+    let tests = std::process::id();
     format!(
-        "touch \"$HOME/begun-{name}\"; while test -f \"$HOME/hold-{name}\"; do sleep 0.02; done"
+        "touch \"$HOME/begun-{name}\"; while test -f \"$HOME/hold-{name}\" && \
+         kill -0 {tests} 2>/dev/null; do sleep 0.02; done"
     )
 }
 

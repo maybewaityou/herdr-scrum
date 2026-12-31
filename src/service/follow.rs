@@ -1184,7 +1184,7 @@ mod tests {
     use crate::service::bundle::tests::{commit, everything_in, git, identify, path};
     use crate::service::bundle::{Bundle, Destination, directory_in, pack, receive};
     use crate::service::held_branch::tests::{OtherGit, use_an_old_git, use_git};
-    use crate::test_script::write_script;
+    use crate::test_script::{while_test_runs, write_script};
 
     /// The Main Machine, and another one whose `main` is to follow the one there.
     pub(super) struct Machines {
@@ -1853,9 +1853,12 @@ mod tests {
         let here = &machines.here;
         let new = machines.merge_there();
         // It says nothing when it fails to do that in time, and then the branch is not moved.
-        let script = "#!/bin/sh\ngit \"$@\" >/dev/null 2>&1\nexec sleep 600\n";
+        let test_runs = while_test_runs(machines.dir.path());
+        let script = format!(
+            "#!/bin/sh\ngit \"$@\" >/dev/null 2>&1\nwhile {test_runs}; do sleep 0.05; done\n"
+        );
         process::with_enough_time(|limit| {
-            let _git = use_git(machines.dir.path(), script, limit);
+            let _git = use_git(machines.dir.path(), &script, limit);
             match fast_forward(here, "main") {
                 Ok(outcome) => assert_eq!(outcome, FastForward::Advanced(2)),
                 Err(error) => {
