@@ -75,15 +75,15 @@ pub(super) mod test_support;
 
 pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{
-    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkField, LinkForm,
-    MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive, PendingUnplan,
-    PromptForm, RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField, SprintEditForm,
-    SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
+    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, DropdownTarget, LinkField,
+    LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive,
+    PendingUnplan, PromptForm, RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField,
+    SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
 };
 // Only the UI tests name these directly.
 pub use self::away::AwayDialog;
 #[cfg(test)]
-pub use self::forms::{DropdownTarget, PlannedOutcome, PlannedStart, SprintChoice};
+pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::take_back::TakeBackDialog;
