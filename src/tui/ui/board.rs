@@ -1180,7 +1180,7 @@ fn rework_label(current: &CurrentRework, room: usize) -> String {
             (bare.clone(), bare, tr("rework").to_string())
         }
         (_, Some(kind)) => (
-            fill("returned {}× · {}", &[&number, kind]),
+            fill("returned {}× · {}", &[number.as_str(), kind]),
             fill("returned {}×", &[&number]),
             fill("{}×", &[&number]),
         ),
