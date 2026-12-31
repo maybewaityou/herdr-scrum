@@ -477,9 +477,10 @@ fn a_board_stays_while_a_text_is_open_in_an_editor() {
     desk.leave_text("demo");
     let (opened, done) = (desk.path("opened"), desk.path("done"));
     let waits = format!(
-        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done",
+        "touch '{}'; while [ ! -e '{}' ] && {test_runs}; do sleep 0.05; done",
         opened.display(),
-        done.display()
+        done.display(),
+        test_runs = while_test_runs(&desk.path("")),
     );
     let mut editing = desk.edit("demo", false, &waits);
     editing.stderr(Stdio::null());

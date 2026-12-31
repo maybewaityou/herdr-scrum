@@ -220,11 +220,15 @@ mod tests {
 
     #[test]
     fn a_shell_that_does_not_come_to_an_end_is_stopped() {
-        let startup = "echo $$ >~/pid; sleep 60 & echo $! >~/child; sleep 60";
+        let tests = std::process::id();
+        let startup = format!(
+            "echo $$ >~/pid; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & \
+             echo $! >~/child; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done"
+        );
         let pids = with_enough_time(|limit| {
             let home = tempfile::tempdir().expect("tempdir");
 
-            let answer = ask_bash(home.path(), startup, limit);
+            let answer = ask_bash(home.path(), &startup, limit);
 
             // A shell that was waited for would end after its sleep without an answer, which
             // is another error.
@@ -243,9 +247,13 @@ mod tests {
     #[test]
     fn what_a_startup_file_leaves_running_is_stopped() {
         let home = tempfile::tempdir().expect("tempdir");
-        let startup = "sleep 60 & echo $! >~/child; export PATH=/mine:$PATH";
+        let tests = std::process::id();
+        let startup = format!(
+            "while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & \
+             echo $! >~/child; export PATH=/mine:$PATH"
+        );
 
-        let path = ask_bash(home.path(), startup, LONG).expect("a PATH");
+        let path = ask_bash(home.path(), &startup, LONG).expect("a PATH");
 
         assert!(path.to_string_lossy().starts_with("/mine:"), "{path:?}");
         assert_gone(pid_in(&home.path().join("child")).expect("it ran"));

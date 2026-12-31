@@ -592,10 +592,14 @@ mod tests {
     #[test]
     fn processes_run_at_the_same_time() {
         let dir = tempfile::tempdir().expect("tempdir");
+        let tests = std::process::id();
         let meet = |name: &str| {
-            let script = "touch $0; for _ in $(seq 600); do \
-                          [ -e a ] && [ -e b ] && [ -e c ] && exit 0; sleep 0.1; done; exit 1";
-            let mut command = sh(script);
+            let script = format!(
+                "touch $0; for _ in $(seq 600); do \
+                 [ -e a ] && [ -e b ] && [ -e c ] && exit 0; \
+                 kill -0 {tests} 2>/dev/null || exit 1; sleep 0.1; done; exit 1"
+            );
+            let mut command = sh(&script);
             command.arg(name).current_dir(dir.path());
             command
         };
@@ -618,10 +622,13 @@ mod tests {
     fn a_detached_process_is_on_its_own_and_leaves_nothing_behind() {
         let dir = tempfile::tempdir().expect("tempdir");
         // Its output would have to go somewhere, and it cannot wait for any input.
-        let script =
-            "echo out; cat; echo $$ >new; mv new pid; until [ -e go ]; do sleep 0.01; done";
+        let test_runs = crate::test_script::while_test_runs(dir.path());
+        let script = format!(
+            "echo out; cat; echo $$ >new; mv new pid; \
+             until [ -e go ]; do {test_runs} || break; sleep 0.01; done"
+        );
         let started = Instant::now();
-        start_detached(sh(script).current_dir(dir.path())).expect("start");
+        start_detached(sh(&script).current_dir(dir.path())).expect("start");
         let pid = loop {
             if let Some(pid) = pid_in(&dir.path().join("pid")) {
                 break pid;
@@ -676,12 +683,16 @@ mod tests {
 
     #[test]
     fn at_the_limit_it_is_killed_even_if_a_child_keeps_the_pipes() {
-        let script = "sleep 30 & echo $! >child; echo $$ >pid; exec sleep 30";
+        let tests = std::process::id();
+        let script = format!(
+            "while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & echo $! >child; \
+             echo $$ >pid; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done"
+        );
         with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
             let started = Instant::now();
 
-            let output = output_within(sh(script).current_dir(dir.path()), limit).expect("run");
+            let output = output_within(sh(&script).current_dir(dir.path()), limit).expect("run");
 
             assert!(output.is_none());
             // A lower bound: a busy machine only waits longer than the limit.

@@ -1675,11 +1675,13 @@ mod tests {
 
     #[test]
     fn run_process_times_out_a_hung_child() {
-        // The child ends successfully after 60 seconds, so a timeout that waited for it
+        // The child ends successfully when the test ends, so a timeout that waited for it
         // would not report Timeout.
+        let tests = std::process::id();
+        let hung = format!("while kill -0 {tests} 2>/dev/null; do sleep 0.05; done");
         let error = run_process(
             "sh",
-            &["-c".to_string(), "exec sleep 60".to_string()],
+            &["-c".to_string(), hung],
             Path::new("."),
             "ignored-arg",
             Duration::from_millis(200),

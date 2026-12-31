@@ -478,10 +478,13 @@ fn what_has_passed_on_a_commit_does_not_run_on_it_again() {
 
 #[test]
 fn a_run_that_was_stopped_is_reported_once() {
-    let slow = r#"
+    let tests = std::process::id();
+    let slow = format!(
+        r#"
         [dod]
-        items = [{ text = "tests pass", check = "echo test >> ../ran; sleep 60" }]
-    "#;
+        items = [{{ text = "tests pass", check = "echo test >> ../ran; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done" }}]
+    "#
+    );
     let board = Board::new(&format!("{AUTO}{slow}"));
     board.report();
     let mut tab = board
@@ -518,13 +521,16 @@ fn a_run_that_was_stopped_is_reported_once() {
 
 #[test]
 fn nothing_goes_on_for_an_item_that_left_review() {
-    let slow = r#"
+    let tests = std::process::id();
+    let slow = format!(
+        r#"
         [dod]
         items = [
-          { text = "first", check = "echo first >> ../ran; while test -f ../hold; do sleep 0.02; done" },
-          { text = "second", check = "echo second >> ../ran" },
+          {{ text = "first", check = "echo first >> ../ran; while test -f ../hold && kill -0 {tests} 2>/dev/null; do sleep 0.02; done" }},
+          {{ text = "second", check = "echo second >> ../ran" }},
         ]
-    "#;
+    "#
+    );
     let board = Board::new(&format!("{AUTO}{slow}"));
     let hold = board.temp.path().join("hold");
     fs::write(&hold, "").expect("write");

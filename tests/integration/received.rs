@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
 use crate::common::{
-    by_hand, git, git_run, list_agent, list_agents, track_workspaces, wait_until, with_git,
-    write_config,
+    by_hand, git, git_run, list_agent, list_agents, track_workspaces, wait_until, while_test_runs,
+    with_git, write_config,
 };
 use crate::dispatches::{database, item};
 use crate::joined_boards::Machines;
@@ -453,7 +453,11 @@ fn an_agent_starts_where_the_main_machine_says_and_works_with_the_data_of_this_c
 fn items_that_come_together_are_started_together_and_do_not_wait_for_each_other() {
     let mini = Mini::new("");
     let goes_on = mini.home().path("goes-on");
-    let slow = format!("until [ -e {} ]; do sleep 0.05; done", goes_on.display());
+    let slow = format!(
+        "while [ ! -e '{}' ] && {test_runs}; do sleep 0.05; done",
+        goes_on.display(),
+        test_runs = while_test_runs(&mini.home().path("")),
+    );
     for (at, setup) in [slow.as_str(), "echo no disk; exit 3", "", ""]
         .iter()
         .enumerate()
@@ -564,7 +568,11 @@ fn a_dispatch_starts_one_agent_and_a_new_one_takes_its_place() {
     let mini = Mini::new("");
     let goes_on = mini.home().path("goes-on");
     let mut start = mini.start(1, "S-1");
-    let slow = format!("until [ -e {} ]; do sleep 0.05; done", goes_on.display());
+    let slow = format!(
+        "while [ ! -e '{}' ] && {test_runs}; do sleep 0.05; done",
+        goes_on.display(),
+        test_runs = while_test_runs(&mini.home().path("")),
+    );
     start.payload["setup"] = json!(slow);
     mini.send(&start);
     mini.send(&start);
@@ -742,7 +750,9 @@ fn the_main_machine_hears_how_an_agent_is_that_was_started_here() {
 fn an_interrupted_start_is_told_and_leaves_no_agent_behind() {
     let mini = Mini::new("");
     let mut start = mini.start(1, "S-1");
-    start.payload["setup"] = json!("touch began; exec sleep 600");
+    let tests = std::process::id();
+    let setup = format!("touch began; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done");
+    start.payload["setup"] = json!(setup);
     mini.send(&start);
     mini.step();
     let mut tab = mini.shell(&mini.tabs()[0]).spawn().expect("run the tab");

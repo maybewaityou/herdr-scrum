@@ -164,7 +164,7 @@ mod tests {
     use super::*;
 
     use crate::process::{assert_gone, pid_in, with_enough_time};
-    use crate::test_script::write_script;
+    use crate::test_script::{while_test_runs, write_script};
 
     /// More than any machine needs to run a small script.
     const LONG: Duration = Duration::from_secs(60);
@@ -271,8 +271,9 @@ esac"#
         let dir = tempfile::tempdir().expect("tempdir");
         let (program, pid) = (dir.path().join("codex"), dir.path().join("pid"));
         let script = format!(
-            "#!/bin/sh\nsleep 600 &\necho $! > '{}'\nwait\n",
-            pid.display()
+            "#!/bin/sh\nwhile {test_runs}; do sleep 0.05; done &\necho $! > '{}'\nwait\n",
+            pid.display(),
+            test_runs = while_test_runs(dir.path()),
         );
         write_script(&program, script);
         let sleeping = with_enough_time(|limit| {

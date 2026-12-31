@@ -598,8 +598,10 @@ mod tests {
             let finished = dir.path().join("finished");
             // The check would pass, and write the marker, if the program waited for it instead
             // of stopping it.
+            let tests = std::process::id();
             let command = format!(
-                "echo $$ >pid; echo begun; sleep 60; touch '{}'",
+                "echo $$ >pid; echo begun; \
+                 while kill -0 {tests} 2>/dev/null; do sleep 0.05; done; touch '{}'",
                 finished.display()
             );
             let dod = dod(&[("slow", Some(&command))], secs);

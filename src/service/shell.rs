@@ -212,8 +212,11 @@ mod tests {
     fn a_timeout_ends_everything_the_command_started() {
         let (child, dir) = with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
+            let tests = std::process::id();
             let command = format!(
-                "echo begun; sleep 60 & echo $! >child; sleep 60; touch '{}'",
+                "echo begun; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & \
+                 echo $! >child; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done; \
+                 touch '{}'",
                 dir.path().join("finished").display()
             );
             let run = run(&command, dir.path(), limit, &mut io::sink()).expect("run");
@@ -284,7 +287,9 @@ mod tests {
         assert_eq!(run("echo fine", LONG).output, "fine");
         assert_eq!(run("exit 1", LONG).output, note);
         assert_eq!(run("echo no; exit 1", LONG).output, format!("no\n{note}"));
-        assert_eq!(run("sleep 60", Duration::from_millis(100)).output, note);
+        let tests = std::process::id();
+        let hung = format!("while kill -0 {tests} 2>/dev/null; do sleep 0.05; done");
+        assert_eq!(run(&hung, Duration::from_millis(100)).output, note);
         let missing = run("no-such-command", LONG);
         assert_eq!(missing.status.and_then(|status| status.code()), Some(127));
         assert!(

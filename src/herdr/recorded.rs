@@ -134,7 +134,7 @@ mod tests {
 
     use crate::config::TEST_HERDR_BIN;
     use crate::process::{assert_gone, pid_in, with_enough_time};
-    use crate::test_script::write_script;
+    use crate::test_script::{while_test_runs, write_script};
 
     const LONG: Duration = Duration::from_secs(60);
 
@@ -233,8 +233,10 @@ mod tests {
     fn at_the_limit_herdr_is_killed_as_well() {
         with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
-            let script = "#!/bin/sh\necho $$ >\"$0.pid\"; exec sleep 60\n";
-            let herdr = herdr(dir.path(), script);
+            let test_runs = while_test_runs(dir.path());
+            let script =
+                format!("#!/bin/sh\necho $$ >\"$0.pid\"; while {test_runs}; do sleep 0.05; done\n");
+            let herdr = herdr(dir.path(), &script);
             let record = record(dir.path());
             let done = herdr.prompt_within("dev", "hi", "1", &record, None, limit);
             let secs = limit.as_secs();

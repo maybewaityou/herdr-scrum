@@ -381,14 +381,18 @@ fn a_termination_signal_ends_the_board_and_leaves_the_terminal_in_order() {
 #[test]
 fn the_planner_ends_with_the_board() {
     // Its own child has to end as well.
-    let planner = "sleep 1000 & echo $! > \"$DIR/pid\"; wait";
+    let tests = std::process::id();
+    let planner = format!(
+        "while [ -d \"$DIR\" ] && kill -0 {tests} 2>/dev/null; do sleep 0.05; done & \
+         echo $! > \"$DIR/pid\"; wait"
+    );
     for way in [
         "a hangup",
         "a lost terminal",
         "Ctrl-C",
         "a termination signal",
     ] {
-        let mut board = Board::open(Start::Untold, "", planner);
+        let mut board = Board::open(Start::Untold, "", &planner);
         board.press("G");
         board.wait_to_see("describe requirements");
         board.press("a walrus\r");
@@ -426,7 +430,8 @@ fn an_editor_ends_with_the_terminal_and_nothing_that_it_wrote_is_lost() {
             }}
             {begin}
             echo $$ > "$DIR/pid"
-            while [ -d "$DIR" ]; do sleep 0.1; done"#
+            while [ -d "$DIR" ] && kill -0 {tests} 2>/dev/null; do sleep 0.1; done"#,
+            tests = std::process::id(),
         )
     };
     for (begin, saved, ends) in [
@@ -467,21 +472,24 @@ fn files_in(dir: &std::path::Path) -> Vec<PathBuf> {
 }
 
 /// What the editor writes when the board has to end while it is open.
-fn editor_writing_the_title() -> &'static str {
-    r#"file=$1
-    write() {
+fn editor_writing_the_title() -> String {
+    format!(
+        r#"file=$1
+    write() {{
         sed 's/^title: .*/title: second/' "$file" > "$DIR/new"
         cat "$DIR/new" > "$file"
-    }
+    }}
     trap 'write; exit 0' HUP
     echo $$ > "$DIR/pid"
-    while [ -d "$DIR" ]; do sleep 0.1; done"#
+    while [ -d "$DIR" ] && kill -0 {tests} 2>/dev/null; do sleep 0.1; done"#,
+        tests = std::process::id(),
+    )
 }
 
 #[test]
 fn a_termination_signal_lets_the_editor_save_what_it_wrote() {
     for start in [Start::Untold, Start::First] {
-        let mut board = Board::open(start, editor_writing_the_title(), "");
+        let mut board = Board::open(start, &editor_writing_the_title(), "");
         board.press("e");
         let pid = board.wait_for_pid();
         board.signal(Signal::TERM);

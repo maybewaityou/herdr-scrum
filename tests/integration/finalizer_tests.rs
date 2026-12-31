@@ -11,8 +11,13 @@ use crate::common::{is_running, write_config};
 use crate::merge_queue::Queue;
 
 /// It goes on while `hold` exists, and leaves a line in `ran` when it begins and ends.
-const SLOW: &str = "echo begin >> ../ran; while test -f ../hold; do sleep 0.02; done; \
-                    echo end >> ../ran";
+fn slow() -> String {
+    let tests = std::process::id();
+    format!(
+        "echo begin >> ../ran; while test -f ../hold && kill -0 {tests} 2>/dev/null; \
+         do sleep 0.02; done; echo end >> ../ran"
+    )
+}
 
 /// Two accepted items. The Finalizer of S-1 had its brief a while ago, and S-2 waits.
 struct Merging {
@@ -49,7 +54,8 @@ impl Merging {
     /// The Finalizer has started a test that goes on until [`Self::let_it_end`].
     fn slow_test(&self) -> Child {
         self.hold();
-        let mut test = self.test(&["sh", "-c", SLOW]);
+        let slow = slow();
+        let mut test = self.test(&["sh", "-c", &slow]);
         let test = test.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         let test = test.expect("start the test");
         self.queue.board.wait_until_ran("begin");
@@ -202,8 +208,10 @@ fn a_finalizer_that_exits_or_asks_during_its_test_gives_up_its_place_at_once() {
 #[test]
 fn what_a_test_leaves_running_does_not_count() {
     let merging = Merging::new("");
-    let server = "sleep 600 & echo $! > ../server";
-    let mut test = merging.test(&["sh", "-c", server]);
+    let tests = std::process::id();
+    let server =
+        format!("while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & echo $! > ../server");
+    let mut test = merging.test(&["sh", "-c", &server]);
     let status = test.stdout(Stdio::null()).stderr(Stdio::null()).status();
     assert!(status.expect("run the test").success());
     let pid = merging.queue.board.temp.path().join("server");
@@ -284,7 +292,10 @@ fn the_event_hook_comes_back_after_the_test() {
 /// `item check` is a test as well, whoever has started it.
 #[test]
 fn a_finalizer_that_waits_for_the_checks_of_its_item_keeps_its_place() {
-    let dod = format!("[dod]\nitems = [{{ text = \"tests pass\", check = \"{SLOW}\" }}]\n");
+    let dod = format!(
+        "[dod]\nitems = [{{ text = \"tests pass\", check = \"{}\" }}]\n",
+        slow()
+    );
     let merging = Merging::new(&dod);
     let board = &merging.queue.board;
     fs::remove_file(board.temp.path().join("ran")).expect("the checks of the acceptance");
@@ -335,7 +346,8 @@ fn only_the_finalizer_at_work_can_run_a_test() {
         assert!(error.contains(why), "{error}");
         assert_eq!(merging.queue.board.ran(), "");
     };
-    let command = ["sh", "-c", SLOW];
+    let slow = slow();
+    let command = ["sh", "-c", &slow];
     refused(merging.test_with("another", &command), "token");
     let test = merging.test(&command);
     merging
