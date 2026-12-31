@@ -113,6 +113,7 @@ fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     overlay.items = view.items.clone();
     overlay.now = view.now;
     overlay.hub = view.hub.clone();
+    overlay.cycle_times = view.cycle_times.clone();
     overlay.events = view.events.clone();
     overlay.agent_status = view.agent_status.clone();
     overlay.agent_kinds = view.agent_kinds.clone();
@@ -626,6 +627,10 @@ fn items(screens: &mut Screens) {
             let_pass(view, minutes);
         });
     }
+    screens.item("done with a cycle time", |view| {
+        view.items[0].status = Status::Done;
+        view.cycle_times.insert(1, cycle(68));
+    });
     for by in [BlockedBy::Human, BlockedBy::Agent] {
         screens.item(format!("blocked by {}", by.as_str()), |view| {
             view.items[0].status = Status::Blocked;

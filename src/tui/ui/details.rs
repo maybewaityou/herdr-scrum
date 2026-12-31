@@ -11,7 +11,7 @@ use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{
-    agent_status_label, event_label, fill, history_status, lasted_label, tr, translate,
+    agent_status_label, cycle_label, event_label, fill, history_status, lasted_label, tr, translate,
 };
 use super::joined::clock;
 use super::machines::{machine_color, machine_state};
@@ -249,6 +249,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .map(|minutes| minutes.map_or("-".to_string(), |minutes| minutes.to_string()));
             let time = fill("estimate {} min · spent {} min", &minutes);
             lines.extend(field("time", &time, plain));
+        }
+        if let Some(cycle) = cycle_text(view, item) {
+            lines.extend(field("cycle time", &cycle, plain));
         }
         if item.column() == Status::Blocked {
             lines.extend(field("blocked", &blocked_by_text(item), warning));
@@ -494,6 +497,9 @@ pub(super) fn draw_item_detail(
     if let Some(completed_at) = &item.completed_at {
         lines.extend(field("completed", &format_timestamp(completed_at)));
     }
+    if let Some(cycle) = cycle_text(view, item) {
+        lines.extend(field("cycle time", &cycle));
+    }
 
     detail_section(&mut lines, "History");
     if detail.events.is_empty() {
@@ -721,15 +727,27 @@ fn detail_section(lines: &mut Vec<Line<'static>>, title: &'static str) {
     )));
 }
 
+/// How long a Done item took, with when it started and when it was completed.
+fn cycle_text(view: &BoardView, item: &Item) -> Option<String> {
+    let cycle = view.cycle_time(item)?;
+    let lasted = cycle_label(cycle.minutes(), false);
+    let started = format_time(cycle.started_at);
+    let finished = format_time(cycle.finished_at);
+    Some(format!("{lasted} · {started} → {finished}"))
+}
+
+/// A time in the reader's local time zone.
+fn format_time(at: Timestamp) -> String {
+    at.to_zoned_datetime(TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
 /// Show stored RFC 3339 timestamps in the reader's local time zone.
 fn format_timestamp(value: &str) -> String {
     value
         .parse::<Timestamp>()
-        .map(|at| {
-            at.to_zoned_datetime(TimeZone::system())
-                .strftime("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(format_time)
         .unwrap_or_else(|_| value.to_string())
 }
 
@@ -1445,6 +1463,71 @@ mod tests {
                 assert!(!shown.contains("finalizing"), "{shown}");
                 assert!(!squeeze(shown).contains("收尾中"), "{shown}");
             }
+        }
+    }
+
+    #[test]
+    fn a_done_item_shows_its_cycle_time_in_both_detail_views() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Done;
+        view.selected_col = 5;
+        view.show_details = true;
+        view.cycle_times.insert(1, cycle(68));
+        let time = cycle(68);
+        let started = format_timestamp(&time.started_at.to_string());
+        let finished = format_timestamp(&time.finished_at.to_string());
+        for (locale, label, lasted) in [
+            (Locale::En, "cycle time:", "1h8m"),
+            (Locale::Zh, "周期时间:", "1小时8分钟"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let text = format!("{lasted} · {started} → {finished}");
+            let rows = panel(&view);
+            assert!(
+                rows.iter()
+                    .any(|row| row.contains(label) && row.contains(&text)),
+                "{locale:?}: {rows:#?}"
+            );
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 60);
+            let squeezed = overlay.replace(' ', "");
+            let expected = text.replace(' ', "");
+            assert!(
+                squeezed.contains(&label.trim_end_matches(':').replace(' ', "")),
+                "{locale:?}: {overlay}"
+            );
+            assert!(squeezed.contains(&expected), "{locale:?}: {overlay}");
+            view.item_detail = None;
+        }
+
+        // Only a Done item that is not archived and went through In Progress has it.
+        TEST_LOCALE.set(Some(Locale::En));
+        for (status, archived, with_time) in [
+            (Status::Cancelled, false, true),
+            (Status::Done, true, true),
+            (Status::Done, false, false),
+        ] {
+            view.items[0].status = status;
+            view.items[0].archived_at = archived.then(|| "2026-12-26T12:00:00Z".to_string());
+            if !with_time {
+                view.cycle_times.clear();
+            }
+            assert!(!panel(&view).concat().contains("cycle time"), "{status:?}");
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 60);
+            assert!(
+                !overlay.contains("cycle time"),
+                "{status:?}, {archived}: {overlay}"
+            );
+            view.item_detail = None;
         }
     }
 

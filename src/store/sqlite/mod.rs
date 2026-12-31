@@ -82,7 +82,7 @@ pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
 pub use self::joined_boards::NewJoin;
 pub use self::merge_queue::NewMerge;
 pub use self::messages::Handling;
-pub use self::metrics::ItemTiming;
+pub use self::metrics::{CycleTime, ItemTiming};
 pub use self::prompts::ReceivedPrompt;
 pub use self::relations::ItemDependency;
 pub use self::restore::RestorePayload;
