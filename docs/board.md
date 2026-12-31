@@ -116,6 +116,7 @@ S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   soon as an agen…
   ▣ mini              machine that the item is assigned to
   ⚠ needs you         what needs you comes first
+  π pi · reviewing    what Review is doing or waits for now
   ✳ claude · working  its agent and what that is doing
   ━━━━━━━──── 3/5     how far it is, only in In Progress and Review
   diff: +131 -36      lines added and removed, only in Review
@@ -171,6 +172,21 @@ have to wait, a line such as `check queue · 2 ahead` says [how many come
 first](review-and-merge.md#check-queue). While a review goes on, a line such as `π pi · reviewing` names the agent
 that reviews, which can be of another kind. In a narrow column the name and the status each have
 a line of their own.
+
+Right below what needs you, a card in Review says what it is doing or waiting for now: in the
+Merge Queue `merge queue · 2 ahead` or `merge queue · next`, while it is being merged
+`finalizing`, while a Reviewer is at work `π pi · reviewing`, while the checks run `checking`,
+while the checks wait `check queue · 2 ahead`, and while a Reviewer or Finalizer is being started
+`starting a Reviewer`, `starting a Finalizer`, `reviewing…` or `finalizing…`. The steps of
+Automatic Review, such as `returning for Rework` and `accepting`, are there too. It comes before
+the bar and the other lines, so it stays visible when the bottom of a card is cut off. What is
+done, such as `checks passed` and `agent approved`, stays at the end, because the bar already
+shows it. While an item waits in the Merge Queue, the card leaves out that its agent is `idle`;
+while its checks wait, it leaves out that its agent is `queued`. In a narrow column
+`merge queue · 2 ahead` becomes `merge · 2 ahead` and then `merge +2`, and
+`check queue · 2 ahead` becomes `check · 2 ahead` and then `check +2`; in Chinese
+`排队合并 · 前面 2 项`, `合并 · 前面 2 项`, `合并 +2` and `排队校验 · 前面 2 项`,
+`校验 · 前面 2 项`, `校验 +2`. No form cuts the number.
 
 The bar says how far an item has come, and the number after it how many parts of how many are
 done. The part that is done has the colour of the priority. It is full only once everything is
@@ -537,4 +553,12 @@ workers. After you confirm, the card immediately shows `starting…`, `reviewing
 `returning…`, `finalizing…` or `messaging…`, before herdr has created the tab, booted
 the agent or delivered the message; a second such action for the same item is rejected
 while it runs. Quitting the board does not wait for them: a message that was being sent
-may have arrived without being in the item's history.
+may have arrived without being in the item's history. The planner is stopped, because nobody
+would read its answer.
+
+When its terminal is gone, the board quits by itself within seconds, in the same way: after
+you close the window, SSH loses the connection or the pane disappears. An open editor is told
+to end, and what it has written to the file of an item is saved or [kept](#your-editor) as
+usual. An editor that goes on, for example in a window of its own, keeps its file, and the
+next edit of the item goes on from there. The text of a form that is open in the editor stays
+in `herdr-scrum-text-….md` in the directory for temporary files.

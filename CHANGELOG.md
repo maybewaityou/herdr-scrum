@@ -586,6 +586,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A card in Review says right below what needs you what it does or waits for now, such as
+  `merge queue · 2 ahead`, `check queue · 2 ahead`, `finalizing`, `reviewing` or `checking`,
+  before the bar and the rest of the card, so it stays visible when a column cuts the card
+  off. Completed stages such as `checks passed` stay at the end. A card in the Merge Queue no
+  longer repeats that its agent is `idle`, nor does a Review card in the Check Queue repeat
+  that it is `queued`. In a narrow column `merge queue · 2 ahead` becomes `merge · 2 ahead`
+  and then `merge +2`, and `check queue · 2 ahead` becomes `check · 2 ahead` and then
+  `check +2`, without cutting the number. Both queues have the same readable colour.
 - An item goes to Blocked for as long as one of its agents waits for an approval or an answer,
   also from Review: its Developer Agent, its Reviewer or its Finalizer, here or on another
   machine. The card says which one waits and which key leads there, and once you have answered,
@@ -878,6 +886,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   as on the main machine. For an item worked on by the main machine or a third machine, including
   one in review or merge, they say on which machine the agent is instead of using the Herdr ids
   recorded in the copy, which may mean another pane, tab or workspace here.
+- The board quits by itself when its terminal is gone, for example because the window was closed
+  or SSH lost the connection. If the system did not tell it with a signal, it stayed and kept a
+  processor core busy until somebody killed it. If the system did, it died at once, without
+  tidying up. Now both end like `q`, within seconds. An open editor is told to end as well, and
+  what it has written is saved or kept for the next edit. The planner no longer goes on after
+  the board has ended, also after `q`.
 - An agent that runs `item check` and had to get approval for it no longer leaves the badges
   of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
   found nothing to change and left the badges as they were; the command now refreshes them

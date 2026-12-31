@@ -12,6 +12,7 @@ mod hub;
 mod process;
 mod service;
 mod store;
+mod terminal;
 #[cfg(test)]
 mod test_dispatch;
 #[cfg(test)]
