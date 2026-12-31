@@ -28,16 +28,16 @@ fn steps(done: u32, total: u32) -> Value {
     json!({ "done": done, "total": total })
 }
 
-/// The steps of S-1 and the checks that are under way at `mini`, as this computer shows them.
-fn progress(home: &Home) -> Value {
+/// The steps of S-1 and the checks that are under way at `mini`, as this computer shows them. `None`
+/// if they have changed between two commands.
+fn progress(home: &Home) -> Option<Value> {
     let shown = json_of(home, &["item", "show", "S-1", "--json"]);
     let listed = json_of(home, &["item", "list", "--json"]);
     let listed = listed.as_array().expect("a list").iter();
     let listed = { listed }.find(|item| item["key"] == "S-1");
     let listed = listed.expect("the item");
-    assert_eq!(listed["steps"], shown["steps"]);
-    assert_eq!(listed["dispatch"]["check"], shown["dispatch"]["check"]);
-    json!([shown["steps"], shown["dispatch"]["check"]])
+    let progress = |of: &Value| json!([of["steps"], of["dispatch"]["check"]]);
+    (progress(listed) == progress(&shown)).then(|| progress(&shown))
 }
 
 /// The line of `item show` with this name.
@@ -113,11 +113,11 @@ fn steps_and_checks_of_an_agent_elsewhere_are_shown_as_if_it_was_here() {
     let _live = [mac, mini].map(LiveConnection::of);
     let (air, _air) = machines.with_a_copy();
     let board = open_board(mac);
-    let shows = |expected: Value| {
-        for home in [mac, &air] {
-            wait_until(&expected.to_string(), || progress(home) == expected);
-        }
+    let shows_there = |home: &Home, expected: &Value| {
+        let shown = || progress(home).as_ref() == Some(expected);
+        wait_until(&expected.to_string(), shown);
     };
+    let shows = |expected: Value| shows_there(mac, &expected);
     list_agent(&mini.path("herdr.log"), AGENT, PANE, "working");
     mini.ok(&["sync"]);
     wait_until("the agent is at work", || !hub.told_about("S-1").is_empty());
@@ -157,6 +157,8 @@ fn steps_and_checks_of_an_agent_elsewhere_are_shown_as_if_it_was_here() {
     let mut own = check(own.env("HERDR_PANE_ID", PANE));
     let queued = json!({ "state": "queued", "ahead": 1 });
     shows(json!([steps(4, 5), queued]));
+    shows_there(&air, &json!([steps(4, 5), queued]));
+    assert_eq!(line(&air, "dod checks:"), line(mac, "dod checks:"));
     board.wait_to_see("1 ahead");
     let checks = || line(mac, "dod checks:");
     assert_eq!(checks().as_deref(), Some("queued to be checked (1 ahead)"));
@@ -182,6 +184,7 @@ fn steps_and_checks_of_an_agent_elsewhere_are_shown_as_if_it_was_here() {
     machines.time_passes();
     let_go("own");
     shows(json!([steps(4, 5), null]));
+    shows_there(&air, &json!([steps(4, 5), null]));
     board.wait_until("no checks", |shown| {
         shown.contains("─ 4/5") && !shown.contains("checking") && !shown.contains("ahead")
     });
@@ -217,11 +220,11 @@ fn steps_do_not_pile_up_while_the_hub_cannot_be_reached() {
     let waiting = "SELECT count(*) FROM outgoing_message";
     let waiting = database(mini).query_row(waiting, [], |row| row.get::<_, i64>(0));
     assert!(waiting.expect("count") <= 1);
-    assert_eq!(progress(mac), json!([steps(0, 5), null]));
+    assert_eq!(progress(mac), Some(json!([steps(0, 5), null])));
 
     hub.fail(None);
     machines.pass_on();
     let told = [steps(0, 5), steps(3, 5)].map(|steps| json!(["working", steps, null]));
     assert_eq!(hub.told_about("S-1"), told);
-    assert_eq!(progress(mac), json!([steps(3, 5), null]));
+    assert_eq!(progress(mac), Some(json!([steps(3, 5), null])));
 }
