@@ -568,6 +568,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- An item goes to Blocked for as long as one of its agents waits for an approval or an answer,
+  also from Review: its Developer Agent, its Reviewer or its Finalizer, here or on another
+  machine. The card says which one waits and which key leads there, and once you have answered,
+  the item is back in Review. Its checks, review, acceptance and place in the merge queue stay as
+  they were, and a result that comes meanwhile counts. Until now such an item stayed in Review
+  and only counted as your turn. `item list --status`, `item show`, `standup`, the reports and
+  `--json` say the same, with the agent in `waiting`; a script that reads `status` gets `blocked`
+  meanwhile. Without the Facilitator, `[notifications] enabled` now also tells you at once, and
+  once, that a Reviewer or Finalizer waits; before, nobody did. The database moves to schema v60.
 - `standup`, its `--json` and `t` on the board name the Machine of an item that another
   Machine works on, such as `Blocked (on mini)`, in both languages. Items worked on here
   say nothing; `machine` in `--json` is `null` for them.

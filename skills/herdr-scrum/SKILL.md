@@ -200,7 +200,9 @@ herdr-scrum item list --ready --json
 finished, and they are neither in the start queue nor assigned to another machine.
 `--status ready` lists those too. Narrow further with `--kind`, `--label`,
 `--priority`, `--text` and `--limit`. Use `--status in-progress` for work already claimed (possibly by
-another agent), and `--status blocked` for runtime blockers. When the user names a specific
+another agent), and `--status blocked` for runtime blockers. An item with a `waiting` field is
+blocked only until the human has answered the agent that it names; its review goes on after that,
+so leave it alone. When the user names a specific
 item, prefer its key (`S-12`) over the title.
 
 ### Claim an item
