@@ -16,6 +16,7 @@ use super::forms::{
 };
 use super::keymap::Keymap;
 use super::machines::MachinePicker;
+use super::motion::Motion;
 use super::take_back::TakeBackDialog;
 use super::targets::Targets;
 use super::{PendingOperation, SpawnKind};
@@ -362,6 +363,23 @@ pub enum BoardColumn {
 }
 
 impl BoardColumn {
+    /// The one that an item belongs in.
+    pub fn of(item: &Item) -> Self {
+        if item.archived_at.is_some() {
+            BoardColumn::Archived
+        } else {
+            BoardColumn::Status(item.column())
+        }
+    }
+
+    /// Where it stands from the left if nobody has set another order.
+    pub(super) fn standard_place(self) -> usize {
+        match self {
+            BoardColumn::Status(status) => status as usize,
+            BoardColumn::Archived => usize::MAX,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             BoardColumn::Status(status) => status.label(),
@@ -673,6 +691,10 @@ pub struct BoardView {
     pub list_tops: RefCell<HashMap<Modal, usize>>,
     /// What a click can hit in the last frame.
     pub targets: RefCell<Targets>,
+    /// Whether a card glides to another column and is highlighted there.
+    pub animations: bool,
+    /// The cards that do so now, see [`Self::follow_cards`].
+    pub motion: RefCell<Motion>,
     /// The terminal reports the mouse, so the help explains it.
     pub mouse: bool,
     pub pending_done: Option<String>,
@@ -820,6 +842,7 @@ impl BoardView {
         self.columns = before.columns.clone();
         self.show_details = before.show_details;
         self.mouse = before.mouse;
+        self.animations = before.animations;
         self.new_version = before.new_version;
         self.herdr_version = before.herdr_version.clone();
     }
@@ -1256,8 +1279,9 @@ impl BoardView {
     /// on the screen. Dates only change there with the next reload.
     pub fn advance_to(&mut self, now: Timestamp) -> bool {
         let before = std::mem::replace(&mut self.now, now);
-        // A step of the Preparation shows its seconds.
-        self.pending.values().any(|pending| pending.step.is_some())
+        self.motion.get_mut().goes_on(before, now)
+            // A step of the Preparation shows its seconds.
+            || self.pending.values().any(|pending| pending.step.is_some())
             || self
                 .joined
                 .as_ref()
@@ -1723,11 +1747,10 @@ impl BoardView {
     /// is the order of the store, by priority and rank, unless the column has one of its
     /// own. Where that makes no difference, the order of the store remains.
     pub(super) fn items_of(&self, column: BoardColumn) -> Vec<&Item> {
-        let is_in_column = |item: &&Item| match column {
-            BoardColumn::Status(status) => item.archived_at.is_none() && item.column() == status,
-            BoardColumn::Archived => item.archived_at.is_some(),
-        };
-        let mut items: Vec<&Item> = self.items.iter().filter(is_in_column).collect();
+        let items = self.items.iter();
+        let mut items: Vec<&Item> = items
+            .filter(|item| BoardColumn::of(item) == column)
+            .collect();
         match column {
             // These are for looking back, so they have the latest on top.
             BoardColumn::Status(Status::Done) => {

@@ -147,6 +147,8 @@ impl App {
         // An expanded column belongs to the board that was open, not to the window.
         next.view.expanded = None;
         self.view.expanded = None;
+        // Something else was on the screen since.
+        next.view.forget_motion();
         // These belong to the window and not to a board.
         next.config = self.config.clone();
         next.config_path = self.config_path.clone();
@@ -384,6 +386,28 @@ mod tests {
         changed |= app.poll_planner_results();
         changed |= app.poll_left_boards();
         changed | app.reload_if_changed()
+    }
+
+    /// What has moved on a board while another one was open has moved when the human is back.
+    #[test]
+    fn no_card_glides_when_the_human_comes_back_to_a_board() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with(dir.path(), &["one", "two"]);
+        let board = app.board.id;
+        let key = add_item(&mut app.store, board, "work", Status::Ready);
+        app.reload();
+        let glides = |app: &App| shown(app).contains('┏');
+        assert!(!glides(&app));
+        go_to(&mut app, "two");
+        assert!(!glides(&app));
+        let mut other = Store::open(&dir.path().join("scrum.db")).expect("store");
+        other.move_item(board, &key, Status::InProgress).unwrap();
+        go_to(&mut app, "one");
+        assert!(!glides(&app));
+
+        other.move_item(board, &key, Status::Review).unwrap();
+        assert!(tick(&mut app));
+        assert!(glides(&app));
     }
 
     #[test]

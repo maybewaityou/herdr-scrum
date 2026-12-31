@@ -61,7 +61,7 @@ of the computer that you are looking at.
 | `[notifications]` `enabled`, `command` | desktop notifications | [Notifications](facilitator-and-notifications.md#notifications) |
 | `[backup]` `dir`, `interval_hours`, `keep` | automatic backups | [Backup and restore](commands.md#backup-and-restore) |
 | `[ui]` `diff_command` | what `D` runs | [Looking at the changes](review-and-merge.md#looking-at-the-changes) |
-| `[ui]` `theme`, `locale`, `columns`, `details`, `mouse`, `refresh_secs` | the board on the screen | [The look of the board](#the-look-of-the-board) |
+| `[ui]` `theme`, `locale`, `columns`, `details`, `animations`, `mouse`, `refresh_secs` | the board on the screen | [The look of the board](#the-look-of-the-board) |
 | `[keys]` | the keys of the board | [Keys](#keys) |
 | `[boards.<slug>]` | other settings for a single board | [Settings for one board](#settings-for-one-board) |
 
@@ -109,13 +109,14 @@ theme = "default"   # follows the terminal; or "dark", "light", "mono"
 locale = "en"       # or "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
 details = false     # true: the board opens with the Details panel
+animations = true   # false: cards jump to another column
 diff_command = "git diff {base}...{branch}"   # what `D` runs
 ```
 
 `[ui] columns` sets the column subset and order; unknown or duplicate names are ignored
 and an empty list restores the standard six. The board page explains
-[`details`](board.md#details), and [`mouse` and
-`refresh_secs`](board.md#mouse-undo-and-refresh).
+[`details`](board.md#details), [`animations`](board.md#cards-that-change-columns), and [`mouse`
+and `refresh_secs`](board.md#mouse-undo-and-refresh).
 
 ### Theme
 

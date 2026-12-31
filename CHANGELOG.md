@@ -8,6 +8,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- When an item goes to another column, its card glides there on a flat curve in about half a
+  second and is highlighted for a second, whoever has moved it: you, an agent, Automatic Review,
+  another machine, or a new copy of a joined board. Keys, clicks and the selection go by the new
+  places at once. At most three cards glide at the same time. `[ui] animations = false` turns it
+  off without reopening the board. The board draws more often only while a card is on its way,
+  and terminals that know synchronized output show each frame as a whole.
 - With `[finalize] prepare_ahead = true`, the next item of the merge queue is prepared while one
   is still being merged: a second finalizer merges and tests it on top of that one. When the first
   item is merged and the Base Branch has nothing else that is new, the next one is merged right

@@ -22,11 +22,12 @@
 #[agent_args]
 #claude = ["--dangerously-skip-permissions"]
 
-# The board on the screen. Reopen it after a change here.
+# The board on the screen. Reopen it after a change here; only animations count at once.
 #[ui]
 #locale = "zh"         # 中文界面
 #theme = "light"       # or "dark", "mono"; "default" is like the terminal
 #details = true        # open with the Details panel
+#animations = false    # cards jump to another column instead of gliding there
 
 # The keys of the board, by the names of the actions.
 #[keys]

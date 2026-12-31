@@ -699,6 +699,8 @@ pub struct UiConfig {
     pub columns: Option<Vec<String>>,
     /// Whether the board opens with the Details panel (default false).
     pub details: bool,
+    /// Whether cards glide to another column and are highlighted there (default true).
+    pub animations: Option<bool>,
     /// Shell command that shows an item's changes; read it through
     /// [`UiConfig::diff_command`].
     pub diff_command: Option<String>,
@@ -714,6 +716,10 @@ impl UiConfig {
 
     pub fn mouse_enabled(&self) -> bool {
         self.mouse.unwrap_or(true)
+    }
+
+    pub fn animations_enabled(&self) -> bool {
+        self.animations.unwrap_or(true)
     }
 
     pub fn theme(&self) -> &str {
@@ -2310,12 +2316,25 @@ mod tests {
     }
 
     #[test]
+    fn cards_glide_unless_the_config_says_otherwise() {
+        for (toml, expected) in [
+            ("", true),
+            ("animations = true", true),
+            ("animations = false", false),
+        ] {
+            let ui: UiConfig = toml::from_str(toml).expect("config");
+            assert_eq!(ui.animations_enabled(), expected, "{toml}");
+        }
+    }
+
+    #[test]
     fn what_waits_until_the_board_opens_again_is_named() {
         let ui = |toml: &str| toml::from_str::<UiConfig>(toml).expect("config");
         let opened_with = ui("theme = \"dark\"\n");
         for (now, waiting) in [
             ("theme = \"dark\"\nlocale = \"en\"\nmouse = true", vec![]),
             ("theme = \"dark\"\ndiff_command = \"delta\"", vec![]),
+            ("theme = \"dark\"\nanimations = false", vec![]),
             ("", vec!["theme"]),
             (
                 "locale = \"zh\"\nmouse = false\ncolumns = [\"ready\"]\ndetails = true\n\

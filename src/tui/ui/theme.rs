@@ -14,6 +14,8 @@ struct Theme {
     accent: Color,
     on_accent: Color,
     selection_bg: Color,
+    /// Behind a card that has just come from another column.
+    landed_bg: Color,
     hint_key: Color,
     hint_text: Color,
     /// Text that matters less than the rest but still has to be readable.
@@ -44,6 +46,7 @@ impl Theme {
             accent: Color::Rgb(0x7a, 0xa2, 0xf7),
             on_accent: Color::Rgb(0x1a, 0x1b, 0x26),
             selection_bg: Color::Rgb(0x28, 0x34, 0x57),
+            landed_bg: Color::Rgb(0x1b, 0x35, 0x32),
             hint_key: Color::Rgb(0x7d, 0xcf, 0xff),
             hint_text: Color::Rgb(0xc0, 0xca, 0xf5),
             muted_text: Color::Rgb(0x9a, 0xa5, 0xce),
@@ -78,6 +81,7 @@ impl Theme {
             accent: Color::Rgb(0x1d, 0x4a, 0x9e),
             on_accent: Color::Rgb(0xff, 0xff, 0xff),
             selection_bg: Color::Rgb(0xc0, 0xca, 0xec),
+            landed_bg: Color::Rgb(0xcf, 0xe6, 0xd3),
             hint_key: Color::Rgb(0x00, 0x54, 0x6e),
             hint_text: Color::Rgb(0x34, 0x3b, 0x58),
             muted_text,
@@ -114,6 +118,8 @@ impl Theme {
             accent: Color::White,
             on_accent: Color::Black,
             selection_bg: Color::DarkGray,
+            // The bars beside the card have to do: a colour of the terminal could hide its text.
+            landed_bg: Color::Reset,
             hint_key: Color::White,
             hint_text: Color::Gray,
             muted_text: Color::Gray,
@@ -232,6 +238,10 @@ pub(super) fn selection_bg() -> Color {
     theme().selection_bg
 }
 
+pub(super) fn landed_bg() -> Color {
+    theme().landed_bg
+}
+
 pub(super) fn hint_key() -> Color {
     theme().hint_key
 }
@@ -305,7 +315,7 @@ mod tests {
     use ratatui::style::{Color, Modifier};
 
     use super::{
-        TEST_THEME, Theme, accent, bar_rest, green, hint_text, in_every_theme, is_light,
+        TEST_THEME, Theme, accent, bar_rest, green, hint_text, in_every_theme, is_light, landed_bg,
         muted_border, muted_text, on_accent, priority_color, red, selection_bg, status_color,
         yellow,
     };
@@ -369,12 +379,13 @@ mod tests {
         // All of it is on cards, which can be selected.
         let on_cards = theme.machines.into_iter().chain(theme.priorities);
         for color in on_cards.chain([theme.accent, theme.muted_text]) {
-            for background in [NIGHT, theme.selection_bg] {
+            for background in [NIGHT, theme.selection_bg, theme.landed_bg] {
                 let contrast = contrast(color, background);
                 assert!(contrast >= 4.5, "{color} on {background}: {contrast:.2}");
             }
         }
         assert!(contrast(theme.selected_border, theme.selection_bg) >= 3.0);
+        assert!(contrast(theme.muted_border, theme.landed_bg) >= 3.0);
         let border = contrast(theme.muted_border, NIGHT);
         assert!(border >= 3.0, "{border:.2}");
         assert!(border < contrast(theme.accent, NIGHT), "{border:.2}");
@@ -388,6 +399,7 @@ mod tests {
             accent,
             on_accent,
             selection_bg,
+            landed_bg,
             hint_key,
             hint_text,
             muted_text,
@@ -422,13 +434,14 @@ mod tests {
         .chain(machines.map(|color| ("a machine", color)))
         .chain(priorities.map(|color| ("a priority", color)))
         {
-            for background in [DAY, selection_bg] {
+            for background in [DAY, selection_bg, landed_bg] {
                 let contrast = contrast(color, background);
                 assert!(contrast >= 4.5, "{name} on {background}: {contrast:.2}");
             }
         }
         assert!(contrast(on_accent, accent) >= 4.5);
         assert!(contrast(selected_border, selection_bg) >= 3.0);
+        assert!(contrast(muted_border, landed_bg) >= 3.0);
         let border = contrast(muted_border, DAY);
         assert!(border >= 3.0, "{border:.2}");
         assert!(border < contrast(accent, DAY), "{border:.2}");
@@ -497,6 +510,12 @@ mod tests {
             }
             assert_eq!(bar_rest(false), muted_border(), "{theme}");
         });
+    }
+
+    /// A card that has just come from another column is not taken for the selected one.
+    #[test]
+    fn what_has_landed_does_not_look_selected() {
+        in_every_theme(|theme| assert_ne!(landed_bg(), selection_bg(), "{theme}"));
     }
 
     /// A board with an item in every column, and as much on it as possible.
@@ -755,6 +774,7 @@ mod tests {
             accent,
             on_accent,
             selection_bg,
+            landed_bg,
             hint_key,
             hint_text,
             muted_text,
@@ -776,6 +796,7 @@ mod tests {
             accent,
             on_accent,
             selection_bg,
+            landed_bg,
             hint_key,
             hint_text,
             muted_text,

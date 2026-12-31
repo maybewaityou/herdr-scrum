@@ -57,6 +57,9 @@ mod joined_tests;
 mod keymap;
 mod keys;
 mod machines;
+mod motion;
+#[cfg(test)]
+mod motion_tests;
 mod mouse;
 #[cfg(test)]
 mod order_tests;
@@ -96,6 +99,7 @@ pub use self::keymap::{KeyAction, Keymap};
 #[cfg(test)]
 pub use self::machines::MachineBranch;
 pub use self::machines::{MachineChoice, MachinePicker};
+pub use self::motion::{CardPlace, Gliding, ShownCards};
 pub use self::take_back::TakeBackDialog;
 pub use self::targets::{FormField, Target};
 #[cfg(test)]
@@ -326,6 +330,7 @@ impl App {
             view: BoardView {
                 board_name: board.name.clone(),
                 keymap: Keymap::from_config(&config.keys),
+                animations: config.ui.animations_enabled(),
                 ..BoardView::default()
             },
             store,
@@ -462,6 +467,7 @@ impl App {
             Ok(config) => {
                 self.view.keymap = Keymap::from_config(&config.keys);
                 self.view.ignored_keys = self.ignored_keys(&config);
+                self.view.animations = config.ui.animations_enabled();
                 self.config = config;
                 None
             }

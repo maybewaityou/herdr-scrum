@@ -24,6 +24,7 @@ mod details;
 mod dialogs;
 mod follow_ups;
 mod forms;
+mod glide;
 mod guide;
 mod help;
 mod i18n;
@@ -44,6 +45,8 @@ mod click_tests;
 mod discard_tests;
 #[cfg(test)]
 mod frame_tests;
+#[cfg(test)]
+mod glide_tests;
 #[cfg(test)]
 mod language_tests;
 #[cfg(test)]
@@ -80,6 +83,7 @@ use self::forms::{
     draw_dropdown, draw_link_form, draw_new_item_modal, draw_note_form, draw_prompt_form,
     draw_rename_form, draw_rework_form, draw_sprint_edit_form, draw_sprint_form, draw_start_form,
 };
+use self::glide::draw_gliding;
 use self::guide::draw_guide;
 use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::machines::{draw_away, draw_machines, draw_take_back};
@@ -102,7 +106,7 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
     if !view.planner_open && !view.is_deleted {
         let layout = board_layout(view, frame.area());
         draw_header(frame, view, layout.header);
-        draw_columns(frame, view, &layout.columns);
+        let gliding = draw_columns(frame, view, &layout.columns);
         if let Some(area) = layout.details {
             draw_details(frame, view, area);
         }
@@ -111,6 +115,9 @@ pub fn draw(frame: &mut Frame, view: &BoardView) {
             draw_guide(frame, view, &layout.columns);
             draw_footer(frame, view, layout.footer);
         }
+        draw_gliding(frame, gliding, &layout.columns);
+    } else {
+        view.forget_motion();
     }
     let Some(top) = top else {
         return;
