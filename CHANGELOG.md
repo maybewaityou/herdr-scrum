@@ -885,6 +885,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On a board that another machine shares, `f` and `item focus` now jump to the agent of an item
+  that this computer received; if its agent has exited, they try its tab, workspace and worktree
+  as on the main machine. For an item worked on by the main machine or a third machine, including
+  one in review or merge, they say on which machine the agent is instead of using the Herdr ids
+  recorded in the copy, which may mean another pane, tab or workspace here.
 - The board quits by itself when its terminal is gone, for example because the window was closed
   or SSH lost the connection. If the system did not tell it with a signal, it stayed and kept a
   processor core busy until somebody killed it. If the system did, it died at once, without

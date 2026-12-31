@@ -10,11 +10,50 @@ use super::start::{item_label, worktree_branch};
 use crate::config::session_name;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
-    AgentRole, Board, FinalizeState, Item, ItemFinalize, ItemReview, Message, Status,
+    AgentRole, Board, FinalizeState, Item, ItemFinalize, ItemReview, JoinedBoard, Message, Status,
 };
 use crate::herdr::client::HerdrError;
 use crate::herdr::{Herdr, WorktreeEntry};
 use crate::store::{Store, StoreError};
+
+/// A Board Copy of another Machine's board, as this computer shows it.
+#[derive(Clone, Copy)]
+pub struct CopyHere<'a> {
+    /// The database of this computer.
+    pub local: &'a Store,
+    /// The Joined Board whose copy is on the screen.
+    pub joined: &'a JoinedBoard,
+}
+
+impl CopyHere<'_> {
+    /// Whether the Machine with this id is this computer.
+    fn is_here(&self, machine_id: &str) -> Result<bool, StoreError> {
+        let hub = self.local.hub()?;
+        Ok(hub.is_some_and(|hub| !hub.machine_id.is_empty() && hub.machine_id == machine_id))
+    }
+
+    /// The board and item of this computer that belong to the Dispatch `dispatch`, if it reached
+    /// this computer and it is still for it.
+    fn item_of(&self, key: &str, dispatch: &Dispatch) -> Result<Option<(Board, Item)>, StoreError> {
+        let Some(board) = self.local.board_by_id(self.joined.board_id)? else {
+            return Ok(None);
+        };
+        let Some(item) = self.local.get_item(board.id, key)? else {
+            return Ok(None);
+        };
+        if let Some(received) = self.local.received_dispatch(item.id)?
+            && (received.id != dispatch.id || received.step.is_over())
+        {
+            return Ok(None);
+        }
+        Ok(Some((board, item)))
+    }
+}
+
+fn agent_named(agent: &str) -> Option<String> {
+    let agent = agent.trim();
+    (!agent.is_empty()).then(|| agent.to_string())
+}
 
 /// Where the jump went.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -239,24 +278,109 @@ fn away(item: &Item, dispatch: Dispatch) -> Nowhere {
 /// Focus the agent that works on `key`. If it is not running, focus the tab or
 /// workspace it was in, or else the item's worktree, reopened if necessary. If its Herdr
 /// session has ended, only the worktree is left.
+///
+/// With `copy`, `store` is the Board Copy of another Machine's board, and `copy` says what
+/// this computer has of the Joined Board.
 pub fn focus_item(
     store: &Store,
     herdr: &Herdr,
     board: &Board,
     key: &str,
+    copy: Option<&CopyHere<'_>>,
 ) -> Result<Focused, FocusError> {
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-    let mut seat = Seat::of(store, &item)?;
+    if let Some(copy) = copy {
+        return focus_on_copy(store, herdr, &item, copy);
+    }
+    focus_here(store, herdr, board, &item, Seat::of(store, &item)?)
+}
+
+/// Focus from a Board Copy. Everything that happened here is either on another Machine, whose
+/// Herdr ids must not be used here, or a Dispatch that this computer received.
+fn focus_on_copy(
+    store: &Store,
+    herdr: &Herdr,
+    item: &Item,
+    copy: &CopyHere<'_>,
+) -> Result<Focused, FocusError> {
+    let main_machine = copy.joined.main_machine.clone();
+    let waiting = item.agent_wait().map(|wait| wait.role);
+    let is_wanted = |role| waiting.is_none_or(|waiting| waiting == role);
+    let finalize = store.current_finalize(item.id)?;
+    let finalize = finalize.filter(|_| is_wanted(AgentRole::Finalizer));
+    if let Some(finalize) = finalize.filter(ItemFinalize::is_pending) {
+        return Err(Nowhere::AtMachine {
+            key: item.key.clone(),
+            machine: main_machine,
+            agent: agent_named(&finalize.agent),
+        }
+        .into());
+    }
+    let review = store.current_review(item.id)?;
+    let review = review.filter(|_| is_wanted(AgentRole::Reviewer));
+    if let Some(review) = review.filter(ItemReview::is_pending) {
+        return Err(Nowhere::AtMachine {
+            key: item.key.clone(),
+            machine: main_machine,
+            agent: agent_named(&review.reviewer_agent),
+        }
+        .into());
+    }
+    if let Some(dispatch) = store.open_dispatch(item.id)? {
+        if copy.is_here(&dispatch.machine_id)?
+            && let Some((local_board, local_item)) = copy.item_of(&item.key, &dispatch)?
+        {
+            let starting = dispatch.is_starting();
+            let seat = Seat::of(copy.local, &local_item)?;
+            match focus_here(copy.local, herdr, &local_board, &local_item, seat) {
+                Ok(focused) => return Ok(focused),
+                Err(FocusError::Nowhere(reason))
+                    if starting
+                        && matches!(
+                            reason,
+                            Nowhere::NotStarted { .. } | Nowhere::Unlinked { .. }
+                        ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        return Err(away(item, dispatch).into());
+    }
+    // Nothing was dispatched: the ids in the copy are those of the Main Machine's Herdr.
+    let seat = Seat {
+        agent: item.agent_name.clone().or_else(|| item.pane_id.clone()),
+        tab: item.tab_id.clone(),
+        workspace: item.workspace_id.clone(),
+        elsewhere: None,
+    };
+    if !seat.is_empty() {
+        return Err(Nowhere::AtMachine {
+            key: item.key.clone(),
+            machine: main_machine,
+            agent: seat.agent,
+        }
+        .into());
+    }
+    Err(nowhere(store, item, &seat)?.into())
+}
+
+/// Focus on what is recorded in `store`, which is this computer's board.
+fn focus_here(
+    store: &Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    mut seat: Seat,
+) -> Result<Focused, FocusError> {
     // Nothing goes on before that one has an answer.
-    let waiting = waiting_agent(herdr, board, &item).and_then(|agent| agent.name);
+    let waiting = waiting_agent(herdr, board, item).and_then(|agent| agent.name);
     let mut ended = None;
     if let Some(socket) = seat.elsewhere.take().filter(|_| !seat.is_empty()) {
         let session = session_name(&socket);
         if waiting.is_none() {
             if !has_ended(herdr, &socket) {
-                let key = item.key;
+                let key = item.key.clone();
                 return Err(Nowhere::InAnotherSession { key, session }.into());
             }
             ended = Some(session);
@@ -281,7 +405,7 @@ pub fn focus_item(
     }
 
     // A failure to list worktrees must not keep the user from an open tab.
-    let listed = item_worktree(herdr, board, &item);
+    let listed = item_worktree(herdr, board, item);
     let worktree = listed.as_ref().ok().and_then(Option::as_ref);
     // A start may have bound the board to its workspace after `board` was read.
     let shared = store
@@ -307,16 +431,16 @@ pub fn focus_item(
             return focused(Place::Workspace(workspace.clone()));
         }
         if let Some(repo) = &board.repo_root {
-            herdr.worktree_open(Path::new(repo), &worktree.path, &item_label(&item), true)?;
+            herdr.worktree_open(Path::new(repo), &worktree.path, &item_label(item), true)?;
             return focused(Place::Worktree(worktree.path.clone()));
         }
     }
     listed?;
     if let Some(session) = ended {
-        let key = item.key;
+        let key = item.key.clone();
         return Err(Nowhere::SessionEnded { key, session }.into());
     }
-    Err(nowhere(store, &item, &seat)?.into())
+    Err(nowhere(store, item, &seat)?.into())
 }
 
 /// `false` when what should have the focus no longer exists.
@@ -375,6 +499,17 @@ fn nowhere(store: &Store, item: &Item, seat: &Seat) -> Result<Nowhere, StoreErro
 mod tests {
     use super::*;
 
+    use std::fs;
+    use std::path::PathBuf;
+
+    use crate::config::TEST_HERDR_BIN;
+    use crate::domain::dispatch::{NewDispatch, StartPayload};
+    use crate::domain::{Incoming, ItemKind, Machine, NewItem};
+    use crate::service::joined_boards::main_machine_link;
+    use crate::store::{NewFinalize, NewJoin, NewReview};
+    use crate::test_dispatch::TestDispatch;
+    use crate::test_script::write_script;
+
     #[test]
     fn a_message_reads_as_english_until_it_is_translated() {
         let merged = Nowhere::Merged {
@@ -384,6 +519,512 @@ mod tests {
         assert_eq!(
             merged.message().to_string(),
             "S-1 is merged into main; its worktree is gone"
+        );
+    }
+
+    fn machines() -> Vec<Machine> {
+        ["mac", "mini", "air"]
+            .into_iter()
+            .map(|name| Machine {
+                id: format!("m_{name}"),
+                name: name.to_string(),
+                online: true,
+                ..Machine::default()
+            })
+            .collect()
+    }
+
+    fn connected(name: &str) -> Store {
+        let mut store = Store::open_in_memory().expect("store");
+        store
+            .connect_hub(&format!("m_{name}"), name, name == "mac", &machines())
+            .expect("connect");
+        store
+    }
+
+    /// The board `demo` of `mac`, and `mini` which has joined it.
+    struct Pair {
+        mac: Store,
+        mac_board: Board,
+        mini: Store,
+        joined: JoinedBoard,
+        repo: tempfile::TempDir,
+    }
+
+    impl Pair {
+        fn new() -> Self {
+            let repo = tempfile::tempdir().expect("tempdir");
+            let mut mac = connected("mac");
+            let mac_board = mac
+                .get_or_create_board("demo", "Demo", Some(repo.path()))
+                .expect("board");
+            mac.share_board(mac_board.id, "b_1").expect("share");
+            let mut mini = connected("mini");
+            let joined = mini
+                .join_board(
+                    None,
+                    repo.path(),
+                    NewJoin {
+                        hub_id: "b_1",
+                        slug: "demo",
+                        name: "Demo",
+                        main_machine_id: "m_mac",
+                        main_machine: "mac",
+                    },
+                )
+                .expect("join");
+            Self {
+                mac,
+                mac_board,
+                mini,
+                joined,
+                repo,
+            }
+        }
+
+        /// The Board Copy of `mac`'s board as `mini` shows it.
+        fn copy(&self) -> (Store, Board) {
+            let copy = self.mac.copy_of_board(self.mac_board.id).expect("copy");
+            let mut store = Store::open_copy(&copy.database).expect("open copy");
+            let link = main_machine_link(&self.mini, &self.joined)
+                .expect("link")
+                .expect("connected");
+            store.show_machines(&link).expect("machines");
+            let board = store.list_boards().expect("boards").remove(0);
+            (store, board)
+        }
+
+        fn here(&self) -> CopyHere<'_> {
+            CopyHere {
+                local: &self.mini,
+                joined: &self.joined,
+            }
+        }
+    }
+
+    fn new_item(title: &str) -> NewItem {
+        NewItem {
+            kind: ItemKind::Task,
+            title: title.to_string(),
+            description: None,
+            acceptance: None,
+            priority: 3,
+            points: None,
+            difficulty: None,
+            labels: Vec::new(),
+            external_ref: None,
+            workspace_id: None,
+            pane_id: None,
+            tab_id: None,
+            agent_name: None,
+            due_on: None,
+            estimate_minutes: None,
+            spent_minutes: None,
+            goal_item: false,
+            machine: None,
+        }
+    }
+
+    fn ready_item(store: &mut Store, board_id: i64, title: &str) -> String {
+        let item = store
+            .create_item(board_id, &new_item(title), None)
+            .expect("item");
+        store
+            .move_item(board_id, &item.key, Status::Ready)
+            .expect("ready");
+        item.key
+    }
+
+    fn start_of(key: &str) -> StartPayload {
+        let dispatch = TestDispatch {
+            key: key.to_string(),
+            ..TestDispatch::default()
+        };
+        serde_json::from_value(dispatch.start()).expect("a start")
+    }
+
+    fn dispatch(store: &mut Store, board_id: i64, key: &str, machine: &str) -> Dispatch {
+        let start = start_of(key);
+        store
+            .in_one_transaction(|handling| {
+                let dispatch = handling.dispatch(NewDispatch {
+                    board_id,
+                    machine,
+                    start: &start,
+                    file: None,
+                    replaces: None,
+                    turn: None,
+                })?;
+                handling.record_dispatch(&dispatch, &start)?;
+                Ok(dispatch)
+            })
+            .expect("dispatch")
+    }
+
+    /// The `start` message of `dispatch` has come to `mini`, which now has the item on its own
+    /// board.
+    fn receive(mini: &mut Store, joined: &JoinedBoard, dispatch: &Dispatch, key: &str) {
+        let start = start_of(key);
+        let message = Incoming {
+            id: dispatch.id.clone(),
+            board: joined.hub_id.clone(),
+            from: joined.main_machine_id.clone(),
+            kind: "start".to_string(),
+            sent_at: "2026-12-31T00:00:00Z".to_string(),
+            payload: serde_json::to_value(start).expect("json"),
+            ..Incoming::default()
+        };
+        mini.in_one_transaction(|handling| {
+            let received = handling.receive_start(&message)?.expect("understood");
+            assert_eq!(received.id, dispatch.id);
+            handling.have_started(joined.board_id, &received)
+        })
+        .expect("receive");
+    }
+
+    struct FakeHerdr {
+        _dir: tempfile::TempDir,
+        log: PathBuf,
+    }
+
+    impl FakeHerdr {
+        /// A Herdr that still has these agents, tabs and workspaces, and knows these worktrees.
+        /// Everything else is not found, so the jump goes one step further.
+        fn new(
+            agents: &[&str],
+            tabs: &[&str],
+            workspaces: &[&str],
+            worktrees: &str,
+        ) -> (Self, Herdr) {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let log = dir.path().join("calls");
+            let worktrees_file = dir.path().join("worktrees.json");
+            let worktrees = if worktrees.is_empty() {
+                r#"{"result":{"type":"worktree_list","worktrees":[]}}"#
+            } else {
+                worktrees
+            };
+            fs::write(&worktrees_file, worktrees).expect("write worktrees");
+            let pattern = |values: &[&str]| {
+                if values.is_empty() {
+                    "'__none__'".to_string()
+                } else {
+                    values
+                        .iter()
+                        .map(|value| format!("'{value}'"))
+                        .collect::<Vec<_>>()
+                        .join("|")
+                }
+            };
+            let log_path = log.display();
+            let worktrees_path = worktrees_file.display();
+            let script = format!(
+                r#"#!/bin/sh
+echo "$*" >> '{log_path}'
+case "$1 $2" in
+  "agent list") echo '{{"result":{{"agents":[]}}}}' ;;
+  "agent focus")
+    case "$3" in
+      {agents}) echo '{{"result":{{}}}}' ;;
+      *) echo '{{"error":{{"code":"agent_not_found","message":"agent target $3 not found"}}}}' >&2; exit 1 ;;
+    esac ;;
+  "tab focus")
+    case "$3" in
+      {tabs}) echo '{{"result":{{}}}}' ;;
+      *) echo '{{"error":{{"code":"tab_not_found","message":"tab $3 not found"}}}}' >&2; exit 1 ;;
+    esac ;;
+  "workspace focus")
+    case "$3" in
+      {workspaces}) echo '{{"result":{{}}}}' ;;
+      *) echo '{{"error":{{"code":"workspace_not_found","message":"workspace $3 not found"}}}}' >&2; exit 1 ;;
+    esac ;;
+  "worktree list") cat '{worktrees_path}' ;;
+  "worktree open") echo '{{"result":{{}}}}' ;;
+  *) echo '{{"error":{{"code":"unexpected","message":"unexpected $*"}}}}' >&2; exit 1 ;;
+esac
+"#,
+                agents = pattern(agents),
+                tabs = pattern(tabs),
+                workspaces = pattern(workspaces),
+            );
+            let path = dir.path().join("herdr");
+            write_script(&path, script);
+            TEST_HERDR_BIN.set(path.to_string_lossy().into_owned());
+            let herdr = Herdr::new();
+            (Self { _dir: dir, log }, herdr)
+        }
+
+        fn calls(&self) -> Vec<String> {
+            fs::read_to_string(&self.log)
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+    }
+
+    fn nowhere(error: FocusError) -> Nowhere {
+        match error {
+            FocusError::Nowhere(reason) => reason,
+            other => panic!("expected nowhere: {other:?}"),
+        }
+    }
+
+    /// A Dispatch to this computer is followed with the item of this computer, even though the
+    /// copy knows neither its tab nor its workspace here.
+    #[test]
+    fn a_dispatch_to_this_computer_is_followed_from_the_copy() {
+        let mut pair = Pair::new();
+        let key = ready_item(&mut pair.mac, pair.mac_board.id, "work");
+        let dispatch = dispatch(&mut pair.mac, pair.mac_board.id, &key, "mini");
+        pair.mac
+            .in_one_transaction(|handling| handling.agent_has_started(&dispatch, "mini-dev"))
+            .expect("started");
+        receive(&mut pair.mini, &pair.joined, &dispatch, &key);
+        pair.mini
+            .start_item_link(
+                pair.joined.board_id,
+                &key,
+                "w2",
+                "w2:p1",
+                Some("w2:t1"),
+                "mini-dev",
+            )
+            .expect("link here");
+        let (copy, board) = pair.copy();
+        let here = pair.here();
+
+        let (fake, herdr) = FakeHerdr::new(&["mini-dev"], &["w2:t1"], &["w2"], "");
+        let focused = focus_item(&copy, &herdr, &board, &key, Some(&here)).expect("focus");
+        assert_eq!(
+            focused,
+            Focused {
+                key: key.clone(),
+                place: Place::Agent("mini-dev".to_string()),
+            }
+        );
+        assert!(fake.calls().contains(&"agent focus mini-dev".to_string()));
+
+        // The agent has exited, so the tab is next.
+        let (_fake, herdr) = FakeHerdr::new(&[], &["w2:t1"], &["w2"], "");
+        let focused = focus_item(&copy, &herdr, &board, &key, Some(&here)).expect("focus tab");
+        assert_eq!(focused.place, Place::Tab("w2:t1".to_string()));
+
+        // Then its workspace.
+        let (_fake, herdr) = FakeHerdr::new(&[], &[], &["w2"], "");
+        let focused =
+            focus_item(&copy, &herdr, &board, &key, Some(&here)).expect("focus workspace");
+        assert_eq!(focused.place, Place::Workspace("w2".to_string()));
+
+        // Then the worktree, which is opened again.
+        let branch = start_of(&key).branch;
+        let worktrees = format!(
+            r#"{{"result":{{"type":"worktree_list","worktrees":[
+                {{"path":"/tmp/wt","branch":"{branch}","open_workspace_id":null,
+                  "is_linked_worktree":true,"is_prunable":false}}]}}}}"#
+        );
+        let (fake, herdr) = FakeHerdr::new(&[], &[], &[], &worktrees);
+        let focused = focus_item(&copy, &herdr, &board, &key, Some(&here)).expect("focus worktree");
+        assert_eq!(focused.place, Place::Worktree("/tmp/wt".to_string()));
+        let last = fake.calls().pop().expect("a call");
+        assert!(last.starts_with("worktree open "), "{last}");
+        assert!(last.contains("--path /tmp/wt"), "{last}");
+        assert!(last.contains("--focus"), "{last}");
+        assert!(
+            pair.repo.path().is_dir(),
+            "the board of this computer has its repository"
+        );
+    }
+
+    /// The pane, tab and workspace of the Main Machine happen to exist here as well, with an
+    /// agent of the same name. Focus must not go there.
+    #[test]
+    fn work_on_the_main_machine_does_not_jump_to_its_ids_here() {
+        let mut pair = Pair::new();
+        let key = ready_item(&mut pair.mac, pair.mac_board.id, "main work");
+        pair.mac
+            .start_item_link(
+                pair.mac_board.id,
+                &key,
+                "w1",
+                "w1:p1",
+                Some("w1:t1"),
+                "main-dev",
+            )
+            .expect("start on mac");
+        let (copy, board) = pair.copy();
+        let here = pair.here();
+
+        // Here they exist too: mini's Herdr would answer `agent focus main-dev`, `tab focus
+        // w1:t1` and `workspace focus w1` with success.
+        let (fake, herdr) = FakeHerdr::new(&["main-dev"], &["w1:t1"], &["w1"], "");
+        let refused =
+            nowhere(focus_item(&copy, &herdr, &board, &key, Some(&here)).expect_err("nowhere"));
+        assert_eq!(
+            refused,
+            Nowhere::AtMachine {
+                key: key.clone(),
+                machine: "mac".to_string(),
+                agent: Some("main-dev".to_string()),
+            }
+        );
+        assert_eq!(fake.calls(), [""; 0], "Herdr here is not asked at all");
+    }
+
+    /// Review and finalize belong to the Main Machine, whose Reviewer and Finalizer ids are its
+    /// own.
+    #[test]
+    fn review_and_finalize_on_the_main_machine_are_found_by_machine() {
+        let mut pair = Pair::new();
+        let review_key = ready_item(&mut pair.mac, pair.mac_board.id, "review");
+        pair.mac
+            .start_item_link(
+                pair.mac_board.id,
+                &review_key,
+                "w1",
+                "w1:p1",
+                Some("w1:t1"),
+                "dev",
+            )
+            .expect("start");
+        pair.mac
+            .move_item(pair.mac_board.id, &review_key, Status::Review)
+            .expect("review");
+        pair.mac
+            .start_review(NewReview {
+                board_id: pair.mac_board.id,
+                key: &review_key,
+                reviewer_agent: "review-dev",
+                agent_kind: "claude",
+                reviewer_pane: Some("w5:p1"),
+                reviewer_workspace: Some("w5"),
+                reviewer_tab: Some("w5:t1"),
+                token: "token-1",
+                base_ref: Some("main"),
+                head_ref: None,
+                commit: None,
+                auto_review: None,
+                settled: &[],
+            })
+            .expect("reviewer");
+
+        let finalize_key = ready_item(&mut pair.mac, pair.mac_board.id, "merge");
+        pair.mac
+            .start_item_link(
+                pair.mac_board.id,
+                &finalize_key,
+                "w2",
+                "w2:p1",
+                Some("w2:t1"),
+                "dev",
+            )
+            .expect("start");
+        pair.mac
+            .move_item(pair.mac_board.id, &finalize_key, Status::Review)
+            .expect("review");
+        pair.mac
+            .start_finalize(NewFinalize {
+                board_id: pair.mac_board.id,
+                key: &finalize_key,
+                queued: None,
+                agent: "final-dev",
+                pane_id: Some("w6:p1"),
+                workspace_id: Some("w6"),
+                tab_id: Some("w6:t1"),
+                token: "token-2",
+                base_ref: Some("main"),
+                head_ref: None,
+                worktree_path: None,
+                source_checkout: None,
+                auto_review: None,
+            })
+            .expect("finalizer");
+
+        let (copy, board) = pair.copy();
+        let here = pair.here();
+        let (fake, herdr) = FakeHerdr::new(
+            &["review-dev", "final-dev"],
+            &["w5:t1", "w6:t1"],
+            &["w5", "w6"],
+            "",
+        );
+        for (key, agent) in [(&review_key, "review-dev"), (&finalize_key, "final-dev")] {
+            let refused =
+                nowhere(focus_item(&copy, &herdr, &board, key, Some(&here)).expect_err("nowhere"));
+            assert_eq!(
+                refused,
+                Nowhere::AtMachine {
+                    key: key.clone(),
+                    machine: "mac".to_string(),
+                    agent: Some(agent.to_string()),
+                },
+                "{key}"
+            );
+        }
+        assert_eq!(fake.calls(), [""; 0], "Herdr here is not asked at all");
+    }
+
+    /// A third Machine is where its Dispatch says, and one that is still starting is on its way.
+    #[test]
+    fn a_dispatch_to_another_machine_says_which_one() {
+        let mut pair = Pair::new();
+        let away_key = ready_item(&mut pair.mac, pair.mac_board.id, "away");
+        let away = dispatch(&mut pair.mac, pair.mac_board.id, &away_key, "air");
+        pair.mac
+            .in_one_transaction(|handling| handling.agent_has_started(&away, "air-dev"))
+            .expect("started");
+        let starting_key = ready_item(&mut pair.mac, pair.mac_board.id, "starting");
+        dispatch(&mut pair.mac, pair.mac_board.id, &starting_key, "air");
+        let (copy, board) = pair.copy();
+        let here = pair.here();
+        let (fake, herdr) = FakeHerdr::new(&["air-dev"], &["w1:t1"], &["w1"], "");
+
+        let refused =
+            nowhere(focus_item(&copy, &herdr, &board, &away_key, Some(&here)).expect_err("away"));
+        assert_eq!(
+            refused,
+            Nowhere::AtMachine {
+                key: away_key.clone(),
+                machine: "air".to_string(),
+                agent: Some("air-dev".to_string()),
+            }
+        );
+        let refused = nowhere(
+            focus_item(&copy, &herdr, &board, &starting_key, Some(&here)).expect_err("on its way"),
+        );
+        assert_eq!(
+            refused,
+            Nowhere::OnItsWay {
+                key: starting_key.clone(),
+                machine: "air".to_string(),
+            }
+        );
+        assert_eq!(fake.calls(), [""; 0]);
+    }
+
+    /// The Main Machine has not heard that the agent here has started yet.
+    #[test]
+    fn a_dispatch_still_on_its_way_to_this_computer_is_on_its_way() {
+        let mut pair = Pair::new();
+        let key = ready_item(&mut pair.mac, pair.mac_board.id, "coming");
+        let dispatch = dispatch(&mut pair.mac, pair.mac_board.id, &key, "mini");
+        receive(&mut pair.mini, &pair.joined, &dispatch, &key);
+        let (copy, board) = pair.copy();
+        let here = pair.here();
+        let (fake, herdr) = FakeHerdr::new(&[], &[], &[], "");
+        let refused =
+            nowhere(focus_item(&copy, &herdr, &board, &key, Some(&here)).expect_err("on its way"));
+        assert_eq!(
+            refused,
+            Nowhere::OnItsWay {
+                key: key.clone(),
+                machine: "mini".to_string(),
+            }
+        );
+        assert!(
+            fake.calls().iter().all(|call| !call.contains("focus")),
+            "{:?}",
+            fake.calls()
         );
     }
 }
