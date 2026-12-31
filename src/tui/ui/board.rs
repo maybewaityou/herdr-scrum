@@ -2250,10 +2250,12 @@ pub(super) mod tests {
 
     #[test]
     fn the_changes_on_a_card_get_shorter_but_never_cut_a_number() {
+        /// Each form with the narrowest column that has it, for every width down to 8.
+        type Forms = &'static [(u16, &'static str)];
+
         let mut view = sample_view();
         view.items[0].status = Status::Review;
-        // Each form with the narrowest column that has it, for every width down to 8.
-        let forms: [((u64, u64), &[(u16, &str)]); 4] = [
+        let forms: [((u64, u64), Forms); 4] = [
             (
                 (0, 0),
                 &[
