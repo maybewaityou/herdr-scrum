@@ -67,10 +67,32 @@ pub(super) fn board_layout(view: &BoardView, area: Rect) -> BoardLayout {
         Constraint::Length(1),
     ])
     .areas(area);
-    let count = view.columns().len();
-    let columns = Layout::horizontal(vec![Constraint::Ratio(1, count as u32); count])
-        .split(columns)
-        .to_vec();
+    let visible = view.visible_columns();
+    let columns = match view.expanded_column() {
+        // The neighbours keep the width that a column has when none is expanded; the
+        // expanded one takes the rest.
+        Some(expanded) => {
+            let total = view.columns().len().max(1) as u32;
+            let width = u32::from(columns.width);
+            let base = u16::try_from(width / total).unwrap_or(u16::MAX);
+            let constraints = visible.iter().map(|(_, column)| {
+                if *column == expanded {
+                    Constraint::Fill(1)
+                } else {
+                    Constraint::Length(base)
+                }
+            });
+            Layout::horizontal(constraints.collect::<Vec<_>>())
+                .split(columns)
+                .to_vec()
+        }
+        None => {
+            let count = visible.len().max(1);
+            Layout::horizontal(vec![Constraint::Ratio(1, count as u32); count])
+                .split(columns)
+                .to_vec()
+        }
+    };
     BoardLayout {
         header,
         columns,
@@ -104,7 +126,7 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
         // In the border, where it takes no room from results and errors.
         block = block.title_bottom(new_version_line(view, width));
     }
-    let status = Paragraph::new(fit_line(status_line(view), width)).block(block);
+    let status = Paragraph::new(fit_line(status_line(view, width), width)).block(block);
     frame.render_widget(status, area);
 }
 
@@ -390,7 +412,10 @@ fn new_version_line(view: &BoardView, width: usize) -> Line<'static> {
 
 /// What the last action came to, then what is true at the moment. The end is
 /// lost first if there is not enough room.
-fn status_line(view: &BoardView) -> Line<'static> {
+///
+/// While a column is expanded, the hidden columns and their numbers are on this line
+/// too, after what the last action came to.
+fn status_line(view: &BoardView, width: usize) -> Line<'static> {
     // Errors stand out in red so a failed action is not mistaken for the
     // normal item count.
     let style = |is_error| {
@@ -400,36 +425,110 @@ fn status_line(view: &BoardView) -> Line<'static> {
             Style::default()
         }
     };
-    let mut parts = vec![(view.status.to_string(), style(view.status_is_error))];
+    let before = [(view.status.to_string(), style(view.status_is_error))];
+    let mut after = Vec::new();
     if !view.marked.is_empty() {
         let count = view.marked.len().to_string();
-        parts.push((fill("{} marked", &[count]), Style::default().fg(green())));
+        after.push((fill("{} marked", &[count]), Style::default().fg(green())));
     }
-    parts.push((operations(&view.pending), Style::default().fg(yellow())));
+    after.push((operations(&view.pending), Style::default().fg(yellow())));
     let problem = view.joined.as_ref().and_then(joined_problem);
-    parts.push((problem.unwrap_or_default().to_string(), style(true)));
-    parts.push((view.notice.to_string(), style(view.notice_is_error)));
-    parts.push((offline_machines(view), Style::default().fg(yellow())));
-    parts.push((work_elsewhere(view), Style::default().fg(yellow())));
+    after.push((problem.unwrap_or_default().to_string(), style(true)));
+    after.push((view.notice.to_string(), style(view.notice_is_error)));
+    after.push((offline_machines(view), Style::default().fg(yellow())));
+    after.push((work_elsewhere(view), Style::default().fg(yellow())));
     // It stays until somebody corrects the file, so it does not push out what is new.
     let ignored_keys = view.ignored_keys.to_string();
-    parts.push((ignored_keys, Style::default().fg(yellow())));
-    parts.push((item_count(view), style(false)));
+    after.push((ignored_keys, Style::default().fg(yellow())));
+    after.push((item_count(view), style(false)));
 
-    let mut spans = Vec::new();
-    for (text, style) in parts {
+    let clean = |(text, style): (String, Style)| {
         // An error of Git or the store may have several lines.
         let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
         let text = lines.collect::<Vec<_>>().join(" · ");
-        if text.is_empty() {
-            continue;
-        }
+        (!text.is_empty()).then_some((text, style))
+    };
+    let before: Vec<_> = before.into_iter().filter_map(clean).collect();
+    let after: Vec<_> = after.into_iter().filter_map(clean).collect();
+    // Everything else keeps its room, so what is chosen here fits the line whole and
+    // no ellipsis can cut the number of a hidden column.
+    let others: Vec<_> = before.iter().chain(&after).cloned().collect();
+    let between = Span::raw("  ·  ").width();
+    let room = width.saturating_sub(parts_width(&others) + between);
+    let hidden = hidden_columns_label(view, room);
+    let hidden = hidden.map(|text| (text, Style::default().fg(gray())));
+
+    let mut spans = Vec::new();
+    let parts = before
+        .iter()
+        .cloned()
+        .chain(hidden)
+        .chain(after.iter().cloned());
+    for (text, style) in parts {
         if !spans.is_empty() {
             spans.push(Span::raw("  ·  "));
         }
         spans.push(Span::styled(text, style));
     }
     Line::from(spans)
+}
+
+/// The terminal columns that `parts` take, with what lies between them on the status
+/// line.
+fn parts_width(parts: &[(String, Style)]) -> usize {
+    let texts = parts
+        .iter()
+        .map(|(text, _)| Span::raw(text.as_str()).width());
+    texts.sum::<usize>() + "  ·  ".len() * parts.len().saturating_sub(1)
+}
+
+/// The columns that an expanded column hides and how many items they have, such as
+/// `hidden: Backlog 3 · Ready 5 · Blocked 1`, in at most `room` terminal columns.
+/// Where the whole does not fit, a shorter form keeps the Blocked column if it has items.
+fn hidden_columns_label(view: &BoardView, room: usize) -> Option<String> {
+    let hidden = view.hidden_columns();
+    if hidden.is_empty() {
+        return None;
+    }
+    let count = |index: usize| view.items_in_column(index).len();
+    let label =
+        |(index, column): (usize, BoardColumn)| format!("{} {}", tr(column.label()), count(index));
+    let blocked = hidden
+        .iter()
+        .copied()
+        .find(|(_, column)| *column == BoardColumn::Status(Status::Blocked))
+        .filter(|(index, _)| count(*index) > 0);
+    let list = hidden
+        .iter()
+        .copied()
+        .map(label)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let mut forms = vec![fill("hidden: {}", &[list.as_str()])];
+    let mut blocked_label = None;
+    if let Some((index, column)) = blocked {
+        let label = format!("{} {}", tr(column.label()), count(index));
+        let others = (hidden.len() - 1).to_string();
+        if hidden.len() > 1 {
+            forms.push(fill("hidden: {} (+{})", &[label.as_str(), others.as_str()]));
+        }
+        forms.push(fill("hidden: {}", &[label.as_str()]));
+        blocked_label = Some(label);
+    }
+    // The Blocked column has to stay, even where not even the prefix fits.
+    if let Some(label) = &blocked_label {
+        forms.push(label.clone());
+    }
+    let columns = hidden.len().to_string();
+    let count_form = if hidden.len() == 1 {
+        "hidden: {} column"
+    } else {
+        "hidden: {} columns"
+    };
+    forms.push(fill(count_form, &[columns.as_str()]));
+    forms
+        .into_iter()
+        .find(|form| Span::raw(form.as_str()).width() <= room)
 }
 
 fn item_count(view: &BoardView) -> String {
@@ -1266,7 +1365,7 @@ fn column_title(status: &str, count: usize, width: usize) -> String {
 
 /// `areas` are those of the columns in [`board_layout`].
 pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) {
-    for (index, (column, column_area)) in view.columns().into_iter().zip(areas).enumerate() {
+    for ((index, column), column_area) in view.visible_columns().into_iter().zip(areas) {
         let selected_column = index == view.selected_col;
         let border_style = if selected_column {
             Style::default().fg(accent())
@@ -1283,6 +1382,8 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
 
         let title_style = if selected_column {
             Style::default().fg(accent()).add_modifier(Modifier::BOLD)
+        } else if view.is_expanded(index) {
+            Style::default().fg(gray()).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(gray())
         };
@@ -1347,9 +1448,11 @@ pub fn part_at(view: &BoardView, area: Rect, x: u16, y: u16) -> Option<BoardPart
     if layout.details.is_some_and(|rect| contains(rect, x, y)) {
         return Some(BoardPart::Details);
     }
+    let visible = view.visible_columns();
     let mut columns = layout.columns.iter();
-    let column = columns.position(|rect| contains(*rect, x, y))?;
-    Some(BoardPart::Column(column))
+    let shown = columns.position(|rect| contains(*rect, x, y))?;
+    let (index, _) = visible.get(shown)?;
+    Some(BoardPart::Column(*index))
 }
 
 pub(super) fn contains(rect: Rect, x: u16, y: u16) -> bool {
@@ -1911,7 +2014,7 @@ pub(super) mod tests {
         view.info(StatusText::verbatim("config read again"));
         view.notice = StatusText::verbatim("WIP over: Review 3/2");
         view.ignored_keys = StatusText::verbatim("check config.toml: x");
-        let line = status_line(&view);
+        let line = status_line(&view, 200);
         assert_eq!(
             line.to_string(),
             "config read again  ·  WIP over: Review 3/2  ·  check config.toml: x  ·  1 items"
@@ -1934,11 +2037,14 @@ pub(super) mod tests {
             .insert("S-1".to_string(), SpawnKind::Review.into());
         view.error(StatusText::verbatim("git failed:\n\n  not a repository\n"));
         assert_eq!(
-            status_line(&view).to_string(),
+            status_line(&view, 200).to_string(),
             "git failed: · not a repository  ·  1 marked  ·  reviewing S-1, \
              starting S-2 (copying ignored files (3))  ·  WIP over: Review 3/2  ·  1 items"
         );
-        assert_eq!(status_line(&BoardView::default()).to_string(), "0 items");
+        assert_eq!(
+            status_line(&BoardView::default(), 200).to_string(),
+            "0 items"
+        );
 
         // What goes on elsewhere comes after what goes on here.
         let mut other = listed_board(2, "web");
@@ -1948,9 +2054,373 @@ pub(super) mod tests {
         view.info(StatusText::verbatim("switched to demo"));
         view.notice = StatusText::verbatim("WIP over: Review 3/2");
         assert_eq!(
-            status_line(&view).to_string(),
+            status_line(&view, 200).to_string(),
             "switched to demo  ·  WIP over: Review 3/2  ·  web: a result waits  ·  1 items"
         );
+    }
+
+    /// An item in each column, as many as the counts say: `(status, count)`. The sample
+    /// item is the template of all of them.
+    fn board_with(counts: &[(Status, usize)]) -> BoardView {
+        let mut view = sample_view();
+        let template = view.items[0].clone();
+        view.items.clear();
+        for (status, count) in counts {
+            for _ in 0..*count {
+                let id = view.items.len() as i64 + 1;
+                view.items.push(Item {
+                    id,
+                    key: format!("S-{id}"),
+                    title: "work".to_string(),
+                    status: *status,
+                    ..template.clone()
+                });
+            }
+        }
+        view.status = StatusText::default();
+        view
+    }
+
+    /// The visible columns and their widths on a screen that is `width` wide.
+    fn column_widths(view: &BoardView, width: u16) -> (Vec<usize>, Vec<u16>) {
+        let layout = board_layout(view, Rect::new(0, 0, width, 30));
+        let shown = view.visible_columns().into_iter().map(|(index, _)| index);
+        let widths = layout.columns.iter().map(|rect| rect.width);
+        (shown.collect(), widths.collect())
+    }
+
+    #[test]
+    fn an_expanded_column_keeps_the_width_of_the_columns_it_hides() {
+        let mut view = sample_view();
+        assert_eq!(column_widths(&view, 120).1, [20; 6]);
+
+        for (column, shown, widths) in [
+            (0, vec![0, 1, 2], vec![80, 20, 20]),
+            (1, vec![0, 1, 2], vec![20, 80, 20]),
+            (2, vec![1, 2, 3], vec![20, 80, 20]),
+            (3, vec![2, 3, 4], vec![20, 80, 20]),
+            (4, vec![3, 4, 5], vec![20, 80, 20]),
+            (5, vec![3, 4, 5], vec![20, 20, 80]),
+        ] {
+            view.select_column(column);
+            view.toggle_expand();
+            assert_eq!(
+                column_widths(&view, 120),
+                (shown.clone(), widths.clone()),
+                "column {column}"
+            );
+            view.toggle_expand();
+            assert_eq!(view.expanded_column(), None);
+        }
+
+        // 80 columns wide: the two next to it keep 80 / 6, and it gets the rest.
+        view.select_column(1);
+        view.toggle_expand();
+        assert_eq!(column_widths(&view, 80), (vec![0, 1, 2], vec![13, 54, 13]));
+        // Cancelled and Archived count as columns of the board as well.
+        view.toggle_cancelled();
+        assert_eq!(column_widths(&view, 120), (vec![0, 1, 2], vec![17, 86, 17]));
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+        view.toggle_archived();
+        assert_eq!(column_widths(&view, 120), (vec![0, 1, 2], vec![15, 90, 15]));
+        view.toggle_cancelled();
+        view.toggle_archived();
+        assert_eq!(column_widths(&view, 120), (vec![0, 1, 2], vec![20, 80, 20]));
+
+        // At the end of the board too.
+        view.toggle_archived();
+        view.toggle_cancelled();
+        view.collapse_columns();
+        view.select_column(7);
+        view.toggle_expand();
+        assert_eq!(view.expanded_column(), Some(BoardColumn::Archived));
+        assert_eq!(column_widths(&view, 120), (vec![5, 6, 7], vec![15, 15, 90]));
+    }
+
+    #[test]
+    fn two_or_three_columns_all_stay_and_one_column_cannot_expand() {
+        let mut view = sample_view();
+        view.columns = vec![Status::Backlog, Status::Ready];
+        view.select_column(0);
+        view.toggle_expand();
+        assert_eq!(column_widths(&view, 120), (vec![0, 1], vec![60, 60]));
+        assert!(view.hidden_columns().is_empty());
+
+        view.collapse_columns();
+        view.columns = vec![Status::Backlog, Status::Ready, Status::Done];
+        view.select_column(0);
+        view.toggle_expand();
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Backlog))
+        );
+        assert_eq!(column_widths(&view, 120), (vec![0, 1, 2], vec![40, 40, 40]));
+        assert!(view.hidden_columns().is_empty());
+        // The middle one gets the rest as well: there is none to hide.
+        view.select_column(1);
+        view.toggle_expand_column(1);
+        assert_eq!(column_widths(&view, 120), (vec![0, 1, 2], vec![40, 40, 40]));
+
+        view.columns = vec![Status::Backlog];
+        view.select_column(0);
+        view.toggle_expand();
+        assert_eq!(view.expanded_column(), None);
+        assert_eq!(column_widths(&view, 120), (vec![0], vec![120]));
+    }
+
+    #[test]
+    fn a_tiny_screen_with_an_expanded_column_does_not_panic() {
+        let mut view = sample_view();
+        view.select_column(1);
+        view.toggle_expand();
+        for width in 1..40 {
+            let (shown, widths) = column_widths(&view, width);
+            assert_eq!(shown, vec![0, 1, 2], "{width}");
+            assert_eq!(widths.len(), 3, "{width}");
+            let total: u32 = widths.iter().map(|width| u32::from(*width)).sum();
+            assert!(total <= u32::from(width), "{width}: {widths:?}");
+        }
+        // Drawing them all is safe as well.
+        for width in 1..40 {
+            drawn(&view, Rect::new(0, 0, width, 20));
+        }
+    }
+
+    #[test]
+    fn the_status_line_names_the_hidden_columns_and_their_items() {
+        let mut view = board_with(&[
+            (Status::Backlog, 3),
+            (Status::Ready, 5),
+            (Status::InProgress, 2),
+            (Status::Blocked, 1),
+            (Status::Review, 4),
+            (Status::Done, 2),
+        ]);
+        view.select_column(1);
+        view.toggle_expand();
+        let line = status_line(&view, 200).to_string();
+        assert_eq!(line, "hidden: Blocked 1 · Review 4 · Done 2  ·  17 items");
+
+        // What the last action came to comes first.
+        view.info(StatusText::verbatim("cancelled column shown"));
+        let line = status_line(&view, 200).to_string();
+        assert!(
+            line.starts_with("cancelled column shown  ·  hidden: Blocked 1"),
+            "{line}"
+        );
+
+        // In Chinese the columns are named as their titles are.
+        let chinese = in_chinese(|| status_line(&view, 200).to_string());
+        assert!(
+            chinese.contains("已隐藏：阻塞 1 · 评审 4 · 完成 2"),
+            "{chinese}"
+        );
+        assert!(
+            chinese.starts_with("cancelled column shown  ·  "),
+            "{chinese}"
+        );
+
+        // The header shows it on the line above the columns, also at 80 columns.
+        let [_, status] = header(&view, 120);
+        assert!(
+            status.contains("hidden: Blocked 1 · Review 4 · Done 2"),
+            "{status}"
+        );
+        let [_, status] = header(&view, 80);
+        assert!(status.contains("hidden: Blocked 1"), "{status}");
+    }
+
+    #[test]
+    fn a_hidden_column_line_that_just_fits_keeps_the_whole_blocked_number() {
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            // 84 columns wide, one item in every column, Done expanded with Cancelled
+            // shown: the line with the last action's result nearly fills the header.
+            let mut view = board_with(&[
+                (Status::Backlog, 1),
+                (Status::Ready, 1),
+                (Status::InProgress, 1),
+                (Status::Blocked, 1),
+                (Status::Review, 1),
+                (Status::Done, 1),
+            ]);
+            view.select_column(5);
+            view.toggle_expand();
+            view.toggle_cancelled();
+            view.info(StatusText::verbatim("cancelled column shown"));
+            for width in [80, 84] {
+                let [_, status] = header(&view, width);
+                assert!(!status.contains('…'), "{locale:?} {width}: {status}");
+                let blocked = tr("Blocked");
+                assert!(
+                    status.contains(&format!("{blocked} 1")),
+                    "{locale:?} {width}: {status}"
+                );
+            }
+        }
+        // 80 columns wide, ten items in Backlog, a marked Review card, Done expanded,
+        // Cancelled shown; after the marks are cleared the same holds.
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = board_with(&[
+            (Status::Backlog, 10),
+            (Status::Ready, 1),
+            (Status::InProgress, 0),
+            (Status::Blocked, 1),
+            (Status::Review, 1),
+            (Status::Done, 2),
+        ]);
+        view.select_column(5);
+        view.toggle_expand();
+        view.toggle_cancelled();
+        view.marked.insert("S-13".to_string());
+        let [_, status] = header(&view, 80);
+        assert!(status.contains("Blocked 1"), "{status}");
+        assert!(!status.contains('…'), "{status}");
+        view.marked.clear();
+        view.info(StatusText::verbatim("selection cleared"));
+        let [_, status] = header(&view, 80);
+        assert!(status.contains("Blocked 1"), "{status}");
+        assert!(!status.contains('…'), "{status}");
+    }
+
+    #[test]
+    fn an_expanded_column_is_where_the_pointer_finds_it() {
+        let mut view = sample_view();
+        view.select_column(1);
+        view.toggle_expand();
+        let area = Rect::new(0, 0, 120, 40);
+        let part = |x, y| part_at(&view, area, x, y);
+        // Backlog, Ready and In Progress, at 20, 80 and 20 columns.
+        for (x, y, column) in [
+            (0, 10, 0),
+            (19, 38, 0),
+            (20, 4, 1),
+            (99, 30, 1),
+            (50, 3, 1),
+            (100, 3, 2),
+            (119, 38, 2),
+        ] {
+            assert_eq!(part(x, y), Some(BoardPart::Column(column)), "{x},{y}");
+        }
+        assert_eq!(part(80, 0), None);
+        assert_eq!(part(80, 39), None, "footer");
+
+        // What can be clicked carries the place of its column in the board, and the
+        // hidden ones have nothing on the screen.
+        drawn(&view, area);
+        let targets = view.targets.borrow();
+        for x in 0..120 {
+            assert_ne!(targets.at(x, 10), Some(Target::Column(3)));
+            assert_ne!(targets.at(x, 10), Some(Target::Column(4)));
+            assert_ne!(targets.at(x, 10), Some(Target::Column(5)));
+        }
+        assert_eq!(targets.at(50, 4), Some(Target::Card(1, 0)));
+        assert_eq!(targets.at(10, 3), Some(Target::Column(0)));
+        assert_eq!(targets.at(110, 3), Some(Target::Column(2)));
+    }
+
+    #[test]
+    fn a_hidden_column_line_that_does_not_fit_keeps_blocked_when_it_has_items() {
+        let mut view = board_with(&[
+            (Status::Backlog, 3),
+            (Status::Ready, 5),
+            (Status::InProgress, 2),
+            (Status::Blocked, 1),
+            (Status::Review, 4),
+            (Status::Done, 2),
+        ]);
+        view.select_column(1);
+        view.toggle_expand();
+        // Room for the whole line, then less.
+        assert_eq!(
+            hidden_columns_label(&view, 37).as_deref(),
+            Some("hidden: Blocked 1 · Review 4 · Done 2")
+        );
+        assert_eq!(
+            hidden_columns_label(&view, 23).as_deref(),
+            Some("hidden: Blocked 1 (+2)")
+        );
+        assert_eq!(
+            hidden_columns_label(&view, 17).as_deref(),
+            Some("hidden: Blocked 1")
+        );
+        assert_eq!(
+            hidden_columns_label(&view, 16).as_deref(),
+            Some("Blocked 1")
+        );
+        assert_eq!(hidden_columns_label(&view, 9).as_deref(), Some("Blocked 1"));
+        assert_eq!(hidden_columns_label(&view, 8), None);
+
+        // Without a Blocked item, the shorter form only counts the columns.
+        for item in &mut view.items {
+            if item.status == Status::Blocked {
+                item.status = Status::Done;
+            }
+        }
+        assert_eq!(
+            hidden_columns_label(&view, 17).as_deref(),
+            Some("hidden: 3 columns")
+        );
+        assert_eq!(hidden_columns_label(&view, 16), None);
+
+        // Two hidden columns.
+        view.collapse_columns();
+        view.columns = vec![
+            Status::Backlog,
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ];
+        view.select_column(1);
+        view.toggle_expand();
+        assert_eq!(
+            hidden_columns_label(&view, 17).as_deref(),
+            Some("hidden: 2 columns")
+        );
+
+        // One hidden column says "column".
+        view.collapse_columns();
+        view.columns = vec![
+            Status::Backlog,
+            Status::Ready,
+            Status::InProgress,
+            Status::Blocked,
+        ];
+        view.select_column(1);
+        view.toggle_expand();
+        assert_eq!(
+            hidden_columns_label(&view, 16).as_deref(),
+            Some("hidden: 1 column")
+        );
+        // And Blocked alone is the whole of the line.
+        assert_eq!(
+            hidden_columns_label(&view, 40).as_deref(),
+            Some("hidden: Blocked 0")
+        );
+
+        // With an item in Blocked it stays even where only its name fits.
+        view.collapse_columns();
+        for item in &mut view.items {
+            if item.status == Status::Ready {
+                item.status = Status::Blocked;
+                break;
+            }
+        }
+        view.select_column(1);
+        view.toggle_expand();
+        assert_eq!(
+            hidden_columns_label(&view, 40).as_deref(),
+            Some("hidden: Blocked 1")
+        );
+        assert_eq!(
+            hidden_columns_label(&view, 16).as_deref(),
+            Some("Blocked 1")
+        );
+        assert_eq!(hidden_columns_label(&view, 8), None);
     }
 
     #[test]
