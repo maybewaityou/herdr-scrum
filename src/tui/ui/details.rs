@@ -549,7 +549,10 @@ fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usiz
 fn checks_text(view: &BoardView, item_id: i64) -> Option<(String, Color)> {
     if let Some(ahead) = view.acceptances_ahead.get(&item_id) {
         let detail = ("{} ahead", ahead.to_string());
-        return Some((with_detail("queued to be checked", Some(detail)), gray()));
+        return Some((
+            with_detail("queued to be checked", Some(detail)),
+            muted_text(),
+        ));
     }
     let round = view.checks.get(&item_id)?;
     Some((check_text(round), check_color(round)))
