@@ -2934,6 +2934,7 @@ mod tests {
             commit: Some("0123456789".to_string()),
             note: None,
             finished_at: None,
+            ahead: None,
         };
         let checks = (round, vec![result("lint", true), result("tests", false)]);
         for (language, heading, passed, failed, by_hand, automatic) in [

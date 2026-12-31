@@ -260,6 +260,10 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             "the DoD checks of {} are running; accept it once they are done",
             key
         ),
+        Refusal::ChecksQueued { key } => status_text!(
+            "the DoD checks of {} are waiting for their turn; accept it once they are done",
+            key
+        ),
         Refusal::BulkDone => status_text!(
             "bulk Done is disabled while [finalize] is enabled; \
              accept the items one at a time ({})",
@@ -652,6 +656,12 @@ mod tests {
                  L links it to one here",
                 "S-1 的 Agent 已经不在：它所在的 Herdr 会话 work 已结束；\
                  按 L 关联当前会话里的 Agent",
+            ),
+            (
+                Refusal::ChecksQueued { key: key() },
+                "the DoD checks of S-1 are waiting for their turn; \
+                 accept it once they are done",
+                "S-1 的完成定义校验还在排队；请等它们结束后再接受",
             ),
             (
                 Refusal::StartArchived { key: key() },

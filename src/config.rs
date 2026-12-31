@@ -374,6 +374,8 @@ pub struct DodConfig {
     pub enforce: crate::domain::Enforce,
     /// Per-check timeout in seconds (default 600).
     pub timeout_secs: Option<u64>,
+    /// See [`Config::max_running_checks`]. It only counts in the global section.
+    pub max_running: Option<u32>,
 }
 
 impl DodConfig {
@@ -1512,6 +1514,15 @@ impl Config {
             .unwrap_or(&self.dod)
     }
 
+    /// How many runs of checks may go on at the same time on this computer, whichever boards
+    /// they are for: `[dod] max_running`. `None` if there is no limit.
+    ///
+    /// A board has none of its own, also if it has another Definition of Done, and neither has
+    /// an item that another Machine has dispatched to this computer.
+    pub fn max_running_checks(&self) -> Option<u32> {
+        self.dod.max_running.map(|max| max.max(1))
+    }
+
     /// Facilitator settings for a board: `[boards.<slug>.facilitator]` merged
     /// field by field over `[facilitator]`, then the defaults.
     pub fn facilitator_for(&self, board_slug: &str) -> FacilitatorSettings {
@@ -1915,6 +1926,29 @@ mod tests {
         assert_eq!(docs.items.len(), 1);
         assert_eq!(docs.enforce, crate::domain::Enforce::Warn);
         assert!(!docs.gate_active());
+        assert_eq!(config.max_running_checks(), None);
+    }
+
+    /// A board that replaces the whole section neither has a limit of its own nor lifts the one
+    /// that is about all boards.
+    #[test]
+    fn only_the_global_section_limits_the_checks() {
+        for (text, limit) in [
+            (
+                "[dod]\nmax_running = 2\n[boards.docs.dod]\nitems = []",
+                Some(2),
+            ),
+            (
+                "[dod]\nmax_running = 2\n[boards.docs.dod]\nmax_running = 1",
+                Some(2),
+            ),
+            ("[boards.docs.dod]\nmax_running = 1", None),
+            // Nothing would ever run.
+            ("[dod]\nmax_running = 0", Some(1)),
+        ] {
+            let config: Config = toml::from_str(text).expect("config");
+            assert_eq!(config.max_running_checks(), limit, "{text}");
+        }
     }
 
     #[test]

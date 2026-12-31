@@ -49,6 +49,9 @@ pub enum Refusal {
     #[error("the DoD checks of {key} are running{}", in_tab(.tab.as_deref()))]
     ChecksRunning { key: String, tab: Option<String> },
 
+    #[error("the DoD checks of {key} are waiting for their turn")]
+    ChecksQueued { key: String },
+
     /// Each merge needs a Finalizer of its own.
     #[error("bulk Done is disabled while [finalize] is enabled")]
     BulkDone,

@@ -572,6 +572,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   schema v57.
 - `doctor` shows the version of Git, and warns if it is older than 2.30. `docs/machines.md` names
   this version among the supported systems.
+- `[dod] max_running` limits how many items a computer checks at the same time, whichever boards
+  they are on. The others wait in the Check Queue, first come, first served: `item check`,
+  Automatic Review, and an acceptance that still has something to check. The card says
+  `check queue · 2 ahead`, the details and `item show` `queued to be checked`, and `item show
+  --json` has the number in `check_round.ahead`. The time in the queue does not count towards
+  `timeout_secs`. A run that is stopped or killed lets the next one go on at once. An agent that
+  ends its turn while its checks are queued has not stopped; its status is `queued`. Each machine
+  goes by its own setting, also for items that another one has given to it, and `doctor` shows it.
+  Without the setting nothing changes. Before you set it, reopen the boards that are still open
+  from before the update: an older version cannot read a configuration with this setting, and
+  after two minutes it takes queued checks for interrupted ones.
 
 ### Changed
 
