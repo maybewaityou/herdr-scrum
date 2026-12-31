@@ -16,9 +16,11 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use tempfile::TempDir;
 
-use super::bundle::{command, directory_in, finished, git, line_of, objects_of, without_hooks};
+use super::bundle::{
+    Temporary, command, directory_in, finished, git, line_of, objects_of,
+    remove_unused_directories, without_hooks,
+};
 use super::finalize::{branch_is_merged, rev_parse, shell_quote, take_turn};
 use super::held_branch::{HeldBranch, NoAnswer};
 use super::held_index::{HeldIndex, copy_index};
@@ -82,12 +84,13 @@ pub enum Reason {
     /// are relative to the checkout, and `note` is a file that lists them for Git.
     #[error(
         "an attempt to follow failed, and files in {} that are not changes of yours could not be \
-         put back: {}; this puts them aside: git -C {} stash push --all --pathspec-file-nul \
-         --pathspec-from-file={}",
+         put back: {}; this puts them aside: git -C {checkout} reset -q --pathspec-from-file={note} \
+         --pathspec-file-nul && git -C {checkout} stash push --all --pathspec-file-nul \
+         --pathspec-from-file={note}",
         .checkout.display(),
         list(.files),
-        shell_quote(&.checkout.to_string_lossy()),
-        shell_quote(&.note.to_string_lossy())
+        checkout = shell_quote(&.checkout.to_string_lossy()),
+        note = shell_quote(&.note.to_string_lossy())
     )]
     HalfWritten {
         checkout: PathBuf,
@@ -131,6 +134,21 @@ pub enum Reason {
     },
 }
 
+/// Writing the files of the new commit failed, such as when the disk is full or a filter like
+/// that of Git LFS cannot get a file. The files are as they were before.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct WriteFailed(pub String);
+
+/// Some files could not be put back after an attempt to follow failed.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct FilesLeft(pub String);
+
+fn write_failed(error: anyhow::Error) -> anyhow::Error {
+    anyhow::Error::new(WriteFailed(format!("{error:#}")))
+}
+
 fn not_shown(hidden: &[PathBuf]) -> String {
     match hidden {
         [] => String::new(),
@@ -162,6 +180,9 @@ pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
     // A Finalizer moves the same branch, in the same checkout.
     let _turn = take_turn(repo)?;
     recover(repo, &full_name(repo, branch).unwrap_or_default())?;
+    if let Ok(objects) = objects_of(repo) {
+        remove_unused_directories(&objects);
+    }
     let mut attempt = 1;
     loop {
         let position = Position::of(repo, branch)?;
@@ -173,11 +194,18 @@ pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
                 if let FastForward::Stayed { reason, .. } = &outcome {
                     reason.note_again();
                 }
+                if outcome == FastForward::Unchanged {
+                    let reference = full_name(repo, branch);
+                    let at = reference.as_deref().and_then(|it| rev_parse(repo, it));
+                    if let (Some(reference), Some(at)) = (reference, at) {
+                        let _ = remove_notes_in_checkouts(repo, &reference, &at);
+                    }
+                }
                 return Ok(outcome);
             }
         };
-        let directories = step.directories()?;
-        step.rehearse(&directories)?;
+        let directories = step.directories().map_err(write_failed)?;
+        step.rehearse(&directories).map_err(write_failed)?;
         match step.take(&directories) {
             Ok(()) => return Ok(FastForward::Advanced(step.commits)),
             // If the human has just done something here, the next look tells what. But a Git
@@ -452,7 +480,7 @@ impl Step {
 
     /// An empty one for each checkout, for what [`Self::rehearse`] writes. They are among the
     /// objects, on the same disk as the checkouts if nobody has separated them.
-    fn directories(&self) -> anyhow::Result<Vec<TempDir>> {
+    fn directories(&self) -> anyhow::Result<Vec<Temporary>> {
         let checkouts = self.checkouts.iter();
         checkouts
             .map(|_| directory_in(&objects_of(&self.repo)?))
@@ -465,13 +493,15 @@ impl Step {
     ///
     /// A filter can fail in the middle, such as that of Git LFS when it cannot get a file.
     /// In the checkout, Git would leave behind what it has written until then.
-    fn rehearse(&self, directories: &[TempDir]) -> anyhow::Result<()> {
+    fn rehearse(&self, directories: &[Temporary]) -> anyhow::Result<()> {
         for (checkout, directory) in self.checkouts.iter().zip(directories) {
             let files = directory.path().join(WRITTEN);
             fs::create_dir(&files).with_context(|| format!("create {}", files.display()))?;
             let begin = self.command(checkout, &["read-tree", &self.old]);
             for command in [begin, self.write_files(checkout)] {
-                run(&mut elsewhere(command, directory.path(), &files))?;
+                let mut command = elsewhere(command, directory.path(), &files);
+                directory.share_with(&mut command);
+                run(&mut command)?;
             }
         }
         Ok(())
@@ -479,15 +509,25 @@ impl Step {
 
     /// Write these files of the old commit once more, to the directory `to`. It returns whether
     /// that has worked. `directory` is the temporary one of the checkout.
-    fn write_old(&self, checkout: &Path, directory: &Path, paths: &[&Path], to: &Path) -> bool {
+    fn write_old(
+        &self,
+        checkout: &Path,
+        directory: &Temporary,
+        paths: &[&Path],
+        to: &Path,
+    ) -> bool {
         let begin = self.command(checkout, &["read-tree", &self.old]);
-        if run(&mut elsewhere(begin, directory, to)).is_err() {
+        let mut begin = elsewhere(begin, directory.path(), to);
+        directory.share_with(&mut begin);
+        if run(&mut begin).is_err() {
             return false;
         }
         paths.chunks(500).all(|some| {
             let mut write = self.command(checkout, &["checkout-index", "--"]);
             write.args(some);
-            run(&mut elsewhere(write, directory, to)).is_ok()
+            let mut write = elsewhere(write, directory.path(), to);
+            directory.share_with(&mut write);
+            run(&mut write).is_ok()
         })
     }
 
@@ -501,7 +541,7 @@ impl Step {
     ///
     /// If the process is killed at any moment, [`recover`] can tell from the [`Record`]s what has
     /// to be put back, and removes the locks.
-    fn take(&self, directories: &[TempDir]) -> Result<(), Failure> {
+    fn take(&self, directories: &[Temporary]) -> Result<(), Failure> {
         let branch = self.hold_branch()?;
         if on_branch(worktrees(&self.repo)?, &self.reference) != self.checkouts {
             return Err(anyhow!("somebody is switching to {} now", self.reference).into());
@@ -524,18 +564,19 @@ impl Step {
             });
             let files = OldFiles::look(checkout, paths, directory.path());
             let record = free.and_then(|()| Record::begin(git_dir, self, &files, &locks));
-            let record = record.map_err(|error| self.put_back(&begun, finished, error))?;
+            let record =
+                record.map_err(|error| self.put_back(&begun, finished, error, directories))?;
             let written = self.write(checkout, &record);
             begun.push(Begun { files, record });
-            written.map_err(|error| self.put_back(&begun, finished, error))?;
+            written.map_err(|error| {
+                self.put_back(&begun, finished, write_failed(error), directories)
+            })?;
         }
         if let Err(error) = branch.release() {
-            self.settle(&begun, error)?;
+            self.settle(&begun, error, directories)?;
         }
-        for git_dir in &self.git_dirs {
-            // Most of the time there is none.
-            let _ = fs::remove_file(note_in(git_dir, &self.old));
-            let _ = fs::remove_file(note_of_interruption(git_dir, &self.old));
+        for (checkout, git_dir) in self.checkouts.iter().zip(&self.git_dirs) {
+            remove_other_notes(checkout, git_dir, &self.new);
         }
         Ok(())
     }
@@ -588,12 +629,19 @@ impl Step {
     /// Git may have moved the branch and then not said so. And nobody holds it any more, so by
     /// now somebody else may have moved it as well. Only where it was do the old files fit:
     /// anywhere else they would look like changes of the human.
-    fn settle(&self, begun: &[Begun<'_>], error: anyhow::Error) -> Result<(), Failure> {
+    fn settle(
+        &self,
+        begun: &[Begun<'_>],
+        error: anyhow::Error,
+        directories: &[Temporary],
+    ) -> Result<(), Failure> {
         let commit = format!("{}^{{commit}}", self.reference);
         let at = git(&self.repo, &["rev-parse", "--verify", &commit]).map(|at| line_of(&at));
         let has_new = |at: &str| branch_is_merged(&self.repo, &self.new, at).unwrap_or(false);
         let (place, at) = match at {
-            Ok(at) if at == self.old => return Err(self.put_back(begun, begun.len(), error)),
+            Ok(at) if at == self.old => {
+                return Err(self.put_back(begun, begun.len(), error, directories));
+            }
             Ok(at) if at == self.new || has_new(&at) => return Ok(()),
             Ok(at) => (format!("{} is at {} now", self.reference, &at[..12]), at),
             Err(unknown) => {
@@ -605,10 +653,15 @@ impl Step {
             return Err(Failure::Refused(error.context(place)));
         }
         // If the branch is still there the next time, they are no changes of the human either.
+        // Only what Git has written: what the human has changed since then stays theirs.
         for (Begun { files, .. }, git_dir) in begun.iter().zip(&self.git_dirs) {
+            let paths = files.as_written();
+            if paths.is_empty() {
+                continue;
+            }
             let reason = Reason::HalfWritten {
                 checkout: files.checkout().to_path_buf(),
-                files: files.paths(),
+                files: paths,
                 note: note_in(git_dir, &at),
             };
             reason.note_again();
@@ -622,7 +675,13 @@ impl Step {
 
     /// Put back what was in these checkouts, after the `error`. In the first ones, as many as
     /// are `finished`, Git has also written the index.
-    fn put_back(&self, begun: &[Begun<'_>], finished: usize, error: anyhow::Error) -> Failure {
+    fn put_back(
+        &self,
+        begun: &[Begun<'_>],
+        finished: usize,
+        error: anyhow::Error,
+        directories: &[Temporary],
+    ) -> Failure {
         let mut has_changed = false;
         let mut left = Vec::new();
         for (index, Begun { files, record }) in begun.iter().enumerate() {
@@ -635,7 +694,7 @@ impl Step {
                     left: files.paths(),
                 }
             } else {
-                self.put_back_files(files)
+                self.put_back_files(files, &directories[index])
             };
             has_changed |= result.has_changed;
             if !result.left.is_empty() {
@@ -655,14 +714,11 @@ impl Step {
         }
         left.iter().for_each(Reason::note_again);
         let left: Vec<String> = left.iter().map(Reason::to_string).collect();
-        Failure::Left(error.context(left.join("; ")))
+        Failure::Left(error.context(FilesLeft(left.join("; "))))
     }
 
-    fn put_back_files(&self, files: &OldFiles<'_>) -> PutBack {
-        files.put_back(|paths, to| {
-            let directory = to.parent().unwrap_or(to);
-            self.write_old(files.checkout(), directory, paths, to)
-        })
+    fn put_back_files(&self, files: &OldFiles<'_>, directory: &Temporary) -> PutBack {
+        files.put_back(|paths, to| self.write_old(files.checkout(), directory, paths, to))
     }
 
     /// Only the index. Git refuses if the human has staged one of the files in the meantime, and
@@ -836,10 +892,69 @@ fn note_of_interruption(git_dir: &Path, old: &str) -> PathBuf {
     git_dir.join(format!("scrum-interrupted-{}", &old[..12]))
 }
 
+/// Remove the notes that earlier attempts have left in `git_dir` for commits other than `at`,
+/// where the branch is now. A note for `at` stays only if its files still differ, so that it
+/// still says what needs the human.
+fn remove_other_notes(checkout: &Path, git_dir: &Path, at: &str) {
+    let entries = fs::read_dir(git_dir).into_iter().flatten().flatten();
+    for entry in entries {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let suffix = name
+            .strip_prefix("scrum-half-written-")
+            .or_else(|| name.strip_prefix("scrum-interrupted-"));
+        let Some(commit) = suffix else {
+            continue;
+        };
+        let path = entry.path();
+        let is_current = commit == &at[..at.len().min(12)];
+        let is_needed = || {
+            let files = listed_in(&path).ok()?;
+            match still_differing(checkout, &files) {
+                Ok(differing) => Some(!differing.is_empty()),
+                Err(_) => None,
+            }
+        };
+        if is_current && is_needed().unwrap_or(true) {
+            continue;
+        }
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// The same for every checkout that is on `reference`, which is at `at`.
+fn remove_notes_in_checkouts(repo: &Path, reference: &str, at: &str) -> anyhow::Result<()> {
+    for worktree in worktrees(repo)? {
+        if worktree.branch.as_deref() == Some(reference) {
+            let git_dir = worktree.git_dir()?;
+            remove_other_notes(&worktree.path, &git_dir, at);
+        }
+    }
+    Ok(())
+}
+
 /// What `git stash` takes as a name and not as a pattern.
 const LITERAL: &[u8] = b":(literal)";
 
 impl Reason {
+    /// The code that the protocol of the Hub uses for this reason.
+    pub fn code(&self) -> &'static str {
+        use crate::domain::not_followed;
+        match self {
+            Self::NoBranch => not_followed::NO_BRANCH,
+            Self::Unfinished { .. } => not_followed::UNFINISHED,
+            Self::OwnCommits(_) => not_followed::OWN_COMMITS,
+            Self::Rewritten { .. } => not_followed::REWRITTEN,
+            Self::UncommittedChanges { .. } => not_followed::UNCOMMITTED_CHANGES,
+            Self::UntrackedFiles { .. } => not_followed::UNTRACKED_FILES,
+            Self::HalfWritten { .. } | Self::Interrupted { .. } | Self::LostRecord { .. } => {
+                not_followed::HALF_WRITTEN
+            }
+        }
+    }
+
     /// List the files that could not be put back, so that they are not taken for changes of the
     /// human later, and so that Git can read which ones they are.
     fn note_again(&self) {
@@ -1067,7 +1182,7 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use crate::service::bundle::tests::{commit, everything_in, git, identify, path};
-    use crate::service::bundle::{Bundle, Destination, pack, receive};
+    use crate::service::bundle::{Bundle, Destination, directory_in, pack, receive};
     use crate::service::held_branch::tests::{OtherGit, use_an_old_git, use_git};
     use crate::test_script::write_script;
 
@@ -2535,6 +2650,200 @@ mod tests {
         assert!(error.to_string().contains("nothing has arrived"), "{error}");
         fast_forward(machines.dir.path(), "main").expect_err("no repository");
         assert_eq!(at(&machines.here, "main"), machines.first);
+    }
+
+    #[test]
+    fn putting_aside_works_with_a_staged_deletion_and_a_name_with_a_space() {
+        let machines = Machines::new();
+        let moved = machines.file("here with a space");
+        fs::rename(&machines.here, &moved).expect("move the checkout");
+        let machines = Machines {
+            dir: machines.dir,
+            main_machine: machines.main_machine,
+            here: moved,
+            first: machines.first,
+        };
+        let (there, here) = (&machines.main_machine, &machines.here);
+        fs::write(there.join("two words"), "old").expect("write");
+        git(there, &["add", "two words"]);
+        git(there, &["commit", "-q", "-m", "spaced"]);
+        machines.send();
+        assert_eq!(machines.follow(), FastForward::Advanced(1));
+
+        let second = machines.file("second checkout");
+        git(
+            here,
+            &["worktree", "add", "-q", "--force", path(&second), "main"],
+        );
+        git(there, &["rm", "-q", "two words"]);
+        git(there, &["commit", "-q", "-m", "without two words"]);
+        let new = machines.merge_there();
+        // The branch here has the spaced commit, so it lacks three of the new ones: the removal
+        // and the two of `merge_there`.
+        let stage = format!(
+            "cd '{}' && echo mine >first && env -u GIT_DIR -u GIT_INDEX_FILE git add first",
+            here.display()
+        );
+        fail_once(&machines, &second, &stage);
+
+        fast_forward(here, "main").expect_err("the filter fails");
+
+        let FastForward::Stayed { reason, behind } = look(here, "main").expect("look") else {
+            panic!("it stays");
+        };
+        assert_eq!(behind, 3);
+        let Reason::HalfWritten { files, .. } = &reason else {
+            panic!("{reason}");
+        };
+        assert!(files.contains(&PathBuf::from("two words")), "{files:?}");
+        assert_eq!(
+            git(
+                here,
+                &["diff", "--cached", "--name-status", "--", "two words"]
+            ),
+            "D\ttwo words"
+        );
+
+        put_aside(&reason);
+
+        assert_eq!(status(here), "");
+        let stashed = git(
+            here,
+            &[
+                "stash",
+                "show",
+                "--include-untracked",
+                "--name-only",
+                "stash@{0}",
+            ],
+        );
+        assert!(stashed.lines().any(|line| line == "two words"), "{stashed}");
+        assert_eq!(machines.follow(), FastForward::Advanced(3));
+        assert_eq!(at(here, "HEAD"), new);
+        assert_eq!(status(here), "");
+        assert_eq!(status(&second), "");
+    }
+
+    /// The branch has gone to another commit, and the human has changed one of the files that
+    /// Git wrote there. Only what Git wrote still belongs in the note.
+    #[test]
+    fn what_the_human_changes_during_a_failure_is_not_left_in_the_note() {
+        let machines = Machines::new();
+        let checkout = machines.worktree();
+        machines.merge_there();
+        let second = git(&machines.here, &["rev-parse", "refs/remotes/hub/main~1"]);
+        let meanwhile = format!("git update-ref refs/heads/main {second}\necho mine >>third");
+        let git_hold = fail_to_release(&machines, &checkout, false, &meanwhile);
+        fast_forward(&machines.here, "main").expect_err("it is elsewhere");
+        drop(git_hold);
+
+        let git_dir = git_directory(&checkout, "--absolute-git-dir").expect("a directory");
+        let note = note_in(&git_dir, &second);
+        let mut listed = listed_in(&note).expect("read the note");
+        listed.sort();
+        let expected = ["directory/[new].log", "first", "script"].map(PathBuf::from);
+        assert_eq!(listed, expected);
+        let third = || fs::read_to_string(checkout.join("third")).expect("read");
+        let written = format!("{}mine\n", "third".repeat(100));
+        assert_eq!(third(), written);
+
+        let outcome = machines.follow();
+
+        let FastForward::Stayed { reason, behind } = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(behind, 1);
+        let Reason::UncommittedChanges {
+            checkout: at,
+            hidden,
+        } = &reason
+        else {
+            panic!("{reason}");
+        };
+        assert_eq!(at, &checkout);
+        assert!(hidden.is_empty());
+        assert!(!reason.to_string().contains("third"), "{reason}");
+        assert_eq!(third(), written);
+    }
+
+    #[test]
+    fn the_next_attempt_removes_the_temporary_directories_that_nobody_uses() {
+        let machines = Machines::new();
+        let objects = objects_of(&machines.here).expect("the objects");
+        let in_use = directory_in(&objects).expect("a directory in use");
+        fs::write(in_use.path().join("file"), "in use").expect("write");
+        let dead = objects.join("tmp_objdir-scrum-dead");
+        fs::create_dir(&dead).expect("mkdir");
+        fs::write(dead.join("file"), "dead").expect("write");
+        let foreign = objects.join("tmp_objdir-other");
+        fs::create_dir(&foreign).expect("mkdir");
+        fs::write(foreign.join("file"), "not ours").expect("write");
+        let not_a_directory = objects.join("tmp_objdir-scrum-file");
+        fs::write(&not_a_directory, "not ours").expect("write");
+        machines.merge_there();
+
+        assert_eq!(machines.follow(), FastForward::Advanced(2));
+
+        assert!(in_use.path().join("file").exists(), "the one in use stays");
+        assert!(!dead.exists(), "the dead one is gone");
+        assert!(foreign.join("file").exists(), "not ours");
+        assert!(not_a_directory.exists(), "not ours");
+    }
+
+    #[test]
+    fn notes_of_other_commits_are_gone_once_the_branch_has_followed() {
+        let machines = Machines::new();
+        let here = &machines.here;
+        let second = machines.file("second");
+        git(
+            here,
+            &["worktree", "add", "-q", "--force", path(&second), "main"],
+        );
+        let new = machines.merge_there();
+        let old = machines.first.clone();
+        let older = git(here, &["rev-parse", "main~1"]);
+        let second_git_dir = git_directory(&second, "--absolute-git-dir").expect("a directory");
+        let git_dirs = [here.join(".git"), second_git_dir];
+        for git_dir in &git_dirs {
+            fs::write(note_in(git_dir, &old), ":(literal)first\0").expect("write");
+            fs::write(note_of_interruption(git_dir, &older), ":(literal)first\0").expect("write");
+        }
+        // Still needed in the first checkout, and no longer in the second.
+        fs::write(note_in(&git_dirs[0], &new), ":(literal)notes\0").expect("write");
+        fs::write(
+            note_of_interruption(&git_dirs[0], &new),
+            ":(literal)notes\0",
+        )
+        .expect("write");
+        fs::write(note_in(&git_dirs[1], &new), ":(literal)first\0").expect("write");
+        fs::write(
+            note_of_interruption(&git_dirs[1], &new),
+            ":(literal)first\0",
+        )
+        .expect("write");
+        fs::write(here.join("notes"), "mine").expect("write");
+
+        assert_eq!(machines.follow(), FastForward::Advanced(2));
+
+        for git_dir in &git_dirs {
+            assert!(!note_in(git_dir, &old).exists());
+            assert!(!note_of_interruption(git_dir, &older).exists());
+        }
+        assert!(note_in(&git_dirs[0], &new).exists());
+        assert!(note_of_interruption(&git_dirs[0], &new).exists());
+        assert!(!note_in(&git_dirs[1], &new).exists());
+        assert!(!note_of_interruption(&git_dirs[1], &new).exists());
+        assert_eq!(status(here), "?? notes");
+        assert_eq!(
+            fs::read_to_string(here.join("notes")).expect("read"),
+            "mine"
+        );
+
+        // Even when the branch was there already.
+        fs::write(note_in(&git_dirs[0], &old), ":(literal)first\0").expect("write");
+        assert_eq!(machines.follow(), FastForward::Unchanged);
+        assert!(!note_in(&git_dirs[0], &old).exists());
+        assert!(note_in(&git_dirs[0], &new).exists());
     }
 
     #[test]

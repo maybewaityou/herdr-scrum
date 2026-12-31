@@ -180,8 +180,15 @@ pub(super) fn take_turn(
         && let Ok(repo) = start_queue::repository(board)
         && let Ok(commits) = commits_of(repo, &dispatch.start.base.branch)
     {
+        let not_followed =
+            crate::service::base_branches::not_followed_now(store, &dispatch.board, repo);
         let main_machine = (dispatch.board.as_str(), dispatch.main_machine.as_str());
-        let has = has(main_machine, &commits, Some(&dispatch.id));
+        let has = has(
+            main_machine,
+            &commits,
+            Some(&dispatch.id),
+            not_followed.as_ref(),
+        );
         let told = store.in_one_transaction(|handling| {
             handling.lacks_commits(dispatch, queued.id, &has, &note)
         });

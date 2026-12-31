@@ -180,6 +180,14 @@ computer than [`[wip_limits] in_progress`](#capacity-and-wip-warnings); without 
 only the dependencies count. The first in the queue starts first, but one that waits for a
 dependency lets later ones pass. Nothing starts that a human has not queued.
 
+On a board without `[finalize] agent`, a dependency that is Done may not be merged yet. Then the
+item waits until every commit of that branch is in the Base Branch it would start from: `S-2:
+queued to start · waits for the merge of scrum/demo/s-1 (S-1) into main`. The next sync after the
+merge starts it. Git cannot tell a squash or a cherry-pick from a missing merge; after one, a plain
+`item start S-2` starts the item, or deleting the branch of S-1 frees everything that waits for it.
+Both, like the merge itself, are up to the user. A plain `item start` does not wait for a merge: it
+starts and has a `warning` that names the branches.
+
 - Every key has to be Ready and not queued already, or nothing happens. `--queue` and
   `--force` exclude each other. `--agent` and `--agent-arg` are kept for the start.
 - Items of [other machines](#start-on-another-machine) can be queued as well, and `--on NAME`
@@ -199,7 +207,8 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
   `sprint current --json`, is `null` or has `agent`, `agent_args`, `herdr_socket`,
   `queued_at`, `starting_since` (`null` until its agent is being started), `waits_for` (keys
   that are not Done) and `ahead` (the items before it that could take the next place, for
-  another machine those of the same one). For another machine it also has `machine` and
+  another machine those of the same one). `waits_for_merge` is only there while dependencies are Done
+  but not merged, with `item`, `branch` and `base_branch` of each. For another machine it also has `machine` and
   `waits_until_online`, and `waits_until_back` while the user has [sent that machine
   away](#machines). `awaits_work_from` is there for up to two minutes after an item was handed
   over, and names the machine whose last work is still to come. Once dispatched, the item has
@@ -1214,8 +1223,14 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
 - In `worktree` mode, nothing is checked in the main checkout if the item's branch exists and
   is not checked out. `item check` and, with `enforce = "block"`, `item move <key> done` fail
   with `<key> cannot be checked: its branch has no worktree here; open it again with ...`, and
-  Automatic Review stops with that as its `note`. Run the command, then try again. If all
-  checks have passed on the commit of the branch, `item move <key> done` works without it.
+  Automatic Review stops with that as its `note`. Run the command, then try again. If only
+  the directory was deleted and Git still has the worktree on record, it is created again at
+  its old path instead, with a warning that uncommitted changes that were in it are gone;
+  only that registration is cleared, and a locked worktree is left alone with a refusal that
+  says why. If the directory exists, but another branch or a detached HEAD is checked out in
+  it, nothing is changed: the refusal gives the `git -C ... switch ...` command that
+  switches it back. If all checks have passed on the commit of the branch, `item move <key>
+  done` works without a worktree.
 
 `item check <key>` runs the checks in the foreground, with `auto` on or off, for an item
 that is In Progress or in Review. `--json` prints `{"key", "passed", "commit",
@@ -1608,18 +1623,30 @@ joined board leave it out.
 
 On the main machine, `base_branch` in `shared_boards` has `branch`, `commit` (where it is
 there), `problem` (a text or `null`: why there is no branch to send) and `machines`, each with
-`machine`, `behind` (how many commits it lacks), `has_arrived` (whether it has them all, wherever
-its branch is) and `state`:
+`machine`, `behind` (how many commits of the branch here it lacks, or `null` when that cannot be
+told), `has_arrived` (whether it has them all, wherever its branch is), `state`, and
+`not_followed` (`null`, or why its branch did not follow):
 
 - `up_to_date` or `behind`;
-- `own_commits`: it has commits that are not here, and `behind` is `null`;
+- `own_commits`: it has commits that are not here; `behind` is a number when its `has` named an
+  older commit that is here, and `null` for an older Machine that does not say why;
 - `rewritten`: it has commits that the branch here does not contain any more.
+
+`not_followed` has `branch`, `code`, `reason` (what the Machine said, which may name paths and
+files there) and `advice` (what to do there, in English). The codes are `not_arrived`,
+`no_branch`, `unfinished`, `own_commits`, `rewritten`, `uncommitted_changes`,
+`untracked_files`, `half_written`, `write_failed`, `git_too_old`, `busy` and `failed`; a newer
+Machine may send another one, and its `reason` is then the text to show. `hub status` prints the
+same for each Machine, and `M` on the board shows it in the board's language. An older Machine
+sends no `not_followed` and gets the old text, which points to `hub status` on that Machine.
 
 On the other machine, `base_branch` in `joined_boards` has `branch`, `commit` (where it is on
 the main machine), `state`, `behind`, `reason` (why the branch stays as it is, or `null`) and
 `problem` (what went wrong the last time, or which process has been at it for more than 3 minutes,
 or `null`). `state` can be `not_arrived` as well: the
-commits are not here yet, and `behind` is `null`.
+commits are not here yet, and `behind` is `null`. That Machine sends `has` whenever these
+commits or the reason change, and the main machine keeps only the newest one and shows it as
+above.
 
 ### `watch`
 

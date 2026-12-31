@@ -413,8 +413,8 @@ the board, it can only be changed on its main machine: ask the user to go on the
    - Items that are at work at the same time change different places, as far as possible.
      Otherwise the one that is merged later runs into conflicts.
    - An item depends on another only if it really needs its result, because it waits until
-     the other one is Done. That one has to be in your table, in the start queue or under
-     way already, or the item waits forever.
+     the other one is Done and merged. That one has to be in your table, in the start queue
+     or under way already, or the item waits forever.
    - With priorities, leave the machine of an item out of the plan, and write `any` in the table:
      the queue hands the items out, each to a machine that takes its difficulty. Give an item a
      machine only if the user has said where it is to be done, or if only that one has what it
@@ -534,7 +534,7 @@ herdr-scrum item start S-20 S-21 S-22 S-23 --queue --json
 | Question | Where |
 |---|---|
 | How far is it? | `sprint current --json`: `status` and `machine` of each item |
-| What does an item wait for? | its `queued_start`: `waits_for` are the items. If that is empty, it waits for room, with `ahead` others before it, or `waits_until_online` says that its `machine` is offline, and `waits_until_back` that the user has sent it away. With `machine_choice`, the queue chooses the machine: `now` is the one it would be, and `waits_for` says what is missing if there is none |
+| What does an item wait for? | its `queued_start`: `waits_for` are the items. `waits_for_merge` names branches that the user still has to merge, because the board has no Finalizer: tell them, and do not merge on your own. If neither is there, it waits for room, with `ahead` others before it, or `waits_until_online` says that its `machine` is offline, and `waits_until_back` that the user has sent it away. With `machine_choice`, the queue chooses the machine: `now` is the one it would be, and `waits_for` says what is missing if there is none |
 | Is its agent about to start on another machine? | its `dispatch`, while `started_at` is `null` |
 | Why has an item not started? | `item show KEY --json`: the last `queued_start_failed`, `dispatch_failed` or `start_failed` in `events` |
 | Is a machine there? | `hub status --json` |
@@ -627,7 +627,10 @@ move to Review. All its checks together keep the machine busy for minutes, so th
    results do not count, commit and run it again as well. If the error says that the checks
    `have no result`, somebody has moved or reported the item meanwhile: do what it says
    instead. If it says that the item's branch `has no worktree here`, you have left that
-   branch: go back to it. Once it passes without a warning, report.
+   branch: go back to it. If it says that its worktree is on another branch or a detached
+   HEAD, run the `git -C ... switch ...` command it gives. If a deleted worktree was created
+   again and the warning says so, what was not committed is gone. Once it passes without a
+   warning, report.
 
 In `shared` and `per-item` mode, run each listed check command yourself instead: without a
 commit, a result cannot be recorded for later.

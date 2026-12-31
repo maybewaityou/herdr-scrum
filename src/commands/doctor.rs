@@ -10,6 +10,7 @@ use crate::config;
 use crate::domain::{Board, HubLink};
 use crate::herdr::{Herdr, PluginContext};
 use crate::process::output_within;
+use crate::service::git_version::is_older;
 use crate::service::hub::{self, PROTOCOL};
 use crate::service::missing_repo;
 use crate::service::watch::{BackgroundTimer, TimerStatus, has_watcher};
@@ -435,47 +436,7 @@ fn report_idle_facilitator(config: &config::Config) {
     }
 }
 
-/// Whether `version` is older than `minimum`. It is not if nobody can tell.
-fn is_older(version: &str, minimum: &str) -> bool {
-    let versions = version_tuple(version).zip(version_tuple(minimum));
-    versions.is_some_and(|(version, minimum)| version < minimum)
-}
-
-/// Extract the first `major.minor.patch` run of digits from a version string.
-/// Handles `herdr 0.9.5`, `v0.10.0`, and `0.9.5-beta`.
-fn version_tuple(text: &str) -> Option<(u64, u64, u64)> {
-    let start = text.find(|c: char| c.is_ascii_digit())?;
-    let core: String = text[start..]
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.')
-        .collect();
-    let mut parts = core.split('.');
-    Some((
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-        parts.next()?.parse().ok()?,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::version_tuple;
-
-    #[test]
-    fn parses_version_strings() {
-        assert_eq!(version_tuple("herdr 0.9.5"), Some((0, 9, 5)));
-        assert_eq!(version_tuple("v0.10.0"), Some((0, 10, 0)));
-        assert_eq!(version_tuple("0.9.5-beta.1"), Some((0, 9, 5)));
-        assert_eq!(version_tuple("no version here"), None);
-        let git = |version: &str| version_tuple(&format!("git version {version}"));
-        assert_eq!(git("2.30.2"), Some((2, 30, 2)));
-        assert_eq!(git("2.54.0 (Apple Git-157)"), Some((2, 54, 0)));
-        assert_eq!(git("2.45.1.windows.1"), Some((2, 45, 1)));
-    }
-
-    #[test]
-    fn compares_versions_numerically() {
-        assert!(version_tuple("0.9.4") < version_tuple("0.9.5"));
-        assert!(version_tuple("0.10.0") > version_tuple("0.9.9"));
-    }
+    // What `is_older` parses is tested with `git_version`.
 }

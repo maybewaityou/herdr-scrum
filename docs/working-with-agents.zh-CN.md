@@ -45,9 +45,11 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 
 现在就能启动的马上启动,其余的进入启动队列。在看板上,标记几项后按 `s`:对话框写明哪些马上启动、其余各在等什么,确认后就会排队。你没有选的工作项从不自动启动([ADR 0004](adr/0004-queued-items-start-by-themselves.md))。
 
-- 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且这台电脑上 In Progress 的数量少于 [`[wip_limits] in_progress`](sprints.zh-CN.md#容量与-wip-上限) 时启动。其他机器上的工作项不占这里的名额,它们等的是[那里的空位](machines.zh-CN.md#给其他机器的工作项排队)。有几台机器时,也可以[由队列选](machines.zh-CN.md#由队列选机器)在哪台上启动。没有设置这个上限时只等依赖。在 `worktree` 模式下,所依赖的改动这时已经合并,工作项的 worktree 里有它们。要超出上限启动,运行不加 `--queue` 的 `item start`;超出那台机器的上限时它会提醒一句。
+- 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且这台电脑上 In Progress 的数量少于 [`[wip_limits] in_progress`](sprints.zh-CN.md#容量与-wip-上限) 时启动。其他机器上的工作项不占这里的名额,它们等的是[那里的空位](machines.zh-CN.md#给其他机器的工作项排队)。有几台机器时,也可以[由队列选](machines.zh-CN.md#由队列选机器)在哪台上启动。没有设置这个上限时只等依赖。要超出上限启动,运行不加 `--queue` 的 `item start`;超出那台机器的上限时它会提醒一句。
+- 所依赖的各项还必须已经合并,这样工作项的 worktree 里才有它们的改动。[收尾 Agent](review-and-merge.zh-CN.md#接受与合并) 会先合并,再把工作项移到 Done。没有配置它时,你一接受就是 Done,分支由你自己合并;在那之前,后面的工作项留在队列里:「排队等待启动 · 等 scrum/demo/s-1(S-1)合并进 main」。合并以后(包括 fast-forward),下一次同步就会启动它。以你本地仓库里、等待的那一项的[基础分支](#基础分支)为准,所以在 GitHub 上合并以后要先拉取。没有自己分支的工作项不会让别的项等待:它不是在 `worktree` 模式下做的,或者你已经删除了它的分支。
+- 用 squash 或 cherry-pick 合并时,Git 看不出分支已经合并。这时用 `herdr-scrum item start S-2` 启动等待的那一项,或者删除 S-1 的分支,等它的各项就都会继续。详情、`item show` 和排队的命令也会这样提示。不加 `--queue` 的 `item start` 从不等待合并,只在还没合并时提醒一次。
 - 先排队的先启动:在命令行按 key 的顺序,在看板上从上到下。还在等依赖的工作项不挡住后面的。
-- 详情和 `item show` 显示「排队等待启动 · 等 S-1」、「排队等待启动 · 等空位,前面 2 项」或「排队等待启动 · “进行中”有空位时是下一项」(命令行里是 `queued to start · waits for S-1` 等)。卡片上地方小,显示「排队启动 · 等 S-1」、「排队启动 · 前面 2 项」或「排队启动 · 下一项」。`item show --json` 里是 `queued_start`。工作项留在 Ready,不算[轮到你](board.zh-CN.md#轮到你)。
+- 详情和 `item show` 显示「排队等待启动 · 等 S-1」、「排队等待启动 · 等空位,前面 2 项」或「排队等待启动 · “进行中”有空位时是下一项」(命令行里是 `queued to start · waits for S-1` 等)。卡片上地方小,显示「排队启动 · 等 S-1」、「等 S-1 合并」、「排队启动 · 前面 2 项」或「排队启动 · 下一项」。`item show --json` 里是 `queued_start`。工作项留在 Ready,不算[轮到你](board.zh-CN.md#轮到你)。
 - 标记的工作项里有已经在队列里的,不影响其他项:对话框列出它们各在等什么,确认后它们的位置和 Agent 都不变。`item start --queue` 则会全部拒绝,并列出这些项。
 - 要取消排队,在工作项上按 `s`,再按 `c` 和 `y`,或者运行 `item unqueue S-2`;正在启动它的 Agent 时也可以。有标记时 `s` 针对的是标记的项,所以先按 `Esc` 清除标记。工作项离开 Ready 或被归档时,自动离开队列。不加 `--queue` 的 `item start` 会不等待,直接启动它。
 - 启动失败时不会重试,例如 `setup` 失败,或者 Agent [启动时要你确认](#agent-启动时要你确认)。工作项留在 Ready、离开队列、算轮到你,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因。它等待的工作项被取消或归档时也一样。其他工作项不受影响。你启动它、让它重新排队或把它移走之后,不再算轮到你。
@@ -87,7 +89,9 @@ workspace_mode = "shared"   # shared | per-item | worktree
 
 ### `worktree`
 
-设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简报里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出,新的 Agent [接着里面的内容做](#已有的进度);启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。在 worktree 内,`herdr-scrum` 和看板快捷键使用主检出的看板。只有主检出没有看板,或该 worktree 在旧版本里已经有了自己的看板时,才使用以 worktree 命名的看板;用 `herdr-scrum boards archive <slug>` 归档后者,就会改用仓库的看板。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
+设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简报里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出,新的 Agent [接着里面的内容做](#已有的进度);启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。
+
+如果只删掉了 worktree 的目录,Git 仍登记着它:重新启动工作项、用新 Agent 返工、开审核 Agent,以及运行校验(包括接受和 Automatic Review)时,会在原来的位置按工作项的分支重新开出 worktree,并提醒其中没有提交的改动已经没有了。只清除这一个 worktree 的登记,不动别的;被锁住的(`git worktree lock`,例如所在磁盘没有插上)不会清除,命令会拒绝并说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:命令会拒绝,并给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令;请自己运行,因为那里可能有人正在工作。在 worktree 内,`herdr-scrum` 和看板快捷键使用主检出的看板。只有主检出没有看板,或该 worktree 在旧版本里已经有了自己的看板时,才使用以 worktree 命名的看板;用 `herdr-scrum boards archive <slug>` 归档后者,就会改用仓库的看板。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
 
 ### 提交
 

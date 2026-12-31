@@ -117,7 +117,7 @@ S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   ⚠ needs you         what needs you comes first
   ✳ claude · working  its agent and what that is doing
   ━━━━━━━──── 3/5     how far it is, only in In Progress and Review
-  +131 -36            lines added and removed, only in Review
+  diff: +131 -36      lines added and removed, only in Review
   due 12-31           checks, review, merge, due date
 ```
 
@@ -194,13 +194,13 @@ of another machine](machines.md#open-a-board-on-another-machine) does not know t
 commits there: it counts a review only once there is one, checks only once they have run, and new
 commits not at all.
 
-An item in Review says how many lines it adds, in green, and removes, in red. It is about what
-[`D`](review-and-merge.md#looking-at-the-changes) shows by default: the commits on the item's own
-branch, without what is not committed and without what others have done on the Base Branch. No
-lines are counted of binary files. A new commit counts from the next refresh on. An item without
-a branch of its own does not have this line, nor does any on the [board of another
-machine](machines.md#open-a-board-on-another-machine). The details add the number of files:
-`changes: +131 -36 in 7 files`.
+An item in Review says how many lines it adds, in green, and removes, in red, after a grey
+`diff:`. It is about what [`D`](review-and-merge.md#looking-at-the-changes) shows by default: the
+commits on the item's own branch, without what is not committed and without what others have done
+on the Base Branch. No lines are counted of binary files. A new commit counts from the next
+refresh on. An item without a branch of its own does not have this line, nor does any on the
+[board of another machine](machines.md#open-a-board-on-another-machine). The details add the
+number of files: `changes: +131 -36 in 7 files`.
 
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.
@@ -214,10 +214,10 @@ when it was accepted.
 It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
-time is left out, and then the points. Changes of thousands of lines become `+1310-366` and then
-`+1k-366`. Where a bar would have fewer than four cells, only its number is left. A kind that
-does not fit into one line is left out. In its title a narrow column shortens the status and
-keeps the number of items: `In Pr… (12)`.
+time is left out, and then the points. `diff: +1310 -366` becomes `diff: +1310-366`, then
+`+1310 -366` without the label, `+1310-366` and at last `+1k-366`. Where a bar would have fewer
+than four cells, only its number is left. A kind that does not fit into one line is left out. In
+its title a narrow column shortens the status and keeps the number of items: `In Pr… (12)`.
 
 ### Cancelled and archived items
 

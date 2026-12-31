@@ -19,6 +19,7 @@ use super::{
 use crate::domain::facilitator::{OfflineWork, offline_work};
 use crate::domain::{HubLink, Item, Presence, QueuedStart};
 use crate::service;
+use crate::service::base_branches::not_followed_report;
 use crate::tui::app::{
     AwayDialog, BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog,
 };
@@ -214,6 +215,12 @@ pub(super) fn draw_machines(
         let text = fill(text, &[settling.join(", ")]);
         rules.push(Line::styled(text, Style::default().fg(yellow())));
     }
+    for (name, trouble) in &picker.branches {
+        if let Some(report) = not_followed_report(&trouble.place, name, &trouble.branch) {
+            let text = translate(&report);
+            rules.push(Line::styled(text, Style::default().fg(yellow())));
+        }
+    }
     let rule = wrapped(rules, width);
     // All names count, so that the popup keeps its size while one is typed. One row is for
     // a new name, or for none.
@@ -273,6 +280,15 @@ pub(super) fn draw_machines(
                 if let Some(since) = settling_since(view, picker, name) {
                     let back = fill("back since {}", &[clock(since, view.now)]);
                     line.push_span(Span::styled(format!("  {back}"), style.fg(yellow())));
+                }
+                if let Some(trouble) = picker.branches.get(*name) {
+                    let branch = trouble
+                        .place
+                        .not_followed
+                        .as_ref()
+                        .map_or(trouble.branch.as_str(), |it| it.branch.as_str());
+                    let behind = fill("{} does not follow", &[branch]);
+                    line.push_span(Span::styled(format!("  {behind}"), style.fg(yellow())));
                 }
                 if picker.current.contains(*name) {
                     let now = format!("  {}", tr("(now)"));
@@ -548,6 +564,66 @@ mod tests {
         TEST_LOCALE.set(None);
         let screen: String = cells.concat().concat();
         assert!(screen.contains("air  在线，最多晚一分钟"), "{screen}");
+    }
+
+    #[test]
+    fn the_list_says_why_the_base_branch_of_a_machine_did_not_follow() {
+        let mut view = picking("air", Some(HubLink::sample(now())));
+        let place = crate::service::base_branches::Place {
+            state: crate::service::base_branches::PlaceState::Behind(2),
+            has_arrived: true,
+            behind: Some(2),
+            not_followed: Some(crate::domain::NotFollowed {
+                branch: "main".to_string(),
+                code: "uncommitted_changes".to_string(),
+                reason: "/srv/demo has uncommitted changes".to_string(),
+            }),
+        };
+        view.machine_picker
+            .as_mut()
+            .expect("the list")
+            .branches
+            .insert(
+                "air".to_string(),
+                crate::tui::app::MachineBranch {
+                    branch: "main".to_string(),
+                    place,
+                },
+            );
+        assert_eq!(
+            list(&view)[0],
+            "▸ ▣ air  online  main does not follow  (now)"
+        );
+        let screen = list(&view).join(" ");
+        let screen = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            screen.contains(
+                "main on air: 2 commits behind; the checkout has uncommitted changes: \
+                 /srv/demo has uncommitted changes; commit, stash or undo them on air"
+            ),
+            "{screen}"
+        );
+
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let cells = screen_cells(120, 30, |frame| draw(frame, &view));
+        TEST_LOCALE.set(None);
+        let rows = cells.iter().map(|row| row[30..90].concat());
+        let rows = rows.skip_while(|row| !row.starts_with('╭')).skip(2);
+        let rows: Vec<String> = rows
+            .take_while(|row| !row.starts_with('╰'))
+            .map(|row| row.trim_matches(['│', ' ']).to_string())
+            .collect();
+        let screen = rows.join(" ");
+        let compact = screen.replace(' ', "");
+        for says in [
+            "main没有跟上",
+            "main在air上：落后2个提交",
+            "那台机器上的检出有未提交的改动",
+            "/srv/demohasuncommittedchanges",
+            "请在air上提交、贮藏或撤销这些改动",
+        ] {
+            assert!(compact.contains(says), "no {says:?} in {screen}");
+        }
     }
 
     /// How it is about work that nobody has begun there, or that is over.

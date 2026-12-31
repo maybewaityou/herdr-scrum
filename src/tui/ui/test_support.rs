@@ -15,7 +15,7 @@ use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckRound, CheckState, Destination, EntryVerdict,
     FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink, Item, ItemFinalize,
     ItemReview, JoinedBoard, NewItem, QueueChoice, QueuedStart, ReviewState, Sprint,
-    SprintProgress, SprintState, StartState, Status,
+    SprintProgress, SprintState, StartState, Status, UnmergedWork,
 };
 use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
@@ -238,10 +238,24 @@ pub(super) fn queued_start(item_id: i64, waits_for: &[&str], ahead: u32) -> Queu
         starting_since: None,
         due_at: None,
         waits_for: waits_for.iter().map(|key| key.to_string()).collect(),
+        waits_for_merge: Vec::new(),
         ahead,
         destination: None,
         choice: None,
         awaits_work_from: None,
+    }
+}
+
+/// The same if these items are Done, but not merged.
+pub(super) fn queued_behind(unmerged: &[&str], queued: QueuedStart) -> QueuedStart {
+    let unmerged = unmerged.iter().map(|key| UnmergedWork {
+        item: key.to_string(),
+        branch: format!("scrum/demo/{}", key.to_lowercase()),
+        base_branch: "main".to_string(),
+    });
+    QueuedStart {
+        waits_for_merge: unmerged.collect(),
+        ..queued
     }
 }
 

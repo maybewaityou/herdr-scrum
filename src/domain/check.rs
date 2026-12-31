@@ -81,6 +81,16 @@ impl CheckRound {
     /// it in the same words.
     pub const WORKTREE_GONE: &str =
         "{} cannot be checked: its branch has no worktree here; open it again with `{}`";
+    /// The item, and the command that switches its worktree back to its branch. Nothing was
+    /// changed: the directory may hold somebody's work.
+    pub const WORKTREE_ELSEWHERE: &str = "{}: its worktree is on another branch or a detached HEAD; switch back to the item's \
+         branch in it with `{}`";
+    /// The item, the locked worktree, the lock reason and the command that unlocks it.
+    pub const WORKTREE_LOCKED: &str = "{}: its worktree {} is locked ({}), so its registration stays; unlock it with `{}` if \
+         the directory is gone";
+    /// The same for a lock without a reason.
+    pub const WORKTREE_LOCKED_NO_REASON: &str = "{}: its worktree {} is locked, so its registration stays; unlock it with `{}` if the \
+         directory is gone";
 
     /// Whether some process has taken it on: to open a tab for it, to wait for its turn or to
     /// run the checks. That process may be gone since.

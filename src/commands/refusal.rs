@@ -221,6 +221,8 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::NotGit { .. }
         | Refusal::NeedsWorktree { .. }
         | Refusal::WorktreeGone { .. }
+        | Refusal::WorktreeElsewhere { .. }
+        | Refusal::WorktreeLocked { .. }
         | Refusal::NoWorktree { .. }
         | Refusal::NotStartedYet { .. }
         | Refusal::NotWaitedFor { .. }

@@ -6,8 +6,9 @@
 //! other Machine, and what happens with the commits there, is up to the caller. The protocol
 //! of the Hub says what the messages about it contain.
 
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, BufRead, BufReader, Read};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -15,6 +16,7 @@ use anyhow::{Context, anyhow};
 use ring::digest;
 use tempfile::TempDir;
 
+use super::file_lock::FileLock;
 use super::finalize::{branch_is_merged, rev_parse};
 use super::received_commits;
 use crate::process;
@@ -304,6 +306,7 @@ fn unpack(
     unbundle.arg(file);
     for mut command in [unbundle, command(repo, &completeness(commit))] {
         command.env("GIT_OBJECT_DIRECTORY", own.path());
+        own.share_with(&mut command);
         let output = process::output(&mut command);
         finished(&command, output)?;
     }
@@ -366,13 +369,85 @@ pub(super) fn objects_of(repo: &Path) -> anyhow::Result<PathBuf> {
     std::path::absolute(repo.join(line_of(&objects))).context("find the objects")
 }
 
-/// A temporary directory next to the `objects`. If this process is killed, `git gc` removes
-/// it later, because of its name.
-pub(super) fn directory_in(objects: &Path) -> anyhow::Result<TempDir> {
-    tempfile::Builder::new()
-        .prefix("tmp_objdir-scrum-")
+/// What marks a temporary directory that a process is still using.
+const IN_USE: &str = "scrum-in-use";
+
+/// The beginning of the name of a temporary directory of this program.
+const PREFIX: &str = "tmp_objdir-scrum-";
+
+/// A temporary directory next to the `objects`, with a lock that says that a process uses it.
+/// If the process is killed, the lock goes away and the next attempt to follow can remove the
+/// directory, also if `git gc` has not done so yet.
+#[derive(Debug)]
+pub(super) struct Temporary {
+    dir: TempDir,
+    lock: FileLock,
+}
+
+impl Temporary {
+    pub(super) fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Keep the directory in use also by the child process of `command` if this process is
+    /// killed while it runs.
+    pub(super) fn share_with(&self, command: &mut Command) {
+        let fd = self.lock.raw_fd();
+        // SAFETY: between fork and exec only async-signal-safe functions may be called. `fcntl`
+        // is, and turning its error into an `io::Error` allocates nothing.
+        unsafe {
+            command.pre_exec(move || {
+                let fd = std::os::fd::BorrowedFd::borrow_raw(fd);
+                rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::empty())?;
+                Ok(())
+            });
+        }
+    }
+}
+
+/// A temporary directory next to the `objects`, see [`Temporary`].
+pub(super) fn directory_in(objects: &Path) -> anyhow::Result<Temporary> {
+    let dir = tempfile::Builder::new()
+        .prefix(PREFIX)
         .tempdir_in(objects)
-        .with_context(|| format!("create a directory in {}", objects.display()))
+        .with_context(|| format!("create a directory in {}", objects.display()))?;
+    let file = dir.path().join(IN_USE);
+    let lock = File::create(&file).with_context(|| format!("create {}", file.display()))?;
+    let lock = FileLock::try_exclusive(lock)
+        .map_err(io::Error::from)
+        .with_context(|| format!("lock {}", file.display()))?;
+    Ok(Temporary { dir, lock })
+}
+
+/// Remove the temporary directories in `objects` that no process uses any more. Those that are
+/// still in use, and everything that this program did not make, stay.
+pub(super) fn remove_unused_directories(objects: &Path) {
+    let entries = fs::read_dir(objects).into_iter().flatten().flatten();
+    for entry in entries {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(PREFIX) {
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let mark = path.join(IN_USE);
+        let file = match File::options().read(true).write(true).open(&mark) {
+            Ok(file) => Some(file),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => continue,
+        };
+        let _held = match file.map(FileLock::try_exclusive) {
+            Some(Ok(lock)) => Some(lock),
+            Some(Err(TryLockError::WouldBlock)) | Some(Err(TryLockError::Error(_))) => continue,
+            None => None,
+        };
+        let _ = fs::remove_dir_all(&path);
+    }
 }
 
 /// Whether the commit is here, with everything that it consists of and its whole history.
