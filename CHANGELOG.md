@@ -843,6 +843,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An agent that runs `item check` and had to get approval for it no longer leaves the badges
+  of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
+  found nothing to change and left the badges as they were; the command now refreshes them
+  when it records the change.
+- On the copy of a board at another machine, `item show` no longer prints `progress:
+  nothing saved so far` for an item that was dispatched to another machine and has started
+  there. The copy does not have the Saved Progress of its Main Machine, so the line is left
+  out there, as the details already did.
 - An agent that runs `item check` in the background and ends its turn until the checks are
   through no longer counts as stopped. The item went to Review as having no Completion Report
   and became your turn, and the Start Queue started another item in its place, until the agent

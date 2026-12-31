@@ -20,6 +20,7 @@ use super::{Notice, Progress, checkout_dir, is_on};
 use crate::config::Config;
 use crate::domain::{Board, CheckRound, CheckState, DodCheckResult, Item, Status, short_commit};
 use crate::herdr::Herdr;
+use crate::service::badges::{refresh_item_badges, refresh_workspace_summary};
 use crate::service::dod::{Checks, changes, head};
 use crate::service::sessions::OtherSessions;
 use crate::service::start::{create_side_tab, item_label};
@@ -315,7 +316,18 @@ fn request_by_hand(
         return Err(anyhow!("the checks of {key} are already running{place}"));
     }
     give_up_stopped(store, board, item)?;
-    Ok(store.request_check_by_hand(board.id, key, caller_pane)?)
+    let round = store.request_check_by_hand(board.id, key, caller_pane)?;
+    // The item may have been Waiting for Approval. The next sync finds nothing to change,
+    // so it would leave the badges as they are.
+    if let Some(after) = store.get_item(board.id, key)?
+        && after.status != item.status
+    {
+        let herdr = Herdr::new();
+        let mode = config.workspace_mode_of(board, &after);
+        refresh_item_badges(&herdr, store, &after, mode);
+        refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
+    }
+    Ok(round)
 }
 
 /// Why nobody waits any more for the result of a run that somebody asked for themselves,

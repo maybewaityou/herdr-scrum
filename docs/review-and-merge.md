@@ -466,6 +466,8 @@ in Review in your own terminal, also with `auto` off, and exits with an error if
   and says why and what to do next.
 - In Review nothing follows from the result, unless Automatic Review was still waiting for
   the checks: then it goes on with yours.
+- If the item is Blocked only because its agent had to get your approval for this command, the
+  checks go through and the item is In Progress again. The badges follow at once.
 
 ## Automatic Acceptance
 
