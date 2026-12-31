@@ -1,10 +1,13 @@
 //! How an item in Review stands with its checks, its review and its merge, for the progress bar
-//! on its card.
+//! on its card, its details and `item show`.
 
 use super::auto_review::is_on;
-use super::dod::PassedChecks;
+use super::diff::is_elsewhere;
+use super::dod::{PassedChecks, work_commit};
 use crate::config::Config;
-use crate::domain::{Board, Item, ItemFinalize, ReviewStages, ReviewState, StageState, StopCause};
+use crate::domain::{
+    Board, Item, ItemFinalize, ReviewProgress, ReviewStages, ReviewState, StageState, StopCause,
+};
 use crate::store::Store;
 
 /// Only what is about this time in Review counts, as for the card and the details. Whether the
@@ -24,6 +27,28 @@ pub fn review_stages(
         review: review(store, config, board, item)?,
         is_accepted: finalize.as_ref().is_some_and(ItemFinalize::is_open),
     })
+}
+
+/// How far an item is with [`review_stages`] by now, as the board shows it. `None` if it is not
+/// in Review.
+///
+/// This asks Git for the commit that the work is at, unless that is at another Machine. Git can
+/// take as long as it likes, so the TUI asks it in a thread of its own instead.
+pub fn review_progress(
+    store: &Store,
+    config: Option<&Config>,
+    board: &Board,
+    item: &Item,
+) -> anyhow::Result<Option<ReviewProgress>> {
+    if !item.is_in_review() {
+        return Ok(None);
+    }
+    let stages = review_stages(store, config, board, item)?;
+    let dispatch = store.open_dispatch(item.id)?;
+    let config = config.filter(|_| !dispatch.as_ref().is_some_and(is_elsewhere));
+    let now =
+        config.and_then(|config| work_commit(board, item, config.workspace_mode_of(board, item)));
+    Ok(Some(stages.at(now.as_deref())))
 }
 
 fn checks(
@@ -88,8 +113,11 @@ mod tests {
     use super::*;
 
     use crate::domain::{DodCheckResult, ReviewVerdict, Status};
+    use crate::service::bundle::tests::{commit, git, identify, path};
     use crate::service::moves::tests::new_item;
-    use crate::store::{EntryVerdicts, FirstStep, NewFinalize, NewReview, received_from_mac};
+    use crate::store::{
+        EntryVerdicts, FirstStep, NewFinalize, NewReview, dispatched_to_mini, received_from_mac,
+    };
 
     const CHECK: &str = "[dod]\nitems = [{ text = \"tests pass\", check = \"make test\" }]\n";
     const AUTOMATIC: &str = "[review]\nauto = true\n";
@@ -209,6 +237,12 @@ mod tests {
         /// Such as `1/3 review` while the work is at the commit `now`.
         fn shown(&self, now: Option<&str>) -> String {
             shown(&self.stages(Some(&self.config)), now)
+        }
+
+        /// What `item show` says, which asks Git where the work is.
+        fn told(&self, config: Option<&Config>) -> Option<String> {
+            let progress = review_progress(&self.store, config, &self.board, &self.item());
+            Some(progress.expect("progress")?.standing().to_string())
         }
     }
 
@@ -346,6 +380,48 @@ mod tests {
         desk.review(ReviewVerdict::Approved, Some("a"));
         desk.start_merge();
         assert_eq!(desk.shown(Some("merged")), "2/3 acceptance and merge");
+    }
+
+    #[test]
+    fn the_commit_that_counts_is_the_one_of_the_work_if_it_is_here() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        identify(repo);
+        commit(repo, "base");
+        let on_branch = |desk: &Desk, name: &str| {
+            let branch = format!("scrum/demo/{}", desk.key.to_lowercase());
+            git(repo, &["checkout", "-q", "-B", &branch]);
+            commit(repo, name)
+        };
+        let settings = format!("workspace_mode = \"worktree\"\n{CHECK}");
+        let (checked, open) = ("1/2 · next: acceptance and merge", "0/2 · next: checks");
+
+        let mut desk = Desk::new(&settings);
+        desk.board.repo_root = Some(path(repo).to_string());
+        let first = on_branch(&desk, "first");
+        desk.check(true, Some(&first));
+        let told = |desk: &Desk| desk.told(Some(&desk.config));
+        assert_eq!(told(&desk).as_deref(), Some(checked));
+        on_branch(&desk, "second");
+        assert_eq!(told(&desk).as_deref(), Some(open));
+        // The commits here say nothing about the board of another Machine.
+        assert_eq!(desk.told(None).as_deref(), Some(checked));
+        desk.move_to(Status::InProgress);
+        assert_eq!(told(&desk), None);
+
+        // Nor do they about work that is still at another Machine.
+        let dispatch = dispatched_to_mini(&mut desk.store, &desk.board);
+        desk.key = dispatch.key;
+        on_branch(&desk, "from before");
+        desk.move_to(Status::Review);
+        desk.check(true, Some("there"));
+        assert_eq!(told(&desk).as_deref(), Some(checked));
+        let reported = desk
+            .store
+            .in_one_transaction(|handling| handling.dispatch_reported(&dispatch.id));
+        reported.expect("report");
+        assert_eq!(told(&desk).as_deref(), Some(open));
     }
 
     #[test]

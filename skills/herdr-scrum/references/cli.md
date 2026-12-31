@@ -563,6 +563,22 @@ are done. It is what the agent itself says, neither points nor acceptance criter
 - The brief of `item start` and the message of `item rework` have the full command. They have
   none for an item that another [machine](#machines) has dispatched to this computer.
 
+### Review stages
+
+For an item in Review, `item show` says how many of the stages up to Done it is through with, and
+which one is next: `stage: 1/3 · next: review`. Nobody reports them; the board sees them itself.
+
+- `item show --json` has `"stages": {"done": 1, "total": 3, "next": "review"}`. `next` is `checks`,
+  `review` or `acceptance`, which includes the merge. Outside of Review there is no such field, and
+  `item list --json` and `sprint current --json` never have it.
+- `total` only counts the stages that the board has: the checks if the Definition of Done has an
+  entry with a `check` and `enforce` is not `off`, the review if Automatic Review is on or somebody
+  has started one, and always the acceptance.
+- Checks and a review count for the commit that they passed with. After a new commit they are open
+  again, and a Rework begins all of them anew. A stage that has failed is not done.
+- On the board of another [machine](#machines), whose settings and commits are not known here, the
+  checks and the review count once they have begun there, and new commits undo nothing.
+
 ### Completion Report
 
 `item move <key> review --summary TEXT` moves an item to Review and records the
