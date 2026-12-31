@@ -21,7 +21,7 @@ impl App {
 
     fn run_key_action(&mut self, action: KeyAction) {
         let is_refused = match action {
-            // The changes are on the other Machine; focus says where its agent is.
+            // The changes are on the other Machine. Focus asks that one to show the agent.
             KeyAction::Diff => self.guard_work_is_here(),
             // On a Board Copy, `service::focus` jumps here only to what this computer has.
             KeyAction::Focus => false,

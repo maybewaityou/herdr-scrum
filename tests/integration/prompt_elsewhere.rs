@@ -399,8 +399,6 @@ fn an_agent_that_does_not_work_there_gets_no_message() {
     let why = refused(&pair.mac, &prompt);
     let expected = "S-1 has been dispatched to mini, where its agent has not started yet";
     assert!(why.contains(expected), "{why}");
-    let why = refused(&pair.mac, &["item", "focus", "S-1"]);
-    assert!(why.contains(expected), "{why}");
 
     let started = "UPDATE dispatch SET started_at = dispatched_at";
     mac.execute(started, []).expect("started");
@@ -428,12 +426,15 @@ fn what_arrives_for_an_earlier_dispatch_has_no_effect() {
     assert_eq!(pair.waiting(), 0);
 }
 
+/// How it goes when somebody can be asked is in `focus_elsewhere.rs`.
 #[test]
-fn the_main_machine_says_where_the_agent_is_and_does_not_look_for_it_here() {
+fn the_main_machine_does_not_wait_for_a_machine_that_is_offline() {
     let pair = Pair::new();
+    pair.hub.last_seen("mini", SignedDuration::from_mins(200));
+    pair.mac.tick();
     let why = refused(&pair.mac, &["item", "focus", "S-1"]);
-    let expected = format!("the agent of S-1 is on mini; run `herdr agent focus {AGENT}` there");
-    assert!(why.contains(&expected), "{why}");
+    let expected = "Error: the agent of S-1 is on mini, which has been offline for 3h 20m\n";
+    assert_eq!(why, expected, "and it is not looked for here");
 }
 
 #[test]

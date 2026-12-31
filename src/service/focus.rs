@@ -149,6 +149,12 @@ pub enum Nowhere {
 }
 
 impl Nowhere {
+    /// Whether that is because another Machine has the agent, which can be
+    /// [asked](super::focus_elsewhere) to show it.
+    pub fn is_elsewhere(&self) -> bool {
+        matches!(self, Self::AtMachine { .. } | Self::OnItsWay { .. })
+    }
+
     /// Kept short: the TUI has one line for it.
     pub fn message(&self) -> Message {
         match self {
@@ -193,20 +199,20 @@ impl Nowhere {
 }
 
 /// The surfaces recorded for whoever works on an item.
-struct Seat {
+pub(super) struct Seat {
     /// What `herdr agent focus` accepts: a name, or the pane the agent is in.
-    agent: Option<String>,
+    pub(super) agent: Option<String>,
     tab: Option<String>,
     workspace: Option<String>,
     /// The socket of the Herdr session they are in, if that is another one.
-    elsewhere: Option<String>,
+    pub(super) elsewhere: Option<String>,
 }
 
 impl Seat {
     /// The one that is Waiting for Approval, if the item is in Review. Otherwise the Finalizer or
     /// Reviewer while its round is under way, or else the Developer Agent. Only that one can be
     /// on another Machine.
-    fn of(store: &Store, item: &Item) -> Result<Self, FocusError> {
+    pub(super) fn of(store: &Store, item: &Item) -> Result<Self, FocusError> {
         let waiting = item.agent_wait().map(|wait| wait.role);
         let is_wanted = |role| waiting.is_none_or(|waiting| waiting == role);
         let finalize = store.current_finalize(item.id)?;

@@ -406,19 +406,22 @@ Developer Agent. An agent that has a question at its start (see
 agent's tab, then its workspace, then the item's worktree, whose workspace it reopens
 if needed.
 
-- `--json` returns `key`, `place` (`agent`, `tab`, `workspace` or `worktree`)
-  and `target` (the agent name, the Herdr id or the worktree path).
+- `--json` returns `key`, `place` (`agent`, `tab`, `workspace`, `worktree` or `machine`)
+  and `target` (the agent name, the Herdr id, the worktree path or the name of the machine).
 - With nowhere to go it exits with status 1 and says why: the item has not been
   started, its worktree is gone after the merge, everything is closed, or it is worked on
   in another Herdr session. If that session has ended, only the item's worktree is left to
   go to.
-- If the agent works on another machine, it also exits with status 1, and says on which one and
-  what to run there: ``the agent of S-1 is on mini; run `herdr agent focus scrum-demo-s-1`
-  there``.
+- If the agent works on another machine, it asks that one through the hub to show the agent in its
+  Herdr. It prints `asking mini to show the agent of S-1…` to stderr and waits for the answer, 40
+  seconds at most. With `place` `machine`, the user still has to select that machine in Herdr's
+  sidebar.
+- If that machine is offline, too old, has no open Herdr session or does not answer in time, or
+  the agent has exited, it exits with status 1 and says on which machine the agent is and why.
+  Nothing moves there later; only after `no answer came` it may have moved already.
 - On a joined board, it follows an item dispatched to this computer to its agent here, or to
-  its tab, workspace or worktree. For an item worked on by the main machine or a third machine,
-  including one in review or merge, it exits with status 1 and says on which machine the agent
-  is, never using the Herdr ids recorded in the copy.
+  its tab, workspace or worktree. For every other item, including one in review or merge, it asks
+  the main machine, never using the Herdr ids recorded in the copy.
 - It changes nothing on the board.
 
 ### Cross-board transfer

@@ -27,6 +27,8 @@ mod finish_steps;
 pub mod finished_elsewhere;
 pub mod flow;
 pub mod focus;
+pub mod focus_elsewhere;
+pub mod focus_requests;
 pub mod follow;
 mod follow_up;
 pub mod git_version;

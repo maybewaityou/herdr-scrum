@@ -520,6 +520,9 @@ impl App {
         };
         match result {
             Ok(focused) => self.view.info(StatusText::from(&focused.message())),
+            Err(FocusError::Nowhere(reason)) if reason.is_elsewhere() => {
+                self.focus_elsewhere(key, reason);
+            }
             Err(FocusError::Nowhere(reason)) => {
                 self.view.error(StatusText::from(&reason.message()));
             }

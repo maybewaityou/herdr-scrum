@@ -2046,6 +2046,50 @@ translations! {
             "{} 的 Agent 在机器 {} 上；请到那里运行 `herdr agent focus {}`"
         }
         "the agent of {} is on {}" => "{} 的 Agent 在机器 {} 上",
+        // Asking that machine to show it.
+        "asking {} to show the agent of {}…" => "正在请机器 {} 跳到 {} 的 Agent…",
+        "{} shows the agent of {} now; select that machine in the sidebar of Herdr" => {
+            "机器 {} 已经跳到 {} 的 Agent；请在 Herdr 的侧边栏选择这台机器"
+        }
+        "the agent of {} is on {}, which has been offline for {}" => {
+            "{} 的 Agent 在机器 {} 上，它已离线 {}"
+        }
+        "the agent of {} is on {}, which is offline" => "{} 的 Agent 在机器 {} 上，它已离线",
+        "the agent of {} is on {}; {}, which has to pass that on, has been offline for {}" => {
+            "{} 的 Agent 在机器 {} 上；要由主机 {} 转告，它已离线 {}"
+        }
+        "the agent of {} is on {}; the hub could not be reached in time to ask for it" => {
+            "{} 的 Agent 在机器 {} 上；没能及时联系上同步服务，所以没有跳"
+        }
+        "the agent of {} is on {}; {} has no live connection and did not notice in time, so \
+         nothing has moved" => {
+            "{} 的 Agent 在机器 {} 上；机器 {} 没有实时连接，没能及时收到，所以没有跳"
+        }
+        "the agent of {} is on {}; {} did not react in time, so nothing has moved" => {
+            "{} 的 Agent 在机器 {} 上；机器 {} 没有及时反应，所以没有跳"
+        }
+        "the agent of {} is on {}; no answer came from {}, where the focus may have moved" => {
+            "{} 的 Agent 在机器 {} 上；没有收到机器 {} 的回答，焦点可能已经移动"
+        }
+        "the agent of {} is on {}; the hub does not ask {} for it: {}" => {
+            "{} 的 Agent 在机器 {} 上；同步服务没有转给机器 {}：{}"
+        }
+        "the agent of {} is on {}; update herdr-scrum on {}, which is too old to pass that on" => {
+            "{} 的 Agent 在机器 {} 上；请更新主机 {} 上的 `herdr-scrum`，它太旧，不能转告"
+        }
+        "the agent of {} is on {}; update herdr-scrum there, or run `herdr agent focus {}` there" => {
+            "{} 的 Agent 在机器 {} 上；请更新那里的 `herdr-scrum`，或到那里运行 `herdr agent focus {}`"
+        }
+        "the agent of {} is on {}; update herdr-scrum there to get to it from here" => {
+            "{} 的 Agent 在机器 {} 上；更新那里的 `herdr-scrum` 以后才能从这里跳过去"
+        }
+        "the agent of {} is on {}, where Herdr is not running" => {
+            "{} 的 Agent 在机器 {} 上，那里没有打开的 Herdr 会话"
+        }
+        "the agent of {} on {} has exited" => "{} 在机器 {} 上的 Agent 已经退出",
+        "the agent of {} on {} has not started yet" => "{} 在机器 {} 上的 Agent 还没有启动",
+        "nobody works on {} any more" => "{} 已经没有 Agent 在做",
+        "{} could not show the agent of {}: {}" => "机器 {} 没能跳到 {} 的 Agent：{}",
         "sent to {}, where the agent of {} works" => {
             "已发给机器 {}，{} 的 Agent 在那里工作"
         }

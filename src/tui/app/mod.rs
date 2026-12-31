@@ -16,6 +16,7 @@ use crate::domain::{Board, Item, Message, QueuedStart, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review::{self, Progress};
 use crate::service::check_queue::CheckQueue;
+use crate::service::focus_elsewhere::{Asking, ShownElsewhere};
 use crate::service::moves;
 use crate::service::queue;
 use crate::service::retro::RetroDraft;
@@ -43,6 +44,7 @@ mod dispatch_tests;
 mod drafts;
 #[cfg(test)]
 mod elsewhere_tests;
+mod focus_elsewhere;
 mod follow_ups;
 mod form_keys;
 mod forms;
@@ -185,6 +187,11 @@ enum WorkerUpdate {
     },
     /// The same for an agent on another Machine.
     PassedOn(PassedOn),
+    /// Another Machine shows the agent of an item, or not.
+    FocusedElsewhere {
+        key: String,
+        result: anyhow::Result<ShownElsewhere>,
+    },
     RetroDrafted {
         sprint_id: i64,
         result: Result<RetroDraft, String>,
@@ -251,6 +258,9 @@ pub struct App {
     rework_drafts: HashMap<String, ReworkDraft>,
     /// Item key -> a message to its agent that is being sent or did not arrive.
     prompt_drafts: HashMap<String, String>,
+    /// The agents that other Machines have been asked to show, by the keys of their items. The
+    /// items are not busy: whoever works on them does not notice.
+    asking: HashMap<String, Asking>,
     /// The last event about a message that an agent on another Machine did not get, or 0.
     /// `None` before the board was loaded: what is in the history by then is no news.
     last_undelivered: Option<i64>,
@@ -339,6 +349,7 @@ impl App {
             start_report: StartReport::default(),
             rework_drafts: HashMap::new(),
             prompt_drafts: HashMap::new(),
+            asking: HashMap::new(),
             last_undelivered: None,
             retro_work: HashMap::new(),
             detail_stamp: None,
