@@ -441,8 +441,8 @@ pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
     let status = Running::spawn(
         Command::new("sh")
             .arg("-c")
-            // Some shells are replaced by the editor, others wait for it. This has all of them
-            // wait, also after a signal that is for the editor.
+            // Some shells are replaced by the editor, others wait for it. With the trap, those
+            // go on waiting after a signal that is for the editor.
             .arg(format!("trap : HUP\n{editor} \"$1\""))
             .arg("sh")
             .arg(path),

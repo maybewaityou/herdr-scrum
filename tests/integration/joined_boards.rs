@@ -10,7 +10,9 @@ use serde_json::Value;
 
 use crate::auto_review::succeeded;
 use crate::common::*;
+use crate::dispatches::database;
 use crate::screen::Screen;
+use crate::test_dispatch::dispatched;
 use crate::test_hub::TestHub;
 use crate::watch::Home;
 
@@ -550,4 +552,29 @@ fn the_timer_and_the_event_hook_do_nothing_for_the_board_of_another_machine() {
     mini.ok(&["boards", "leave"]);
     let says = run(&["watch", "run"]);
     assert!(says.starts_with("[demo] standup: s1 · ship"), "{says}");
+}
+
+/// What `item show` says about the Saved Progress of S-1.
+fn progress_line(home: &Home) -> Option<String> {
+    let shown = home.ok(&["item", "show", "S-1"]);
+    let line = shown.lines().find_map(|it| it.strip_prefix("  progress: "));
+    line.map(|line| line.trim().to_string())
+}
+
+/// The copy of a board has none of the Saved Progress, which stays on its Main Machine.
+#[test]
+fn a_copy_leaves_out_what_is_saved_of_an_item_at_another_machine() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    let dispatch = dispatched(&database(mac), "S-1", "mini");
+    assert_eq!(dispatch.key, "S-1");
+    // Have the main machine give the Hub a new copy.
+    fs::write(mac.path("state/hub-wake"), "").expect("wake the live connection");
+    wait_until("the copy shows S-1 at mini", || {
+        let shown = json_of(mini, &["item", "show", "S-1", "--json"]);
+        shown["item"]["status"] == "in_progress" && shown["item"]["machine"] == "mini"
+    });
+    assert_eq!(progress_line(mac).as_deref(), Some("nothing saved so far"));
+    let shown = mini.ok(&["item", "show", "S-1"]);
+    assert!(!shown.contains("progress:"), "{shown}");
 }

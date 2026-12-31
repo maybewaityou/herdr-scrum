@@ -590,8 +590,11 @@ fn an_item_that_was_looked_after_here_still_belongs_to_its_session() {
             let reason = "S-1: its Herdr session work has ended, and it has no worktree";
             assert!(refused.contains(reason), "{refused}");
         } else {
+            let worktree = board.temp.path().join("wt");
+            fs::create_dir_all(&worktree).expect("mkdir");
+            let worktree = worktree.to_str().expect("UTF-8");
             let worktree = json!({
-                "path": "/wt", "branch": "scrum/demo/s-1", "label": "S-1",
+                "path": worktree, "branch": "scrum/demo/s-1", "label": "S-1",
                 "open_workspace_id": null, "is_linked_worktree": true,
             });
             let state = board.temp.path().join("play.log.state");

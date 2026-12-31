@@ -133,11 +133,17 @@ enforce = "block"
   stored as a `dod_checked` event with the commit it ran on.
 - <a id="gone-worktree"></a>In `worktree` mode, nothing is checked in the main checkout while
   it lacks the work: if the item's branch exists, but has no worktree, `item check` and
-  accepting are refused and give you the command that opens the worktree again. With
-  `enforce = "warn"` the item is accepted with a warning. What has passed on the commit of
-  the branch still counts. The command does not [prepare](working-with-agents.md#prepare-a-worktree)
-  the worktree, so run your `setup` there if the checks need it. The checks do run in the
-  main checkout if that is on the item's branch, or if the item has no branch.
+  accepting are refused and give you the command that opens the worktree again. If only the
+  directory was deleted and Git still has the worktree on record, it is created again at its
+  old path first, with a warning that uncommitted changes that were in it are gone. Only
+  that one registration is cleared; a [locked](working-with-agents.md#worktree) worktree is
+  not, and the refusal says why. If the directory exists, but another branch or a detached
+  HEAD is checked out in it, nothing is changed: the refusal gives the `git -C ... switch
+  ...` command that switches it back to the item's branch. With `enforce = "warn"` the item
+  is accepted with a warning. What has passed on the commit of the branch still counts.
+  Opening a worktree again does not [prepare](working-with-agents.md#prepare-a-worktree) it,
+  so run your `setup` there if the checks need it. The checks do run in the main checkout if
+  that is on the item's branch, or if the item has no branch.
 - Checks find the programs that your shell finds, also from a board in Herdr; see
   [which `PATH` they use](working-with-agents.md#which-path-setup-and-checks-use).
 - A check that has passed on the commit in the checkout is not run on it again.
@@ -468,6 +474,8 @@ in Review in your own terminal, also with `auto` off, and exits with an error if
   and says why and what to do next.
 - In Review nothing follows from the result, unless Automatic Review was still waiting for
   the checks: then it goes on with yours.
+- If the item is Blocked only because its agent had to get your approval for this command, the
+  checks go through and the item is In Progress again. The badges follow at once.
 
 ## Automatic Acceptance
 

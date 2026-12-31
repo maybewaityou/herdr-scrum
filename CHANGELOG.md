@@ -8,6 +8,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `hub status` on the main machine, and `hub status --json`, now say why the Base Branch of
+  another machine did not follow: which machine, which branch, how far behind it is, the reason
+  and what to do there. The machine sends the reason and a code in `has` (`not_followed`)
+  whenever it appears, changes or goes away; the main machine translates known codes and shows
+  an unknown code's reason. An older machine still gets the old hint, an older main machine
+  ignores the new field, and `M` on the board shows the same reason and advice in English and
+  Chinese.
 - Boards can have their own `workspace_mode`, `[worktree]`, `[review]` and
   `[finalize]` settings under `[boards.<slug>]`. The sections are merged field
   by field over the global ones, and an empty string goes back to the default,
@@ -852,6 +859,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   tidying up. Now both end like `q`, within seconds. An open editor is told to end as well, and
   what it has written is saved or kept for the next edit. The planner no longer goes on after
   the board has ended, also after `q`.
+- An agent that runs `item check` and had to get approval for it no longer leaves the badges
+  of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
+  found nothing to change and left the badges as they were; the command now refreshes them
+  when it records the change.
+- On the copy of a board at another machine, `item show` no longer prints `progress:
+  nothing saved so far` for an item that was dispatched to another machine and has started
+  there. The copy does not have the Saved Progress of its Main Machine, so the line is left
+  out there, as the details already did.
 - On a board without `[finalize] agent`, a queued item no longer starts while the branch of an
   item that it depends on is Done but not merged. It started without that work, and nothing said
   so. Now it stays in the Start Queue, and `item show`, the details and the dialog say which branch
@@ -1294,6 +1309,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   code that has nothing to do with the item. `item check` and accepting are refused now,
   Automatic Review stops and leaves the item to you, and all of them give the command that
   opens the worktree again. A Rework records the commit of the branch.
+- A worktree whose directory somebody deleted, while Git still has it on record, is created
+  again at its old path when the item is started or restarted, returned for Rework with a
+  new agent, a Reviewer starts, the work of another machine arrives, or the checks run
+  (including accepting and Automatic Review). A warning says that uncommitted changes that
+  were in it are gone. Only that worktree's registration is cleared, not those of others,
+  and a locked worktree (`git worktree lock`, for example on a disk that is not mounted) is
+  left alone with a refusal that says why. If the directory exists, but another branch or a
+  detached HEAD is checked out in it, nothing is changed: the refusal gives the `git -C ...
+  switch ...` command that switches it back to the item's branch.
 - Under `[keys]`, an action can have the key of another one that you move to a different key, as
   with `new_item = "e"` and `edit = "x"`, and two actions can change places. That only worked for
   some actions, and never for two that change places.

@@ -710,7 +710,7 @@ mod tests {
                 .expect("take in");
             store
                 .handle_message("1", |handling| {
-                    handling.record_commits("b_1", "m_mini", &["abc".to_string()])?;
+                    handling.record_commits("b_1", "m_mini", &["abc".to_string()], None)?;
                     Ok(Outcome::Done)
                 })
                 .expect("handle");

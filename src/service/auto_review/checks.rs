@@ -16,11 +16,14 @@ use std::path::Path;
 use anyhow::{Context, anyhow};
 
 use super::tab::{self, Alive};
-use super::{Notice, Progress, checkout_dir, is_on};
+use super::{Notice, Progress, checkout_dir, checkout_dir_ready, is_on};
 use crate::config::Config;
-use crate::domain::{Board, CheckRound, CheckState, DodCheckResult, Item, Status, short_commit};
+use crate::domain::{
+    Board, CheckRound, CheckState, DodCheckResult, Item, Message, Status, short_commit,
+};
 use crate::herdr::Herdr;
-use crate::service::dod::{Checks, changes, head};
+use crate::service::badges::{refresh_item_badges, refresh_workspace_summary};
+use crate::service::dod::{Checks, changes, check_dir, head};
 use crate::service::sessions::OtherSessions;
 use crate::service::start::{create_side_tab, item_label};
 use crate::store::Store;
@@ -42,7 +45,7 @@ pub(super) fn start_requested(
     let sessions = OtherSessions::new(herdr);
     for (key, round, session) in store.open_checks(board.id)? {
         if keys.contains(&key) && is_unopened(&round) && sessions.is_ours(session.as_deref()) {
-            let notice = launch(store, herdr, board, config, &key, &round);
+            let notice = launch(store, herdr, board, config, &key, &round, progress);
             progress.add(&key, notice);
         }
     }
@@ -65,7 +68,7 @@ pub(super) fn advance(
             continue;
         }
         let notice = match round.state {
-            _ if is_unopened(&round) => launch(store, herdr, board, config, &key, &round),
+            _ if is_unopened(&round) => launch(store, herdr, board, config, &key, &round, progress),
             CheckState::Running if !is_running(store, round.id) => {
                 // Without a tab, the agent has run them itself. It reported meanwhile, and
                 // the run was stopped with it.
@@ -76,7 +79,7 @@ pub(super) fn advance(
                     let Some(round) = store.request_stopped_check(&round)? else {
                         continue;
                     };
-                    launch(store, herdr, board, config, &key, &round)
+                    launch(store, herdr, board, config, &key, &round, progress)
                 } else {
                     interrupt(store, board, &key, &round, CheckRound::STOPPED)
                 }
@@ -158,6 +161,7 @@ fn launch(
     config: &Config,
     key: &str,
     round: &CheckRound,
+    progress: &mut Progress,
 ) -> anyhow::Result<Option<Notice>> {
     let Some(item) = store.get_item(board.id, key)? else {
         return Ok(None);
@@ -165,7 +169,15 @@ fn launch(
     if !store.claim_check(round.id)? {
         return Ok(None);
     }
-    let opened = open(store, herdr, board, config, &item, round);
+    let opened = open(
+        store,
+        herdr,
+        board,
+        config,
+        &item,
+        round,
+        &mut progress.warnings,
+    );
     match opened {
         Ok(step) => Ok(step),
         Err(error) => {
@@ -186,13 +198,17 @@ fn open(
     config: &Config,
     item: &Item,
     round: &CheckRound,
+    warnings: &mut Vec<Message>,
 ) -> anyhow::Result<Option<Notice>> {
     let key = &item.key;
-    let dir = match checkout_dir(board, config, item) {
-        Ok(dir) => dir,
+    let (dir, recreated) = match checkout_dir_ready(board, config, item) {
+        Ok(found) => found,
         // Waiting does not bring it back.
         Err(error) => return interrupt(store, board, key, round, &format!("{error:#}")),
     };
+    if let Some(warning) = recreated {
+        warnings.push(warning);
+    }
     let checks = Checks::plan(store, config.dod_for(&board.slug), item, dir.clone())?;
     if checks.all_passed() {
         let commit = checks.commit.clone();
@@ -229,6 +245,8 @@ pub enum CheckRun {
         /// Why nobody can rely on the results once the item is reported, if so. In Review
         /// this is not told: whoever asks there wants to know now.
         void: Option<String>,
+        /// The worktree was created again because its directory had been deleted.
+        warning: Option<Message>,
         /// Keep this until the process ends. The tab of a finished round is
         /// closed otherwise, together with whatever still goes on in it.
         alive: Alive,
@@ -271,13 +289,14 @@ pub fn check_item(
     };
 
     match check_in_turn(store, board, config, &item, &round, out) {
-        Ok(Some(results)) => Ok(CheckRun::Finished {
+        Ok((Some(results), warning)) => Ok(CheckRun::Finished {
             void: why_void(board, config, &item, &results),
             results,
+            warning,
             alive,
         }),
-        Ok(None) if automatic.is_some() => Ok(CheckRun::NotNeeded),
-        Ok(None) => Err(anyhow!(
+        Ok((None, _)) if automatic.is_some() => Ok(CheckRun::NotNeeded),
+        Ok((None, _)) => Err(anyhow!(
             "the checks of {key} have no result: {}",
             why_no_result(store, board, key)?
         )),
@@ -308,14 +327,26 @@ fn request_by_hand(
             board.slug
         ));
     }
-    checkout_dir(board, config, item)?;
+    check_dir(board, item, config.workspace_mode_of(board, item))?
+        .ok_or_else(|| anyhow!("the board has no repository checkout"))?;
     if let Some(round) = store.current_check(item.id)?
         && let Some(place) = running_place(store, &round)
     {
         return Err(anyhow!("the checks of {key} are already running{place}"));
     }
     give_up_stopped(store, board, item)?;
-    Ok(store.request_check_by_hand(board.id, key, caller_pane)?)
+    let round = store.request_check_by_hand(board.id, key, caller_pane)?;
+    // The item may have been Waiting for Approval. The next sync finds nothing to change,
+    // so it would leave the badges as they are.
+    if let Some(after) = store.get_item(board.id, key)?
+        && after.status != item.status
+    {
+        let herdr = Herdr::new();
+        let mode = config.workspace_mode_of(board, &after);
+        refresh_item_badges(&herdr, store, &after, mode);
+        refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
+    }
+    Ok(round)
 }
 
 /// Why nobody waits any more for the result of a run that somebody asked for themselves,
@@ -410,8 +441,8 @@ fn check_in_turn(
     item: &Item,
     round: &CheckRound,
     out: &mut dyn Write,
-) -> anyhow::Result<Option<Vec<DodCheckResult>>> {
-    let dir = checkout_dir(board, config, item)?;
+) -> anyhow::Result<(Option<Vec<DodCheckResult>>, Option<Message>)> {
+    let (dir, warning) = checkout_dir_ready(board, config, item)?;
     let _turn = take_turn(&dir, out).with_context(|| format!("lock {}", dir.display()))?;
     let dod = config.dod_for(&board.slug);
     let checks = Checks::plan(store, dod, item, dir)?;
@@ -440,7 +471,7 @@ fn check_in_turn(
             checks.dir.display()
         ),
     };
-    run(store, round, checks, out)
+    run(store, round, checks, out).map(|results| (results, warning))
 }
 
 /// Wait until no other checks run in `dir`, and keep others waiting while the
