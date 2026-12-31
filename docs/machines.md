@@ -462,12 +462,15 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
   it is over. If that file is damaged or from another version, nothing is put back, and the reason
   says so.
 
-**If Git gets stuck** while the branch is locked for this, it is stopped after 10 seconds, and
-nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a minute later.
-The files are put back only if the branch is still where it was. If it has got the new commits
-after all, the new files stay, also if you have already committed something on top of them. If the
-branch is anywhere else, they stay as well, and the reason says where it is and which commit the
-files are from.
+**If Git gets stuck** while the branch is locked for this, it is given up after 10 seconds.
+`hub follow` and `hub status` say so, and it is tried again a minute later. Git is then told to
+end. A Git that still holds the lock on the branch gets up to 60 more seconds to remove its
+locks, because a busy computer may not get to that at once, and is killed only after that. If it
+has to be killed then, its lock on the branch is removed when it still holds the new commit. So
+nothing stays locked. The files are put back only if the branch is still where it was. If it has
+got the new commits after all, the new files stay, also if you have already committed something
+on top of them. If the branch is anywhere else, they stay as well, and the reason says where it
+is and which commit the files are from.
 
 An attempt can also take long because it waits for a merge in the same repository, or because
 Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub status` names its
