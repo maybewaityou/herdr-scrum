@@ -8,6 +8,7 @@ use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 
 use super::boards::{BOARD_COLUMNS, map_board};
+use super::checks::item_checks;
 use super::dispatches::{NOT_DISPATCHED, guard_not_dispatched};
 use super::error::StoreError;
 use super::hand_over::goes_on_here;
@@ -21,8 +22,9 @@ use super::turns::mark_own;
 use super::{Store, now_rfc3339};
 use crate::config::socket_path;
 use crate::domain::{
-    AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, BlockedBy, Board, EventKind, Item,
-    ItemFinalize, ItemReview, Status, agent_settles_in, agent_sync_transition, ensure_transition,
+    AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, BlockedBy, Board, CheckRound,
+    CheckState, EventKind, Item, ItemChecks, ItemFinalize, ItemReview, Status, agent_settles_in,
+    agent_sync_transition, ensure_transition, waits_for_checks,
 };
 
 /// The agents of one Herdr session.
@@ -682,6 +684,10 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
+    /// Have the items of a board follow their agents, which Herdr lists like this now.
+    ///
+    /// An agent that waits for the checks of its item counts as at work for as long as their
+    /// round is running, so the caller has to end those before whose process is gone.
     pub fn apply_agent_states(
         &mut self,
         board_id: i64,
@@ -720,6 +726,7 @@ impl Store {
         included: impl Fn(&Item) -> bool,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
         let tx = self.write_tx()?;
+        let checks = item_checks(&tx, board_id)?;
         let now = Timestamp::now();
         let mut changes = Vec::new();
         for item in linked_items(&tx, board_id, agents)? {
@@ -727,7 +734,8 @@ impl Store {
                 continue;
             }
             let agent = find_agent_update(&item, agents.listed()).map(|update| &update.status);
-            let decision = agent_sync_transition(&item, agent, now);
+            let checks = checks.get(&item.id).copied().unwrap_or_default();
+            let decision = agent_sync_transition(&item, agent, checks, now);
             let agent_status = agent.map_or(AGENT_GONE, AgentStatus::as_str);
             changes.extend(follow_agent(&tx, &item, agent_status, decision, None)?);
         }
@@ -815,6 +823,28 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// The items of a board whose agents have ended their turn to wait for the checks, each with
+    /// the round that is running according to the database. `updates` are the agents as Herdr
+    /// lists them now.
+    pub fn agents_waiting_for_checks(
+        &self,
+        board_id: i64,
+        updates: &[AgentStateUpdate],
+    ) -> Result<Vec<(i64, CheckRound)>, StoreError> {
+        let mut rounds = self.current_checks(board_id)?;
+        rounds.retain(|_, round| round.state == CheckState::Running);
+        if rounds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let items = linked_items(&self.conn, board_id, Agents::Here(updates))?.into_iter();
+        let waiting = items.filter_map(|item| {
+            let round = rounds.remove(&item.id)?;
+            let agent = find_agent_update(&item, updates).map(|update| &update.status);
+            waits_for_checks(&item, agent, ItemChecks::Running).then_some((item.id, round))
+        });
+        Ok(waiting.collect())
+    }
+
     /// How long until `apply_agent_states` accepts that the agent in `pane_id`
     /// has stopped, if it has (see [`agent_settles_in`]).
     pub fn agent_settles_in(
@@ -823,6 +853,7 @@ impl Store {
         pane_id: &str,
         updates: &[AgentStateUpdate],
     ) -> Result<Option<SignedDuration>, StoreError> {
+        let checks = item_checks(&self.conn, board_id)?;
         let now = Timestamp::now();
         let pane_id = Some(pane_id);
         Ok(linked_items(&self.conn, board_id, Agents::Here(updates))?
@@ -831,7 +862,9 @@ impl Store {
                 let agent = find_agent_update(item, updates);
                 let in_pane = item.pane_id.as_deref() == pane_id
                     || agent.is_some_and(|agent| agent.pane_id.as_deref() == pane_id);
-                in_pane.then(|| agent_settles_in(item, agent.map(|agent| &agent.status), now))?
+                let checks = checks.get(&item.id).copied().unwrap_or_default();
+                let agent = agent.map(|agent| &agent.status);
+                in_pane.then(|| agent_settles_in(item, agent, checks, now))?
             })
             .max())
     }
@@ -1394,6 +1427,105 @@ mod tests {
         let item = store.get_item(board.id, &item.key).unwrap().unwrap();
         assert_eq!(item.status, Status::Review);
         assert_eq!(item.blocked_by, None);
+    }
+
+    /// S-1 is at work and has asked for its checks, which run.
+    fn checking() -> (Store, Board, Item, CheckRound) {
+        let mut store = store();
+        let board = board(&mut store);
+        let key = ready_item(&mut store, board.id);
+        let started = store.start_item_link(board.id, &key, "w9", "w9:p1", None, "scrum-s-1");
+        let item = started.expect("start link");
+        store
+            .backdate_item(board.id, &key, "2020-01-01T00:00:00Z")
+            .expect("backdate");
+        let round = store.request_check_by_hand(board.id, &key, Some("w9:p1"));
+        let round = round.expect("request");
+        assert!(store.begin_check(round.id).expect("begin"));
+        (store, board, item, round)
+    }
+
+    fn sees(store: &mut Store, board: &Board, status: &str) -> Vec<(Status, String)> {
+        let update = AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: Some("scrum-s-1".to_string()),
+            status: AgentStatus::parse(status),
+        };
+        let changes = store.apply_agent_states(board.id, &[update]);
+        let changes = changes.expect("sync").into_iter();
+        changes
+            .map(|change| (change.to, change.agent_status))
+            .collect()
+    }
+
+    #[test]
+    fn an_agent_that_waits_for_its_checks_leaves_the_item_in_progress() {
+        for status in ["idle", "done"] {
+            let (mut store, board, item, round) = checking();
+            assert_eq!(sees(&mut store, &board, status), []);
+            assert!(store.finish_check(&round, &[]).expect("finish"));
+            assert_eq!(sees(&mut store, &board, status), []);
+
+            let update = "UPDATE item_check SET finished_at = '2020-01-01T00:00:00Z'";
+            store.conn.execute(update, []).expect("age");
+            let to_review = (Status::Review, status.to_string());
+            assert_eq!(sees(&mut store, &board, status), [to_review]);
+            let item = store.get_item(board.id, &item.key).expect("look up");
+            assert_eq!(item.expect("S-1").status, Status::Review);
+        }
+    }
+
+    #[test]
+    fn an_agent_that_asks_or_exits_while_its_checks_run_is_noticed_at_once() {
+        let (mut store, board, _, _) = checking();
+        let blocked = (Status::Blocked, "blocked".to_string());
+        assert_eq!(sees(&mut store, &board, "blocked"), [blocked]);
+        let goes_on = (Status::InProgress, "idle".to_string());
+        assert_eq!(sees(&mut store, &board, "idle"), [goes_on]);
+
+        store
+            .backdate_item(board.id, "S-1", "2020-01-01T00:00:00Z")
+            .expect("backdate");
+        let changes = store.apply_agent_states(board.id, &[]).expect("sync");
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            (changes[0].to, &*changes[0].agent_status),
+            (Status::Review, AGENT_GONE)
+        );
+    }
+
+    /// They were about the item as it was reported.
+    #[test]
+    fn checks_from_before_the_item_came_back_excuse_nobody() {
+        let (mut store, board, item, _) = checking();
+        for to in [Status::Review, Status::InProgress] {
+            store.move_item(board.id, &item.key, to).expect("move");
+        }
+        assert_eq!(sees(&mut store, &board, "working"), []);
+        assert_eq!(sees(&mut store, &board, "done").len(), 1);
+    }
+
+    #[test]
+    fn only_an_agent_at_rest_is_listed_as_waiting_for_its_checks() {
+        let (mut store, board, item, round) = checking();
+        let waiting = |store: &Store, status: &str| -> Vec<(i64, i64)> {
+            let update = AgentStateUpdate {
+                pane_id: Some("w9:p1".to_string()),
+                agent_name: None,
+                status: AgentStatus::parse(status),
+            };
+            let waiting = store.agents_waiting_for_checks(board.id, &[update]);
+            let waiting = waiting.expect("read").into_iter();
+            waiting.map(|(item, round)| (item, round.id)).collect()
+        };
+        for status in ["idle", "done"] {
+            assert_eq!(waiting(&store, status), [(item.id, round.id)]);
+        }
+        for status in ["working", "blocked", "unknown"] {
+            assert_eq!(waiting(&store, status), []);
+        }
+        store.finish_check(&round, &[]).expect("finish");
+        assert_eq!(waiting(&store, "idle"), []);
     }
 
     #[test]

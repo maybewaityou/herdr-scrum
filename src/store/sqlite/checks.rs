@@ -18,8 +18,8 @@ use super::dispatches::open_dispatch;
 use super::error::StoreError;
 use super::goals::insert_dod_check;
 use super::items::query_item;
-use super::{Store, now_rfc3339};
-use crate::domain::{CheckRound, CheckState, DodCheckResult, EventKind, Item, Status};
+use super::{Store, now_rfc3339, parse_rfc3339};
+use crate::domain::{CheckRound, CheckState, DodCheckResult, EventKind, Item, ItemChecks, Status};
 
 const CHECK_COLUMNS: &str = "c.id, c.item_id, c.state, c.requested_at, c.opened_at, \
                              c.workspace_id, c.tab_id, c.head_commit, c.note, c.finished_at";
@@ -124,6 +124,35 @@ pub(super) fn end_finished_checks(tx: &Transaction<'_>, item_id: i64) -> Result<
         params![now_rfc3339(), item_id],
     )?;
     Ok(())
+}
+
+/// What the checks of the items of a board mean for their agents, by the id of the item. Items
+/// without any are not among them.
+///
+/// Whether the process of a running round still exists is not known here. A sync ends those
+/// whose process is gone before it asks for this.
+pub(super) fn item_checks(
+    conn: &Connection,
+    board_id: i64,
+) -> Result<HashMap<i64, ItemChecks>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT c.item_id, c.state, c.finished_at FROM item_check c
+         JOIN item i ON i.id = c.item_id
+         WHERE i.board_id = ?1 AND c.superseded_at IS NULL
+         ORDER BY c.id",
+    )?;
+    let checks = stmt.query_map([board_id], |row| {
+        let state: String = row.get(1)?;
+        let finished_at: Option<String> = row.get(2)?;
+        let checks = match CheckState::parse(&state) {
+            Some(CheckState::Running) => ItemChecks::Running,
+            _ => finished_at
+                .and_then(|at| parse_rfc3339(&at))
+                .map_or(ItemChecks::None, ItemChecks::Ended),
+        };
+        Ok((row.get(0)?, checks))
+    })?;
+    Ok(checks.collect::<rusqlite::Result<_>>()?)
 }
 
 impl Store {

@@ -838,6 +838,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An agent that runs `item check` in the background and ends its turn until the checks are
+  through no longer counts as stopped. The item went to Review as having no Completion Report
+  and became your turn, and the Start Queue started another item in its place, until the agent
+  went on some minutes later. Now it stays In Progress, and the card, the details and `standup`
+  say `checking`. Once the checks have ended, or their process was killed, the agent has a minute
+  to go on. An agent that exits meanwhile is still noticed at once, and one that is Waiting for
+  Approval is still Blocked. A machine that works on an item for another one does not report such
+  an agent as stopped either; the main machine needs no update for that.
 - The Base Branch of a board from another Machine follows also with Git 2.30 to 2.33, such as
   that of Debian 11. These versions keep an answer to themselves for which `hub follow` waited
   forever. The branch stayed where it was, no later commit arrived either, nothing said why,
