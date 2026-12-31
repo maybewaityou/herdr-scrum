@@ -20,8 +20,8 @@ use crate::domain::{
     EntryVerdict, EventKind, FinalizeState, FollowUp, FollowUpState, GoalOutcome, GoalProgress,
     HubLink, HubStop, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, Message, OpenCheck,
     Presence, QueueChoice, QueuedStart, ReviewStages, ReviewState, Rework, ReworkBy, ScrumEvent,
-    Sprint, SprintProgress, SprintSnapshot, SprintState, StageState, StartState, Status, StopCause,
-    Value,
+    Sprint, SprintProgress, SprintSnapshot, SprintState, StageState, StartState, Status, Steps,
+    StopCause, Value,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -35,10 +35,10 @@ use crate::service::{
 };
 use crate::store::{ProgressElsewhere, Store};
 use crate::tui::app::{
-    BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView, LinkField,
-    ListedBoard, Modal, NewItemField, NewItemForm, NoteAction, PendingOperation, RetroView,
-    ReworkField, SpawnKind, SprintChoice, SprintEditField, SprintField, SprintMode, SprintView,
-    StartField, StartMode, SwimlaneGroup,
+    BoardColumn, BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView,
+    LinkField, ListedBoard, Modal, NewItemField, NewItemForm, NoteAction, PendingOperation,
+    RetroView, ReworkField, SpawnKind, SprintChoice, SprintEditField, SprintField, SprintMode,
+    SprintView, StartField, StartMode, SwimlaneGroup,
 };
 
 /// Wide enough for the whole header.
@@ -935,6 +935,58 @@ fn items_in_review(screens: &mut Screens) {
     }
 }
 
+/// An item with everything an expanded card can show, in every column.
+fn expanded_cards(screens: &mut Screens) {
+    for status in Status::ALL {
+        screens.item(format!("expanded {status}"), |view| {
+            view.show_cancelled = true;
+            view.items[0].status = status;
+            view.steps.insert(1, Steps { done: 2, total: 5 });
+            view.completions.insert(
+                1,
+                Completion::Reported {
+                    event_id: 9,
+                    at: String::new(),
+                    summary: "完成了 **重试**".to_string(),
+                },
+            );
+            view.reviews.insert(1, review(ReviewState::Rejected));
+            view.blocked_reasons.insert(
+                1,
+                ItemEvent {
+                    id: 9,
+                    item_id: 1,
+                    at: "2026-12-10 08:00".to_string(),
+                    kind: "blocked".to_string(),
+                    from_status: Some(Status::InProgress),
+                    to_status: Some(Status::Blocked),
+                    note: Some("等待接口密钥".to_string()),
+                },
+            );
+            view.refresh_card_more();
+            let column = view
+                .columns()
+                .iter()
+                .position(|column| *column == BoardColumn::Status(status))
+                .expect("column");
+            view.select_column(column);
+            view.toggle_expand();
+        });
+    }
+    screens.item("expanded archived", |view| {
+        view.show_archived = true;
+        view.items[0].archived_at = text("2026-12-10 08:00");
+        view.refresh_card_more();
+        let column = view
+            .columns()
+            .iter()
+            .position(|column| *column == BoardColumn::Archived)
+            .expect("archived column");
+        view.select_column(column);
+        view.toggle_expand();
+    });
+}
+
 fn histories(screens: &mut Screens) {
     for kind in EventKind::ALL {
         let own = kind.note_templates().into_iter().map(filled);
@@ -1774,6 +1826,11 @@ fn an_item_has_no_english_in_chinese() {
 #[test]
 fn an_item_in_review_has_no_english_in_chinese() {
     assert_in_chinese(items_in_review);
+}
+
+#[test]
+fn an_expanded_card_has_no_english_in_chinese() {
+    assert_in_chinese(expanded_cards);
 }
 
 #[test]

@@ -622,6 +622,7 @@ dependencies = [
  "clap",
  "crossterm",
  "jiff",
+ "libc",
  "miniz_oxide",
  "ratatui",
  "ring",

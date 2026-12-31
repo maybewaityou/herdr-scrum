@@ -29,6 +29,8 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     #[cfg(test)]
     {
         leave_out_own_git_settings(command);
+        // A test that runs in the background has signals ignored, see `test_signals`.
+        crate::test_signals::restore_default_handlers(command);
         STARTED.set(STARTED.get() + 1);
     }
     command.spawn()
@@ -497,6 +499,24 @@ mod tests {
             status(&mut command).expect_err("none"),
         ] {
             assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        }
+    }
+
+    /// A test may run in the background, where a shell or `nohup` leaves these signals
+    /// ignored. What it starts has them back.
+    #[test]
+    fn a_child_starts_with_the_default_signal_handlers() {
+        for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM, libc::SIGQUIT] {
+            let mut command = sh(&format!("kill -{signal} $$"));
+            // SAFETY: `signal` may be called between fork and exec.
+            unsafe {
+                command.pre_exec(move || {
+                    libc::signal(signal, libc::SIG_IGN);
+                    Ok(())
+                });
+            }
+            let output = output(&mut command).expect("run");
+            assert_eq!(output.status.signal(), Some(signal), "{signal}");
         }
     }
 

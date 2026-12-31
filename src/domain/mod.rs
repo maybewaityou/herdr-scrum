@@ -24,6 +24,7 @@ pub mod joined_board;
 pub mod machine;
 pub mod machine_choice;
 pub mod machine_message;
+pub mod markdown;
 pub mod merge_ahead;
 pub mod message;
 pub mod product_goal;
@@ -73,6 +74,7 @@ pub use machine_message::{
     Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NOT_UNDERSTOOD, NewMessage, Outcome,
     Outgoing, Topic,
 };
+pub use markdown::{excerpt as markdown_excerpt, plain as markdown_plain};
 pub use merge_ahead::{AheadState, MergeAhead, PreparedAhead};
 pub use message::{Message, Value, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};

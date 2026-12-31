@@ -98,6 +98,36 @@ pub(super) fn clamped_parts<'a>(
     .collect()
 }
 
+/// Like [`clamped_parts`], but the rows after the first start with `further`, which is as
+/// wide as `first`, so that what continues it stays aligned.
+pub(super) fn clamped_hanging<'a>(
+    first: Span<'static>,
+    further: Span<'static>,
+    parts: impl IntoIterator<Item = Span<'a>>,
+    width: usize,
+    max_rows: usize,
+) -> Vec<Line<'static>> {
+    let room = width.saturating_sub(first.width());
+    let mut text = Line::default();
+    for part in parts {
+        for word in part.content.split_whitespace() {
+            if !text.spans.is_empty() {
+                text.push_span(Span::styled(" ", part.style));
+            }
+            text.push_span(Span::styled(word.to_string(), part.style));
+        }
+    }
+    let rows = wrap_into(&text, room, max_rows);
+    let mut before = first;
+    rows.into_iter()
+        .map(|mut row| {
+            let before = mem::replace(&mut before, further.clone());
+            row.spans.insert(0, before);
+            fit_line(row, width)
+        })
+        .collect()
+}
+
 /// One line of text in rows of at most `width` columns, all indented like it.
 fn wrap(line: &Line<'_>, width: usize) -> Vec<Line<'static>> {
     wrap_into(line, width, usize::MAX)
