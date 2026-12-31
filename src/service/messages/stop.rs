@@ -474,8 +474,10 @@ esac
         assert!(pair.mini.store.hub().expect("hub").is_none());
     }
 
+    type End = fn(&mut Store) -> anyhow::Result<()>;
+
     /// The two ways in which `mini` ends its part, each with what it says when that is refused.
-    const WAYS_OUT: [(fn(&mut Store) -> anyhow::Result<()>, &str); 2] = [
+    const WAYS_OUT: [(End, &str); 2] = [
         (leave_demo, "board demo cannot be left yet"),
         (
             |store| disconnect(store).map(|_| ()),
