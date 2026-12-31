@@ -1152,6 +1152,8 @@ mod tests {
             reason: "no tests",
             commit: None,
             unmerged_base: None,
+            kind: None,
+            agent_kind: None,
         };
         let recorded = |store: &Store| {
             let agents = store.recorded_agents(board.id).expect("agents");

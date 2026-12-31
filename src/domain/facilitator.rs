@@ -491,6 +491,7 @@ mod tests {
             from_status: from,
             to_status: to,
             note: None,
+            rework: None,
         }
     }
 

@@ -901,6 +901,8 @@ fn rework_section(
     reworks.extend(current.map(|rework| Rework {
         at: Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
         by: rework.by,
+        kind: rework.kind,
+        agent_kind: rework.agent_kind.map(str::to_string),
         reason: rework.reason.to_string(),
     }));
     let unmerged_base = current.and_then(|rework| rework.unmerged_base);
@@ -3208,6 +3210,8 @@ mod tests {
             at: "2026-12-20T10:00:00Z".to_string(),
             by,
             reason: reason.to_string(),
+            kind: None,
+            agent_kind: None,
         };
         for (language, unresolved, parts) in [
             (
@@ -3487,6 +3491,8 @@ mod tests {
             at: "2026-12-20T10:00:00Z".to_string(),
             by,
             reason: reason.to_string(),
+            kind: None,
+            agent_kind: None,
         };
         let reworks = [
             rework(ReworkBy::Human, "no tests"),
@@ -3816,6 +3822,8 @@ esac
             reason: "no tests",
             commit: None,
             unmerged_base: None,
+            kind: None,
+            agent_kind: None,
         };
         let returned = crate::service::rework_item(
             &mut store,
@@ -3849,6 +3857,8 @@ esac
                     reason: "no tests",
                     commit: None,
                     unmerged_base: None,
+                    kind: None,
+                    agent_kind: None,
                 };
                 let (config, options) = (Config::default(), StartOptions::default());
                 let returned = crate::service::rework_item(

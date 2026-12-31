@@ -37,7 +37,7 @@ use super::start_queue::repository;
 use super::worktree::{CREATION_LIMIT, hold_worktrees};
 use crate::config::{AgentLanguage, Config};
 use crate::domain::dispatch::{Base, ReceivedDispatch, ReturnedBy, ReworkPayload};
-use crate::domain::{Board, Item, ReworkBy, Status};
+use crate::domain::{Board, Item, ReworkBy, ReworkKind, Status};
 use crate::process;
 use crate::store::{Handling, NewRework, ReceivedRework, Store, StoreError};
 
@@ -225,11 +225,22 @@ fn give_to_agent(
     let base = rework.base.as_ref().unwrap_or(&received.start.base);
     let base = Destination::Branch(&base.branch).reference();
     let base = base.strip_prefix("refs/remotes/").unwrap_or(&base);
+    let by = match rework.by {
+        ReturnedBy::Human => ReworkBy::Human,
+        ReturnedBy::AutomaticReview | ReturnedBy::Merge => ReworkBy::AutomaticReview,
+    };
+    // The Hub message does not tell a rejected review from failed checks, so
+    // neither is guessed here.
+    let kind = match rework.by {
+        ReturnedBy::Human => Some(ReworkKind::Human),
+        ReturnedBy::Merge => Some(ReworkKind::Merge),
+        ReturnedBy::AutomaticReview if is_unmerged => Some(ReworkKind::Merge),
+        ReturnedBy::AutomaticReview => None,
+    };
     let new = NewRework {
-        by: match rework.by {
-            ReturnedBy::Human => ReworkBy::Human,
-            ReturnedBy::AutomaticReview | ReturnedBy::Merge => ReworkBy::AutomaticReview,
-        },
+        by,
+        kind,
+        agent_kind: None,
         reason: &reason,
         commit: None,
         unmerged_base: is_unmerged.then_some(base),

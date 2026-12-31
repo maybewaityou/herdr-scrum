@@ -513,7 +513,9 @@ mod tests {
         in_every_theme, is_light, landed_bg, muted_border, muted_text, on_accent, priority_color,
         red, selection_bg, shows_all_colors, status_color, variable, without_shades, yellow,
     };
-    use crate::domain::{Completion, ItemEvent, Status, Steps};
+    use crate::domain::{
+        Completion, CurrentRework, ItemEvent, Rework, ReworkBy, ReworkKind, Status, Steps,
+    };
     use crate::tui::app::{
         BoardColumn, BoardView, ItemDetailView, Modal, NewItemField, NewItemForm, PlannerPreview,
         SprintForm, SprintMode,
@@ -867,6 +869,23 @@ mod tests {
             item.status = status;
             board.items.push(item);
         }
+        for item in &board.items {
+            if matches!(item.status, Status::InProgress | Status::Blocked) {
+                board.reworks.insert(
+                    item.id,
+                    CurrentRework {
+                        latest: Rework {
+                            at: "2026-12-31T09:00:00Z".to_string(),
+                            by: ReworkBy::AutomaticReview,
+                            kind: Some(ReworkKind::Review),
+                            agent_kind: Some("claude".to_string()),
+                            reason: "缺少测试\n第二行".to_string(),
+                        },
+                        count: 2,
+                    },
+                );
+            }
+        }
         board
     }
 
@@ -945,6 +964,7 @@ mod tests {
                         from_status: Some(Status::InProgress),
                         to_status: Some(Status::Blocked),
                         note: Some("agent blocked".to_string()),
+                        rework: None,
                     },
                 );
             }

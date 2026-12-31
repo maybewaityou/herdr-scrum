@@ -341,6 +341,18 @@ and the same happens on that computer.
 `auto_rework_requested` event. If the reason is a [failed merge](#unmerged), the event
 and the message to the agent say so.
 
+Every Rework records in the event's `payload_json` how it came about: `review` when the
+Reviewer rejected the item (with the kind of the Reviewer agent), `checks` when the checks
+failed, `merge` when its merge failed, or `human` when you returned it. The
+[card and the details](board.md#cards) and `item show` show it, and the board of another
+machine shows the same record from its copy. With `item show --json`, `rework` is the latest
+return since the item was last accepted, or `null`: `at`, `by` (the kind of the Reviewer
+agent, `checks`, `finalizer`, `human`, or `reviewer` when the kind of the Reviewer is not
+known), `kind` (`review`, `checks`, `merge`, `human`), `reason` and `count`, how many returns
+there were since then. A record from an older version has no kind and is shown as returned
+only; nothing is guessed from its reason. Moving an item back to In Progress with `item move`
+is not a Rework.
+
 The item also stays in Review while a review or finalize is pending (unless
 [Automatic Review](#automatic-review) stopped without a verdict or the
 [finalizer](#when-a-finalizer-stops-without-a-result) without a result), and when the reason

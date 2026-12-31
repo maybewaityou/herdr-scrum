@@ -1322,6 +1322,8 @@ mod tests {
                     reason: "no tests",
                     commit: None,
                     unmerged_base: None,
+                    kind: None,
+                    agent_kind: None,
                 };
                 let returned = store.rework_item(board.id, &item.key, rework, None);
                 returned.unwrap();
@@ -1424,6 +1426,8 @@ mod tests {
             reason: UNMERGED.reason,
             commit: UNMERGED.commit,
             unmerged_base: Some("main"),
+            kind: None,
+            agent_kind: None,
         };
         let returned = store.rework_item(board.id, &item.key, rework, None);
         returned.unwrap();
@@ -1506,6 +1510,8 @@ mod tests {
                     reason: UNMERGED.reason,
                     commit: None,
                     unmerged_base: Some("main"),
+                    kind: None,
+                    agent_kind: None,
                 };
                 let agent = NewAgentLink {
                     workspace_id: "w12",
@@ -1752,6 +1758,8 @@ mod tests {
             reason: "no tests",
             commit: Some("abc"),
             unmerged_base: None,
+            kind: None,
+            agent_kind: None,
         };
         store
             .rework_item(board.id, &item.key, rework, None)

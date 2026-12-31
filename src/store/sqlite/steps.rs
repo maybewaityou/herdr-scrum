@@ -299,6 +299,8 @@ mod tests {
                     reason: "no tests",
                     commit: None,
                     unmerged_base: None,
+                    kind: None,
+                    agent_kind: None,
                 };
                 if by == ReworkBy::AutomaticReview {
                     let first = crate::store::FirstStep::Asking;

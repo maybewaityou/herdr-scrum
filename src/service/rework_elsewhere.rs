@@ -29,7 +29,9 @@ use super::rework::ReworkOutcome;
 use super::start::{default_agent_kind, worktree_branch};
 use crate::config::Config;
 use crate::domain::dispatch::{Base, Dispatch, ReturnedBy, ReworkPayload};
-use crate::domain::{Board, Item, MESSAGE_FORMAT, Message, Presence, ReworkBy, event_note};
+use crate::domain::{
+    Board, Item, MESSAGE_FORMAT, Message, Presence, ReworkBy, ReworkKind, event_note,
+};
 use crate::store::{NewRework, OpenRework, Store, StoreError};
 
 /// Return `before`, which is in Review, to the Machine that it was dispatched to. The caller has
@@ -66,10 +68,15 @@ pub(super) fn return_item(
         format: MESSAGE_FORMAT,
         key: before.key.clone(),
         dispatch: dispatch.id.clone(),
-        by: match (rework.by, rework.unmerged_base) {
-            (ReworkBy::Human, _) => ReturnedBy::Human,
-            (ReworkBy::AutomaticReview, None) => ReturnedBy::AutomaticReview,
-            (ReworkBy::AutomaticReview, Some(_)) => ReturnedBy::Merge,
+        by: match rework.kind {
+            Some(ReworkKind::Human) => ReturnedBy::Human,
+            Some(ReworkKind::Merge) => ReturnedBy::Merge,
+            Some(ReworkKind::Review | ReworkKind::Checks) => ReturnedBy::AutomaticReview,
+            None => match (rework.by, rework.unmerged_base) {
+                (ReworkBy::Human, _) => ReturnedBy::Human,
+                (ReworkBy::AutomaticReview, None) => ReturnedBy::AutomaticReview,
+                (ReworkBy::AutomaticReview, Some(_)) => ReturnedBy::Merge,
+            },
         },
         reason: rework.reason.to_string(),
         head: packed.commit,

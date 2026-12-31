@@ -337,7 +337,19 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
     let said = machines.return_it("the numbers are wrong");
     let expected = "S-1 is In Progress again; mini gets the reason and goes on with it";
     assert!(said.contains(expected), "{said}");
+    let on_mac = show(mac, 1)["rework"].clone();
+    assert_eq!(on_mac["kind"], "human", "{on_mac}");
+    assert_eq!(on_mac["by"], "human");
+    assert_eq!(on_mac["count"], 1);
+    assert_eq!(on_mac["reason"], "the numbers are wrong");
     machines.mini_takes_it_up();
+    let on_mini = show(&machines.mini, 1)["rework"].clone();
+    for field in ["kind", "by", "reason", "count"] {
+        assert_eq!(
+            on_mini[field], on_mac[field],
+            "{field}: {on_mini} vs {on_mac}"
+        );
+    }
     let [told] = &machines.told_there(AGENT)[..] else {
         panic!("{:?}", machines.told_there(AGENT));
     };
@@ -357,6 +369,10 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
     decide(mac, "rejected", "no tests");
     assert_eq!(status(mac, 1), "in_progress");
     assert_eq!(events(mac, 1, "auto_rework_requested"), ["no tests"]);
+    let shown = show(mac, 1);
+    assert_eq!(shown["rework"]["kind"], "review", "{shown}");
+    assert_eq!(shown["rework"]["by"], "claude");
+    assert_eq!(shown["rework"]["count"], 2);
     machines.mini_takes_it_up();
     assert_eq!(machines.last("rework")["by"], "automatic_review");
     let started = machines.started_there();
@@ -380,6 +396,10 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
     // Somebody has changed the same on `main` since. The Base Branch only goes to those that have
     // joined the board, so `mini` has to say that it lacks something.
     let main = machines.merge_fails("other");
+    let shown = show(mac, 1);
+    assert_eq!(shown["rework"]["kind"], "merge", "{shown}");
+    assert_eq!(shown["rework"]["by"], "finalizer");
+    assert_eq!(shown["rework"]["count"], 3);
     succeeded(mac.tick());
     machines.mini_waits();
     machines.mini_takes_it_up();
