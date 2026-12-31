@@ -71,7 +71,7 @@ impl Mark {
 pub(super) fn difficulty_mark(difficulty: Difficulty) -> Mark {
     let symbol = match difficulty {
         Difficulty::Easy => "▽ ",
-        Difficulty::Medium => "△ ",
+        Difficulty::Medium => "◐ ",
         Difficulty::Hard => "▲ ",
     };
     Mark::new(symbol, gray, difficulty.as_str())

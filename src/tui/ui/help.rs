@@ -1382,7 +1382,7 @@ mod tests {
                 Locale::En,
                 [
                     "Marksonthecards✓marked·⛓waitsforotheritems·◎servestheSprintGoal",
-                    "▽easy·△medium·▲hard·▣machine·⚠needsyou",
+                    "▽easy·◐medium·▲hard·▣machine·⚠needsyou",
                     "✳claude·⬡codex·πpi·Ωomp·✦gemini·✦agy·◇otheragents",
                 ],
             ),
@@ -1390,7 +1390,7 @@ mod tests {
                 Locale::Zh,
                 [
                     "卡片上的标记✓已标记·⛓等待其他工作项·◎服务于冲刺目标",
-                    "▽简单·△中等·▲困难·▣机器·⚠需要你处理",
+                    "▽简单·◐中等·▲困难·▣机器·⚠需要你处理",
                     "✳claude·⬡codex·πpi·Ωomp·✦gemini·✦agy·◇其他Agent",
                 ],
             ),

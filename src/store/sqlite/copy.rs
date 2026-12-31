@@ -15,7 +15,7 @@ use crate::store::migrations::{SCHEMA_VERSION, schema_version};
 
 /// How the copies themselves get to the Hub, and from it, how often this computer has tried to
 /// take in a Completion Report, how far the work on an item has come elsewhere, which tests a
-/// Finalizer runs, and what is Prepared Ahead. With that in it, a copy would differ from the one
+/// Reviewer or a Finalizer runs, and what is Prepared Ahead. With that in it, a copy would differ from the one
 /// before although the board does not, and be sent because of that.
 const LEFT_OUT: [&str; 9] = [
     "shared_board",

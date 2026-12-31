@@ -4809,7 +4809,7 @@ pub(super) mod tests {
         let marks = [
             (None, "  S-5 ◎  5pt · P1"),
             (Some(Difficulty::Easy), "  S-5 ◎ ▽  5pt · P1"),
-            (Some(Difficulty::Medium), "  S-5 ◎ △  5pt · P1"),
+            (Some(Difficulty::Medium), "  S-5 ◎ ◐  5pt · P1"),
             (Some(Difficulty::Hard), "  S-5 ◎ ▲  5pt · P1"),
         ];
         for (difficulty, text) in marks {
@@ -4819,7 +4819,7 @@ pub(super) mod tests {
         // In a narrow column it leaves the numbers their shorter forms.
         for (difficulty, mark) in [
             (Difficulty::Easy, "▽"),
-            (Difficulty::Medium, "△"),
+            (Difficulty::Medium, "◐"),
             (Difficulty::Hard, "▲"),
         ] {
             view.items[0].difficulty = Some(difficulty);
@@ -4848,7 +4848,7 @@ pub(super) mod tests {
             TEST_LOCALE.set(Some(locale));
             for (difficulty, mark) in [
                 (Difficulty::Easy, "▽"),
-                (Difficulty::Medium, "△"),
+                (Difficulty::Medium, "◐"),
                 (Difficulty::Hard, "▲"),
             ] {
                 view.items[0].difficulty = Some(difficulty);
@@ -4874,7 +4874,7 @@ pub(super) mod tests {
         view.items[0].goal_item = true;
         for (width, text) in [
             (16, "  S-176 ✓ ⛓ ◎ P1"),
-            (15, "  S-176 ✓ ⛓ ◎ △"),
+            (15, "  S-176 ✓ ⛓ ◎ ◐"),
             (13, "  S-176 ✓ ⛓ …"),
         ] {
             assert_eq!(heading(&view, width), text, "{width}");
@@ -4893,7 +4893,7 @@ pub(super) mod tests {
         for (difficulty, english, chinese) in [
             (None, "P1·5pt", "P1·5点"),
             (Some(Difficulty::Easy), "P1·5pt·▽easy", "P1·5点·▽简单"),
-            (Some(Difficulty::Medium), "P1·5pt·△medium", "P1·5点·△中等"),
+            (Some(Difficulty::Medium), "P1·5pt·◐medium", "P1·5点·◐中等"),
             (Some(Difficulty::Hard), "P1·5pt·▲hard", "P1·5点·▲困难"),
         ] {
             view.items[0].difficulty = difficulty;

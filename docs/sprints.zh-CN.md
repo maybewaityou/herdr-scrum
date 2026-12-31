@@ -85,7 +85,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 - `--from <FILE|->` 读取计划;`-` 表示 stdin。
 - `--doc <FILE>` 附加 Markdown 需求文档,保存到 `docs/requirements/<冲刺名>.md`。也可以改用计划里的 `requirements` 字段;两者同时提供会报错。路径会写入冲刺,`requirements list` 会标记为 `linked`。
 - `--mode new`(默认)创建新冲刺;`--mode append` 把计划追加到活跃冲刺,不会新建冲刺。
-- 设置 `"existing_key": "S-3"` 可把已有的 Backlog 工作项拉进冲刺,而不是重复创建。未知 key 会中止整个计划;Done 与 Cancelled 项不可复用。
+- 设置 `"existing_key": "S-3"` 可把已有的 Backlog 工作项拉进冲刺,而不是重复创建。未知 key 会中止整个计划;Done 与 Cancelled 项不可复用。`--json` 按 `item show --json` 的方式输出新建和复用项,所以在 Review 里[等待](working-with-agents.zh-CN.md#agent-在-review-里等你)的复用项显示为 `blocked` 并带有 `waiting`。
 - 设置 `"machine": "mini"` 可把工作项分配给一台[机器](commands.zh-CN.md#机器),复用的工作项也可以。不写时,新工作项没有机器,复用的保持原来的分配。
 - `"kind"` 是 `--kind` 接受的[类型](commands.zh-CN.md#类型)之一,不写就是 `task`。
 - `"difficulty"` 是 `easy`、`medium` 或 `hard`,见[难度](commands.zh-CN.md#难度)。复用的工作项不写时保持原来的难度,写 `"none"` 则清除。如果计划改动了复用工作项的难度,使它超过了它那台机器的[上限](machines.zh-CN.md#哪些机器接新的工作项),修改照样保存;预览、实际执行和 `--json` 的 `warnings` 都会提醒。
@@ -127,7 +127,7 @@ enforce = "warn"                     # off | warn(默认)| block
 
 未配置时没有任何规则(`[boards.<slug>.dor]` 可按看板覆盖)。不满足规则的 Backlog/Ready 项在 TUI 卡片上显示 `⚠ not ready`,详情面板列出缺失项;`item show`(`--json` 中的 `"dor"`)会报告,`item list --not-ready` 可列出它们。Backlog → Ready 时按 `enforce` 警告或拒绝;在 CLI 中可用 `--force` 绕过并记录 `dor_bypassed` 事件。
 
-`item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点、判断[难度](commands.zh-CN.md#难度),并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅)。问题写到 stderr,所以接上 `| tee proposal.txt` 时仍然可以回答;没有终端时不询问,也不写入。采纳后验收标准、点数与难度会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
+`item refine KEY` 调用冲刺规划器的无头后端(只读),补全验收标准、估点、判断[难度](commands.zh-CN.md#难度),并在工作项过大时给出拆分方案。它会先展示建议并在写入前询问(`--apply` 直接写入;`--json` 输出供审阅,加上 `--apply` 时其中的 `item` 与 `item show --json` 的输出相同)。问题写到 stderr,所以接上 `| tee proposal.txt` 时仍然可以回答;没有终端时不询问,也不写入。采纳后验收标准、点数与难度会替换原值,建议的描述只在原描述为空时填入,拆出的子项以该项为 `parent` 创建在 Backlog 中。`--from FILE` 可直接应用手写的细化 JSON,不调用规划器。
 
 `item estimate KEY [--runs 3]` 让多个相互独立的规划器会话给出斐波那契估点,展示每个结果、范围与中位数,并在分歧超过一个台阶时提示。它从不写入点数;由你用 `item edit KEY --points N` 决定。
 
