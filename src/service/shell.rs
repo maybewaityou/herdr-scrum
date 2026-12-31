@@ -285,8 +285,7 @@ mod tests {
         assert_eq!(run("echo fine", LONG).output, "fine");
         assert_eq!(run("exit 1", LONG).output, note);
         assert_eq!(run("echo no; exit 1", LONG).output, format!("no\n{note}"));
-        let tests = std::process::id();
-        let hung = format!("while kill -0 {tests} 2>/dev/null; do sleep 0.05; done");
+        let hung = for_at_most(60, dir.path());
         assert_eq!(run(&hung, Duration::from_millis(100)).output, note);
         let missing = run("no-such-command", LONG);
         assert_eq!(missing.status.and_then(|status| status.code()), Some(127));
