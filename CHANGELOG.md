@@ -885,6 +885,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A reason why a Base Branch did not follow is shown on one line in `hub status`, its
+  `--json` and the list of `M` on the board, even when a Git error has several lines.
+  Temporary directory names that change from one attempt to the next are left out of the
+  reason, so the same failure sends `has` again only when it changes.
+- Automatic Review now warns that uncommitted changes are gone when it creates a deleted
+  worktree again before starting a Reviewer, also on a board without Definition of Done
+  check commands.
+- On a board that another machine shares, `f` and `item focus` now jump to the agent of an item
+  that this computer received; if its agent has exited, they try its tab, workspace and worktree
+  as on the main machine. For an item worked on by the main machine or a third machine, including
+  one in review or merge, they say on which machine the agent is instead of using the Herdr ids
+  recorded in the copy, which may mean another pane, tab or workspace here.
 - The board quits by itself when its terminal is gone, for example because the window was closed
   or SSH lost the connection. If the system did not tell it with a signal, it stayed and kept a
   processor core busy until somebody killed it. If the system did, it died at once, without

@@ -213,7 +213,7 @@ herdr-scrum boards leave
 - 这个仓库在这台电脑上已经有工作项时也会被拒绝,否则你就看不到它们了。命令会说明有几项,以及怎样腾出位置:归档或删除那块看板,或者把工作项转到别的看板。[从主机派发来的](#让-agent-在另一台机器上工作)工作项不算在内。
 - `boards leave` 删除副本,恢复原来的样子。主机还在等的 Agent 不会再启动。
 
-**在那里能做什么。** 什么都能看:详情、历史、过滤、泳道、报表和图表。会改动内容的按键和命令都会被拒绝,并说明要到哪台机器上去做。只读取的命令,例如 `item list`、`item show`、`standup` 和 `report`,会先取最新的副本再读。
+**在那里能做什么。** 什么都能看:详情、历史、过滤、泳道、报表和图表。会改动内容的按键和命令都会被拒绝,并说明要到哪台机器上去做。只读取的命令,例如 `item list`、`item show`、`standup` 和 `report`,会先取最新的副本再读。`f` 和 `item focus` 会跳到派发到这台电脑的工作项的 Agent;其他工作项的 Agent 在哪台机器上,它们会说明。副本里记的 Herdr 编号属于主机,在这里从不用来跳转。
 
 **在那里不会发生什么。** Agent、审核、合并和队列、冲刺到期、通知、提醒和备份,都只由主机负责。只有[替主机工作的](#让-agent-在另一台机器上工作) Agent 会在那里运行。按键、语言、颜色和 WIP 上限用的是你面前这台电脑的设置。
 
@@ -292,7 +292,7 @@ git update-index --no-assume-unchanged config.local
           main on mini: 1 commit behind; the checkout has uncommitted changes: /Users/me/demo has uncommitted changes; commit, stash or undo them on mini
 ```
 
-`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。
+`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。原因只有一行,`--json` 和按 `M` 出现的列表里也一样。每次尝试都可能不同的临时目录(`tmp_objdir-scrum-*`)不会写进原因,所以同一个故障只会发给主机一次。
 
 加入看板的机器自己也显示原因:
 
@@ -514,7 +514,7 @@ S-12: not delivered by mini, the agent is Waiting for Approval: 先提交再继�
 
 ### 查看那里的工作
 
-- **Agent。** `item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。
+- **Agent。** 在主机上,`item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。在已加入的看板上,它们会跳到派发到这台电脑的工作项的 Agent;其他工作项的 Agent 在哪台机器上,它们会说明。
 - **改动。** 提交随[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)一起回到主机。从那时起,`D` 和平时一样[显示它们](review-and-merge.zh-CN.md#查看改动)。在那之前,它会说明代码在哪台机器上。[主机上存下的进度](#没做完的也存在主机上)可以用 Git 查看,例如 `git diff main...refs/scrum/saved/s-12`。
 
 ### 工作项完成以后
