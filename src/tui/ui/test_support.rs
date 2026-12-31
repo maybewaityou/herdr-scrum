@@ -19,7 +19,7 @@ use crate::domain::{
 };
 use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
-use crate::service::{BoardOverview, JoinedOverview};
+use crate::service::{BoardOverview, Changes, JoinedOverview};
 use crate::store::Store;
 use crate::tui::app::{
     BoardView, JoinedView, ListedBoard, PlannedOutcome, PlannedStart, RetroView,
@@ -201,6 +201,16 @@ pub(super) fn pending_finalize(item_id: i64) -> ItemFinalize {
         finished_at: None,
         reviewed_commit: None,
         merge_commit: None,
+    }
+}
+
+/// What an item changes, in 7 files.
+pub(super) fn changes(added: u64, removed: u64) -> Changes {
+    Changes {
+        added,
+        removed,
+        files: 7,
+        tips: Default::default(),
     }
 }
 

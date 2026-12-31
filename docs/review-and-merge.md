@@ -38,7 +38,8 @@ finished](machines.md#what-another-machine-has-finished).
 ## Looking at the changes
 
 `D` in the TUI shows what an item has changed, so that you can judge it before you
-accept it. The board has no diff viewer of its own: it runs your command in a Herdr
+accept it. How large that is, such as `+131 -36`, is [on its card](board.md#cards) as long as it is
+in Review. The board has no diff viewer of its own: it runs your command in a Herdr
 pane over the board, in the item's worktree. The board is back when the command ends.
 
 ```toml

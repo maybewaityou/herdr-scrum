@@ -116,6 +116,7 @@ S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   ▣ mini              machine that the item is assigned to
   ⚠ needs you         what needs you comes first
   ● working           status of its agent
+  +131 -36            lines added and removed, only in Review
   due 12-31           checks, review, merge, due date
 ```
 
@@ -144,6 +145,14 @@ in the start queue whose machine [the queue
 chooses](machines.md#let-the-queue-choose-the-machine), and `mini` the one that it would be now.
 The details always say whether the machine is online.
 
+An item in Review says how many lines it adds, in green, and removes, in red. It is about what
+[`D`](review-and-merge.md#looking-at-the-changes) shows by default: the commits on the item's own
+branch, without what is not committed and without what others have done on the Base Branch. No
+lines are counted of binary files. A new commit counts from the next refresh on. An item without
+a branch of its own does not have this line, nor does any on the [board of another
+machine](machines.md#open-a-board-on-another-machine). The details add the number of files:
+`changes: +131 -36 in 7 files`.
+
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.
 
@@ -156,7 +165,8 @@ when it was accepted.
 It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
-time is left out, and then the points. In its title a narrow column shortens the status and
+time is left out, and then the points. Changes of thousands of lines become `+1310-366` and then
+`+1k-366`. In its title a narrow column shortens the status and
 keeps the number of items: `In Pr… (12)`.
 
 ### Cancelled and archived items

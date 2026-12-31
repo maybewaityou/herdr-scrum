@@ -29,7 +29,7 @@ use crate::domain::{
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
 use crate::service::retro::{Retro, RetroNotes};
-use crate::service::{ArrivedReport, BoardOverview, KeptText, SprintPlan, StandupReport};
+use crate::service::{ArrivedReport, BoardOverview, Changes, KeptText, SprintPlan, StandupReport};
 use crate::store::ProgressElsewhere;
 use crate::tui::ui::{StatusText, joined_label, status_text};
 
@@ -549,6 +549,8 @@ pub struct BoardView {
     /// How the current work ended per item id, once it did: with a Completion
     /// Report, or only with the agent stopping.
     pub completions: HashMap<i64, Completion>,
+    /// How much an item changes per item id, as far as it is known; see [`Self::changes_of`].
+    pub changes: HashMap<i64, Changes>,
     /// Keys of the items that wait for the human, on the whole board and not only in
     /// the part of it on screen. See [`Self::turns`].
     pub your_turns: HashSet<String>,
@@ -968,6 +970,12 @@ impl BoardView {
     pub fn starting_elsewhere(&self, item: &Item) -> Option<&Dispatch> {
         let dispatch = self.dispatches.get(&item.id);
         dispatch.filter(|dispatch| dispatch.is_starting())
+    }
+
+    /// How much an item in Review changes. They are counted in the background, so the item may
+    /// have left the column since.
+    pub fn changes_of(&self, item: &Item) -> Option<&Changes> {
+        self.changes.get(&item.id).filter(|_| item.is_in_review())
     }
 
     /// The Automatic Review of an item, while it says more than the checks and

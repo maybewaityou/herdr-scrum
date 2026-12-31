@@ -99,7 +99,7 @@ pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_rou
 pub use cleanup::cleanup_finished_rounds;
 pub use config_file::edit_config_interactive;
 pub use delete_board::{Backups, delete_board, guard_unused};
-pub use diff::show_diff;
+pub use diff::{Changes, count_changes, is_elsewhere, show_diff};
 pub use dispatch::queued::{GivenUp, dispatch_queued, look_around, preview_dispatches};
 pub use dispatch::{
     DispatchOptions, DispatchOutcome, dispatch_planned, first_elsewhere, plan_starts,
