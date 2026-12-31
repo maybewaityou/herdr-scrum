@@ -47,6 +47,7 @@ pub(super) fn handle(message: &Incoming, handling: &Handling<'_>) -> Result<Outc
         file: message.file.clone(),
         message: message.id.clone(),
         told: None,
+        told_not_followed: None,
         problem: None,
     };
     handling.record_received_base(&message.board, &base)?;
@@ -100,7 +101,8 @@ fn send_base_branch(
         return Ok(false);
     };
     let mut due = Vec::new();
-    for (machine, commits) in machines {
+    for told in machines {
+        let (machine, commits) = (told.machine_id, told.commits);
         let sent = store.sent_base(&board.hub_id, &machine)?;
         if is_due(sent.as_ref(), &base, &commits) {
             due.push((machine, commits, sent));

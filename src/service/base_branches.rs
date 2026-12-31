@@ -19,12 +19,16 @@ use jiff::{SignedDuration, Timestamp};
 use super::bundle::{self, Bundle, BundleError, Destination, is_commit_id};
 use super::file_lock::FileLock;
 use super::finalize::{branch_is_merged, rev_parse};
-use super::follow::{self, FastForward, count, fast_forward};
+use super::follow::{self, FastForward, FilesLeft, WriteFailed, count, fast_forward};
+use super::git_version::{self, GitTooOld};
+use super::held_branch::NoAnswer;
 use super::messages::Files;
-use super::messages::commits::{commits_of, tell};
+use super::messages::commits::{commits_of, tell_with};
 use super::worktree::{CREATION_LIMIT, configured_or_current_branch, hold_worktrees};
 use crate::config::Config;
-use crate::domain::{JoinedBoard, ReceivedBase, SharedBoard};
+use crate::domain::{
+    JoinedBoard, Message, NotFollowed, ReceivedBase, SharedBoard, Value, not_followed, short_commit,
+};
 use crate::process;
 use crate::store::Store;
 
@@ -141,7 +145,13 @@ pub fn follow(store: &mut Store, slug: Option<&str>) -> anyhow::Result<Vec<Follo
         let path = lock_path(store, board.board_id)?;
         let (result, busy) = match lock(&path)? {
             Some(_alone) => (follow_board(store, &board)?, None),
-            None => (None, Busy::at(&path)),
+            None => {
+                let busy = Busy::at(&path);
+                if busy.as_ref().is_some_and(Busy::is_stuck) {
+                    let _ = tell_busy(store, &board);
+                }
+                (None, busy)
+            }
         };
         followed.push(Followed {
             board,
@@ -191,14 +201,13 @@ fn follow_board(
             return Ok(None);
         };
         let result = take_over(store, board, &base);
-        let told = tell_what_is_here(store, board, &mut base);
+        let not_followed = not_followed_of_result(&base.branch, &result);
+        let told = tell_what_is_here(store, board, &mut base, not_followed.as_ref());
         let result = result.and_then(|outcome| told.map(|()| outcome));
-        let is_there = matches!(
-            result,
-            Ok(FastForward::Unchanged | FastForward::Advanced(_))
-        );
         base.problem = result.as_ref().err().map(|error| format!("{error:#}"));
-        let try_at = (!is_there).then(|| Timestamp::now() + AGAIN_AFTER);
+        // Its commits and the reason why it does not follow can change without a new `base`,
+        // so the next look is a little less than a minute later, also when it has followed.
+        let try_at = Some(Timestamp::now() + AGAIN_AFTER);
         // If it is not recorded, another message has come meanwhile.
         if store.record_followed_base(&base, try_at)? {
             return Ok(Some((base, result)));
@@ -231,23 +240,143 @@ fn take_over(
     };
     drop(alone);
     received?;
+    if let Some(error) = git_version::too_old() {
+        return Err(error.into());
+    }
     fast_forward(&repo, &base.branch)
 }
 
 /// Tell the Main Machine which commits are here after a message from it, and then again
-/// whenever that has changed.
+/// whenever they or the reason why the branch did not follow have changed.
 fn tell_what_is_here(
     store: &mut Store,
     board: &JoinedBoard,
     base: &mut ReceivedBase,
+    not_followed: Option<&NotFollowed>,
 ) -> anyhow::Result<()> {
     let repo = repo_of(store, board.board_id)?;
     let here = commits_of(&repo, &base.branch)?;
-    if base.told.as_ref() != Some(&here) {
-        tell(store, &board.hub_id, &board.main_machine_id, &here)?;
+    let says_the_same =
+        base.told.as_ref() == Some(&here) && base.told_not_followed.as_ref() == not_followed;
+    if !says_the_same {
+        tell_with(
+            store,
+            &board.hub_id,
+            &board.main_machine_id,
+            &here,
+            not_followed,
+        )?;
         base.told = Some(here);
+        base.told_not_followed = not_followed.cloned();
     }
     Ok(())
+}
+
+/// Tell the Main Machine that the update here has made no progress for a long time, while another
+/// process holds the lock of the board.
+fn tell_busy(store: &mut Store, board: &JoinedBoard) -> anyhow::Result<()> {
+    let Some(mut base) = store.received_base(&board.hub_id)? else {
+        return Ok(());
+    };
+    let repo = repo_of(store, board.board_id)?;
+    let at = rev_parse(&repo, &format!("refs/heads/{}", base.branch));
+    if at.as_deref() == Some(base.commit.as_str()) {
+        return Ok(());
+    }
+    let here = commits_of(&repo, &base.branch)?;
+    let busy = not_followed_of(
+        &base.branch,
+        not_followed::BUSY,
+        "the update is waiting for a merge in this repository, or Git is not answering".to_string(),
+    );
+    if base.told.as_ref() == Some(&here) && base.told_not_followed.as_ref() == Some(&busy) {
+        return Ok(());
+    }
+    tell_with(
+        store,
+        &board.hub_id,
+        &board.main_machine_id,
+        &here,
+        Some(&busy),
+    )?;
+    base.told = Some(here);
+    base.told_not_followed = Some(busy);
+    store.record_told_base(&base)?;
+    Ok(())
+}
+
+fn not_followed_of(branch: &str, code: &str, reason: String) -> NotFollowed {
+    NotFollowed {
+        branch: branch.to_string(),
+        code: code.to_string(),
+        reason,
+    }
+}
+
+fn not_followed_of_result(
+    branch: &str,
+    result: &anyhow::Result<FastForward>,
+) -> Option<NotFollowed> {
+    match result {
+        Ok(FastForward::Unchanged | FastForward::Advanced(_)) => None,
+        Ok(FastForward::Stayed { reason, .. }) => {
+            Some(not_followed_of(branch, reason.code(), reason.to_string()))
+        }
+        Err(error) => Some(not_followed_of_error(branch, error)),
+    }
+}
+
+fn not_followed_of_error(branch: &str, error: &anyhow::Error) -> NotFollowed {
+    let code = if matches!(
+        error.downcast_ref::<BundleError>(),
+        Some(BundleError::MissingCommits(_))
+    ) {
+        not_followed::NOT_ARRIVED
+    } else if error.is::<NoAnswer>() {
+        not_followed::BUSY
+    } else if error.is::<GitTooOld>() {
+        not_followed::GIT_TOO_OLD
+    } else if error.is::<FilesLeft>() {
+        not_followed::HALF_WRITTEN
+    } else if error.is::<WriteFailed>() {
+        not_followed::WRITE_FAILED
+    } else {
+        not_followed::FAILED
+    };
+    not_followed_of(branch, code, format!("{error:#}"))
+}
+
+/// Why the Base Branch of a joined board does not follow right now, as this computer would tell
+/// its Main Machine. `None` if it follows, or if no `base` has arrived yet.
+pub fn not_followed_now(store: &Store, hub_board_id: &str, repo: &Path) -> Option<NotFollowed> {
+    let base = store.received_base(hub_board_id).ok().flatten()?;
+    let branch = base.branch.clone();
+    let at = rev_parse(repo, &format!("refs/heads/{branch}"));
+    if at.as_deref() == Some(base.commit.as_str()) {
+        return None;
+    }
+    let arrived = rev_parse(repo, &Destination::Branch(&branch).reference());
+    if arrived.as_deref() != Some(base.commit.as_str()) {
+        let reason = base.problem.clone().unwrap_or_else(|| {
+            format!(
+                "the commits of {} are not here yet",
+                short_commit(&base.commit)
+            )
+        });
+        return Some(not_followed_of(&branch, not_followed::NOT_ARRIVED, reason));
+    }
+    match follow::look(repo, &branch) {
+        Ok(FastForward::Unchanged) => None,
+        Ok(FastForward::Advanced(_)) => Some(not_followed_of(
+            &branch,
+            not_followed::FAILED,
+            "the branch has not followed yet".to_string(),
+        )),
+        Ok(FastForward::Stayed { reason, .. }) => {
+            Some(not_followed_of(&branch, reason.code(), reason.to_string()))
+        }
+        Err(error) => Some(not_followed_of_error(&branch, &error)),
+    }
 }
 
 /// How far the Base Branch of a joined board is here.
@@ -302,6 +431,11 @@ pub struct Place {
     pub state: PlaceState,
     /// Whether it has all commits, wherever its branch is.
     pub has_arrived: bool,
+    /// How many commits of the Base Branch here it lacks, if that is known.
+    pub behind: Option<usize>,
+    /// Why its branch did not follow, as it last told. `None` if it followed, or if the Machine
+    /// is an older version that does not tell.
+    pub not_followed: Option<NotFollowed>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,9 +462,11 @@ pub fn base_elsewhere(
     }
     let base = base_branch(store, board, config)?;
     let mut machines = Vec::new();
-    for (id, commits) in told {
-        let name = store.machine_name(&id)?.unwrap_or(id);
-        machines.push((name, place(&base, &commits)?));
+    for told in told {
+        let name = store
+            .machine_name(&told.machine_id)?
+            .unwrap_or(told.machine_id);
+        machines.push((name, place(&base, &told.commits, told.not_followed)?));
     }
     machines.sort_by(|one, other| one.0.cmp(&other.0));
     Ok(Some(BaseElsewhere {
@@ -341,7 +477,11 @@ pub fn base_elsewhere(
 }
 
 /// `commits` are those that a Machine has told of: first the one that its branch is at.
-fn place(base: &BaseBranch, commits: &[String]) -> anyhow::Result<Place> {
+fn place(
+    base: &BaseBranch,
+    commits: &[String],
+    not_followed: Option<NotFollowed>,
+) -> anyhow::Result<Place> {
     let BaseBranch { repo, commit, .. } = base;
     let at = commits.first().filter(|it| is_commit_id(it));
     let state = match at.filter(|at| rev_parse(repo, at).is_some()) {
@@ -356,10 +496,154 @@ fn place(base: &BaseBranch, commits: &[String]) -> anyhow::Result<Place> {
             }
         }
     };
+    let behind = match state {
+        PlaceState::UpToDate => Some(0),
+        PlaceState::Behind(behind) | PlaceState::Rewritten(behind) => Some(behind),
+        // Only for one that tells why: then its older commits name one that is here.
+        PlaceState::OwnCommits if not_followed.is_some() => {
+            let known = commits.iter().find(|it| rev_parse(repo, it).is_some());
+            match known {
+                Some(known) => Some(count(repo, &[commit, &format!("^{known}")])?),
+                None => None,
+            }
+        }
+        PlaceState::OwnCommits => None,
+    };
     Ok(Place {
         state,
         has_arrived: commits.contains(commit),
+        behind,
+        not_followed,
     })
+}
+
+/// What the Main Machine says about why the Base Branch of a Machine did not follow: what is
+/// wrong, with the Machine's own reason, and what the human can do there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotFollowedText {
+    pub what: Message,
+    pub advice: Message,
+}
+
+/// How the Main Machine puts a [`NotFollowed`] into words. The English is for the CLI; the TUI
+/// translates it. A code that this build does not know is shown as its `reason`.
+pub fn not_followed_text(not_followed: &NotFollowed, machine: &str) -> NotFollowedText {
+    let branch = not_followed.branch.as_str();
+    let reason = not_followed.reason.clone();
+    let machine_text = |template: &'static str| Message::new(template, [machine.to_string()]);
+    let (what, advice) = match not_followed.code.as_str() {
+        not_followed::NOT_ARRIVED => (
+            Message::new("the commits have not arrived yet", []),
+            Message::new("the main machine sends them again by itself", []),
+        ),
+        not_followed::NO_BRANCH => (
+            Message::new("there is no branch {} there", [branch.to_string()]),
+            machine_text("create the branch on {} or choose another base branch"),
+        ),
+        not_followed::UNFINISHED => (
+            Message::new("a merge, rebase or cherry-pick is not finished there", []),
+            machine_text("finish or abort it on {}"),
+        ),
+        not_followed::OWN_COMMITS => (
+            Message::new(
+                "the branch has commits of its own that the main machine does not have",
+                [],
+            ),
+            machine_text("merge or reset them on {} if you want it to follow"),
+        ),
+        not_followed::REWRITTEN => (
+            Message::new("the history was rewritten on the main machine", []),
+            Message::new(
+                "on {} run `git reset --keep hub/{}` if you need none of the old commits",
+                [machine.to_string(), branch.to_string()],
+            ),
+        ),
+        not_followed::UNCOMMITTED_CHANGES => (
+            Message::new("the checkout has uncommitted changes", []),
+            machine_text("commit, stash or undo them on {}"),
+        ),
+        not_followed::UNTRACKED_FILES => (
+            Message::new("untracked files are in the way of new files", []),
+            machine_text("move, remove or ignore them on {}"),
+        ),
+        not_followed::HALF_WRITTEN => (
+            Message::new("some files could not be put back after a failed update", []),
+            machine_text("on {} run the `git stash` command that `herdr-scrum hub status` prints"),
+        ),
+        not_followed::WRITE_FAILED => (
+            Message::new("writing files failed", []),
+            machine_text("check disk space or Git LFS on {}; it tries again by itself"),
+        ),
+        not_followed::GIT_TOO_OLD => (
+            Message::new("Git is too old there", []),
+            machine_text("update Git on {}"),
+        ),
+        not_followed::BUSY => (
+            Message::new("the update has made no progress for a long time", []),
+            machine_text("check for a long merge or a stuck Git on {}; it tries again by itself"),
+        ),
+        _ => {
+            let what = if reason.is_empty() {
+                Message::new("the branch did not follow there", [])
+            } else {
+                Message::verbatim(reason)
+            };
+            return NotFollowedText {
+                what,
+                advice: machine_text("run `herdr-scrum hub status` on {}"),
+            };
+        }
+    };
+    let what = if reason.is_empty() {
+        what
+    } else {
+        Message::parts("{}: {}", vec![Value::Message(what), Value::from(reason)])
+    };
+    NotFollowedText { what, advice }
+}
+
+/// The progress of a Machine's branch on the Base Branch, as a translatable sentence.
+fn progress_message(place: &Place) -> Message {
+    let count = |n: usize| n.to_string();
+    match (place.state, place.behind) {
+        (PlaceState::UpToDate, _) => Message::new("up to date", []),
+        (PlaceState::OwnCommits, None) => Message::new("has commits of its own", []),
+        (PlaceState::OwnCommits, Some(0)) => {
+            Message::new("not behind, with commits of its own", [])
+        }
+        (PlaceState::OwnCommits, Some(n)) => match n {
+            1 => Message::new("{} commit behind, with commits of its own", [count(n)]),
+            _ => Message::new("{} commits behind, with commits of its own", [count(n)]),
+        },
+        (_, Some(0)) => Message::new("not behind", []),
+        (_, Some(n)) => match n {
+            1 => Message::new("{} commit behind", [count(n)]),
+            _ => Message::new("{} commits behind", [count(n)]),
+        },
+        (_, None) => Message::new("stays as it is", []),
+    }
+}
+
+/// A sentence for `hub status` and the board about a Machine whose Base Branch did not follow.
+/// `None` if it followed, or if the Machine is an older version that does not tell.
+pub fn not_followed_report(place: &Place, machine: &str, fallback_branch: &str) -> Option<Message> {
+    let not_followed = place.not_followed.as_ref()?;
+    let branch = if not_followed.branch.is_empty() {
+        fallback_branch
+    } else {
+        &not_followed.branch
+    };
+    let text = not_followed_text(not_followed, machine);
+    Some(Message::parts(
+        "{} on {}: {}; {}; {}",
+        vec![
+            Value::from(branch.to_string()),
+            Value::from(machine.to_string()),
+            Value::Message(progress_message(place)),
+            Value::Message(text.what),
+            Value::Message(text.advice),
+        ],
+    ))
 }
 
 /// Notices that the Base Branch of a Shared Board may have moved, whoever has done that. It

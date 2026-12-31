@@ -13,6 +13,7 @@ use super::super::follow::Reason;
 use super::super::hub::tests::Computer;
 use super::super::hub::{connect, invite};
 use super::super::joined_boards::join;
+use super::super::messages::commits::tell;
 use super::super::shared_boards::tests::{git, main_machine};
 use crate::domain::Board;
 use crate::test_hub::{Message, TestHub};
@@ -168,6 +169,23 @@ impl Machines {
         let (_, place) = places.find(|(machine, _)| machine == name).expect("listed");
         (place.state, place.has_arrived)
     }
+
+    fn place(&self, name: &str) -> Place {
+        let mut places = self.places().into_iter();
+        let (_, place) = places.find(|(machine, _)| machine == name).expect("listed");
+        place
+    }
+
+    /// What `name` last told the Main Machine in a `has`, newest last.
+    fn has_messages(&self, name: &str) -> Vec<Value> {
+        let from = self.hub.machine_id(name);
+        let messages = self.hub.messages();
+        let messages = messages.into_iter().filter(|message| {
+            message.kind == "has" && message.from == from && !message.is_withdrawn
+        });
+        let payloads = messages.map(|message| serde_json::from_str(&message.payload));
+        payloads.map(|it| it.expect("json")).collect()
+    }
 }
 
 fn commit_in(message: &Message) -> String {
@@ -219,11 +237,12 @@ fn what_is_new_on_the_main_machine_gets_to_all_others() {
         );
     }
 
-    // After that, nobody has anything to say any more.
+    // It looks again a minute later, and says nothing when nothing has changed.
     let messages = machines.hub.messages().len();
     machines.step();
     for other in [&mut mini, &mut air] {
-        assert!(!other.is_due(3600));
+        assert!(!other.is_due(0) && other.is_due(60));
+        other.follow();
         other.step();
     }
     assert_eq!(machines.hub.messages().len(), messages);
@@ -322,9 +341,231 @@ fn the_work_of_the_human_stays_as_it_is_until_they_are_done_with_it() {
     assert_eq!(mini.here().outcome, Some(FastForward::Advanced(1)));
     assert_eq!(mini.get(), FastForward::Advanced(1));
     assert_eq!(mini.at("main"), new);
-    assert!(!mini.is_due(3600));
+    assert!(mini.is_due(60) && !mini.is_due(0));
     machines.step();
     assert_eq!(machines.place_of("mini"), (PlaceState::UpToDate, true));
+}
+
+#[test]
+fn a_reason_appears_changes_and_goes_away_and_is_said_once() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    machines.commit("one");
+    machines.step();
+    assert_eq!(mini.get(), FastForward::Advanced(1));
+    machines.step();
+    assert_eq!(machines.place_of("mini"), (PlaceState::UpToDate, true));
+    let has_count = |machines: &Machines| machines.has_messages("mini").len();
+    let last = |machines: &Machines| machines.has_messages("mini").pop().expect("a has");
+
+    // It looks again, but says nothing when nothing changed.
+    let before = has_count(&machines);
+    assert_eq!(mini.follow(), FastForward::Unchanged);
+    mini.step();
+    machines.step();
+    assert_eq!(has_count(&machines), before);
+
+    // The human has an uncommitted change there, and a new commit arrives.
+    std::fs::write(mini.clone.join("one"), "not committed").expect("write");
+    machines.commit("two");
+    machines.step();
+    assert!(matches!(
+        mini.get(),
+        FastForward::Stayed {
+            reason: Reason::UncommittedChanges { .. },
+            behind: 1
+        }
+    ));
+    machines.step();
+    assert_eq!(has_count(&machines), before + 1);
+    let has = last(&machines);
+    let not_followed = &has["not_followed"];
+    assert_eq!(not_followed["branch"], "main");
+    assert_eq!(not_followed["code"], "uncommitted_changes");
+    let reason = not_followed["reason"].as_str().expect("a reason");
+    assert!(reason.contains("uncommitted changes"), "{reason}");
+    let place = machines.place("mini");
+    assert_eq!(
+        place.not_followed.as_ref().expect("a reason").code,
+        "uncommitted_changes"
+    );
+    assert_eq!(place.behind, Some(1));
+
+    // The same once more: nothing is sent.
+    let count = has_count(&machines);
+    assert!(matches!(mini.follow(), FastForward::Stayed { .. }));
+    mini.step();
+    machines.step();
+    assert_eq!(has_count(&machines), count);
+
+    // The change is committed there, so the reason changes.
+    git(&mini.clone, &["add", "one"]);
+    git(&mini.clone, &["commit", "-q", "-m", "own"]);
+    assert!(matches!(
+        mini.follow(),
+        FastForward::Stayed {
+            reason: Reason::OwnCommits(1),
+            ..
+        }
+    ));
+    mini.step();
+    machines.step();
+    assert_eq!(has_count(&machines), count + 1);
+    assert_eq!(last(&machines)["not_followed"]["code"], "own_commits");
+
+    // The human goes along with the Base Branch, and the reason goes away.
+    git(&mini.clone, &["reset", "-q", "--hard", "hub/main"]);
+    assert_eq!(mini.follow(), FastForward::Unchanged);
+    mini.step();
+    machines.step();
+    assert_eq!(has_count(&machines), count + 2);
+    assert!(last(&machines).get("not_followed").is_none());
+    assert_eq!(machines.place_of("mini"), (PlaceState::UpToDate, true));
+    assert_eq!(machines.place("mini").not_followed, None);
+
+    // And it is not said again.
+    assert_eq!(mini.follow(), FastForward::Unchanged);
+    mini.step();
+    machines.step();
+    assert_eq!(has_count(&machines), count + 2);
+}
+
+#[test]
+fn a_process_that_is_stuck_reports_that_the_update_makes_no_progress() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    machines.commit("one");
+    machines.step();
+    assert_eq!(mini.get(), FastForward::Advanced(1));
+    machines.step();
+    machines.commit("two");
+    machines.step();
+    mini.step();
+    let board_id = mini.computer.store.joined_boards().expect("list")[0].board_id;
+    let store_path = mini.computer.store.path().expect("a file");
+    let lock = store_path.with_extension(format!("hub-follow-{board_id}.lock"));
+    let held = File::create(&lock).expect("lock file");
+    held.lock().expect("lock");
+    let since = Timestamp::now() - SignedDuration::from_mins(5);
+    std::fs::write(&lock, format!("4711 {since}\n")).expect("write");
+
+    let followed = follow(&mut mini.computer.store, None).expect("follow");
+    assert!(followed[0].result.is_none());
+    assert!(followed[0].busy.as_ref().is_some_and(Busy::is_stuck));
+    mini.step();
+    machines.step();
+    let last = machines.has_messages("mini").pop().expect("a has");
+    assert_eq!(last["not_followed"]["code"], "busy");
+    let place = machines.place("mini");
+    assert_eq!(place.not_followed.as_ref().expect("a reason").code, "busy");
+    let count = machines.has_messages("mini").len();
+
+    // A little later the same is not said again.
+    assert!(
+        follow(&mut mini.computer.store, None).expect("follow")[0]
+            .busy
+            .as_ref()
+            .is_some_and(Busy::is_stuck)
+    );
+    mini.step();
+    machines.step();
+    assert_eq!(machines.has_messages("mini").len(), count);
+
+    drop(held);
+    std::fs::remove_file(&lock).expect("remove");
+    assert_eq!(mini.follow(), FastForward::Advanced(1));
+    mini.step();
+    machines.step();
+    assert!(
+        machines
+            .has_messages("mini")
+            .pop()
+            .expect("a has")
+            .get("not_followed")
+            .is_none()
+    );
+    assert_eq!(machines.place_of("mini"), (PlaceState::UpToDate, true));
+}
+
+#[test]
+fn reasons_and_errors_become_the_codes_of_the_protocol() {
+    for (reason, code) in [
+        (Reason::NoBranch, "no_branch"),
+        (
+            Reason::Unfinished {
+                checkout: PathBuf::from("/code/shop"),
+            },
+            "unfinished",
+        ),
+        (Reason::OwnCommits(2), "own_commits"),
+        (Reason::Rewritten { own: 1 }, "rewritten"),
+        (
+            Reason::UncommittedChanges {
+                checkout: PathBuf::from("/code/shop"),
+                hidden: Vec::new(),
+            },
+            "uncommitted_changes",
+        ),
+        (
+            Reason::UntrackedFiles {
+                checkout: PathBuf::from("/code/shop"),
+                files: vec!["new".into()],
+            },
+            "untracked_files",
+        ),
+        (
+            Reason::HalfWritten {
+                checkout: PathBuf::from("/code/shop"),
+                files: vec!["new".into()],
+                note: PathBuf::from("/code/shop/.git/note"),
+            },
+            "half_written",
+        ),
+    ] {
+        let not_followed = not_followed_of("main", reason.code(), reason.to_string());
+        assert_eq!(not_followed.code, code);
+        assert_eq!(not_followed.reason, reason.to_string());
+    }
+    let error = |error: anyhow::Error| not_followed_of_error("main", &error).code;
+    let missing: anyhow::Error = BundleError::MissingCommits(vec!["c1".to_string()]).into();
+    assert_eq!(error(missing), "not_arrived");
+    let old: anyhow::Error = GitTooOld {
+        found: "2.29.9".to_string(),
+    }
+    .into();
+    assert_eq!(error(old), "git_too_old");
+    let write: anyhow::Error = WriteFailed("disk full".to_string()).into();
+    assert_eq!(error(write), "write_failed");
+    let left = anyhow::anyhow!("failed").context(FilesLeft("could not put back".to_string()));
+    assert_eq!(error(left), "half_written");
+    assert_eq!(error(anyhow::anyhow!("something else")), "failed");
+}
+
+#[test]
+fn a_code_that_is_not_known_is_shown_as_its_reason() {
+    let unknown = NotFollowed {
+        branch: "main".to_string(),
+        code: "from_the_future".to_string(),
+        reason: "a newer machine says this".to_string(),
+    };
+    let text = not_followed_text(&unknown, "mini");
+    assert_eq!(text.what.to_string(), "a newer machine says this");
+    assert_eq!(
+        text.advice.to_string(),
+        "run `herdr-scrum hub status` on mini"
+    );
+    let known = NotFollowed {
+        branch: "main".to_string(),
+        code: "uncommitted_changes".to_string(),
+        reason: "/code/shop has uncommitted changes".to_string(),
+    };
+    let text = not_followed_text(&known, "mini");
+    assert_eq!(
+        text.what.to_string(),
+        "the checkout has uncommitted changes: /code/shop has uncommitted changes"
+    );
+    assert_eq!(
+        text.advice.to_string(),
+        "commit, stash or undo them on mini"
+    );
 }
 
 #[test]

@@ -660,7 +660,7 @@ impl Handler for Slow {
         }
         if key == "S-1" {
             // Stands for a table with what there is to do.
-            handling.record_commits(&message.board, key, &["to do".to_string()])?;
+            handling.record_commits(&message.board, key, &["to do".to_string()], None)?;
         }
         pong(message, handling)
     }

@@ -2159,6 +2159,60 @@ translations! {
         "{} (reviewer marked it unmet)" => "{}（审核者认为未满足）",
         "{} (`{}` exit {}){}" => "{}（`{}` 退出码 {}）{}",
         "{} (`{}` did not finish){}" => "{}（`{}` 没有运行完）{}",
+        // Why the Base Branch of another Machine did not follow, and what to do there.
+        "the commits have not arrived yet" => "提交还没有到齐",
+        "the main machine sends them again by itself" => "主机会自动重新发送",
+        "there is no branch {} there" => "那台机器上没有分支 {}",
+        "create the branch on {} or choose another base branch" => {
+            "请在 {} 上创建这个分支，或改用别的基础分支"
+        }
+        "a merge, rebase or cherry-pick is not finished there" => {
+            "那台机器上有一个 merge、rebase 或 cherry-pick 没有完成"
+        }
+        "finish or abort it on {}" => "请在 {} 上完成或中止它",
+        "the branch has commits of its own that the main machine does not have" => {
+            "那台机器上的分支有自己的提交，主机没有这些提交"
+        }
+        "merge or reset them on {} if you want it to follow" => {
+            "如果希望分支跟上，请在 {} 上合并或重置这些提交"
+        }
+        "the history was rewritten on the main machine" => "主机改写了历史",
+        "on {} run `git reset --keep hub/{}` if you need none of the old commits" => {
+            "如果不需要旧提交，请在 {} 上运行 `git reset --keep hub/{}`"
+        }
+        "the checkout has uncommitted changes" => "那台机器上的检出有未提交的改动",
+        "commit, stash or undo them on {}" => "请在 {} 上提交、贮藏或撤销这些改动",
+        "untracked files are in the way of new files" => "未跟踪的文件占着新文件的位置",
+        "move, remove or ignore them on {}" => "请在 {} 上移走、删除或忽略这些文件",
+        "some files could not be put back after a failed update" => {
+            "上次更新失败，有些文件没能恢复原样"
+        }
+        "on {} run the `git stash` command that `herdr-scrum hub status` prints" => {
+            "请在 {} 上运行 `herdr-scrum hub status` 给出的 `git stash` 命令"
+        }
+        "writing files failed" => "写文件失败",
+        "check disk space or Git LFS on {}; it tries again by itself" => {
+            "请检查 {} 上的磁盘空间或 Git LFS；它会自动重试"
+        }
+        "Git is too old there" => "那台机器上的 Git 版本太旧",
+        "update Git on {}" => "请更新 {} 上的 Git",
+        "the update has made no progress for a long time" => "更新很久没有进展",
+        "check for a long merge or a stuck Git on {}; it tries again by itself" => {
+            "请检查 {} 上是否有耗时的合并或卡住的 Git；它会自动重试"
+        }
+        "the branch did not follow there" => "那台机器上的分支没有跟上",
+        "run `herdr-scrum hub status` on {}" => "请在 {} 上运行 `herdr-scrum hub status`",
+        "up to date" => "已跟上",
+        "has commits of its own" => "有自己的提交",
+        "not behind" => "没有落后",
+        "not behind, with commits of its own" => "没有落后，并且有自己的提交",
+        "{} commit behind, with commits of its own" | "{} commits behind, with commits of its own" => {
+            "落后 {} 个提交，并且有自己的提交"
+        }
+        "{} commit behind" | "{} commits behind" => "落后 {} 个提交",
+        "stays as it is" => "保持原样",
+        "{} on {}: {}; {}; {}" => "{} 在 {} 上：{}；{}；{}",
+        "{} does not follow" => "{} 没有跟上",
         // Misc
         "yes" => "是",
         "no" => "否",

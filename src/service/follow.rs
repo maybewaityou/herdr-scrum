@@ -91,6 +91,21 @@ pub enum Reason {
     },
 }
 
+/// Writing the files of the new commit failed, such as when the disk is full or a filter like
+/// that of Git LFS cannot get a file. The files are as they were before.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct WriteFailed(pub String);
+
+/// Some files could not be put back after an attempt to follow failed.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct FilesLeft(pub String);
+
+fn write_failed(error: anyhow::Error) -> anyhow::Error {
+    anyhow::Error::new(WriteFailed(format!("{error:#}")))
+}
+
 fn not_shown(hidden: &[PathBuf]) -> String {
     match hidden {
         [] => String::new(),
@@ -133,8 +148,8 @@ pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
                 return Ok(outcome);
             }
         };
-        let directories = step.directories()?;
-        step.rehearse(&directories)?;
+        let directories = step.directories().map_err(write_failed)?;
+        step.rehearse(&directories).map_err(write_failed)?;
         match step.take(&directories) {
             Ok(()) => return Ok(FastForward::Advanced(step.commits)),
             // If the human has just done something here, the next look tells what. But a Git
@@ -449,7 +464,7 @@ impl Step {
             free.map_err(|error| self.put_back(&old, finished, error))?;
             old.push(OldFiles::look(checkout, paths, directory.path()));
             let written = run(&mut self.write_files(checkout));
-            written.map_err(|error| self.put_back(&old, finished, error))?;
+            written.map_err(|error| self.put_back(&old, finished, write_failed(error)))?;
         }
         if let Err(error) = branch.release() {
             self.settle(&old, error)?;
@@ -552,7 +567,7 @@ impl Step {
         }
         left.iter().for_each(Reason::note_again);
         let left: Vec<String> = left.iter().map(Reason::to_string).collect();
-        Failure::Left(error.context(left.join("; ")))
+        Failure::Left(error.context(FilesLeft(left.join("; "))))
     }
 
     /// Only the index of the checkout with this number. Git refuses if the human has staged one
@@ -710,6 +725,20 @@ fn note_in(git_dir: &Path, old: &str) -> PathBuf {
 const LITERAL: &[u8] = b":(literal)";
 
 impl Reason {
+    /// The code that the protocol of the Hub uses for this reason.
+    pub fn code(&self) -> &'static str {
+        use crate::domain::not_followed;
+        match self {
+            Self::NoBranch => not_followed::NO_BRANCH,
+            Self::Unfinished { .. } => not_followed::UNFINISHED,
+            Self::OwnCommits(_) => not_followed::OWN_COMMITS,
+            Self::Rewritten { .. } => not_followed::REWRITTEN,
+            Self::UncommittedChanges { .. } => not_followed::UNCOMMITTED_CHANGES,
+            Self::UntrackedFiles { .. } => not_followed::UNTRACKED_FILES,
+            Self::HalfWritten { .. } => not_followed::HALF_WRITTEN,
+        }
+    }
+
     /// List the files that could not be put back, so that they are not taken for changes of the
     /// human later, and so that Git can read which ones they are.
     fn note_again(&self) {

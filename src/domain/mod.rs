@@ -45,7 +45,7 @@ pub use agent_sync::{
 };
 pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
-pub use base_branch::{ReceivedBase, SentBase};
+pub use base_branch::{MachineCommits, NotFollowed, ReceivedBase, SentBase, not_followed};
 pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
 pub use completion::{Completion, REPORT, ReportPayload, ReportedCheck};

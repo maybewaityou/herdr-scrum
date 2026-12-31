@@ -28,6 +28,7 @@ pub mod flow;
 pub mod focus;
 pub mod follow;
 mod follow_up;
+pub mod git_version;
 mod held_branch;
 pub mod hub;
 mod incoming;

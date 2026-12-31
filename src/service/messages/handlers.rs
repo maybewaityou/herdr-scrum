@@ -143,8 +143,9 @@ pub(super) fn earlier_dispatch() -> Outcome {
     Outcome::Ignored("it belongs to an earlier dispatch".to_string())
 }
 
-/// Another Machine says which commits it has. If it does so because those of a Dispatch were not
-/// enough, the step dispatches the item once more after this.
+/// Another Machine says which commits it has, and why its Base Branch did not follow, if it did
+/// not. If it does so because those of a Dispatch were not enough, the step dispatches the item
+/// once more after this.
 fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreError> {
     let commits: Option<Vec<String>> = message.payload["commits"].as_array().and_then(|ids| {
         let ids = ids.iter().map(|id| id.as_str().map(str::to_string));
@@ -157,7 +158,18 @@ fn has(message: &Incoming, handling: &Handling<'_>) -> Result<Outcome, StoreErro
         let why = "this computer is not the main machine of the board";
         return Ok(Outcome::Ignored(why.to_string()));
     }
-    handling.record_commits(&message.board, &message.from, &commits)?;
+    // A newer Machine may say something that this build does not know; then it is as if it had
+    // not said it, as with an older Machine.
+    let not_followed = message
+        .payload
+        .get("not_followed")
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    handling.record_commits(
+        &message.board,
+        &message.from,
+        &commits,
+        not_followed.as_ref(),
+    )?;
     if let Some(dispatch) = handling.current_dispatch(message)? {
         handling.commits_are_missing(&dispatch)?;
     }

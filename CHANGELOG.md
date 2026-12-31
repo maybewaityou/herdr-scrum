@@ -8,6 +8,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `hub status` on the main machine, and `hub status --json`, now say why the Base Branch of
+  another machine did not follow: which machine, which branch, how far behind it is, the reason
+  and what to do there. The machine sends the reason and a code in `has` (`not_followed`)
+  whenever it appears, changes or goes away; the main machine translates known codes and shows
+  an unknown code's reason. An older machine still gets the old hint, an older main machine
+  ignores the new field, and `M` on the board shows the same reason and advice in English and
+  Chinese.
 - Boards can have their own `workspace_mode`, `[worktree]`, `[review]` and
   `[finalize]` settings under `[boards.<slug>]`. The sections are merged field
   by field over the global ones, and an empty string goes back to the default,
