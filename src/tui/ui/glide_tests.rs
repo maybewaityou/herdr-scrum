@@ -635,7 +635,8 @@ fn another_order_in_a_column_is_no_movement() {
 
 #[test]
 fn a_card_does_not_glide_when_something_else_has_changed_what_is_on_the_screen() {
-    let changes: [(&str, fn(&mut Film)); 7] = [
+    type Change = fn(&mut Film);
+    let changes: [(&str, Change); 7] = [
         ("the filter", |film| film.view.filter = "s-".to_string()),
         ("the sprint", |film| film.view.sprint_view = SprintView::All),
         ("the next sprint", |film| {
