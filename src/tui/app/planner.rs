@@ -8,10 +8,10 @@ use super::view::{ChatRole, PlannerPreview, PlannerView, SprintView};
 use super::{App, PlannerResult, PlannerTurn};
 use crate::service::{
     PLAN_REQUEST, assignable_machines, detect_workflow, guard_plan_machines, parse_plan,
-    planner_cwd, run_turn, save_requirements_doc,
+    plan_warnings, planner_cwd, run_turn, save_requirements_doc,
 };
 use crate::store::{ItemFilter, SprintFilter};
-use crate::tui::ui::status_text;
+use crate::tui::ui::{StatusText, status_text};
 
 impl App {
     /// Drain planner turns and fold each reply into the conversation. Returns whether
@@ -70,8 +70,16 @@ impl App {
                                                 ),
                                             );
                                         }
+                                        let warnings = plan_warnings(
+                                            &self.store,
+                                            &self.board,
+                                            &self.config,
+                                            &plan,
+                                        )
+                                        .unwrap_or_default();
                                         self.view.planner_preview = Some(PlannerPreview {
                                             plan,
+                                            warnings,
                                             scroll: Default::default(),
                                         });
                                         if !self.view.planner_open {
@@ -297,6 +305,8 @@ impl App {
             }
         }
 
+        let warnings = plan_warnings(&self.store, &self.board, &self.config, &preview.plan)
+            .unwrap_or_default();
         match self.store.start_sprint_with_plan(
             self.board.id,
             &name,
@@ -347,6 +357,9 @@ impl App {
                 if let Some(document) = document_path {
                     message.push(status_text!("requirements: {}", document));
                 }
+                for warning in &warnings {
+                    message.push(StatusText::from(warning));
+                }
                 self.view.info(message);
                 self.reload_requested = true;
             }
@@ -366,11 +379,12 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
     use jiff::ZonedDateTime;
 
-    use crate::domain::{ItemKind, Status};
+    use crate::domain::{Difficulty, ItemKind, Status};
     use crate::store::connect_to_sample_hub;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{ChatRole, PlannerPreview, new_planner_session};
-    use crate::tui::app::{PlannerResult, PlannerTurn};
+    use crate::tui::app::{App, PlannerResult, PlannerTurn};
+    use crate::tui::ui;
 
     #[test]
     fn g_opens_the_planner_with_a_greeting() {
@@ -576,6 +590,7 @@ mod tests {
         app.view.planner_open = true;
         app.view.planner_preview = Some(PlannerPreview {
             plan,
+            warnings: Vec::new(),
             scroll: Default::default(),
         });
 
@@ -610,6 +625,7 @@ mod tests {
         app.view.planner_open = true;
         app.view.planner_preview = Some(PlannerPreview {
             plan,
+            warnings: Vec::new(),
             scroll: Default::default(),
         });
 
@@ -636,6 +652,7 @@ mod tests {
             let plan = crate::service::parse_plan(&text, 14).expect("plan");
             Some(PlannerPreview {
                 plan,
+                warnings: Vec::new(),
                 scroll: Default::default(),
             })
         };
@@ -695,6 +712,7 @@ mod tests {
         app.view.planner_open = true;
         app.view.planner_preview = Some(PlannerPreview {
             plan,
+            warnings: Vec::new(),
             scroll: Default::default(),
         });
 
@@ -735,5 +753,105 @@ mod tests {
                 .last()
                 .is_some_and(|message| message.text.contains("is active"))
         );
+    }
+
+    /// S-1 is assigned to `air`, which takes items up to medium.
+    fn planner_with_limited_air() -> App {
+        let mut app = test_app();
+        let mut new = sample_new_item("first");
+        new.machine = Some("air".to_string());
+        app.store
+            .create_item(app.board.id, &new, None)
+            .expect("item");
+        load_all_items(&mut app);
+        app.config =
+            toml::from_str("[machines.air]\nmax_difficulty = \"medium\"\n").expect("config");
+        app
+    }
+
+    fn reply_with_plan(app: &mut App, plan: &str) {
+        app.view.planner_open = true;
+        app.view.planner.busy = true;
+        let session = app.view.planner.session.clone();
+        app.planner_tx
+            .send(PlannerResult {
+                session,
+                turn: PlannerTurn::Plan,
+                result: Ok(plan.to_string()),
+                requirements_expected: false,
+            })
+            .unwrap();
+        app.poll_planner_results();
+    }
+
+    const TOO_HARD: &str = "S-1 is hard now, and air only takes items up to medium: \
+        `[machines.air] max_difficulty = \"medium\"` in config.toml; it cannot be started there \
+        unless you change its difficulty or this setting, or assign it to another machine";
+
+    #[test]
+    fn the_planner_preview_warns_when_a_reused_item_becomes_too_hard() {
+        let mut app = planner_with_limited_air();
+        reply_with_plan(
+            &mut app,
+            r#"{"items":[{"title":"first","existing_key":"S-1","difficulty":"hard"}]}"#,
+        );
+
+        let preview = app.view.planner_preview.as_ref().expect("preview");
+        assert_eq!(preview.warnings.len(), 1);
+        assert_eq!(preview.warnings[0].to_string(), TOO_HARD);
+        let english = shown(&app);
+        assert!(english.contains("S-1 is hard now"), "{english}");
+        let chinese = ui::in_chinese(|| shown(&app));
+        let chinese = chinese.replace(' ', "");
+        assert!(chinese.contains("S-1的难度现在是困难"), "{chinese}");
+    }
+
+    #[test]
+    fn accepting_a_plan_that_makes_a_reused_item_too_hard_saves_it_and_warns() {
+        let plan = r#"{"items":[{"title":"first","existing_key":"S-1","difficulty":"hard"}]}"#;
+        let run = || {
+            let mut app = planner_with_limited_air();
+            reply_with_plan(&mut app, plan);
+            app.accept_planner_plan();
+            let item = app
+                .store
+                .get_item(app.board.id, "S-1")
+                .expect("get")
+                .expect("item");
+            (
+                item.difficulty,
+                app.view.status.to_string(),
+                app.store.current_sprint(app.board.id).expect("sprint"),
+            )
+        };
+
+        let (difficulty, english, sprint) = run();
+        assert_eq!(difficulty, Some(Difficulty::Hard));
+        assert!(sprint.is_some());
+        assert!(english.contains(TOO_HARD), "{english}");
+        let (difficulty, chinese, _) = ui::in_chinese(run);
+        assert_eq!(difficulty, Some(Difficulty::Hard));
+        let chinese = chinese.replace(' ', "");
+        assert!(chinese.contains("S-1的难度现在是困难"), "{chinese}");
+    }
+
+    #[test]
+    fn the_planner_preview_warns_nothing_when_the_difficulty_is_not_too_hard() {
+        let mut app = planner_with_limited_air();
+        for plan in [
+            // Changed, but within the limit.
+            r#"{"items":[{"title":"first","existing_key":"S-1","difficulty":"medium"}]}"#,
+            // Unchanged: no difficulty, or the one that it counts as.
+            r#"{"items":[{"title":"first","existing_key":"S-1"}]}"#,
+            r#"{"items":[{"title":"first","existing_key":"S-1","difficulty":"none"}]}"#,
+        ] {
+            reply_with_plan(&mut app, plan);
+            let preview = app.view.planner_preview.as_ref().expect("preview");
+            assert!(
+                preview.warnings.is_empty(),
+                "{plan}: {:?}",
+                preview.warnings
+            );
+        }
     }
 }

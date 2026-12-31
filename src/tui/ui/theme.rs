@@ -758,6 +758,7 @@ mod tests {
                     planner_open: true,
                     planner_preview: Some(PlannerPreview {
                         plan: crate::service::parse_plan(&plan, 14).expect("plan"),
+                        warnings: Vec::new(),
                         scroll: Default::default(),
                     }),
                     ..board(priority)
