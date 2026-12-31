@@ -450,7 +450,10 @@ worktree still exists, the worktree is opened again. When there is nowhere to go
 the message says why: the item has not been started, for example, its worktree
 was removed after the merge, or it is worked on in
 [another Herdr session](#several-herdr-sessions) or on [another
-machine](machines.md#look-at-the-work-there).
+machine](machines.md#look-at-the-work-there). On a
+[joined board](machines.md#open-a-board-on-another-machine), an item that this computer received
+is followed to its agent here; for every other item, the message says on which machine its
+agent is, without using the Herdr ids that the copy has.
 
 ## How an item follows its agent
 

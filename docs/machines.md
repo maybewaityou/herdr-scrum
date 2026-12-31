@@ -276,6 +276,10 @@ than four times that long after it began, so that copies never fill a slow conne
 live connection, the background timer sends changes once a minute. The board and the commands never
 wait for that.
 
+As long as somebody looks and nothing has changed, this computer confirms about every two seconds
+that the last copy is still the newest. That is one short request for each board, and less often if
+many are open at once.
+
 **For a machine with a slow connection.** The hub keeps a copy for 5 minutes after there is a
 newer one. So the machine can finish the one that it is getting, and then goes on with the newest,
 without those in between. A hub from before that deletes the older copy at once. For the sake of
@@ -354,7 +358,9 @@ read-only · main machine mac offline 5m · as of 14:02
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
 and charts. Each key and command that would change something is refused and says on which
 machine to do it. Commands that only read, such as `item list`, `item show`, `standup` and
-`report`, get the newest copy and read that.
+`report`, get the newest copy and read that. `f` and `item focus` follow an item that this
+computer received to its agent here; for every other item, they say on which machine its agent
+is. The Herdr ids recorded in a copy belong to the main machine, and are never used here.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
 notifications, reminders and backups are up to the main machine alone. The only agents there are
@@ -369,10 +375,10 @@ background timer, a change takes a minute or two. If this computer runs neither,
 `not updated`. In both cases the status line says what to run.
 
 **How new it is for commands.** The board need not be open: a command that reads the board, and
-`boards`, ask the hub first. If nobody has looked from this computer in the last two and a half
-minutes, the main machine only makes a new copy now, and the command waits for that, for 3 seconds
-at most. After that, commands do not wait. On the standard error they say whether you see the
-latest:
+`boards`, ask the hub first. Then they wait until the main machine has looked at its board after
+that, and has sent a new copy or confirmed the last one. It does so about every two seconds, so
+each command takes about that much longer, and 3 seconds at most. On the standard error they say
+whether you see the latest, which has every change from before the command:
 
 ```text
 note: this is board demo of mac, up to date: nothing has changed there since 14:02 (3m ago); it can only be changed there
@@ -385,10 +391,14 @@ note: this is board demo of mac only as of 14:02 (3m ago); it can only be change
 warning: there may be newer changes: mac has been offline for 5m
 ```
 
-Nobody waits for a main machine that is offline or a hub that is out of reach. If the network is
-slow, a command takes 3 seconds longer at most. A change that was made in the last few seconds may
-still be missing. On a main machine without a live connection it takes up to a minute, and the
-warning says so. Commands on your own boards never ask the hub.
+Nobody waits for a main machine that is offline or a hub that is out of reach. A main machine that
+is busy may take longer than 3 seconds; run the command again then. One without a live connection
+only looks once a minute, and the warning says so. Commands on your own boards never ask the hub.
+
+If the main machine or the hub is from before copies were confirmed, a command takes a copy for the
+newest once 3 seconds have passed without another one, and does not wait if somebody has looked
+from this computer in the last two and a half minutes. That can be wrong while the main machine is
+busy, so [update](updating.md) both.
 
 **When nothing new arrives.** The board goes on showing the last copy, and says from when it
 is. If the main machine is offline, or the hub is out of reach, it catches up by itself later. A
@@ -888,9 +898,10 @@ middle of it. Look there before you send it again, because the agent may have it
 
 ### Look at the work there
 
-- **The agent.** `item focus` and `f` cannot take you to another computer. They say which one
-  it is, and the command that shows the agent there, such as `herdr agent focus
-  scrum-demo-s-12`.
+- **The agent.** On the main machine, `item focus` and `f` cannot take you to another computer.
+  They say which one it is, and the command that shows the agent there, such as `herdr agent
+  focus scrum-demo-s-12`. On a joined board, they jump to the agent of an item that this computer
+  received, and say on which machine the agent of any other item is.
 - **The changes.** The commits come to the main machine with the [Completion
   Report](review-and-merge.md#completion-report). From then on `D` [shows
   them](review-and-merge.md#looking-at-the-changes) as for any other item. Until then it says on

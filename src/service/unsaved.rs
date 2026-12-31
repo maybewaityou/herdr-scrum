@@ -10,7 +10,8 @@ use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
+use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -21,8 +22,9 @@ use super::finalize::shell_quote;
 use super::sprint_events::file_stem;
 use crate::config;
 use crate::domain::{Board, Item, Sprint};
-use crate::process;
+use crate::process::{self, Running};
 use crate::store::{ItemFilter, SprintFilter, Store};
+use crate::terminal;
 
 /// Starts each line that herdr-scrum writes above the text. No line needs another one,
 /// so whatever the human does to them, nothing of the text is taken for a notice.
@@ -302,6 +304,8 @@ impl UnsavedText {
                 let _ = replace(&self.file, &text);
             }
             Err(error) if error.kind() != ErrorKind::NotFound => {}
+            // The editor may still go on.
+            _ if terminal::is_gone() => return problem,
             _ => {
                 self.saved();
                 return problem;
@@ -375,7 +379,10 @@ fn edit_text(dir: &Path, editor: &str, initial: &str) -> anyhow::Result<EditedTe
     // If this fails, the file is all there is, so it stays.
     let text = fs::read_to_string(&path)
         .with_context(|| format!("cannot read what you wrote in {}", path.display()))?;
-    let _ = fs::remove_file(&path);
+    // Without the terminal, the form that this is for is gone, and the editor may still go on.
+    if !terminal::is_gone() {
+        let _ = fs::remove_file(&path);
+    }
     match ended {
         Err(error) if text.trim() == initial.trim() => Err(error),
         ended => Ok(EditedText {
@@ -431,19 +438,40 @@ fn installed_editor(path: &CommandPath, own: &OsStr) -> String {
 
 /// Open `path` in the editor and wait until the human is done.
 pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
-    let status = process::status(
+    let status = Running::spawn(
         Command::new("sh")
             .arg("-c")
-            .arg(format!("{editor} \"$1\""))
+            // Some shells are replaced by the editor, others wait for it. With the trap, those
+            // go on waiting after a signal that is for the editor.
+            .arg(format!("trap : HUP\n{editor} \"$1\""))
             .arg("sh")
             .arg(path),
     )
+    .and_then(|mut running| wait_for_editor(&mut running))
     .with_context(|| format!("run editor: {editor}"))?;
     if status.success() {
         Ok(())
     } else {
         Err(anyhow!("editor exited with {status}"))
     }
+}
+
+/// Nobody can use the editor any more once the terminal is gone. Not every editor notices that,
+/// and the system may only have told this process, because it was the first one there.
+fn wait_for_editor(editor: &mut Running) -> std::io::Result<ExitStatus> {
+    loop {
+        if let Some(status) = editor.wait_for(Duration::from_millis(250))? {
+            return Ok(status);
+        }
+        if terminal::is_gone() {
+            break;
+        }
+    }
+    process::hang_up_own_group();
+    // Some save the text first. One that goes on all the same, for example because it has a
+    // window of its own, can still do so: its file stays.
+    let ended = editor.wait_for(Duration::from_secs(3))?;
+    ended.ok_or_else(|| std::io::Error::other("it goes on without its terminal"))
 }
 
 #[cfg(test)]

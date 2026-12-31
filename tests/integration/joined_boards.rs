@@ -11,7 +11,7 @@ use crate::auto_review::succeeded;
 use crate::common::*;
 use crate::dispatches::database;
 use crate::screen::Screen;
-use crate::test_dispatch::dispatched;
+use crate::test_dispatch::{AGENT, PANE, dispatched, received};
 use crate::test_hub::TestHub;
 use crate::watch::Home;
 
@@ -288,7 +288,6 @@ const CHANGES: &[&str] = &[
     "item finalize cancel S-1",
     "item rework S-1 again",
     "item prompt S-1 hello",
-    "item focus S-1",
     "item link S-1 --pane p1",
     "item unlink S-1",
     "item edit S-1 --title other",
@@ -350,6 +349,9 @@ const SHOWS: &[&str] = &[
     "backup",
 ];
 
+/// Those that read the copy and then say there is nowhere to jump on this board yet.
+const FOCUS: &[&str] = &["item focus S-1"];
+
 /// The others are about this computer, not about the board in this repository. What they do
 /// with a joined board has tests of its own.
 const OTHERS: &[&str] = &[
@@ -406,7 +408,7 @@ fn every_command_that_changes_the_board_names_the_main_machine_instead() {
     fs::write(mini.path("demo/README.md"), "- [ ] a task\n").expect("a file");
     let known = |command: &String| {
         let is_it = |it: &&str| *it == command || it.starts_with(&format!("{command} "));
-        [CHANGES, SHOWS, OTHERS].concat().iter().any(is_it)
+        [CHANGES, SHOWS, FOCUS, OTHERS].concat().iter().any(is_it)
     };
     let mut new = all_commands(mini, &[]);
     assert!(new.len() > 70, "{new:?}");
@@ -428,6 +430,17 @@ fn every_command_that_changes_the_board_names_the_main_machine_instead() {
         let output = mini.run(&args);
         let says = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() || !says.contains("note: this is board demo of mac, up to date")
+        {
+            wrong.push(format!("{command}: {output:?}"));
+        }
+    }
+    for command in FOCUS {
+        let args: Vec<&str> = command.split(' ').collect();
+        let output = mini.run(&args);
+        let says = String::from_utf8_lossy(&output.stderr);
+        if output.status.success()
+            || !says.contains("note: this is board demo of mac, up to date")
+            || !says.contains("S-1 has not been started yet")
         {
             wrong.push(format!("{command}: {output:?}"));
         }
@@ -574,4 +587,92 @@ fn a_copy_leaves_out_what_is_saved_of_an_item_at_another_machine() {
     assert_eq!(progress_line(mac).as_deref(), Some("nothing saved so far"));
     let shown = mini.ok(&["item", "show", "S-1"]);
     assert!(!shown.contains("progress:"), "{shown}");
+}
+
+/// The ids that the Main Machine's Herdr recorded also exist on this computer, with an agent
+/// of the same name. Focus says where the agent is instead of going to them.
+#[test]
+fn focus_on_the_copy_never_uses_the_ids_of_the_main_machine() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    mac.ok(&["item", "move", "S-1", "ready"]);
+    let log = mac.path("herdr.log");
+    let started = mac
+        .command(&["item", "start", "S-1"])
+        .env("FAKE_HERDR_LOG", &log)
+        .output()
+        .expect("start");
+    assert!(started.status.success(), "{started:?}");
+    let shown = json_of(mac, &["item", "show", "S-1", "--json"]);
+    let item = &shown["item"];
+    let agent = item["agent_name"].as_str().expect("an agent").to_string();
+    let pane = item["pane_id"].as_str().expect("a pane").to_string();
+    let tab = item["tab_id"].as_str().expect("a tab").to_string();
+    let workspace = item["workspace_id"]
+        .as_str()
+        .expect("a workspace")
+        .to_string();
+    assert!(!pane.is_empty() && !tab.is_empty() && !workspace.is_empty());
+
+    // The newest copy has it on `mini`.
+    fs::write(mac.path("state/hub-wake"), "").expect("wake the live connection");
+    wait_until("the copy shows the agent", || {
+        let shown = json_of(mini, &["item", "show", "S-1", "--json"]);
+        shown["item"]["agent_name"] == agent.as_str() && shown["item"]["pane_id"] == pane.as_str()
+    });
+
+    // mini's Herdr would find that very agent, and those tab and workspace ids are not closed.
+    let mini_log = mini.path("herdr.log");
+    let state = PathBuf::from(format!("{}.state", mini_log.display()));
+    fs::create_dir_all(&state).expect("state");
+    let agents = serde_json::json!({ "result": { "agents": [{
+        "agent": "claude", "name": agent, "pane_id": pane, "agent_status": "working",
+    }]}});
+    fs::write(state.join("agents.json"), agents.to_string()).expect("agents");
+    let output = mini
+        .command(&["item", "focus", "S-1"])
+        .env("FAKE_HERDR_LOG", &mini_log)
+        .output()
+        .expect("focus");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let says = String::from_utf8(output.stderr).expect("utf-8");
+    let expected = format!("the agent of S-1 is on mac; run `herdr agent focus {agent}` there");
+    assert!(says.contains(&expected), "{says}");
+    let calls = fs::read_to_string(&mini_log).unwrap_or_default();
+    for kind in ["agent focus", "tab focus", "workspace focus"] {
+        assert!(!calls.contains(kind), "{kind} in {calls}");
+    }
+}
+
+/// A Dispatch that this computer received is followed to its agent here from the copy.
+#[test]
+fn focus_on_the_copy_jumps_to_the_agent_that_works_here() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    mac.ok(&["item", "move", "S-1", "ready"]);
+    let dispatch = dispatched(&database(mac), "S-1", "mini");
+    let local = database(mini);
+    let add = "INSERT INTO item (board_id, key, kind, title, status, created_at, updated_at)
+               SELECT board_id, ?1, 'task', 'work', 'ready', '', '' FROM joined_board";
+    local.execute(add, [&dispatch.key]).expect("the item");
+    received(&local, &dispatch);
+    let log = herdr_log(mini);
+    list_agent(&log, AGENT, PANE, "working");
+
+    fs::write(mac.path("state/hub-wake"), "").expect("wake the live connection");
+    wait_until("the copy has the dispatch", || {
+        let shown = json_of(mini, &["item", "show", "S-1", "--json"]);
+        shown["item"]["status"] == "in_progress" && shown["item"]["machine"] == "mini"
+    });
+    let output = mini
+        .command(&["item", "focus", "S-1", "--json"])
+        .env("FAKE_HERDR_LOG", &log)
+        .output()
+        .expect("focus");
+    assert!(output.status.success(), "{output:?}");
+    let focused: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(focused["place"], "agent");
+    assert_eq!(focused["target"], AGENT);
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    assert!(calls.contains(&format!("agent focus {AGENT}")), "{calls}");
 }
