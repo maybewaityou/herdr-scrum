@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 59;
+pub const SCHEMA_VERSION: i64 = 60;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -341,9 +341,14 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 57)?;
     }
 
-    if version < 59 {
-        add_columns(conn, SCHEMA_V59_COLUMNS)?;
-        conn.pragma_update(None, "user_version", 59)?;
+    if version < 58 {
+        add_columns(conn, SCHEMA_V58_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 58)?;
+    }
+
+    if version < 60 {
+        add_columns(conn, SCHEMA_V60_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 60)?;
     }
 
     Ok(())
@@ -1597,7 +1602,18 @@ CREATE TABLE IF NOT EXISTS item_steps (
 );
 "#;
 
-/// v59 (M17) has a Rework wait on the other Machine for the commits that its agent has to merge.
+/// v58 (M17) records for a dependency which branch still has to be merged into which Base Branch,
+/// see [`crate::domain::UnmergedWork`]. Both are `NULL` if there is none, or if nobody has looked.
+///
+/// Only Git knows that, and whoever moves the Start Queue on looks first. It is in the database so
+/// that everybody who shows the queue says the same, also with a copy on another Machine, which
+/// has no such branch. A backup leaves it out, like the queue: it is about one repository now.
+const SCHEMA_V58_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_dependency", "unmerged_branch", "TEXT"),
+    ("item_dependency", "unmerged_base", "TEXT"),
+];
+
+/// v60 (M17) has a Rework wait on the other Machine for the commits that its agent has to merge.
 ///
 /// `received_dispatch.rework_message` is the id of the last `rework` message, also once its Rework
 /// has begun: the Main Machine may repeat it, and no agent may get it twice. `rework_lacks` is a
@@ -1608,7 +1624,7 @@ CREATE TABLE IF NOT EXISTS item_steps (
 /// human if the Machine still lacks commits then.
 ///
 /// As for both tables, a backup leaves it out.
-const SCHEMA_V59_COLUMNS: &[(&str, &str, &str)] = &[
+const SCHEMA_V60_COLUMNS: &[(&str, &str, &str)] = &[
     ("received_dispatch", "rework_message", "TEXT"),
     ("received_dispatch", "rework_lacks", "TEXT"),
     ("dispatch", "rework_problem", "TEXT"),

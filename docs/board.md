@@ -117,7 +117,7 @@ S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   ⚠ needs you         what needs you comes first
   ✳ claude · working  its agent and what that is doing
   ━━━━━━━──── 3/5     how far it is, only in In Progress and Review
-  +131 -36            lines added and removed, only in Review
+  diff: +131 -36      lines added and removed, only in Review
   due 12-31           checks, review, merge, due date
 ```
 
@@ -126,8 +126,11 @@ selected entry of a list in an overlay looks the same, with a background as wide
 overlay.
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items, `◎` for one
-that serves the Sprint Goal, and `▽` for an easy and `▲` for a hard one. A card says nothing
-about a medium [difficulty](commands.md#difficulty) or about none; the details name each.
+that serves the Sprint Goal, and for the [difficulty](commands.md#difficulty) `▽` easy, `△`
+medium and `▲` hard. An item whose difficulty nobody has said has none of these three. The
+details, the form for a new item and the preview of a sprint plan have the word next to the
+mark, such as `△ medium`. `?` explains all marks of the cards, also those of the machines and
+the agents.
 
 Before the title stands the [kind](commands.md#kind) of the item: `feature`, `fix`, `infra`,
 `task`, `spike` or `improve`. All kinds have the same colour, which is not that of the title. In
@@ -189,13 +192,13 @@ of another machine](machines.md#open-a-board-on-another-machine) does not know t
 commits there: it counts a review only once there is one, checks only once they have run, and new
 commits not at all.
 
-An item in Review says how many lines it adds, in green, and removes, in red. It is about what
-[`D`](review-and-merge.md#looking-at-the-changes) shows by default: the commits on the item's own
-branch, without what is not committed and without what others have done on the Base Branch. No
-lines are counted of binary files. A new commit counts from the next refresh on. An item without
-a branch of its own does not have this line, nor does any on the [board of another
-machine](machines.md#open-a-board-on-another-machine). The details add the number of files:
-`changes: +131 -36 in 7 files`.
+An item in Review says how many lines it adds, in green, and removes, in red, after a grey
+`diff:`. It is about what [`D`](review-and-merge.md#looking-at-the-changes) shows by default: the
+commits on the item's own branch, without what is not committed and without what others have done
+on the Base Branch. No lines are counted of binary files. A new commit counts from the next
+refresh on. An item without a branch of its own does not have this line, nor does any on the
+[board of another machine](machines.md#open-a-board-on-another-machine). The details add the
+number of files: `changes: +131 -36 in 7 files`.
 
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.
@@ -209,10 +212,10 @@ when it was accepted.
 It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
-time is left out, and then the points. Changes of thousands of lines become `+1310-366` and then
-`+1k-366`. Where a bar would have fewer than four cells, only its number is left. A kind that
-does not fit into one line is left out. In its title a narrow column shortens the status and
-keeps the number of items: `In Pr… (12)`.
+time is left out, and then the points. `diff: +1310 -366` becomes `diff: +1310-366`, then
+`+1310 -366` without the label, `+1310-366` and at last `+1k-366`. Where a bar would have fewer
+than four cells, only its number is left. A kind that does not fit into one line is left out. In
+its title a narrow column shortens the status and keeps the number of items: `In Pr… (12)`.
 
 ### Cancelled and archived items
 
@@ -295,15 +298,15 @@ such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-boar
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
 `s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
-most useful ones stay, and `?` and `q` are always there. `?` lists all keys as
-`[keys]` binds them, in two columns from 116 columns on; `no key` stands for an action
-that has [left its key to another one](configuration.md#keys), or is bound to something no key
-sends, such as a tab, and the name to set under `[keys]` is behind it. While you type a filter, or a
-form or another overlay is open, the footer shows the keys for that instead, and the one
-that ends or closes it is always there. The line above the columns
-shows what an action came to, or why a key did nothing, until you press the next
-key. What a background start or merge reports while a form or another overlay is
-open appears once that is closed.
+most useful ones stay, and `?` and `q` are always there. `?` explains the [marks on the
+cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
+`no key` stands for an action that has [left its key to another one](configuration.md#keys), or
+is bound to something no key sends, such as a tab, and the name to set under `[keys]` is behind
+it. While you type a filter, or a form or another overlay is open, the footer shows the keys for
+that instead, and the one that ends or closes it is always there. The line above the columns
+shows what an action came to, or why a key did nothing, until you press the next key. What a
+background start or merge reports while a form or another overlay is open appears once that is
+closed.
 
 TUI item actions mirror the CLI:
 

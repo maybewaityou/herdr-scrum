@@ -305,7 +305,7 @@ but obvious change is easy, and a short one in concurrent code can be hard.
 - You can leave it out. An item without one counts as medium, so `item list --difficulty
   medium` lists it as well.
 - `item show`, the details and the exports say how hard an item is, and a
-  [card](board.md#cards) marks an easy or a hard one. `item list` has a column `DIFF` if one of
+  [card](board.md#cards) has a mark for it. `item list` has a column `DIFF` if one of
   the listed items has a difficulty. With `--json`, only an item that has one has the field
   `difficulty`.
 - It has no effect on points, capacity, velocity, reports or the order of the items.
@@ -342,8 +342,8 @@ its agent is being started; with `--json`, every item has the same `queued_start
 `item depend` records a static blocker relationship between two items. Moving an item to
 In Progress or starting it is refused while any blocker is not Done or Cancelled;
 `--force` overrides the guard in the CLI, and a [queued
-start](working-with-agents.md#items-that-start-by-themselves) waits until they are Done. You
-can still accept such an item;
+start](working-with-agents.md#items-that-start-by-themselves) waits until they are Done and
+merged. You can still accept such an item;
 [Automatic Acceptance](review-and-merge.md#automatic-acceptance) leaves it to you.
 Self-dependencies, duplicate edges and cycles are rejected. This is separate from the runtime
 `Blocked` status: a dependency is a planning relationship, not an agent or human block.

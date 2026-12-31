@@ -2,9 +2,9 @@
 //!
 //! A human puts them there ([`queue_starts`]). Those whose turn it is at once are started
 //! by the process that queued them ([`start_claimed`]). The others wait in the database
-//! until [`advance`] finds that their dependencies are Done and In Progress has room, see
-//! [`queue`](super::queue). A tab then starts the agent, by `item start-queued`
-//! ([`run_turn`]).
+//! until [`advance`] finds that their dependencies are Done and [merged](unmerged), and that
+//! In Progress has room, see [`queue`](super::queue). A tab then starts the agent, by
+//! `item start-queued` ([`run_turn`]).
 //!
 //! Those that are assigned to another Machine wait for room over there. They are never
 //! claimed, but dispatched, see [`queued`]. The queue may also be the one that chooses the
@@ -32,6 +32,7 @@ use super::start::{
     StartOptions, StartOutcome, StartUpdate, create_side_tab, default_agent_kind, item_label,
     start_each, start_queued,
 };
+use super::unmerged;
 use super::wip_limits::limit_here;
 use crate::config::{self, Config};
 use crate::domain::{Board, Item, QueuedStart};
@@ -115,6 +116,7 @@ pub fn queue_starts(
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
     let at = queue_for.start_at(store, board, config)?;
     queued::guard_queueable(store, board, config, keys, at)?;
+    queued::look_for_unmerged(store, board, config, keys, at)?;
     let rules = machine_rules(store, board, config)?;
     let request = request(store, config, agent)?;
     Ok(store.queue_starts_at(board.id, keys, at, &rules, request)?)
@@ -132,6 +134,7 @@ pub fn preview_starts(
 ) -> anyhow::Result<Vec<(Item, QueuedStart)>> {
     let at = queue_for.start_at(store, board, config)?;
     queued::guard_queueable(store, board, config, keys, at)?;
+    queued::look_for_unmerged(store, board, config, keys, at)?;
     let rules = machine_rules(store, board, config)?;
     let request = request(store, config, agent)?;
     let mut items = store.preview_starts_at(board.id, keys, at, &rules, request)?;
@@ -190,7 +193,7 @@ fn request<'a>(
 
 /// Returns where they are to start.
 fn guard_new(
-    store: &Store,
+    store: &mut Store,
     board: &Board,
     config: &Config,
     keys: &[String],
@@ -205,6 +208,7 @@ fn guard_new(
     }
     let at = QueueFor::Usual.start_at(store, board, config)?;
     queued::guard_queueable(store, board, config, &new, at)?;
+    queued::look_for_unmerged(store, board, config, &new, at)?;
     Ok(at)
 }
 
@@ -274,6 +278,8 @@ fn try_advance(
     let rules = machine_rules(store, board, config)?;
     // Places for items that another Herdr session is about to start.
     let mut reserved = 0;
+    // As late as possible: dispatching may have taken minutes.
+    unmerged::look(store, board, config, Vec::new())?;
     for (key, queued) in store.chosen_queue(board.id, &rules)? {
         let is_elsewhere = match queued.choice {
             Some(_) => queued.next_machine() != here.as_deref(),

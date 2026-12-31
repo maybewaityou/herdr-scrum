@@ -198,7 +198,8 @@ pub(super) mod tests {
                  INSERT INTO item (board_id, key, kind, title, status, parent_id,
                                    created_at, updated_at, archived_at)
                    SELECT {id}, 'S-2', 'task', 'child', 'backlog', id, '', '', '' FROM new_item;
-                 INSERT INTO item_dependency SELECT id, last_insert_rowid(), '' FROM new_item;
+                 INSERT INTO item_dependency (blocker_id, blocked_id, created_at)
+                   SELECT id, last_insert_rowid(), '' FROM new_item;
                  INSERT INTO follow_up (item_id, text, source, created_at, state, filed_id)
                    SELECT id, 'later', 'reviewer', '', 'filed',
                           (SELECT id FROM item WHERE board_id = {id} AND key = 'S-2')
