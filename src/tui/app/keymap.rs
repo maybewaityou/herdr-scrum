@@ -404,6 +404,17 @@ impl Keymap {
         actions.find(|action| self.get(*action) == character)
     }
 
+    /// The character of `[keys] quit`, or `None` when it has no key.
+    pub fn quit_key(&self) -> Option<char> {
+        (self.quit != NO_KEY).then_some(self.quit)
+    }
+
+    /// Whether `code` is the key of `[keys] quit`. Where the keyboard is not typing
+    /// text, it does what Esc does.
+    pub fn is_quit(&self, code: crossterm::event::KeyCode) -> bool {
+        matches!(code, crossterm::event::KeyCode::Char(character) if self.quit_key() == Some(character))
+    }
+
     pub fn get(&self, action: KeyAction) -> char {
         match action {
             KeyAction::NewItem => self.new_item,

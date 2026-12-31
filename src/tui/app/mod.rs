@@ -395,7 +395,11 @@ impl App {
     /// Take over where the runs of this board are in the Check Queue now, and return whether
     /// that has changed. The database does not tell when a run before them was killed.
     fn follow_check_queue(&mut self) -> bool {
-        // A copy of another Machine's board does not say, and here nobody runs its checks.
+        // A copy of another Machine's board has what that has written down, and here nobody runs its
+        // checks.
+        if self.store.is_copy() {
+            return false;
+        }
         let Ok(queue) = CheckQueue::read(&self.store, &self.config) else {
             return false;
         };
@@ -956,6 +960,10 @@ impl App {
         match self.store.blocked_reasons(self.board.id) {
             Ok(reasons) => self.view.blocked_reasons = reasons,
             Err(error) => problems.push(status_text!("blocked reasons: {}", error)),
+        }
+        match self.store.current_reworks(self.board.id) {
+            Ok(reworks) => self.view.reworks = reworks,
+            Err(error) => problems.push(status_text!("reworks: {}", error)),
         }
         // What the cards of an expanded column show comes from all that is read above, so
         // that drawing reads nothing more.

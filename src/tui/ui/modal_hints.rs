@@ -12,16 +12,38 @@ use crate::tui::app::{
 
 type Key<'a> = (&'a str, &'static str);
 
-const SCROLL: Key = ("↑/↓", "Scroll");
-const CHOOSE: Key = ("↑/↓", "Choose");
-const CLOSE: Key = ("Esc", "Close");
-const CANCEL: Key = ("Esc", "Cancel");
+const SCROLL: Key<'static> = ("↑/↓", "Scroll");
+const CHOOSE: Key<'static> = ("↑/↓", "Choose");
+/// Where the keyboard types, `q` is a letter, so only Esc closes.
+const CLOSE: Key<'static> = ("Esc", "Close");
+const CANCEL: Key<'static> = ("Esc", "Cancel");
 /// Something was entered in the form, so the first Esc only asks.
-const DISCARD: Key = ("Esc Esc", "Discard");
+const DISCARD: Key<'static> = ("Esc Esc", "Discard");
 /// It has asked.
-const DISCARD_NOW: Key = ("Esc", "Discard");
-/// In a question that `y` answers.
-const NO: Key = ("n/Esc", "Cancel");
+const DISCARD_NOW: Key<'static> = ("Esc", "Discard");
+
+/// Esc and the key of `[keys] quit`, which does the same where the keyboard is not
+/// typing text: `q/Esc`, or just `Esc` when `quit` has no key.
+fn quit_and_esc(view: &BoardView) -> String {
+    match view.keymap.key(KeyAction::Quit) {
+        Some(key) if key != "Esc" => format!("{key}/Esc"),
+        _ => "Esc".to_string(),
+    }
+}
+
+/// The keys that answer a confirmation with no: `n`, then the key of `[keys] quit`
+/// if it is another one, then `Esc`.
+fn no_keys(view: &BoardView) -> String {
+    let mut keys = vec!["n".to_string()];
+    if let Some(key) = view.keymap.key(KeyAction::Quit)
+        && key != "n"
+        && key != "Esc"
+    {
+        keys.push(key);
+    }
+    keys.push("Esc".to_string());
+    keys.join("/")
+}
 
 /// The keys of `modal` in its present state, the most useful first, and the one
 /// that closes it or goes one step back. `scrolls` says whether it has more text
@@ -30,11 +52,21 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
     let is_joined = view.joined.is_some();
     let reload = overlay_key(&view.keymap, KeyAction::Reload);
     let help = overlay_key(&view.keymap, KeyAction::Help);
-    let close_help = help.map_or("Esc".to_string(), |key| format!("{key}/Esc"));
     let boards = overlay_key(&view.keymap, KeyAction::Boards);
     let other_boards = boards.map_or("⏎".to_string(), |key| format!("{key}/⏎"));
-    let (keys, close): (Vec<Key>, Key) = match modal {
-        Modal::PlannerPreview => (vec![("y/⏎", "Create sprint"), SCROLL], ("n/Esc", "Back")),
+    let quit_esc = quit_and_esc(view);
+    let no_esc = no_keys(view);
+    let close_help = help
+        .as_deref()
+        .map_or_else(|| quit_esc.clone(), |key| format!("{key}/{quit_esc}"));
+    let close_q: Key<'_> = (quit_esc.as_str(), "Close");
+    let cancel_q: Key<'_> = (quit_esc.as_str(), "Cancel");
+    let no_q: Key<'_> = (no_esc.as_str(), "No");
+    let (keys, close): (Vec<Key<'_>>, Key<'_>) = match modal {
+        Modal::PlannerPreview => (
+            vec![("y/⏎", "Create sprint"), SCROLL],
+            (no_esc.as_str(), "Back"),
+        ),
         Modal::Planner => {
             let mut keys = vec![("Ctrl-L", "Clear chat"), SCROLL];
             if !view.planner.busy {
@@ -42,28 +74,28 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             }
             (keys, CLOSE)
         }
-        Modal::Help => (vec![SCROLL], (&close_help, "Close")),
-        Modal::Burndown | Modal::Cfd => (Vec::new(), CLOSE),
-        Modal::Swimlane => (vec![("g", "Change grouping")], CLOSE),
-        Modal::SprintReview => sprint_review_keys(view),
-        Modal::Retro => retro_keys(view),
-        Modal::FollowUps => follow_up_keys(view),
+        Modal::Help => (vec![SCROLL], (close_help.as_str(), "Close")),
+        Modal::Burndown | Modal::Cfd => (Vec::new(), close_q),
+        Modal::Swimlane => (vec![("g", "Change grouping")], close_q),
+        Modal::SprintReview => sprint_review_keys(view, &quit_esc, &no_esc),
+        Modal::Retro => retro_keys(view, &quit_esc, &no_esc),
+        Modal::FollowUps => follow_up_keys(view, &quit_esc),
         Modal::Standup => {
             let write = (!is_joined).then_some(("w", "Write Markdown"));
             let keys = write.into_iter().chain([SCROLL, ("r", "Refresh")]);
-            (keys.collect(), CLOSE)
+            (keys.collect(), close_q)
         }
         Modal::ItemDetail => {
             let refresh = reload.as_deref().map(|key| (key, "Refresh"));
-            ([SCROLL].into_iter().chain(refresh).collect(), CLOSE)
+            ([SCROLL].into_iter().chain(refresh).collect(), close_q)
         }
-        Modal::PendingDone => (vec![("y", "Accept"), SCROLL], NO),
-        Modal::Round => round_keys(view),
-        Modal::PendingArchive => (vec![("y", "Archive")], NO),
-        Modal::PendingUnplan => (vec![("y", "To backlog")], NO),
-        Modal::PromptPreview => (vec![SCROLL], CLOSE),
-        Modal::PendingUnlink => (vec![("y", "Unlink")], NO),
-        Modal::BatchMove | Modal::MovePicker => (vec![CHOOSE, ("⏎", "Move")], CANCEL),
+        Modal::PendingDone => (vec![("y", "Accept"), SCROLL], no_q),
+        Modal::Round => round_keys(view, &quit_esc, &no_esc),
+        Modal::PendingArchive => (vec![("y", "Archive")], no_q),
+        Modal::PendingUnplan => (vec![("y", "To backlog")], no_q),
+        Modal::PromptPreview => (vec![SCROLL], close_q),
+        Modal::PendingUnlink => (vec![("y", "Unlink")], no_q),
+        Modal::BatchMove | Modal::MovePicker => (vec![CHOOSE, ("⏎", "Move")], cancel_q),
         Modal::Dependencies => {
             let mut keys = vec![("Space", "Add / remove"), CHOOSE];
             let picker = view.dependency_picker.as_ref();
@@ -85,9 +117,9 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
                 there: Some(there), ..
             }) => {
                 let away = away_key(view, &there.machine);
-                ([("y", "Take back")].into_iter().chain(away).collect(), NO)
+                ([("y", "Take back")].into_iter().chain(away).collect(), no_q)
             }
-            _ => (Vec::new(), CLOSE),
+            _ => (Vec::new(), close_q),
         },
         Modal::Away => {
             let plan = view.away.as_ref().map(|dialog| &dialog.plan);
@@ -96,9 +128,9 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             } else {
                 vec![("y", "Send away"), SCROLL]
             };
-            (keys, NO)
+            (keys, no_q)
         }
-        Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], CANCEL),
+        Modal::Dropdown => (vec![CHOOSE, ("⏎", "Select")], cancel_q),
         Modal::StartForm => {
             let form = view.start_form.as_ref();
             let enter = form.map(|form| match form.field {
@@ -165,10 +197,10 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
         }
         Modal::PendingCloseSprint => (
             vec![("y", "Close sprint"), ("g", "Change goal outcome")],
-            NO,
+            no_q,
         ),
-        Modal::SprintHistory => (vec![CHOOSE, ("⏎", "View")], CLOSE),
-        Modal::Boards => (vec![CHOOSE, ("⏎", "Switch")], CLOSE),
+        Modal::SprintHistory => (vec![CHOOSE, ("⏎", "View")], close_q),
+        Modal::Boards => (vec![CHOOSE, ("⏎", "Switch")], close_q),
         Modal::EventPrompt => {
             let event = view.event_prompt.as_ref().map(|prompt| prompt.event);
             let keys = if event == Some(ScrumEvent::SprintReview) {
@@ -176,12 +208,12 @@ pub(super) fn modal_hints(view: &BoardView, modal: Modal, scrolls: bool) -> (Vec
             } else {
                 vec![("y/⏎", "Retrospective")]
             };
-            (keys, ("n/Esc", "Later"))
+            (keys, (no_esc.as_str(), "Later"))
         }
         Modal::Deleted => {
             let has_others = !view.boards.is_empty();
             let keys = has_others.then_some((other_boards.as_str(), "Other boards"));
-            (keys.into_iter().collect(), ("q/Esc", "Quit"))
+            (keys.into_iter().collect(), (quit_esc.as_str(), "Quit"))
         }
     };
     // Without an input on top, Esc does the same as always, even if a plan has arrived
@@ -218,10 +250,10 @@ fn form_keys(enter: Option<&'static str>) -> Vec<Key<'static>> {
     }
 }
 
-fn round_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
+fn round_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
     let dialog = view.round_dialog.as_ref();
     let Some(dialog) = dialog.filter(|dialog| dialog.round.is_open()) else {
-        return (Vec::new(), CLOSE);
+        return (Vec::new(), (quit_esc, "Close"));
     };
     let is_queued = dialog.round.is_queued();
     let cancel = match dialog.round {
@@ -232,32 +264,36 @@ fn round_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
         Round::Start(_) | Round::Dispatch { .. } => "Cancel the start",
     };
     if dialog.confirms {
-        return (vec![("y", cancel)], ("n/Esc", "Back"));
+        return (vec![("y", cancel)], (no_esc, "No"));
     }
     let mut keys = vec![("c", cancel)];
     // There may be nobody to go to yet.
     if dialog.round.has_agent() {
         keys.push(("f", "Focus"));
     }
-    (keys, CLOSE)
+    (keys, (quit_esc, "Close"))
 }
 
 /// While the human decides about a document that exists already.
-fn existing_document_keys() -> (Vec<Key<'static>>, Key<'static>) {
+fn existing_document_keys<'a>(no_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
     let keys = vec![("y", "Overwrite"), ("k", "Keep, counts as held")];
-    (keys, NO)
+    (keys, (no_esc, "Cancel"))
 }
 
-fn sprint_review_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
+fn sprint_review_keys<'a>(
+    view: &BoardView,
+    quit_esc: &'a str,
+    no_esc: &'a str,
+) -> (Vec<Key<'a>>, Key<'a>) {
     let review = view.sprint_review.as_ref();
     if review.is_some_and(|review| review.feedback_input.is_some()) {
         return (vec![("⏎", "Add")], CANCEL);
     }
     if review.is_some_and(|review| review.existing.is_some()) {
-        return existing_document_keys();
+        return existing_document_keys(no_esc);
     }
     if view.joined.is_some() {
-        return (vec![SCROLL, ("r", "Refresh")], CLOSE);
+        return (vec![SCROLL, ("r", "Refresh")], (quit_esc, "Close"));
     }
     let keys = vec![
         ("a", "Add feedback"),
@@ -265,16 +301,16 @@ fn sprint_review_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
         SCROLL,
         ("r", "Refresh"),
     ];
-    (keys, CLOSE)
+    (keys, (quit_esc, "Close"))
 }
 
-fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
+fn retro_keys<'a>(view: &BoardView, quit_esc: &'a str, no_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
     let retro = view.retro.as_ref();
     if retro.is_some_and(|retro| retro.existing.is_some()) {
-        return existing_document_keys();
+        return existing_document_keys(no_esc);
     }
     if view.joined.is_some() {
-        return (vec![SCROLL, ("r", "Refresh")], CLOSE);
+        return (vec![SCROLL, ("r", "Refresh")], (quit_esc, "Close"));
     }
     let mut keys = Vec::new();
     if !retro.is_some_and(|retro| retro.work.drafting) {
@@ -285,10 +321,10 @@ fn retro_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
         keys.push(("Tab/Space", "Actions"));
     }
     keys.extend([("w", "Write"), SCROLL, ("r", "Refresh")]);
-    (keys, CLOSE)
+    (keys, (quit_esc, "Close"))
 }
 
-fn follow_up_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
+fn follow_up_keys<'a>(view: &BoardView, quit_esc: &'a str) -> (Vec<Key<'a>>, Key<'a>) {
     let mut keys = Vec::new();
     if view.selected_follow_up().is_some() {
         keys = vec![("n", "New item from it"), ("x", "Dismiss"), CHOOSE];
@@ -299,7 +335,7 @@ fn follow_up_keys(view: &BoardView) -> (Vec<Key<'static>>, Key<'static>) {
     let all = view.follow_up_list.as_ref().is_some_and(|list| list.all);
     let show = if all { "Open only" } else { "Show all" };
     keys.push(("a", show));
-    (keys, CLOSE)
+    (keys, (quit_esc, "Close"))
 }
 
 #[cfg(test)]
@@ -308,6 +344,7 @@ pub(super) mod tests {
 
     use std::cell::Cell;
 
+    use crossterm::event::{KeyCode, KeyModifiers};
     use jiff::Timestamp;
 
     use crate::domain::{
@@ -320,13 +357,15 @@ pub(super) mod tests {
     use crate::service::retro::ProposedAction;
     use crate::service::take_back::TakeBack;
     use crate::service::{ScopeChange, StandupReport};
+    use crate::tui::app::test_support::test_app;
     use crate::tui::app::{
-        AwayDialog, BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole,
-        CloseSprintPreview, DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkForm,
-        MachinePicker, MovePicker, NewItemForm, NoteForm, PendingArchive, PendingUnplan,
-        PlannerPreview, PromptForm, PromptPreview, RenameForm, ReworkForm, RoundDialog,
-        SprintEditForm, SprintEventPrompt, SprintForm, SprintHistory, SprintReviewView, SprintView,
-        StandupView, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
+        App, AwayDialog, BatchMovePicker, BoardList, BurndownView, CfdView, ChatRole,
+        CloseSprintPreview, DependencyPicker, FollowUpsView, ItemDetailView, Keymap, LinkField,
+        LinkForm, MachinePicker, MovePicker, NewItemField, NewItemForm, NoteForm, PendingArchive,
+        PendingUnplan, PlannerPreview, PromptForm, PromptPreview, RenameForm, ReworkField,
+        ReworkForm, RoundDialog, SprintEditField, SprintEditForm, SprintEventPrompt, SprintField,
+        SprintForm, SprintHistory, SprintMode, SprintReviewView, SprintView, StandupView,
+        StartField, StartForm, StartMode, SwimlaneGroup, SwimlaneView,
     };
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, tr};
     use crate::tui::ui::test_support::*;
@@ -393,7 +432,7 @@ pub(super) mod tests {
                     warnings: Vec::new(),
                     scroll: Default::default(),
                 });
-                "y/⏎ Create sprint  • n/Esc Back"
+                "y/⏎ Create sprint  • n/q/Esc Back"
             }
             Modal::Planner => {
                 view.planner_open = true;
@@ -402,7 +441,7 @@ pub(super) mod tests {
             }
             Modal::Help => {
                 view.help_open = true;
-                "↑/↓ Scroll  • ?/Esc Close"
+                "↑/↓ Scroll  • ?/q/Esc Close"
             }
             Modal::Burndown => {
                 let snapshot = |(day, remaining, done): (&str, _, _)| SprintSnapshot {
@@ -418,7 +457,7 @@ pub(super) mod tests {
                         .into(),
                     today: "2026-12-03".parse().expect("date"),
                 });
-                "Esc Close"
+                "q/Esc Close"
             }
             Modal::Cfd => {
                 let points = vec![CfdPoint {
@@ -426,7 +465,7 @@ pub(super) mod tests {
                     counts: vec![(Status::Ready, 1)],
                 }];
                 view.cfd = Some(CfdView { sprint, points });
-                "Esc Close"
+                "q/Esc Close"
             }
             Modal::Swimlane => {
                 view.swimlane = Some(SwimlaneView {
@@ -435,7 +474,7 @@ pub(super) mod tests {
                     hidden: 0,
                     group_by: SwimlaneGroup::Kind,
                 });
-                "g Change grouping  • Esc Close"
+                "g Change grouping  • q/Esc Close"
             }
             Modal::SprintReview => {
                 view.sprint_review = Some(SprintReviewView {
@@ -457,16 +496,16 @@ pub(super) mod tests {
                     retro_next: false,
                     message: None,
                 });
-                "a Add feedback  • w Write docs/review  • r Refresh  • Esc Close"
+                "a Add feedback  • w Write docs/review  • r Refresh  • q/Esc Close"
             }
             Modal::Retro => {
                 view.retro = Some(retro_view());
-                "d Draft  • e Edit  • w Write  • ↑/↓ Scroll  • r Refresh  • Esc Close"
+                "d Draft  • e Edit  • w Write  • ↑/↓ Scroll  • r Refresh  • q/Esc Close"
             }
             Modal::FollowUps => {
                 view.follow_ups = vec![follow_up(1, "S-1", "重试没有上限")];
                 view.follow_up_list = Some(FollowUpsView::default());
-                "n New item from it  • x Dismiss  • ↑/↓ Choose  • a Show all  • Esc Close"
+                "n New item from it  • x Dismiss  • ↑/↓ Choose  • a Show all  • q/Esc Close"
             }
             Modal::Standup => {
                 view.standup = Some(StandupView {
@@ -481,7 +520,7 @@ pub(super) mod tests {
                     scroll: Default::default(),
                     message: None,
                 });
-                "w Write Markdown  • r Refresh  • Esc Close"
+                "w Write Markdown  • r Refresh  • q/Esc Close"
             }
             Modal::ItemDetail => {
                 view.item_detail = Some(ItemDetailView {
@@ -489,12 +528,12 @@ pub(super) mod tests {
                     events: Vec::new(),
                     scroll: Default::default(),
                 });
-                "r Refresh  • Esc Close"
+                "r Refresh  • q/Esc Close"
             }
             Modal::PendingDone => {
                 view.items[0].acceptance = Some("- 会重试\n".repeat(6));
                 view.pending_done = Some(key());
-                "y Accept  • n/Esc Cancel"
+                "y Accept  • n/q/Esc No"
             }
             Modal::Round => {
                 view.round_dialog = Some(RoundDialog {
@@ -507,21 +546,21 @@ pub(super) mod tests {
                     }),
                     confirms: false,
                 });
-                "c Cancel the review  • f Focus  • Esc Close"
+                "c Cancel the review  • f Focus  • q/Esc Close"
             }
             Modal::PendingArchive => {
                 view.pending_archive = Some(PendingArchive {
                     keys: vec![key()],
                     active: vec![(key(), Status::Review)],
                 });
-                "y Archive  • n/Esc Cancel"
+                "y Archive  • n/q/Esc No"
             }
             Modal::PendingUnplan => {
                 let mut item = view.items[0].clone();
                 item.sprint_id = Some(sprint.id);
                 let change = ScopeChange::of([&item], &sprint);
                 view.pending_unplan = Some(PendingUnplan { sprint, change });
-                "y To backlog  • n/Esc Cancel"
+                "y To backlog  • n/q/Esc No"
             }
             Modal::PromptPreview => {
                 let text = "简报\n".repeat(60);
@@ -529,11 +568,11 @@ pub(super) mod tests {
                     text,
                     scroll: Default::default(),
                 });
-                "↑/↓ Scroll  • Esc Close"
+                "↑/↓ Scroll  • q/Esc Close"
             }
             Modal::PendingUnlink => {
                 view.pending_unlink = Some(key());
-                "y Unlink  • n/Esc Cancel"
+                "y Unlink  • n/q/Esc No"
             }
             Modal::BatchMove => {
                 view.batch_move = Some(BatchMovePicker {
@@ -541,7 +580,7 @@ pub(super) mod tests {
                     options: vec![Status::Ready, Status::Cancelled],
                     selected: 0,
                 });
-                "↑/↓ Choose  • ⏎ Move  • Esc Cancel"
+                "↑/↓ Choose  • ⏎ Move  • q/Esc Cancel"
             }
             Modal::MovePicker => {
                 view.move_picker = Some(MovePicker {
@@ -550,7 +589,7 @@ pub(super) mod tests {
                     options: vec![Status::Ready, Status::Cancelled],
                     selected: 0,
                 });
-                "↑/↓ Choose  • ⏎ Move  • Esc Cancel"
+                "↑/↓ Choose  • ⏎ Move  • q/Esc Cancel"
             }
             Modal::Dependencies => {
                 let other = |id: i64| crate::domain::Item {
@@ -578,7 +617,7 @@ pub(super) mod tests {
                         ..TakeBack::sample(view.items[0].clone(), Presence::Online, false)
                     }),
                 });
-                "y Take back  • n/Esc Cancel"
+                "y Take back  • n/q/Esc No"
             }
             Modal::Away => {
                 let item = view.items[0].clone();
@@ -586,7 +625,7 @@ pub(super) mod tests {
                     plan: SendAway::sample("主机", item, dispatch_to("主机")),
                     scroll: Cell::default(),
                 });
-                "y Hand over  • k Keep them there  • n/Esc Cancel"
+                "y Hand over  • k Keep them there  • n/q/Esc No"
             }
             Modal::Dropdown => {
                 // Over the form that it belongs to.
@@ -596,7 +635,7 @@ pub(super) mod tests {
                     ..NewItemForm::default()
                 };
                 view.dropdown = form.dropdown();
-                "↑/↓ Choose  • ⏎ Select  • Esc Cancel"
+                "↑/↓ Choose  • ⏎ Select  • q/Esc Cancel"
             }
             Modal::StartForm => {
                 view.start_form = Some(StartForm {
@@ -662,17 +701,17 @@ pub(super) mod tests {
                     goal_met: None,
                     goal_progress: GoalProgress::default(),
                 });
-                "y Close sprint  • g Change goal outcome  • n/Esc Cancel"
+                "y Close sprint  • g Change goal outcome  • n/q/Esc No"
             }
             Modal::SprintHistory => {
                 let selected = SprintView::CurrentWork;
                 view.sprint_history = Some(SprintHistory { selected });
-                "↑/↓ Choose  • ⏎ View  • Esc Close"
+                "↑/↓ Choose  • ⏎ View  • q/Esc Close"
             }
             Modal::Boards => {
                 view.boards = vec![listed_board(1, "演示"), listed_board(2, "记账")];
                 view.board_list = Some(BoardList { selected: 1 });
-                "↑/↓ Choose  • ⏎ Switch  • Esc Close"
+                "↑/↓ Choose  • ⏎ Switch  • q/Esc Close"
             }
             Modal::EventPrompt => {
                 view.event_prompt = Some(SprintEventPrompt {
@@ -680,7 +719,7 @@ pub(super) mod tests {
                     event: ScrumEvent::SprintReview,
                     wrote: None,
                 });
-                "y/⏎ Sprint Review  • s Skip to Retrospective  • n/Esc Later"
+                "y/⏎ Sprint Review  • s Skip to Retrospective  • n/q/Esc Later"
             }
             Modal::Deleted => {
                 view.is_deleted = true;
@@ -858,7 +897,7 @@ pub(super) mod tests {
         check(
             Modal::EventPrompt,
             &|view| view.event_prompt.as_mut().unwrap().event = ScrumEvent::Retrospective,
-            "y/⏎ Retrospective  • n/Esc Later",
+            "y/⏎ Retrospective  • n/q/Esc Later",
         );
 
         check(
@@ -872,14 +911,14 @@ pub(super) mod tests {
                 view.planner.input = "x".to_string();
                 view.asks_to_discard = true;
             },
-            "y/⏎ Create sprint  • n/Esc Back",
+            "y/⏎ Create sprint  • n/q/Esc Back",
         );
         check(
             Modal::SprintReview,
             &|view| view.sprint_review.as_mut().unwrap().feedback_input = Some(String::new()),
             "⏎ Add  • Esc Cancel",
         );
-        let existing = "y Overwrite  • k Keep, counts as held  • n/Esc Cancel";
+        let existing = "y Overwrite  • k Keep, counts as held  • n/q/Esc Cancel";
         let path = || Some("docs/s1.md".to_string());
         check(
             Modal::SprintReview,
@@ -899,7 +938,7 @@ pub(super) mod tests {
             work.notes.actions = vec![ProposedAction { text, selected }];
         };
         let expected =
-            "e Edit  • Tab/Space Actions  • w Write  • ↑/↓ Scroll  • r Refresh  • Esc Close";
+            "e Edit  • Tab/Space Actions  • w Write  • ↑/↓ Scroll  • r Refresh  • q/Esc Close";
         check(Modal::Retro, &change, expected);
 
         check(
@@ -946,12 +985,12 @@ pub(super) mod tests {
                 let there = view.take_back.as_mut().unwrap().there.as_mut().unwrap();
                 there.machine = "air".to_string();
             },
-            "y Take back  • Ctrl-O Take it out  • n/Esc Cancel",
+            "y Take back  • Ctrl-O Take it out  • n/q/Esc No",
         );
         check(
             Modal::Away,
             &|view| view.away.as_mut().unwrap().plan.unfinished.clear(),
-            "y Send away  • n/Esc Cancel",
+            "y Send away  • n/q/Esc No",
         );
         check(Modal::Deleted, &|view| view.boards.clear(), "q/Esc Quit");
         let round = |round: Round, confirms| {
@@ -969,42 +1008,42 @@ pub(super) mod tests {
         for (round, expected) in [
             (
                 round(review(ReviewState::Pending), true),
-                "y Cancel the review  • n/Esc Back",
+                "y Cancel the review  • n/q/Esc No",
             ),
             (
                 round(merge(), false),
-                "c Cancel the merge  • f Focus  • Esc Close",
+                "c Cancel the merge  • f Focus  • q/Esc Close",
             ),
-            (round(merge(), true), "y Cancel the merge  • n/Esc Back"),
-            (round(review(ReviewState::Approved), false), "Esc Close"),
+            (round(merge(), true), "y Cancel the merge  • n/q/Esc No"),
+            (round(review(ReviewState::Approved), false), "q/Esc Close"),
             // There is no agent yet.
             (
                 round(Round::Start(queued_start(1, &["S-2"], 0)), false),
-                "c Leave the queue  • Esc Close",
+                "c Leave the queue  • q/Esc Close",
             ),
             (
                 round(Round::Start(starting(1)), false),
-                "c Cancel the start  • Esc Close",
+                "c Cancel the start  • q/Esc Close",
             ),
             (
                 round(dispatch(true), false),
-                "c Cancel the start  • Esc Close",
+                "c Cancel the start  • q/Esc Close",
             ),
             (
                 round(dispatch(true), true),
-                "y Cancel the start  • n/Esc Back",
+                "y Cancel the start  • n/q/Esc No",
             ),
-            (round(dispatch(false), false), "Esc Close"),
+            (round(dispatch(false), false), "q/Esc Close"),
         ] {
             check(Modal::Round, &round, expected);
         }
 
         // The keys of overlays that `[keys]` changes. Their own come first: `j` scrolls.
         for (modal, name, key, expected) in [
-            (Modal::ItemDetail, "reload", "x", "x Refresh  • Esc Close"),
-            (Modal::ItemDetail, "reload", "j", "Esc Close"),
-            (Modal::Help, "help", "x", "↑/↓ Scroll  • x/Esc Close"),
-            (Modal::Help, "help", "j", "↑/↓ Scroll  • Esc Close"),
+            (Modal::ItemDetail, "reload", "x", "x Refresh  • q/Esc Close"),
+            (Modal::ItemDetail, "reload", "j", "q/Esc Close"),
+            (Modal::Help, "help", "x", "↑/↓ Scroll  • x/q/Esc Close"),
+            (Modal::Help, "help", "j", "↑/↓ Scroll  • q/Esc Close"),
             (
                 Modal::Deleted,
                 "boards",
@@ -1031,10 +1070,10 @@ pub(super) mod tests {
     #[test]
     fn a_joined_board_only_offers_what_can_be_looked_at() {
         for (modal, expected) in [
-            (Modal::SprintReview, "r Refresh  • Esc Close"),
-            (Modal::Retro, "↑/↓ Scroll  • r Refresh  • Esc Close"),
-            (Modal::Standup, "r Refresh  • Esc Close"),
-            (Modal::FollowUps, "↑/↓ Choose  • a Show all  • Esc Close"),
+            (Modal::SprintReview, "r Refresh  • q/Esc Close"),
+            (Modal::Retro, "↑/↓ Scroll  • r Refresh  • q/Esc Close"),
+            (Modal::Standup, "r Refresh  • q/Esc Close"),
+            (Modal::FollowUps, "↑/↓ Choose  • a Show all  • q/Esc Close"),
         ] {
             let mut view = opened(modal);
             let own = footer(&view);
@@ -1087,5 +1126,469 @@ pub(super) mod tests {
         for value in ["w1_", "w1:t2", "w1:p1", "claude", "[ Link ]"] {
             assert!(above.contains(value), "{value}:\n{above}");
         }
+    }
+
+    fn app_opened(modal: Modal) -> App {
+        let mut app = test_app();
+        let mut view = board();
+        open(&mut view, modal);
+        app.view = view;
+        app
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(code, KeyModifiers::NONE);
+    }
+
+    /// What the key of `[keys] quit`, `q` by default, has to do in `modal`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum QOnModal {
+        /// It goes into the text input that has the focus.
+        Types,
+        /// The form has no text field on focus: it stays open and unchanged.
+        StaysInForm,
+        /// It closes the overlay or cancels the selector.
+        Closes,
+        /// It answers a confirmation with no, and does nothing else.
+        Declines,
+        /// It quits the window, as Esc does, because the board is gone.
+        Quits,
+    }
+
+    fn q_on_modal(modal: Modal) -> QOnModal {
+        use QOnModal::*;
+        match modal {
+            Modal::Planner
+            | Modal::Dependencies
+            | Modal::Machines
+            | Modal::LinkForm
+            | Modal::ReworkForm
+            | Modal::PromptForm
+            | Modal::NoteForm
+            | Modal::RenameForm
+            | Modal::NewItem
+            | Modal::SprintEditForm => Types,
+            Modal::StartForm | Modal::SprintForm => StaysInForm,
+            Modal::PlannerPreview
+            | Modal::PendingDone
+            | Modal::PendingArchive
+            | Modal::PendingUnplan
+            | Modal::PendingUnlink
+            | Modal::Away
+            | Modal::TakeBack
+            | Modal::PendingCloseSprint
+            | Modal::EventPrompt => Declines,
+            Modal::Deleted => Quits,
+            Modal::Help
+            | Modal::Burndown
+            | Modal::Cfd
+            | Modal::Swimlane
+            | Modal::SprintReview
+            | Modal::Retro
+            | Modal::FollowUps
+            | Modal::Standup
+            | Modal::ItemDetail
+            | Modal::Round
+            | Modal::PromptPreview
+            | Modal::BatchMove
+            | Modal::MovePicker
+            | Modal::Dropdown
+            | Modal::SprintHistory
+            | Modal::Boards => Closes,
+        }
+    }
+
+    fn got_q(app: &App, modal: Modal) -> bool {
+        let view = &app.view;
+        match modal {
+            Modal::Planner => view.planner.input.ends_with('q'),
+            Modal::Dependencies => view
+                .dependency_picker
+                .as_ref()
+                .is_some_and(|picker| picker.filter == "q"),
+            Modal::Machines => view
+                .machine_picker
+                .as_ref()
+                .is_some_and(|picker| picker.input == "q"),
+            Modal::LinkForm => view
+                .link_form
+                .as_ref()
+                .is_some_and(|form| form.workspace.ends_with('q')),
+            Modal::ReworkForm => view
+                .rework_form
+                .as_ref()
+                .is_some_and(|form| form.text == "q"),
+            Modal::PromptForm => view
+                .prompt_form
+                .as_ref()
+                .is_some_and(|form| form.text == "q"),
+            Modal::NoteForm => view.note_form.as_ref().is_some_and(|form| form.text == "q"),
+            Modal::RenameForm => view
+                .rename_form
+                .as_ref()
+                .is_some_and(|form| form.text.ends_with('q')),
+            Modal::NewItem => view.new_item.as_ref().is_some_and(|form| form.title == "q"),
+            Modal::SprintEditForm => view
+                .sprint_edit_form
+                .as_ref()
+                .is_some_and(|form| form.name.ends_with('q')),
+            _ => panic!("not a text modal: {modal:?}"),
+        }
+    }
+
+    fn assert_closed(app: &App, modal: Modal) {
+        assert_ne!(app.view.active_modal(), Some(modal), "{modal:?}");
+        match modal {
+            Modal::Help => assert!(!app.view.help_open),
+            Modal::Burndown => assert!(app.view.burndown.is_none()),
+            Modal::Cfd => assert!(app.view.cfd.is_none()),
+            Modal::Swimlane => assert!(app.view.swimlane.is_none()),
+            Modal::SprintReview => assert!(app.view.sprint_review.is_none()),
+            Modal::Retro => assert!(app.view.retro.is_none()),
+            Modal::FollowUps => assert!(app.view.follow_up_list.is_none()),
+            Modal::Standup => assert!(app.view.standup.is_none()),
+            Modal::ItemDetail => assert!(app.view.item_detail.is_none()),
+            Modal::Round => assert!(app.view.round_dialog.is_none()),
+            Modal::PromptPreview => assert!(app.view.prompt_preview.is_none()),
+            Modal::BatchMove => {
+                assert!(app.view.batch_move.is_none());
+                assert_eq!(app.view.status, "batch move cancelled");
+            }
+            Modal::MovePicker => {
+                assert!(app.view.move_picker.is_none());
+                assert_eq!(app.view.status, "move cancelled");
+            }
+            Modal::Dropdown => {
+                assert!(app.view.dropdown.is_none());
+                let form = app.view.new_item.as_ref().expect("form stays");
+                assert_eq!(form.title, "", "form unchanged");
+            }
+            Modal::SprintHistory => assert!(app.view.sprint_history.is_none()),
+            Modal::Boards => assert!(app.view.board_list.is_none()),
+            _ => panic!("not a closing modal: {modal:?}"),
+        }
+    }
+
+    fn assert_declined(app: &App, modal: Modal) {
+        assert!(!app.should_quit, "{modal:?}");
+        assert_ne!(app.view.active_modal(), Some(modal), "{modal:?}");
+        match modal {
+            Modal::PlannerPreview => {
+                assert!(app.view.planner_preview.is_none());
+                assert!(app.view.planner_open);
+                assert!(
+                    app.store
+                        .list_sprints(app.board.id)
+                        .expect("sprints")
+                        .is_empty()
+                );
+            }
+            Modal::PendingDone => {
+                assert!(app.view.pending_done.is_none());
+                assert_eq!(app.view.status, "done cancelled");
+                assert!(app.view.pending.is_empty());
+            }
+            Modal::PendingArchive => {
+                assert!(app.view.pending_archive.is_none());
+                assert_eq!(app.view.status, "archive cancelled · marks kept");
+                assert!(app.view.items[0].archived_at.is_none());
+            }
+            Modal::PendingUnplan => {
+                assert!(app.view.pending_unplan.is_none());
+                assert_eq!(
+                    app.view.status,
+                    "return to the backlog cancelled · marks kept"
+                );
+            }
+            Modal::PendingUnlink => {
+                assert!(app.view.pending_unlink.is_none());
+                assert_eq!(app.view.status, "unlink cancelled");
+            }
+            Modal::Away => assert!(app.view.away.is_none()),
+            Modal::TakeBack => {
+                assert!(app.view.take_back.is_none());
+                assert_eq!(app.view.status, "S-1 stays where it is");
+            }
+            Modal::PendingCloseSprint => {
+                assert!(app.view.pending_close_sprint.is_none());
+                assert_eq!(app.view.status, "close sprint cancelled");
+            }
+            Modal::EventPrompt => {
+                assert!(app.view.event_prompt.is_none());
+                assert!(app.view.sprint_review.is_none());
+                assert!(app.view.retro.is_none());
+                assert!(app.view.status.contains("later: I opens the Sprint Review"));
+            }
+            _ => panic!("not a declining modal: {modal:?}"),
+        }
+    }
+
+    /// Every `Modal` is listed here through `q_on_modal`, so a new one has to say what q does.
+    #[test]
+    fn q_does_what_the_kind_of_overlay_says() {
+        for modal in MODALS {
+            let mut app = app_opened(modal);
+            let items = format!("{:?}", app.view.items);
+            let pending = format!("{:?}", app.view.pending);
+            press(&mut app, KeyCode::Char('q'));
+            match q_on_modal(modal) {
+                QOnModal::Types => {
+                    assert!(!app.should_quit, "{modal:?}");
+                    assert_eq!(app.view.active_modal(), Some(modal), "{modal:?}");
+                    assert!(got_q(&app, modal), "{modal:?}");
+                    assert!(!app.view.asks_to_discard, "{modal:?}");
+                }
+                QOnModal::StaysInForm => {
+                    assert!(!app.should_quit, "{modal:?}");
+                    assert_eq!(app.view.active_modal(), Some(modal), "{modal:?}");
+                    assert!(!app.view.asks_to_discard, "{modal:?}");
+                    match modal {
+                        Modal::StartForm => {
+                            let form = app.view.start_form.as_ref().expect("form");
+                            assert_eq!(form.agent_kind, "claude");
+                            assert_eq!(form.field, StartField::Agent);
+                            assert!(!form.dry_run);
+                        }
+                        Modal::SprintForm => {
+                            let form = app.view.sprint_form.as_ref().expect("form");
+                            assert_eq!(form.days, "14");
+                            assert_eq!(form.field, SprintField::Days);
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                QOnModal::Closes => {
+                    assert!(!app.should_quit, "{modal:?}");
+                    assert_closed(&app, modal);
+                }
+                QOnModal::Declines => {
+                    assert_declined(&app, modal);
+                    assert_eq!(format!("{:?}", app.view.items), items, "{modal:?}");
+                    assert_eq!(format!("{:?}", app.view.pending), pending, "{modal:?}");
+                }
+                QOnModal::Quits => assert!(app.should_quit, "{modal:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn q_is_no_in_the_states_of_a_modal_that_ask_a_question() {
+        // A confirmation inside the round dialog: q backs out of the question, not the round.
+        let mut app = app_opened(Modal::Round);
+        app.view.round_dialog.as_mut().expect("dialog").confirms = true;
+        app.reload_requested = false;
+        press(&mut app, KeyCode::Char('q'));
+        let dialog = app.view.round_dialog.as_ref().expect("dialog stays");
+        assert!(!dialog.confirms);
+        assert!(!app.should_quit && !app.reload_requested);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.view.round_dialog.is_none());
+        assert!(!app.should_quit && !app.reload_requested);
+
+        // A document that exists already: q is neither overwrite nor keep.
+        for modal in [Modal::SprintReview, Modal::Retro] {
+            let mut app = app_opened(modal);
+            let existing = Some("docs/s1.md".to_string());
+            if modal == Modal::SprintReview {
+                app.view.sprint_review.as_mut().expect("view").existing = existing;
+            } else {
+                app.view.retro.as_mut().expect("view").existing = existing;
+            }
+            press(&mut app, KeyCode::Char('q'));
+            assert!(!app.should_quit, "{modal:?}");
+            assert!(!app.reload_requested, "{modal:?}");
+            assert_eq!(app.view.status, "", "{modal:?}");
+            match modal {
+                Modal::SprintReview => {
+                    let view = app.view.sprint_review.as_ref().expect("stays open");
+                    assert!(view.existing.is_none());
+                    assert!(view.review.feedback.is_empty());
+                }
+                Modal::Retro => {
+                    let view = app.view.retro.as_ref().expect("stays open");
+                    assert!(view.existing.is_none());
+                    assert!(view.message.is_none());
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        // A take-back question whose item is not there any more just closes.
+        let mut app = app_opened(Modal::TakeBack);
+        app.view.take_back.as_mut().expect("dialog").there = None;
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.view.take_back.is_none());
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn q_is_a_letter_in_every_text_input_and_esc_still_reminds_once() {
+        // The feedback of the Sprint Review has a text input of its own.
+        let mut app = app_opened(Modal::SprintReview);
+        app.view
+            .sprint_review
+            .as_mut()
+            .expect("view")
+            .feedback_input = Some("ab".to_string());
+        press(&mut app, KeyCode::Char('q'));
+        let view = app.view.sprint_review.as_ref().expect("stays open");
+        assert_eq!(view.feedback_input.as_deref(), Some("abq"));
+        assert!(!app.view.asks_to_discard && !app.should_quit);
+        press(&mut app, KeyCode::Esc);
+        let view = app.view.sprint_review.as_ref().expect("asks first");
+        assert_eq!(view.feedback_input.as_deref(), Some("abq"));
+        assert!(app.view.asks_to_discard);
+        press(&mut app, KeyCode::Char('q'));
+        let view = app.view.sprint_review.as_ref().expect("stays open");
+        assert_eq!(view.feedback_input.as_deref(), Some("abqq"));
+        assert!(!app.view.asks_to_discard);
+
+        // The planner keeps an unsent message just the same.
+        let mut app = app_opened(Modal::Planner);
+        app.view.planner.input = "ab".to_string();
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(app.view.planner.input, "abq");
+        assert!(!app.view.asks_to_discard && !app.should_quit);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.view.planner.input, "abq");
+        assert!(app.view.asks_to_discard);
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(app.view.planner.input, "abqq");
+        assert!(!app.view.asks_to_discard);
+        assert!(app.view.planner_open);
+    }
+
+    #[test]
+    fn q_does_not_close_a_form_whichever_field_has_the_focus() {
+        // New item: a field that takes no text, and the button.
+        let mut app = app_opened(Modal::NewItem);
+        {
+            let form = app.view.new_item.as_mut().expect("form");
+            form.title = "kept".to_string();
+            form.field = NewItemField::Kind;
+        }
+        press(&mut app, KeyCode::Char('q'));
+        let form = app.view.new_item.as_ref().expect("stays open");
+        assert_eq!(form.title, "kept");
+        assert_eq!(form.field, NewItemField::Kind);
+        assert!(!app.should_quit && !app.view.asks_to_discard);
+        app.view.new_item.as_mut().expect("form").field = NewItemField::Create;
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+        assert_eq!(app.view.new_item.as_ref().expect("form").title, "kept");
+
+        // Sprint form: the mode is a switch, the goal takes text.
+        let mut app = app_opened(Modal::SprintForm);
+        {
+            let form = app.view.sprint_form.as_mut().expect("form");
+            form.field = SprintField::Mode;
+        }
+        press(&mut app, KeyCode::Char('q'));
+        let form = app.view.sprint_form.as_ref().expect("stays open");
+        assert_eq!(form.field, SprintField::Mode);
+        assert_eq!(form.mode, SprintMode::StartNow);
+        app.view.sprint_form.as_mut().expect("form").field = SprintField::Goal;
+        press(&mut app, KeyCode::Char('q'));
+        let form = app.view.sprint_form.as_ref().expect("stays open");
+        assert_eq!(form.goal, "q");
+
+        // The buttons and switches of the other forms.
+        let mut app = app_opened(Modal::LinkForm);
+        app.view.link_form.as_mut().expect("form").field = LinkField::Link;
+        let before = format!("{:?}", app.view.link_form);
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(app.view.active_modal(), Some(Modal::LinkForm));
+        assert!(!app.should_quit && !app.view.asks_to_discard);
+        assert_eq!(format!("{:?}", app.view.link_form), before);
+
+        let mut app = app_opened(Modal::ReworkForm);
+        {
+            let form = app.view.rework_form.as_mut().expect("form");
+            form.text = "ab".to_string();
+            form.field = ReworkField::Send;
+        }
+        press(&mut app, KeyCode::Char('q'));
+        let form = app.view.rework_form.as_ref().expect("form");
+        assert_eq!(form.text, "ab");
+        assert_eq!(form.field, ReworkField::Send);
+        assert!(!app.should_quit && !app.view.asks_to_discard);
+
+        let mut app = app_opened(Modal::SprintEditForm);
+        app.view.sprint_edit_form.as_mut().expect("form").field = SprintEditField::Save;
+        let before = format!("{:?}", app.view.sprint_edit_form);
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(app.view.active_modal(), Some(Modal::SprintEditForm));
+        assert!(!app.should_quit && !app.view.asks_to_discard);
+        assert_eq!(format!("{:?}", app.view.sprint_edit_form), before);
+
+        // Start form has no text at all.
+        let mut app = app_opened(Modal::StartForm);
+        app.view.start_form.as_mut().expect("form").field = StartField::Start;
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(app.view.active_modal(), Some(Modal::StartForm));
+        assert!(!app.should_quit && !app.view.asks_to_discard);
+
+        // A dropdown over a form is a list of its own: q cancels the list, not the form.
+        let mut app = app_opened(Modal::Dropdown);
+        app.view.new_item.as_mut().expect("form").title = "kept".to_string();
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.view.dropdown.is_none());
+        assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+        assert_eq!(app.view.new_item.as_ref().expect("form").title, "kept");
+    }
+
+    #[test]
+    fn the_hints_name_the_key_of_quit_and_leave_it_out_where_the_keyboard_types() {
+        for (modal, expected) in [
+            (Modal::PendingDone, "y Accept  • n/x/Esc No"),
+            (
+                Modal::Round,
+                "c Cancel the review  • f Focus  • x/Esc Close",
+            ),
+            (Modal::Help, "↑/↓ Scroll  • ?/x/Esc Close"),
+            (Modal::Burndown, "x/Esc Close"),
+            (Modal::ItemDetail, "r Refresh  • x/Esc Close"),
+            (Modal::Deleted, "o/⏎ Other boards  • x/Esc Quit"),
+            (
+                Modal::NewItem,
+                "Tab/⏎ Next field  • Shift-Tab Previous field  • Esc Cancel",
+            ),
+            (
+                Modal::Dependencies,
+                "Space Add / remove  • ↑/↓ Choose  • ⏎/Esc Close",
+            ),
+            (Modal::Machines, "↑/↓ Choose  • ⏎ Assign  • Esc Cancel"),
+        ] {
+            let mut view = opened(modal);
+            let keys = [("quit".to_string(), "x".to_string())];
+            view.keymap = Keymap::from_config(&keys.into());
+            assert_eq!(footer(&view), expected, "{modal:?}");
+        }
+
+        // An action bound to q still works in an overlay where q used to close it.
+        let mut view = opened(Modal::ItemDetail);
+        let keys = [
+            ("quit".to_string(), "x".to_string()),
+            ("reload".to_string(), "q".to_string()),
+        ];
+        view.keymap = Keymap::from_config(&keys.into());
+        assert_eq!(footer(&view), "q Refresh  • x/Esc Close");
+
+        // Without a key for quit, Esc is the only way back.
+        let mut view = opened(Modal::PendingDone);
+        let keys = [("quit".to_string(), "\t".to_string())];
+        view.keymap = Keymap::from_config(&keys.into());
+        assert_eq!(footer(&view), "y Accept  • n/Esc No");
+    }
+
+    #[test]
+    fn the_close_and_no_hints_are_in_chinese_too() {
+        TEST_LOCALE.set(Some(Locale::Zh));
+        assert_eq!(footer(&opened(Modal::PendingDone)), "y 接受  • n/q/Esc 否");
+        assert_eq!(footer(&opened(Modal::ItemDetail)), "r 刷新  • q/Esc 关闭");
+        assert_eq!(
+            footer(&opened(Modal::MovePicker)),
+            "↑/↓ 选择  • ⏎ 移动  • q/Esc 取消"
+        );
     }
 }

@@ -8,6 +8,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Items returned for Rework have a red `↩` line on their card in In Progress and Blocked, below
+  the machine and above the agent: `↩ returned · review`, `↩ returned · checks`,
+  `↩ returned · merge` or `↩ returned · by you`, and from the second return on
+  `↩ returned 2× · merge` (in Chinese `↩ 已退回 · 审核未通过`, `↩ 已退回 · 校验未通过`,
+  `↩ 已退回 · 合并失败`, `↩ 已退回 · 你退回的`, `↩ 第 2 次退回 · 合并失败`). It stays while the
+  item is worked on again, hides in Review, is red rather than yellow and does not start the
+  light on the progress bar; a narrow column drops the reason first and shortens the words
+  without cutting the count. An expanded column adds the first line of the reason. The details
+  panel and the popup show the latest return before the description, with its kind, who
+  returned it, the local time, which time it was and the whole reason with its line breaks,
+  also in Review and until Done; `item show` prints the same, and `--json` has `rework` with
+  `at`, `by`, `kind`, `reason` and `count`. Each return is recorded in the event's `payload_json`
+  (`review` with the Reviewer agent's kind, `checks`, `merge` or `human`), without a schema
+  version; older records without a kind say only that the item was returned, and boards of
+  other machines show the same record from their copy.
 - While somebody is at work on an item, a short light moves over the progress bar on its card, from
   left to right every two seconds: as far as the step that is being done, or over the whole bar if
   the steps are unknown. It goes by what the card says, so it moves while the agent is `working` and
@@ -655,6 +670,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `q` now does the same as `Esc` wherever you are not typing: each press steps back one
+  layer, and only the outermost layer quits the board. On the board it clears the marks, the
+  filter, an expanded column or a closed sprint chosen from the sprint history (back to
+  Current work) before it quits. In an overlay without a text input it closes, in a selector
+  it cancels, and in a confirmation it answers no and never yes. Where you type — a form, the
+  filter, the planner, the feedback of the Sprint Review or a list with a search box — `q` is
+  still the letter q and `Esc` closes, asking first when there is unsaved text. `[keys] quit`
+  moves the rule to another key, and `Ctrl-C` still quits at once. The footer names what the
+  quit key will do next, in English and Chinese, and no longer shows `Esc` and `q` as two
+  hints for the same thing.
 - On a narrow card, such as at 80 columns with a three-digit key, the difficulty mark now
   gives way to the priority when both do not fit on the first line. Where the priority fits
   next to the mark, or where not even the mark's space is enough for the priority, the card
@@ -967,6 +992,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
   of an item, a Base Branch that follows, or the removal of what a finished item has left.
 - Checkouts that were not deleted to the end (`*-ahead-<number>.removed`) are deleted by the next
   sync, also those that an earlier version has left.
+- The board of another machine says how the agents are that work on its main machine, as that one
+  does: `working`, `checking`, `queued`, `idle` or waiting for you, on the card, in the details and
+  in `standup`. The light on the progress bar moves for them as well. Until now, only the agents
+  on other machines had a state there. Nothing is left of an agent that has exited or was unlinked,
+  or of one whose Herdr does not run. An agent that stops and goes on all the time sends a copy
+  every ten seconds at most. Checks that wait for their turn on the main machine are shown there
+  as waiting, with their place in the queue, and no longer as `checking`. This needs the new
+  version on both computers. The database moves to schema v68.
+- `boards leave` and `hub disconnect` no longer leave an old agent at work on an item that was
+  taken back while Herdr did not answer on that computer. They try once more to stop it first, and
+  go on if that works. If one agent cannot be stopped, they leave the connection, the board and all
+  items as they are, and say which item it is, why its agent could not be stopped and what you can
+  do. `boards leave` only looks at the board that you leave. `hub disconnect --force` still
+  disconnects in any case, and its warning about an agent that may still be at work now names the
+  board as well.
 - With `[finalize] prepare_ahead = true`, when the Finalizer of the first item stopped without
   a result or waited for you, the history of the next item said `main has new commits` even
   though the first item was simply not merged. It now says which item was not merged, as in

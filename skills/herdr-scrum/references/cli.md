@@ -65,7 +65,7 @@ Consequences for agents:
 |---|---|
 | `item new <title> [flags]` | Create an item |
 | `item list [--status S] [--sprint all\|current\|backlog] [--ready] [--not-ready] [--kind K] [--label L] [--priority N] [--difficulty D] [--machine NAME] [--text Q] [--limit N] [--include-archived] [--json]` | List items (`--not-ready`: misses a Definition of Ready rule) |
-| `item show <key> [--json]` | One item with its Base Branch, plus events and dependency keys |
+| `item show <key> [--json]` | One item with its Base Branch, its latest return for Rework, plus events and dependency keys |
 | `item move <key> <status> [--force] [--json]` | Change status |
 | `item move <key> review (--summary TEXT\|--summary-file FILE) [--follow-up TEXT ...] [--json]` | Move to Review with a Completion Report, and leave [follow-ups](#follow-ups) |
 | `item move --to <status> --key K [--key K ...] [--force] [--json]` | Move several items in one transaction |
@@ -326,7 +326,10 @@ reason and `--from-file`, or neither, is an error.
   the reason cannot be delivered or the new agent does not start.
 
 The event is `rework_requested`, with the whole reason as its note.
-Automatic Review records `auto_rework_requested` instead. The JSON result:
+Automatic Review records `auto_rework_requested` instead. The event's `payload_json` records
+how it came about: `kind` is `review` (with the Reviewer agent's `agent_kind`), `checks`,
+`merge` or `human`, and for Automatic Review `commit` is there when it was known. A record
+from an older version has no kind. The JSON result:
 
 ```json
 {
@@ -341,6 +344,17 @@ Automatic Review records `auto_rework_requested` instead. The JSON result:
 `item` is complete, as in `item show`. `started` is the result of `item start`
 when a new agent was needed. Warnings, such as an exceeded WIP limit, also go to
 stderr.
+
+`item show` has the latest return since the item was last accepted (until it is Done). In the
+text it is a `rework:` line with the kind, who returned it, the local time, which return it
+was and the whole reason indented below; with `--json`, `rework` is `{ "at", "by", "kind",
+"reason", "count" }` or `null`. `kind` is `review`, `checks`, `merge`, `human` or `null` for
+an old record; `by` is the Reviewer agent's kind (`reviewer` if it is not known), `checks`,
+`finalizer`, `human` or `automatic_review` for an old record; `at` is the time of the record
+in RFC 3339; `reason` is its full note; and `count` is how many returns there were since the
+item was last accepted. Moving an item back to In Progress with `item move` is not a Rework.
+Another machine shows the same return from the copy of the board, and an item that is at
+another machine has the return recorded there as well.
 
 If the item is at another [machine](#machines) (`dispatch` in `item show --json`), whoever
 returns it, that machine goes on with it:
@@ -545,6 +559,11 @@ machine](#start-on-another-machine).
   as well while items are at another machine. They name the items and the commands that take them
   back. `hub disconnect --force` on the other machine stops the agents of these items and keeps
   their branches; it is for when the main machine or the hub is gone for good.
+- `boards leave` and `hub disconnect` on the other machine first stop agents that are still at work
+  on items that were taken back. If Herdr does not answer or cannot close a pane, they fail with
+  `the agents of these items could not be stopped` and name each item with the reason. The
+  connection, the board and all items are as before then: run them again once Herdr answers. `--force` disconnects all the same and prints a
+  warning for each agent that may still be at work; report these to the user.
 - Backups, `restore` and `item transfer` keep the assignment. Only a copy (`--copy`) is not
   assigned to a machine that does not take it, because of `assign` or `max_difficulty`; the output
   has a warning then.
@@ -1220,7 +1239,8 @@ item's agent is doing now, such as `working` or `blocked`, or `checking` if it h
 its turn until the checks of the item are through, or `queued` while these wait for
 [their turn](#check-queue). It is `null`, and the
 Markdown has only the agent's name, if Herdr does not list that agent or the item
-belongs to another Herdr session. `machine` is the name of the Machine that works on
+belongs to another Herdr session. For a board of another Machine it is what that one
+has written down, up to ten seconds ago or more. `machine` is the name of the Machine that works on
 the item when that is another one, and `null` when it is worked on here; the
 Markdown and the board's standup say `(on NAME)` after the status, as the daily
 standup digest does. `--since` accepts `24h`, `7d`, `90m`, or an RFC3339

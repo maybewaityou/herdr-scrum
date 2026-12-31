@@ -28,10 +28,10 @@ use super::hub::{self, connection, lock_step, record_stop, refresh};
 use super::live_connection;
 use super::messages::Exchange;
 use super::messages::commits::tell_commits;
-use super::messages::stop::{end_unshared, give_up_all};
+use super::messages::stop::{end_all, end_unshared};
 use super::repo_board::{find_repo_board, git_root};
 use super::shared_boards::root_commit;
-use super::take_back::guard_nothing_here;
+use super::take_back::{guard_agents_stopped, guard_nothing_here};
 use super::worktree::main_checkout;
 use crate::config::Config;
 use crate::domain::{Board, HubLink, JoinedBoard};
@@ -565,19 +565,21 @@ fn choose<'a>(
 }
 
 /// Leave a joined board. What this computer had in its repository before is there again.
-/// Refused while this computer has an item of it, which its Main Machine waits for.
+/// Refused while this computer has an item of it, which its Main Machine waits for, or an agent
+/// that is still at work on one that was taken back.
 pub fn leave(store: &mut Store, joined: &JoinedBoard) -> anyhow::Result<()> {
     let (credentials, link) = connection(store)?;
     let hub = hub::hub(&credentials);
     if hub::is_revoked(Some(&link)) {
-        give_up_all(store)?;
+        end_all(store)?;
     } else {
         // Its Main Machine may have stopped sharing it, or be gone. If the Hub does not answer,
         // the board cannot be left either.
         let _ = end_unshared(store, &hub, &link.machine_id);
     }
     let refused = format!("board {} cannot be left yet", joined.slug);
-    guard_nothing_here(store, &refused, Some(&joined.hub_id))?;
+    guard_nothing_here(store, &refused, Some(joined))?;
+    guard_agents_stopped(store, &refused, Some(joined))?;
     match hub.leave_board(&joined.hub_id) {
         Ok(()) => {}
         // The Hub has done so when this computer was revoked.

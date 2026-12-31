@@ -11,7 +11,7 @@ use super::drafts;
 use super::forms::NoteAction;
 use super::keymap::KeyAction;
 use super::retro::ExistingDocument;
-use super::view::{ChatRole, Modal, scroll_by};
+use super::view::{ChatRole, Modal, SprintView, scroll_by};
 use crate::tui::ui::status_text;
 
 impl App {
@@ -93,7 +93,7 @@ impl App {
                 self.view.help_open = true;
                 self.view.help_scroll.set(0);
             }
-            KeyAction::Quit => self.should_quit = true,
+            KeyAction::Quit => self.leave_one_layer(),
             KeyAction::SprintStart => self.open_sprint_form(),
             KeyAction::SprintEdit => self.open_sprint_edit_form(),
             KeyAction::SprintClose => self.request_close_sprint(),
@@ -229,17 +229,16 @@ impl App {
 
     /// The planner is a full-screen mode; it owns every key while open.
     fn key_planner_preview(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.close_planner_preview();
+            return;
+        }
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
                 self.accept_planner_plan();
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
-                self.view.planner_preview = None;
-                self.view.planner.note(
-                    ChatRole::Info,
-                    status_text!("plan preview closed · refine it and generate the plan again"),
-                );
-            }
+            KeyCode::Char('n') | KeyCode::Char('N') => self.close_planner_preview(),
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
                 if let Some(preview) = &self.view.planner_preview {
                     scroll_by(&preview.scroll, -3);
@@ -252,6 +251,14 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn close_planner_preview(&mut self) {
+        self.view.planner_preview = None;
+        self.view.planner.note(
+            ChatRole::Info,
+            status_text!("plan preview closed · refine it and generate the plan again"),
+        );
     }
 
     fn key_planner(&mut self, code: KeyCode, modifiers: KeyModifiers) {
@@ -277,8 +284,12 @@ impl App {
     /// The help reference is modal: it owns every key while open so a
     /// stray shortcut cannot mutate the board behind it.
     fn key_help(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.view.help_open = false;
+            return;
+        }
         match code {
-            KeyCode::Esc | KeyCode::Char('q') => self.view.help_open = false,
             KeyCode::Up | KeyCode::Char('k') => scroll_by(&self.view.help_scroll, -1),
             KeyCode::Down | KeyCode::Char('j') => scroll_by(&self.view.help_scroll, 1),
             KeyCode::PageUp => scroll_by(&self.view.help_scroll, -10),
@@ -295,28 +306,23 @@ impl App {
     }
 
     fn key_burndown(&mut self, code: KeyCode) {
-        match code {
-            KeyCode::Esc | KeyCode::Char('q') => {
-                self.view.burndown = None;
-                self.view.info(status_text!("burndown closed"));
-            }
-            _ => {}
+        if code == KeyCode::Esc || self.view.keymap.is_quit(code) {
+            self.view.burndown = None;
+            self.view.info(status_text!("burndown closed"));
         }
     }
 
     fn key_cfd(&mut self, code: KeyCode) {
-        match code {
-            KeyCode::Esc | KeyCode::Char('q') => {
-                self.view.cfd = None;
-                self.view.info(status_text!("cfd closed"));
-            }
-            _ => {}
+        if code == KeyCode::Esc || self.view.keymap.is_quit(code) {
+            self.view.cfd = None;
+            self.view.info(status_text!("cfd closed"));
         }
     }
 
     fn key_swimlane(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
         match code {
-            KeyCode::Esc | KeyCode::Char('q') => {
+            _ if quit || code == KeyCode::Esc => {
                 self.view.swimlane = None;
                 self.view.info(status_text!("swimlane closed"));
             }
@@ -330,6 +336,13 @@ impl App {
     }
 
     fn key_standup(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        if code == KeyCode::Esc || quit || code == KeyCode::Char('t') {
+            if self.view.standup.take().is_some() {
+                self.view.info(status_text!("standup closed"));
+            }
+            return;
+        }
         if matches!(code, KeyCode::Char('w')) && self.guard_on_main_machine() {
             return;
         }
@@ -337,10 +350,6 @@ impl App {
             return;
         };
         match code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('t') => {
-                self.view.standup = None;
-                self.view.info(status_text!("standup closed"));
-            }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => scroll_by(&standup.scroll, -3),
             KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => scroll_by(&standup.scroll, 3),
             KeyCode::Home => standup.scroll.set(0),
@@ -353,14 +362,17 @@ impl App {
     /// The detail overlay is read-only, so it only needs closing and
     /// scrolling; nothing behind it can be mutated.
     fn key_item_detail(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        let quit = self.view.keymap.is_quit(code);
+        if code == KeyCode::Esc || quit || code == KeyCode::Enter {
+            if self.view.item_detail.take().is_some() {
+                self.view.info(status_text!("details closed"));
+            }
+            return;
+        }
         let Some(detail) = &self.view.item_detail else {
             return;
         };
         match code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
-                self.view.item_detail = None;
-                self.view.info(status_text!("details closed"));
-            }
             KeyCode::Up | KeyCode::Char('k') => scroll_by(&detail.scroll, -1),
             KeyCode::Down | KeyCode::Char('j') => scroll_by(&detail.scroll, 1),
             KeyCode::PageUp => scroll_by(&detail.scroll, -10),
@@ -382,14 +394,17 @@ impl App {
     }
 
     fn key_prompt_preview(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        if code == KeyCode::Esc || quit || code == KeyCode::Enter {
+            if self.view.prompt_preview.take().is_some() {
+                self.view.info(status_text!("dry run preview closed"));
+            }
+            return;
+        }
         let Some(preview) = &self.view.prompt_preview else {
             return;
         };
         match code {
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
-                self.view.prompt_preview = None;
-                self.view.info(status_text!("dry run preview closed"));
-            }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => scroll_by(&preview.scroll, -3),
             KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => scroll_by(&preview.scroll, 3),
             KeyCode::Home => preview.scroll.set(0),
@@ -398,11 +413,13 @@ impl App {
     }
 
     fn key_sprint_history(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        if code == KeyCode::Esc || quit || code == KeyCode::Char('V') {
+            self.view.sprint_history = None;
+            self.view.info(status_text!("sprint history closed"));
+            return;
+        }
         match code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('V') => {
-                self.view.sprint_history = None;
-                self.view.info(status_text!("sprint history closed"));
-            }
             KeyCode::Up | KeyCode::Char('k') => self.select_sprint_view(-1),
             KeyCode::Down | KeyCode::Char('j') => self.select_sprint_view(1),
             KeyCode::Enter => self.apply_sprint_history_selection(),
@@ -442,13 +459,7 @@ impl App {
         }
 
         match code {
-            KeyCode::Esc if !self.view.marked.is_empty() => {
-                self.view.marked.clear();
-                self.view.info(status_text!("selection cleared"));
-            }
-            KeyCode::Esc if !self.view.filter.is_empty() => self.view.clear_filter(),
-            KeyCode::Esc if self.view.expanded_column().is_some() => self.view.collapse_columns(),
-            KeyCode::Esc => self.should_quit = true,
+            KeyCode::Esc => self.leave_one_layer(),
             KeyCode::Char('z') if modifiers.contains(KeyModifiers::CONTROL) => {
                 self.undo_last_move()
             }
@@ -473,6 +484,24 @@ impl App {
                 self.view.step_in_column(self.view.selected_col, 1);
             }
             _ => {}
+        }
+    }
+
+    /// `Esc` and the quit key step back one layer at a time; only the outermost one
+    /// quits. The marks, filter and expanded column go first, then a closed sprint that
+    /// the sprint history shows, and then the board itself.
+    fn leave_one_layer(&mut self) {
+        if !self.view.marked.is_empty() {
+            self.view.marked.clear();
+            self.view.info(status_text!("selection cleared"));
+        } else if !self.view.filter.is_empty() {
+            self.view.clear_filter();
+        } else if self.view.expanded_column().is_some() {
+            self.view.collapse_columns();
+        } else if self.view.viewing_closed_sprint() {
+            self.show_sprint_view(SprintView::CurrentWork);
+        } else {
+            self.should_quit = true;
         }
     }
 
@@ -503,7 +532,8 @@ impl App {
     }
 
     fn key_sprint_review(&mut self, code: KeyCode) {
-        if matches!(code, KeyCode::Char('a' | 'w')) && self.guard_on_main_machine() {
+        let quit = self.view.keymap.is_quit(code);
+        if matches!(code, KeyCode::Char('a' | 'w')) && !quit && self.guard_on_main_machine() {
             return;
         }
         let Some(view) = &mut self.view.sprint_review else {
@@ -533,7 +563,12 @@ impl App {
             return;
         }
         if view.existing.is_some() {
-            if let Some(answer) = ExistingDocument::from_key(code) {
+            let answer = if quit {
+                Some(ExistingDocument::Undecided)
+            } else {
+                ExistingDocument::from_key(code)
+            };
+            if let Some(answer) = answer {
                 view.existing = None;
                 match answer {
                     ExistingDocument::Overwrite => self.write_sprint_review(true),
@@ -543,8 +578,9 @@ impl App {
             }
             return;
         }
+        let close = code == KeyCode::Esc || quit || code == KeyCode::Char('I');
         match code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('I') => {
+            _ if close => {
                 self.finish_sprint_review(status_text!("sprint review closed"), None);
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => scroll_by(&view.scroll, -3),
@@ -796,6 +832,233 @@ mod tests {
         assert!(!app.should_quit);
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn q_steps_back_the_same_layers_as_esc_before_it_quits() {
+        let mut app = filtered_app();
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.view.marked.len(), 1);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Backlog))
+        );
+
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(app.view.marked.is_empty());
+        assert_eq!(app.view.filter, "target");
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Backlog))
+        );
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(app.view.filter.is_empty());
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Backlog))
+        );
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(app.view.expanded_column(), None);
+        assert!(app.view.hidden_columns().is_empty());
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn q_and_esc_go_back_to_current_work_from_a_closed_sprint() {
+        for key in [KeyCode::Char('q'), KeyCode::Esc] {
+            let mut app = test_app();
+            let sprint = app
+                .store
+                .start_sprint(app.board.id, "s1", 7, Some("ship"))
+                .expect("sprint");
+            let item = app
+                .store
+                .create_item(app.board.id, &sample_new_item("in sprint"), Some(sprint.id))
+                .expect("item");
+            app.store.close_sprint(app.board.id).expect("close");
+            app.reload();
+            app.handle_key(KeyCode::Char('V'), KeyModifiers::NONE);
+            app.handle_key(KeyCode::Down, KeyModifiers::NONE);
+            app.handle_key(KeyCode::Down, KeyModifiers::NONE);
+            app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(app.view.sprint_view, SprintView::Sprint(sprint.id));
+            assert!(app.view.viewing_closed_sprint());
+
+            app.handle_key(key, KeyModifiers::NONE);
+            assert_eq!(app.view.sprint_view, SprintView::CurrentWork);
+            assert!(!app.should_quit, "{key:?}");
+            assert_eq!(app.view.status, "viewing: Current work");
+            assert!(app.view.items.iter().any(|it| it.key == item.key));
+
+            app.handle_key(key, KeyModifiers::NONE);
+            assert!(app.should_quit, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn q_is_a_letter_while_typing_a_filter() {
+        let mut app = test_app();
+        app.handle_key(KeyCode::Char('/'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(app.view.filter_mode);
+        assert_eq!(app.view.filter, "q");
+        assert!(!app.should_quit);
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(app.view.filter, "qq");
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.view.filter_mode);
+        assert_eq!(app.view.filter, "qq");
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(app.view.filter, "");
+        assert!(!app.should_quit);
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn the_quit_key_can_be_changed_and_steps_back_like_esc() {
+        let mut app = filtered_app();
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        let keys = [("quit".to_string(), "x".to_string())];
+        app.view.keymap = Keymap::from_config(&keys.into());
+
+        // q is no longer the quit key.
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(app.view.marked.len(), 1);
+        assert_eq!(app.view.filter, "target");
+        assert!(!app.should_quit);
+
+        for step in 0..4 {
+            app.handle_key(KeyCode::Char('x'), KeyModifiers::NONE);
+            match step {
+                0 => {
+                    assert!(app.view.marked.is_empty());
+                    assert_eq!(app.view.filter, "target");
+                    assert_eq!(
+                        app.view.expanded_column(),
+                        Some(BoardColumn::Status(Status::Backlog))
+                    );
+                    assert!(!app.should_quit);
+                }
+                1 => {
+                    assert!(app.view.filter.is_empty());
+                    assert_eq!(
+                        app.view.expanded_column(),
+                        Some(BoardColumn::Status(Status::Backlog))
+                    );
+                    assert!(!app.should_quit);
+                }
+                2 => {
+                    assert_eq!(app.view.expanded_column(), None);
+                    assert!(!app.should_quit);
+                }
+                _ => assert!(app.should_quit),
+            }
+        }
+    }
+
+    #[test]
+    fn q_is_no_other_action_when_the_quit_key_is_something_else() {
+        let keys = [
+            ("quit".to_string(), "x".to_string()),
+            ("new_item".to_string(), "q".to_string()),
+        ];
+        let keymap = Keymap::from_config(&keys.into());
+
+        // On the board q is the action the user gave it.
+        let mut app = test_app();
+        app.view.keymap = keymap.clone();
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+        assert!(!app.should_quit);
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.active_modal(), None);
+
+        // A confirmation only listens to its own keys and to the configured quit key.
+        app.view.pending_done = Some("S-1".to_string());
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(app.view.pending_done.as_deref(), Some("S-1"));
+        assert!(!app.should_quit);
+        app.handle_key(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert_eq!(app.view.pending_done, None);
+        assert_eq!(app.view.status, "done cancelled");
+        assert!(!app.should_quit);
+
+        // An action bound to q works in an overlay where q used to close it.
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("one"), None)
+            .expect("item");
+        app.reload();
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.view.item_detail.is_some());
+        let keys = [
+            ("quit".to_string(), "x".to_string()),
+            ("reload".to_string(), "q".to_string()),
+        ];
+        app.view.keymap = Keymap::from_config(&keys.into());
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(
+            app.view.item_detail.is_some(),
+            "q reloads instead of closing"
+        );
+        assert!(!app.should_quit);
+        app.handle_key(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert!(app.view.item_detail.is_none());
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn the_quit_key_is_a_letter_in_forms_and_esc_keeps_its_reminder() {
+        let keys = [("quit".to_string(), "x".to_string())];
+        let mut app = test_app();
+        app.view.keymap = Keymap::from_config(&keys.into());
+        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert_eq!(app.view.new_item.as_ref().expect("form").title, "qx");
+        assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+        assert!(!app.view.asks_to_discard);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.active_modal(), Some(Modal::NewItem));
+        assert!(app.view.asks_to_discard);
+        assert_eq!(app.view.new_item.as_ref().expect("form").title, "qx");
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.active_modal(), None);
+        assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn q_answers_no_in_a_dialog_without_going_a_layer_further() {
+        let mut app = test_app();
+        app.view.pending_done = Some("S-1".to_string());
+        app.view.help_open = true;
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(!app.view.help_open);
+        assert_eq!(app.view.pending_done.as_deref(), Some("S-1"));
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(app.view.pending_done, None);
+        assert_eq!(app.view.status, "done cancelled");
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Char('q'), KeyModifiers::NONE);
         assert!(app.should_quit);
     }
 

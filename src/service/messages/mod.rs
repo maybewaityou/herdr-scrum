@@ -130,7 +130,7 @@ pub(super) struct Exchange<'a> {
     pub credentials: &'a Credentials,
     /// The id of this Machine.
     pub me: &'a str,
-    config: &'a Config,
+    pub config: &'a Config,
     handler: &'a dyn Handler,
     files: Files,
     /// When the Hub was last asked for messages.

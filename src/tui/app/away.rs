@@ -77,17 +77,21 @@ impl App {
     }
 
     pub(super) fn key_away(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
         let Some(dialog) = &self.view.away else {
             return;
         };
         let name = dialog.plan.machine.clone();
+        if quit || matches!(code, KeyCode::Char('n' | 'N') | KeyCode::Esc) {
+            // What the question was asked from is still open.
+            self.view.away = None;
+            return;
+        }
         match code {
             KeyCode::Char('y' | 'Y') => self.send_away(&name, false),
             KeyCode::Char('k' | 'K') if dialog.plan.hands_over() => {
                 self.send_away(&name, true);
             }
-            // What the question was asked from is still open.
-            KeyCode::Char('n' | 'N') | KeyCode::Esc => self.view.away = None,
             KeyCode::Up => scroll_by(&dialog.scroll, -1),
             KeyCode::Down => scroll_by(&dialog.scroll, 1),
             KeyCode::PageUp => scroll_by(&dialog.scroll, -10),

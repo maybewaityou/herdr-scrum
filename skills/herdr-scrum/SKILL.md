@@ -806,6 +806,13 @@ herdr-scrum item show S-12 --json \
   | jq '.events[] | select(.kind == "rework_requested" or .kind == "auto_rework_requested") | .note'
 ```
 
+A returned item shows `↩` in In Progress and Blocked, and the latest return (who returned it,
+when, which time, and the whole reason) above the description in the details until it is
+Done. `item show --json` → `rework` is the latest return since the item was last accepted, or
+`null`: `at`, `by`, `kind` (`review`, `checks`, `merge`, `human`, or `null` for an old
+record), `reason` and `count`. Moving an item back to In Progress with `item move` is not a
+Rework.
+
 When the user asks you to return an item, use one command instead of a move plus a
 prompt, and pass a longer reason on stdin:
 
@@ -946,6 +953,7 @@ machine-readable view.
 | Is a report from another machine waiting, and why? | `item show S-12 --json` → `arrived_report` |
 | Request a review | `item review start S-12 --json` |
 | Return for Rework | `item rework S-12 "reason" --json` |
+| Was it returned, and why? | `item show S-12 --json` → `rework` (`at`, `by`, `kind`, `reason`, `count`) |
 | Test for a review (reviewer) | `item review test S-12 --token ... -- cargo test` |
 | Record a review verdict | `item review finish S-12 --verdict approved --token ...` |
 | Inspect finalize | `item finalize show S-12 --json` |

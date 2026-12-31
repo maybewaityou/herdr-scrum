@@ -23,10 +23,10 @@ use super::{PendingOperation, SpawnKind};
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
-    DodStatus, EventKind, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine,
-    Message, OpenCheck, Presence, ProgressBar, QueuedStart, ReviewStages, ReviewState, ScrumEvent,
-    SharedBoard, Sprint, SprintProgress, SprintSnapshot, Status, Steps, markdown_excerpt,
-    markdown_plain,
+    CurrentRework, DodStatus, EventKind, FollowUp, HubLink, Item, ItemEvent, ItemFinalize,
+    ItemReview, Machine, Message, OpenCheck, Presence, ProgressBar, QueuedStart, ReviewStages,
+    ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress, SprintSnapshot, Status, Steps,
+    markdown_excerpt, markdown_plain,
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
@@ -536,6 +536,8 @@ pub struct CardMore {
     pub report: Option<String>,
     /// The first paragraph of the Reviewer's note without Markdown marks.
     pub review: Option<String>,
+    /// The first line of the latest Rework's reason.
+    pub rework: Option<String>,
 }
 
 /// The reason why an item is Blocked, as the last event that blocked it says.
@@ -644,6 +646,9 @@ pub struct BoardView {
     /// The last event that blocked each item of the Blocked column, per item id, read with
     /// the board. Items whose current block has no reason are not among them.
     pub blocked_reasons: HashMap<i64, ItemEvent>,
+    /// The latest Rework since each item was last accepted, and how many there were, per
+    /// item id, read with the board in one query.
+    pub reworks: HashMap<i64, CurrentRework>,
     /// What the cards of an expanded column show in addition, per item id. Built from what
     /// the board has read, so that drawing does not read anything again.
     pub card_more: HashMap<i64, CardMore>,
@@ -1022,6 +1027,15 @@ impl BoardView {
         }
     }
 
+    /// Whether the board shows a sprint that is over, chosen from the sprint history.
+    /// Going back one layer from it returns to the Current work.
+    pub fn viewing_closed_sprint(&self) -> bool {
+        matches!(self.sprint_view, SprintView::Sprint(_))
+            && self
+                .viewed_sprint()
+                .is_none_or(|sprint| sprint.state.is_finished())
+    }
+
     /// Whether an item depends on the other one directly.
     pub fn depends_on(&self, item_id: i64, blocker_id: i64) -> bool {
         let blockers = self.dependencies.get(&item_id);
@@ -1387,6 +1401,10 @@ impl BoardView {
                 .filter(|review| review.state != ReviewState::Cancelled)
                 .and_then(|review| review.note.as_deref())
                 .and_then(markdown_excerpt);
+            let rework = self.reworks.get(&item.id).and_then(|current| {
+                let line = current.latest.reason.trim().lines().next()?.trim();
+                (!line.is_empty()).then(|| line.to_string())
+            });
             more.insert(
                 item.id,
                 CardMore {
@@ -1398,6 +1416,7 @@ impl BoardView {
                     blocked,
                     report,
                     review,
+                    rework,
                 },
             );
         }

@@ -74,15 +74,17 @@ impl App {
     }
 
     pub(super) fn key_follow_ups(&mut self, code: KeyCode) {
-        if matches!(code, KeyCode::Char('n' | 'x')) && self.guard_on_main_machine() {
+        let quit = self.view.keymap.is_quit(code);
+        if matches!(code, KeyCode::Char('n' | 'x')) && !quit && self.guard_on_main_machine() {
             return;
         }
         let Some(list) = &mut self.view.follow_up_list else {
             return;
         };
         list.message = None;
+        let close = quit || code == KeyCode::Esc || code == KeyCode::Char('O');
         match code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('O') => {
+            _ if close => {
                 self.view.follow_up_list = None;
             }
             KeyCode::Up | KeyCode::Char('k') => self.select_follow_up(-1),

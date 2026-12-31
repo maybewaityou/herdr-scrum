@@ -924,6 +924,8 @@ mod tests {
             unmerged_base: None,
             by: ReworkBy::Human,
             reason: "No test for\n\n## What went well\n- the timeout",
+            kind: None,
+            agent_kind: None,
         };
         store
             .rework_item(board.id, "S-1", rework, None)

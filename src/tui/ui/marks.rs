@@ -5,7 +5,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 
 use super::i18n::tr;
-use super::theme::{accent, gray, green, machine_colors, yellow};
+use super::theme::{accent, gray, green, machine_colors, red, yellow};
 use crate::domain::Difficulty;
 
 /// A mark of a card. The symbol is one cell wide in every font, unlike an emoji or a logo.
@@ -27,6 +27,8 @@ pub(super) const GOAL: Mark = Mark::new("◎ ", accent, "serves the Sprint Goal"
 /// Stands before the name of a Machine. On a card it has the colour of that one.
 pub(super) const MACHINE: Mark = Mark::new("▣ ", || machine_colors()[0], "machine");
 pub(super) const NEEDS_YOU: Mark = Mark::new("⚠ ", yellow, "needs you");
+/// The item was returned for Rework and is being worked on again.
+pub(super) const REWORK: Mark = Mark::new("↩ ", red, "returned for Rework");
 
 /// The kinds of agents that have a mark of their own. On a card it has the colour of what the
 /// agent is doing, and this one if nobody knows that.
@@ -92,7 +94,7 @@ pub(super) fn all_marks() -> [Vec<Mark>; 3] {
     let difficulties = Difficulty::ALL.map(difficulty_mark).into_iter();
     [
         vec![MARKED, WAITS, GOAL],
-        difficulties.chain([MACHINE, NEEDS_YOU]).collect(),
+        difficulties.chain([MACHINE, NEEDS_YOU, REWORK]).collect(),
         AGENTS.into_iter().chain([OTHER_AGENT]).collect(),
     ]
 }
@@ -104,7 +106,7 @@ mod tests {
     /// What the code of the cards has besides marks: punctuation, the bar, the selected card,
     /// the lower border of a column and the Product Goal in the header. `●` stands before what
     /// an agent is doing if nobody knows its kind, and the word behind it says all there is.
-    const NO_MARKS: &str = "·→━─▸↑↓◆●";
+    const NO_MARKS: &str = "·→━─▸↑↓◆●×";
 
     #[test]
     fn the_help_explains_every_mark_in_the_code_of_the_cards() {

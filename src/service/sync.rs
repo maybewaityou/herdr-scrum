@@ -10,8 +10,8 @@ use anyhow::Context;
 
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, Board, CheckState, Item, ItemFinalize, Message,
-    OpenCheck, Status,
+    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, Board, Item, ItemFinalize, Message, OpenCheck,
+    Status,
 };
 use crate::herdr::{Agent, Herdr};
 use crate::service::agent_tests;
@@ -19,6 +19,7 @@ use crate::service::auto_review;
 use crate::service::live_connection;
 use crate::service::refresh_item_badges;
 use crate::service::sessions::gone_sessions;
+use crate::service::shown_agents;
 use crate::service::steps_back;
 use crate::store::{AgentStateUpdate, AgentSyncChange, RecordedAgent, Store, StoreError};
 
@@ -235,6 +236,7 @@ fn apply(
     };
     let checks = steps_back::open_checks(store, config)?;
     let mut is_news = store.tell_agent_states(board.id, updates, &checks)?;
+    shown_agents::record(store, board, updates)?;
     for session in gone {
         let items = store.apply_gone_session(board.id, session)?;
         changes.items.extend(items);
@@ -292,28 +294,20 @@ pub fn refresh_changed_badges(
 ///
 /// An item whose agent is in another session has no status here, just like one whose agent
 /// is gone: the agent with the same pane id is somebody else's.
+///
+/// In the copy of a board, it is what its Main Machine has written down about its own agents. The
+/// `agents` of this computer are not theirs then, even if they have the same panes.
 pub fn agent_statuses(
     store: &Store,
     board: &Board,
     agents: &[Agent],
 ) -> Result<HashMap<i64, String>, StoreError> {
-    let by_pane: HashMap<&str, &str> = agents
-        .iter()
-        .filter_map(|agent| Some((agent.pane_id.as_deref()?, agent.agent_status.as_deref()?)))
-        .collect();
-    let panes = store.panes_in_this_session(board.id)?.into_iter();
-    let here =
-        panes.filter_map(|(item_id, pane)| Some((item_id, by_pane.get(&*pane)?.to_string())));
-    let elsewhere = store.told_agent_statuses(board.id)?;
-    let mut statuses: HashMap<i64, String> = here.chain(elsewhere).collect();
-    for (item_id, round) in store.agents_waiting_for_checks(board.id, &states(agents))? {
-        if let Some(status) = statuses.get_mut(&item_id)
-            && auto_review::is_running(store, round.id)
-        {
-            let waits = round.state == CheckState::Pending;
-            *status = if waits { AGENT_QUEUED } else { AGENT_CHECKING }.to_string();
-        }
-    }
+    let mut statuses = if store.is_copy() {
+        store.shown_agent_statuses(board.id)?
+    } else {
+        statuses_here(store, board, agents)?
+    };
+    statuses.extend(store.told_agent_statuses(board.id)?);
     for (item_id, dispatch) in store.open_dispatches(board.id)? {
         if let Some(check) = dispatch.check
             && let Some(status) = statuses.get_mut(&item_id)
@@ -324,6 +318,30 @@ pub fn agent_statuses(
                 OpenCheck::Running => AGENT_CHECKING,
             };
             *status = checking.to_string();
+        }
+    }
+    Ok(statuses)
+}
+
+/// [`agent_statuses`] of the items whose agents are in this Herdr session.
+fn statuses_here(
+    store: &Store,
+    board: &Board,
+    agents: &[Agent],
+) -> Result<HashMap<i64, String>, StoreError> {
+    let by_pane: HashMap<&str, &str> = agents
+        .iter()
+        .filter_map(|agent| Some((agent.pane_id.as_deref()?, agent.agent_status.as_deref()?)))
+        .collect();
+    let panes = store.panes_in_this_session(board.id)?.into_iter();
+    let mut statuses: HashMap<i64, String> = panes
+        .filter_map(|(item_id, pane)| Some((item_id, by_pane.get(&*pane)?.to_string())))
+        .collect();
+    for (item_id, round) in store.agents_waiting_for_checks(board.id, &states(agents))? {
+        if let Some(status) = statuses.get_mut(&item_id)
+            && auto_review::is_running(store, round.id)
+        {
+            *status = round.status_of_waiting_agent().to_string();
         }
     }
     Ok(statuses)

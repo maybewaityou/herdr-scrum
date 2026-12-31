@@ -14,10 +14,12 @@ use super::boards::work_elsewhere;
 use super::details::format_timestamp;
 use super::glide::{GlidingCard, mark_landed, take_gliding};
 use super::help::key_label;
-use super::i18n::{agent_status_label, cycle_label, fill, lasted_label, tr, translate};
+use super::i18n::{
+    agent_status_label, cycle_label, fill, lasted_label, rework_kind_label, tr, translate,
+};
 use super::joined::{copy_is_current, joined_label, joined_problem};
 use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
-use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, WAITS, agent_mark, difficulty_mark};
+use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, REWORK, WAITS, agent_mark, difficulty_mark};
 use super::theme::{
     accent, bar_color, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
     red, yellow,
@@ -27,8 +29,9 @@ use super::{fit_count, fit_line, pending_label, points_label, selection_style, s
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AGENT_CHECKING, AGENT_QUEUED, AgentStatus, AheadState, CheckRound, CheckState, Completion,
-    FinalizeState, Item, ItemFinalize, OpenCheck, PreparedAhead, Presence, ProgressBar,
-    QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState, Status,
+    CurrentRework, FinalizeState, Item, ItemFinalize, OpenCheck, PreparedAhead, Presence,
+    ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState,
+    Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -677,8 +680,10 @@ fn card_in(
         hanging(first, further, &text, style, width)
     };
     let room = width.saturating_sub(indent.len());
+    let rework = card_rework(view, item, room);
     let states = machine
         .into_iter()
+        .chain(rework)
         .chain(card_warnings(view, item))
         .chain(card_now(view, item, room))
         .chain(card_agent(view, item, room));
@@ -746,7 +751,8 @@ fn agent_is_known(view: &BoardView, item: &Item) -> bool {
             presence(&dispatch.machine),
             Some(Presence::Here | Presence::Online)
         ),
-        // Its agent is in this Herdr session. But the card can say that its Machine is offline.
+        // Its agent is on the Main Machine, in this Herdr session or as the copy says. But the card
+        // can say that its Machine is offline.
         None => {
             let machine = item.machine.as_deref();
             let machine = machine.filter(|_| item.is_being_worked_on());
@@ -784,6 +790,9 @@ fn card_more_lines(
             }
         }
         BoardColumn::Status(Status::InProgress) => {
+            if let Some(text) = &more.rework {
+                lines.extend(row("rework: ", text));
+            }
             if let Some((step, total)) = more.step {
                 let text = fill("step {} of {}", &[step.to_string(), total.to_string()]);
                 lines.extend(more_rows(indent, "", &text, style, style, width, 1));
@@ -793,12 +802,16 @@ fn card_more_lines(
             }
         }
         BoardColumn::Status(Status::Blocked) => {
+            if let Some(text) = &more.rework {
+                lines.extend(row("rework: ", text));
+            }
             if let Some(reason) = &more.blocked {
                 let message = reason.kind.and_then(|kind| kind.read_note(&reason.note));
                 let text = match message {
                     Some(message) => translate(&message),
                     None => reason.note.clone(),
                 };
+                let rows = if more.rework.is_some() { 2 } else { 3 };
                 lines.extend(more_rows(
                     indent,
                     "blocked: ",
@@ -806,7 +819,7 @@ fn card_more_lines(
                     style.fg(muted_text()),
                     style.fg(yellow()),
                     width,
-                    3,
+                    rows,
                 ));
             }
         }
@@ -1129,6 +1142,54 @@ fn agent_lines(
     let below = ["  ", ""].into_iter().find(|blank| fits(blank, status));
     lines.extend(below.map(|blank| (blank, status.to_string())));
     Some(lines)
+}
+
+/// The line that says an item was returned for Rework, in In Progress and Blocked.
+/// It is red like a rejected review, not yellow: the agent is at work on it, and
+/// nothing is asked of the human. It does not say that somebody is at work.
+fn card_rework(view: &BoardView, item: &Item, room: usize) -> Option<StateLine> {
+    if item.archived_at.is_some() || !matches!(item.status, Status::InProgress | Status::Blocked) {
+        return None;
+    }
+    let current = view.reworks.get(&item.id)?;
+    let room = room.saturating_sub(Span::raw(REWORK.symbol).width());
+    Some((
+        REWORK.symbol,
+        rework_label(current, room),
+        red(),
+        Pace::Unsaid,
+    ))
+}
+
+/// What a card says after `↩`: the count from the second return on and, while there
+/// is room, why it came back. In a narrow column the reason goes first, then the
+/// words get shorter, but no form cuts the count. An old record without a kind says
+/// no reason.
+fn rework_label(current: &CurrentRework, room: usize) -> String {
+    let count = current.count;
+    let reason = current.latest.kind.map(rework_kind_label);
+    let number = count.to_string();
+    let (full, bare, short) = match (count, reason) {
+        (1, Some(kind)) => (
+            fill("returned · {}", &[kind]),
+            tr("returned").to_string(),
+            tr("rework").to_string(),
+        ),
+        (1, None) => {
+            let bare = tr("returned").to_string();
+            (bare.clone(), bare, tr("rework").to_string())
+        }
+        (_, Some(kind)) => (
+            fill("returned {}× · {}", &[&number, kind]),
+            fill("returned {}×", &[&number]),
+            fill("{}×", &[&number]),
+        ),
+        (_, None) => {
+            let bare = fill("returned {}×", &[&number]);
+            (bare.clone(), bare, fill("{}×", &[&number]))
+        }
+    };
+    fitting_form(room, [full, bare, short])
 }
 
 /// What a card says right below its title, before anything else: what needs the
@@ -1907,8 +1968,8 @@ pub(super) mod tests {
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
         AGENT_QUEUED, AgentRole, Assignment, AutoReviewStep, Difficulty, HubLink, ItemEvent,
-        ItemFinalize, ItemKind, Message, OpenCheck, ReviewStages, ReviewState, Sprint, SprintState,
-        StageState, Status, Steps, StopCause, Waiting,
+        ItemFinalize, ItemKind, Message, OpenCheck, ReviewStages, ReviewState, Rework, ReworkBy,
+        ReworkKind, Sprint, SprintState, StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -6452,6 +6513,7 @@ pub(super) mod tests {
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Blocked),
                 note: Some("waiting for the API key".to_string()),
+                rework: None,
             },
         );
         view.completions.insert(
@@ -6780,6 +6842,7 @@ pub(super) mod tests {
                     from_status: Some(Status::InProgress),
                     to_status: Some(Status::Blocked),
                     note: Some("agent blocked".to_string()),
+                    rework: None,
                 },
             );
             view.refresh_card_more();
@@ -6932,5 +6995,342 @@ pub(super) mod tests {
         assert_eq!(column, 0);
         view.select(column, row);
         assert_eq!(&view.items_in_column(0)[row].key, key);
+    }
+    /// A board whose only item is returned for Rework with `kind`.
+    fn returned(
+        status: Status,
+        by: ReworkBy,
+        kind: Option<ReworkKind>,
+        agent_kind: Option<&str>,
+        count: usize,
+    ) -> BoardView {
+        let mut view = sample_view();
+        view.items[0].status = status;
+        view.reworks.insert(
+            1,
+            CurrentRework {
+                latest: Rework {
+                    at: "2026-12-26T10:00:00Z".to_string(),
+                    by,
+                    kind,
+                    agent_kind: agent_kind.map(str::to_string),
+                    reason: "缺少测试\n第二行".to_string(),
+                },
+                count,
+            },
+        );
+        view
+    }
+
+    #[test]
+    fn a_returned_card_names_the_kind_and_the_count() {
+        let auto = ReworkBy::AutomaticReview;
+        let human = ReworkBy::Human;
+        let cases = [
+            (
+                Locale::En,
+                ReworkKind::Review,
+                auto,
+                Some("claude"),
+                1,
+                "    ↩ returned · review",
+            ),
+            (
+                Locale::En,
+                ReworkKind::Checks,
+                auto,
+                None,
+                1,
+                "    ↩ returned · checks",
+            ),
+            (
+                Locale::En,
+                ReworkKind::Merge,
+                auto,
+                None,
+                1,
+                "    ↩ returned · merge",
+            ),
+            (
+                Locale::En,
+                ReworkKind::Human,
+                human,
+                None,
+                1,
+                "    ↩ returned · by you",
+            ),
+            (
+                Locale::En,
+                ReworkKind::Merge,
+                auto,
+                None,
+                2,
+                "    ↩ returned 2× · merge",
+            ),
+            (
+                Locale::Zh,
+                ReworkKind::Review,
+                auto,
+                Some("claude"),
+                1,
+                "    ↩ 已退回 · 审核未通过",
+            ),
+            (
+                Locale::Zh,
+                ReworkKind::Checks,
+                auto,
+                None,
+                1,
+                "    ↩ 已退回 · 校验未通过",
+            ),
+            (
+                Locale::Zh,
+                ReworkKind::Merge,
+                auto,
+                None,
+                1,
+                "    ↩ 已退回 · 合并失败",
+            ),
+            (
+                Locale::Zh,
+                ReworkKind::Human,
+                human,
+                None,
+                1,
+                "    ↩ 已退回 · 你退回的",
+            ),
+            (
+                Locale::Zh,
+                ReworkKind::Merge,
+                auto,
+                None,
+                2,
+                "    ↩ 第 2 次退回 · 合并失败",
+            ),
+        ];
+        for (locale, kind, by, agent_kind, count, expected) in cases {
+            TEST_LOCALE.set(Some(locale));
+            let view = returned(Status::InProgress, by, Some(kind), agent_kind, count);
+            assert_eq!(states(&view), [expected], "{locale:?} {kind:?} {count}");
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn an_old_return_without_a_kind_says_only_that_it_was_returned() {
+        let auto = ReworkBy::AutomaticReview;
+        let human = ReworkBy::Human;
+        for (locale, by, count, expected) in [
+            (Locale::En, human, 1, "    ↩ returned"),
+            (Locale::En, auto, 2, "    ↩ returned 2×"),
+            (Locale::Zh, human, 1, "    ↩ 已退回"),
+            (Locale::Zh, auto, 2, "    ↩ 第 2 次退回"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let view = returned(Status::InProgress, by, None, None, count);
+            assert_eq!(states(&view), [expected], "{locale:?} {by:?} {count}");
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_return_is_below_the_machine_and_above_the_agent() {
+        let mut view = assigned_cards(["mini", "m4-pro"]);
+        view.reworks.insert(
+            1,
+            CurrentRework {
+                latest: Rework {
+                    at: "2026-12-26T10:00:00Z".to_string(),
+                    by: ReworkBy::AutomaticReview,
+                    kind: Some(ReworkKind::Review),
+                    agent_kind: Some("claude".to_string()),
+                    reason: "no tests".to_string(),
+                },
+                count: 1,
+            },
+        );
+        let states = states(&view);
+        assert_eq!(
+            &states[..3],
+            ["    ▣ mini", "    ↩ returned · review", "    ● working"]
+        );
+    }
+
+    #[test]
+    fn a_return_is_on_the_card_only_while_the_item_is_worked_on_again() {
+        let auto = ReworkBy::AutomaticReview;
+        for status in Status::ALL {
+            let mut view = returned(status, auto, Some(ReworkKind::Review), Some("claude"), 1);
+            view.show_cancelled = true;
+            view.show_archived = true;
+            let is_returned = matches!(status, Status::InProgress | Status::Blocked);
+            let shown = states(&view).iter().any(|line| line.contains('↩'));
+            assert_eq!(shown, is_returned, "{status}");
+        }
+        // In Review it is still on its way there when its Reviewer waits, in Blocked.
+        let mut view = returned(Status::Review, auto, Some(ReworkKind::Review), None, 1);
+        view.items[0].waiting = Some(waits(AgentRole::Reviewer));
+        assert_eq!(view.items[0].column(), Status::Blocked);
+        assert!(states(&view).iter().all(|line| !line.contains('↩')));
+        // An archived item keeps its status but belongs to Archived.
+        let mut view = returned(Status::InProgress, auto, Some(ReworkKind::Review), None, 1);
+        view.show_archived = true;
+        view.items[0].archived_at = Some("2026-12-26T09:00:00Z".to_string());
+        assert!(states(&view).iter().all(|line| !line.contains('↩')));
+    }
+
+    #[test]
+    fn the_return_is_red_and_does_not_start_the_light() {
+        let mut view = returned(
+            Status::InProgress,
+            ReworkBy::AutomaticReview,
+            Some(ReworkKind::Review),
+            Some("claude"),
+            1,
+        );
+        view.animations = true;
+        view.steps.insert(1, Steps { done: 2, total: 5 });
+        let column = BoardColumn::Status(Status::InProgress);
+        let card = card_in(&view, column, false, false, &view.items[0], 60);
+        assert!(card.lit.is_none(), "the return alone lights nothing");
+        let line = card
+            .lines
+            .iter()
+            .find(|line| line.to_string().contains('↩'))
+            .expect("the return line");
+        let mark = line
+            .spans
+            .iter()
+            .find(|span| span.content.contains('↩'))
+            .expect("the mark");
+        assert_eq!(mark.style.fg, Some(red()));
+        assert_ne!(mark.style.fg, Some(yellow()));
+
+        // Its agent at work still does.
+        view.agent_status.insert(1, "working".to_string());
+        let card = card_in(&view, column, false, false, &view.items[0], 60);
+        assert!(card.lit.is_some());
+    }
+
+    #[test]
+    fn a_narrow_card_drops_the_reason_then_shortens_without_cutting_the_count() {
+        let auto = ReworkBy::AutomaticReview;
+        for (locale, width, expected) in [
+            (Locale::En, 25, "    ↩ returned 2× · merge"),
+            (Locale::En, 24, "    ↩ returned 2×"),
+            (Locale::En, 12, "  ↩ 2×"),
+            (Locale::Zh, 28, "    ↩ 第 2 次退回 · 合并失败"),
+            (Locale::Zh, 20, "    ↩ 第 2 次退回"),
+            (Locale::Zh, 10, "  ↩ 2 次"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let view = returned(Status::InProgress, auto, Some(ReworkKind::Merge), None, 2);
+            let lines = card_lines_in(
+                &view,
+                BoardColumn::Status(Status::InProgress),
+                false,
+                false,
+                &view.items[0],
+                width,
+            );
+            let line = lines
+                .iter()
+                .map(Line::to_string)
+                .find(|line| line.contains('↩'))
+                .expect("the return line");
+            assert_eq!(line, expected, "{locale:?}, {width}");
+            assert!(line.contains('2'), "{locale:?}, {width}: {line}");
+        }
+        // Whatever the width, the count is never cut in part.
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            let view = returned(Status::InProgress, auto, Some(ReworkKind::Merge), None, 2);
+            for width in 8..=40 {
+                let lines = card_lines_in(
+                    &view,
+                    BoardColumn::Status(Status::InProgress),
+                    false,
+                    false,
+                    &view.items[0],
+                    width,
+                );
+                let shown: String = lines.iter().map(Line::to_string).collect();
+                assert!(shown.contains('2'), "{locale:?}, {width}: {shown:?}");
+                assert!(shown.contains('↩'), "{locale:?}, {width}: {shown:?}");
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn an_expanded_card_adds_the_first_line_of_the_return_reason() {
+        for (locale, label) in [(Locale::En, "rework: "), (Locale::Zh, "退回：")] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = expanded_item_view(Status::InProgress);
+            view.reworks.insert(
+                1,
+                CurrentRework {
+                    latest: Rework {
+                        at: "2026-12-26T10:00:00Z".to_string(),
+                        by: ReworkBy::AutomaticReview,
+                        kind: Some(ReworkKind::Review),
+                        agent_kind: Some("claude".to_string()),
+                        reason: "缺少测试\n第二行".to_string(),
+                    },
+                    count: 1,
+                },
+            );
+            view.refresh_card_more();
+            let column = card_of(&view, Status::InProgress);
+            let inner = expanded_inner_width(&view, column);
+            view.expand_column(column);
+            let expanded: Vec<String> = expanded_card_lines(&view, column, 1)
+                .iter()
+                .map(Line::to_string)
+                .collect();
+            view.collapse_columns();
+            let base = base_card_lines(&view, column, 1, inner);
+            let extra = &expanded[base.len()..];
+            assert_eq!(extra[0], format!("    {label}缺少测试"), "{extra:?}");
+            assert_eq!(extra.len(), 3, "the return, the step and the acceptance");
+            assert!(
+                extra.iter().all(|line| !line.contains("第二行")),
+                "{extra:?}"
+            );
+        }
+        TEST_LOCALE.set(None);
+
+        // Blocked keeps its blocked reason, and the return comes first.
+        let mut view = expanded_item_view(Status::Blocked);
+        view.reworks.insert(
+            1,
+            CurrentRework {
+                latest: Rework {
+                    at: "2026-12-26T10:00:00Z".to_string(),
+                    by: ReworkBy::AutomaticReview,
+                    kind: Some(ReworkKind::Checks),
+                    agent_kind: None,
+                    reason: "tests failed".to_string(),
+                },
+                count: 1,
+            },
+        );
+        view.refresh_card_more();
+        let column = card_of(&view, Status::Blocked);
+        let inner = expanded_inner_width(&view, column);
+        view.expand_column(column);
+        let expanded: Vec<String> = expanded_card_lines(&view, column, 1)
+            .iter()
+            .map(Line::to_string)
+            .collect();
+        view.collapse_columns();
+        let base = base_card_lines(&view, column, 1, inner);
+        assert_eq!(
+            &expanded[base.len()..],
+            [
+                "    rework: tests failed",
+                "    blocked: waiting for the API key"
+            ]
+        );
     }
 }

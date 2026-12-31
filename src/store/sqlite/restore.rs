@@ -277,10 +277,16 @@ impl Store {
             let item_id = item_ids[&item.key];
             if let Some(events) = payload.events.get(&item.key) {
                 for event in events {
+                    let payload = event
+                        .rework
+                        .as_ref()
+                        .filter(|detail| detail.kind.is_some() || detail.agent_kind.is_some())
+                        .map(serde_json::to_string)
+                        .transpose()?;
                     tx.execute(
                         "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note,
-                                                 announced_at, by_human)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, ?7)",
+                                                 payload_json, announced_at, by_human)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?2, ?8)",
                         params![
                             item_id,
                             event.at,
@@ -288,6 +294,7 @@ impl Store {
                             event.from_status.map(Status::as_str),
                             event.to_status.map(Status::as_str),
                             event.note,
+                            payload,
                             by_human(event)
                         ],
                     )?;

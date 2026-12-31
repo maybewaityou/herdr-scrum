@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::{AGENT_CHECKING, AGENT_QUEUED};
+
 /// Lifecycle of one check round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,7 +71,8 @@ pub struct CheckRound {
     pub note: Option<String>,
     pub finished_at: Option<String>,
     /// How many runs are before this one in the Check Queue of this computer, those that go on
-    /// included. `None` unless it waits there. The database does not know it.
+    /// included. `None` unless it waits there. Of the databases, only the copy of a board knows it,
+    /// which has it from the Main Machine.
     pub ahead: Option<u32>,
 }
 
@@ -99,6 +102,14 @@ impl CheckRound {
             CheckState::Pending => self.opened_at.is_some(),
             CheckState::Running => true,
             CheckState::Passed | CheckState::Failed | CheckState::Cancelled => false,
+        }
+    }
+
+    /// How an agent is that has ended its turn only until this round is through.
+    pub fn status_of_waiting_agent(&self) -> &'static str {
+        match self.state {
+            CheckState::Pending => AGENT_QUEUED,
+            _ => AGENT_CHECKING,
         }
     }
 

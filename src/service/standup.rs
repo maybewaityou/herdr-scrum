@@ -384,6 +384,7 @@ mod tests {
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Review),
                 note: None,
+                rework: None,
             }],
         )]);
 
@@ -434,6 +435,7 @@ mod tests {
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Review),
                 note: None,
+                rework: None,
             }],
         )]);
 
