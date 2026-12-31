@@ -8,12 +8,22 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- While somebody is at work on an item, a short light moves over the progress bar on its card, from
+  left to right every two seconds: as far as the step that is being done, or over the whole bar if
+  the steps are unknown. It goes by what the card says, so it moves while the agent is `working` and
+  during the checks, the review and the merge. It does not move in a queue, while the item waits
+  for you, when the agent has stopped or its machine is offline, or on the board of another machine
+  that is not updated any more. Only the colours change, and the board is drawn ten times a second
+  only while such a bar is on the screen. In GNU Screen, and in a terminal that does not say
+  that it shows all colours, the bars have colours of its palette, so that the light can be seen
+  there too.
+  `[ui] animations = false` turns it off as well.
 - When an item goes to another column, its card glides there on a flat curve in about half a
   second and is highlighted for a second, whoever has moved it: you, an agent, Automatic Review,
   another machine, or a new copy of a joined board. Keys, clicks and the selection go by the new
   places at once. At most three cards glide at the same time. `[ui] animations = false` turns it
-  off without reopening the board. The board draws more often only while a card is on its way,
-  and terminals that know synchronized output show each frame as a whole.
+  off without reopening the board. The board draws more often for it only while a card is on its
+  way, and terminals that know synchronized output show each frame as a whole.
 - With `[finalize] prepare_ahead = true`, the next item of the merge queue is prepared while one
   is still being merged: a second finalizer merges and tests it on top of that one. When the first
   item is merged and the Base Branch has nothing else that is new, the next one is merged right

@@ -188,6 +188,19 @@ impl ProgressBar {
             }
         }
     }
+
+    /// Over how many of `cells` the light goes while somebody is at work: over what is done and
+    /// the step after that, which counts as at least three cells. If nobody knows the steps, it
+    /// goes over all of them.
+    pub fn light_end(self, cells: usize) -> usize {
+        match self {
+            ProgressBar::Unknown | ProgressBar::Done { total: 0, .. } => cells,
+            ProgressBar::Done { total, .. } => {
+                let step = cells.div_ceil(total as usize).max(3);
+                (self.full_cells(cells) + step).min(cells)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -352,5 +365,34 @@ mod tests {
             }
         }
         assert_eq!(ProgressBar::Unknown.full_cells(10), 0);
+    }
+
+    #[test]
+    fn the_light_goes_as_far_as_the_step_that_is_being_done() {
+        let end = |done, total, cells| ProgressBar::Done { done, total }.light_end(cells);
+        // 4/6 on 20 cells: 13 are full, one step is 4 cells.
+        assert_eq!(end(4, 6, 20), 17);
+        // 3/5 on 20 cells: 12 are full, one step is 4 cells.
+        assert_eq!(end(3, 5, 20), 16);
+        // Of many steps, one would be hard to see.
+        assert_eq!(end(19, 100, 20), 7);
+        assert_eq!(end(0, 100, 20), 3);
+        // It never goes beyond the bar.
+        assert_eq!(end(5, 5, 20), 20);
+        assert_eq!(end(4, 6, 4), 4);
+        assert_eq!(ProgressBar::Unknown.light_end(20), 20);
+        for total in 1..=Steps::MOST {
+            for cells in 4..=60 {
+                for done in 0..total {
+                    let end = end(done, total, cells);
+                    let next = ProgressBar::Done {
+                        done: done + 1,
+                        total,
+                    };
+                    let next = next.full_cells(cells);
+                    assert!((next..=cells).contains(&end), "{done}/{total} in {cells}");
+                }
+            }
+        }
     }
 }

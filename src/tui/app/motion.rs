@@ -1,4 +1,5 @@
-//! Cards that glide to the column that their item has moved to.
+//! Cards that glide to the column that their item has moved to, and the light that moves over the
+//! progress bars of those that somebody is at work on.
 //!
 //! Only the picture takes time. The items, the selection and what the mouse can hit are at their
 //! new places at once, and a card that glides follows its place there. Where it is follows from
@@ -18,10 +19,25 @@ use super::view::{BoardColumn, BoardView, SprintView};
 const GLIDE: SignedDuration = SignedDuration::from_millis(450);
 /// From one frame to the next, which makes 40 of them in a second.
 const FRAME: SignedDuration = SignedDuration::from_millis(25);
+/// From one frame of the light on the progress bars to the next, which makes 10 in a second.
+const LIGHT_FRAME: SignedDuration = SignedDuration::from_millis(100);
+/// In how many frames it crosses a bar, which takes two seconds.
+const LIGHT_FRAMES: i128 = 20;
 /// For how long a card is highlighted where it has come to rest.
 const HIGHLIGHT: SignedDuration = SignedDuration::from_secs(1);
 /// With more cards on their way, nobody could follow them.
 const MOST_AT_ONCE: usize = 3;
+
+/// The number of the frame that shows the light at `now`. It only depends on the clock, so that
+/// all bars are at the same one.
+fn light_frame(now: Timestamp) -> i128 {
+    now.as_nanosecond().div_euclid(LIGHT_FRAME.as_nanos())
+}
+
+/// How far the light on the progress bars has come on its way at `now`, from 0 to 1.
+pub fn light_phase(now: Timestamp) -> f64 {
+    light_frame(now).rem_euclid(LIGHT_FRAMES) as f64 / LIGHT_FRAMES as f64
+}
 
 /// Where the card of an item belongs in a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +117,8 @@ impl Glide {
     }
 }
 
-/// The cards that glide or have just come to rest.
+/// What moves on the board: the cards that glide or have just come to rest, and the light on
+/// the progress bars.
 #[derive(Debug, Default)]
 pub struct Motion {
     /// What the last frame showed. `None` if the next one has nothing to be compared with.
@@ -109,6 +126,8 @@ pub struct Motion {
     glides: Vec<Glide>,
     /// Until when a card is highlighted, per item id.
     landed: HashMap<i64, Timestamp>,
+    /// Whether the light moves over a progress bar that the last frame showed.
+    has_light: bool,
 }
 
 impl Motion {
@@ -116,6 +135,11 @@ impl Motion {
     fn stop(&mut self) {
         self.glides.clear();
         self.landed.clear();
+    }
+
+    /// Whether the light needs frames of its own. While a card glides, that has enough of them.
+    fn light_has_frames(&self) -> bool {
+        self.has_light && self.glides.is_empty()
     }
 
     /// Whether a frame at `now` differs from the one at `before`.
@@ -128,6 +152,7 @@ impl Motion {
         let mut landed = self.landed.values();
         glides.any(|glide| frame(glide, before) != frame(glide, now))
             || landed.any(|until| (before < *until) != (now < *until))
+            || self.light_has_frames() && light_frame(before) != light_frame(now)
     }
 
     /// How long it takes from `now` to the next frame that differs. `None` if nothing moves.
@@ -138,7 +163,11 @@ impl Motion {
             SignedDuration::from_micros((frame - passed.rem_euclid(frame)) as i64)
         });
         let landed = self.landed.values().map(|until| until.duration_since(now));
-        let next = glides.chain(landed).min()?;
+        let light = self.light_has_frames().then(|| {
+            let passed = now.as_nanosecond().rem_euclid(LIGHT_FRAME.as_nanos());
+            LIGHT_FRAME - SignedDuration::from_nanos(passed as i64)
+        });
+        let next = glides.chain(landed).chain(light).min()?;
         Some(Duration::try_from(next).unwrap_or_default())
     }
 
@@ -325,8 +354,14 @@ impl BoardView {
     }
 
     /// How long the board can wait at most before it has to be drawn again because of a card
-    /// that glides or is highlighted. `None` if there is none.
+    /// that glides or is highlighted, or of the light on a progress bar. `None` if there is none.
     pub fn next_frame(&self, now: Timestamp) -> Option<Duration> {
         self.motion.borrow().next_frame(now)
+    }
+
+    /// Tell whether the light moves over a progress bar that the frame shows. Drawing calls this,
+    /// because nothing else knows which cards are on the screen.
+    pub fn follow_light(&self, is_shown: bool) {
+        self.motion.borrow_mut().has_light = is_shown;
     }
 }

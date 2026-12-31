@@ -83,11 +83,11 @@ theme = "default"   # 随终端背景;或 "dark"、"light"、"mono"
 locale = "en"       # 或 "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
 details = false     # true:打开看板就显示详情面板
-animations = true   # false:卡片直接跳到另一列
+animations = true   # false:卡片直接跳到另一列,进度条也不动
 diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 ```
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。[`details`](board.zh-CN.md#详情)、[`animations`](board.zh-CN.md#换列的卡片)、[`mouse` 和 `refresh_secs`](board.zh-CN.md#鼠标撤销与刷新) 在看板一页说明。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。[`details`](board.zh-CN.md#详情)、`animations`([换列的卡片](board.zh-CN.md#换列的卡片)和[进度条上的亮光](board.zh-CN.md#进度条上的亮光))、[`mouse` 和 `refresh_secs`](board.zh-CN.md#鼠标撤销与刷新) 在看板一页说明。
 
 ### 配色
 
