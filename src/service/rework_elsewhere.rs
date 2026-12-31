@@ -51,9 +51,14 @@ pub(super) fn return_item(
     theirs.extend(rev_parse(repo, &Destination::Item(&before.key).reference()));
     let packed = pack_branch(store, board, &before, dispatch, repo, &theirs)
         .with_context(|| format!("return {} to {machine}", before.key))?;
-    let base = rework.unmerged_base.and_then(|branch| {
+    // If the last merge has failed and no agent has heard of that yet, it still has to be made up
+    // for, whoever returns the item now.
+    let unmerged = match rework.unmerged_base {
+        Some(branch) => Some(branch.to_string()),
+        None => store.base_still_to_merge(dispatch)?.map(|it| it.branch),
+    };
+    let base = unmerged.and_then(|branch| {
         let commit = rev_parse(repo, &format!("refs/heads/{branch}"))?;
-        let branch = branch.to_string();
         Some(Base { branch, commit })
     });
 

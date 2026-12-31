@@ -74,6 +74,8 @@ struct State {
     messages: Vec<Message>,
     /// How many there have been.
     sent: u64,
+    /// The kinds of those that nobody gets yet.
+    held_back: Vec<String>,
     /// If it is not the one of the protocol.
     chunk_size: Option<usize>,
     /// How many of the next uploads arrive damaged.
@@ -541,6 +543,19 @@ impl TestHub {
     /// Do something to the messages that a Hub must not do.
     pub fn change_messages(&self, change: impl FnMut(&mut Message)) {
         self.state().messages.iter_mut().for_each(change);
+    }
+
+    /// Have messages of this kind arrive later than those that were written after them, until
+    /// [`Self::deliver`].
+    pub fn hold_back(&self, kind: &str) {
+        self.state().held_back.push(kind.to_string());
+    }
+
+    /// Hand over what was held back.
+    pub fn deliver(&self, kind: &str) {
+        let mut state = self.state();
+        state.held_back.retain(|held| held != kind);
+        state.send(&json!({ "type": "message" }), |_| true);
     }
 
     /// Have the file with this SHA-256 be something else, or gone.
@@ -1319,7 +1334,10 @@ fn answer_about_messages(
                 .and_then(|it| usize::try_from(it).ok());
             let limit = limit.filter(|limit| (1..=MESSAGES_AT_ONCE).contains(limit));
             let limit = limit.ok_or_else(bad)?;
-            let waits = |it: &&mut Message| it.to == caller && !it.is_done && !it.is_withdrawn;
+            let held_back = &state.held_back;
+            let waits = |it: &&mut Message| {
+                it.to == caller && !it.is_done && !it.is_withdrawn && !held_back.contains(&it.kind)
+            };
             let messages = state.messages.iter_mut().filter(waits).take(limit);
             let messages = messages.map(|message| {
                 message.is_taken = true;

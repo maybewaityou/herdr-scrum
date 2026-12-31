@@ -19,6 +19,10 @@
 //! the Rework a second time then, with all that is lacking. Whichever comes first begins it, and
 //! the other one has no effect: that is what the id of the message is kept for. If the second one
 //! is not enough either, nobody waits any more.
+//!
+//! The human can return the item once more in the meantime. The message that says what is lacking
+//! does not say for which Rework, so it counts for the new one, on both sides, if it has not been
+//! answered by then. This is why the new one also says what has to be merged.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -34,7 +38,7 @@ use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::agent_message::ToldStatus;
 use crate::domain::dispatch::{
-    Dispatch, NOT_STARTED, REWORK, ReceivedDispatch, ReceivedStep, ReworkPayload, STARTED,
+    Base, Dispatch, NOT_STARTED, REWORK, ReceivedDispatch, ReceivedStep, ReworkPayload, STARTED,
 };
 use crate::domain::{EventKind, Item, Message, NewMessage, Status, event_note};
 
@@ -107,6 +111,16 @@ fn forget(tx: &Transaction<'_>, dispatch: &Dispatch) -> Result<bool, StoreError>
     Ok(changed > 0)
 }
 
+/// Whether the Machine waits for commits, and nothing was sent since it has said so.
+fn has_said_what_it_lacks(tx: &Transaction<'_>, dispatch: &Dispatch) -> Result<bool, StoreError> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT 1 FROM dispatch
+         WHERE id = ?1 AND lacks_commits AND reworks_sent = 1
+               AND json_extract(rework, '$.base') IS NOT NULL",
+    )?;
+    Ok(stmt.exists([&dispatch.id])?)
+}
+
 /// Whatever the Machine has said about the agent is not about the one that does the Rework.
 fn forget_status(tx: &Transaction<'_>, dispatch: &Dispatch) -> Result<(), StoreError> {
     let forget = "UPDATE dispatch SET agent_status = NULL WHERE id = ?1";
@@ -140,9 +154,15 @@ impl Handling<'_> {
         let item = item_of(tx, dispatch)?;
         return_in_tx(tx, &item, rework, true)?;
         await_linked_agent(tx, &item)?;
+        // The Machine says it only once, see [`Self::receive_rework`].
+        let lacks_commits = payload.base.is_some() && has_said_what_it_lacks(tx, dispatch)?;
         forget(tx, dispatch)?;
         forget_status(tx, dispatch)?;
-        send(tx, dispatch, &item, payload, file, None)
+        send(tx, dispatch, &item, payload, file, None)?;
+        if lacks_commits {
+            self.commits_are_missing(dispatch)?;
+        }
+        Ok(())
     }
 
     /// Send the same Rework once more, now with a Bundle that has what the Machine lacks. If that
@@ -228,6 +248,22 @@ impl Handling<'_> {
 }
 
 impl Store {
+    /// The Base Branch that has to be merged for the last Rework, as long as nothing says that an
+    /// agent has begun with it.
+    pub fn base_still_to_merge(&self, dispatch: &Dispatch) -> Result<Option<Base>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT rework FROM dispatch
+             WHERE id = ?1 AND rework IS NOT NULL AND agent_status IS NULL",
+        )?;
+        let rework: Option<String> = stmt
+            .query_row([&dispatch.id], |row| row.get(0))
+            .optional()?;
+        let Some(rework) = rework else {
+            return Ok(None);
+        };
+        Ok(serde_json::from_str::<ReworkPayload>(&rework)?.base)
+    }
+
     /// The Reworks of all boards that are to be looked after: those that are not answered.
     pub fn open_reworks(&self) -> Result<Vec<OpenRework>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
@@ -282,8 +318,8 @@ pub struct ReceivedRework {
     pub file: Option<String>,
     /// When a process set out to begin it.
     pub begun_at: Option<String>,
-    /// The commits that it waits for, as the Main Machine has been told. Others may be lacking
-    /// once these are here.
+    /// The commits that it waits for, as far as that is known. Others may be lacking once these
+    /// are here.
     pub lacks: Vec<String>,
 }
 
@@ -362,6 +398,10 @@ impl Handling<'_> {
     /// Record that an item is to be worked on again, as the message with the id `message` says.
     /// `false` if some process begins the last Rework of it at the moment. One that waits for
     /// commits is not wanted any more.
+    ///
+    /// If the Main Machine has been told what that one lacks, and has not answered with the same
+    /// Rework, it had not heard of it when it wrote this one, and takes it to be about this one.
+    /// Should this one lack something, telling it again would seem to be about the answer to that.
     pub fn receive_rework(
         &self,
         received: &ReceivedDispatch,
@@ -373,10 +413,18 @@ impl Handling<'_> {
             &format!(
                 "UPDATE received_dispatch
                  SET rework = ?2, rework_file = ?3, rework_message = ?4, rework_begun_at = NULL,
-                     rework_lacks = NULL
+                     rework_lacks = CASE WHEN ?5 AND rework IS NOT NULL
+                                              AND json_extract(rework, '$.repeats') IS NULL
+                                         THEN '[]' END
                  WHERE id = ?1 AND (rework IS NULL OR ({WAITS}))"
             ),
-            params![received.id, serde_json::to_string(rework)?, file, message],
+            params![
+                received.id,
+                serde_json::to_string(rework)?,
+                file,
+                message,
+                rework.may_wait()
+            ],
         )?;
         if changed == 0 {
             return Ok(false);
@@ -830,6 +878,85 @@ mod tests {
         assert_eq!(last(&store, &rework, Some("r-3")), LastRework::IsOver);
         assert_eq!(last(&store, &rework, Some("r-4")), LastRework::IsRepeated);
         assert!(files(&store).is_empty());
+    }
+
+    fn with_base(mut payload: ReworkPayload) -> ReworkPayload {
+        payload.base = Some(Base {
+            branch: "main".to_string(),
+            commit: "4c1e9a7b2d5f8036e1a4c7b0d3f6928e5b1a4c7d".to_string(),
+        });
+        payload
+    }
+
+    /// The other Machine has said it for the first Rework, and the human has returned the item
+    /// again since. Neither side takes that for an answer to the second message of the new one.
+    #[test]
+    fn what_is_lacking_counts_for_the_rework_that_comes_after_it() {
+        let (mut store, _, rework) = got();
+        let received = &rework.received;
+        let has = has(&received.id);
+        let wait = |store: &mut Store| {
+            assert!(store.claim_rework(received).expect("claim"));
+            let lacks = ["c-1".to_string()];
+            store
+                .in_one_transaction(|handling| handling.rework_waits(received, &lacks, &has))
+                .expect("wait");
+        };
+        let receive = |store: &mut Store, id: &str, payload: &ReworkPayload| {
+            let receive =
+                |handling: &Handling<'_>| handling.receive_rework(received, id, payload, None);
+            assert!(store.in_one_transaction(receive).expect("receive"));
+        };
+        wait(&mut store);
+        let next = with_base(rework.rework.clone());
+        receive(&mut store, "r-2", &next);
+        wait(&mut store);
+        assert_eq!(sent(&store), ["has"]);
+        // The Main Machine has answered by now, so the next one is something new to it.
+        let again = ReworkPayload {
+            repeats: Some("r-2".to_string()),
+            ..next.clone()
+        };
+        receive(&mut store, "r-3", &again);
+        wait(&mut store);
+        receive(&mut store, "r-4", &next);
+        let messages = sent(&store).len();
+        wait(&mut store);
+        assert_eq!(sent(&store).len(), messages + 1);
+
+        let (mut store, board, dispatch) = returned();
+        assert_eq!(store.base_still_to_merge(&dispatch).expect("read"), None);
+        let sample = store.open_reworks().expect("list").remove(0).rework;
+        let merge = with_base(sample.clone());
+        let lacks = |store: &mut Store| {
+            store
+                .in_one_transaction(|handling| handling.commits_are_missing(&dispatch))
+                .expect("record");
+        };
+        let is_lacking = |store: &Store| store.open_reworks().expect("list")[0].lacks_commits;
+        // What it lacks for one without a Base Branch was only about that one.
+        lacks(&mut store);
+        give_back(&mut store, &board, &dispatch, &merge);
+        assert!(!is_lacking(&store));
+        lacks(&mut store);
+        give_back(&mut store, &board, &dispatch, &merge);
+        assert!(is_lacking(&store));
+        let again = |store: &mut Store| {
+            store
+                .in_one_transaction(|handling| {
+                    handling.send_rework_again(&dispatch, &merge, None, None)
+                })
+                .expect("send again");
+        };
+        again(&mut store);
+        lacks(&mut store);
+        give_back(&mut store, &board, &dispatch, &merge);
+        assert!(!is_lacking(&store), "that was the end of the one before");
+
+        let base = store.base_still_to_merge(&dispatch).expect("read");
+        assert_eq!(base, merge.base);
+        is(&mut store, &dispatch, ToldStatus::Working);
+        assert_eq!(store.base_still_to_merge(&dispatch).expect("read"), None);
     }
 
     #[test]
