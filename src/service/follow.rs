@@ -1120,7 +1120,7 @@ fn hidden_changes(checkout: &Path, changed: &[PathBuf]) -> anyhow::Result<Vec<Pa
     ));
     let own = tempfile::tempdir().context("create a directory")?;
     let copy = own.path().join("index");
-    copy_index(&index, &copy)?;
+    copy_index(&index, &copy).with_context(|| format!("copy {}", index.display()))?;
     let mut settings = without_hooks(checkout);
     let more = ["core.fsmonitor=false", "core.splitIndex=false"];
     settings.extend(

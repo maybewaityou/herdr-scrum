@@ -36,7 +36,8 @@ impl HeldIndex {
         };
         // An earlier Git may have left it.
         let _ = fs::remove_file(lock_file(&held.own));
-        copy_index(&held.index, &held.own)?;
+        copy_index(&held.index, &held.own)
+            .with_context(|| format!("copy {}", held.index.display()))?;
         Ok(held)
     }
 
@@ -139,13 +140,23 @@ fn is_locked_with(mark: &Path, lock: &Path) -> bool {
     place(mark) == Some(locked) || is_copy()
 }
 
-/// Copy an index, with its date: Git looks more closely at a file that is as new as the index.
-pub(super) fn copy_index(index: &Path, to: &Path) -> anyhow::Result<()> {
-    let copied = fs::copy(index, to).and_then(|_| {
-        let date = index.metadata()?.modified()?;
-        File::options().write(true).open(to)?.set_modified(date)
-    });
-    copied.with_context(|| format!("copy {}", index.display()))
+/// Copy an index, with its date.
+///
+/// Git takes a file as unchanged if it has the size and the date that the index says, and most
+/// builds of Git only compare whole seconds. So it looks at the content as well unless the index
+/// is newer than that date. A copy with a date of its own is newer, and Git would miss a change
+/// from the same second.
+///
+/// This is not `fs::copy`, which keeps the date on macOS but not on Linux. The error is
+/// [`io::ErrorKind::NotFound`] if there is no index.
+pub(super) fn copy_index(index: &Path, to: &Path) -> io::Result<()> {
+    // Git replaces the file. The date has to be that of the one that is copied.
+    let mut index = File::open(index)?;
+    let metadata = index.metadata()?;
+    let mut copy = File::create(to)?;
+    io::copy(&mut index, &mut copy)?;
+    copy.set_permissions(metadata.permissions())?;
+    copy.set_modified(metadata.modified()?)
 }
 
 #[cfg(test)]

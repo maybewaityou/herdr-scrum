@@ -1,6 +1,6 @@
 use super::*;
 
-use std::process::Stdio;
+use std::process::{Child, Stdio};
 
 use rustix::process::{Signal, kill_process};
 
@@ -10,7 +10,7 @@ use crate::process::{assert_gone, pid_in, with_enough_time};
 use crate::service::bundle::tests::{commit, git, path};
 use crate::service::held_branch::NoAnswer;
 use crate::service::held_branch::tests::use_git;
-use crate::test_script::write_script;
+use crate::test_script::{while_test_runs, write_script};
 
 /// The repository where [`a_process_that_follows`] is to follow.
 const FOLLOWS_IN: &str = "SCRUM_TEST_FOLLOWS_IN";
@@ -56,6 +56,16 @@ enum Killed {
     WithGit,
 }
 
+/// Another process that follows. It does not outlive the test, also if that fails.
+struct Follower(Child);
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Have another process follow, and kill it at this `moment`, which is about `checkout`.
 fn kill_at(machines: &Machines, checkout: &Path, moment: Moment, killed: Killed) {
     let stopped = machines.file("stopped");
@@ -63,10 +73,12 @@ fn kill_at(machines: &Machines, checkout: &Path, moment: Moment, killed: Killed)
     let mut which = Command::new("sh");
     let real = process::output(which.args(["-c", "command -v git"])).expect("run sh");
     let real = String::from_utf8(real.stdout).expect("utf8");
+    let test_runs = while_test_runs(machines.dir.path());
     // Git writes the others before this one, and the first of them is not complete. It would wait
-    // for a long time.
+    // until the test ends.
     let half = format!(
-        "printf 'chan' >first\necho $$ >'{}'\ntouch '{}'\nexec sleep 600",
+        "printf 'chan' >first\necho $$ >'{}'\ntouch '{}'\n\
+         while {test_runs}; do sleep 0.05; done\nexit 1",
         machines.file("filter-pid").display(),
         stopped.display(),
     );
@@ -81,7 +93,7 @@ fn kill_at(machines: &Machines, checkout: &Path, moment: Moment, killed: Killed)
 git='{real}'
 stop() {{
   touch '{stopped}'
-  while kill -0 $PPID 2>/dev/null; do sleep 0.05; done
+  while kill -0 $PPID 2>/dev/null && {test_runs}; do sleep 0.05; done
   exit 1
 }}
 is_here() {{ [ -z "$GIT_WORK_TREE" ] && [ "$3" = '{checkout}' ]; }}
@@ -110,15 +122,15 @@ exec "$git" "$@"
     follow.env("PATH", format!("{}:{paths}", path(&bin)));
     follow.env(FOLLOWS_IN, &machines.here);
     follow.stdout(Stdio::null()).stderr(Stdio::null());
-    let mut follow = process::spawn(&mut follow).expect("run this program");
+    let mut follow = Follower(process::spawn(&mut follow).expect("run this program"));
     let deadline = Instant::now() + HANG_GUARD;
     while !stopped.exists() {
-        let ended = follow.try_wait().expect("wait");
+        let ended = follow.0.try_wait().expect("wait");
         assert!(ended.is_none(), "{moment:?}: it did not stop");
         assert!(Instant::now() < deadline, "{moment:?}: it takes too long");
         thread::sleep(Duration::from_millis(10));
     }
-    let pid = Pid::from_child(&follow);
+    let pid = Pid::from_child(&follow.0);
     match killed {
         Killed::Alone(signal) => kill_process(pid, signal).expect("kill it"),
         Killed::WithGit => {
@@ -136,15 +148,11 @@ exec "$git" "$@"
         }
     }
     let deadline = Instant::now() + HANG_GUARD;
-    loop {
-        if follow.try_wait().expect("wait").is_some() {
-            break;
-        }
-        if Instant::now() >= deadline {
-            let _ = follow.kill();
-            let _ = follow.wait();
-            panic!("{moment:?}: the process did not end after {killed:?} within {HANG_GUARD:?}");
-        }
+    while follow.0.try_wait().expect("wait").is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "{moment:?}: the process did not end after {killed:?} within {HANG_GUARD:?}"
+        );
         thread::sleep(Duration::from_millis(10));
     }
 }
@@ -241,7 +249,7 @@ fn the_next_attempt_follows(killed: Killed) {
             assert_eq!(outcome, expected, "{name}");
             assert_followed(&checkout, &new, &name);
             if moment == Moment::HalfWritten {
-                // It would have gone on for ten minutes.
+                // It would have gone on until the test ends.
                 assert_gone(pid_in(&machines.file("filter-pid")).expect("a filter"));
             }
             Some(())

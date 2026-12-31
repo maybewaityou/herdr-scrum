@@ -949,6 +949,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On Linux, a change that was not committed yet could be left out when an item went on from
+  earlier work, on another machine for example: the file was as long as before and was written in
+  the same second in which Git had last noted it. The next agent then went on without that
+  change. Now such changes are always taken along.
 - In `worktree` mode, and for items that another machine works on, every item now has one
   workspace in Herdr on a computer, from its start to its merge, grouped with that of the
   repository. Its agent, the arrival of its commits, the checks, the Reviewer and the Finalizer are
