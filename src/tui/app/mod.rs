@@ -163,7 +163,7 @@ enum WorkerUpdate {
         results: Vec<(String, Result<DispatchOutcome, String>)>,
         /// Those that have to wait in the Start Queue after all.
         waiting: Vec<String>,
-        warnings: Vec<String>,
+        warnings: Vec<Message>,
     },
     /// An item was accepted while another one is being merged, and waits for its turn.
     Queued {

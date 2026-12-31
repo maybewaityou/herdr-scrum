@@ -371,21 +371,27 @@ translations! {
         "scroll details (when shown)" => "滚动详情(显示时)",
         "details top / bottom (when shown)" => "详情顶部 / 底部(显示时)",
         "filter items / clear the filter" => "过滤工作项/清除过滤",
-        "new item" => "新建工作项",
+        "new item / edit it in $EDITOR / only its title" => {
+            "新建工作项 / 在 $EDITOR 中编辑 / 只改标题"
+        }
+        "prompt the agent / jump to it, its tab or its worktree" => {
+            "给 Agent 发送消息 / 跳到它、它的标签页或 worktree"
+        }
+        "show the changes in a pane / request an agent review" => {
+            "在窗格中查看改动 / 请求 Agent 审核"
+        }
         "move item (or marked items)" => "移动工作项(或已标记项)",
         "mark / unmark for batch actions" => "标记/取消标记以批量操作",
         "archive / restore marked items" => "归档/恢复已标记项",
         "start Ready item (or marked items) or queue it" => {
             "启动就绪项(或已标记项),还不能启动的先排队"
         }
-        "prompt the item's linked agent" => "向已关联 Agent 发送消息",
         "mark Done (human confirm)" => "标记完成(需人工确认)",
         "mark Done (human confirm; runs finalize when configured)" => {
             "标记完成(需人工确认;配置了收尾 Agent 时先合并并清理)"
         }
         "block (reason) / unblock (note)" => "阻塞(原因)/解除(备注)",
         "link workspace/tab/pane/agent / unlink" => "关联工作区/标签页/窗格/Agent / 解除",
-        "jump to the item's agent, tab or worktree" => "跳到工作项的 Agent、标签页或 worktree",
         "choose what the item depends on" => "选择工作项的依赖",
         "into sprint / back to backlog (or marked items)" => {
             "加入冲刺/移回 Backlog(或已标记项)"
@@ -439,9 +445,7 @@ translations! {
         "return to the backlog cancelled · marks kept" => "已取消移回 Backlog · 标记保留",
         "archive cancelled · marks kept" => "已取消归档 · 标记保留",
         "view current work, all items or one sprint" => "查看当前工作、全部工作项或某个冲刺",
-        "request an independent agent review" => "请求独立的 Agent 审核",
         "once it is under way or queued: see or cancel it" => "进行中或排队时：查看或取消它",
-        "show the item's changes in a pane" => "在窗格中查看工作项的改动",
         "starting" => "启动中",
         "copying ignored files ({})" => "正在复制被忽略的文件（{}）",
         "running setup" => "正在运行 setup",
@@ -690,14 +694,14 @@ translations! {
         "finalize failed" => "收尾失败",
         "finalize cancelled" => "收尾已取消",
         "Finalizer" => "收尾 Agent",
-        "daily standup" => "每日站会",
-        "sprint review: increment + feedback" => "冲刺评审:增量与反馈",
-        "retrospective: what happened + your notes" => "回顾:冲刺数据与你的笔记",
+        "sprint review + feedback / retrospective + your notes" => {
+            "冲刺评审与反馈 / 回顾与你的笔记"
+        }
         "follow-ups: what agents left for later" => "遗留事项:Agent 留待以后处理的内容",
         "choose" => "选择",
         "dismiss it" => "标记为不处理",
         "next / previous action" => "下一个 / 上一个行动项",
-        "requirements → sprint planner" => "需求 → 冲刺规划器",
+        "requirements → sprint planner / daily standup" => "需求 → 冲刺规划器 / 每日站会",
         "reload board / edit the settings of this computer" => "刷新看板 / 修改这台电脑的配置",
         "undo the last single-item move" => "撤销上一次单项移动",
         "clear the marks, then the filter, then quit" => "先清除标记，再清除过滤，都没有时退出",
@@ -722,6 +726,10 @@ translations! {
         "Click" => "单击",
         "Double-click" => "双击",
         "open / select" => "打开 / 确定",
+        "Marks on the cards" => "卡片上的标记",
+        "marked" => "已标记",
+        "waits for other items" => "等待其他工作项",
+        "other agents" => "其他 Agent",
         "Overlays" => "浮层",
         "All of them" => "所有浮层",
         "Review, merge" => "审核、合并",
@@ -730,7 +738,6 @@ translations! {
         "Lists" => "列表",
         "Questions" => "提问",
         "show / hide the Cancelled / Archived column" => "显示或隐藏已取消列 / 已归档列",
-        "edit item in $EDITOR / only its title" => "在 $EDITOR 中编辑工作项 / 只改标题",
         "up / down within the priority group" => "在同一优先级组内上移 / 下移",
         "start or plan / edit / close a sprint" => "开始或计划 / 编辑 / 关闭冲刺",
         "burndown / cumulative flow / swimlanes" => "燃尽图 / 累积流图 / 泳道图",
@@ -1089,7 +1096,7 @@ translations! {
         "Edit sprint" => "编辑冲刺",
         "Close sprint" => "关闭冲刺",
         "Unlink" => "解除关联",
-        "Help · key bindings" => "帮助 · 键位",
+        "Help · keys and marks" => "帮助 · 键位与标记",
         "Sprint plan preview" => "冲刺计划预览",
         "Sprint history" => "冲刺历史",
         "Standup" => "站会",
@@ -1638,6 +1645,45 @@ translations! {
         "notification: {}" => "通知失败：{}",
         "Merge Queue: {}" => "合并队列：{}",
         "Start Queue: {}" => "启动队列：{}",
+        "worktree mode needs a Git repository; {} is not one, so {} mode is used" => {
+            "worktree 模式需要 Git 仓库；{} 不是 Git 仓库，所以改用 `{}` 模式"
+        }
+        "there is other work on {}, which its agent does not begin with; it is kept at {}" => {
+            "{} 上还有别的工作，它的 Agent 不会带着这些工作开始；这些工作保存在 {}"
+        }
+        "not copied, because Git does not ignore them in {}: {}" => {
+            "没有复制，因为 Git 在 {} 里不忽略它们：{}"
+        }
+        "there is other work on {}, which stays on this computer; it is kept at {}" => {
+            "{} 上还有别的工作，它留在这台电脑上；保存在 {}"
+        }
+        "the hub does not have it yet: {}; the background timer tries again every minute" => {
+            "同步服务还没有收到它：{}；后台定时器每分钟会再试一次"
+        }
+        "nothing on this computer listens for the answer, so the item stays Ready until `herdr-scrum watch install` has set that up" => {
+            "这台电脑上没有监听回答的进程，所以工作项会停在“就绪”，直到用 `herdr-scrum watch install` 设置好"
+        }
+        "nothing on this computer listens to the hub, so what waits for another machine is not started until `herdr-scrum watch install` has set that up" => {
+            "这台电脑上没有监听同步服务的进程，所以等待其它机器的工作项不会启动，直到用 `herdr-scrum watch install` 设置好"
+        }
+        "the uncommitted changes in {} had gone to the other machine, so what has come back takes their place; they are kept at {}" => {
+            "{} 里未提交的改动已经去了另一台机器，所以回来的工作取代了它们；那些改动保存在 {}"
+        }
+        "{} was at {}, which is not part of the work that has arrived" => {
+            "{} 原来在 {}，那个提交不属于已经到达的工作"
+        }
+        "--criteria-json ignored: {} has no acceptance criteria" => {
+            "--criteria-json 已忽略：{} 没有验收标准"
+        }
+        "--dod-json ignored: no Definition of Done is configured ({} bytes)" => {
+            "--dod-json 已忽略：没有配置完成定义（{} 字节）"
+        }
+        "an approval must report every Definition of Done entry with --dod-json; missing: {}" => {
+            "通过审核时必须用 --dod-json 报告每一项完成定义；缺少：{}"
+        }
+        "the review approves an item whose Definition of Done is unmet: {}" => {
+            "这次审核通过的工作项有未满足的完成定义：{}"
+        }
         "{} is Blocked: its agent is Waiting for Approval" => {
             "{} 已阻塞：它的 Agent 正在等待你确认"
         }
