@@ -8,9 +8,10 @@ use std::fs::File;
 
 use anyhow::Context;
 
-use crate::config::WorkspaceMode;
+use crate::config::{Config, WorkspaceMode};
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, Board, CheckState, Item, ItemFinalize, Message, Status,
+    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, Board, CheckState, Item, ItemFinalize, Message,
+    OpenCheck, Status,
 };
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review;
@@ -18,6 +19,7 @@ use crate::service::finalizer_tests;
 use crate::service::live_connection;
 use crate::service::refresh_item_badges;
 use crate::service::sessions::gone_sessions;
+use crate::service::steps_back;
 use crate::store::{AgentStateUpdate, AgentSyncChange, RecordedAgent, Store, StoreError};
 
 /// Herdr's agents at one moment, and what that changed on each board.
@@ -97,13 +99,14 @@ fn states(agents: &[Agent]) -> Vec<AgentStateUpdate> {
 pub fn sync_agents(
     store: &mut Store,
     herdr: &Herdr,
+    config: &Config,
     boards: &[Board],
 ) -> anyhow::Result<AgentSync> {
     let seen = Observation::new(store, herdr)?;
     let gone = gone_sessions(store).context("look for other herdr sessions")?;
     let boards = boards
         .iter()
-        .map(|board| apply(store, board, &seen.updates, &gone))
+        .map(|board| apply(store, board, config, &seen.updates, &gone))
         .collect();
     Ok(AgentSync {
         agents: seen.agents,
@@ -212,6 +215,7 @@ pub(super) fn lock(store: &Store, what: &str) -> std::io::Result<Option<File>> {
 fn apply(
     store: &mut Store,
     board: &Board,
+    config: &Config,
     updates: &[AgentStateUpdate],
     gone: &[String],
 ) -> anyhow::Result<AgentChanges> {
@@ -229,7 +233,8 @@ fn apply(
         aborted_finalizes: store.abort_stale_finalizes(board.id, updates)?,
         stopped_finalizes: store.record_stopped_finalizers(board.id, updates)?,
     };
-    let mut is_news = store.tell_agent_states(board.id, updates)?;
+    let checks = steps_back::open_checks(store, config)?;
+    let mut is_news = store.tell_agent_states(board.id, updates, &checks)?;
     for session in gone {
         let items = store.apply_gone_session(board.id, session)?;
         changes.items.extend(items);
@@ -282,7 +287,8 @@ pub fn refresh_changed_badges(
 /// How the agent of each item of a board is doing, by the id of the item. `agents` are
 /// those of this Herdr session. For an item at another Machine, it is what that has said last.
 /// One that has ended its turn to wait for the checks of its item is [`AGENT_CHECKING`], or
-/// [`AGENT_QUEUED`] while it is not their turn.
+/// [`AGENT_QUEUED`] while it is not their turn. Another Machine calls it `working` like one that
+/// runs them itself, so there it is the same for both.
 ///
 /// An item whose agent is in another session has no status here, just like one whose agent
 /// is gone: the agent with the same pane id is somebody else's.
@@ -306,6 +312,18 @@ pub fn agent_statuses(
         {
             let waits = round.state == CheckState::Pending;
             *status = if waits { AGENT_QUEUED } else { AGENT_CHECKING }.to_string();
+        }
+    }
+    for (item_id, dispatch) in store.open_dispatches(board.id)? {
+        if let Some(check) = dispatch.check
+            && let Some(status) = statuses.get_mut(&item_id)
+            && *status == AgentStatus::Working.as_str()
+        {
+            let checking = match check {
+                OpenCheck::Queued { .. } => AGENT_QUEUED,
+                OpenCheck::Running => AGENT_CHECKING,
+            };
+            *status = checking.to_string();
         }
     }
     Ok(statuses)

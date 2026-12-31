@@ -35,12 +35,15 @@ use super::messages::{Handling, send_in_tx, time};
 use super::saved_progress::progress_is_over;
 use super::shared_boards::shared_board;
 use super::start_queue::{end_queued_start, leave_start_queue};
+use super::told_agents::withdraw_replaceable;
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::{
     Base, Dispatch, DispatchEnd, NewDispatch, ReceivedDispatch, ReceivedStep, START, STOP,
     StartPayload, StopPayload, StopReason,
 };
-use crate::domain::{Incoming, Item, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Status};
+use crate::domain::{
+    Incoming, Item, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, OpenCheck, Status,
+};
 
 /// SQL condition: the item `i` is not at another Machine now, nor on its way there. If it is,
 /// nothing on this computer says how its agent is.
@@ -70,7 +73,14 @@ pub(super) fn map_dispatch(row: &Row<'_>) -> rusqlite::Result<Dispatch> {
         dispatched_at: time(row, "dispatched_at")?.unwrap_or_default(),
         started_at: time(row, "started_at")?,
         reported_at: time(row, "reported_at")?,
+        check: check(row, "agent_check")?,
     })
+}
+
+/// The checks that are under way at another Machine, as a `column` has them.
+pub(super) fn check(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<OpenCheck>> {
+    let text: Option<String> = row.get(column)?;
+    Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
 pub(super) fn map_received(row: &Row<'_>) -> Result<ReceivedDispatch, StoreError> {
@@ -147,6 +157,7 @@ pub(super) fn set_received_step(
     )?;
     was_open(changed, id)?;
     if let ReceivedStep::Ended(_) = step {
+        withdraw_replaceable(tx, id)?;
         let item = "SELECT item_id FROM received_dispatch WHERE id = ?1";
         if let Some(item) = tx.query_row(item, [id], |row| row.get::<_, Option<i64>>(0))? {
             leave_start_queue(tx, item)?;
@@ -430,15 +441,18 @@ impl Handling<'_> {
         let known = "SELECT 1 FROM received_dispatch WHERE id = ?1";
         if !tx.prepare_cached(known)?.exists([&message.id])? {
             let now = now_rfc3339();
-            let item: Option<Option<i64>> = tx
+            let before: Option<(String, Option<i64>)> = tx
                 .query_row(
                     "UPDATE received_dispatch SET superseded_at = ?3
                      WHERE hub_board_id = ?1 AND key = ?2 AND superseded_at IS NULL
-                     RETURNING item_id",
+                     RETURNING id, item_id",
                     params![message.board, key, now],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
+            if let Some((dispatch, _)) = &before {
+                withdraw_replaceable(tx, dispatch)?;
+            }
             tx.execute(
                 "INSERT INTO received_dispatch
                    (id, hub_board_id, main_machine, key, payload, file, item_id, step, received_at)
@@ -450,7 +464,7 @@ impl Handling<'_> {
                     key,
                     message.payload.to_string(),
                     message.file,
-                    item.flatten(),
+                    before.and_then(|(_, item)| item),
                     now,
                 ],
             )?;

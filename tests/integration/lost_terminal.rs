@@ -188,7 +188,10 @@ impl Board {
                 return status;
             }
             // PATIENCE only keeps a board that never ends from hanging the test.
-            assert!(begun.elapsed() < PATIENCE, "it goes on");
+            assert!(
+                begun.elapsed() < PATIENCE,
+                "the board did not end within {PATIENCE:?}"
+            );
             self.read();
         }
     }

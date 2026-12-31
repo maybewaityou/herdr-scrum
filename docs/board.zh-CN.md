@@ -107,7 +107,7 @@ In Progress、Blocked 和 Review 的卡片写明做这个工作项的是哪种 A
 
 进度条表示工作项进行到了哪里,后面的数字是一共几步、做完了几步。做完的部分用优先级的颜色。全部做完,进度条才会满。
 
-- In Progress 里是 [Agent 报告的步骤](working-with-agents.zh-CN.md#agent-做到了第几步)。进度条是空的、后面没有数字,表示没有人说过做到了哪里:Agent 还没有报告步骤,或者它在另一台机器上工作。
+- In Progress 里是 [Agent 报告的步骤](working-with-agents.zh-CN.md#agent-做到了第几步)。进度条是空的、后面没有数字,表示 Agent 还没有报告步骤。在另一台机器上做的工作项,步骤[从那里传来](machines.zh-CN.md#agent-在另一台机器上工作时)。
 - Review 里是到 Done 为止的几个阶段,只算这个看板会有的:[校验](review-and-merge.zh-CN.md#item-check),前提是完成定义里有带 `check` 的条目;审核,前提是打开了[自动审核](review-and-merge.zh-CN.md#自动审核automatic-review),或者你启动过一次;最后是你的接受和合并。最后这个阶段到 Done 才算完成,所以 Review 里最多是 `2/3`。
 
 Review 里的阶段要对工作项现在的提交通过了才算完成。有了新提交,下一次刷新后校验和审核就重新变成没有完成;[返工](review-and-merge.zh-CN.md#返工rework)之后,全部从头算起。没有通过的阶段不算完成,原因写在进度条下面的几行里。详情里写明接下来是哪个阶段:`阶段：1/3 · 下一步：审核`。`item show` 里有同样的一行(英文),加 `--json` 时是 `stages`。[另一台机器的看板](machines.zh-CN.md#在另一台机器上打开看板)不知道那台机器的设置和提交:有了审核才算上审核,运行过校验才算上校验,新提交则完全不影响它。
