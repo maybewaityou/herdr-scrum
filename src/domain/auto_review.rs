@@ -200,6 +200,9 @@ impl AutoReview {
         CheckRound::STOPPED,
         CheckRound::NEVER_RAN,
         CheckRound::WORKTREE_GONE,
+        CheckRound::WORKTREE_ELSEWHERE,
+        CheckRound::WORKTREE_LOCKED,
+        CheckRound::WORKTREE_LOCKED_NO_REASON,
         Self::REJECTED,
         Self::REJECTED_SILENTLY,
     ];

@@ -53,7 +53,7 @@ impl StartReport {
                     self.note(StatusText::from(earlier_work));
                 }
                 if let Some(warning) = outcome.warning {
-                    self.note(StatusText::verbatim(warning));
+                    self.note(StatusText::from(&warning));
                 }
                 self.left_open.append(outcome.left_open);
                 self.started.push((key, outcome.agent_name));
@@ -281,7 +281,7 @@ impl App {
                                 status = status_text!("{} (prompt warning: {})", status, error);
                             }
                             if let Some(warning) = outcome.warning {
-                                status.push(StatusText::verbatim(warning));
+                                status.push(StatusText::from(&warning));
                             }
                             if let Some(warnings) = warnings {
                                 status.push(warnings);
@@ -766,7 +766,7 @@ impl App {
         &mut self,
         form: &StartForm,
         agent: &QueuedAgent,
-    ) -> anyhow::Result<(Vec<String>, Option<String>)> {
+    ) -> anyhow::Result<(Vec<String>, Option<Message>)> {
         let NewStarts { queued, kept } = self.start_plan(&form.item_keys, agent)?;
         let kind = Some(agent.kind.clone());
         let options = StartOptions {
@@ -798,7 +798,7 @@ impl App {
                     prompt = format!("{prompt}\n{}", ui::translate(earlier_work));
                 }
                 prompts.push(prompt);
-                warning = warning.or(outcome.warning);
+                warning = warning.or(outcome.warning.map(Message::verbatim));
                 continue;
             }
             if !queued.is_starting() {
@@ -893,14 +893,14 @@ impl App {
         });
     }
 
-    fn show_prompts(&mut self, prompts: &[String], warning: Option<String>) {
+    fn show_prompts(&mut self, prompts: &[String], warning: Option<Message>) {
         self.view.prompt_preview = Some(PromptPreview {
             text: prompts.join("\n\n---\n\n"),
             scroll: Default::default(),
         });
         let mut status = status_text!("dry run: prompt preview");
         if let Some(warning) = warning {
-            status.push(StatusText::verbatim(warning));
+            status.push(StatusText::from(&warning));
         }
         self.view.info(status);
     }

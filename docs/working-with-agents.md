@@ -194,6 +194,18 @@ Review → Done gate removes the worktree and the item's branch after the merge.
 Otherwise this mode never removes either: finish with `herdr worktree remove
 --workspace <id>` (or `git worktree remove <path>`) and `git branch -d <branch>`
 once the work is merged.
+
+Git still has a worktree on record when somebody has only deleted its directory.
+Starting or restarting the item, a Rework with a new agent, starting a Reviewer and
+the checks (including accepting and Automatic Review) then create it again at its old
+path, on the item's branch, and a warning says that uncommitted changes that were in
+it are gone. Only that worktree's registration is cleared; other worktrees stay, and
+a locked one (`git worktree lock`, for example because its disk is not mounted) is
+not cleared: the command refuses and says why. If the directory is still there, but
+another branch or a detached HEAD is checked out in it, nothing is changed. The
+command refuses and gives the `git -C ... switch ...` command that switches the
+directory back to the item's branch; run it yourself, because somebody may be
+working there.
 Inside a worktree, `herdr-scrum` and the board shortcut use the board of the main
 checkout. Only if there is none, or if the worktree already has a board of its own
 from an earlier version, do they use one named after the worktree; archive that one

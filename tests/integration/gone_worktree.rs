@@ -3,9 +3,10 @@
 //! about the item.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
+use serde_json::Value;
 
 use crate::auto_accept::{BOTH, status};
 use crate::auto_review::{AUTO, Board, succeeded};
@@ -86,6 +87,22 @@ impl Item {
         assert_eq!(git(&self.checkout, &["branch", "--show-current"]), BRANCH);
     }
 
+    /// The workspace of the worktree is no longer open in Herdr, as after a restart of it.
+    fn close_workspace(&self) {
+        let _ = fs::remove_file(self.checkout.with_file_name("worktree_workspace"));
+    }
+
+    /// Move its worktree to where Herdr would name a worktree of its branch, `base`.
+    fn move_checkout(&self, to: &Path) {
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).expect("mkdir");
+        }
+        let from = self.checkout.to_str().expect("UTF-8");
+        let to_text = to.to_str().expect("UTF-8");
+        git(&self.board.project, &["worktree", "move", from, to_text]);
+        fs::write(self.checkout.with_file_name("worktree_path"), to_text).expect("write");
+    }
+
     /// Why Automatic Review has stopped. It has left the item to the human, once, and not to
     /// its agent.
     fn stopped(&self) -> (String, String) {
@@ -118,42 +135,97 @@ fn is_refusal(said: &str) -> bool {
     said.contains("S-1 cannot be checked: its branch has no worktree here; open it again with `")
 }
 
+/// The warning after the directory of a worktree was deleted and it was created again.
+fn assert_recreated_warning(said: &str, key: &str, path: &Path) {
+    let expected = format!(
+        "{key}: the directory of its worktree {} was deleted; the worktree was created again at \
+         the same place, and uncommitted changes that were in it are gone",
+        path.display()
+    );
+    assert!(said.contains(&expected), "{said}");
+}
+
+/// The command between the backticks that `said` gives.
+fn command_in(said: &str) -> String {
+    let (_, rest) = said.split_once(" with `").expect("a command is given");
+    let (command, _) = rest.split_once('`').expect("the end of the command");
+    command.to_string()
+}
+
+/// Run `command` as a human would paste it into a shell.
+fn run_in_shell(command: &str) {
+    let mut shell = with_git("sh");
+    shell.args(["-c", command]).current_dir("/");
+    succeeded(shell.output().expect("run the command"));
+}
+
 #[test]
 fn item_check_waits_until_the_worktree_is_back() {
-    for how in WAYS {
-        let item = Item::started("block", "");
-        let board = &item.board;
-        item.lose_worktree(how);
+    let item = Item::started("block", "");
+    let board = &item.board;
+    item.lose_worktree(Lost::Removed);
 
-        let error = board.fails(&["item", "check", "S-1"]);
-        assert!(is_refusal(&error), "{how:?}: {error}");
-        assert!(ran(board).is_empty() && board.round().is_null());
+    let error = board.fails(&["item", "check", "S-1"]);
+    assert!(is_refusal(&error), "{error}");
+    assert!(ran(board).is_empty() && board.round().is_null());
 
-        item.reopen_as_told(&error, how);
-        board.ok(&["item", "check", "S-1"]);
-        assert_eq!(ran(board), [canonical(&item.checkout)], "{how:?}");
-        assert_eq!(board.round()["commit"], item.commit);
-    }
+    item.reopen_as_told(&error, Lost::Removed);
+    board.ok(&["item", "check", "S-1"]);
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
+    assert_eq!(board.round()["commit"], item.commit);
+}
+
+#[test]
+fn a_deleted_worktree_is_created_again_for_checks() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    fs::write(item.checkout.join("draft"), "wip").expect("write");
+    item.lose_worktree(Lost::Deleted);
+
+    let output = board.run(&["item", "check", "S-1"]);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    succeeded(output);
+    assert_recreated_warning(&stderr, "S-1", &item.checkout);
+    assert_eq!(git(&item.checkout, &["branch", "--show-current"]), BRANCH);
+    assert_eq!(git(&item.checkout, &["rev-parse", "HEAD"]), item.commit);
+    assert!(!item.checkout.join("draft").exists());
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
+    assert_eq!(board.round()["state"], "passed");
+    assert_eq!(board.round()["commit"], item.commit);
 }
 
 #[test]
 fn accepting_waits_until_the_worktree_is_back() {
-    for how in WAYS {
-        let item = Item::started("block", "");
-        let board = &item.board;
-        board.ok(&["item", "move", "S-1", "review"]);
-        item.lose_worktree(how);
+    let item = Item::started("block", "");
+    let board = &item.board;
+    board.ok(&["item", "move", "S-1", "review"]);
+    item.lose_worktree(Lost::Removed);
 
-        let error = board.fails(&["item", "move", "S-1", "done"]);
-        assert!(is_refusal(&error), "{how:?}: {error}");
-        assert_eq!(status(board), "review");
-        assert!(ran(board).is_empty(), "{how:?}");
+    let error = board.fails(&["item", "move", "S-1", "done"]);
+    assert!(is_refusal(&error), "{error}");
+    assert_eq!(status(board), "review");
+    assert!(ran(board).is_empty());
 
-        item.reopen_as_told(&error, how);
-        board.ok(&["item", "move", "S-1", "done"]);
-        assert_eq!(status(board), "done");
-        assert_eq!(ran(board), [canonical(&item.checkout)], "{how:?}");
-    }
+    item.reopen_as_told(&error, Lost::Removed);
+    board.ok(&["item", "move", "S-1", "done"]);
+    assert_eq!(status(board), "done");
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
+}
+
+#[test]
+fn accepting_after_a_deleted_worktree_creates_it_again() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    board.ok(&["item", "move", "S-1", "review"]);
+    item.lose_worktree(Lost::Deleted);
+
+    let output = board.run(&["item", "move", "S-1", "done"]);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    succeeded(output);
+    assert_recreated_warning(&stderr, "S-1", &item.checkout);
+    assert_eq!(status(board), "done");
+    assert_eq!(git(&item.checkout, &["branch", "--show-current"]), BRANCH);
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
 }
 
 #[test]
@@ -194,23 +266,37 @@ fn what_has_passed_on_the_commit_of_the_branch_still_counts() {
 
 #[test]
 fn automatic_review_leaves_the_item_to_the_human() {
-    for how in WAYS {
-        let item = Item::started("block", AUTO);
-        let board = &item.board;
-        item.lose_worktree(how);
-        board.report();
-        let (cause, note) = item.stopped();
-        assert_eq!(cause, "failed");
-        assert!(is_refusal(&note), "{how:?}: {note}");
-        assert!(board.tab_commands().is_empty() && ran(board).is_empty());
+    let item = Item::started("block", AUTO);
+    let board = &item.board;
+    item.lose_worktree(Lost::Removed);
+    board.report();
+    let (cause, note) = item.stopped();
+    assert_eq!(cause, "failed");
+    assert!(is_refusal(&note), "{note}");
+    assert!(board.tab_commands().is_empty() && ran(board).is_empty());
 
-        // It begins again with the next report.
-        item.reopen_as_told(&note, how);
-        board.report();
-        succeeded(board.run_tab());
-        assert_eq!(board.step(), "reviewing");
-        assert_eq!(ran(board), [canonical(&item.checkout)], "{how:?}");
-    }
+    // It begins again with the next report.
+    item.reopen_as_told(&note, Lost::Removed);
+    board.report();
+    succeeded(board.run_tab());
+    assert_eq!(board.step(), "reviewing");
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
+}
+
+#[test]
+fn automatic_review_continues_when_the_deleted_worktree_is_created_again() {
+    let item = Item::started("block", AUTO);
+    let board = &item.board;
+    item.lose_worktree(Lost::Deleted);
+
+    let output = board.run(&["item", "move", "S-1", "review", "--summary", "it works"]);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    succeeded(output);
+    assert_recreated_warning(&stderr, "S-1", &item.checkout);
+    assert_eq!(board.step(), "checking");
+    succeeded(board.run_tab());
+    assert_eq!(board.step(), "reviewing");
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
 }
 
 #[test]
@@ -238,7 +324,7 @@ fn automatic_review_stops_whenever_the_worktree_gets_lost() {
         board.report();
         succeeded(board.run_tab());
         let checked = ran(board);
-        item.lose_worktree(Lost::Deleted);
+        item.lose_worktree(Lost::Removed);
         if !is_known {
             Connection::open(board.temp.path().join("state/scrum.db"))
                 .expect("open database")
@@ -324,4 +410,224 @@ fn an_item_that_always_has_a_worktree_says_the_same_on_any_board() {
     item.reopen_as_told(&error, Lost::Removed);
     board.ok(&["item", "check", "S-1"]);
     assert_eq!(ran(board), [canonical(&item.checkout)]);
+}
+
+#[test]
+fn a_deleted_worktree_is_created_again_on_restart() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    // What was not committed goes with the directory; the commit is kept.
+    fs::write(item.checkout.join("draft"), "wip").expect("write");
+    board.ok(&["item", "move", "S-1", "ready"]);
+    item.lose_worktree(Lost::Deleted);
+    item.close_workspace();
+
+    let output = board.run(&["item", "start", "S-1", "--agent", "claude", "--json"]);
+    let stdout = succeeded(output);
+    let started: Value = serde_json::from_str(&stdout).expect("json");
+    let warning = started["warning"].as_str().expect("a warning");
+    assert_recreated_warning(warning, "S-1", &item.checkout);
+    assert_eq!(git(&item.checkout, &["branch", "--show-current"]), BRANCH);
+    assert_eq!(git(&item.checkout, &["rev-parse", "HEAD"]), item.commit);
+    assert!(!item.checkout.join("draft").exists());
+    let log = fs::read_to_string(&board.log).expect("log");
+    let open = format!(
+        "worktree open --cwd {} --path {}",
+        board.project.display(),
+        item.checkout.display()
+    );
+    assert!(log.contains(&open), "{log}");
+}
+
+#[test]
+fn a_deleted_worktree_is_created_again_for_a_rework_with_a_new_agent() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    board.ok(&["item", "move", "S-1", "review"]);
+    item.lose_worktree(Lost::Deleted);
+    item.close_workspace();
+    list_agents(&board.log, &[]);
+
+    let output = board.run(&["item", "rework", "S-1", "no tests", "--json"]);
+    let stdout = succeeded(output);
+    let outcome: Value = serde_json::from_str(&stdout).expect("json");
+    let warnings = outcome["warnings"].as_array().expect("warnings");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let warning = warnings[0].as_str().expect("a warning");
+    assert_recreated_warning(warning, "S-1", &item.checkout);
+    assert_eq!(git(&item.checkout, &["branch", "--show-current"]), BRANCH);
+    assert_eq!(git(&item.checkout, &["rev-parse", "HEAD"]), item.commit);
+    assert_eq!(outcome["started"]["agent_name"], outcome["agent"]);
+}
+
+#[test]
+fn a_deleted_worktree_is_created_again_for_a_reviewer() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    board.ok(&["item", "move", "S-1", "review"]);
+    item.lose_worktree(Lost::Deleted);
+    item.close_workspace();
+
+    let output = board.run(&[
+        "item", "review", "start", "S-1", "--agent", "claude", "--json",
+    ]);
+    let stdout = succeeded(output);
+    let started: Value = serde_json::from_str(&stdout).expect("json");
+    let warning = started["warning"].as_str().expect("a warning");
+    assert_recreated_warning(warning, "S-1", &item.checkout);
+    assert_eq!(git(&item.checkout, &["branch", "--show-current"]), BRANCH);
+    assert_eq!(git(&item.checkout, &["rev-parse", "HEAD"]), item.commit);
+    assert_eq!(board.review()["state"], "pending");
+}
+
+#[test]
+fn a_locked_deleted_worktree_is_not_cleared() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    let path = item.checkout.to_str().expect("UTF-8").to_string();
+    item.lose_worktree(Lost::Deleted);
+    git(
+        &board.project,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "on a disk that is not mounted",
+            &path,
+        ],
+    );
+
+    let error = board.fails(&["item", "check", "S-1"]);
+    assert!(error.contains("S-1: its worktree"), "{error}");
+    assert!(error.contains(&path), "{error}");
+    assert!(
+        error.contains("locked (on a disk that is not mounted)"),
+        "{error}"
+    );
+    assert!(!item.checkout.exists());
+    let listed = git(&board.project, &["worktree", "list", "--porcelain"]);
+    assert!(listed.contains(&path), "{listed}");
+    assert!(
+        listed.contains("locked on a disk that is not mounted"),
+        "{listed}"
+    );
+
+    // A restart refuses too and leaves the registration as it is.
+    board.ok(&["item", "move", "S-1", "ready"]);
+    let error = board.fails(&["item", "start", "S-1", "--agent", "claude"]);
+    assert!(error.contains("on a disk that is not mounted"), "{error}");
+    assert!(!item.checkout.exists());
+    let listed = git(&board.project, &["worktree", "list", "--porcelain"]);
+    assert!(
+        listed.contains("locked on a disk that is not mounted"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn only_the_registration_of_the_deleted_worktree_is_cleared() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    // Another worktree on record, whose directory is gone as well, stays on record.
+    let other = board.temp.path().join("other-worktree");
+    let other_text = other.to_str().expect("UTF-8");
+    git(
+        &board.project,
+        &["worktree", "add", "--quiet", "-b", "other", other_text],
+    );
+    fs::remove_dir_all(&other).expect("delete");
+    item.lose_worktree(Lost::Deleted);
+
+    board.ok(&["item", "check", "S-1"]);
+    let listed = git(&board.project, &["worktree", "list", "--porcelain"]);
+    assert!(
+        listed.contains("branch refs/heads/scrum/demo/s-1"),
+        "{listed}"
+    );
+    assert!(listed.contains(other_text), "{listed}");
+    assert!(listed.contains("branch refs/heads/other"), "{listed}");
+    assert!(listed.contains("prunable"), "{listed}");
+    assert!(!other.exists());
+    assert!(item.checkout.is_dir());
+}
+
+#[test]
+fn a_worktree_on_another_branch_is_left_as_it_is() {
+    for kind in ["another", "detached"] {
+        let item = Item::started("block", "");
+        let board = &item.board;
+        // Herdr names the directory of a worktree after the branch; its parent may have
+        // spaces and quotes.
+        let moved = board.temp.path().join("it's odd").join("scrum-demo-s-1");
+        item.move_checkout(&moved);
+        if kind == "detached" {
+            git(&moved, &["checkout", "--quiet", "--detach"]);
+        } else {
+            git(&board.project, &["branch", "another"]);
+            git(&moved, &["switch", "--quiet", "another"]);
+        }
+        let head = git(&moved, &["rev-parse", "HEAD"]);
+        let listed = git(&board.project, &["worktree", "list", "--porcelain"]);
+
+        let error = board.fails(&["item", "check", "S-1"]);
+        assert!(
+            error.contains("its worktree is on another branch or a detached HEAD"),
+            "{kind}: {error}"
+        );
+        let command = command_in(&error);
+        let quoted = moved.display().to_string().replace('\'', r"'\''");
+        assert_eq!(
+            command,
+            format!("git -C '{quoted}' switch 'scrum/demo/s-1'"),
+            "{kind}"
+        );
+        // Nothing was changed: the directory, its branch, its files and the listing stay.
+        assert_eq!(git(&moved, &["rev-parse", "HEAD"]), head, "{kind}");
+        assert_eq!(git(&moved, &["status", "--porcelain"]), "", "{kind}");
+        assert_eq!(
+            git(&board.project, &["worktree", "list", "--porcelain"]),
+            listed,
+            "{kind}"
+        );
+        let current = git(&moved, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        assert_eq!(
+            current,
+            if kind == "detached" {
+                "HEAD"
+            } else {
+                "another"
+            },
+            "{kind}"
+        );
+
+        run_in_shell(&command);
+        assert_eq!(git(&moved, &["branch", "--show-current"]), BRANCH, "{kind}");
+        board.ok(&["item", "check", "S-1"]);
+        assert_eq!(ran(board), [canonical(&moved)], "{kind}");
+    }
+}
+
+#[test]
+fn a_worktree_on_another_branch_is_not_touched_by_a_review() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    board.ok(&["item", "move", "S-1", "review"]);
+    let moved = board.temp.path().join("scrum-demo-s-1");
+    item.move_checkout(&moved);
+    git(&board.project, &["branch", "another"]);
+    git(&moved, &["switch", "--quiet", "another"]);
+    let head = git(&moved, &["rev-parse", "HEAD"]);
+
+    let error = board.fails(&["item", "review", "start", "S-1", "--agent", "claude"]);
+    assert!(
+        error.contains("its worktree is on another branch or a detached HEAD"),
+        "{error}"
+    );
+    let command = command_in(&error);
+    assert_eq!(git(&moved, &["branch", "--show-current"]), "another");
+    assert_eq!(git(&moved, &["rev-parse", "HEAD"]), head);
+
+    run_in_shell(&command);
+    board.ok(&["item", "review", "start", "S-1", "--agent", "claude"]);
+    assert_eq!(git(&moved, &["branch", "--show-current"]), BRANCH);
 }

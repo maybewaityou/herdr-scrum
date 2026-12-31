@@ -1255,6 +1255,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   code that has nothing to do with the item. `item check` and accepting are refused now,
   Automatic Review stops and leaves the item to you, and all of them give the command that
   opens the worktree again. A Rework records the commit of the branch.
+- A worktree whose directory somebody deleted, while Git still has it on record, is created
+  again at its old path when the item is started or restarted, returned for Rework with a
+  new agent, a Reviewer starts, the work of another machine arrives, or the checks run
+  (including accepting and Automatic Review). A warning says that uncommitted changes that
+  were in it are gone. Only that worktree's registration is cleared, not those of others,
+  and a locked worktree (`git worktree lock`, for example on a disk that is not mounted) is
+  left alone with a refusal that says why. If the directory exists, but another branch or a
+  detached HEAD is checked out in it, nothing is changed: the refusal gives the `git -C ...
+  switch ...` command that switches it back to the item's branch.
 - Under `[keys]`, an action can have the key of another one that you move to a different key, as
   with `new_item = "e"` and `edit = "x"`, and two actions can change places. That only worked for
   some actions, and never for two that change places.

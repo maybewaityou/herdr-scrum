@@ -19,6 +19,11 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{}: Definition of Done checks skipped; the board has no repository checkout",
     "{} has no worktree on this machine, so there is nothing to check or to report here",
     CheckRound::WORKTREE_GONE,
+    CheckRound::WORKTREE_ELSEWHERE,
+    CheckRound::WORKTREE_LOCKED,
+    CheckRound::WORKTREE_LOCKED_NO_REASON,
+    "{}: the directory of its worktree {} was deleted; the worktree was created again at the \
+     same place, and uncommitted changes that were in it are gone",
     "{} does not meet the Definition of Done:\n  - {}",
     "{} (reviewer: {})",
     "{} (reviewer marked it unmet)",
@@ -115,6 +120,27 @@ macro_rules! own_warning {
         $crate::domain::Message::parts($template, values)
     }};
 }
+/// Several warnings as one, separated by `; `.
+pub(crate) fn join(messages: impl IntoIterator<Item = Message>) -> Option<Message> {
+    let messages: Vec<Message> = messages.into_iter().collect();
+    match messages.len() {
+        0 => None,
+        1 => messages.into_iter().next(),
+        _ => Some(Message::parts("{}", vec![Value::joined(messages, "; ")])),
+    }
+}
+
+/// The worktree of `key` was deleted, and Git had it on record, so it was created again at
+/// the same place. Whatever was not committed in it is gone with the directory.
+pub(crate) fn worktree_recreated(key: &str, path: &Path) -> Message {
+    own_warning!(
+        "{}: the directory of its worktree {} was deleted; the worktree was created again at the \
+         same place, and uncommitted changes that were in it are gone",
+        key.to_string(),
+        path.display().to_string()
+    )
+}
+
 pub(crate) fn uncommitted_review(key: &str, path: &Path) -> Message {
     own_warning!(
         "{} worktree has uncommitted changes ({}); commit them before Review so the reviewer diff and finalize merge include them",

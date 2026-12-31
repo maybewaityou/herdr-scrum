@@ -22,7 +22,11 @@ use super::moves::{self, MoveOutcome};
 use super::prepare::prepare;
 use super::refusal::Refusal;
 use super::start::{ensure_worktree, worktree_branch};
-use super::worktree::{CREATION_LIMIT, branch_tip, hold_worktrees, item_worktree_path};
+use super::warnings;
+use super::worktree::{
+    BranchCheckout, CREATION_LIMIT, branch_checkout, branch_tip, guard_worktree_place,
+    hold_worktrees, recreate_deleted_worktree,
+};
 use crate::config::{Config, SetupSettings};
 use crate::domain::{Board, Completion, Item, Message, Status, ensure_transition, short_commit};
 use crate::process;
@@ -63,7 +67,8 @@ pub fn take_in(
         board: board.slug.clone(),
     })?;
 
-    let mut warnings = Vec::new();
+    guard_worktree_place(repo, &worktree_branch(board, &item), &item.key)?;
+    let mut warnings: Vec<Message> = Vec::new();
     match store.incoming_report(item.id, report.message)? {
         Some(recorded) if is_over(store, board, &item, commit, recorded)? => {
             return Ok(MoveOutcome::default());
@@ -75,7 +80,8 @@ pub fn take_in(
             warnings.extend(move_branch(board, &item, repo, commit)?);
         }
     }
-    let worktree = ensure_worktree(board, &item, repo)?;
+    let (worktree, recreated) = ensure_worktree(board, &item, repo)?;
+    warnings.extend(recreated);
     let setup = config.setup_for(&board.slug);
     let unprepared = make_ready(repo, &worktree, commit, &setup, &mut warnings)?;
 
@@ -93,7 +99,7 @@ pub fn take_in(
     };
     let unprepared = unprepared.as_deref();
     let mut outcome = moves::report_incoming(store, board, config, key, report, unprepared)?;
-    outcome.warn(warnings.into_iter().map(Message::verbatim));
+    outcome.warn(warnings);
     Ok(outcome)
 }
 
@@ -180,7 +186,7 @@ pub(super) fn move_branch(
     item: &Item,
     repo: &Path,
     commit: &str,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<Message>> {
     if rev_parse(repo, commit).as_deref() != Some(commit) {
         let repo = repo.display();
         return Err(anyhow!("{commit} is not a commit in {repo}"));
@@ -191,16 +197,30 @@ pub(super) fn move_branch(
         return Ok(None);
     }
     let mut warning = None;
-    match item_worktree_path(board, item).filter(|path| path.is_dir()) {
-        Some(worktree) => warning = move_worktree(item, &worktree, commit)?,
-        None => {
+    match branch_checkout(repo, &branch) {
+        BranchCheckout::Worktree(worktree) => {
+            warning = move_worktree(item, &worktree, commit)?.map(Message::verbatim);
+        }
+        BranchCheckout::Deleted { path, locked } => {
+            let recreated = recreate_deleted_worktree(repo, &branch, &path, &item.key, locked)?;
+            let moved = move_worktree(item, &path, commit)?.map(Message::verbatim);
+            warning = warnings::join([Some(recreated), moved].into_iter().flatten());
+        }
+        BranchCheckout::Elsewhere { switch, .. } => {
+            return Err(Refusal::WorktreeElsewhere {
+                key: item.key.clone(),
+                switch,
+            }
+            .into());
+        }
+        BranchCheckout::Missing { .. } | BranchCheckout::NoBranch | BranchCheckout::Main => {
             // Git looks into all worktrees, whether one of them is on the branch.
             let _alone = hold_worktrees(repo, CREATION_LIMIT)?;
             git(repo, &["branch", "--force", "--no-track", &branch, commit])?;
         }
     }
     let Some(before) = before else {
-        return Ok(None);
+        return Ok(warning);
     };
     let is_left_behind = !branch_is_merged(repo, &before, commit)?;
     let left_behind = is_left_behind.then(|| {
@@ -209,8 +229,12 @@ pub(super) fn move_branch(
             short_commit(&before)
         )
     });
-    let warnings: Vec<String> = warning.into_iter().chain(left_behind).collect();
-    Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
+    let warnings = warnings::join(
+        warning
+            .into_iter()
+            .chain(left_behind.map(Message::verbatim)),
+    );
+    Ok(warnings)
 }
 
 /// Move the branch that is checked out in `worktree`, and the files there with it. Returns what
@@ -285,7 +309,7 @@ fn make_ready(
     worktree: &Path,
     commit: &str,
     setup: &SetupSettings,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Message>,
 ) -> anyhow::Result<Option<String>> {
     let prepared = match prepare(repo, worktree, setup, &mut |_| {}) {
         Ok(prepared) => prepared,
@@ -295,7 +319,9 @@ fn make_ready(
         }
         Err(error) => return Ok(Some(format!("{error:#}"))),
     };
-    warnings.extend(prepared.warning);
+    if let Some(warning) = prepared.warning {
+        warnings.push(Message::verbatim(warning));
+    }
     if head(worktree).as_deref() != Some(commit) {
         let commit = short_commit(commit);
         return Ok(Some(format!("it is not at commit {commit} any more")));
@@ -1067,5 +1093,30 @@ esac
         assert_eq!(machines.item().status, Status::InProgress);
         drop(held);
         machines.take_in(&done, &NOTHING_CHECKED).expect("free");
+    }
+
+    #[test]
+    fn a_deleted_worktree_is_created_again_for_the_work_from_another_machine() {
+        let mut machines = Machines::new(PLAIN);
+        let worktree = machines.worktree();
+        let main = machines.main.clone();
+        git(
+            &main,
+            &["worktree", "add", "-q", "-b", BRANCH, path(&worktree)],
+        );
+        fs::write(worktree.join("draft"), "wip").expect("write");
+        fs::remove_dir_all(&worktree).expect("delete");
+        commit(&machines.other, "feature", "done");
+        let done = machines.send();
+
+        let outcome = machines.take_in(&done, &message("m-1")).expect("take in");
+        let warnings = Machines::warnings(&outcome);
+        assert!(warnings.contains("uncommitted changes"), "{warnings}");
+        assert!(warnings.contains("are gone"), "{warnings}");
+        machines.assert_in_review_at(&done);
+        assert!(worktree.is_dir());
+        assert_eq!(git(&worktree, &["branch", "--show-current"]), BRANCH);
+        assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), done);
+        assert!(!worktree.join("draft").exists());
     }
 }

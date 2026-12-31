@@ -25,7 +25,7 @@ use anyhow::anyhow;
 use jiff::{SignedDuration, Timestamp};
 
 use super::boot::is_waiting;
-use super::dod::{check_dir, clean_commit, head, is_clean, is_in_repository};
+use super::dod::{check_dir, check_dir_ready, clean_commit, head, is_clean, is_in_repository};
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
 use super::queue;
@@ -442,6 +442,17 @@ pub(super) fn confirm(
 
 fn checkout_dir(board: &Board, config: &Config, item: &Item) -> anyhow::Result<PathBuf> {
     check_dir(board, item, config.workspace_mode_of(board, item))?
+        .ok_or_else(|| anyhow!("the board has no repository checkout"))
+}
+
+/// Where the checks and agents of Automatic Review run, creating the worktree again if its
+/// directory was deleted. Returns the warning that uncommitted changes are gone then.
+fn checkout_dir_ready(
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<(PathBuf, Option<Message>)> {
+    check_dir_ready(board, item, config.workspace_mode_of(board, item))?
         .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 
@@ -1036,7 +1047,7 @@ impl<'a> Conductor<'a> {
         review: &AutoReview,
         what: &str,
     ) -> anyhow::Result<String> {
-        let dir = checkout_dir(self.board, self.config, item)?;
+        let (dir, _) = checkout_dir_ready(self.board, self.config, item)?;
         let label = format!("{} · {what}", item_label(item));
         let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
         if let Some(old) = &review.tab_id

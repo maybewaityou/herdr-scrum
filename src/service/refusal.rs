@@ -272,6 +272,27 @@ pub enum Refusal {
         reopen: String,
     },
 
+    /// The directory of its worktree is checked out on another branch or a detached HEAD.
+    /// Nothing was changed, and the command switches it back.
+    #[error("{}", Self::worktree_elsewhere(.key, .switch))]
+    WorktreeElsewhere {
+        key: String,
+        /// The command that switches the directory back to the item's branch.
+        switch: String,
+    },
+
+    /// Its worktree is on record, but its directory is gone and Git keeps it locked, so
+    /// its registration is not cleared.
+    #[error("{}", Self::worktree_locked_message(.key, .path, .reason.as_deref(), .unlock))]
+    WorktreeLocked {
+        key: String,
+        path: String,
+        /// The lock reason from Git, if it has one.
+        reason: Option<String>,
+        /// The command that unlocks it.
+        unlock: String,
+    },
+
     /// The main checkout holds something else than the work on it.
     #[error(
         "{key} has no worktree on this machine, so there is nothing to check or to report here"
@@ -355,6 +376,44 @@ impl Refusal {
     pub(super) fn worktree_gone(key: &str, reopen: &str) -> Message {
         let values = [key.to_string(), reopen.to_string()];
         Message::new(CheckRound::WORKTREE_GONE, values)
+    }
+
+    pub(super) fn worktree_elsewhere(key: &str, switch: &str) -> Message {
+        let values = [key.to_string(), switch.to_string()];
+        Message::new(CheckRound::WORKTREE_ELSEWHERE, values)
+    }
+
+    fn worktree_locked_message(
+        key: &str,
+        path: &str,
+        reason: Option<&str>,
+        unlock: &str,
+    ) -> Message {
+        match reason {
+            Some(reason) => Message::new(
+                CheckRound::WORKTREE_LOCKED,
+                [
+                    key.to_string(),
+                    path.to_string(),
+                    reason.to_string(),
+                    unlock.to_string(),
+                ],
+            ),
+            None => Message::new(
+                CheckRound::WORKTREE_LOCKED_NO_REASON,
+                [key.to_string(), path.to_string(), unlock.to_string()],
+            ),
+        }
+    }
+
+    /// The same message, for a warning.
+    pub(super) fn worktree_locked(
+        key: &str,
+        path: &str,
+        reason: Option<&str>,
+        unlock: &str,
+    ) -> Message {
+        Self::worktree_locked_message(key, path, reason, unlock)
     }
 }
 
