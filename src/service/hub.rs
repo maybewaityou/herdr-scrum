@@ -26,6 +26,7 @@ use super::messages::{Exchange, Handler, Handlers, announce_shared};
 use super::notify::{notification_title, notify};
 use super::rework_elsewhere;
 use super::shared_boards::hand_over_copies;
+use super::steps_back;
 use super::take_back::{guard_nothing_elsewhere, guard_nothing_here};
 use crate::config::Config;
 use crate::domain::dispatch::STOP;
@@ -463,6 +464,7 @@ pub(super) fn check_in_with(
             // the others from being done.
             let overdue = starting::end_overdue(store, &hub);
             let unshared = end_unshared(store, &hub, id);
+            let told = steps_back::tell(store);
             let messages = pass_on_messages(store, &mut exchange, config);
             announce_shared(store, config);
             // Somebody may just have said which commits are missing there.
@@ -471,7 +473,7 @@ pub(super) fn check_in_with(
             let handed_over = hand_over_copies(store, &mut exchange, keeps_replaced, begun);
             let fetched = fetch_copies(store, &mut exchange);
             unshared?;
-            let next = [overdue?, messages?, bases?, handed_over?, fetched?];
+            let next = [overdue?, told?, messages?, bases?, handed_over?, fetched?];
             Ok(next.into_iter().flatten().min())
         }
         Err(error) => {

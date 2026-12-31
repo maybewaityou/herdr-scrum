@@ -223,6 +223,13 @@ pub struct Message {
     pub is_withdrawn: bool,
 }
 
+impl Message {
+    /// The payload, or `null` if that is not JSON.
+    pub fn contents(&self) -> Value {
+        serde_json::from_str(&self.payload).unwrap_or_default()
+    }
+}
+
 struct File {
     size: usize,
     chunk_size: usize,
@@ -561,6 +568,18 @@ impl TestHub {
     /// All messages that the Hub has got, in this order, also those that are done with.
     pub fn messages(&self) -> Vec<Message> {
         self.state().messages.clone()
+    }
+
+    /// What was said about the agent of the item `key` so far, one message after the other:
+    /// `[status, steps, check]`, with `null` for what a message does not have.
+    pub fn told_about(&self, key: &str) -> Vec<Value> {
+        let messages = self.messages().into_iter();
+        let agents = messages.filter(|message| message.kind == "agent");
+        let payloads = agents.map(|message| message.contents());
+        payloads
+            .filter(|payload| payload["key"] == key)
+            .map(|payload| json!([payload["status"], payload["steps"], payload["check"]]))
+            .collect()
     }
 
     /// Give the Hub a message as nobody could send it, and tell the machine that it is for.
@@ -1536,8 +1555,66 @@ impl State {
                 return refused(412, "FILE_INCOMPLETE");
             }
         }
+        if message.kind == "agent"
+            && let Err(problem) = self.check_agent(&message)
+        {
+            eprintln!("{problem}: {}", message.payload);
+            return refused(400, "BAD_REQUEST");
+        }
         self.put_message(message);
         Ok(Value::Null)
+    }
+
+    /// Whether an `agent` message says what the protocol lets it say. A real Hub does not read
+    /// it, but the machine that gets it would only pass over what is wrong, and no test would
+    /// notice.
+    fn check_agent(&self, message: &Message) -> Result<(), &'static str> {
+        let payload = message.contents();
+        let fields = payload.as_object().ok_or("it is no object")?;
+        let known = [
+            "format", "key", "dispatch", "status", "at", "steps", "check",
+        ];
+        if !fields.keys().all(|name| known.contains(&&**name)) {
+            return Err("the protocol has no such field");
+        }
+        if payload["format"] != 1 || !payload["key"].is_string() {
+            return Err("it does not say which item it is about");
+        }
+        let status = payload["status"].as_str().unwrap_or_default();
+        if !["working", "blocked", "idle", "unknown", "gone"].contains(&status) {
+            return Err("the protocol has no such status");
+        }
+        if let Some(steps) = fields.get("steps") {
+            let number = |name: &str| steps[name].as_u64();
+            let total = number("total").filter(|total| (1..=99).contains(total));
+            let total = total.ok_or("the number of steps is wrong")?;
+            if number("done").is_none_or(|done| done > total) {
+                return Err("the steps that are done are wrong");
+            }
+        }
+        if let Some(check) = fields.get("check") {
+            let is_right = match check["state"].as_str() {
+                Some("running") => check.get("ahead").is_none(),
+                Some("queued") => check["ahead"].as_u64().is_some_and(|ahead| ahead > 0),
+                _ => false,
+            };
+            if !is_right {
+                return Err("it does not say how the checks are");
+            }
+            if ["idle", "gone"].contains(&status) {
+                return Err("an agent that is through waits for no checks");
+            }
+        }
+        let time = |payload: &Value| payload["at"].as_str()?.parse::<Timestamp>().ok();
+        let at = time(&payload).ok_or("it does not say when it was written")?;
+        let mut earlier = self.messages.iter().filter_map(|other| {
+            let other = (other.kind == "agent").then(|| other.contents())?;
+            (other["dispatch"] == payload["dispatch"]).then(|| time(&other))?
+        });
+        match earlier.any(|earlier| earlier >= at) {
+            true => Err("it is not later than the one before"),
+            false => Ok(()),
+        }
     }
 
     fn put_message(&mut self, mut message: Message) {

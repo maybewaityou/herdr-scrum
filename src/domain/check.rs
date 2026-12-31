@@ -1,7 +1,7 @@
 //! Check rounds: runs of an item's Definition of Done checks, started by its agent
 //! before it reports, by Automatic Review or by a human.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Lifecycle of one check round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -102,10 +102,18 @@ impl CheckRound {
         }
     }
 
+    /// What another Machine hears of it. With nobody before it, it is as good as running. `None`
+    /// if it is over, or no process has taken it on.
+    pub fn open(&self) -> Option<OpenCheck> {
+        let ahead = self.ahead.filter(|ahead| *ahead > 0);
+        let open = ahead.map_or(OpenCheck::Running, |ahead| OpenCheck::Queued { ahead });
+        self.is_under_way().then_some(open)
+    }
+
     /// [`CheckState::label`], unless it waits in the Check Queue.
     pub fn label(&self) -> &'static str {
         match self.ahead {
-            Some(_) => "queued to be checked",
+            Some(ahead) => OpenCheck::Queued { ahead }.label(),
             None => self.state.label(),
         }
     }
@@ -114,7 +122,7 @@ impl CheckRound {
     /// the TUI translates, and the value for its `{}`.
     pub fn detail(&self) -> Option<(&'static str, String)> {
         if let Some(ahead) = self.ahead {
-            return Some(("{} ahead", ahead.to_string()));
+            return OpenCheck::Queued { ahead }.detail();
         }
         match self.state {
             CheckState::Pending if self.opened_at.is_none() => {
@@ -133,6 +141,41 @@ impl CheckRound {
                     None => Some(("{}", note)),
                 }
             }
+        }
+    }
+}
+
+/// The checks of an item at another Machine, as that one tells its Main Machine for as long as
+/// they are not over. In JSON it is the `check` of an `agent` message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum OpenCheck {
+    Running,
+    /// They wait in the Check Queue there, where so many runs come first: at least one.
+    Queued {
+        ahead: u32,
+    },
+}
+
+impl OpenCheck {
+    /// In the same words as for a [`CheckRound`] of this computer.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Running => CheckState::Running.label(),
+            Self::Queued { .. } => "queued to be checked",
+        }
+    }
+
+    /// See [`CheckRound::detail`].
+    pub fn detail(self) -> Option<(&'static str, String)> {
+        self.ahead().map(|ahead| ("{} ahead", ahead.to_string()))
+    }
+
+    /// How many runs come first, if it has to wait.
+    pub fn ahead(self) -> Option<u32> {
+        match self {
+            Self::Running => None,
+            Self::Queued { ahead } => Some(ahead),
         }
     }
 }
@@ -170,6 +213,26 @@ mod tests {
         waiting.ahead = Some(2);
         assert_eq!(waiting.label(), "queued to be checked");
         assert_eq!(waiting.detail(), Some(("{} ahead", "2".to_string())));
+    }
+
+    #[test]
+    fn another_machine_hears_of_a_round_until_it_is_over() {
+        let mut waiting = round(CheckState::Pending);
+        // Its turn has come, although it has not begun.
+        assert_eq!(waiting.open(), Some(OpenCheck::Running));
+        waiting.ahead = Some(2);
+        let queued = waiting.open().expect("it waits");
+        assert_eq!(queued, OpenCheck::Queued { ahead: 2 });
+        assert_eq!(
+            (queued.label(), queued.detail()),
+            (waiting.label(), waiting.detail())
+        );
+        waiting.opened_at = None;
+        assert_eq!(waiting.open(), None, "nobody has begun with it");
+        let running = round(CheckState::Running);
+        assert_eq!(running.open(), Some(OpenCheck::Running));
+        assert_eq!(OpenCheck::Running.label(), running.label());
+        assert_eq!(round(CheckState::Passed).open(), None);
     }
 
     #[test]

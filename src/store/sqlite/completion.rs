@@ -12,14 +12,15 @@ use super::merge_queue::leave_queue;
 use super::rework_elsewhere::is_reported_meanwhile;
 use super::saved_progress::report_replaces_progress;
 use super::sent_progress::progress_is_reported;
+use super::told_agents::tell_rest;
 use super::transitions::move_in_tx;
 use super::turns::{mark_known, mark_own};
 use super::waiting::developer_waits;
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::ReceivedStep;
 use crate::domain::{
-    AgentStatus, Completion, DodCheckResult, EventKind, FollowUpSource, Item, NewMessage, Status,
-    event_note,
+    AgentStatus, Completion, DodCheckResult, EventKind, FollowUpSource, Item, NewMessage,
+    OpenCheck, Status, event_note,
 };
 
 /// What a Completion Report says. A summary alone is one as well.
@@ -212,7 +213,8 @@ impl Store {
     /// [`Self::report_completion`] on the Machine that the Main Machine has dispatched the item
     /// to: `message` tells that one of the report, and is written with it or not at all. The
     /// Follow-ups are only in there, because it is the Main Machine where somebody decides
-    /// about them.
+    /// about them. What that one does not know yet about the Steps and the checks goes first;
+    /// `check` are those that are under way.
     ///
     /// Whoever calls this has to call `live_connection::wake` afterwards.
     pub fn report_to_main_machine(
@@ -221,6 +223,7 @@ impl Store {
         key: &str,
         summary: &str,
         message: &NewMessage<'_>,
+        check: Option<OpenCheck>,
         caller_pane: Option<&str>,
     ) -> Result<Item, StoreError> {
         self.in_one_transaction(|handling| {
@@ -230,6 +233,7 @@ impl Store {
             };
             let item = find()?;
             let dispatch = message.payload["dispatch"].as_str().unwrap_or_default();
+            tell_rest(&handling.0, item.id, check)?;
             handling.set_received_step(dispatch, ReceivedStep::Reported)?;
             handling.0.execute(
                 "UPDATE received_dispatch SET reported_commit = ?2 WHERE id = ?1",
@@ -564,7 +568,7 @@ mod tests {
                 file: None,
             };
             let pane = Some(test_dispatch::PANE);
-            store.report_to_main_machine(board.id, key, summary, &message, pane)
+            store.report_to_main_machine(board.id, key, summary, &message, None, pane)
         };
         let step = |store: &Store, item: &Item| {
             let received = store.received_dispatch(item.id).expect("query");

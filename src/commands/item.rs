@@ -702,6 +702,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(stages) = stages {
         println!("  stage:       {}", stages.standing());
     }
+    let checks_elsewhere = dispatch.as_ref().and_then(|dispatch| dispatch.check);
     if let Some(dispatch) = dispatch.filter(Dispatch::is_starting) {
         let lasted = Timestamp::now().duration_since(dispatch.dispatched_at);
         println!(
@@ -776,6 +777,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let Some(round) = &check_round {
         let state = round.label().trim_start_matches("checks ");
         println!("  dod checks:  {state}{}", in_brackets(round.detail()));
+    } else if let Some(checks) = checks_elsewhere {
+        let (state, detail) = (checks.label(), checks.detail());
+        println!("  dod checks:  {state}{}", in_brackets(detail));
     }
     let queued = finalize.as_ref().filter(|round| round.is_queued());
     // The place in the queue says more than that the item is being accepted.

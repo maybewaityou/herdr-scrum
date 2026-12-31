@@ -13,6 +13,7 @@ use super::bundle::pack;
 use super::live_connection;
 use super::messages::files::Files;
 use super::refusal::Refusal;
+use super::steps_back::open_checks;
 use super::worktree::branch_worktree;
 use crate::domain::dispatch::{ReceivedDispatch, ReceivedStep};
 use crate::domain::{
@@ -81,8 +82,9 @@ pub(super) fn report_back(
         file: file.as_deref(),
     };
     let summary = report.summary;
+    let check = open_checks(store)?.get(&item.id).copied();
     let reported =
-        store.report_to_main_machine(board.id, &item.key, summary, &message, caller_pane)?;
+        store.report_to_main_machine(board.id, &item.key, summary, &message, check, caller_pane)?;
     live_connection::wake(store);
     Ok(reported)
 }
