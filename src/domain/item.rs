@@ -1,6 +1,7 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::str::FromStr;
 
+use super::agent_wait::AgentWait;
 use super::difficulty::Difficulty;
 use super::machine::machine_name;
 use super::status::{ParseStatusError, Status};
@@ -169,6 +170,11 @@ pub struct Item {
     /// part of the JSON contract.
     #[serde(skip)]
     pub awaiting_agent_work: bool,
+    /// The agent that is Waiting for Approval, if that is so although the item is in Review; of
+    /// several, the one that has waited for the longest. Read it with [`Self::agent_wait`]. It is
+    /// about this moment, so a backup does not have it, and [`ShownItem`] is its form in JSON.
+    #[serde(skip)]
+    pub waiting: Option<AgentWait>,
 }
 
 impl Item {
@@ -195,9 +201,60 @@ impl Item {
         self.archived_at.is_none() && matches!(self.status, Status::InProgress | Status::Blocked)
     }
 
-    /// Whether it is in the Review column.
+    /// Whether its status is Review. While one of its agents is Waiting for Approval, it is in
+    /// another [column](Self::column) all the same.
     pub fn is_in_review(&self) -> bool {
         self.archived_at.is_none() && self.status == Status::Review
+    }
+
+    /// The agent of an item in Review that is Waiting for Approval.
+    pub fn agent_wait(&self) -> Option<&AgentWait> {
+        self.waiting.as_ref().filter(|_| self.is_in_review())
+    }
+
+    /// The column that the item belongs in now, which is what the human gets to see as its
+    /// status everywhere.
+    ///
+    /// That is its status, unless one of its agents is Waiting for Approval in Review: the item
+    /// is in Blocked until the agent has an answer. Nothing else changes for it, so whatever
+    /// decides what can be done with an item goes by its `status`.
+    pub fn column(&self) -> Status {
+        match self.agent_wait() {
+            Some(_) => Status::Blocked,
+            None => self.status,
+        }
+    }
+}
+
+/// An item in the JSON of a command. The status is the [column](Item::column) of the item, as in
+/// the lists, and `waiting` says which agent waits if that is not its status.
+#[derive(Debug, Clone, Copy)]
+pub struct ShownItem<'a>(pub &'a Item);
+
+impl ShownItem<'_> {
+    /// For an item in what a command prints: `#[serde(serialize_with = "ShownItem::of")]`.
+    pub fn of<S: Serializer>(item: &Item, serializer: S) -> Result<S::Ok, S::Error> {
+        ShownItem(item).serialize(serializer)
+    }
+}
+
+impl Serialize for ShownItem<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Waits<'a> {
+            #[serde(flatten)]
+            item: Item,
+            waiting: &'a AgentWait,
+        }
+        let Some(waiting) = self.0.agent_wait() else {
+            return self.0.serialize(serializer);
+        };
+        let item = Item {
+            status: self.0.column(),
+            blocked_by: Some(BlockedBy::Agent),
+            ..self.0.clone()
+        };
+        Waits { item, waiting }.serialize(serializer)
     }
 }
 
@@ -280,4 +337,64 @@ pub enum DomainError {
     WrongNumberOfSteps(u32),
     #[error("{done} steps cannot be done if there are only {total}")]
     MoreStepsDoneThanThereAre { done: u32, total: u32 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    use crate::domain::AgentRole;
+
+    fn waiting(status: Status) -> Item {
+        let mut item: Item = serde_json::from_value(json!({
+            "id": 1, "board_id": 1, "key": "S-1", "kind": ItemKind::Task, "title": "a",
+            "status": status, "priority": 1, "labels": [], "created_at": "", "updated_at": "",
+            "rank": 0,
+        }))
+        .expect("an item");
+        item.waiting = Some(AgentWait {
+            role: AgentRole::Developer,
+            agent: Some("scrum-s-1".to_string()),
+            since: "2026-12-31T00:00:00Z".to_string(),
+            machine: Some("mini".to_string()),
+        });
+        item
+    }
+
+    #[test]
+    fn a_wait_changes_the_column_of_items_in_review_only() {
+        for status in Status::ALL {
+            let mut item = waiting(status);
+            let is_in_review = status == Status::Review;
+            let column = if is_in_review {
+                Status::Blocked
+            } else {
+                status
+            };
+            assert_eq!(item.column(), column, "{status}");
+            assert_eq!(item.agent_wait().is_some(), is_in_review, "{status}");
+            item.archived_at = Some("2026-12-31T00:00:00Z".to_string());
+            assert_eq!(item.column(), status, "archived");
+        }
+    }
+
+    #[test]
+    fn commands_say_who_waits_and_backups_have_the_status() {
+        let item = waiting(Status::Review);
+        let shown = serde_json::to_value(ShownItem(&item)).expect("json");
+        assert_eq!(shown["status"], "blocked");
+        assert_eq!(shown["blocked_by"], "agent");
+        let waits = json!({"role": "developer", "agent": "scrum-s-1",
+                           "since": "2026-12-31T00:00:00Z", "machine": "mini"});
+        assert_eq!(shown["waiting"], waits);
+
+        let raw = serde_json::to_value(&item).expect("json");
+        assert_eq!(raw["status"], "review");
+        assert_eq!(raw.get("waiting"), None);
+        // Nothing is different about an item that no agent waits for.
+        let other = waiting(Status::InProgress);
+        let shown: Value = serde_json::to_value(ShownItem(&other)).expect("json");
+        assert_eq!(shown, serde_json::to_value(&other).expect("json"));
+    }
 }

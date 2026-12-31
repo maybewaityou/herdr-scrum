@@ -101,7 +101,7 @@ fn render_csv(items: &[Item], sprints: &[Sprint]) -> String {
             item.key.as_str(),
             item.kind.as_str(),
             item.title.as_str(),
-            item.status.as_str(),
+            item.column().as_str(),
             &item.priority.to_string(),
             &item
                 .points
@@ -184,7 +184,7 @@ fn render_html(board: &Board, items: &[Item], sprints: &[Sprint]) -> String {
             html_field(&item.key),
             html_field(item.kind.as_str()),
             html_field(&item.title),
-            html_field(item.status.label()),
+            html_field(item.column().label()),
             item.priority,
             item.points
                 .map(|points| points.to_string())
@@ -231,7 +231,7 @@ fn render_markdown(board: &Board, sprint: Option<&Sprint>, items: &[Item]) -> St
     for status in Status::BOARD {
         let group = items
             .iter()
-            .filter(|item| item.status == status)
+            .filter(|item| item.column() == status)
             .collect::<Vec<_>>();
         out.push_str(&format!("## {} ({})\n\n", status.label(), group.len()));
 

@@ -52,7 +52,8 @@ Consequences for agents:
     the last day), `days_overdue` (`null` in time) and `progress`, which is `{ "unit":
     "points", "done": 12, "total": 40 }`. Without any points in the sprint, `unit` is
     `items`.
-  - `in_progress` and `blocked`: how many items have this status, in the sprint or not.
+  - `in_progress` and `blocked`: how many items `item list` has under this status, in the sprint
+    or not.
   - `your_turn`: how many items wait for the human, which is not for an agent to act on.
 
   `shared` is `null`, or has the fields of `shared_boards` in [`hub status --json`](#hub), and
@@ -79,7 +80,7 @@ Consequences for agents:
 | `item take-back <key>... [--json]` | **Human-only**: [take items back](#machines) from the machine that works on them, all or none |
 | `item start <key>... [--agent KIND] [--on NAME] [--dry-run] [--force\|--queue [--anywhere]] [--json]` | **Human-only**: start a Herdr tab or worktree and an agent for each item, in parallel; with `--queue`, those that cannot start yet [start later](#start-queue), and with `--anywhere` on the machine that [the queue chooses](#the-queue-chooses-the-machine); with `--on`, on [another machine](#start-on-another-machine) |
 | `item unqueue <key>... [--json]` | **Human-only**: take items out of the [start queue](#start-queue), also while their agents are being started |
-| `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; exits with an error if one fails or the run has no result |
+| `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; it may first wait for [its turn](#check-queue); exits with an error if one fails or the run has no result |
 | `item take-in <key>` | Try again at once to bring what [another machine has finished](#reports-from-other-machines) into Review; it also happens by itself |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
@@ -636,6 +637,10 @@ On the main machine:
   check ran, and is missing if that was this computer. What has passed there on the commit is not run
   again. `check_failure` of a check that failed there has the `machine` as well, and
   `exit_code` is `null`.
+- After a failed merge, the agent there gets the Rework once the newest Base Branch commits are
+  there. If they do not get there after a second attempt, the item is in Review again and the
+  event `dispatch_failed` says why; it does not begin later by itself, so it has to be returned
+  once more.
 - After a Rework, the branch goes to the commits of the new report, also if the agent has
   rewritten the earlier ones. While the worktree has uncommitted changes, `problem` says so and
   nothing moves.
@@ -708,7 +713,7 @@ accepting the item it was found on. Agents leave them; the human decides about t
   - In Progress and Blocked have what waits for the human on top, then the others,
     each by when the item came to the column, the earliest first.
   - Review goes by what is dealt with first: being merged, waiting for the human,
-    merge queue, being checked or reviewed, the rest.
+    merge queue, being checked or reviewed or queued for the checks, the rest.
   - Done has the items completed last on top.
 
   `item list` keeps the rank order everywhere.
@@ -774,7 +779,8 @@ that; archiving is the way to merely hide a board.
 
 ### `item list` filters
 
-- `--status backlog|ready|in-progress|blocked|review|done|cancelled`
+- `--status backlog|ready|in-progress|blocked|review|done|cancelled`; an item in Review whose
+  agent [waits for the human](#an-agent-that-waits-in-review) is among the blocked ones
 - `--sprint all|current|backlog` (default `all`)
 - `--ready` only Ready items that are free to be claimed: no open blockers, not in the
   [start queue](#start-queue) and not assigned to another [machine](#machines) (overrides
@@ -828,6 +834,30 @@ and note are recorded as events.
 agent. If that agent is Waiting for Approval, the item ends up `blocked` with
 `blocked_by: "agent"`, and a warning on stderr says so. Check `status` in the
 `--json` output instead of assuming `in_progress`.
+
+### An agent that waits in Review
+
+While the Developer Agent, the Reviewer or the Finalizer of an item in Review is Waiting for
+Approval, every command says that the item is `blocked`, and it is `review` again once the agent
+has an answer, has stopped or has exited:
+
+```json
+"status": "blocked",
+"blocked_by": "agent",
+"waiting": { "role": "reviewer", "agent": "review-demo-s-1", "since": "2026-12-31T09:12:00Z" }
+```
+
+- `role` is `developer`, `reviewer` or `finalizer`. `machine` is there too if the agent is on
+  another [machine](#machines). Any other item has no `waiting`.
+- Nothing about the item changes: its checks, review, acceptance and place in the merge queue
+  stay, and `item review finish`, `item finalize finish` and a Completion Report work as in
+  Review. So do the moves that are legal from `review`.
+- `item unblock` fails and says so: only the human can answer the agent, after `item focus <key>`.
+  Do not answer it for them.
+- `sync` reports `Review -> Blocked (reviewer blocked)` and `Blocked -> Review (reviewer
+  working)`, with `waiting` set to the role in `--json`. The events are `agent_waiting` and
+  `agent_wait_over`.
+- Backups and `export --format json` have the status itself, which is `review`.
 
 ## Sprint commands
 
@@ -1171,9 +1201,11 @@ event to completion.
 
 `yesterday` = items that reached Review or Done inside the window; `today` =
 items currently In Progress; `blockers` = every Blocked item, with a note
-saying whether a human or an agent owns the block. `agent_status` is what the
+saying whether a human or an agent owns the block, also while an
+agent [waits in Review](#an-agent-that-waits-in-review). `agent_status` is what the
 item's agent is doing now, such as `working` or `blocked`, or `checking` if it has ended
-its turn until the checks of the item are through. It is `null`, and the
+its turn until the checks of the item are through, or `queued` while these wait for
+[their turn](#check-queue). It is `null`, and the
 Markdown has only the agent's name, if Herdr does not list that agent or the item
 belongs to another Herdr session. `machine` is the name of the Machine that works on
 the item when that is another one, and `null` when it is worked on here; the
@@ -1208,7 +1240,8 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   `no_verdict`, `no_check_result`, `not_accepted`, `not_prepared` or `failed`) and `note`.
 - `item show --json` → `check_round` is `null` or an object with `state` (`pending`,
   `running`, `passed`, `failed`, or `cancelled` when the run was interrupted),
-  `commit`, `tab_id` and `note`. It belongs to the work In Progress or to one Review visit;
+  `commit`, `tab_id`, `note` and `ahead`: how many other runs come first while it waits in
+  the [Check Queue](#check-queue), `null` if it does not. It belongs to the work In Progress or to one Review visit;
   only a round that still runs is taken along to Review.
 - `dod.checked_commit` is the commit of the last results, `null` if the checkout had
   uncommitted changes. `dod.entries[].check_failure` has `command`, `exit_code`
@@ -1217,7 +1250,7 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   Done gate, unless its command has changed. In `worktree` mode, once every check has
   passed on the item's commit, the briefs tell the Reviewer and, if the Base Branch has
   no new commits, the finalizer not to run them again either.
-- While the checks run, `item move <key> done` fails without `--force`.
+- While the checks run or are queued, `item move <key> done` fails without `--force`.
 - In `worktree` mode, nothing is checked in the main checkout if the item's branch exists and
   is not checked out. `item check` and, with `enforce = "block"`, `item move <key> done` fail
   with `<key> cannot be checked: its branch has no worktree here; open it again with ...`, and
@@ -1241,8 +1274,26 @@ that is In Progress or in Review. `--json` prints `{"key", "passed", "commit",
   result. It then exits with an error even if all have passed, and prints nothing on stdout
   with `--json`. The error (`the checks of <key> have no result: ...`) says why and what to
   do next.
-- It is refused while the checks of the item already run. A report meanwhile does not start
-  a second run of the same commit: Automatic Review waits for the first one.
+- It is refused while the checks of the item already run or are queued. A report meanwhile
+  does not start a second run of the same commit: Automatic Review waits for the first one.
+
+#### Check Queue
+
+With `[dod] max_running = N`, at most N items are checked at a time on this computer, first
+come, first served and across all boards. The others wait: `item check`, Automatic Review, and
+`item move <key> done` if it still has something to check.
+
+- `waiting for other checks on this computer: 2 ahead` says how many come first, those that are
+  running included. `item check` prints it with the output of the checks, so with `--json` on
+  stderr, and `item move` always on stderr. Just let the command wait: a run that is stopped
+  loses its place, and the next one starts at the end of the queue.
+- Meanwhile `item show` says `queued to be checked`, and `check_round` has the `state` `pending`
+  with the number in `ahead`. The item stays in its column and is not Your Turn.
+- The time in the queue does not count towards `timeout_secs`. Checks that have all passed on
+  the commit do not wait.
+- The setting counts only in the global `[dod]` of the computer that runs the checks, never under
+  `[boards.<slug>.dod]`; `doctor` shows it. Commands that you run without `herdr-scrum` are not
+  in the queue.
 
 ### Automatic Acceptance
 
@@ -1451,7 +1502,8 @@ applies every status change of a linked agent at once, so agents need not run
 Review`; an item never goes straight to Done. An item that `sync` moves to Review
 is marked as having no Completion Report, because its agent only stopped. An agent
 that ends its turn while `item check` runs for its item has not stopped: the item stays
-In Progress until a minute after the checks have ended.
+In Progress until a minute after the checks have ended. So it is while they are queued.
+In Review, a blocked agent [only changes where the item is shown](#an-agent-that-waits-in-review).
 `--json` returns the list of changes (empty when nothing changed).
 
 If the agent of an item is on another [machine](#machines), that machine says how it is, and
@@ -1500,7 +1552,7 @@ more, also while idle, and with exit status 1 once its board is deleted; with `-
 it goes on with the others. Agents should not run `--watch` and should not poll `sync` in a loop.
 
 With `notifications.enabled`, the human gets a desktop notification when an item needs
-them: it was approved, its agent is blocked or stopped, Automatic Review stopped, or the
+them: it was approved, one of its agents is blocked or stopped, Automatic Review stopped, or the
 merge failed and the item is not returned for it; and when it was reported, if Automatic
 Review is off. Whichever command or sync finds out first sends it, once. `sync --notify`
 does the same without that setting.
@@ -1702,7 +1754,8 @@ setup_timeout_secs = 600      # default; also limits copying .worktreeinclude fi
 
 A board can override `workspace_mode` and the sections `worktree`, `review`,
 `finalize`, `facilitator`, `dod` and `dor`. The first four sections are merged
-field by field over the global ones; `dod` and `dor` replace them. An empty
+field by field over the global ones; `dod` and `dor` replace them, except for
+`[dod] max_running`, which is always the global one. An empty
 string means the default, so `agent = ""` in `[boards.<slug>.finalize]` turns the
 finalize gate off for that board, and `setup = ""` its worktree setup. `doctor` warns about slugs without a board.
 

@@ -18,12 +18,13 @@ use super::rework::NewAgentLink;
 use super::start_queue::end_queued_start;
 use super::steps::forget_steps;
 use super::transitions::{apply_transition, await_linked_agent};
-use super::turns::mark_own;
+use super::turns::{mark_known, mark_own};
+use super::waiting::{developer_waits, has_waited_before};
 use super::{Store, now_rfc3339};
 use crate::config::socket_path;
 use crate::domain::{
-    AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, BlockedBy, Board, CheckRound,
-    CheckState, EventKind, Item, ItemChecks, ItemFinalize, ItemReview, Status, agent_settles_in,
+    AGENT_GONE, AGENT_WORKING, AgentRole, AgentStatus, AgentSyncDecision, BlockedBy, Board,
+    CheckRound, EventKind, Item, ItemChecks, ItemFinalize, ItemReview, Status, agent_settles_in,
     agent_sync_transition, ensure_transition, waits_for_checks,
 };
 
@@ -63,9 +64,11 @@ pub(super) fn linked_items(
 ) -> Result<Vec<Item>, StoreError> {
     let theirs = in_session(LINK_SERVER);
     let mut stmt = conn.prepare(&format!(
-        "SELECT {ITEM_COLUMNS} FROM item i
-         WHERE board_id = ?1 AND (pane_id IS NOT NULL OR agent_name IS NOT NULL)
-           AND archived_at IS NULL AND {theirs} AND {NOT_DISPATCHED}"
+        "SELECT {ITEM_COLUMNS} FROM item WHERE id IN (
+           SELECT i.id FROM item i
+           WHERE i.board_id = ?1 AND (i.pane_id IS NOT NULL OR i.agent_name IS NOT NULL)
+             AND i.archived_at IS NULL AND {theirs} AND {NOT_DISPATCHED})
+         ORDER BY id"
     ))?;
     let rows = stmt.query_map(params![board_id, agents.server(), this_server()], map_item)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -236,7 +239,7 @@ pub(super) fn clear_link(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result
     tx.execute(
         "UPDATE item
          SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL,
-             awaiting_agent_work = 0
+             awaiting_agent_work = 0, agent_waiting_since = NULL
          WHERE id = ?1",
         params![item_id],
     )?;
@@ -272,7 +275,7 @@ impl AgentStateUpdate {
 pub struct AgentSyncChange {
     #[serde(skip)]
     pub board_id: i64,
-    /// The `agent_sync` event that records the change.
+    /// The event that records the change.
     #[serde(skip)]
     pub event_id: i64,
     pub key: String,
@@ -282,6 +285,10 @@ pub struct AgentSyncChange {
     /// The other Machine that the agent is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// Set if only the column of the item has changed and not its status, because this agent of
+    /// an item in Review is Waiting for Approval, or is not any more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<AgentRole>,
 }
 
 /// Have an item follow its agent, whose status is called `agent_status`, as was decided. The
@@ -300,8 +307,12 @@ pub(super) fn follow_agent(
         )?;
     }
     let Some(transition) = decision.transition else {
-        return Ok(None);
+        return match decision.waits {
+            Some(waits) => developer_waits(tx, item, waits, agent_status, machine),
+            None => Ok(None),
+        };
     };
+    let is_known = transition.to == Status::Blocked && has_waited_before(tx, item)?;
     let event_id = apply_transition(
         tx,
         item,
@@ -320,6 +331,9 @@ pub(super) fn follow_agent(
         "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
         params![payload.to_string(), event_id],
     )?;
+    if is_known {
+        mark_known(tx, event_id)?;
+    }
     Ok(Some(AgentSyncChange {
         board_id: item.board_id,
         event_id,
@@ -328,6 +342,7 @@ pub(super) fn follow_agent(
         to: transition.to,
         agent_status: agent_status.to_string(),
         machine: machine.map(str::to_string),
+        waiting: None,
     }))
 }
 
@@ -595,6 +610,10 @@ impl Store {
             )?,
             false => None,
         };
+        if !keeps_agent {
+            // Of the other one, nobody has seen that it waits.
+            developer_waits(&tx, &item, false, AGENT_GONE, None)?;
+        }
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, note, payload_json)
              VALUES (?1, ?2, 'linked', 'workspace/pane/agent link updated', ?3)",
@@ -612,6 +631,7 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         let now = now_rfc3339();
 
+        developer_waits(&tx, &item, false, AGENT_GONE, None)?;
         tx.execute(
             "UPDATE item
              SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL,
@@ -678,6 +698,10 @@ impl Store {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+        if let Some(wait) = item.agent_wait() {
+            let (key, role) = (item.key.clone(), wait.role);
+            return Err(StoreError::AgentWaits { key, role });
+        }
         if item.status != Status::Blocked {
             return Err(StoreError::ItemNotBlocked(item.status));
         }
@@ -770,14 +794,18 @@ impl Store {
     /// What agents have changed on all boards since the event
     /// `event_id`, no matter which process called it.
     pub fn agent_changes_after(&self, event_id: i64) -> Result<Vec<AgentSyncChange>, StoreError> {
-        // Only `follow_agent` writes the payload. `block_item` records an
+        // Only `follow_agent` and `record_wait` write the payload. `block_item` records an
         // `agent_sync` event too, but as part of a change of its own.
         let mut stmt = self.conn.prepare(
-            "SELECT i.board_id, e.id, i.key, e.from_status, e.to_status,
+            "SELECT i.board_id, e.id, i.key,
+                    COALESCE(e.from_status, json_extract(e.payload_json, '$.from')) AS was,
+                    COALESCE(e.to_status, json_extract(e.payload_json, '$.to')) AS is_now,
                     json_extract(e.payload_json, '$.agent_status'),
-                    json_extract(e.payload_json, '$.machine')
+                    json_extract(e.payload_json, '$.machine'),
+                    json_extract(e.payload_json, '$.role')
              FROM item_event e JOIN item i ON i.id = e.item_id
-             WHERE e.id > ?1 AND e.kind = 'agent_sync' AND e.payload_json IS NOT NULL
+             WHERE e.id > ?1 AND e.kind IN ('agent_sync', 'agent_waiting', 'agent_wait_over')
+               AND e.payload_json IS NOT NULL AND was <> is_now
              ORDER BY e.id",
         )?;
         let rows = stmt.query_map([event_id], |row| {
@@ -789,6 +817,9 @@ impl Store {
                 to: status_column(row, 4)?,
                 agent_status: row.get(5)?,
                 machine: row.get(6)?,
+                waiting: row
+                    .get::<_, Option<String>>(7)?
+                    .and_then(|role| AgentRole::parse(&role)),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -838,15 +869,15 @@ impl Store {
     }
 
     /// The items of a board whose agents have ended their turn to wait for the checks, each with
-    /// the round that is running according to the database. `updates` are the agents as Herdr
-    /// lists them now.
+    /// the round that is under way according to the database: it runs or waits for its turn.
+    /// `updates` are the agents as Herdr lists them now.
     pub fn agents_waiting_for_checks(
         &self,
         board_id: i64,
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<(i64, CheckRound)>, StoreError> {
         let mut rounds = self.current_checks(board_id)?;
-        rounds.retain(|_, round| round.state == CheckState::Running);
+        rounds.retain(|_, round| round.is_under_way());
         if rounds.is_empty() {
             return Ok(Vec::new());
         }
@@ -888,7 +919,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{AgentStatus, BlockedBy, ReviewVerdict, ReworkBy, Status};
+    use crate::domain::{AgentStatus, BlockedBy, CheckState, ReviewVerdict, ReworkBy, Status};
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
     use crate::store::{EntryVerdicts, FirstStep, NewRework};
@@ -1521,6 +1552,36 @@ mod tests {
             let item = store.get_item(board.id, &item.key).expect("look up");
             assert_eq!(item.expect("S-1").status, Status::Review);
         }
+    }
+
+    /// As long as it takes: whether their process still exists is for the sync to find out.
+    #[test]
+    fn an_agent_whose_checks_wait_for_their_turn_has_not_stopped() {
+        let (mut store, board, item, running) = checking();
+        store.finish_check(&running, &[]).expect("finish");
+        let queued = store.request_check_by_hand(board.id, &item.key, Some("w9:p1"));
+        let queued = queued.expect("request");
+        assert_eq!(queued.state, CheckState::Pending);
+        let long_ago = "UPDATE item_check SET opened_at = '2020-01-01T00:00:00Z',
+                                              requested_at = '2020-01-01T00:00:00Z'";
+        store.conn.execute(long_ago, []).expect("age");
+        for status in ["idle", "done"] {
+            assert_eq!(sees(&mut store, &board, status), []);
+            let update = AgentStateUpdate {
+                pane_id: Some("w9:p1".to_string()),
+                agent_name: None,
+                status: AgentStatus::parse(status),
+            };
+            let waiting = store.agents_waiting_for_checks(board.id, &[update]);
+            let waiting = waiting.expect("read").into_iter();
+            let waiting: Vec<_> = waiting.map(|(_, round)| (round.id, round.state)).collect();
+            assert_eq!(waiting, [(queued.id, CheckState::Pending)]);
+        }
+
+        // A round that nobody has taken on does not excuse anybody.
+        let given_back = "UPDATE item_check SET opened_at = NULL WHERE state = 'pending'";
+        store.conn.execute(given_back, []).expect("give back");
+        assert_eq!(sees(&mut store, &board, "done").len(), 1);
     }
 
     #[test]

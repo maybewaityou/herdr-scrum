@@ -12,9 +12,9 @@ use crate::domain::ItemKind;
 use crate::domain::dispatch::{Base, Dispatch};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AutoReview, AutoReviewStep, Board, CheckRound, CheckState, Destination, EntryVerdict,
-    FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink, Item, ItemFinalize,
-    ItemReview, JoinedBoard, NewItem, QueueChoice, QueuedStart, ReviewState, Sprint,
+    AgentRole, AgentWait, AutoReview, AutoReviewStep, Board, CheckRound, CheckState, Destination,
+    EntryVerdict, FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink, Item,
+    ItemFinalize, ItemReview, JoinedBoard, NewItem, QueueChoice, QueuedStart, ReviewState, Sprint,
     SprintProgress, SprintState, StartState, Status, UnmergedWork,
 };
 use crate::service::live_connection::{LiveState, LiveStatus};
@@ -58,6 +58,7 @@ pub(super) fn sample_view() -> BoardView {
         estimate_minutes: None,
         spent_minutes: None,
         awaiting_agent_work: false,
+        waiting: None,
         base_branch: None,
         goal_item: false,
         machine: None,
@@ -71,6 +72,17 @@ pub(super) fn sample_view() -> BoardView {
         status: StatusText::verbatim("1 items"),
         herdr_version: "herdr 0.9.5".to_string(),
         ..BoardView::default()
+    }
+}
+
+/// An agent that has been Waiting for Approval for 5 minutes, for an item in Review.
+pub(super) fn waits(role: AgentRole) -> AgentWait {
+    let since = Timestamp::now() - SignedDuration::from_mins(5);
+    AgentWait {
+        role,
+        agent: Some(format!("{}-s-1", role.as_str())),
+        since: since.to_string(),
+        machine: None,
     }
 }
 
@@ -173,6 +185,7 @@ pub(super) fn check_round(state: CheckState, requested_at: &str) -> CheckRound {
         commit: None,
         note: None,
         finished_at: None,
+        ahead: None,
     }
 }
 

@@ -4,8 +4,8 @@
 
 use super::auto_review::values_in;
 use super::{
-    Assignment, AutoReview, CheckRound, Difficulty, EventKind, ItemFinalize, Message, QueuedStart,
-    StopCause, Undeliverable, Value, agent_sync,
+    AgentRole, Assignment, AutoReview, CheckRound, Difficulty, EventKind, ItemFinalize, Message,
+    QueuedStart, StopCause, Undeliverable, Value, agent_sync,
 };
 
 pub const VERDICT: &str = "reviewer {}";
@@ -150,6 +150,8 @@ impl EventKind {
     pub fn note_templates(self) -> Vec<&'static str> {
         match self {
             Self::AgentSync => agent_sync::NOTES.to_vec(),
+            Self::AgentWaiting => AgentRole::ALL.map(AgentRole::waiting).to_vec(),
+            Self::AgentWaitOver => AgentRole::ALL.map(AgentRole::wait_over).to_vec(),
             Self::ReviewApproved | Self::ReviewRejected => vec![VERDICT_WITH_NOTE, VERDICT],
             Self::ReviewCancelled => vec![
                 Assignment::Review.waiting(),

@@ -107,6 +107,10 @@ _Avoid_: Autostart, scheduler, backlog of starts
 One run of the commands in the Definition of Done for an item, started by its **Developer Agent** before the **Completion Report**, by **Automatic Review** or by the human. Its results count for the commit that was checked, and what has passed there does not run again.
 _Avoid_: CI run, build, test run
 
+**Check Queue**:
+The runs of checks on one computer, of all its boards, in the order in which they came, once the human has set how many may go on at a time. It has the **Check Rounds** and the acceptances that still have something to check. An item in it stays in its column, is not **Your Turn**, and its agent has not stopped. In Chinese it is 校验队列.
+_Avoid_: CI queue, job queue, pending checks
+
 **Rework**:
 The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address. An item that is at another **Machine** goes back there, and the **Dispatch** goes on. If that Machine is **Away**, the item goes on at another one.
 _Avoid_: Changes requested, retry, reopen
@@ -116,7 +120,7 @@ What somebody has done on an item before it is started again: the commits on its
 _Avoid_: Progress, partial work, checkpoint, WIP
 
 **Your Turn**:
-When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, its **Reviewer** or **Finalizer** is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance**, the merge or a start from the **Start Queue** could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
+When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, one of its agents is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance**, the merge or a start from the **Start Queue** could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
 _Avoid_: Attention needed, alert, action required
 
 ### Machines
@@ -228,7 +232,7 @@ A blocker someone declared on an item, with a reason, that stops its progress un
 _Avoid_: Blocked by human
 
 **Waiting for Approval**:
-The state of a **Developer Agent**, **Reviewer** or **Finalizer** halted at an approval or question prompt, unable to continue until a human answers it.
+The state of a **Developer Agent**, **Reviewer** or **Finalizer** halted at an approval or question prompt, unable to continue until a human answers it. The item is in the Blocked column for that long, and then where it was. In Review only its column changes and not its status, so nothing about its **Review Stages** is lost.
 _Avoid_: Blocked by agent, agent blocked
 
 **Background Timer**:

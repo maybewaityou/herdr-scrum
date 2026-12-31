@@ -572,9 +572,29 @@ intends to follow [Semantic Versioning](https://semver.org/).
   schema v57.
 - `doctor` shows the version of Git, and warns if it is older than 2.30. `docs/machines.md` names
   this version among the supported systems.
+- `[dod] max_running` limits how many items a computer checks at the same time, whichever boards
+  they are on. The others wait in the Check Queue, first come, first served: `item check`,
+  Automatic Review, and an acceptance that still has something to check. The card says
+  `check queue · 2 ahead`, the details and `item show` `queued to be checked`, and `item show
+  --json` has the number in `check_round.ahead`. The time in the queue does not count towards
+  `timeout_secs`. A run that is stopped or killed lets the next one go on at once. An agent that
+  ends its turn while its checks are queued has not stopped; its status is `queued`. Each machine
+  goes by its own setting, also for items that another one has given to it, and `doctor` shows it.
+  Without the setting nothing changes. Before you set it, reopen the boards that are still open
+  from before the update: an older version cannot read a configuration with this setting, and
+  after two minutes it takes queued checks for interrupted ones.
 
 ### Changed
 
+- An item goes to Blocked for as long as one of its agents waits for an approval or an answer,
+  also from Review: its Developer Agent, its Reviewer or its Finalizer, here or on another
+  machine. The card says which one waits and which key leads there, and once you have answered,
+  the item is back in Review. Its checks, review, acceptance and place in the merge queue stay as
+  they were, and a result that comes meanwhile counts. Until now such an item stayed in Review
+  and only counted as your turn. `item list --status`, `item show`, `standup`, the reports and
+  `--json` say the same, with the agent in `waiting`; a script that reads `status` gets `blocked`
+  meanwhile. Without the Facilitator, `[notifications] enabled` now also tells you at once, and
+  once, that a Reviewer or Finalizer waits; before, nobody did. The database moves to schema v61.
 - `standup`, its `--json` and `t` on the board name the Machine of an item that another
   Machine works on, such as `Blocked (on mini)`, in both languages. Items worked on here
   say nothing; `machine` in `--json` is `null` for them.
@@ -908,6 +928,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   yours, and the branch did not follow any more. Files that you have changed since then stay as they
   are, and the reason names them. Nothing old is written if you have moved the branch in the
   meantime, and locks that a killed Git has left are removed.
+- The `git stash` command that `hub follow` suggests for files that could not be put back now also
+  works when one of them is already deleted in the index, as after a failed index restore, and with
+  spaces in their names. It resets the index of those paths first.
+- If `hub follow` fails while the branch is at another commit, only files that still hold what Git
+  wrote go into the half-written note. Files that you changed in the meantime no longer count as
+  not changes of yours, are not named with the command that stashes them, and stay as changes of
+  your own.
+- The next attempt to follow removes temporary directories `tmp_objdir-scrum-*` in `.git/objects`
+  that killed attempts have left and that no process uses any more, instead of waiting for
+  `git gc` and losing the space of large Git LFS files. Directories in use and everything else
+  stay.
+- Once the branch has followed, the notes `scrum-half-written-*` and `scrum-interrupted-*` in the
+  Git directories of its checkouts for other commits are removed. One for the commit that the
+  branch is at stays while its files still differ.
 - With Git 2.30, the Base Branch stays as it is while a locked worktree that is on it is not
   there, for example because its drive is not connected. That needed Git 2.31.
 - Several commands or tabs at the same moment no longer take one that has just begun for one
@@ -1320,6 +1354,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Under `[keys]`, an action can have the key of another one that you move to a different key, as
   with `new_item = "e"` and `edit = "x"`, and two actions can change places. That only worked for
   some actions, and never for two that change places.
+- When an item that was done on another machine is returned because its merge has failed, the
+  agent there gets the reason only once it can merge the newest Base Branch. Until now it could
+  get it before those commits were there. It then merged the old ones, and the next merge failed
+  for the same reason. If the commits do not get there, the item is in Review again and you are
+  told why. Both machines need this version for that; with an older one it is as before. The
+  database moves to schema v60 to record what a Rework waits for.
 
 ## [0.3.0] - 2026-12-26
 
