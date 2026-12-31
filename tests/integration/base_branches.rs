@@ -113,6 +113,14 @@ fn all_others(mac: &Home, is_so: impl Fn(&Value) -> bool) -> bool {
     machines.is_some_and(|machines| machines.len() == 2 && machines.iter().all(is_so))
 }
 
+/// What `mac` knows about `mini`. Null if that has not told anything yet.
+fn mini_elsewhere(mac: &Home) -> Value {
+    let base = base_elsewhere(mac);
+    let machines = base["machines"].as_array();
+    let mini = machines.and_then(|machines| machines.iter().find(|it| it["machine"] == "mini"));
+    mini.cloned().unwrap_or_default()
+}
+
 fn base_here(home: &Home) -> Value {
     status(home)["joined_boards"][0]["base_branch"].clone()
 }
@@ -363,16 +371,21 @@ fn a_git_that_is_too_old_is_sent_as_the_reason() {
     write_script(behind.mini().path("bin/git"), &script);
     behind.send("one");
     behind.get();
-    // Try again by hand, so that the answer is there before this goes on.
-    behind.mini().run(&["hub", "follow"]);
-    behind.mini().run(&["watch", "run"]);
-    behind.machines.mac.run(&["watch", "run"]);
+    // Try again by hand, so that the reason is there before this goes on.
+    let by_hand = behind.mini().run(&["hub", "follow"]);
+    assert!(!by_hand.status.success());
+    let said = String::from_utf8_lossy(&by_hand.stderr);
+    let reason = "git version 2.29.9 is too old; Git 2.30.0 or newer is needed";
+    let expected = format!("demo: main could not follow: {reason}\n");
+    assert!(said.contains(&expected), "{said}");
+    let mac = &behind.machines.mac;
+    // `air` may not have told anything before it was stopped, and then `mac` only knows of `mini`.
     wait_until("the main machine knows", || {
-        behind.machines.mac.run(&["watch", "run"]);
-        let base = base_elsewhere(&behind.machines.mac);
-        base["machines"][1]["not_followed"]["code"] == "git_too_old"
+        behind.mini().ok(&["watch", "run"]);
+        mac.ok(&["watch", "run"]);
+        mini_elsewhere(mac)["not_followed"]["code"] == "git_too_old"
     });
-    let shown = behind.machines.mac.ok(&["hub", "status"]);
+    let shown = mac.ok(&["hub", "status"]);
     let line = "main on mini: 1 commit behind; Git is too old there: git version 2.29.9 is too \
                 old; Git 2.30.0 or newer is needed; update Git on mini\n";
     assert!(shown.contains(line), "{shown}");
@@ -540,7 +553,7 @@ case " $* " in
 esac
 if [ -e '{stuck}' ]; then
   exec 3<&0
-  {{ head -n 3 <&3; exec sleep 600; }} | '{git}' "$@" >/dev/null &
+  {{ head -n 3 <&3; while {test_runs}; do sleep 0.05; done; }} | '{git}' "$@" >/dev/null &
   wait
 fi
 answers=$('{git}' "$@")
@@ -550,6 +563,7 @@ exit $code
 "#,
             git = real_git(),
             stuck = self.stuck().display(),
+            test_runs = while_test_runs(&self.mini().path("")),
         );
         write_script(self.mini().path("bin/git"), script);
     }
@@ -661,9 +675,10 @@ fn a_process_that_is_killed_while_it_writes_the_files_makes_no_difference() {
         let filter = behind.mini().path("bin/filter");
         let script = format!(
             "#!/bin/sh\n[ \"$(pwd -P)\" = '{}' ] && [ ! -e '{writes}' ] || exec cat\n\
-             echo $$ >'{writes}'\nexec sleep 600\n",
+             echo $$ >'{writes}'\nwhile {test_runs}; do sleep 0.05; done\nexit 1\n",
             demo.canonicalize().expect("the clone").display(),
             writes = writes.display(),
+            test_runs = while_test_runs(&behind.mini().path("")),
         );
         write_script(&filter, script);
         let filter = filter.display().to_string();
