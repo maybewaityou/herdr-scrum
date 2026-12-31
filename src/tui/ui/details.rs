@@ -630,12 +630,8 @@ fn arrived_report_text(view: &BoardView, item_id: i64) -> Option<(String, bool)>
 /// How many stages an item in Review is through with, as on its card, and which one is next.
 fn stage_text(view: &BoardView, item: &Item) -> Option<String> {
     let stages = view.stages.get(&item.id).filter(|_| item.is_in_review())?;
-    let now = view.commit(item.id);
-    let passed = format!("{}/{}", stages.passed(now), stages.total());
-    Some(fill(
-        "{} · next: {}",
-        &[passed.as_str(), tr(stages.next(now).label())],
-    ))
+    let progress = stages.at(view.commit(item.id));
+    Some(translate(&progress.standing()))
 }
 
 /// How much an item in Review changes.

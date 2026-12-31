@@ -14,7 +14,7 @@ use crate::cli::{
     ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
-    Ctx, as_of, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board,
+    Ctx, Place, as_of, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board,
     resolve_board, resolve_board_of,
 };
 use crate::commands::follow_up::{print_follow_up, print_recorded};
@@ -43,8 +43,8 @@ use crate::service::{
     Undelivered, announce, arrived_reports, block_item, chosen_queue, copy_item,
     edit_item_interactive, focus_item, guard_new_item, move_many, move_one, planner_cwd,
     refresh_item_badges, refresh_workspace_summary, release_items, report_completion, report_steps,
-    rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item,
-    update_item,
+    review_progress, rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now,
+    unblock_item, update_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -555,7 +555,12 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 }
 
 fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (store, board, config) = look_up_board_of(ctx, &args.key)?;
+    let Place {
+        store,
+        board,
+        config,
+        is_copy,
+    } = look_up_board_of(ctx, &args.key)?;
     let config = config.as_ref();
     let item = store
         .get_item(board.id, &args.key)?
@@ -573,6 +578,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let dispatch = store.open_dispatch(item.id)?;
     let elsewhere = store.progress_elsewhere_of(item.id)?;
     let steps = store.steps_of_item(item.id)?;
+    // Another Machine does not say which settings its board has.
+    let settings = (!is_copy).then_some(config);
+    let stages = review_progress(&store, settings, &board, &item)?;
     let completion = store.completion(&item)?;
     let review = store.current_review(item.id)?;
     let follow_ups = store.follow_ups_of_item(item.id)?;
@@ -618,6 +626,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         });
         if let Some(steps) = steps {
             payload["steps"] = serde_json::to_value(steps)?;
+        }
+        if let Some(stages) = stages {
+            payload["stages"] = serde_json::to_value(stages)?;
         }
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
@@ -669,6 +680,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(steps) = steps {
         println!("  steps:       {steps}");
+    }
+    if let Some(stages) = stages {
+        println!("  stage:       {}", stages.standing());
     }
     if let Some(dispatch) = dispatch.filter(Dispatch::is_starting) {
         let lasted = Timestamp::now().duration_since(dispatch.dispatched_at);

@@ -127,7 +127,8 @@ impl HeldBranch {
         }
     }
 
-    /// Move the branch to the new commit. After an error, it may have moved all the same.
+    /// Move the branch to the new commit. After an error, it may have moved all the same, and
+    /// nothing keeps others from moving it further.
     pub fn release(mut self) -> anyhow::Result<()> {
         self.say(&COMMIT[usize::from(self.has_begun_to_commit)..]);
         // An older Git only answers after that.
