@@ -226,7 +226,7 @@ Review 里的工作项可能有还在工作的实现 Agent、审核者和收尾 
 
 `u` 和 `item unblock` 在这里只说明 Agent 在哪里,因为只有回答才能让它继续。你或 Agent 写明原因阻塞工作项是另一回事:工作项会离开 Review,一直是 Blocked,直到有人解除。
 
-`item list --status blocked`、`item show` 和 `standup` 都把这样的工作项算作受阻,`item list --status review` 里没有它。加 `--json` 时,`waiting` 写明是哪个 Agent。
+`item list --status blocked`、`item show` 和 `standup` 都把这样的工作项算作受阻,`item list --status review` 里没有它。加 `--json` 时,`waiting` 写明是哪个 Agent。所有按状态显示工作项的地方都像看板一样按所在列显示,例如 `sprint review`、`retro write`、`export` 以及命令输出的消息。备份保留的是状态本身,不含这份等待。
 
 ## Agent 做到了第几步
 
