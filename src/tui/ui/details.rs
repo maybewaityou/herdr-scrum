@@ -16,7 +16,7 @@ use super::i18n::{
 use super::joined::clock;
 use super::machines::{machine_color, machine_state};
 use super::refusal::joined;
-use super::theme::{accent, gray, muted_text, yellow};
+use super::theme::{accent, gray, muted_text, priority_color, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{
     centered_rect_fixed, clear_popup, difficulty_label, keep_in_range, max_scroll, padded,
@@ -52,12 +52,15 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             ),
             Span::styled(
                 format!(
-                    "[{}]  {}  ·  {}  ·  {}",
+                    "[{}]  {}  ·  ",
                     tr(item.kind.as_str()),
-                    tr(item.status.label()),
-                    item.priority_label(),
-                    points_label(item.points)
+                    tr(item.status.label())
                 ),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            priority_span(item),
+            Span::styled(
+                format!("  ·  {}", points_label(item.points)),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             difficulty_span(item),
@@ -280,6 +283,11 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     frame.render_widget(text.scroll((offset, 0)), area);
 }
 
+fn priority_span(item: &Item) -> Span<'static> {
+    let style = Style::default().fg(priority_color(item.priority));
+    Span::styled(item.priority_label(), style.add_modifier(Modifier::BOLD))
+}
+
 /// What the first line says behind the points, if anybody has said how hard the item is.
 fn difficulty_span(item: &Item) -> Span<'static> {
     let label = item.difficulty.map(difficulty_label);
@@ -317,12 +325,15 @@ pub(super) fn draw_item_detail(
         ),
         Span::styled(
             format!(
-                "[{}]  {}  ·  {}  ·  {}",
+                "[{}]  {}  ·  ",
                 tr(item.kind.as_str()),
-                tr(item.status.label()),
-                item.priority_label(),
-                points_label(item.points)
+                tr(item.status.label())
             ),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        priority_span(item),
+        Span::styled(
+            format!("  ·  {}", points_label(item.points)),
             Style::default().add_modifier(Modifier::BOLD),
         ),
         difficulty_span(item),

@@ -17,7 +17,9 @@ use super::joined::{joined_label, joined_problem};
 use super::machines::{
     MACHINE_MARK, chosen_on_card, machine_color, machine_on_card, offline_machines,
 };
-use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
+use super::theme::{
+    accent, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color, red, yellow,
+};
 use super::wrap::{clamped, hanging, wrapped};
 use super::{
     difficulty_mark, fit_count, fit_line, pending_label, points_label, selection_style, step_label,
@@ -551,17 +553,32 @@ fn card_heading(
     let forms = |time: Option<&str>| {
         let time = |dot| time.map_or(String::new(), |time| format!("{dot}{time}"));
         [
-            format!("  {points} · {priority}{}", time(" · ")),
-            format!(" {points}·{priority}{}", time("·")),
-            format!(" {bare_points}·{priority}{}", time("·")),
+            (format!("  {points} · "), time(" · ")),
+            (format!(" {points}·"), time("·")),
+            (format!(" {bare_points}·"), time("·")),
         ]
     };
     let time = view.lasted(item).map(lasted_label);
     let timed = time.iter().flat_map(|time| forms(Some(time)));
-    let meta = timed.chain(forms(None)).chain([format!(" {priority}")]);
-    let mut meta = meta.map(Span::raw);
+    let only_priority = (" ".to_string(), String::new());
+    let meta = timed.chain(forms(None)).chain([only_priority]);
+    // Nobody has to look for what is urgent among items that are finished with.
+    let is_over =
+        item.archived_at.is_some() || matches!(item.status, Status::Done | Status::Cancelled);
+    let color = if is_over {
+        gray()
+    } else {
+        priority_color(item.priority)
+    };
+    let mut meta = meta.map(|(before, after)| {
+        Line::from(vec![
+            Span::styled(before, style.fg(gray())),
+            Span::styled(priority.clone(), style.fg(color)),
+            Span::styled(after, style.fg(gray())),
+        ])
+    });
     if let Some(meta) = meta.find(|meta| meta.width() <= room) {
-        heading.push_span(meta.style(style.fg(gray())));
+        heading.extend(meta);
     }
     fit_line(heading, width)
 }
@@ -2305,6 +2322,60 @@ pub(super) mod tests {
         ] {
             assert_eq!(heading(width), text, "{width}");
         }
+    }
+
+    #[test]
+    fn only_the_priority_on_a_card_has_the_colour_of_it() {
+        let mut view = two_cards();
+        let_pass(&mut view, 12);
+        (view.show_cancelled, view.show_archived) = (true, true);
+        // Each form of the heading, with the priority alone as the last one.
+        let forms = [
+            (40, "  S-5 ◎  5pt · P1 · 12m"),
+            (18, "  S-5 ◎ 5pt·P1·12m"),
+            (16, "  S-5 ◎ 5·P1·12m"),
+            (14, "  S-5 ◎ 5pt·P1"),
+            (12, "  S-5 ◎ 5·P1"),
+            (10, "  S-5 ◎ P1"),
+        ];
+        for (width, text) in forms {
+            assert_eq!(heading(&view, width), text, "{width}");
+        }
+
+        in_every_theme(|theme| {
+            for (column, shown) in view.columns().into_iter().enumerate() {
+                let mut item = view.items[0].clone();
+                match shown {
+                    BoardColumn::Status(status) => item.status = status,
+                    BoardColumn::Archived => {
+                        item.archived_at = Some("2026-12-20T00:00:00Z".to_string());
+                    }
+                }
+                let is_over = matches!(
+                    shown,
+                    BoardColumn::Status(Status::Done | Status::Cancelled) | BoardColumn::Archived
+                );
+                for priority in 1..=5 {
+                    item.priority = priority;
+                    let expected = if is_over {
+                        gray()
+                    } else {
+                        priority_color(priority)
+                    };
+                    for (width, _) in forms {
+                        let place = format!("{theme}, {shown:?}, P{priority}, {width}");
+                        let line = &card_lines(&view, column, 0, &item, width)[0];
+                        let label = format!("P{priority}");
+                        let is_label = |span: &Span| span.content == label;
+                        let at = line.spans.iter().position(is_label).expect(&place);
+                        assert_eq!(line.spans[at].style.fg, Some(expected), "{place}");
+                        for other in [&line.spans[at - 1], &line.spans[at + 1]] {
+                            assert_eq!(other.style.fg, Some(gray()), "{place}: {other:?}");
+                        }
+                    }
+                }
+            }
+        });
     }
 
     #[test]
