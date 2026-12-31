@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use super::boards::work_elsewhere;
+use super::glide::{GlidingCard, mark_landed, take_gliding};
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
 use super::joined::{joined_label, joined_problem};
@@ -576,10 +577,21 @@ fn card_lines(
     width: u16,
 ) -> Vec<Line<'static>> {
     let selected = column == view.selected_col && row == view.selected_row;
+    card_lines_in(view, view.columns()[column], selected, item, width)
+}
+
+/// The same for a `column` that the board need not have.
+pub(super) fn card_lines_in(
+    view: &BoardView,
+    column: BoardColumn,
+    selected: bool,
+    item: &Item,
+    width: u16,
+) -> Vec<Line<'static>> {
     let style = if selected {
         // Its background is up to `draw_columns`, because the lines end with their text.
         Style::default().add_modifier(Modifier::BOLD)
-    } else if view.columns()[column].is_dim() {
+    } else if column.is_dim() {
         dimmed()
     } else {
         Style::default()
@@ -591,7 +603,7 @@ fn card_lines(
     // One colour for all kinds: with more of them, those of the states would not stand out.
     // What is over does not need it.
     let is_over = matches!(
-        view.columns()[column],
+        column,
         BoardColumn::Status(Status::Done | Status::Cancelled) | BoardColumn::Archived
     );
     let kind_style = if is_over { style } else { style.fg(accent()) };
@@ -1217,9 +1229,22 @@ fn due_state(due: &str, is_open: bool, today: Date) -> (String, Color) {
     (fill(template, &[date]), yellow())
 }
 
+/// A column on the screen.
+pub(super) struct ShownColumn {
+    /// Its place in [`BoardView::columns`].
+    index: usize,
+    pub column: BoardColumn,
+    area: Rect,
+    /// The area inside its frame.
+    pub inner: Rect,
+    pub cards: ColumnCards,
+}
+
 /// The cards of a column and which of them are on the screen.
-struct ColumnCards {
-    cards: Vec<Vec<Line<'static>>>,
+pub(super) struct ColumnCards {
+    /// The ids of their items.
+    pub ids: Vec<i64>,
+    pub cards: Vec<Vec<Line<'static>>>,
     /// Lines that each card takes.
     heights: Vec<u16>,
     scroll: ColumnScroll,
@@ -1228,7 +1253,9 @@ struct ColumnCards {
 impl ColumnCards {
     /// `inner` is the area inside the frame of the column at `index`.
     fn new(view: &BoardView, index: usize, column: BoardColumn, inner: Rect) -> Self {
-        let items = view.items_in_column(index).into_iter().enumerate();
+        let items = view.items_in_column(index);
+        let ids = items.iter().map(|item| item.id).collect();
+        let items = items.into_iter().enumerate();
         let cards: Vec<_> = items
             .map(|(row, item)| card_lines(view, index, row, item, inner.width))
             .collect();
@@ -1243,6 +1270,7 @@ impl ColumnCards {
             inner.as_size(),
         );
         Self {
+            ids,
             cards,
             heights,
             scroll,
@@ -1264,7 +1292,7 @@ impl ColumnCards {
 
     /// The rows on the screen, each with the part of `inner`, the area inside the frame, that
     /// its card takes.
-    fn areas(&self, inner: Rect) -> impl Iterator<Item = (usize, Rect)> {
+    pub fn areas(&self, inner: Rect) -> impl Iterator<Item = (usize, Rect)> {
         self.on_screen().map(move |(row, line)| {
             let card = Rect {
                 y: inner.y.saturating_add(line),
@@ -1353,64 +1381,99 @@ fn column_title(status: &str, count: usize, width: usize) -> String {
     }
 }
 
-/// `areas` are those of the columns in [`board_layout`].
-pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) {
-    for ((index, column), column_area) in view.visible_columns().into_iter().zip(areas) {
-        let selected_column = index == view.selected_col;
-        let border_style = if selected_column {
-            Style::default().fg(accent())
-        } else {
-            Style::default().fg(muted_border())
-        };
-
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_style(border_style);
-        let inner = block.inner(*column_area);
-        let cards = ColumnCards::new(view, index, column, inner);
-        view.column_scroll.borrow_mut().insert(column, cards.scroll);
-
-        let title_style = if selected_column {
-            Style::default().fg(accent()).add_modifier(Modifier::BOLD)
-        } else if view.is_expanded(index) {
-            Style::default().fg(gray()).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(gray())
-        };
-        let width = usize::from(inner.width);
-        let title = column_title(tr(column.label()), cards.cards.len(), width);
-        let mut block = block.title(Span::styled(title, title_style));
-        if let Some(label) = out_of_sight_label(cards.out_of_sight(), width) {
-            let label = Line::from(Span::styled(label, title_style));
-            block = block.title_bottom(label.right_aligned());
-        }
-
-        let mut selected_card = None;
-        let mut targets = view.targets.borrow_mut();
-        for (row, area) in cards.areas(inner) {
-            targets.add(area, Target::Card(index, row));
-            if selected_column && row == view.selected_row {
-                selected_card = Some(area);
+/// `areas` are those of the columns in [`board_layout`]. Returns the cards that glide to one of
+/// them, which are to be drawn over everything else.
+pub(super) fn draw_columns(
+    frame: &mut Frame,
+    view: &BoardView,
+    areas: &[Rect],
+) -> Vec<GlidingCard> {
+    let columns = view.visible_columns().into_iter().zip(areas);
+    let mut columns: Vec<ShownColumn> = columns
+        .map(|((index, column), area)| {
+            let inner = Block::bordered().inner(*area);
+            let cards = ColumnCards::new(view, index, column, inner);
+            view.column_scroll.borrow_mut().insert(column, cards.scroll);
+            ShownColumn {
+                index,
+                column,
+                area: *area,
+                inner,
+                cards,
             }
-        }
-        targets.add(*column_area, Target::Column(index));
-        drop(targets);
-        let mut lines: Vec<Line<'static>> = Vec::new();
-        if cards.cards.is_empty() {
-            let empty = Line::from(Span::styled(
-                format!("  {}", tr("empty")),
-                Style::default().fg(muted_text()),
-            ));
-            lines.extend(wrapped([empty], width));
-        }
-        for card in cards.cards.into_iter().skip(cards.scroll.top) {
-            lines.extend(card);
-        }
+        })
+        .collect();
+    let gliding = take_gliding(view, &mut columns, frame.area());
+    for column in columns {
+        draw_column(frame, view, column);
+    }
+    gliding
+}
 
-        frame.render_widget(Paragraph::new(lines).block(block), *column_area);
-        if let Some(area) = selected_card {
-            frame.buffer_mut().set_style(area, selection_style());
+fn draw_column(frame: &mut Frame, view: &BoardView, shown: ShownColumn) {
+    let ShownColumn {
+        index,
+        column,
+        area: column_area,
+        inner,
+        cards,
+    } = shown;
+    let selected_column = index == view.selected_col;
+    let border_style = if selected_column {
+        Style::default().fg(accent())
+    } else {
+        Style::default().fg(muted_border())
+    };
+    let title_style = if selected_column {
+        Style::default().fg(accent()).add_modifier(Modifier::BOLD)
+    } else if view.is_expanded(index) {
+        Style::default().fg(gray()).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(gray())
+    };
+    let width = usize::from(inner.width);
+    let title = column_title(tr(column.label()), cards.cards.len(), width);
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(border_style)
+        .title(Span::styled(title, title_style));
+    if let Some(label) = out_of_sight_label(cards.out_of_sight(), width) {
+        let label = Line::from(Span::styled(label, title_style));
+        block = block.title_bottom(label.right_aligned());
+    }
+
+    let mut selected_card = None;
+    let mut landed = Vec::new();
+    let mut targets = view.targets.borrow_mut();
+    for (row, area) in cards.areas(inner) {
+        targets.add(area, Target::Card(index, row));
+        if selected_column && row == view.selected_row {
+            selected_card = Some(area);
         }
+        if view.has_landed(cards.ids[row]) {
+            landed.push((cards.ids[row], area));
+        }
+    }
+    targets.add(column_area, Target::Column(index));
+    drop(targets);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if cards.cards.is_empty() {
+        let empty = Line::from(Span::styled(
+            format!("  {}", tr("empty")),
+            Style::default().fg(muted_text()),
+        ));
+        lines.extend(wrapped([empty], width));
+    }
+    for card in cards.cards.into_iter().skip(cards.scroll.top) {
+        lines.extend(card);
+    }
+
+    frame.render_widget(Paragraph::new(lines).block(block), column_area);
+    for (item_id, area) in landed {
+        mark_landed(frame, view, item_id, area);
+    }
+    if let Some(area) = selected_card {
+        frame.buffer_mut().set_style(area, selection_style());
     }
 }
 

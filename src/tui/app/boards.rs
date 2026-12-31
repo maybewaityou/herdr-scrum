@@ -147,6 +147,8 @@ impl App {
         // An expanded column belongs to the board that was open, not to the window.
         next.view.expanded = None;
         self.view.expanded = None;
+        // Something else was on the screen since.
+        next.view.forget_motion();
         // These belong to the window and not to a board.
         next.config = self.config.clone();
         next.config_path = self.config_path.clone();

@@ -699,6 +699,8 @@ pub struct UiConfig {
     pub columns: Option<Vec<String>>,
     /// Whether the board opens with the Details panel (default false).
     pub details: bool,
+    /// Whether cards glide to another column and are highlighted there (default true).
+    pub animations: Option<bool>,
     /// Shell command that shows an item's changes; read it through
     /// [`UiConfig::diff_command`].
     pub diff_command: Option<String>,
@@ -714,6 +716,10 @@ impl UiConfig {
 
     pub fn mouse_enabled(&self) -> bool {
         self.mouse.unwrap_or(true)
+    }
+
+    pub fn animations_enabled(&self) -> bool {
+        self.animations.unwrap_or(true)
     }
 
     pub fn theme(&self) -> &str {

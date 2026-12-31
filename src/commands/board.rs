@@ -8,10 +8,11 @@ use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
     KeyEventKind,
 };
-use crossterm::execute;
 use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode,
 };
+use crossterm::{execute, queue};
 use jiff::Timestamp;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -102,6 +103,9 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     suspended.and(result)
 }
 
+/// How long the board waits for a key at most before it looks for news.
+const IDLE: Duration = Duration::from_millis(250);
+
 /// What the board draws on. Unlike a command, it has nothing left to do without that.
 #[expect(
     clippy::disallowed_methods,
@@ -124,6 +128,8 @@ fn enter_screen(terminal: &mut impl Write, mouse: bool) -> std::io::Result<()> {
 fn leave_screen(terminal: &mut impl Write) -> std::io::Result<()> {
     execute!(
         terminal,
+        // The board may be in the middle of a frame.
+        EndSynchronizedUpdate,
         DisableMouseCapture,
         DisableBracketedPaste,
         LeaveAlternateScreen
@@ -187,6 +193,7 @@ fn run_loop(
             // The terminal may have changed size while the board was in the background.
             input.resumed();
             terminal.resize(terminal.size()?.into())?;
+            app.view.forget_motion();
             changed = true;
         }
         // First, because the results are about boards as well.
@@ -207,7 +214,7 @@ fn run_loop(
         // To draw a long board takes time, which an idle one must not take.
         if changed {
             app.prepare_frame();
-            screen = terminal.draw(|frame| ui::draw(frame, &app.view))?.area;
+            screen = draw(terminal, app)?;
         }
 
         if app.refresh_due(refresh) {
@@ -217,7 +224,10 @@ fn run_loop(
             continue;
         }
 
-        let Some((event, came)) = input.next(Duration::from_millis(250))? else {
+        // Only a card on its way needs more frames than that.
+        let next_frame = app.view.next_frame(Timestamp::now());
+        let wait = next_frame.map_or(IDLE, |next| next.min(IDLE));
+        let Some((event, came)) = input.next(wait)? else {
             changed = false;
             continue;
         };
@@ -245,6 +255,21 @@ fn run_loop(
     Ok(())
 }
 
+/// Draw a frame, and return the area of the screen. While cards can glide, the terminal is asked
+/// to show each frame as a whole; one that cannot do that ignores it.
+fn draw(terminal: &mut Terminal<CrosstermBackend<Stdout>>, app: &App) -> std::io::Result<Rect> {
+    let as_a_whole = app.view.animations;
+    if as_a_whole {
+        queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+    }
+    let drawn = terminal.draw(|frame| ui::draw(frame, &app.view));
+    let area = drawn.map(|frame| frame.area);
+    if as_a_whole {
+        execute!(terminal.backend_mut(), EndSynchronizedUpdate)?;
+    }
+    area
+}
+
 /// What a key or a click has asked for and the board cannot do by itself.
 fn do_what_was_asked_for(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
@@ -256,9 +281,9 @@ fn do_what_was_asked_for(
         follow_board(app);
     }
     if let Some(item_key) = app.take_edit_request() {
-        suspend_terminal(terminal, input)?;
-        let result = edit_item_interactive(&mut app.store, &app.board, &app.config, &item_key);
-        resume_terminal(terminal, mouse)?;
+        let result = with_the_terminal(terminal, app, input, mouse, |app| {
+            edit_item_interactive(&mut app.store, &app.board, &app.config, &item_key)
+        })?;
         match result {
             Ok(edited) => app.edited(&edited),
             Err(error) => app.edit_failed(&error),
@@ -267,9 +292,9 @@ fn do_what_was_asked_for(
     }
 
     if let Some(request) = app.take_long_text_request() {
-        suspend_terminal(terminal, input)?;
-        let result = edit_text_interactive(&request.initial);
-        resume_terminal(terminal, mouse)?;
+        let result = with_the_terminal(terminal, app, input, mouse, |_| {
+            edit_text_interactive(&request.initial)
+        })?;
         match result {
             Ok(edited) => app.apply_long_text(request.target, edited),
             Err(error) => app
@@ -278,9 +303,9 @@ fn do_what_was_asked_for(
         }
     }
     if let Some(path) = app.take_config_request() {
-        suspend_terminal(terminal, input)?;
-        let edited = edit_config_interactive(&path);
-        resume_terminal(terminal, mouse)?;
+        let edited = with_the_terminal(terminal, app, input, mouse, |_| {
+            edit_config_interactive(&path)
+        })?;
         app.config_edited(edited);
     }
     if app.reload_requested {
@@ -288,6 +313,21 @@ fn do_what_was_asked_for(
         app.reload();
     }
     Ok(())
+}
+
+/// Let an editor have the terminal while `edit` runs.
+fn with_the_terminal<T>(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    app: &mut App,
+    input: &mut Input,
+    mouse: bool,
+    edit: impl FnOnce(&mut App) -> T,
+) -> anyhow::Result<T> {
+    suspend_terminal(terminal, input)?;
+    let result = edit(app);
+    resume_terminal(terminal, mouse)?;
+    app.view.forget_motion();
+    Ok(result)
 }
 
 /// Have the shortcut in the repository of the deleted board open another window for the
