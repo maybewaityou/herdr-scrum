@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 57;
+pub const SCHEMA_VERSION: i64 = 58;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -339,6 +339,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             "CHECK(kind IN ('story','task','bug','infra','spike','improvement'))",
         )?;
         conn.pragma_update(None, "user_version", 57)?;
+    }
+
+    if version < 58 {
+        add_columns(conn, SCHEMA_V58_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 58)?;
     }
 
     Ok(())
@@ -1591,3 +1596,14 @@ CREATE TABLE IF NOT EXISTS item_steps (
   CHECK(total BETWEEN 1 AND 99 AND done BETWEEN 0 AND total)
 );
 "#;
+
+/// v58 (M17) records for a dependency which branch still has to be merged into which Base Branch,
+/// see [`crate::domain::UnmergedWork`]. Both are `NULL` if there is none, or if nobody has looked.
+///
+/// Only Git knows that, and whoever moves the Start Queue on looks first. It is in the database so
+/// that everybody who shows the queue says the same, also with a copy on another Machine, which
+/// has no such branch. A backup leaves it out, like the queue: it is about one repository now.
+const SCHEMA_V58_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_dependency", "unmerged_branch", "TEXT"),
+    ("item_dependency", "unmerged_base", "TEXT"),
+];

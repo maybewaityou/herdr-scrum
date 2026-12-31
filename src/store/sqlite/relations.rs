@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, ITEM_COLUMNS_QUALIFIED, map_item, query_item};
 use super::{Store, now_rfc3339};
-use crate::domain::Item;
+use crate::domain::{Item, UnmergedWork};
 
 /// A static blocker -> blocked relationship between two items.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +30,24 @@ pub(super) fn open_blockers(conn: &Connection, item: &Item) -> Result<Vec<Item>,
     ))?;
     let rows = stmt.query_map(params![item.board_id, item.id], map_item)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// What [`Store::record_unmerged`] has taken down last, in the order of [`open_blockers`].
+fn recorded_unmerged(conn: &Connection, blocked: &Item) -> Result<Vec<UnmergedWork>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT item.key, dep.unmerged_branch, dep.unmerged_base FROM item
+         JOIN item_dependency dep ON dep.blocker_id = item.id
+         WHERE dep.blocked_id = ?1 AND dep.unmerged_branch IS NOT NULL
+         ORDER BY item.priority ASC, item.rank ASC, item.id ASC",
+    )?;
+    let rows = stmt.query_map([blocked.id], |row| {
+        Ok(UnmergedWork {
+            item: row.get(0)?,
+            branch: row.get(1)?,
+            base_branch: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Refuse to have `item` accepted without a human while it has open blockers.
@@ -335,6 +353,41 @@ impl Store {
                 format!("blocked by {}", blocker.key)
             ],
         )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Take down which work that `blocked` depends on is not merged yet: that of the dependencies
+    /// in `unmerged`, and of no other. The Start Queue holds the item back for those that are Done.
+    pub fn record_unmerged(
+        &mut self,
+        blocked: &Item,
+        unmerged: &[UnmergedWork],
+    ) -> Result<(), StoreError> {
+        // Every sync says so, and all open boards load everything again after a change.
+        if recorded_unmerged(&self.conn, blocked)? == unmerged {
+            return Ok(());
+        }
+        let tx = self.write_tx()?;
+        tx.execute(
+            "UPDATE item_dependency SET unmerged_branch = NULL, unmerged_base = NULL
+             WHERE blocked_id = ?1",
+            [blocked.id],
+        )?;
+        for work in unmerged {
+            tx.execute(
+                "UPDATE item_dependency SET unmerged_branch = ?1, unmerged_base = ?2
+                 WHERE blocked_id = ?3
+                   AND blocker_id = (SELECT id FROM item WHERE board_id = ?4 AND key = ?5)",
+                params![
+                    work.branch,
+                    work.base_branch,
+                    blocked.id,
+                    blocked.board_id,
+                    work.item
+                ],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }

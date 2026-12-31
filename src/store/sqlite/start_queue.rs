@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use serde::de::DeserializeOwned;
 
 use super::agents::this_server;
 use super::dispatches::guard_not_dispatched;
@@ -39,20 +40,25 @@ pub(super) fn at_work_here(conn: &Connection, board_id: i64) -> Result<u32, Stor
     Ok(stmt.query_row([board_id], |row| row.get(0))?)
 }
 
+/// The list that a `column` has as JSON.
+fn from_json<T: DeserializeOwned>(
+    row: &Row<'_>,
+    column: &str,
+    json: &str,
+) -> rusqlite::Result<Vec<T>> {
+    serde_json::from_str(json).map_err(|error| {
+        let index = row.as_ref().column_index(column).unwrap_or_default();
+        let kind = rusqlite::types::Type::Text;
+        rusqlite::Error::FromSqlConversionFailure(index, kind, Box::new(error))
+    })
+}
+
 /// `max_difficulty_here` is that of the [`MachineRules`].
 fn map_queued(
     row: &Row<'_>,
     max_difficulty_here: Option<Difficulty>,
 ) -> rusqlite::Result<(String, QueuedStart)> {
-    let from_json = |column: &str, json: &str| {
-        serde_json::from_str::<Vec<String>>(json).map_err(|error| {
-            let index = row.as_ref().column_index(column).unwrap_or_default();
-            let kind = rusqlite::types::Type::Text;
-            rusqlite::Error::FromSqlConversionFailure(index, kind, Box::new(error))
-        })
-    };
     let agent_args: Option<String> = row.get("agent_args")?;
-    let waits_for: String = row.get("waits_for")?;
     let state: String = row.get("state")?;
     let machine: Option<String> = row.get("elsewhere")?;
     let difficulty: Option<String> = row.get("difficulty")?;
@@ -68,13 +74,14 @@ fn map_queued(
         })?,
         agent: row.get("agent_kind")?,
         agent_args: agent_args
-            .map(|args| from_json("agent_args", &args))
+            .map(|args| from_json(row, "agent_args", &args))
             .transpose()?,
         herdr_socket: row.get("herdr_socket")?,
         queued_at: row.get("queued_at")?,
         starting_since: row.get("opened_at")?,
         due_at: row.get("due_at")?,
-        waits_for: from_json("waits_for", &waits_for)?,
+        waits_for: from_json(row, "waits_for", &row.get::<_, String>("waits_for")?)?,
+        waits_for_merge: from_json(row, "unmerged", &row.get::<_, String>("unmerged")?)?,
         ahead: 0,
         destination: machine.map(|machine| Destination {
             machine,
@@ -93,7 +100,8 @@ fn map_queued(
 /// SQL: entries of the queue with the keys of their items and of what those depend on, the
 /// other Machine that they are for, and whether the queue is to choose one. That is over as soon
 /// as a human has assigned the item. `is_for_here` are those without a Machine whose agent nobody is
-/// starting yet: they start on this computer, unless the queue is to choose.
+/// starting yet: they start on this computer, unless the queue is to choose. `unmerged` is what
+/// [`Store::record_unmerged`] has taken down about those that are Done, also once they are archived.
 const ENTRIES: &str = "SELECT i.key, i.difficulty, q.*,
                               CASE WHEN i.machine IS NOT (SELECT name FROM hub)
                                    THEN i.machine END AS elsewhere,
@@ -105,7 +113,14 @@ const ENTRIES: &str = "SELECT i.key, i.difficulty, q.*,
                                FROM item_dependency d JOIN item b ON b.id = d.blocker_id
                                WHERE d.blocked_id = i.id AND b.board_id = i.board_id
                                  AND b.status NOT IN ('done', 'cancelled')
-                                 AND b.archived_at IS NULL) AS waits_for
+                                 AND b.archived_at IS NULL) AS waits_for,
+                              (SELECT json_group_array(
+                                        json_object('item', b.key, 'branch', d.unmerged_branch,
+                                                    'base_branch', d.unmerged_base) ORDER BY b.id)
+                               FROM item_dependency d JOIN item b ON b.id = d.blocker_id
+                               WHERE d.blocked_id = i.id AND b.board_id = i.board_id
+                                 AND b.status = 'done'
+                                 AND d.unmerged_branch IS NOT NULL) AS unmerged
                        FROM queued_start q JOIN item i ON i.id = q.item_id";
 
 /// See [`Store::start_queue`].
@@ -390,11 +405,8 @@ fn queue_in_tx(
             }
             continue;
         }
-        let note = match queued.machine() {
-            _ if queued.has_open_dependencies() => {
-                let keys = queued.waits_for.join(", ");
-                Message::new(event_note::WAITS_FOR_ITEMS, [keys])
-            }
+        let waits_for_others = queued.dependencies_note();
+        let note = waits_for_others.unwrap_or_else(|| match queued.machine() {
             Some(machine) if queued.waits_until_online() => {
                 Message::new(event_note::WAITS_FOR_MACHINE, [machine.to_string()])
             }
@@ -402,7 +414,7 @@ fn queue_in_tx(
             // It may be dispatched in the next moment.
             Some(machine) => Message::new(event_note::QUEUED_FOR, [machine.to_string()]),
             None => Message::new(event_note::WAITS_FOR_ROOM, []),
-        };
+        });
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
              VALUES (?1, ?2, 'start_queued', 'ready', 'ready', ?3)",
@@ -721,7 +733,7 @@ pub(super) fn guard_not_queued(conn: &Connection, item: &Item) -> Result<(), Sto
 mod tests {
     use super::*;
 
-    use crate::domain::{Automation, Board, EventKind};
+    use crate::domain::{Automation, Board, EventKind, UnmergedWork};
     use crate::store::sqlite::test_support::*;
     use crate::store::{AgentStateUpdate, NewAgentLink};
 
@@ -880,6 +892,90 @@ mod tests {
         assert!(!store.claim_start(board.id, last, Some(2), 0).unwrap());
         store.move_item(board.id, "S-3", Status::Review).unwrap();
         assert!(store.claim_start(board.id, last, Some(2), 0).unwrap());
+    }
+
+    /// S-3 depends on S-1 and S-2, whose branches a human still has to merge.
+    #[test]
+    fn what_is_done_and_not_merged_holds_an_item_back() {
+        let mut store = store();
+        let board = board(&mut store);
+        let keys: [String; 4] = ready_items(&mut store, &board);
+        let item = |store: &Store, key: &str| store.get_item(board.id, key).unwrap().unwrap();
+        let unmerged = |key: &str| UnmergedWork {
+            item: key.to_string(),
+            branch: format!("scrum/demo/{}", key.to_lowercase()),
+            base_branch: "main".to_string(),
+        };
+        for on in ["S-1", "S-2"] {
+            store.add_dependency(board.id, "S-3", on).unwrap();
+        }
+        let blocked = item(&store, "S-3");
+        let both = ["S-1", "S-2"].map(unmerged);
+        store.record_unmerged(&blocked, &both).unwrap();
+        store
+            .queue_starts(board.id, &keys[2..], limit(1))
+            .expect("queue");
+        let says = |store: &Store| queue(store, &board).swap_remove(0);
+        let done = |store: &mut Store, key: &str| {
+            for status in [Status::InProgress, Status::Review, Status::Done] {
+                store.move_item(board.id, key, status).expect("move");
+            }
+        };
+        // That only matters once they are Done. S-4 lets nobody wait.
+        assert_eq!(
+            queue(&store, &board),
+            [
+                "S-3 queued to start · waits for S-1, S-2",
+                "S-4 starting its agent"
+            ]
+        );
+        done(&mut store, "S-1");
+        let merge = "the merge of scrum/demo/s-1 (S-1) into main";
+        assert_eq!(
+            says(&store),
+            format!("S-3 queued to start · waits for S-2, {merge}")
+        );
+        store.archive_item(board.id, "S-1").unwrap();
+        done(&mut store, "S-2");
+        let still = format!(
+            "S-3 queued to start · waits for {merge}, the merge of scrum/demo/s-2 (S-2) into main"
+        );
+        assert_eq!(says(&store), still, "it is as little merged as before");
+
+        // The other Machines say the same, without the repository.
+        let copy = store.copy_of_board(board.id).expect("a copy");
+        let copy = Store::open_copy(&copy.database).expect("open it");
+        assert_eq!(says(&copy), still);
+
+        // Saying it again is no change that open boards would have to load.
+        let changes = |store: &Store| store.conn.total_changes();
+        let before = changes(&store);
+        store.record_unmerged(&blocked, &both).unwrap();
+        assert_eq!(changes(&store), before);
+        store.record_unmerged(&blocked, &both[1..]).unwrap();
+        assert_eq!(
+            says(&store),
+            "S-3 queued to start · waits for the merge of scrum/demo/s-2 (S-2) into main"
+        );
+        store.remove_dependency(board.id, "S-3", "S-2").unwrap();
+        assert_eq!(
+            says(&store),
+            "S-3 queued to start · next once In Progress has room"
+        );
+
+        store
+            .unqueue_start(entry(&store, &board, "S-3").unwrap().id, None)
+            .unwrap();
+        store.record_unmerged(&blocked, &both[..1]).unwrap();
+        store.queue_starts(board.id, &keys[2..3], CLAUDE).unwrap();
+        let events = store.events_for_item(blocked.id).unwrap();
+        let queued = events
+            .iter()
+            .rfind(|event| event.is(EventKind::StartQueued));
+        assert_eq!(
+            queued.and_then(|event| event.note.as_deref()),
+            Some("waits until S-1 is merged into main")
+        );
     }
 
     #[test]

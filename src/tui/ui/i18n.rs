@@ -668,6 +668,12 @@ translations! {
         "starting a Finalizer" => "正在启动收尾 Agent",
         "starting its agent" => "正在启动 Agent",
         "queued to start · waits for {}" => "排队等待启动 · 等 {}",
+        "the merge of {} ({}) into {}" => "{}（{}）合并进 {}",
+        "after a squash or a cherry-pick, Git cannot tell that it is merged: \
+         `herdr-scrum item start {}` starts the item anyway" => {
+            "用 squash 或 cherry-pick 合并时，Git 看不出已经合并：运行 \
+             `herdr-scrum item start {}` 就会启动这一项"
+        }
         "queued to start · next once In Progress has room" => {
             "排队等待启动 · “进行中”有空位时是下一项"
         }
@@ -824,6 +830,7 @@ translations! {
         "merge · {} ahead" => "合并 · 前面 {} 项",
         "merge +{}" => "合并 +{}",
         "starts after {}" => "排队启动 · 等 {}",
+        "once {} is merged" => "等 {} 合并",
         "start queue · next" => "排队启动 · 下一项",
         "start queue · {} ahead" => "排队启动 · 前面 {} 项",
         // Details
@@ -900,6 +907,7 @@ translations! {
         "dispatched again by the main machine of its board" => "看板的主机又派发了一次",
         "taken out of the Merge Queue" => "已从合并队列中移出",
         "waits for {}" => "等 {}",
+        "waits until {} is merged into {}" => "等 {} 合并进 {}",
         "waits until In Progress has room" => "等“进行中”有空位",
         "a human started it before its turn" => "还没有轮到，人就启动了它",
         "starting its agent was interrupted" => "启动 Agent 时被中断",
@@ -2206,6 +2214,9 @@ translations! {
             "启用完成定义校验时不能批量移到完成；请逐个接受（或使用 CLI）"
         }
         "no acceptance criteria" => "没有验收标准",
+        "{} depends on work that is not in {} as far as Git can tell: {}" => {
+            "{} 依赖的改动还不在 {} 里（按 Git 的记录）：{}"
+        }
         "no description" => "没有描述",
         "not estimated" => "没有估点",
         "{} points is above {}; split it" => "{} 点超过上限 {}，请拆分",
