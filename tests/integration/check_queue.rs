@@ -5,12 +5,12 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::auto_review::{AUTO, Board, PANE, succeeded};
-use crate::common::{git_init, list_agent, wait_until};
+use crate::common::{PATIENCE, git_init, list_agent, wait_until};
 use crate::screen::Screen;
 
 /// A check that goes on while `hold-NAME` exists next to the repository NAME.
@@ -129,14 +129,28 @@ impl Run {
     }
 
     /// Ctrl-C sends `INT`.
+    #[track_caller]
     fn signal(mut self, signal: &str) {
         let mut child = self.0.take().expect("a process");
+        let pid = child.id();
         let kill = Command::new("kill")
-            .args(["-s", signal, &child.id().to_string()])
+            .args(["-s", signal, &pid.to_string()])
             .status();
         assert!(kill.expect("kill").success());
-        let status = child.wait().expect("wait");
-        assert_eq!(status.code(), None, "it was not {signal}");
+        let begun = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().expect("wait") {
+                assert_eq!(status.code(), None, "it was not {signal}: {status:?}");
+                return;
+            }
+            // PATIENCE only keeps a signal that does nothing from hanging the test.
+            if begun.elapsed() >= PATIENCE {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("process {pid} did not end after {signal} within {PATIENCE:?}");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 

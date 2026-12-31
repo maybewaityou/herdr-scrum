@@ -135,7 +135,18 @@ exec "$git" "$@"
             }
         }
     }
-    follow.wait().expect("wait");
+    let deadline = Instant::now() + HANG_GUARD;
+    loop {
+        if follow.try_wait().expect("wait").is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = follow.kill();
+            let _ = follow.wait();
+            panic!("{moment:?}: the process did not end after {killed:?} within {HANG_GUARD:?}");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn children_of(parent: Pid) -> Vec<Pid> {
