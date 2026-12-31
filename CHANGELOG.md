@@ -882,6 +882,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   go on before it, items that share a checkout still take turns on it, and the order is
   otherwise first come, first served. `worktree` mode, a limit of 1 and no limit work as
   before.
+- The board quits by itself when its terminal is gone, for example because the window was closed
+  or SSH lost the connection. If the system did not tell it with a signal, it stayed and kept a
+  processor core busy until somebody killed it. If the system did, it died at once, without
+  tidying up. Now both end like `q`, within seconds. An open editor is told to end as well, and
+  what it has written is saved or kept for the next edit. The planner no longer goes on after
+  the board has ended, also after `q`.
 - An agent that runs `item check` and had to get approval for it no longer leaves the badges
   of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
   found nothing to change and left the badges as they were; the command now refreshes them
