@@ -7,7 +7,7 @@ use jiff::ZonedDateTime;
 use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::{Ctx, open_board};
 use crate::commands::refusal::with_advice;
-use crate::domain::{Board, Difficulty, Message};
+use crate::domain::{Board, Difficulty, Message, ShownItem};
 use crate::service::{
     SprintPlan, guard_plan_machines, parse_plan, plan_warnings, requirements_doc_path,
     save_requirements_doc, validate_requirements_document,
@@ -175,8 +175,8 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         let payload = serde_json::json!({
             "mode": mode_label(args.mode),
             "sprint": &sprint,
-            "items": &created,
-            "reused": &reused,
+            "items": created.iter().map(ShownItem).collect::<Vec<_>>(),
+            "reused": reused.iter().map(ShownItem).collect::<Vec<_>>(),
             "requirements_path": document_path,
             "warnings": &warnings,
         });

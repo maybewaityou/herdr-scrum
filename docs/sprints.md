@@ -135,7 +135,10 @@ file instead of a chat:
   the active sprint instead, without creating another sprint.
 - Set `"existing_key": "S-3"` to pull an existing backlog item into the sprint
   instead of duplicating it. Unknown keys abort the whole plan; Done and
-  Cancelled items cannot be reused.
+  Cancelled items cannot be reused. `--json` prints new and reused items as
+  `item show --json` does, so a reused item that
+  [waits in Review](working-with-agents.md#when-an-agent-waits-for-you-in-review) is `blocked`
+  with `waiting`.
 - Set `"machine": "mini"` to assign an item to a [machine](commands.md#machines), also one
   that is reused. Without it, a new item has no machine and a reused one keeps its own.
 - `"kind"` is one of the [kinds](commands.md#kind) that `--kind` takes, and `task` if you leave

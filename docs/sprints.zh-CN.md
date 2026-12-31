@@ -85,7 +85,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 - `--from <FILE|->` 读取计划;`-` 表示 stdin。
 - `--doc <FILE>` 附加 Markdown 需求文档,保存到 `docs/requirements/<冲刺名>.md`。也可以改用计划里的 `requirements` 字段;两者同时提供会报错。路径会写入冲刺,`requirements list` 会标记为 `linked`。
 - `--mode new`(默认)创建新冲刺;`--mode append` 把计划追加到活跃冲刺,不会新建冲刺。
-- 设置 `"existing_key": "S-3"` 可把已有的 Backlog 工作项拉进冲刺,而不是重复创建。未知 key 会中止整个计划;Done 与 Cancelled 项不可复用。
+- 设置 `"existing_key": "S-3"` 可把已有的 Backlog 工作项拉进冲刺,而不是重复创建。未知 key 会中止整个计划;Done 与 Cancelled 项不可复用。`--json` 按 `item show --json` 的方式输出新建和复用项,所以在 Review 里[等待](working-with-agents.zh-CN.md#agent-在-review-里等你)的复用项显示为 `blocked` 并带有 `waiting`。
 - 设置 `"machine": "mini"` 可把工作项分配给一台[机器](commands.zh-CN.md#机器),复用的工作项也可以。不写时,新工作项没有机器,复用的保持原来的分配。
 - `"kind"` 是 `--kind` 接受的[类型](commands.zh-CN.md#类型)之一,不写就是 `task`。
 - `"difficulty"` 是 `easy`、`medium` 或 `hard`,见[难度](commands.zh-CN.md#难度)。复用的工作项不写时保持原来的难度,写 `"none"` 则清除。如果计划改动了复用工作项的难度,使它超过了它那台机器的[上限](machines.zh-CN.md#哪些机器接新的工作项),修改照样保存;预览、实际执行和 `--json` 的 `warnings` 都会提醒。

@@ -218,6 +218,51 @@ fn refine_json_shows_the_column_of_an_item_that_waits() {
     assert_eq!(refined["item"]["waiting"], shown["waiting"], "{refined}");
 }
 
+/// `plan --json` prints reused items by their column, as `item show --json` does, in both modes.
+#[test]
+fn plan_json_shows_the_column_of_a_reused_item_that_waits() {
+    for mode in ["new", "append"] {
+        let reviewed = Reviewed::by("developer");
+        reviewed.agent_is("blocked");
+        let board = &reviewed.board;
+        if mode == "append" {
+            board.ok(&["sprint", "start", "--name", "active", "--days", "7"]);
+        }
+        let file = board.temp.path().join("plan.json");
+        fs::write(
+            &file,
+            r#"{"goal":"reuse","days":7,"items":[{"title":"reuse it","existing_key":"S-1"}]}"#,
+        )
+        .expect("write plan");
+        let path = file.to_str().expect("path");
+        let result = match mode {
+            "new" => reviewed.json(&["plan", "--from", path, "--name", "new-sprint"]),
+            _ => reviewed.json(&["plan", "--from", path, "--mode", "append"]),
+        };
+        let shown = board.show()["item"].clone();
+        let reused = &result["reused"][0];
+        assert_eq!(reused["key"], "S-1", "{mode}: {result}");
+        assert_eq!(reused["status"], shown["status"], "{mode}: {result}");
+        assert_eq!(reused["status"], "blocked", "{mode}: {result}");
+        assert_eq!(reused["blocked_by"], "agent", "{mode}: {result}");
+        assert_eq!(reused["waiting"], shown["waiting"], "{mode}: {result}");
+        assert_eq!(shown["status"], "blocked", "{mode}: {shown}");
+
+        // Its stored status is still Review: a backup keeps it without the wait.
+        let backup_path = board.temp.path().join(format!("backup-{mode}.json"));
+        board.ok(&["backup", "--out", backup_path.to_str().expect("path")]);
+        let backup: Value =
+            serde_json::from_slice(&fs::read(&backup_path).expect("read")).expect("valid json");
+        let stored = backup["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["key"] == "S-1")
+            .expect("S-1 in the backup");
+        assert_eq!(stored["status"], "review", "{mode}: {stored}");
+    }
+}
+
 /// The agent had an answer before anybody has seen it at work again.
 #[test]
 fn a_result_counts_while_the_item_is_in_blocked() {
