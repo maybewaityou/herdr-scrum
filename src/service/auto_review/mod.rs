@@ -992,7 +992,7 @@ impl<'a> Conductor<'a> {
             ReviewState::Pending => match caller {
                 // An agent here can have the pane of a Reviewer in another session.
                 Caller::Passing(agents)
-                    if has_stopped(&round, review, agents)
+                    if self.has_stopped(&round, review, agents)?
                         && self.store.other_session_of_review(round.id)?.is_none() =>
                 {
                     self.leave_without_verdict(review)
@@ -1030,6 +1030,22 @@ impl<'a> Conductor<'a> {
                 self.decline(item, review, &reason, &summary, None, claimed)
             }
         }
+    }
+
+    /// Whether the Reviewer of a pending round has ended its turn, and not only until its tests
+    /// are through. It may have a question, or wait to be told to go on.
+    fn has_stopped(
+        &self,
+        round: &ItemReview,
+        review: &AutoReview,
+        agents: &[AgentStateUpdate],
+    ) -> anyhow::Result<bool> {
+        let agent = agents.iter().find(|agent| agent.is_reviewer_of(round));
+        if !agent.is_some_and(|it| it.status.is_at_rest()) || settles_in(review).is_some() {
+            return Ok(false);
+        }
+        let tests = self.store.tests_of_reviewer(self.board.id, round)?;
+        Ok(tests.excuse_for(Timestamp::now()).is_none())
     }
 
     /// The review round that `review` waits for, or acts on.
@@ -1457,13 +1473,6 @@ fn refused_because(error: &anyhow::Error) -> String {
     }
 }
 
-/// Whether the Reviewer of a pending round has ended its turn. It may have a
-/// question, or wait to be told to go on.
-fn has_stopped(round: &ItemReview, review: &AutoReview, agents: &[AgentStateUpdate]) -> bool {
-    let agent = agents.iter().find(|agent| agent.is_reviewer_of(round));
-    agent.is_some_and(|it| it.status.is_at_rest()) && settles_in(review).is_none()
-}
-
 /// How long the state of a Reviewer says nothing yet: a new one is idle until it
 /// has read its brief, and what a sync knows about the agents may be a moment old.
 fn settles_in(review: &AutoReview) -> Option<SignedDuration> {
@@ -1472,8 +1481,8 @@ fn settles_in(review: &AutoReview) -> Option<SignedDuration> {
     Some(Timestamp::now().duration_until(settled)).filter(SignedDuration::is_positive)
 }
 
-/// How long until [`advance`] takes notice that the Reviewer in `pane_id` ended
-/// without a verdict, if it seems to have: no event will follow then.
+/// How long to wait before [`advance`] looks again whether the Reviewer in `pane_id` ended without
+/// a verdict, if it seems to have: no event will follow then, nor when its tests are through.
 pub fn reviewer_settles_in(
     store: &Store,
     config: &Config,
@@ -1499,8 +1508,14 @@ pub fn reviewer_settles_in(
         let agent = agents.iter().find(|agent| agent.is_reviewer_of(&round));
         let pane = agent.map_or(&round.reviewer_pane, |agent| &agent.pane_id);
         let over = agent.is_none_or(|it| it.status.is_at_rest());
-        if over && pane.as_deref() == Some(pane_id) {
-            longest = longest.max(settles_in(&review));
+        if !over || pane.as_deref() != Some(pane_id) {
+            continue;
+        }
+        longest = longest.max(settles_in(&review));
+        // Nobody waits for the tests of one that is gone.
+        if agent.is_some() {
+            let tests = store.tests_of_reviewer(board.id, &round)?;
+            longest = longest.max(tests.excuse_for(Timestamp::now()));
         }
     }
     Ok(longest)

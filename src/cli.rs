@@ -514,6 +514,8 @@ pub struct ItemReviewArgs {
 pub enum ReviewCommand {
     /// Start an independent reviewer agent for an item in Review
     Start(ReviewStartArgs),
+    /// Run a test for the review, so that the board knows that its reviewer waits for it
+    Test(AgentTestArgs),
     /// Record the reviewer's verdict (requires the token from the prompt)
     Finish(ReviewFinishArgs),
     /// Cancel the pending review round
@@ -633,7 +635,7 @@ pub enum FinalizeCommand {
     /// item of the board is being merged
     Start(FinalizeStartArgs),
     /// Run a test of the merge, so that the board knows that its finalizer waits for it
-    Test(FinalizeTestArgs),
+    Test(AgentTestArgs),
     /// Merge the tested work, clean up, and move the item to Done. One that is prepared ahead
     /// is merged by itself once the item before it is
     Finish(FinalizeFinishArgs),
@@ -672,12 +674,13 @@ pub struct FinalizeStartArgs {
     pub json: bool,
 }
 
+// Without a doc comment, which would end up in the help of both commands.
 #[derive(Debug, Args)]
-pub struct FinalizeTestArgs {
+pub struct AgentTestArgs {
     /// Item key, for example S-12
     pub key: String,
 
-    /// One-time token printed in the finalizer's brief
+    /// One-time token printed in the brief
     #[arg(long)]
     pub token: String,
 

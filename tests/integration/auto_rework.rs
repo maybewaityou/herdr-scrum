@@ -42,6 +42,8 @@ fn without_verdict(config: &str) -> Board {
     );
     board.age("item_review", "requested_at", 60);
     board.age("auto_review", "opened_at", 60);
+    // It could be about to go on after them.
+    board.age("item_check", "finished_at", 60);
     board.ok(&["sync"]);
     assert_eq!(board.step(), "stopped");
     assert_eq!(board.review()["state"], "pending");

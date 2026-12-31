@@ -339,7 +339,7 @@ mod tests {
             "P1 3pt  ▲ hard  One",
             "P1 3pt  Two",
             "P1 3pt  no difficulty  reuse S-1  Three",
-            "P1 3pt  △ medium  Four",
+            "P1 3pt  ◐ medium  Four",
         ] {
             assert!(screen.contains(text), "{text} in {screen}");
         }

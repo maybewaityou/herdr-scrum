@@ -1143,8 +1143,8 @@ mod tests {
     #[test]
     fn the_form_and_its_list_have_the_marks_of_the_difficulties() {
         for (locale, names) in [
-            (Locale::En, ["not set", "▽ easy", "△ medium", "▲ hard"]),
-            (Locale::Zh, ["未标明", "▽ 简单", "△ 中等", "▲ 困难"]),
+            (Locale::En, ["not set", "▽ easy", "◐ medium", "▲ hard"]),
+            (Locale::Zh, ["未标明", "▽ 简单", "◐ 中等", "▲ 困难"]),
         ] {
             TEST_LOCALE.set(Some(locale));
             let mut view = sample_view();

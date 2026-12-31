@@ -466,9 +466,12 @@ item is prepared ahead.
   `prepared ahead · waits until S-1 is merged`. In `--json` the round stays `queued`, and
   `prepared_ahead` has the `state` (`starting`, `preparing`, `ready` or `failed`), the `agent`,
   and in `after` the item that is merged first.
-- The first item may fail, be cancelled or be returned, or the Base Branch may get other
-  commits. Then what was prepared does not count, and the next item is merged as without this
-  setting. The history says why (`prepared_ahead_void`).
+- The first item may fail, be cancelled or be returned, its Finalizer may stop without a
+  result or wait for you, or the Base Branch may get other commits. Then what was prepared
+  does not count, and the next item is merged as without this setting. The history says why
+  (`prepared_ahead_void`): when the first item was not merged, it names that item, as in
+  `S-1 was not merged`; `main has new commits` is written only when the Base Branch really got
+  commits that the first item did not bring.
 - Commits of the first item never get onto the branch of the next one: it is prepared in a
   checkout of its own, next to its worktree, with `-ahead-` in the name. The branch and the
   worktree stay as you accepted them. The checkout is removed when it is not needed any more.
@@ -575,6 +578,12 @@ Good to know:
 
 - An item whose agent only stopped, without a report, is left alone: the agent may just
   have a question.
+- <a id="reviewer-tests"></a>A Reviewer that starts its tests in the background and ends its
+  turn until they are through has not stopped, and the item is still being reviewed. For that,
+  its brief has it run each test with `item review test S-1 --token ... -- cargo test`. The
+  rules are the same as [for the tests of a finalizer](#finalizer-tests): it has a minute to go
+  on after the test, a test counts for an hour at most, and a Reviewer that waits for an
+  approval or is gone needs you at once.
 - The sandbox of an agent or a Reviewer may keep it from reaching Herdr. The next sync,
   which the event hook, the TUI and `sync` all do, then takes the next step.
 - A tab closes once it is done. One with failed checks, or in which something else went

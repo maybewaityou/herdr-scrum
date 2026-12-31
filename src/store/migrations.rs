@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 66;
+pub const SCHEMA_VERSION: i64 = 67;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -397,6 +397,18 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 66)?;
     }
 
+    if version < 67 {
+        widen_check(
+            conn,
+            "finalizer_test",
+            "finalize_id INTEGER NOT NULL REFERENCES item_finalize(id)",
+            "finalize_id INTEGER REFERENCES item_finalize(id)",
+        )?;
+        add_columns(conn, SCHEMA_V67_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V67)?;
+        conn.pragma_update(None, "user_version", 67)?;
+    }
+
     Ok(())
 }
 
@@ -674,7 +686,8 @@ DROP TABLE stranded;
 COMMIT;
 "#;
 
-/// Replace a CHECK constraint by rebuilding `table` (SQLite cannot alter one).
+/// Replace a CHECK constraint by rebuilding `table` (SQLite cannot alter one). It does the same
+/// for any other constraint that is only to allow more, such as `NOT NULL`.
 ///
 /// Follows SQLite's documented rebuild procedure: with foreign keys off, create
 /// a copy of the table from its current definition with the constraint
@@ -1854,4 +1867,19 @@ UPDATE item_review AS r SET agent_kind = (
   WHERE e.item_id = r.item_id AND e.kind = 'review_requested' AND e.at = r.requested_at
   ORDER BY e.id DESC LIMIT 1
 ) WHERE r.agent_kind IS NULL;
+";
+
+/// v67 (M18) records the tests that a Reviewer runs with `item review test` in the table of those
+/// of a Finalizer, see v63. A test belongs to one review round or to one merge.
+///
+/// The table has kept its name, so a test that an older version runs during the update can still
+/// say that it has ended.
+const SCHEMA_V67_COLUMNS: &[(&str, &str, &str)] = &[(
+    "finalizer_test",
+    "review_id",
+    "INTEGER REFERENCES item_review(id) CHECK((review_id IS NULL) <> (finalize_id IS NULL))",
+)];
+
+const SCHEMA_V67: &str = "
+CREATE INDEX IF NOT EXISTS idx_finalizer_test_review ON finalizer_test(review_id);
 ";
