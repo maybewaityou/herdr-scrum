@@ -1,7 +1,7 @@
 //! Locks on files that others only try to get, and give up on at once or after a while.
 
 use std::fs::{File, TryLockError};
-use std::io;
+use std::io::{self, Seek, Write};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,15 @@ impl FileLock {
     pub(super) fn shared(file: File) -> io::Result<Self> {
         file.lock_shared()?;
         Ok(Self(file))
+    }
+
+    /// Put `text` into the file in place of what is there, for whoever finds it locked.
+    pub(super) fn write(&self, text: &str) -> io::Result<()> {
+        let mut file = &self.0;
+        // If there is no room for the new text, the old one is gone all the same.
+        file.set_len(0)?;
+        file.rewind()?;
+        file.write_all(text.as_bytes())
     }
 }
 

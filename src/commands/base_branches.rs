@@ -2,13 +2,15 @@
 //! of `hub status` about them.
 
 use anyhow::{Context, bail};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
+use super::watch::ago;
 use crate::cli::HubFollowArgs;
 use crate::config::Config;
 use crate::domain::{JoinedBoard, SharedBoard};
 use crate::service::base_branches::{
-    BaseElsewhere, BaseHere, Followed, Place, PlaceState, base_elsewhere, base_here, follow,
+    BaseElsewhere, BaseHere, Busy, Followed, Place, PlaceState, base_elsewhere, base_here, follow,
 };
 use crate::service::follow::{FastForward, Reason};
 use crate::store::Store;
@@ -22,18 +24,28 @@ pub(super) fn run(args: HubFollowArgs) -> anyhow::Result<()> {
         println!("this computer has not joined a board of another machine");
     }
     let mut has_failed = false;
-    for Followed { board, result } in followed {
+    for Followed {
+        board,
+        result,
+        busy,
+    } in followed
+    {
         let slug = &board.slug;
-        match result {
-            None => println!("{slug}: nothing new from {}", board.main_machine),
-            Some((base, Ok(outcome))) => {
+        match (result, busy) {
+            (None, Some(busy)) if busy.is_stuck() => {
+                has_failed = true;
+                eprintln!("{slug}: {}", stuck_text(&busy));
+            }
+            (None, Some(busy)) => println!("{slug}: {}", busy_text(&busy)),
+            (None, None) => println!("{slug}: nothing new from {}", board.main_machine),
+            (Some((base, Ok(outcome))), _) => {
                 let text = match outcome {
                     FastForward::Advanced(commits) => format!("got {}", count(commits)),
                     outcome => describe(&base.branch, &outcome),
                 };
                 println!("{slug}: {} {text}", base.branch);
             }
-            Some((base, Err(error))) => {
+            (Some((base, Err(error))), _) => {
                 has_failed = true;
                 eprintln!("{slug}: {} could not follow: {error:#}", base.branch);
             }
@@ -50,6 +62,21 @@ fn count(commits: usize) -> String {
         1 => "1 commit".to_string(),
         commits => format!("{commits} commits"),
     }
+}
+
+fn busy_text(busy: &Busy) -> String {
+    let lasted = ago(Timestamp::now().duration_since(busy.since));
+    format!("process {} has been at it for {lasted}", busy.process)
+}
+
+/// What the human should know of a process that keeps the branch from following.
+fn stuck_text(busy: &Busy) -> String {
+    format!(
+        "{}, and the branch does not follow until it ends; it may be waiting for a merge in this \
+         repository, and if it is stuck, `kill {}` ends it",
+        busy_text(busy),
+        busy.process
+    )
 }
 
 /// Where a branch here is, compared with what has arrived for it.
@@ -159,9 +186,13 @@ pub(super) fn line_here(store: &Store, board: &JoinedBoard) -> Option<String> {
         branch,
         outcome,
         problem,
+        stuck,
         ..
     } = &base;
     let text = match outcome {
+        Some(FastForward::Advanced(behind)) if stuck.is_some() => {
+            format!("is {} behind", count(*behind))
+        }
         Some(outcome) => describe(branch, outcome),
         None => format!(
             "is behind; the commits of {} are not here yet",
@@ -175,7 +206,10 @@ pub(super) fn line_here(store: &Store, board: &JoinedBoard) -> Option<String> {
             Some(FastForward::Unchanged | FastForward::Stayed { .. })
         )
     });
-    let problem = problem.map(|problem| format!("; the last attempt failed: {problem}"));
+    let problem = match stuck {
+        Some(busy) => Some(format!("; {}", stuck_text(busy))),
+        None => problem.map(|problem| format!("; the last attempt failed: {problem}")),
+    };
     Some(format!("{branch} {text}{}", problem.unwrap_or_default()))
 }
 
@@ -214,6 +248,6 @@ pub(super) fn json_here(store: &Store, board: &JoinedBoard) -> Value {
         "state": state,
         "behind": behind,
         "reason": reason,
-        "problem": base.problem,
+        "problem": base.stuck.as_ref().map(stuck_text).or(base.problem),
     })
 }

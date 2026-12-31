@@ -556,6 +556,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   other machines before you give them such an item: an older version does not start it, and the
   history of the item says why. Nor can it restore a backup with one. The database moves to
   schema v57.
+- `doctor` shows the version of Git, and warns if it is older than 2.30. `docs/machines.md` names
+  this version among the supported systems.
 
 ### Changed
 
@@ -834,6 +836,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Base Branch of a board from another Machine follows also with Git 2.30 to 2.33, such as
+  that of Debian 11. These versions keep an answer to themselves for which `hub follow` waited
+  forever. The branch stayed where it was, no later commit arrived either, nothing said why,
+  and Git left the branch locked for as long. Now it is as safe with them as with a newer Git:
+  nobody can move the branch while the files are written.
+- If Git does not answer for 10 seconds while the Base Branch is locked, that attempt is given
+  up and nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a
+  minute later.
+- `hub status` says when a process has been at the Base Branch for more than 3 minutes, and how to
+  end it: until then, nothing new follows. `hub follow` does so at once in that case. It said
+  `nothing new` after waiting for a minute.
+- With Git 2.30, the Base Branch stays as it is while a locked worktree that is on it is not
+  there, for example because its drive is not connected. That needed Git 2.31.
 - Several commands or tabs at the same moment no longer take one that has just begun for one
   that was killed. On a busy computer, `item start --queue` then failed with `the start of S-4
   was cancelled while its agent started`, and the item left the Start Queue as interrupted. The

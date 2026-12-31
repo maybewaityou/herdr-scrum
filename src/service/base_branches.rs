@@ -36,6 +36,10 @@ const AGAIN_AFTER: SignedDuration = SignedDuration::from_secs(50);
 /// arrived meanwhile, so whoever gives up has nothing left to do.
 const LOCK_LIMIT: Duration = Duration::from_secs(60);
 
+/// When a process has been at a Base Branch for this long, it is stuck or waits for something
+/// that takes long, and the human should know.
+const STUCK_AFTER: SignedDuration = SignedDuration::from_mins(3);
+
 /// Where the Base Branch of a board is on this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BaseBranch {
@@ -91,6 +95,37 @@ pub struct Followed {
     pub board: JoinedBoard,
     /// `None` if nothing has arrived for it yet, or another process is at it.
     pub result: Option<(ReceivedBase, anyhow::Result<FastForward>)>,
+    /// Which other process that is.
+    pub busy: Option<Busy>,
+}
+
+/// The process that is at a Base Branch, which keeps all others from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Busy {
+    pub process: u32,
+    pub since: Timestamp,
+}
+
+impl Busy {
+    /// Who has the lock at `path`. `None` if nobody has.
+    fn at(path: &Path) -> Option<Self> {
+        let locked = FileLock::try_shared(File::open(path).ok()?);
+        if !matches!(locked, Err(TryLockError::WouldBlock)) {
+            return None;
+        }
+        // Nothing is there for a moment after it was locked.
+        let written = fs::read_to_string(path).ok()?;
+        let (process, since) = written.trim().split_once(' ')?;
+        Some(Self {
+            process: process.parse().ok()?,
+            since: since.parse().ok()?,
+        })
+    }
+
+    /// Whether that has taken so long that the human should know.
+    pub fn is_stuck(&self) -> bool {
+        Timestamp::now().duration_since(self.since) >= STUCK_AFTER
+    }
 }
 
 /// Have the Base Branches of the joined boards, or of the one with this slug, follow what has
@@ -103,23 +138,43 @@ pub fn follow(store: &mut Store, slug: Option<&str>) -> anyhow::Result<Vec<Follo
     }
     let mut followed = Vec::new();
     for board in boards {
-        let result = match lock(store, board.board_id)? {
-            Some(_alone) => follow_board(store, &board)?,
-            None => None,
+        let path = lock_path(store, board.board_id)?;
+        let (result, busy) = match lock(&path)? {
+            Some(_alone) => (follow_board(store, &board)?, None),
+            None => (None, Busy::at(&path)),
         };
-        followed.push(Followed { board, result });
+        followed.push(Followed {
+            board,
+            result,
+            busy,
+        });
     }
     Ok(followed)
 }
 
-fn lock(store: &Store, board_id: i64) -> anyhow::Result<Option<FileLock>> {
+fn lock_path(store: &Store, board_id: i64) -> anyhow::Result<PathBuf> {
     let path = store.path().context("the connection belongs to a file")?;
-    let path = path.with_extension(format!("hub-follow-{board_id}.lock"));
-    let lock = File::create(&path)
+    Ok(path.with_extension(format!("hub-follow-{board_id}.lock")))
+}
+
+/// `None` if another process has it.
+fn lock(path: &Path) -> anyhow::Result<Option<FileLock>> {
+    let is_stuck = Busy::at(path).is_some_and(|busy| busy.is_stuck());
+    // Another minute makes no difference then.
+    let limit = if is_stuck { Duration::ZERO } else { LOCK_LIMIT };
+    // What is in there says who has the lock, so it stays.
+    let mut options = File::options();
+    let options = options.create(true).truncate(false).write(true);
+    let lock = options
+        .open(path)
         .map_err(TryLockError::Error)
-        .and_then(|file| FileLock::exclusive_within(file, LOCK_LIMIT));
+        .and_then(|file| FileLock::exclusive_within(file, limit));
     match lock {
-        Ok(lock) => Ok(Some(lock)),
+        Ok(lock) => {
+            // It is only there for `Busy`.
+            let _ = lock.write(&format!("{} {}\n", std::process::id(), Timestamp::now()));
+            Ok(Some(lock))
+        }
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => {
             Err(error).with_context(|| format!("lock {}", path.display()))
@@ -205,6 +260,8 @@ pub struct BaseHere {
     pub outcome: Option<FastForward>,
     /// What went wrong when it was last tried.
     pub problem: Option<String>,
+    /// The process that has been at it for so long that nothing goes on any more.
+    pub stuck: Option<Busy>,
 }
 
 /// `None` if the Main Machine has not said anything about it yet.
@@ -219,11 +276,13 @@ pub fn base_here(store: &Store, board: &JoinedBoard) -> anyhow::Result<Option<Ba
     } else {
         None
     };
+    let busy = Busy::at(&lock_path(store, board.board_id)?);
     Ok(Some(BaseHere {
         branch: base.branch,
         commit: base.commit,
         outcome,
         problem: base.problem,
+        stuck: busy.filter(Busy::is_stuck),
     }))
 }
 
