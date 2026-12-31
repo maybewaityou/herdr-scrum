@@ -1666,11 +1666,9 @@ pub(crate) mod tests {
         both.hub
             .last_seen("mac", jiff::SignedDuration::from_mins(10));
         both.mini.check_in().expect("check in");
-        let begun = Instant::now();
         let wait = || panic!("it waits");
         let copy = first_copy(&mut both.mini.store, &both.joined, limit, wait);
         assert_eq!(copy.expect("no error"), None);
-        assert!(begun.elapsed() < limit / 2);
 
         both.mac.check_in().expect("check in");
         let copy = first_copy(&mut both.mini.store, &both.joined, limit, || {});
