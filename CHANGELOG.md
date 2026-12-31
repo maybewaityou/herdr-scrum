@@ -876,6 +876,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   yours, and the branch did not follow any more. Files that you have changed since then stay as they
   are, and the reason names them. Nothing old is written if you have moved the branch in the
   meantime, and locks that a killed Git has left are removed.
+- The `git stash` command that `hub follow` suggests for files that could not be put back now also
+  works when one of them is already deleted in the index, as after a failed index restore, and with
+  spaces in their names. It resets the index of those paths first.
+- If `hub follow` fails while the branch is at another commit, only files that still hold what Git
+  wrote go into the half-written note. Files that you changed in the meantime no longer count as
+  not changes of yours, are not named with the command that stashes them, and stay as changes of
+  your own.
+- The next attempt to follow removes temporary directories `tmp_objdir-scrum-*` in `.git/objects`
+  that killed attempts have left and that no process uses any more, instead of waiting for
+  `git gc` and losing the space of large Git LFS files. Directories in use and everything else
+  stay.
+- Once the branch has followed, the notes `scrum-half-written-*` and `scrum-interrupted-*` in the
+  Git directories of its checkouts for other commits are removed. One for the commit that the
+  branch is at stays while its files still differ.
 - With Git 2.30, the Base Branch stays as it is while a locked worktree that is on it is not
   there, for example because its drive is not connected. That needed Git 2.31.
 - Several commands or tabs at the same moment no longer take one that has just begun for one
