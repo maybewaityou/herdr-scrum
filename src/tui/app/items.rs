@@ -924,7 +924,7 @@ mod tests {
             // What the hook does when the agent stops.
             herdr_listing(temp.path(), "w9:p1", "done");
             let boards = std::slice::from_ref(&app.board);
-            sync_agents(&mut app.store, &herdr, boards).unwrap();
+            sync_agents(&mut app.store, &herdr, &app.config, boards).unwrap();
             let item = app.store.get_item(app.board.id, &key).unwrap().unwrap();
             let stopped = if waits {
                 Status::InProgress

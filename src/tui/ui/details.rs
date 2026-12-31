@@ -25,7 +25,7 @@ use super::{
 };
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
-    ItemFinalize, ItemReview, Message, ReviewState, Status, Value, automatic_acceptance,
+    ItemFinalize, ItemReview, Message, OpenCheck, ReviewState, Status, Value, automatic_acceptance,
 };
 use crate::service::saved_progress::standing;
 use crate::store::ProgressElsewhere;
@@ -554,8 +554,15 @@ fn checks_text(view: &BoardView, item_id: i64) -> Option<(String, Color)> {
             muted_text(),
         ));
     }
-    let round = view.checks.get(&item_id)?;
-    Some((check_text(round), check_color(round)))
+    if let Some(round) = view.checks.get(&item_id) {
+        return Some((check_text(round), check_color(round)));
+    }
+    let checks = view.checks_elsewhere(item_id)?;
+    let color = match checks {
+        OpenCheck::Queued { .. } => muted_text(),
+        OpenCheck::Running => yellow(),
+    };
+    Some((with_detail(checks.label(), checks.detail()), color))
 }
 
 fn check_text(round: &CheckRound) -> String {
@@ -865,7 +872,7 @@ mod tests {
     use crate::domain::{
         AgentRole, Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion,
         DodCheckResult, DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message,
-        ReviewStages, ReviewState, StageState, Status, Steps, StopCause, Waiting,
+        OpenCheck, ReviewStages, ReviewState, StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -998,6 +1005,35 @@ mod tests {
                 "已存到 {}，包括没有提交的改动；已请 mini 把其余的送来",
             ],
         );
+    }
+
+    #[test]
+    fn the_details_have_the_steps_and_the_checks_of_an_item_at_another_machine() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.steps.insert(1, Steps { done: 4, total: 5 });
+        let mut shown = |check| {
+            let there = Dispatch {
+                started_at: Some(Timestamp::now()),
+                check,
+                ..dispatch_to("mini")
+            };
+            view.dispatches.insert(1, there);
+            let shown = || panel(&view).join("\n").replace(' ', "");
+            [shown(), in_chinese(shown)]
+        };
+        let [en, zh] = shown(None);
+        assert!(en.contains("4/5") && zh.contains("4/5"), "{en}\n{zh}");
+        assert!(
+            !en.contains("checking") && !zh.contains("校验中"),
+            "{en}\n{zh}"
+        );
+        let [en, zh] = shown(Some(OpenCheck::Queued { ahead: 2 }));
+        assert!(en.contains("queuedtobechecked·2ahead"), "{en}");
+        assert!(zh.contains("排队校验·前面2项"), "{zh}");
+        let [en, zh] = shown(Some(OpenCheck::Running));
+        assert!(en.contains("checking") && !en.contains("ahead"), "{en}");
+        assert!(zh.contains("校验中"), "{zh}");
     }
 
     /// Its copy does not have what its Main Machine has saved, so nothing can be said.
