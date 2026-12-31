@@ -839,6 +839,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
+  the difficulty of a reused item so that it is too hard for the machine that it is assigned
+  to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of
+  `--json`.
 - The Base Branch of a board from another Machine follows also with Git 2.30 to 2.33, such as
   that of Debian 11. These versions keep an answer to themselves for which `hub follow` waited
   forever. The branch stayed where it was, no later commit arrived either, nothing said why,

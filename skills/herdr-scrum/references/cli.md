@@ -464,10 +464,11 @@ machine](#start-on-another-machine).
   it, waits and is too hard by now leaves the [start queue](#start-queue), and what is at work there
   goes on, also with a Rework. Do not lower the difficulty of an item to get around this: propose
   another machine, or ask the user.
-- `item edit` and `item refine` save a difficulty that is too hard for the machine of the item, and
-  warn on stderr as long as nobody has started it: `S-1 is hard now, and mini only takes items up to
+- `item edit`, `item refine` and `plan` save a difficulty that is too hard for the machine of the
+  item, and warn as long as nobody has started it: `S-1 is hard now, and mini only takes items up to
   medium: ...; it cannot be started there unless you change its difficulty or this setting, or assign
-  it to another machine`. Tell the user.
+  it to another machine`. `item edit` and `item refine` warn on stderr; `plan` warns in its
+  `--dry-run` preview, on stderr when applied, and in `warnings` with `--json`. Tell the user.
 - `[machines.NAME] priority`, from 1 (first) to 5, says which machine [the queue
   chooses](#the-queue-chooses-the-machine) first. This is also up to the user.
 - `hub away NAME` says that a machine is gone for a while. It gets no new items, also not from the
@@ -941,6 +942,9 @@ in one SQLite transaction.
   the plan, and get `sprint_id` set in the same transaction.
 - Dry-run output includes `mode` and each item's `existing_key` and `machine`, and its
   `difficulty` if the plan has one.
+- If the plan changes a reused item's difficulty so that it is too hard for its machine, the plan
+  is still applied and warns like `item edit`; `warnings` in `--json` (dry run or applied) holds
+  those warnings, and the text preview shows them under `warning:`.
 - `--dry-run --json` returns:
 
 ```json
@@ -951,7 +955,8 @@ in one SQLite transaction.
   "sprint": { "name": "...", "goal": "...", "days": 14,
               "item_count": 3, "total_points": 8 },
   "items": [ ... ],
-  "requirements_path": "docs/requirements/sprint-2026-12-10.md"
+  "requirements_path": "docs/requirements/sprint-2026-12-10.md",
+  "warnings": []
 }
 ```
 
