@@ -126,8 +126,11 @@ selected entry of a list in an overlay looks the same, with a background as wide
 overlay.
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items, `◎` for one
-that serves the Sprint Goal, and `▽` for an easy and `▲` for a hard one. A card says nothing
-about a medium [difficulty](commands.md#difficulty) or about none; the details name each.
+that serves the Sprint Goal, and for the [difficulty](commands.md#difficulty) `▽` easy, `△`
+medium and `▲` hard. An item whose difficulty nobody has said has none of these three. The
+details, the form for a new item and the preview of a sprint plan have the word next to the
+mark, such as `△ medium`. `?` explains all marks of the cards, also those of the machines and
+the agents.
 
 Before the title stands the [kind](commands.md#kind) of the item: `feature`, `fix`, `infra`,
 `task`, `spike` or `improve`. All kinds have the same colour, which is not that of the title. In
@@ -295,15 +298,15 @@ such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-boar
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
 `s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
-most useful ones stay, and `?` and `q` are always there. `?` lists all keys as
-`[keys]` binds them, in two columns from 116 columns on; `no key` stands for an action
-that has [left its key to another one](configuration.md#keys), or is bound to something no key
-sends, such as a tab, and the name to set under `[keys]` is behind it. While you type a filter, or a
-form or another overlay is open, the footer shows the keys for that instead, and the one
-that ends or closes it is always there. The line above the columns
-shows what an action came to, or why a key did nothing, until you press the next
-key. What a background start or merge reports while a form or another overlay is
-open appears once that is closed.
+most useful ones stay, and `?` and `q` are always there. `?` explains the [marks on the
+cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
+`no key` stands for an action that has [left its key to another one](configuration.md#keys), or
+is bound to something no key sends, such as a tab, and the name to set under `[keys]` is behind
+it. While you type a filter, or a form or another overlay is open, the footer shows the keys for
+that instead, and the one that ends or closes it is always there. The line above the columns
+shows what an action came to, or why a key did nothing, until you press the next key. What a
+background start or merge reports while a form or another overlay is open appears once that is
+closed.
 
 TUI item actions mirror the CLI:
 

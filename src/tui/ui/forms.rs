@@ -84,7 +84,7 @@ pub(super) fn draw_new_item_modal(
         ),
         form_row(
             "Difficulty",
-            format!("{} ▾", tr(form.difficulty_label())),
+            format!("{} ▾", form.difficulty_label()),
             form.field == NewItemField::Difficulty,
         ),
         form_row(
@@ -750,8 +750,8 @@ pub(super) fn draw_sprint_edit_form(
 
 #[cfg(test)]
 mod tests {
-    use crate::domain::ItemKind;
     use crate::domain::machine_choice::Lack;
+    use crate::domain::{Difficulty, ItemKind};
     use crate::service::Recipient;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -762,6 +762,7 @@ mod tests {
         SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
     };
     use crate::tui::ui::draw;
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
 
     #[test]
@@ -1130,6 +1131,41 @@ mod tests {
         terminal
             .draw(|frame| draw(frame, &view))
             .expect("draw should succeed");
+    }
+
+    #[test]
+    fn the_form_and_its_list_have_the_marks_of_the_difficulties() {
+        for (locale, names) in [
+            (Locale::En, ["not set", "▽ easy", "△ medium", "▲ hard"]),
+            (Locale::Zh, ["未标明", "▽ 简单", "△ 中等", "▲ 困难"]),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sample_view();
+            let shown = |view: &BoardView| {
+                let cells = screen_cells(120, 40, |frame| draw(frame, view));
+                cells.concat().concat()
+            };
+            let difficulties = [None].into_iter().chain(Difficulty::ALL.map(Some));
+            for (difficulty, name) in difficulties.zip(names) {
+                let form = NewItemForm {
+                    field: NewItemField::Difficulty,
+                    difficulty,
+                    ..NewItemForm::default()
+                };
+                view.dropdown = None;
+                view.new_item = Some(form.clone());
+                let text = format!("{name} ▾");
+                let screen = shown(&view);
+                assert!(screen.contains(&text), "{text}: {screen}");
+
+                view.dropdown = form.dropdown();
+                let screen = shown(&view);
+                for choice in names {
+                    assert!(screen.contains(choice), "{choice}: {screen}");
+                }
+                assert!(screen.contains(&format!("▸ {name}  ✓")), "{name}: {screen}");
+            }
+        }
     }
 
     #[test]
