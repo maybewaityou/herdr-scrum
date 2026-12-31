@@ -737,6 +737,7 @@ fn an_expanded_card_on_the_copy_shows_what_the_board_has_and_nothing_more() {
             key: &reviewed.key,
             reviewer_agent: "reviewer-on-mac",
             agent_kind: "claude",
+            instead_of: None,
             reviewer_pane: None,
             reviewer_workspace: None,
             reviewer_tab: None,
