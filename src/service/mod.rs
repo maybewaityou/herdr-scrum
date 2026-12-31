@@ -50,6 +50,7 @@ mod old_files;
 mod overview;
 pub mod planner;
 mod prepare;
+pub mod prepare_ahead;
 pub mod progress_back;
 #[cfg(test)]
 mod progress_tests;

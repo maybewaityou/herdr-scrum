@@ -13,8 +13,11 @@ use anyhow::anyhow;
 
 use super::auto_review::tab::{self, Alive};
 use super::auto_review::{self, Notice, Progress};
+use super::badges::{refresh_item_badges, refresh_workspace_summary};
+use super::board_pane::close_workspace;
 use super::finalize::{FinalizeOptions, start_queued};
 use super::notify::{Undelivered, announce};
+use super::prepare_ahead::{self, Taken, take_over};
 use super::queue::{self, is_awaited, is_gone};
 use super::refusal::{Refusal, is_cancelled_merge};
 use super::sessions::has_ended;
@@ -56,6 +59,12 @@ fn try_advance(
     config: &Config,
     progress: &mut Progress,
 ) -> anyhow::Result<()> {
+    // First: an item whose turn it is may go on with what was prepared for it. If something
+    // cannot be tidied up, it is still merged.
+    if let Err(error) = prepare_ahead::settle(store, herdr, board) {
+        let warning = super::warnings::merge_queue_failed(&format!("{error:#}"));
+        progress.warnings.push(warning);
+    }
     let queue = store.merge_queue(board.id)?;
     if queue.is_empty() {
         return Ok(());
@@ -68,6 +77,8 @@ fn try_advance(
             continue;
         }
         if store.is_merging(board.id)? {
+            let prepared = prepare_ahead::prepare_next(store, herdr, board, config)?;
+            progress.notices.extend(prepared);
             return Ok(());
         }
         // Nobody else merges an item whose session is gone.
@@ -194,9 +205,29 @@ pub fn run_turn(
         return Err(anyhow!("another process already starts the merge of {key}"));
     };
     // What goes wrong is in the history; the transcript is for whoever watches.
-    if let Err(error) = take_turn(store, board, config, key, id, out) {
+    let unused = take_turn(store, board, config, key, id, out).unwrap_or_else(|error| {
         let _ = writeln!(out, "{key} is not being merged: {error:#}");
+        None
+    });
+    go_on_from_tab(store, board, config, out);
+    // Nothing may follow this: Herdr ends this process as well if it runs in there.
+    if let Some(workspace) = unused {
+        let repo = board.repo_root.as_deref().map(Path::new);
+        if let Err(error) = close_workspace(&Herdr::new(), &workspace, repo) {
+            let _ = writeln!(out, "warning: close workspace {workspace}: {error}");
+        }
     }
+    Ok(())
+}
+
+/// What follows once the step is done that a tab was opened for: others in the queues may have
+/// their turn, and the human hears of what they have to know.
+pub(super) fn go_on_from_tab(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    out: &mut dyn Write,
+) {
     let next = queue::advance(store, &Herdr::new(), board, config);
     for notice in &next.notices {
         let _ = writeln!(out, "{notice}");
@@ -205,9 +236,10 @@ pub fn run_turn(
     for warning in next.warnings.iter().chain(&undelivered) {
         let _ = writeln!(out, "warning: {warning}");
     }
-    Ok(())
 }
 
+/// Returns the workspace of the item's Worktree if the item is merged already, and nobody needs
+/// it any more.
 fn take_turn(
     store: &mut Store,
     board: &Board,
@@ -215,7 +247,7 @@ fn take_turn(
     key: &str,
     id: i64,
     out: &mut dyn Write,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<String>> {
     let cancelled = || Refusal::MergeCancelled {
         key: key.to_string(),
     };
@@ -235,7 +267,6 @@ fn take_turn(
         }
         None => None,
     };
-    let _ = writeln!(out, "\nstarting a Finalizer for {key}…");
     let options = FinalizeOptions::from_config(config, board, round.chosen_agent.clone());
     let started = options
         .ok_or_else(|| anyhow!("finalize is disabled: [finalize] agent is not set any more"))
@@ -244,11 +275,18 @@ fn take_turn(
                 auto_review: review.as_ref().map(|review| review.id),
                 ..options
             };
+            let herdr = Herdr::new();
+            let taken = take_over(store, &herdr, board, config, &item, &round, &options, out)?;
+            if let Some(taken) = taken {
+                return Ok(Err(taken));
+            }
+            let _ = writeln!(out, "\nstarting a Finalizer for {key}…");
             let settings = config.finalize_for(&board.slug);
-            start_queued(store, board, &item, &round, &settings, &options)
+            start_queued(store, board, &item, &round, &settings, &options).map(Ok)
         });
     let started = match started {
-        Ok(started) => started,
+        Ok(Ok(started)) => started,
+        Ok(Err(taken)) => return Ok(say_taken(store, board, config, &item, taken, out)),
         Err(error) if is_cancelled_merge(&error) => return Err(error),
         Err(error) => {
             let why = format!("{error:#}");
@@ -267,5 +305,45 @@ fn take_turn(
     for message in started.left_open.messages() {
         let _ = writeln!(out, "warning: {message}");
     }
-    Ok(())
+    Ok(None)
+}
+
+/// Say what came of an item that was Prepared Ahead. Returns the workspace of its Worktree if
+/// nobody needs that any more.
+fn say_taken(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    taken: Taken,
+    out: &mut dyn Write,
+) -> Option<String> {
+    let key = &item.key;
+    match taken {
+        Taken::GoesOn(round) => {
+            let _ = writeln!(
+                out,
+                "{} has prepared {key} ahead, and merges it",
+                round.agent
+            );
+            None
+        }
+        Taken::Failed(round) => {
+            let why = round.note.unwrap_or_default();
+            let _ = writeln!(out, "{key} could not be merged: {why}");
+            None
+        }
+        Taken::Merged(finished) => {
+            let _ = writeln!(out, "{key} was prepared ahead: merged and moved to Done");
+            for warning in &finished.warnings {
+                let _ = writeln!(out, "warning: {warning}");
+            }
+            let herdr = Herdr::new();
+            let mode = config.workspace_mode_of(board, &finished.item);
+            refresh_item_badges(&herdr, store, &finished.item, mode);
+            let mode = config.workspace_mode_for(&board.slug);
+            refresh_workspace_summary(&herdr, store, board, mode);
+            finished.worktree_workspace
+        }
+    }
 }

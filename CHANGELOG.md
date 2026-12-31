@@ -8,6 +8,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- With `[finalize] prepare_ahead = true`, the next item of the merge queue is prepared while one
+  is still being merged: a second finalizer merges and tests it on top of that one. When the first
+  item is merged and the Base Branch has nothing else that is new, the next one is merged right
+  after it, without a build or a test. If the first one fails, is cancelled or returned, or the
+  Base Branch gets other commits, what was prepared does not count, and the item is merged as
+  before. It is prepared in a checkout of its own, so commits of one item never get onto the
+  branch of another. A conflict or a failed test there only counts once the first item is merged.
+  The card, the details and `item show` say `preparing ahead` or that it waits for the first item,
+  and `--json` has `prepared_ahead`. It is off by default, a board can have its own value, and
+  merges still go one at a time. The database moves to schema v65.
 - Cards in Done show how long the item took in all, such as `5pt·P1·1h8m`: from its first
   time In Progress until it was completed, the same cycle time as `report cycle`, in two
   units (`45m`, `1h8m`, `2d3h`, `<1m` under a minute). It is fixed and shown on the board of

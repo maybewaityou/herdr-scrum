@@ -195,7 +195,9 @@ that reviews, which can be of another kind. In a narrow column the name and the 
 a line of their own.
 
 Right below what needs you, a card in Review says what it is doing or waiting for now: in the
-Merge Queue `merge queue · 2 ahead` or `merge queue · next`, while it is being merged
+Merge Queue `merge queue · 2 ahead` or `merge queue · next`, or `preparing ahead · after S-1` and
+then `prepared ahead · waits for S-1` if it is [prepared
+ahead](review-and-merge.md#prepare-the-next-merge-ahead), while it is being merged
 `finalizing`, while a Reviewer is at work `π pi · reviewing`, while the checks run `checking`,
 while the checks wait `check queue · 2 ahead`, and while a Reviewer or Finalizer is being started
 `starting a Reviewer`, `starting a Finalizer`, `reviewing…` or `finalizing…`. The steps of

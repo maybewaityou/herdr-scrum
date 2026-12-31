@@ -25,9 +25,9 @@ use super::wrap::{clamped_hanging, clamped_parts, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, CheckRound, CheckState, Completion, FinalizeState,
-    Item, ItemFinalize, ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress,
-    SprintState, Status,
+    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, AheadState, CheckRound, CheckState, Completion,
+    FinalizeState, Item, ItemFinalize, PreparedAhead, ProgressBar, QueuedStart, ReviewState,
+    SharedBoard, Sprint, SprintProgress, SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -1079,7 +1079,9 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
             _ => tr(round.label()).to_string(),
         };
         let color = match round.state {
-            FinalizeState::Queued if !round.is_starting() => muted_text(),
+            FinalizeState::Queued if !round.is_starting() && !is_prepared_now(round) => {
+                muted_text()
+            }
             _ => yellow(),
         };
         states.push(("", text, color));
@@ -1282,12 +1284,44 @@ fn merge_label(round: &ItemFinalize) -> String {
     merge_queue_label(round, usize::MAX)
 }
 
+/// Whether a Finalizer is at work for an item in the Merge Queue, although it is not its turn.
+fn is_prepared_now(round: &ItemFinalize) -> bool {
+    let prepared = round.waits_prepared().map(|prepared| prepared.state);
+    matches!(prepared, Some(AheadState::Starting | AheadState::Preparing))
+}
+
+/// [`PreparedAhead::standing`] in as many words as fit into `room` cells.
+fn prepared_ahead_label(prepared: &PreparedAhead, room: usize) -> String {
+    let after = [prepared.after.as_str()];
+    let forms = match prepared.state {
+        AheadState::Ready => [
+            fill("prepared ahead · waits for {}", &after),
+            fill("prepared · after {}", &after),
+            tr("prepared").to_string(),
+        ],
+        AheadState::Failed => [
+            fill("prepare failed · after {}", &after),
+            fill("prepare failed · {}", &after),
+            tr("prepare failed").to_string(),
+        ],
+        _ => [
+            fill("preparing ahead · after {}", &after),
+            fill("preparing ahead · {}", &after),
+            tr("preparing ahead").to_string(),
+        ],
+    };
+    fitting_form(room, forms)
+}
+
 /// What a Merge Queue card says in a column with `room` cells behind its indent: the
 /// full label if it fits, then shorter forms, such as `merge · 2 ahead` and `merge +2`
 /// (in Chinese `合并 · 前面 2 项` and `合并 +2`). No form cuts the number of items ahead.
 fn merge_queue_label(round: &ItemFinalize, room: usize) -> String {
     if round.is_starting() {
         return tr(round.label()).to_string();
+    }
+    if let Some(prepared) = round.waits_prepared() {
+        return prepared_ahead_label(prepared, room);
     }
     match round.ahead {
         Some(0) => fitting_form(
@@ -2964,6 +2998,68 @@ pub(super) mod tests {
         let text = card(&view).join("\n");
         assert!(text.contains("● idle"), "{text}");
         TEST_LOCALE.set(None);
+    }
+
+    /// A card has 22 columns for it in a window that is 170 wide.
+    #[test]
+    fn a_card_says_how_far_its_item_is_prepared_ahead() {
+        let forms = |state| {
+            let round = prepared_ahead(1, state);
+            [60, 22, 15].map(|room| merge_queue_label(&round, room))
+        };
+        for (locale, state, expected) in [
+            (
+                Locale::En,
+                AheadState::Preparing,
+                [
+                    "preparing ahead · after S-9",
+                    "preparing ahead · S-9",
+                    "preparing ahead",
+                ],
+            ),
+            (
+                Locale::En,
+                AheadState::Ready,
+                [
+                    "prepared ahead · waits for S-9",
+                    "prepared · after S-9",
+                    "prepared",
+                ],
+            ),
+            (
+                Locale::En,
+                AheadState::Failed,
+                [
+                    "prepare failed · after S-9",
+                    "prepare failed · S-9",
+                    "prepare failed",
+                ],
+            ),
+            (
+                Locale::Zh,
+                AheadState::Preparing,
+                [
+                    "提前准备 · 前一项 S-9",
+                    "提前准备 · 前一项 S-9",
+                    "提前准备 · S-9",
+                ],
+            ),
+            (
+                Locale::Zh,
+                AheadState::Ready,
+                ["已提前准备好 · 等 S-9", "已提前准备好 · 等 S-9", "已准备好"],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            assert_eq!(forms(state), expected);
+        }
+        TEST_LOCALE.set(None);
+        // Once it is its turn, nobody prepares it any more.
+        let starting = ItemFinalize {
+            opened_at: Some("2026-12-10T00:00:00Z".to_string()),
+            ..prepared_ahead(1, AheadState::Ready)
+        };
+        assert_eq!(merge_queue_label(&starting, 60), starting.label());
     }
 
     #[test]

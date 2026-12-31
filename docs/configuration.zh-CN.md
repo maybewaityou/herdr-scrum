@@ -29,6 +29,7 @@
 | `[review]` `auto`、`max_rework` | 自动校验、审核和返工 | [自动审核](review-and-merge.zh-CN.md#自动审核automatic-review) |
 | `[review]` `auto_done` | 自动接受 | [自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance) |
 | `[finalize]` `agent`、`merge_args` | 接受之后的测试、合并和清理 | [接受与合并](review-and-merge.zh-CN.md#接受与合并) |
+| `[finalize]` `prepare_ahead` | 一项合并时要不要提前准备下一项(默认 `false`) | [提前准备下一项](review-and-merge.zh-CN.md#提前准备下一项) |
 | `[dod]` `items`、`enforce`、`timeout_secs` | 每个 Done 工作项必须满足什么 | [完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done) |
 | `[dod]` `max_running` | 这台电脑最多同时校验几个工作项,所有看板合在一起算(默认不限制) | [校验队列](review-and-merge.zh-CN.md#校验队列check-queue) |
 | `[dor]` `require_acceptance`、`require_points`、`require_description`、`require_dependencies_done`、`max_points`、`enforce` | 每个 Ready 工作项必须具备什么 | [就绪定义](sprints.zh-CN.md#就绪定义definition-of-ready与-backlog-细化) |

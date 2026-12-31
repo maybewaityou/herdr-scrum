@@ -74,6 +74,13 @@ pub enum Notice {
     Accepting { key: String, tab: String },
     /// Its turn in the Merge Queue has come, and a tab starts its Finalizer.
     Merging { key: String, tab: String },
+    /// It is next in the Merge Queue, and a tab starts a Finalizer that prepares it ahead, on
+    /// top of the item that is being merged.
+    Preparing {
+        key: String,
+        after: String,
+        tab: String,
+    },
     /// Its turn in the Start Queue has come, and a tab starts its agent.
     Starting { key: String, tab: String },
     /// Its turn in the Start Queue has come, and it is on its way to another Machine.
@@ -133,6 +140,13 @@ impl fmt::Display for Notice {
                 write!(
                     f,
                     "{key}: its turn to be merged; starting a Finalizer from tab {tab}"
+                )
+            }
+            Notice::Preparing { key, after, tab } => {
+                write!(
+                    f,
+                    "{key}: next after {after}; starting a Finalizer from tab {tab} \
+                     that prepares it ahead"
                 )
             }
             Notice::Starting { key, tab } => {
@@ -330,6 +344,19 @@ pub(super) fn may_merge(
     };
     conductor.stop(review, StopCause::NotAccepted, Some(&why))?;
     Ok(false)
+}
+
+/// The same as far as it can be told before its turn, and without any consequence: whatever is
+/// in the way may be gone by then.
+pub(super) fn is_mergeable(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    review: &AutoReview,
+) -> anyhow::Result<bool> {
+    let settings = config.review_for(&board.slug);
+    Ok(settings.auto_done && obstacle(store, board, config, item, review)?.is_none())
 }
 
 /// Leave an item to the human whose Finalizer did not start although it was accepted by

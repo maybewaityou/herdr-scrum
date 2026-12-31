@@ -99,6 +99,10 @@ _Avoid_: Auto-merge, auto-done, autopilot
 The accepted items of a **Board** that wait to be merged, in the order in which they were accepted, because the Board merges one item at a time. An item in it stays in Review, but it is not **Your Turn**: its **Finalizer** starts by itself when its turn comes. In Chinese it is 合并队列.
 _Avoid_: Merge train, merge lock, backlog of merges
 
+**Prepared Ahead**:
+Said of the next item in the **Merge Queue** if a **Finalizer** has merged and tested it on top of the item that is still being merged, in a checkout of its own. It only counts if the **Base Branch** becomes exactly what was tested; then nothing but the merge is left. Until that is known, it is no failure of the item if something goes wrong. In Chinese it is 提前准备.
+_Avoid_: Speculative merge, preparation (that is what makes a worktree ready), pre-merge
+
 **Start Queue**:
 The Ready items of a **Board** that a human wants done and whose agents start by themselves, each once everything it depends on is Done and merged into its **Base Branch**, and its **Machine** has room. If that is another one, it also has to be Online, and the item is dispatched to it. The human puts them there; the program never does. For an item without a Machine there may be a **Queue's Choice**. An item in it stays Ready, but it is not **Your Turn** unless its agent could not be started, which also takes it out of the queue. In Chinese it is 启动队列.
 _Avoid_: Autostart, scheduler, backlog of starts

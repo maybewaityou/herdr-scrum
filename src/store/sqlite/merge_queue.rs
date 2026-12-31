@@ -338,6 +338,7 @@ mod tests {
             worktree_path: Some("/tmp/wt"),
             source_checkout: Some("/tmp/repo"),
             auto_review,
+            ahead: None,
         })
     }
 

@@ -732,6 +732,7 @@ mod tests {
                     worktree_path: None,
                     source_checkout: None,
                     auto_review: None,
+                    ahead: None,
                 })
                 .expect("start finalize");
             self.store

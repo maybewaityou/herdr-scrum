@@ -12,10 +12,10 @@ use crate::domain::ItemKind;
 use crate::domain::dispatch::{Base, Dispatch};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AgentRole, AgentWait, AutoReview, AutoReviewStep, Board, CheckRound, CheckState, Destination,
-    EntryVerdict, FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink, Item,
-    ItemFinalize, ItemReview, JoinedBoard, NewItem, QueueChoice, QueuedStart, ReviewState, Sprint,
-    SprintProgress, SprintState, StartState, Status, UnmergedWork,
+    AgentRole, AgentWait, AheadState, AutoReview, AutoReviewStep, Board, CheckRound, CheckState,
+    Destination, EntryVerdict, FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink,
+    Item, ItemFinalize, ItemReview, JoinedBoard, NewItem, PreparedAhead, QueueChoice, QueuedStart,
+    ReviewState, Sprint, SprintProgress, SprintState, StartState, Status, UnmergedWork,
 };
 use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
@@ -215,6 +215,7 @@ pub(super) fn pending_finalize(item_id: i64) -> ItemFinalize {
         briefed_at: None,
         state: FinalizeState::Pending,
         ahead: None,
+        prepared_ahead: None,
         opened_at: None,
         due_at: None,
         chosen_agent: None,
@@ -243,6 +244,20 @@ pub(super) fn queued_finalize(item_id: i64, ahead: u32) -> ItemFinalize {
         state: FinalizeState::Queued,
         ahead: Some(ahead),
         ..pending_finalize(item_id)
+    }
+}
+
+/// The next item of the Merge Queue, which is Prepared Ahead on top of S-9.
+pub(super) fn prepared_ahead(item_id: i64, state: AheadState) -> ItemFinalize {
+    ItemFinalize {
+        prepared_ahead: Some(Box::new(PreparedAhead {
+            state,
+            after: "S-9".to_string(),
+            started_at: "2026-12-10T00:00:00Z".to_string(),
+            agent: Some("finalize-s-1".to_string()),
+            note: None,
+        })),
+        ..queued_finalize(item_id, 1)
     }
 }
 

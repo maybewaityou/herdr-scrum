@@ -1423,6 +1423,7 @@ base_branch = "main"      # default: the main checkout's current branch
 [finalize]
 agent = "claude"          # unset: Done is immediate
 merge_args = ["--no-ff"]  # default; for the merge into the Base Branch
+prepare_ahead = false     # default; true tests the next item of the merge queue ahead
 ```
 
 `[finalize] base_branch` is the former name and still works; `[worktree]` wins if
@@ -1528,6 +1529,25 @@ change it. Items without a branch to merge (`shared` and `per-item` mode) do not
 - The history has `finalize_queued`, then `finalize_requested`, or `finalize_cancelled` with
   the reason. If the finalizer does not start at its turn, that is `finalize_failed`, or
   `auto_done_failed` if the item was accepted automatically.
+
+<a id="prepared-ahead"></a>With `[finalize] prepare_ahead = true`, the next item is prepared
+ahead: as soon as the first `item finalize test` of the current merge begins, a second finalizer
+merges and tests the next item on top of the commit of the current one, in a checkout of its own.
+
+- The round stays `queued`. Its `prepared_ahead` is `null` or has `state` (`starting`, `preparing`,
+  `ready` or `failed`), `after` (the key of the item that is merged first), `started_at`, `agent`
+  and `note`. In text it is `preparing ahead · S-1 is merged first`, `prepared ahead · waits until
+  S-1 is merged` or `could not be prepared ahead · counts once S-1 is merged`.
+- That finalizer calls the same commands with its own token. As long as the other item is not
+  merged, `finish` merges nothing and prints `<key> is prepared ahead; it is merged by itself once
+  S-1 is merged`, and `fail` is not a failure of the item yet. With `--json` both print the
+  `queued` round.
+- When the other item is merged and the Base Branch has nothing else that is new, a `ready` item is
+  merged at once without a test, a `failed` one fails, and a finalizer that is still at work goes on
+  and merges the item with `finish`. In every other case what was prepared is void and the item is
+  merged in the ordinary way. Its branch and worktree have not changed.
+- The history has `preparing_ahead`, then `prepared_ahead` or `prepare_ahead_failed`, and
+  `prepared_ahead_void` with the reason if it did not count.
 
 ### `sync`
 

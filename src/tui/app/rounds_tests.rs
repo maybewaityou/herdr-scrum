@@ -66,6 +66,7 @@ fn start_merge(app: &mut App) -> ItemFinalize {
             worktree_path: None,
             source_checkout: None,
             auto_review: None,
+            ahead: None,
         })
         .expect("start finalize")
 }
@@ -274,6 +275,7 @@ fn in_the_queue(app: &mut App) -> (i64, i64) {
             worktree_path: None,
             source_checkout: None,
             auto_review: None,
+            ahead: None,
         })
         .expect("start finalize");
     load_all_items(app);
@@ -339,6 +341,7 @@ fn a_question_about_the_queue_ends_when_it_is_the_items_turn() {
             worktree_path: None,
             source_checkout: None,
             auto_review: None,
+            ahead: None,
         })
         .expect("start finalize");
     app.refresh_round_dialog();
