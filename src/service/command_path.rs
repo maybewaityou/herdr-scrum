@@ -127,7 +127,6 @@ mod tests {
     use super::*;
 
     use std::path::{Path, PathBuf};
-    use std::time::Instant;
 
     use crate::process::{assert_gone, pid_in, with_enough_time};
     use crate::test_script::write_script;
@@ -224,14 +223,14 @@ mod tests {
         let startup = "echo $$ >~/pid; sleep 60 & echo $! >~/child; sleep 60";
         let pids = with_enough_time(|limit| {
             let home = tempfile::tempdir().expect("tempdir");
-            let started = Instant::now();
 
             let answer = ask_bash(home.path(), startup, limit);
 
+            // A shell that was waited for would end after its sleep without an answer, which
+            // is another error.
             let why = answer.expect_err("no PATH");
             let expected = format!("/shell was not ready after {limit:?}");
             assert!(why.ends_with(&expected), "{why}");
-            assert!(started.elapsed() < limit + LONG, "it waited");
             Some([
                 pid_in(&home.path().join("pid"))?,
                 pid_in(&home.path().join("child"))?,

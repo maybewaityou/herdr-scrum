@@ -397,6 +397,19 @@ pub(super) mod tests {
 
     const SOON: Option<Duration> = Some(COPY_INTERVAL);
 
+    /// Only keeps a wait for something that never comes from hanging the test; a busy machine
+    /// can take long, and the program's own minute step is an hour away in this test.
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    #[track_caller]
+    fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+        let begun = Instant::now();
+        while !is_so() {
+            assert!(begun.elapsed() < HANG_GUARD, "not {what}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn what_changes_reaches_the_hub_while_somebody_looks() {
         let hub = TestHub::start();
@@ -486,6 +499,8 @@ pub(super) mod tests {
         hub.set_slow("blobs.put", on_its_way);
         let begun = Instant::now();
         mac.check_in().expect("check in");
+        // Measured around the call, so a busy machine only makes it longer than what the
+        // program itself measured, never shorter.
         let took = begun.elapsed();
         let shared = mac.store.shared_boards().expect("list").remove(0);
         let [made, next] = [shared.copied_at, shared.next_copy_at].map(|at| at.expect("a time"));
@@ -538,29 +553,38 @@ pub(super) mod tests {
         let (mut mac, demo) = main_machine(&hub);
         let path = mac.dir.path().join("scrum.db");
         let is_over = AtomicBool::new(false);
-        // Much less than the minute after which it would come anyway.
-        let wait_until = |is_so: &dyn Fn() -> bool| {
-            let begun = Instant::now();
-            while !is_so() && begun.elapsed().as_secs() < 30 {
-                sleep(Duration::from_millis(20));
-            }
-        };
         let copies = || hub.copies("demo").len();
         let (first, second) = thread::scope(|scope| {
+            // A wrong program has to stop the connection too, instead of making the scope
+            // wait for its minute step after a failing assertion.
+            struct StopOnPanic<'a>(&'a AtomicBool);
+            impl Drop for StopOnPanic<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+            let _stop = StopOnPanic(&is_over);
             scope.spawn(|| {
                 let mut store = Store::open(&path).expect("open");
                 let is_over = || is_over.load(Ordering::Relaxed);
-                live_connection::run(&mut store, Config::default, is_over, |_| {})
+                // Its own minute step is an hour away, so only the events and the step that
+                // asked for another copy soon bring a copy about.
+                live_connection::run_with_minute(
+                    &mut store,
+                    Config::default,
+                    is_over,
+                    |_| {},
+                    Duration::from_secs(3600),
+                )
             });
             // Somebody opens the board, which is an event.
-            wait_until(&|| hub.streams() == 1);
+            wait_until("the event stream", || hub.streams() == 1);
             hub.watch("demo", true);
-            wait_until(&|| copies() == 1);
+            wait_until("the first copy", || copies() == 1);
             let first = copies();
             add_item(&mut mac.store, &demo, "one");
-            wait_until(&|| copies() == 2);
+            wait_until("the second copy", || copies() == 2);
             let second = copies();
-            is_over.store(true, Ordering::Relaxed);
             (first, second)
         });
         assert_eq!((first, second), (1, 2));

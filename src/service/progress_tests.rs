@@ -312,6 +312,7 @@ fn what_is_not_committed_is_on_the_main_machine_a_little_later() {
     let before = everything_in(&worktree(&pair.mini));
     let refs = |pair: &Pair| git(&repo(&pair.mini), &["for-each-ref"]);
     let refs_before = refs(&pair);
+    let begun = Timestamp::now();
 
     assert_eq!(pair.tell(), 1);
     pair.pass_on();
@@ -324,8 +325,14 @@ fn what_is_not_committed_is_on_the_main_machine_a_little_later() {
     assert_eq!((&saved.commit, saved.last), (&first, false));
     assert_eq!(saved.machine, "mini");
     assert_eq!(saved.changes, pair.on_mac(SAVED));
-    let age = Timestamp::now().duration_since(saved.at);
-    assert!(age.abs() < SignedDuration::from_mins(1), "{age}");
+    // Written during `tell` and `pass_on`, to the second. A busy machine only makes the
+    // program's time later, never earlier than the seconds before this began.
+    let ended = Timestamp::now();
+    assert!(
+        saved.at >= begun - SignedDuration::from_secs(1) && saved.at <= ended,
+        "{:?} not in {begun:?}..={ended:?}",
+        saved.at
+    );
     // It is still at `mini`, whose report brings the branch.
     assert_eq!(pair.branch(), None);
     assert_eq!(pair.item().status, Status::InProgress);
@@ -449,18 +456,23 @@ fn if_it_is_too_large_only_the_commits_are_sent() {
     commit(&worktree(&pair.mini), "two");
     git(&worktree(&pair.mini), &["add", "."]);
     git(&worktree(&pair.mini), &["commit", "-q", "-m", "video"]);
+    let begun = Timestamp::now();
     assert_eq!(pair.tell_later(), 0);
     let text = why(&pair).pop().expect("a reason");
     assert!(text.contains("nothing newer was sent"), "{text}");
     pair.pass_on();
     assert_eq!(pair.on_mac(SAVED), Some(first.clone()));
-    // Making it again takes a while, so that is not tried with every step.
+    // Making it again takes a while, so that is not tried with every step. The time is from
+    // after this began, so a busy machine only makes the distance larger.
     let next = "SELECT look_again_at FROM sent_progress";
     let next: String = database(&pair.mini)
         .query_row(next, [], |row| row.get(0))
         .expect("the next time");
     let next: Timestamp = next.parse().expect("a time");
-    assert!(next.duration_since(Timestamp::now()) > SignedDuration::from_mins(4));
+    assert!(
+        next >= begun + SignedDuration::from_mins(4),
+        "{next:?} is not later than {begun:?} by four minutes"
+    );
 
     // It says so until that is over.
     git(&worktree(&pair.mini), &["reset", "-q", "--hard", &first]);
@@ -970,7 +982,8 @@ fn other_messages_do_not_wait_for_the_file() {
         let values = [&pair.dispatch.board, &pair.dispatch.main_machine, payload];
         database.execute(ask, values).expect("write");
         let has_come = || hub.messages().iter().any(|it| it.kind == "status");
-        // Between two chunks it looks for other messages, but no more often than this.
+        // Between two chunks it looks for other messages, but no more often than this. This
+        // waits for the program's own interval to pass, so a busy machine only waits longer.
         let is_time = || {
             let asked = hub.times("messages.pending").pop();
             asked.is_some_and(|at| at.elapsed() > Duration::from_millis(1100))

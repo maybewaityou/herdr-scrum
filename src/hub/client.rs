@@ -560,6 +560,7 @@ pub(super) mod tests {
         // The hub may be slower than that to take it.
         let begun = Instant::now();
         while hub.requests().is_empty() {
+            // The same guard as above: the request may be slow to be taken, not forever.
             assert!(begun.elapsed() < waited, "it has asked nobody");
             sleep(Duration::from_millis(5));
         }
