@@ -538,9 +538,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   mark of its own, and what it is doing, such as `✳ claude · working`. The colour stands for the
   status. The kind is recorded when the agent is started, so it stays after the pane is closed
   and is there on other machines that show the board; for an item at another machine it is the one
-  that you dispatched it with. For agents that were linked by hand or started before the update, it
-  is what Herdr says. While a review goes on, its line names the reviewing agent, such as `π pi ·
-  reviewing`. The details name the kind as well.
+  that you dispatched it with. It also stays when you return an item from Review and the new agent
+  does not start: the details then call it the `last agent`. For agents that were linked by hand or
+  started before the update, it is what Herdr says. While a review goes on, its line names the
+  reviewing agent, such as `π pi · reviewing`. The details name the kind as well.
 - A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
   on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
   them in the background, and only again once the branch or its Base Branch has moved.
@@ -548,7 +549,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `━━━━━━━──── 3/5`, in the colour of its priority. In Progress it has the steps that the agent
   reports, and is empty and without a number as long as there are none. In Review it has the stages
   up to Done that the board has: the checks, the review, and the acceptance with the merge. The
-  details name the next one: `stage: 1/3 · next: review`.
+  details and `item show` name the next one: `stage: 1/3 · next: review`. `item show --json` has it
+  in `stages`.
 - Cards say what kind of work an item is, before its title: `feature`, `fix`, `infra`, `task`,
   `spike` or `improve`. The details, the forms, the preview of a sprint plan and the swimlanes
   use the same names. The commands, JSON and the database keep `story`, `bug` and `improvement`,
@@ -837,6 +839,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
+  the difficulty of a reused item so that it is too hard for the machine that it is assigned
+  to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of
+  `--json`.
 - The Base Branch of a board from another Machine follows also with Git 2.30 to 2.33, such as
   that of Debian 11. These versions keep an answer to themselves for which `hub follow` waited
   forever. The branch stayed where it was, no later commit arrived either, nothing said why,

@@ -88,7 +88,7 @@ pub use arrived_reports::{
 };
 pub use assign::{
     EditedItem, assign_items, assignable_machines, copy_item, guard_new_item, guard_plan_machines,
-    too_hard_by_now, update_item,
+    plan_warnings, too_hard_by_now, update_item,
 };
 pub use backup::{auto_backup, automatic_backups, build_backup};
 pub use badges::{
@@ -136,7 +136,7 @@ pub use repo_board::{
     RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
     repo_root, unsaved_repo_board,
 };
-pub use review_stages::review_stages;
+pub use review_stages::{review_progress, review_stages};
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
 #[cfg(test)]

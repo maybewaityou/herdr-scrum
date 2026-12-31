@@ -39,7 +39,9 @@ headless planner with the conversation, the board metadata, the unsprinted
 backlog, and (when installed) the text of the adopted workflow skill, with
 write-capable tools disabled. When the plan sets an item's `existing_key`,
 accepting the preview moves that backlog item into the new sprint instead of
-creating a duplicate.
+creating a duplicate. The preview also shows any [warning](machines.md#which-machines-get-new-items)
+that the plan would give, such as a reused item that becomes too hard for its
+machine, and it stays in the status after you accept.
 
 ### Requirements workflow skills
 
@@ -139,7 +141,10 @@ file instead of a chat:
 - `"kind"` is one of the [kinds](commands.md#kind) that `--kind` takes, and `task` if you leave
   it out.
 - `"difficulty"` is `easy`, `medium` or `hard`, see [Difficulty](commands.md#difficulty). A
-  reused item keeps its own without it, and has none any more with `"none"`.
+  reused item keeps its own without it, and has none any more with `"none"`. If the plan
+  changes a reused item's difficulty so that it is too
+  [hard](machines.md#which-machines-get-new-items) for its machine, it is still saved; the
+  preview, the applied plan and `warnings` of `--json` warn.
 - `--dry-run` validates and prints the preview without writing anything,
   including which items would be reused.
 - Without `--dry-run`, the document is written first, then the sprint and every

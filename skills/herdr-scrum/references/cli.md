@@ -464,10 +464,11 @@ machine](#start-on-another-machine).
   it, waits and is too hard by now leaves the [start queue](#start-queue), and what is at work there
   goes on, also with a Rework. Do not lower the difficulty of an item to get around this: propose
   another machine, or ask the user.
-- `item edit` and `item refine` save a difficulty that is too hard for the machine of the item, and
-  warn on stderr as long as nobody has started it: `S-1 is hard now, and mini only takes items up to
+- `item edit`, `item refine` and `plan` save a difficulty that is too hard for the machine of the
+  item, and warn as long as nobody has started it: `S-1 is hard now, and mini only takes items up to
   medium: ...; it cannot be started there unless you change its difficulty or this setting, or assign
-  it to another machine`. Tell the user.
+  it to another machine`. `item edit` and `item refine` warn on stderr; `plan` warns in its
+  `--dry-run` preview, on stderr when applied, and in `warnings` with `--json`. Tell the user.
 - `[machines.NAME] priority`, from 1 (first) to 5, says which machine [the queue
   chooses](#the-queue-chooses-the-machine) first. This is also up to the user.
 - `hub away NAME` says that a machine is gone for a while. It gets no new items, also not from the
@@ -562,6 +563,22 @@ are done. It is what the agent itself says, neither points nor acceptance criter
 - Reports are not in the history, and backups leave the steps out.
 - The brief of `item start` and the message of `item rework` have the full command. They have
   none for an item that another [machine](#machines) has dispatched to this computer.
+
+### Review stages
+
+For an item in Review, `item show` says how many of the stages up to Done it is through with, and
+which one is next: `stage: 1/3 · next: review`. Nobody reports them; the board sees them itself.
+
+- `item show --json` has `"stages": {"done": 1, "total": 3, "next": "review"}`. `next` is `checks`,
+  `review` or `acceptance`, which includes the merge. Outside of Review there is no such field, and
+  `item list --json` and `sprint current --json` never have it.
+- `total` only counts the stages that the board has: the checks if the Definition of Done has an
+  entry with a `check` and `enforce` is not `off`, the review if Automatic Review is on or somebody
+  has started one, and always the acceptance.
+- Checks and a review count for the commit that they passed with. After a new commit they are open
+  again, and a Rework begins all of them anew. A stage that has failed is not done.
+- On the board of another [machine](#machines), whose settings and commits are not known here, the
+  checks and the review count once they have begun there, and new commits undo nothing.
 
 ### Completion Report
 
@@ -925,6 +942,9 @@ in one SQLite transaction.
   the plan, and get `sprint_id` set in the same transaction.
 - Dry-run output includes `mode` and each item's `existing_key` and `machine`, and its
   `difficulty` if the plan has one.
+- If the plan changes a reused item's difficulty so that it is too hard for its machine, the plan
+  is still applied and warns like `item edit`; `warnings` in `--json` (dry run or applied) holds
+  those warnings, and the text preview shows them under `warning:`.
 - `--dry-run --json` returns:
 
 ```json
@@ -935,7 +955,8 @@ in one SQLite transaction.
   "sprint": { "name": "...", "goal": "...", "days": 14,
               "item_count": 3, "total_points": 8 },
   "items": [ ... ],
-  "requirements_path": "docs/requirements/sprint-2026-12-10.md"
+  "requirements_path": "docs/requirements/sprint-2026-12-10.md",
+  "warnings": []
 }
 ```
 

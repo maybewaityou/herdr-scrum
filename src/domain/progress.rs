@@ -3,10 +3,13 @@
 //! In Progress only its agent knows that, see [`Steps`]. In Review the board sees it by itself:
 //! an item gets through one [`ReviewStage`] after the other.
 
-use super::{CheckRound, CheckState, Item, ItemReview, ReviewState, Status, Steps};
+use serde::Serialize;
+
+use super::{CheckRound, CheckState, Item, ItemReview, Message, ReviewState, Status, Steps};
 
 /// What an item in Review has to get through until it is Done, in this order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ReviewStage {
     /// The checks of the Definition of Done.
     Checks,
@@ -107,6 +110,15 @@ impl ReviewStages {
         next.map_or(ReviewStage::Acceptance, |(stage, _)| stage)
     }
 
+    /// How far an item is with them whose work is at the commit `now`.
+    pub fn at(&self, now: Option<&str>) -> ReviewProgress {
+        ReviewProgress {
+            done: self.passed(now),
+            total: self.total(),
+            next: self.next(now),
+        }
+    }
+
     fn before_acceptance(&self) -> impl Iterator<Item = (ReviewStage, &StageState)> {
         let checks = self.checks.iter().map(|it| (ReviewStage::Checks, it));
         let review = self.review.iter().map(|it| (ReviewStage::Review, it));
@@ -115,6 +127,23 @@ impl ReviewStages {
 
     fn holds(&self, state: &StageState, now: Option<&str>) -> bool {
         state.holds(now.filter(|_| !self.is_accepted))
+    }
+}
+
+/// How many stages an item in Review is through with, and which one is next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ReviewProgress {
+    pub done: u32,
+    pub total: u32,
+    pub next: ReviewStage,
+}
+
+impl ReviewProgress {
+    /// Such as `1/3 · next: review`, for the details of the item.
+    pub fn standing(&self) -> Message {
+        let done = format!("{}/{}", self.done, self.total);
+        let next = Message::new(self.next.label(), []);
+        Message::parts("{} · next: {}", vec![done.into(), next.into()])
     }
 }
 
@@ -209,6 +238,34 @@ mod tests {
             };
             assert_eq!(shown(&stages, Some("a")), expected, "{stages:?}");
         }
+    }
+
+    #[test]
+    fn the_details_and_the_json_say_how_many_are_done_and_which_one_is_next() {
+        let mut stages = ReviewStages {
+            checks: Some(StageState::Open),
+            review: Some(StageState::Open),
+            is_accepted: false,
+        };
+        for (done, next, label) in [
+            (0, "checks", "checks"),
+            (1, "review", "review"),
+            (2, "acceptance", "acceptance and merge"),
+        ] {
+            match done {
+                1 => stages.checks = passed("a"),
+                2 => stages.review = passed("a"),
+                _ => {}
+            }
+            let progress = stages.at(Some("a"));
+            let expected = format!("{done}/3 · next: {label}");
+            assert_eq!(progress.standing().to_string(), expected);
+            let json = serde_json::to_value(progress).expect("JSON");
+            let expected = serde_json::json!({ "done": done, "total": 3, "next": next });
+            assert_eq!(json, expected);
+        }
+        let after_another = stages.at(Some("b")).standing();
+        assert_eq!(after_another.to_string(), "0/3 · next: checks");
     }
 
     #[test]

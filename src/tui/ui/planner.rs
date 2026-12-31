@@ -6,7 +6,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::i18n::{fill, tr};
+use super::i18n::{fill, tr, translate};
 use super::machines::{MACHINE_MARK, machine_color};
 use super::theme::{accent, green, muted_text, priority_color, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
@@ -191,6 +191,16 @@ pub(super) fn draw_planner_preview(
         ]);
         lines.extend(hanging_lines(number, blank, [item], width));
     }
+    if !preview.warnings.is_empty() {
+        lines.push(Line::from(""));
+        for warning in &preview.warnings {
+            let warning = format!("⚠ {}", translate(warning));
+            lines.push(Line::from(Span::styled(
+                warning,
+                Style::default().fg(yellow()),
+            )));
+        }
+    }
 
     let lines = wrapped(lines, width);
     let max_scroll = max_scroll(&lines, inner.height);
@@ -285,6 +295,7 @@ mod tests {
                 14,
             )
             .expect("plan"),
+            warnings: Vec::new(),
             scroll: Default::default(),
         });
 
@@ -318,6 +329,7 @@ mod tests {
                 14,
             )
             .expect("plan"),
+            warnings: Vec::new(),
             scroll: Default::default(),
         });
         let cells = screen_cells(120, 40, |frame| draw(frame, &view));
