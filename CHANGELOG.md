@@ -959,6 +959,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With `[finalize] prepare_ahead = true`, when the Finalizer of the first item stopped without
+  a result or waited for you, the history of the next item said `main has new commits` even
+  though the first item was simply not merged. It now says which item was not merged, as in
+  `S-1 was not merged`. `main has new commits` is only written when the Base Branch really got
+  other commits than the first item brought.
 - A reason why a Base Branch did not follow becomes one line only at line breaks and the
   whitespace around them, so a `git -C` command in it keeps a path with two spaces in a row.
   The reason that a joined machine shows for its own branch in `hub status` is on one line
