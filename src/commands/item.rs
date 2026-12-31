@@ -675,8 +675,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             println!("               {way_out}");
         }
     }
-    // The copy of a board of another Machine leaves this out, and has no connection to the Hub.
-    if store.hub()?.is_some()
+    // The copy of a board of another Machine does not have the Saved Progress, which stays on
+    // its Main Machine.
+    if !is_copy
         && let Some(standing) = saved_progress::standing(&elsewhere, dispatch.as_ref(), as_of)
     {
         println!("  progress:    {standing}");
