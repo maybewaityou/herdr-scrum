@@ -329,7 +329,7 @@ fn the_board_asks_before_it_takes_an_item_back() {
         .last_seen("mini", SignedDuration::from_mins(12));
     mac.configure("[ui]\nrefresh_secs = 1");
     let mut board = open_board(mac);
-    board.wait_to_see("first on mac");
+    board.wait_to_see("first on");
     // S-1 is the only item in progress.
     board.send("/S-1\r");
     board.send("M");

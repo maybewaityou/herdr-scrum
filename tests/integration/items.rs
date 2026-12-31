@@ -202,6 +202,78 @@ EOF
     assert_eq!(edited["acceptance"], "Edited acceptance.");
 }
 
+/// The database and JSON keep the names of the kinds that scripts know, whatever the board
+/// calls them.
+#[test]
+fn a_kind_is_stored_under_its_own_name() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    let project = temp.path().join("demo");
+    fs::create_dir(&project).expect("project");
+    let run = |args: &[&str]| scrum_json(&state, &config, &project, &[args, &["--json"]].concat());
+
+    let kinds = [
+        ("story", "story"),
+        ("task", "task"),
+        ("bug", "bug"),
+        ("infra", "infra"),
+        ("spike", "spike"),
+        ("improvement", "improvement"),
+        ("feature", "story"),
+        ("fix", "bug"),
+    ];
+    for (given, stored) in kinds {
+        let created = run(&["item", "new", given, "--kind", given]);
+        assert_eq!(created["kind"], stored, "{given}");
+        let edited = run(&["item", "edit", "S-1", "--kind", given]);
+        assert_eq!(edited["kind"], stored, "{given}");
+    }
+    let items = serde_json::json!(kinds.map(|(kind, _)| serde_json::json!({
+        "title": format!("planned {kind}"), "kind": kind,
+    })));
+    let plan = serde_json::json!({ "items": items }).to_string();
+    fs::write(project.join("plan.json"), plan).expect("plan");
+    run(&["plan", "--from", "plan.json"]);
+
+    // The last edit has made S-1 a bug.
+    let mut expected: Vec<_> = kinds
+        .map(|(given, stored)| (given.to_string(), stored))
+        .into();
+    expected[0].1 = "bug";
+    expected.extend(kinds.map(|(given, stored)| (format!("planned {given}"), stored)));
+    let listed = run(&["item", "list"]);
+    let listed = listed.as_array().expect("items");
+    let mut stored: Vec<_> = listed
+        .iter()
+        .map(|item| {
+            let text = |field: &str| item[field].as_str().expect("text");
+            (text("title").to_string(), text("kind"))
+        })
+        .collect();
+    expected.sort();
+    stored.sort();
+    assert_eq!(stored, expected);
+
+    let count = |kind: &str| {
+        let listed = run(&["item", "list", "--kind", kind]);
+        listed.as_array().expect("items").len()
+    };
+    assert_eq!(count("infra"), 2);
+    assert_eq!((count("fix"), count("bug")), (5, 5));
+    assert_eq!((count("feature"), count("story")), (3, 3));
+}
+
+#[test]
+fn the_help_names_the_other_words_for_a_kind() {
+    for command in ["new", "edit", "list"] {
+        let output = herdr_scrum().args(["item", command, "--help"]).output();
+        let help = String::from_utf8(output.expect("run").stdout).expect("utf-8");
+        let has = |text: &str| assert!(help.contains(text), "{text}: {help}");
+        has("`feature` is the same as `story`, and `fix` as `bug`");
+        has("[possible values: story, task, bug, infra, spike, improvement]");
+    }
+}
+
 #[test]
 fn external_ref_round_trips_through_new_and_edit() {
     let temp = tempfile::tempdir().expect("tempdir");

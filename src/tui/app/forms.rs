@@ -74,7 +74,7 @@ impl NewItemField {
 
     pub fn options(self) -> Option<Vec<&'static str>> {
         match self {
-            Self::Kind => Some(ItemKind::ALL.iter().map(|kind| kind.as_str()).collect()),
+            Self::Kind => Some(ItemKind::ALL.map(ItemKind::label).into()),
             Self::Priority => Some(vec!["1", "2", "3", "4", "5"]),
             Self::Sprint => Some(vec!["auto", "current", "backlog"]),
             Self::Difficulty => Some(DIFFICULTIES.map(difficulty_choice).into()),

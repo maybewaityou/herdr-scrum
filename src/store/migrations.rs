@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 56;
+pub const SCHEMA_VERSION: i64 = 57;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -327,6 +327,18 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 56 {
         conn.execute_batch(SCHEMA_V56)?;
         conn.pragma_update(None, "user_version", 56)?;
+    }
+
+    // v57 (M17) widens `item.kind` with `infra`, for changes to tools, CI, builds and
+    // deployment. Nothing that is there changes.
+    if version < 57 {
+        widen_check(
+            conn,
+            "item",
+            "CHECK(kind IN ('story','task','bug','spike','improvement'))",
+            "CHECK(kind IN ('story','task','bug','infra','spike','improvement'))",
+        )?;
+        conn.pragma_update(None, "user_version", 57)?;
     }
 
     Ok(())

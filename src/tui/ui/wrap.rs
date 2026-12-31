@@ -70,9 +70,26 @@ pub(super) fn clamped(
     width: usize,
     max_rows: usize,
 ) -> Vec<Line<'static>> {
+    clamped_parts(before, [Span::styled(text, style)], width, max_rows)
+}
+
+/// Like [`clamped`], for text in more than one style. A blank stands between two parts.
+pub(super) fn clamped_parts<'a>(
+    before: Span<'static>,
+    parts: impl IntoIterator<Item = Span<'a>>,
+    width: usize,
+    max_rows: usize,
+) -> Vec<Line<'static>> {
     let room = width.saturating_sub(before.width());
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let text = Line::from(Span::styled(text, style));
+    let mut text = Line::default();
+    for part in parts {
+        for word in part.content.split_whitespace() {
+            if !text.spans.is_empty() {
+                text.push_span(Span::styled(" ", part.style));
+            }
+            text.push_span(Span::styled(word.to_string(), part.style));
+        }
+    }
     let rows = wrap_into(&text, room, max_rows).into_iter();
     rows.map(|mut row| {
         row.spans.insert(0, before.clone());
@@ -313,6 +330,24 @@ mod tests {
             ["  重试全部失", "  败时，用…"]
         );
         assert_eq!(lines("a/very/long/path", 9), ["  a/very/", "  long/p…"]);
+    }
+
+    #[test]
+    fn the_parts_of_a_clamped_text_keep_their_styles() {
+        let bold = Style::default().bold();
+        let parts = [Span::styled("fix", bold), Span::raw(" the  login ")];
+        let lines = clamped_parts(Span::raw("  "), parts, 9, 2);
+        assert_eq!(
+            lines,
+            [
+                Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled("fix", bold),
+                    Span::raw(" the")
+                ]),
+                Line::from(vec![Span::raw("  "), Span::raw("login")]),
+            ]
+        );
     }
 
     #[test]

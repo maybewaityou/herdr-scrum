@@ -102,7 +102,9 @@ Consequences for agents:
 
 ### `item new` flags
 
-- `--kind story|task|bug|spike|improvement` (default `task`; `improvement` = retrospective action)
+- `--kind story|task|bug|infra|spike|improvement` (default `task`; `infra` = tools, CI, builds,
+  deployment; `improvement` = retrospective action). `feature` is the same as `story`, and `fix`
+  as `bug`, here, with `item edit`, `item list` and in a plan; JSON always has `story` and `bug`
 - `--priority 1..5` (default `3`, lower number is higher priority)
 - `--points N`
 - `--difficulty easy|medium|hard`: how hard it is to get right, not how much work it is. An
@@ -751,7 +753,7 @@ that; archiving is the way to merely hide a board.
   machine
 - `--machine NAME` only items assigned to this machine
 - `--include-archived` include soft-archived items (hidden by default)
-- `--kind story|task|bug|spike|improvement`
+- `--kind story|task|bug|infra|spike|improvement`
 - `--label TEXT` (repeatable; every label must match)
 - `--priority 1..5`
 - `--difficulty easy|medium|hard`; `medium` includes the items without one. The table has a
@@ -858,7 +860,7 @@ in one SQLite transaction.
   "items": [
     {
       "title": "Implement the API",
-      "kind": "story|task|bug|spike|improvement",
+      "kind": "story|task|bug|infra|spike|improvement",
       "priority": 1,
       "points": 3,
       "difficulty": "easy|medium|hard",

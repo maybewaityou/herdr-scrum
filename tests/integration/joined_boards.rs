@@ -129,7 +129,7 @@ fn a_change_on_the_main_machine_is_on_the_open_board_within_seconds() {
     mini.configure("[ui]\nrefresh_secs = 300");
     let mut board = open_board(mini);
     board.wait_to_see("read-only · main machine mac · ");
-    board.wait_to_see("first on mac");
+    board.wait_to_see("first on");
     // The human reads the details of S-2.
     board.send("j\r");
     board.wait_to_see("Details · S-2");
@@ -170,7 +170,7 @@ fn an_open_board_says_when_nothing_new_arrives_and_goes_back_to_the_own_one() {
     mini.configure("[ui]\nrefresh_secs = 1");
     let board = open_board(mini);
     board.wait_to_see("read-only · main machine mac · ");
-    board.wait_to_see("first on mac");
+    board.wait_to_see("first on");
     let [mac_live, mini_live] = live;
     drop(mac_live);
     hub.last_seen("mac", jiff::SignedDuration::from_mins(5));
@@ -186,7 +186,7 @@ fn an_open_board_says_when_nothing_new_arrives_and_goes_back_to_the_own_one() {
         "board demo of mac is not shown here any more; its copy is deleted\n"
     );
     board.wait_until("the own board", |shown| {
-        !shown.contains("read-only") && !shown.contains("on mac")
+        !shown.contains("read-only") && !shown.contains("first on")
     });
     assert!(mini.ok(&["sprint", "current"]).contains("s1"));
     mini.ok(&["item", "new", "own"]);

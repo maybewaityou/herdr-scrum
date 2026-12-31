@@ -53,7 +53,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             Span::styled(
                 format!(
                     "[{}]  {}  ·  ",
-                    tr(item.kind.as_str()),
+                    tr(item.kind.label()),
                     tr(item.status.label())
                 ),
                 Style::default().add_modifier(Modifier::BOLD),
@@ -335,7 +335,7 @@ pub(super) fn draw_item_detail(
         Span::styled(
             format!(
                 "[{}]  {}  ·  ",
-                tr(item.kind.as_str()),
+                tr(item.kind.label()),
                 tr(item.status.label())
             ),
             Style::default().add_modifier(Modifier::BOLD),

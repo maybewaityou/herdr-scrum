@@ -170,7 +170,7 @@ pub(super) fn draw_planner_preview(
         let machine = machine.unwrap_or_default();
         let item = Line::from(vec![
             Span::styled(
-                format!("[{}] ", tr(item.kind.as_str())),
+                format!("[{}] ", tr(item.kind.label())),
                 Style::default().fg(accent()),
             ),
             Span::styled(

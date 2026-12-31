@@ -548,6 +548,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   reports, and is empty and without a number as long as there are none. In Review it has the stages
   up to Done that the board has: the checks, the review, and the acceptance with the merge. The
   details name the next one: `stage: 1/3 · next: review`.
+- Cards say what kind of work an item is, before its title: `feature`, `fix`, `infra`, `task`,
+  `spike` or `improve`. The details, the forms, the preview of a sprint plan and the swimlanes
+  use the same names. The commands, JSON and the database keep `story`, `bug` and `improvement`,
+  and `--kind` and plans also take `feature` for `story` and `fix` for `bug`.
+- The new kind `infra` is for changes to tools, CI, builds and deployment. Update your
+  other machines before you give them such an item: an older version does not start it, and the
+  history of the item says why. Nor can it restore a backup with one. The database moves to
+  schema v57.
 
 ### Changed
 

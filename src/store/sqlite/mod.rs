@@ -266,8 +266,9 @@ mod tests {
 
     use rusqlite::{Connection, params};
 
-    use crate::domain::{EventKind, Status};
+    use crate::domain::{EventKind, ItemKind, NewItem, Status};
     use crate::store::migrations;
+    use crate::store::sqlite::delete_board::tests::{board_with_everything, contents};
     use crate::store::sqlite::test_support::*;
 
     #[test]
@@ -508,6 +509,7 @@ mod tests {
                 params![sprint.id, stranded.id],
             )
             .expect("strand");
+        forbid_infra(&store);
         store
             .conn
             .pragma_update(None, "user_version", 14)
@@ -567,6 +569,70 @@ mod tests {
             .collect();
         assert_eq!(workspaces, [Some("w9".to_string()), None]);
         assert!(store.claim_board_workspace(board.id, "w9").unwrap());
+    }
+
+    /// Go back to v56, which has no kind `infra`.
+    fn forbid_infra(store: &Store) {
+        let old = "UPDATE sqlite_schema SET sql = replace(sql, ?1, ?2) WHERE name = 'item'";
+        store
+            .conn
+            .execute_batch("PRAGMA writable_schema = ON")
+            .expect("allow it");
+        let changed = store.conn.execute(old, ["'infra',", ""]);
+        assert_eq!(changed.expect("the old constraint"), 1);
+        store
+            .conn
+            .execute_batch("PRAGMA writable_schema = RESET; PRAGMA user_version = 56;")
+            .expect("downgrade");
+    }
+
+    #[test]
+    fn migration_v57_allows_infra_and_keeps_everything_there_is() {
+        let schema = |store: &Store| -> Vec<String> {
+            let sql = "SELECT concat_ws(' ', type, name, tbl_name, sql) FROM sqlite_schema
+                       ORDER BY type, name";
+            let mut stmt = store.conn.prepare(sql).expect("prepare");
+            let rows = stmt.query_map([], |row| row.get(0)).expect("query");
+            rows.collect::<Result<_, _>>().expect("schema")
+        };
+        let new = NewItem {
+            kind: ItemKind::Infra,
+            ..new_item("faster builds", None)
+        };
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("open");
+        board_with_everything(&mut store, "other");
+        let board = board_with_everything(&mut store, "demo");
+        forbid_infra(&store);
+        let refused = store.create_item(board.id, &new, None);
+        assert!(refused.unwrap_err().to_string().contains("CHECK"));
+        let (rows, tables) = (contents(&store), schema(&store));
+        drop(store);
+
+        let mut store = Store::open(&path).expect("upgrade");
+        let version = migrations::schema_version(&store.conn).expect("version");
+        assert_eq!(version, migrations::SCHEMA_VERSION);
+        assert_eq!(contents(&store), rows);
+        // Every index is there, and the constraint is all that has changed.
+        let upgraded = schema(&store);
+        assert_ne!(upgraded, tables);
+        let without = |sql: &String| sql.replace("'infra',", "");
+        assert_eq!(upgraded.iter().map(without).collect::<Vec<_>>(), tables);
+        let number = |sql: &str| -> i64 {
+            let number = store.conn.query_row(sql, [], |row| row.get(0));
+            number.expect(sql)
+        };
+        assert_eq!(number("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+        assert_eq!(number("PRAGMA foreign_keys"), 1);
+
+        let item = store.create_item(board.id, &new, None).expect("create");
+        assert_eq!(item.kind, ItemKind::Infra);
+        // The copy for other Machines has it as well.
+        let copy = store.copy_of_board(board.id).expect("copy");
+        let copy = Store::open_copy(&copy.database).expect("open the copy");
+        let copied = copy.get_item(board.id, &item.key).expect("get");
+        assert_eq!(copied.expect("the item").kind, ItemKind::Infra);
     }
 
     #[test]

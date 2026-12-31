@@ -434,7 +434,7 @@ mod tests {
             error.split("; ").collect::<Vec<_>>(),
             [
                 "title must not be empty",
-                "kind must be one of story, task, bug, spike, improvement, not \"epic\"",
+                "kind must be one of story, task, bug, infra, spike, improvement, not \"epic\"",
                 "priority must be a number from 1 to 5, not \"high\"",
                 "points must be a number from 0 to 100, not \"101\"",
                 "due_on must be a date like 2026-12-31, not \"soon\"",

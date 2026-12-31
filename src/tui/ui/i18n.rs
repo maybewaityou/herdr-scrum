@@ -791,11 +791,12 @@ translations! {
         "not set" => "未标明",
         "no difficulty" => "不标难度",
         // Kinds
-        "story" => "故事",
+        "feature" => "功能",
         "task" => "任务",
-        "bug" => "缺陷",
-        "spike" => "探索",
-        "improvement" => "改进",
+        "fix" => "修复",
+        "infra" => "基建",
+        "spike" => "调研",
+        "improve" => "改进",
         // Cards and the header
         "{}pt" => "{}点",
         "{}/{}pt" => "{}/{}点",

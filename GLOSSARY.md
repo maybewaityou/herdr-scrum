@@ -45,6 +45,16 @@ _Avoid_: Merge agent
 One condition that a single item has to meet: a list item in its acceptance criteria, or the whole text if there is no list. The **Reviewer** gives a verdict on each. What every item has to meet is the Definition of Done.
 _Avoid_: Requirement, check, test case
 
+**Kind**:
+What kind of work an item is. Every item has exactly one. In Chinese it is 类型. There are six, and the board calls some of them otherwise than the commands and the database do:
+- `story`, on the board feature (功能): something that users can do or see afterwards, and could not before.
+- `bug`, on the board fix (修复): something that does not work as it should.
+- `infra` (基建): a change to what the work itself needs, such as tools, CI, builds and deployment.
+- `task` (任务): work that is none of the others.
+- `spike` (调研): an investigation, whose result is an answer.
+- `improvement`, on the board improve (改进): a change to how the team works, such as an **Action Item**.
+_Avoid_: Type, category
+
 **Difficulty**:
 How hard it is to get an item right: easy, medium or hard. The points say how much work it is, which is something else. The human or the agent that writes an item may leave it out; the item then counts as medium. In Chinese it is 难度, with 简单, 中等 and 困难.
 _Avoid_: Complexity, size, effort, level

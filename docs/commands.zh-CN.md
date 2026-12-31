@@ -28,6 +28,7 @@ herdr-scrum --board demo board
 herdr-scrum item new "Fix login timeout" --points 3
 herdr-scrum item new "Make the sync safe to repeat" --points 5 --difficulty hard
 herdr-scrum item new "Write spike notes" --kind spike --sprint backlog
+herdr-scrum item new "Cache the build in CI" --kind infra
 herdr-scrum item list
 herdr-scrum item list --status review --json
 herdr-scrum item show S-1
@@ -249,6 +250,23 @@ herdr-scrum doctor
 ### 新工作项与冲刺
 
 `item new` 默认加入当前活跃冲刺(`--sprint auto`);使用 `--sprint backlog` 可将工作项保留在产品 Backlog 中。
+
+### 类型
+
+`item new`、`item edit` 和 `item list` 的 `--kind` 表示工作项是哪一类工作。看板上的名称和命令行的值不同:
+
+| `--kind` | 看板上 | 指什么 |
+|---|---|---|
+| `story` 或 `feature` | 功能 | 用户以后能做到或看到、以前不能的事 |
+| `bug` 或 `fix` | 修复 | 没有按预期工作的地方 |
+| `infra` | 基建 | 对工作本身所需的东西的改动:工具、CI、构建、部署 |
+| `task` | 任务 | 不属于其他几类的工作;不写 `--kind` 时就是它 |
+| `spike` | 调研 | 弄清一个问题,结果是答案 |
+| `improvement` | 改进 | 改变团队的工作方式,例如回顾的[行动项](sprints.zh-CN.md#回顾) |
+
+- `feature` 和 `fix` 是 `story` 和 `bug` 的另一种写法,[计划](sprints.zh-CN.md#根据文件规划冲刺)里也可以用。存下来的是 `story` 和 `bug`,`item list`、`item show`、导出和 `--json` 里也是这两个值。
+- [卡片](board.zh-CN.md#卡片)在标题前显示类型,[泳道图](reports.zh-CN.md#泳道图)可以按类型分组。
+- 类型不影响点数、速率和工作项的次序。
 
 ### 难度
 

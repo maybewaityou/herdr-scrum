@@ -59,7 +59,7 @@ items than rows the heights are approximate.
 statuses, with each cell listing the item keys in that status. Keys that do not
 fit are counted instead: `S-20 S-21 +3` stands for five items, and a narrow cell
 shows only the number, such as `+5`. Done begins with what was completed last, as on
-the board. Lanes are grouped by item kind by default; `g` cycles kind, label and
+the board. Lanes are grouped by item [kind](commands.md#kind) by default; `g` cycles kind, label and
 agent, and also [machine](commands.md#machines) while one of the items shown is assigned
 to one. The items without a machine are in the last lane then. Grouping by label lists
 an item in each of its label lanes. The overlay reads the items currently shown on the
