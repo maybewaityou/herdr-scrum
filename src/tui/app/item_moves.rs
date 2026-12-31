@@ -14,7 +14,7 @@ use crate::service::{
 use crate::store::ReorderTarget;
 use crate::tui::ui::{self, StatusText, status_text};
 
-/// Last single-item move, used by Ctrl-Z.
+/// Last single-item move, which undo takes back.
 #[derive(Debug, Clone)]
 pub struct UndoMove {
     pub key: String,
@@ -659,7 +659,7 @@ mod tests {
 
     /// An undo skips the same rules as `--force`, but nobody has overridden them.
     #[test]
-    fn ctrl_z_is_an_undo_in_the_history_and_not_forced() {
+    fn undo_is_recorded_in_the_history_and_not_forced() {
         use Status::{Backlog, InProgress, Ready};
 
         for (from, to) in [(Ready, Backlog), (InProgress, Ready)] {
@@ -688,7 +688,7 @@ mod tests {
             let item = app.store.get_item(board, "S-1").unwrap().unwrap();
             let before = app.store.events_for_item(item.id).unwrap().len();
 
-            app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+            app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
 
             assert!(!app.view.status_is_error, "{}", app.view.status);
             let events = app.store.events_for_item(item.id).unwrap();
@@ -866,7 +866,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_z_undoes_the_last_single_move() {
+    fn the_undo_key_undoes_the_last_single_move() {
         let mut app = test_app();
         app.store
             .create_item(app.board.id, &sample_new_item("undo me"), None)
@@ -906,7 +906,7 @@ mod tests {
         );
         assert!(app.last_move.is_some());
 
-        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
 
         assert_eq!(
             app.store

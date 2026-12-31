@@ -372,7 +372,7 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     &[Reload, EditConfig],
                     "reload board / edit the settings of this computer",
                 ),
-                ("Ctrl-Z", &[], "undo the last single-item move"),
+                ("{}", &[Undo], "undo the last single-item move"),
                 ("Esc", &[], "clear the marks, then the filter, then quit"),
                 ("{}  Ctrl-C", &[Quit], "quit"),
             ],

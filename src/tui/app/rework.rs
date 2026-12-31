@@ -1,6 +1,7 @@
 //! Returning the selected Review item for Rework.
 
 use super::agents::shortened;
+use super::drafts::{self, FormDraft};
 use super::forms::{ReworkField, ReworkForm, TextEditRequest, TextTarget};
 use super::{App, SpawnKind, WorkerUpdate};
 use crate::domain::ReworkBy;
@@ -52,10 +53,18 @@ impl App {
                 return;
             }
         };
-        let text = match self.rework_drafts.get(&item.key) {
+        let mut text = match self.rework_drafts.get(&item.key) {
             Some(draft) if draft.suggestion == suggestion => draft.text.clone(),
             _ => suggestion.clone(),
         };
+        if let Some(FormDraft::Rework {
+            item_key,
+            text: saved,
+        }) = self.saved_draft(&drafts::rework_key(&item.key))
+            && item_key == item.key
+        {
+            text = saved;
+        }
 
         let form = ReworkForm::new(item.key, suggestion, text, recipient);
         self.view.rework_form = Some(form);
@@ -97,6 +106,7 @@ impl App {
                 text: form.text.clone(),
             },
         );
+        self.discard_draft(&drafts::rework_key(&key));
 
         // A new agent can take minutes to prepare and boot, see `run_start`.
         self.starting.insert(key.clone(), SpawnKind::Rework);
@@ -152,7 +162,7 @@ impl App {
         match result {
             Ok(outcome) => {
                 self.rework_drafts.remove(&key);
-                // Ctrl-Z would otherwise undo a move from before the Rework
+                // Undo would otherwise take back a move from before the Rework
                 // and take the item away from its agent.
                 if self.last_move.as_ref().is_some_and(|undo| undo.key == key) {
                     self.last_move = None;

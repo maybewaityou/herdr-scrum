@@ -86,6 +86,7 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend).context("failed to create terminal")?;
     let result = run_loop(&mut terminal, &mut app, &mut input, refresh, mouse);
+    app.save_drafts();
 
     process::end_helpers();
     if let Some(pane) = own_pane_id() {
@@ -234,6 +235,10 @@ fn run_loop(
             }
             _ => true,
         };
+        if app.take_suspend_request() {
+            terminal::suspend();
+            continue;
+        }
         if app.should_quit {
             break;
         }

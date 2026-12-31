@@ -863,6 +863,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   has no effect, and why: the name is no action, the value is not a single character, or another
   action has the key. `default_sprint_days` under `[wip_limits.machines]` is to be moved above the
   first `[...]`, instead of being called a wrong name of a machine.
+- `Ctrl-Z` now stops the board in the background instead of undoing the last single-item move.
+  Undo has the key `z` (`undo` under `[keys]`); a config that binds `z` to another action keeps
+  it. When the board is stopped, it gives the terminal back to the shell, and after `fg` it
+  enters raw mode and its screen again, redraws at the current terminal size and takes keys
+  right away. Before, `Ctrl-Z` undid a move and the board stayed in the foreground.
 
 ### Removed
 
@@ -875,10 +880,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 - Ending the board with `kill PID` (SIGTERM) now restores the terminal and tidies up like `q`:
   helpers and the pane are let go, and an open editor is told to end, so what it wrote is saved
-  or kept. Before, the signal killed it at once, without restoring the terminal. When the board
-  is stopped with SIGTSTP, it gives the terminal back to the shell first, and when it comes back
-  with `fg` (SIGCONT) it enters raw mode and its screen again, redraws and uses the current
-  terminal size; before, keys needed Enter and the screen stayed as it was.
+  or kept. What you typed into a built-in form is kept as a draft under `unsaved/` and restored
+  when the form opens again, also when the board ends with `q`, `Ctrl-C` or a lost terminal;
+  submitting or discarding the form removes it. Before, the signal killed it at once, without
+  restoring the terminal. When the board is stopped with SIGTSTP, it gives the terminal back to
+  the shell first, and when it comes back with `fg` (SIGCONT) it enters raw mode and its screen
+  again, redraws and uses the current terminal size; before, keys needed Enter and the screen
+  stayed as it was.
 - The board quits by itself when its terminal is gone, for example because the window was closed
   or SSH lost the connection. If the system did not tell it with a signal, it stayed and kept a
   processor core busy until somebody killed it. If the system did, it died at once, without

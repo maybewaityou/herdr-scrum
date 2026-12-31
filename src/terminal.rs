@@ -85,6 +85,13 @@ pub fn take_resumed() -> bool {
     RESUMED.swap(false, Ordering::AcqRel)
 }
 
+/// Give the terminal back and stop in the background until a SIGCONT, as a SIGTSTP does.
+/// Afterwards the board has its terminal and screen again, and [`take_resumed`] says to
+/// draw again.
+pub fn suspend() {
+    stop_and_resume();
+}
+
 /// Whether the terminal is gone for good, or this process was told so. Always `false` in a
 /// command that does not [`watch`]: its input may be a pipe, which ends without any harm.
 pub fn is_gone() -> bool {

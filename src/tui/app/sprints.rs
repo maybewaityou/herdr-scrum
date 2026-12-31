@@ -2,6 +2,7 @@
 
 use jiff::ZonedDateTime;
 
+use super::drafts::{self, FormDraft};
 use super::forms::{CloseSprintPreview, PendingUnplan, SprintEditForm, SprintForm, SprintMode};
 use super::view::{SprintHistory, SprintView};
 use super::{App, clean_option};
@@ -30,7 +31,20 @@ impl App {
                 .info(status_text!("start sprint: set days, goal and mode"));
             SprintMode::StartNow
         };
-        self.view.sprint_form = Some(SprintForm::new(days, mode));
+        let mut form = SprintForm::new(days, mode);
+        if let Some(FormDraft::Sprint {
+            days,
+            goal,
+            mode,
+            field,
+        }) = self.saved_draft(drafts::sprint_key())
+        {
+            form.days = days;
+            form.goal = goal;
+            form.mode = mode;
+            form.field = field;
+        }
+        self.view.sprint_form = Some(form);
     }
 
     pub(super) fn submit_sprint_form(&mut self) {
@@ -64,6 +78,7 @@ impl App {
         match result {
             Ok((sprint, started)) => {
                 self.view.sprint_form = None;
+                self.discard_draft(drafts::sprint_key());
                 if started {
                     // A new sprint means new work: leave any history view
                     // behind.
@@ -98,7 +113,22 @@ impl App {
             return;
         }
 
-        self.view.sprint_edit_form = Some(SprintEditForm::new(sprint));
+        let mut form = SprintEditForm::new(sprint);
+        if let Some(FormDraft::SprintEdit {
+            sprint_id,
+            name,
+            days,
+            goal,
+            field,
+        }) = self.saved_draft(&drafts::sprint_edit_key(sprint.id))
+            && sprint_id == sprint.id
+        {
+            form.name = name;
+            form.days = days;
+            form.goal = goal;
+            form.field = field;
+        }
+        self.view.sprint_edit_form = Some(form);
     }
 
     pub(super) fn submit_sprint_edit_form(&mut self) {
@@ -134,6 +164,7 @@ impl App {
         {
             Ok(sprint) => {
                 self.view.sprint_edit_form = None;
+                self.discard_draft(&drafts::sprint_edit_key(form.sprint_id));
                 self.view
                     .info(status_text!("updated {} ({} days)", sprint.name, days));
                 self.reload_requested = true;
@@ -1011,7 +1042,7 @@ mod tests {
         app.view.sprint = None;
         app.view.sprint_view = SprintView::Sprint(sprint.id);
 
-        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
 
         assert!(app.view.status.contains("read-only"));
         let item = app

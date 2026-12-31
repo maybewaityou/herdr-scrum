@@ -281,7 +281,9 @@ such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-boar
   board you are on. The shortcut in the repository of the new board now brings this pane,
   and in that of the old one it opens another. If two panes show the same board, it takes
   the one in your tab, if there is one.
-- Each board keeps its filter, marks, selection and drafts until you quit.
+- Each board keeps its filter, marks, selection and drafts until you quit. An open form keeps
+  what you typed after the board ends too: the next time the form opens, it goes on from there,
+  until you submit or discard it.
 - A start, merge or message that is under way goes on. The status line says so, such as
   `api: starting S-1`, and then `api: a result waits`. You read the result on the board
   that it belongs to, once you are back there. If you quit before it is done, that is the
@@ -327,7 +329,7 @@ TUI item actions mirror the CLI:
 | `item depend` / `item undepend` | `a` (list of items; type to filter, `Space` adds or removes) |
 | — | `P` (into the active sprint or back to the backlog, also for all marked items) |
 | `item rank` | `[` / `]` (within the same priority group; [only in Backlog, and in Ready for what is not queued](#columns)) |
-| undo the last move | `Ctrl-Z` (single-item moves) |
+| undo the last move | `z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item start --on NAME` | `M` to assign it, then `s` |
@@ -432,8 +434,10 @@ seconds: if the pointer gets over another column or an overlay opens meanwhile, 
 nothing there. Scrolling sideways has no effect. The wheel also works while you type a
 filter, and unlike a key it leaves the message above the columns on the screen.
 
-`Ctrl-Z` undoes the last single-item move while its state has not changed (batch moves are
-not undone); the item's history records that as a `move_undone` event. The board also asks
+`z` undoes the last single-item move while its state has not changed (batch moves are
+not undone); the item's history records that as a `move_undone` event. `Ctrl-Z` stops the
+board in the background instead, from any form or overlay; what you typed stays in the forms
+and is drawn again after `fg`. The board also asks
 SQLite whether another process (for example the CLI) has written, and then reloads
 within about 250 ms. What is written while it reloads is shown right after that.
 `[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).
@@ -547,9 +551,11 @@ what belongs to it. An open editor is told to end, and what it has written to th
 item is saved or [kept](#your-editor) as usual. An editor that goes on, for example in a
 window of its own, keeps its file, and the next edit of the item goes on from there. The text
 of a form that is open in the editor stays in `herdr-scrum-text-….md` in the directory for
-temporary files.
+temporary files. What you typed into a built-in form is kept in a draft under `unsaved/` and
+is there again the next time that form opens; submitting the form or discarding it with `Esc`
+removes the draft. The same happens when you quit with `q` or `Ctrl-C`.
 
-When the board is stopped with a SIGTSTP, for example by `kill -TSTP PID`, it gives the
-terminal back before it stops: the shell gets a normal terminal with the first screen, not the
-board's alternate screen. With `fg`, or a SIGCONT, it takes the terminal again in raw mode and
-draws the board again, also when the window has changed its size in between.
+When the board is stopped with `Ctrl-Z`, or with a SIGTSTP such as `kill -TSTP PID`, it gives
+the terminal back before it stops: the shell gets a normal terminal with the first screen, not
+the board's alternate screen. With `fg`, or a SIGCONT, it takes the terminal again in raw mode
+and draws the board again, also when the window has changed its size in between.
