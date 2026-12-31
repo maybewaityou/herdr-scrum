@@ -761,7 +761,7 @@ impl<'a> Conductor<'a> {
         agents: &[AgentStateUpdate],
         progress: &mut Progress,
     ) {
-        let notice = self.try_go_on(herdr, key, agents);
+        let notice = self.try_go_on(herdr, key, agents, &mut progress.warnings);
         progress.add(key, notice);
     }
 
@@ -770,6 +770,7 @@ impl<'a> Conductor<'a> {
         herdr: &Herdr,
         key: &str,
         agents: &[AgentStateUpdate],
+        warnings: &mut Vec<Message>,
     ) -> anyhow::Result<Option<Notice>> {
         let mut moved = false;
         loop {
@@ -784,7 +785,7 @@ impl<'a> Conductor<'a> {
                 continue;
             }
             return match review.step {
-                _ if review.is_waiting() => self.launch(herdr, &item, &review),
+                _ if review.is_waiting() => self.launch(herdr, &item, &review, warnings),
                 // Whoever has stopped it says so.
                 AutoReviewStep::Stopped if moved => Ok(Some(Notice::stopped(key, &review))),
                 _ => Ok(None),
@@ -1011,6 +1012,7 @@ impl<'a> Conductor<'a> {
         herdr: &Herdr,
         item: &Item,
         review: &AutoReview,
+        warnings: &mut Vec<Message>,
     ) -> anyhow::Result<Option<Notice>> {
         let key = item.key.clone();
         let (what, label) = match review.step {
@@ -1030,17 +1032,19 @@ impl<'a> Conductor<'a> {
         if !self.store.claim_auto_review(review)? {
             return Ok(None);
         }
-        Ok(Some(match self.open_tab(herdr, item, review, label) {
-            Ok(tab) => match review.step {
-                AutoReviewStep::Asking => Notice::Asking { key, tab },
-                AutoReviewStep::Returning => Notice::Returning { key, tab },
-                _ => Notice::Accepting { key, tab },
+        Ok(Some(
+            match self.open_tab(herdr, item, review, label, warnings) {
+                Ok(tab) => match review.step {
+                    AutoReviewStep::Asking => Notice::Asking { key, tab },
+                    AutoReviewStep::Returning => Notice::Returning { key, tab },
+                    _ => Notice::Accepting { key, tab },
+                },
+                Err(error) => {
+                    self.store.release_auto_review(review)?;
+                    waiting(key, format!("{error:#}"))
+                }
             },
-            Err(error) => {
-                self.store.release_auto_review(review)?;
-                waiting(key, format!("{error:#}"))
-            }
-        }))
+        ))
     }
 
     fn open_tab(
@@ -1049,8 +1053,12 @@ impl<'a> Conductor<'a> {
         item: &Item,
         review: &AutoReview,
         what: &str,
+        warnings: &mut Vec<Message>,
     ) -> anyhow::Result<String> {
-        let (dir, _) = checkout_dir_ready(self.board, self.config, item)?;
+        let (dir, recreated) = checkout_dir_ready(self.board, self.config, item)?;
+        if let Some(warning) = recreated {
+            warnings.push(warning);
+        }
         let label = format!("{} · {what}", item_label(item));
         let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
         if let Some(old) = &review.tab_id
@@ -1162,7 +1170,7 @@ impl<'a> Conductor<'a> {
         });
         match returned {
             Ok(outcome) => {
-                let status = outcome.item.status.label();
+                let status = outcome.item.column().label();
                 let _ = match &outcome.handed_over_from {
                     Some(from) => writeln!(
                         out,

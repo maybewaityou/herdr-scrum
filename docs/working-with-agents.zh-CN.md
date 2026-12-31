@@ -91,7 +91,7 @@ workspace_mode = "shared"   # shared | per-item | worktree
 
 设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简报里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出,新的 Agent [接着里面的内容做](#已有的进度);启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。
 
-如果只删掉了 worktree 的目录,Git 仍登记着它:重新启动工作项、用新 Agent 返工、开审核 Agent,以及运行校验(包括接受和 Automatic Review)时,会在原来的位置按工作项的分支重新开出 worktree,并提醒其中没有提交的改动已经没有了。只清除这一个 worktree 的登记,不动别的;被锁住的(`git worktree lock`,例如所在磁盘没有插上)不会清除,命令会拒绝并说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:命令会拒绝,并给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令;请自己运行,因为那里可能有人正在工作。在 worktree 内,`herdr-scrum` 和看板快捷键使用主检出的看板。只有主检出没有看板,或该 worktree 在旧版本里已经有了自己的看板时,才使用以 worktree 命名的看板;用 `herdr-scrum boards archive <slug>` 归档后者,就会改用仓库的看板。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
+如果只删掉了 worktree 的目录,Git 仍登记着它:重新启动工作项、用新 Agent 返工、开审核 Agent(看板没有校验命令时 Automatic Review 开审核 Agent 也一样),以及运行校验(包括接受和 Automatic Review)时,会在原来的位置按工作项的分支重新开出 worktree,并提醒其中没有提交的改动已经没有了。只清除这一个 worktree 的登记,不动别的;被锁住的(`git worktree lock`,例如所在磁盘没有插上)不会清除,命令会拒绝并说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:命令会拒绝,并给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令;请自己运行,因为那里可能有人正在工作。在 worktree 内,`herdr-scrum` 和看板快捷键使用主检出的看板。只有主检出没有看板,或该 worktree 在旧版本里已经有了自己的看板时,才使用以 worktree 命名的看板;用 `herdr-scrum boards archive <slug>` 归档后者,就会改用仓库的看板。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
 
 ### 提交
 
@@ -204,7 +204,9 @@ Agent 在[另一台机器上](machines.zh-CN.md#给那里的-agent-发消息)工
 
 ## 跳到工作项的 Agent
 
-`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里;其次是[在 Review 里等你](#agent-在-review-里等你)的 Agent。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里、在[另一台机器](machines.zh-CN.md#查看那里的工作)上。
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里;其次是[在 Review 里等你](#agent-在-review-里等你)的 Agent。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里。
+
+Agent 在另一台机器上时,会请那台机器跳到它,你再到 Herdr 里选择那台机器,见[跳到另一台机器上的 Agent](machines.zh-CN.md#跳到另一台机器上的-agent)。
 
 ## 工作项怎样跟随 Agent
 
@@ -226,7 +228,7 @@ Review 里的工作项可能有还在工作的实现 Agent、审核者和收尾 
 
 `u` 和 `item unblock` 在这里只说明 Agent 在哪里,因为只有回答才能让它继续。你或 Agent 写明原因阻塞工作项是另一回事:工作项会离开 Review,一直是 Blocked,直到有人解除。
 
-`item list --status blocked`、`item show` 和 `standup` 都把这样的工作项算作受阻,`item list --status review` 里没有它。加 `--json` 时,`waiting` 写明是哪个 Agent。
+`item list --status blocked`、`item show` 和 `standup` 都把这样的工作项算作受阻,`item list --status review` 里没有它。加 `--json` 时,`waiting` 写明是哪个 Agent。所有按状态显示工作项的地方都像看板一样按所在列显示,例如 `sprint review`、`retro write`、`export` 以及命令输出的消息。备份保留的是状态本身,不含这份等待。
 
 ## Agent 做到了第几步
 

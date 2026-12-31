@@ -234,6 +234,9 @@ impl App {
                 Ok(WorkerUpdate::Reworked { key, result }) => self.finish_rework(key, result),
                 Ok(WorkerUpdate::Prompted { key, result }) => self.finish_prompt(key, result),
                 Ok(WorkerUpdate::PassedOn(sent)) => self.finish_passing_on(&sent),
+                Ok(WorkerUpdate::FocusedElsewhere { key, result }) => {
+                    self.finish_focus_elsewhere(&key, result);
+                }
                 Ok(WorkerUpdate::RetroDrafted { sprint_id, result }) => {
                     self.finish_retro_draft(sprint_id, result);
                 }
@@ -560,7 +563,7 @@ impl App {
             self.view.error(status_text!(
                 "{} is {}; only Review items can be reviewed",
                 key,
-                ui::status_label(item.status)
+                ui::status_label(item.column())
             ));
             return;
         }
@@ -972,7 +975,7 @@ impl App {
             self.view.error(status_text!(
                 "{} is {}; Done can only be accepted from Review",
                 key,
-                ui::status_label(item.status)
+                ui::status_label(item.column())
             ));
             return;
         }

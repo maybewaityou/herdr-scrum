@@ -1502,6 +1502,9 @@ pub enum HubCommand {
     /// Hand what has arrived from the main machine to the agent of an item
     #[command(hide = true)]
     Deliver(HubDeliverArgs),
+    /// Have Herdr show the agents that other machines have asked for
+    #[command(hide = true)]
+    ShowAgent,
 }
 
 #[derive(Debug, Args)]

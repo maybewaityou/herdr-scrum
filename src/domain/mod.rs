@@ -17,6 +17,7 @@ pub mod event_note;
 pub mod facilitator;
 pub mod failure;
 pub mod finalize;
+pub mod focus_request;
 pub mod follow_up;
 pub mod item;
 pub mod joined_board;
@@ -58,6 +59,10 @@ pub use dod::{
 pub use event::{EventKind, ItemEvent};
 pub use failure::Failure;
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
+pub use focus_request::{
+    ANSWER_MAY_TAKE, AskedFocus, AskedState, FOCUS, FOCUS_VALID_FOR, FOCUSED, FocusAnswerPayload,
+    FocusEnd, FocusPayload, FocusProblem, FocusRequest, NOT_FOCUSED, NotFocused, is_about_focus,
+};
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem, ShownItem};
 pub use joined_board::JoinedBoard;

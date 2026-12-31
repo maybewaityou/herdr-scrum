@@ -333,13 +333,13 @@ herdr-scrum doctor
 
 ## 导出与导入
 
-`export` 将看板渲染为 Markdown、JSON、CSV 或 HTML;`--out` 写入文件。`--include-events` 会把事件历史加入 JSON 导出。
+`export` 将看板渲染为 Markdown、JSON、CSV 或 HTML;`--out` 写入文件。`--include-events` 会把事件历史加入 JSON 导出。工作项的状态和看板[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)一致;JSON 用 `waiting` 写明正在等待的 Agent。
 
 `import markdown` 把未勾选的 `- [ ]` / `* [ ]` 列表项导入为 Backlog 工作项。`import github` 使用 `gh issue list`(需安装 `gh` 并运行 `gh auth login`);open issue 会转成 task(标签含 `bug` 时转成 bug),保留标签,把 `github:owner/repo#N` 写入 `external_ref`,并按该引用跳过已导入的 issue。issue 正文被视为不可信外部文本:写入 description 时带警告头,并截断到 8000 字符。两个导入器都支持 `--dry-run`、`--json`、`--sprint auto|current|backlog`,并报告导入的 key、跳过的引用与被截断的正文。
 
 ## 备份与恢复
 
-`backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件和遗留事项;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。
+`backup` 写入带版本号的 JSON 备份格式,包含所有冲刺及其工作项事件和遗留事项;`--out` 写入文件。`restore` 将备份插入以 `--as-slug` 指定的全新看板;该 slug 必须尚不存在。`--repo-root` 可覆盖备份中的仓库路径,`--dry-run` 只校验并打印数量而不写入。Herdr 的工作区/窗格/标签页/Agent 链接**不会**被恢复——恢复后需重新运行 `item start`。在 Agent 于 Review 里[等待确认](working-with-agents.zh-CN.md#agent-在-review-里等你)时生成的备份不会保留这份等待:恢复会在那时结束它,所以 `report impediments` 不会留下一条未结束的阻塞。旧版本的备份仍可照常恢复。
 
 配置 `[backup] dir` 且间隔已到时,`sync`(含 `--watch`)与 TUI 启动会写入自动备份。文件名为 `board-<slug>-<YYYYMMDD-HHMMSS>.json`,格式与 `backup` 相同,并保留最新的 `keep` 份。升级 schema 之前的备份是另一种,见[退回旧版本](updating.zh-CN.md#退回旧版本)。
 
