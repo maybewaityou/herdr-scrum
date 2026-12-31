@@ -411,11 +411,11 @@ mod tests {
     use super::*;
 
     use crate::domain::{Item, Status};
-    use crate::store::migrations;
     use crate::store::sqlite::delete_board::tests::contents;
     use crate::store::sqlite::finalize::NewFinalize;
     use crate::store::sqlite::merge_queue::NewMerge;
     use crate::store::sqlite::test_support::*;
+    use crate::store::{Tester, migrations};
 
     /// Items of a board that are accepted. The Finalizer of the first one is at work.
     struct Queue {
@@ -643,19 +643,19 @@ mod tests {
         assert!(queue.store.merge_under_test(board_id).unwrap().is_none());
         let test = queue
             .store
-            .new_finalizer_test(board_id, "S-1", "token")
+            .new_agent_test(board_id, Tester::Finalizer, "S-1", "token")
             .unwrap();
         assert!(queue.store.merge_under_test(board_id).unwrap().is_none());
-        queue.store.begin_finalizer_test(test).unwrap();
+        queue.store.begin_agent_test(test).unwrap();
         let merging = queue.store.merge_under_test(board_id).unwrap();
         assert_eq!(merging.map(|(key, _)| key).as_deref(), Some("S-1"));
 
         queue.prepare();
         let test = queue
             .store
-            .new_finalizer_test(board_id, "S-2", "ahead")
+            .new_agent_test(board_id, Tester::Finalizer, "S-2", "ahead")
             .unwrap();
-        queue.store.begin_finalizer_test(test).unwrap();
+        queue.store.begin_agent_test(test).unwrap();
         let round = "SELECT finalize_id FROM finalizer_test WHERE id = ?1";
         let round: i64 = queue
             .store
@@ -666,7 +666,7 @@ mod tests {
         assert!(
             queue
                 .store
-                .new_finalizer_test(board_id, "S-2", "wrong")
+                .new_agent_test(board_id, Tester::Finalizer, "S-2", "wrong")
                 .is_err()
         );
     }

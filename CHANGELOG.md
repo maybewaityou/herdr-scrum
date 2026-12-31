@@ -1019,6 +1019,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `waiting`), the messages of `item move`, `item rework`, `item start`, taking back and
   other Machines, and the confirmations before archiving or returning to the Product
   Backlog. Before, some of them still said Review.
+- The warning of `item archive` now says `blocked` for an item that waits in Review, as the
+  board shows it, instead of `review`. `item refine --json` and the `reused` items of `plan
+  --json` print the item as `item show --json` does, with `status` `blocked` and the waiting
+  agent in `waiting`.
 - A backup written while an agent was Waiting for Approval in Review no longer leaves an
   open blocked period after restore. `report impediments` showed one that never ended,
   because the history had the beginning of the wait without its end. Restore now ends a
@@ -1084,6 +1088,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Approval or has exited still gives up its place at once. What a test leaves running, such as a
   server, does not count, nor does a test after an hour. The database moves to schema v63. If
   your agent may only run certain commands, allow it this one.
+- The same goes for a Reviewer: Automatic Review stopped without a verdict and it became your
+  turn, although the Reviewer only waited for its tests. Its brief now has it run each test with
+  the new `item review test KEY --token T -- COMMAND`, and the review goes on with the same rules
+  as a merge. The database moves to schema v67. If your Reviewer may only run certain commands,
+  allow it this one.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of

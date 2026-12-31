@@ -166,7 +166,7 @@ fn write(args: RetroWriteArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 "path": path.display().to_string(),
                 "sprint": sprint,
                 "written": true,
-                "actions": written.created,
+                "actions": written.created.iter().map(ShownItem).collect::<Vec<_>>(),
             }))?
         );
     } else {

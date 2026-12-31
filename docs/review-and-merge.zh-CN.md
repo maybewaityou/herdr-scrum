@@ -291,6 +291,7 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 其他细节:
 
 - Agent 没有报告、只是停下的工作项不会自动处理,因为它可能只是有问题要问。
+- <a id="reviewer-tests"></a>审核者在后台启动测试,结束这一轮、等测试跑完,不算停下,工作项仍然在审核中。为此,任务简报要求它用 `item review test S-1 --token ... -- cargo test` 运行每一条测试。规则和[收尾 Agent 的测试](#finalizer-tests)相同:测试结束后有一分钟接着做,一条测试最多算一小时,停在审批上或者已经不在的审核者马上需要你处理。
 - Agent 或审核者所在的沙箱可能访问不到 Herdr。这时由下一次同步接着做,事件钩子、TUI 和 `sync` 都会同步。
 - 标签页用完自动关闭;有校验失败或其他步骤出错的会一直开着,直到工作项离开 Review 或重新报告完工。
 - 校验正在运行或者[在排队](#校验队列check-queue)的工作项不能接受,除非在 CLI 中加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
