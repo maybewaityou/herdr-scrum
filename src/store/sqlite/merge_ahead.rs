@@ -697,12 +697,12 @@ mod tests {
     }
 
     #[test]
-    fn migration_v64_keeps_everything_there_is() {
+    fn migration_v65_keeps_everything_there_is() {
         let mut queue = Queue::new(2);
         queue.prepare();
         let store = queue.store;
         let mut rest = contents(&store);
-        let before = "DROP TABLE merge_ahead; PRAGMA user_version = 63;";
+        let before = "DROP TABLE merge_ahead; PRAGMA user_version = 64;";
         store.conn.execute_batch(before).expect("the old schema");
         migrations::migrate(&store.conn).expect("migrate");
         rest.insert("merge_ahead".to_string(), vec![]);

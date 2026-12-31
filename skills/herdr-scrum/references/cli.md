@@ -579,8 +579,9 @@ are done. It is what the agent itself says, neither points nor acceptance criter
   `item list --json` and `sprint current --json`. Without a report there is no such field.
   `item steps --json` prints `{"key": "S-1", "steps": {"done": 2, "total": 5}}`.
 - Reports are not in the history, and backups leave the steps out.
-- The brief of `item start` and the message of `item rework` have the full command. They have
-  none for an item that another [machine](#machines) has dispatched to this computer.
+- The brief of `item start` and the message of `item rework` have the full command.
+- For an item that another [machine](#machines) has dispatched to this computer, that machine gets
+  the last report within seconds and shows it like one of its own. Report it here all the same.
 
 ### Review stages
 
@@ -1251,6 +1252,10 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   `commit`, `tab_id`, `note` and `ahead`: how many other runs come first while it waits in
   the [Check Queue](#check-queue), `null` if it does not. It belongs to the work In Progress or to one Review visit;
   only a round that still runs is taken along to Review.
+- While the checks of an item run at another [machine](#machines), `check_round` is `null` and
+  `dispatch.check` is `{"state": "running"}`, or `{"state": "queued", "ahead": 2}` in the Check Queue
+  there. Without `--json`, `item show` has the same line `dod checks` for both. There is no
+  `dispatch.check` once they are over, or if one of the two machines has an older version.
 - `item show --json` → `acceptance_ahead` is how many other runs come first while the item
   waits in the [Check Queue](#check-queue) to be accepted, `null` if it does not. `item show`
   says `queued to be checked (2 ahead)` under `dod checks` meanwhile.

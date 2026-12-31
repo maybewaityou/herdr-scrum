@@ -3,7 +3,7 @@
 
 use jiff::Timestamp;
 
-use crate::domain::agent_message::{AGENT, BLOCKED, ToldStatus, UNBLOCKED};
+use crate::domain::agent_message::{AGENT, BLOCKED, ToldAgent, UNBLOCKED};
 use crate::domain::{Incoming, Outcome};
 use crate::store::{Handling, StoreError};
 
@@ -20,10 +20,9 @@ pub(super) fn handle(message: &Incoming, handling: &Handling<'_>) -> Result<Outc
     let payload = &message.payload;
     let time = |text: &str| text.parse::<Timestamp>().ok();
     if message.kind == AGENT {
-        let status = payload["status"].as_str().and_then(ToldStatus::parse);
         let at = payload["at"].as_str().and_then(time);
-        return match status.zip(at) {
-            Some((status, at)) => handling.agent_is(&dispatch, status, at),
+        return match ToldAgent::read(payload).zip(at) {
+            Some((agent, at)) => handling.agent_is(&dispatch, agent, at),
             None => Ok(Outcome::NotUnderstood),
         };
     }
@@ -116,6 +115,43 @@ mod tests {
         assert!(notes.into_iter().any(|note| note == "缺少测试账号"));
     }
 
+    /// The Steps and the checks, as the board shows them.
+    fn progress(store: &Store, board: &Board, dispatch: &TestDispatch) -> Value {
+        let item = store.get_item(board.id, &dispatch.key).expect("look up");
+        let id = item.expect("the item").id;
+        let steps = store.steps_of_item(id).expect("steps");
+        let check = store.open_dispatch(id).expect("look up");
+        json!([steps, check.expect("a dispatch").check])
+    }
+
+    #[test]
+    fn what_is_wrong_about_the_steps_or_the_checks_counts_as_if_it_was_not_there() {
+        let (mut store, board) = new_board();
+        let dispatch = dispatched_to_mini(&mut store, &board);
+        let steps = json!({ "done": 5, "total": 5 });
+        let check = json!({ "state": "queued", "ahead": 2 });
+        for (says, expected) in [
+            (json!([steps, check]), json!([steps, check])),
+            (
+                json!([{ "done": 6, "total": 5 }, check]),
+                json!([null, check]),
+            ),
+            (json!([steps, { "state": "paused" }]), json!([steps, null])),
+            (
+                json!([steps, { "state": "running" }]),
+                json!([steps, { "state": "running" }]),
+            ),
+            (json!([null, null]), json!([null, null])),
+        ] {
+            let mut message = agent(&dispatch, "working");
+            message.payload["steps"] = says[0].clone();
+            message.payload["check"] = says[1].clone();
+            assert_eq!(handle(&mut store, &message), Outcome::Done, "{says}");
+            assert_eq!(progress(&store, &board, &dispatch), expected);
+            assert_eq!(status(&store, &board, &dispatch), Status::InProgress);
+        }
+    }
+
     #[test]
     fn a_status_that_the_protocol_does_not_have_is_not_understood() {
         let (mut store, board) = new_board();
@@ -142,11 +178,14 @@ mod tests {
         };
         let mut of_another = agent(&dispatch, "gone");
         of_another.from = "m_air".to_string();
-        for message in [agent(&earlier, "gone"), of_another] {
+        for mut message in [agent(&earlier, "gone"), of_another] {
+            message.payload["steps"] = json!({ "done": 1, "total": 2 });
+            message.payload["check"] = json!({ "state": "running" });
             let outcome = handle(&mut store, &message);
             assert!(matches!(outcome, Outcome::Ignored(_)), "{outcome:?}");
         }
         assert_eq!(status(&store, &board, &dispatch), Status::InProgress);
+        assert_eq!(progress(&store, &board, &dispatch), json!([null, null]));
 
         // It is not up to the Main Machine to say that.
         let (mut store, board) = new_board();

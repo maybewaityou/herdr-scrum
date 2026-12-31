@@ -45,7 +45,7 @@ pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     let boards = target.boards(&store)?;
-    let sync = sync_agents(&mut store, &Herdr::new(), &boards)?;
+    let sync = sync_agents(&mut store, &Herdr::new(), config, &boards)?;
     let mut json_changes = Vec::new();
     for (board, changes) in boards.into_iter().zip(sync.boards) {
         let label = target.label(&board);
@@ -312,7 +312,7 @@ fn watch(
                 Err(error) => eprintln!("config: {error}; keeping the previous config"),
             }
         }
-        match poll(store, &herdr, target, &mut last_event) {
+        match poll(store, &herdr, &config, target, &mut last_event) {
             Ok((sync, boards)) => {
                 for poll in boards {
                     let prefix = prefix(target.label(&poll.board));
@@ -345,7 +345,7 @@ pub(super) fn sync_all_once(store: &mut Store, config: &Config) -> anyhow::Resul
     let target = Target::AllBoards;
     let args = SyncArgs::default();
     let mut last_event = store.last_event_id()?;
-    let (sync, boards) = poll(store, &Herdr::new(), &target, &mut last_event)?;
+    let (sync, boards) = poll(store, &Herdr::new(), config, &target, &mut last_event)?;
     let mut errors = Vec::new();
     for poll in boards {
         let slug = poll.board.slug.clone();
@@ -372,13 +372,14 @@ struct BoardPoll {
 fn poll(
     store: &mut Store,
     herdr: &Herdr,
+    config: &Config,
     target: &Target,
     last_event: &mut i64,
 ) -> anyhow::Result<(AgentSync, Vec<BoardPoll>)> {
     let boards = target.boards(store)?;
     // A deleted board takes its events along, and their ids are given out again.
     *last_event = store.last_event_id()?.min(*last_event);
-    let mut sync = sync_agents(store, herdr, &boards)?;
+    let mut sync = sync_agents(store, herdr, config, &boards)?;
     let recorded = store.agent_changes_after(*last_event)?;
     if let Some(newest) = recorded.last() {
         *last_event = newest.event_id;
@@ -720,11 +721,25 @@ mod tests {
         let mut last_event = store.last_event_id().expect("events");
         let version = store.data_version().expect("version");
         assert!(store.delete_board(&deleted, version).expect("delete"));
-        poll(&mut store, &herdr, &target, &mut last_event).expect("poll");
+        poll(
+            &mut store,
+            &herdr,
+            &Config::default(),
+            &target,
+            &mut last_event,
+        )
+        .expect("poll");
 
         let key = agent_blocks(&mut store, &watched);
 
-        let (_, boards) = poll(&mut store, &herdr, &target, &mut last_event).expect("poll");
+        let (_, boards) = poll(
+            &mut store,
+            &herdr,
+            &Config::default(),
+            &target,
+            &mut last_event,
+        )
+        .expect("poll");
         let recorded: Vec<_> = boards[0].recorded.iter().map(|it| &it.key).collect();
         assert_eq!(recorded, [&key]);
     }
