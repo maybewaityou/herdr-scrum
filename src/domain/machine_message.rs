@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::dispatch::{PROGRESS, START};
 use super::failure::Failure;
+use super::focus_request::is_about_focus;
 
 /// The version of the payloads that are written and understood here.
 pub const MESSAGE_FORMAT: u64 = 1;
@@ -71,35 +72,40 @@ pub struct Incoming {
 /// Messages about the same take effect in the order in which they were written.
 ///
 /// How far the work on an item has come is something of its own. Its file can be large, and
-/// nothing else about the item is to wait for that.
+/// nothing else about the item is to wait for that. So is each message about a Focus Request, for
+/// which a human waits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Topic {
     board: String,
     key: Option<String>,
     machine: Option<String>,
     is_progress: bool,
+    /// The id of a message that has nothing to do with any other.
+    alone: Option<String>,
 }
 
 impl Topic {
-    fn new(board: &str, key: Option<&str>, machine: &str, kind: &str) -> Self {
+    fn new(board: &str, key: Option<&str>, machine: &str, kind: &str, id: &str) -> Self {
         Self {
             board: board.to_string(),
             key: key.map(str::to_string),
             machine: key.is_none().then(|| machine.to_string()),
             is_progress: kind == PROGRESS,
+            alone: is_about_focus(kind).then(|| id.to_string()),
         }
     }
 }
 
 impl Outgoing {
     pub fn topic(&self) -> Topic {
-        Topic::new(&self.board, self.key.as_deref(), &self.to, &self.kind)
+        let Self { board, to, .. } = self;
+        Topic::new(board, self.key.as_deref(), to, &self.kind, &self.id)
     }
 }
 
 impl Incoming {
     pub fn topic(&self) -> Topic {
-        Topic::new(&self.board, self.key(), &self.from, &self.kind)
+        Topic::new(&self.board, self.key(), &self.from, &self.kind, &self.id)
     }
 
     /// The item that it is about.
@@ -186,6 +192,14 @@ mod tests {
         let mut progress = incoming("m_mini", "", json!({ "key": "S-1" }));
         progress.kind = PROGRESS.to_string();
         assert_ne!(of_item, progress.topic(), "nothing else waits for it");
+
+        let focus = |id: &str| {
+            let mut focus = incoming("m_mini", "", json!({ "key": "S-1" }));
+            (focus.kind, focus.id) = ("focus".to_string(), id.to_string());
+            focus.topic()
+        };
+        assert_ne!(of_item, focus("1"));
+        assert_ne!(focus("1"), focus("2"), "they do not wait for each other");
     }
 
     #[test]

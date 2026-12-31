@@ -9,7 +9,7 @@ use jiff::civil::Date;
 
 use crate::config::{PlannerKind, ResolvedPlanner, SprintPlannerConfig};
 use crate::domain::{Board, Difficulty, Item, ItemKind, NewItem, Status, machine_name};
-use crate::process::output_within;
+use crate::process::output_of_helper;
 use crate::service::skills::SkillWorkflow;
 use crate::store::ReusedItem;
 
@@ -744,7 +744,7 @@ fn run_process(
 ) -> Result<String, PlannerError> {
     let mut command = Command::new(program);
     command.args(args).arg(message).current_dir(cwd);
-    let output = output_within(&mut command, timeout)
+    let output = output_of_helper(&mut command, timeout)
         .map_err(|source| PlannerError::Spawn {
             command: program.to_string(),
             source,
