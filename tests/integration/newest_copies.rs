@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::wait_until;
-use crate::joined_boards::{LiveConnection, Machines, json_of, open_board};
+use crate::joined_boards::{LiveConnection, Machines, json_of, open_board, run_until_answered};
 use crate::test_dispatch::{PANE, TestDispatch, received};
 use crate::test_hub::{Fault, TestHub};
 use crate::watch::Home;
@@ -120,7 +120,10 @@ fn a_main_machine_that_is_busy_is_not_said_to_have_no_live_connection() {
     let warning = "\nwarning: there may be newer changes: mac has not said in time whether ";
     assert!(says.starts_with(note) && says.contains(warning), "{says}");
     assert!(!says.contains("live connection"), "{says}");
+    assert!(says.contains("; run the command again in a few seconds"));
     hub.stop_holding("boards.list");
+    let [_, says] = texts(run_until_answered(mini, &["item", "list"]));
+    assert!(says.contains(", up to date: "), "{says}");
 }
 
 #[test]
