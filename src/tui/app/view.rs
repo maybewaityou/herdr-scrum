@@ -164,6 +164,9 @@ pub struct PromptPreview {
 #[derive(Debug, Clone)]
 pub struct PlannerPreview {
     pub plan: SprintPlan,
+    /// What the plan will warn about once it is accepted, such as an item that becomes too hard
+    /// for its Machine. See [`crate::service::plan_warnings`].
+    pub warnings: Vec<Message>,
     pub scroll: Cell<u16>,
 }
 

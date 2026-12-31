@@ -11,6 +11,7 @@ use serde::{Serialize, Serializer};
 
 use super::flow::{age, block_reason};
 use crate::domain::{BlockedBy, GoalProgress, Item, ItemEvent, Sprint, Status, Wording};
+use crate::store::{Store, StoreError};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StandupItem {
@@ -20,7 +21,23 @@ pub struct StandupItem {
     pub points: Option<u32>,
     pub agent: Option<String>,
     pub agent_status: Option<String>,
+    /// The Machine that is working on the item, when that is another one. `None` when it is
+    /// this computer, also in JSON.
+    pub machine: Option<String>,
     pub note: Option<Block>,
+}
+
+/// The Machine of every item of `board` that another Machine works on, by the id of the item.
+/// What [`build_standup_report`] and [`attach_sprint_goal`] take as `machines`.
+pub fn machines_elsewhere(
+    store: &Store,
+    board_id: i64,
+) -> Result<HashMap<i64, String>, StoreError> {
+    let dispatches = store.open_dispatches(board_id)?;
+    Ok(dispatches
+        .into_iter()
+        .map(|(item_id, dispatch)| (item_id, dispatch.machine))
+        .collect())
 }
 
 /// Why an item cannot go on. In JSON it is the English text.
@@ -91,12 +108,13 @@ pub struct StandupGoal {
 /// Add the Sprint Goal section for `sprint` (normally the active sprint).
 ///
 /// Nothing is added when there is no sprint, or the sprint has neither a goal
-/// nor goal items.
+/// nor goal items. `machines` are those of [`machines_elsewhere`].
 pub fn attach_sprint_goal(
     report: &mut StandupReport,
     sprint: Option<&Sprint>,
     items: &[Item],
     agent_status: &HashMap<i64, String>,
+    machines: &HashMap<i64, String>,
 ) {
     let Some(sprint) = sprint else {
         return;
@@ -120,7 +138,7 @@ pub fn attach_sprint_goal(
         .map(|item| {
             let blocked = item.status == Status::Blocked;
             let note = blocked.then(|| Block::by(item.blocked_by));
-            standup_item(item, agent_status, note)
+            standup_item(item, agent_status, machines, note)
         })
         .collect();
     open.sort_by(|a, b| {
@@ -142,11 +160,13 @@ pub fn attach_sprint_goal(
 /// `yesterday` holds items that reached Review or Done inside the window,
 /// `today` the items currently In Progress, and `blockers` every Blocked item
 /// together with who owns the block. `agent_status` is what
-/// [`agent_statuses`](super::agent_statuses) returns.
+/// [`agent_statuses`](super::agent_statuses) returns, and `machines` what
+/// [`machines_elsewhere`] returns.
 pub fn build_standup_report(
     items: &[Item],
     events: &HashMap<i64, Vec<ItemEvent>>,
     agent_status: &HashMap<i64, String>,
+    machines: &HashMap<i64, String>,
     now: Timestamp,
     cutoff: Timestamp,
 ) -> StandupReport {
@@ -169,7 +189,7 @@ pub fn build_standup_report(
         .filter_map(|id| {
             item_by_id
                 .get(id)
-                .map(|item| standup_item(item, agent_status, None))
+                .map(|item| standup_item(item, agent_status, machines, None))
         })
         .collect::<Vec<_>>();
     yesterday.sort_by(|a, b| a.key.cmp(&b.key));
@@ -177,7 +197,7 @@ pub fn build_standup_report(
     let mut today = items
         .iter()
         .filter(|item| item.status == Status::InProgress)
-        .map(|item| standup_item(item, agent_status, None))
+        .map(|item| standup_item(item, agent_status, machines, None))
         .collect::<Vec<_>>();
     today.sort_by(|a, b| a.key.cmp(&b.key));
 
@@ -199,7 +219,7 @@ pub fn build_standup_report(
                 }),
                 None => item.blocked_by.map(|by| Block::by(Some(by))),
             };
-            standup_item(item, agent_status, note)
+            standup_item(item, agent_status, machines, note)
         })
         .collect::<Vec<_>>();
     blockers.sort_by(|a, b| a.key.cmp(&b.key));
@@ -260,6 +280,11 @@ fn section(out: &mut String, title: &str, items: &[StandupItem]) {
     }
 
     for item in items {
+        let machine = item
+            .machine
+            .as_deref()
+            .map(|machine| format!(" (on {machine})"))
+            .unwrap_or_default();
         let points = item
             .points
             .map(|points| format!(" · {points}pt"))
@@ -275,10 +300,11 @@ fn section(out: &mut String, title: &str, items: &[StandupItem]) {
             .map(|note| format!(" — {}", note.text(Wording::ENGLISH)))
             .unwrap_or_default();
         out.push_str(&format!(
-            "- **{}** {} — {}{}{}{}\n",
+            "- **{}** {} — {}{}{}{}{}\n",
             item.key,
             item.title,
             item.status.label(),
+            machine,
             points,
             agent,
             note
@@ -296,6 +322,7 @@ fn in_window(at: &str, cutoff: Timestamp) -> bool {
 fn standup_item(
     item: &Item,
     agent_status: &HashMap<i64, String>,
+    machines: &HashMap<i64, String>,
     note: Option<Block>,
 ) -> StandupItem {
     StandupItem {
@@ -305,6 +332,7 @@ fn standup_item(
         points: item.points,
         agent: item.agent_name.clone(),
         agent_status: agent_status.get(&item.id).cloned(),
+        machine: machines.get(&item.id).cloned(),
         note,
     }
 }
@@ -342,7 +370,14 @@ mod tests {
             }],
         )]);
 
-        let report = build_standup_report(&items, &events, &HashMap::new(), now, cutoff);
+        let report = build_standup_report(
+            &items,
+            &events,
+            &HashMap::new(),
+            &HashMap::new(),
+            now,
+            cutoff,
+        );
 
         assert_eq!(report.yesterday.len(), 1);
         assert_eq!(report.yesterday[0].key, "S-1");
@@ -379,7 +414,14 @@ mod tests {
             }],
         )]);
 
-        let report = build_standup_report(&items, &events, &HashMap::new(), now, cutoff);
+        let report = build_standup_report(
+            &items,
+            &events,
+            &HashMap::new(),
+            &HashMap::new(),
+            now,
+            cutoff,
+        );
 
         assert!(report.yesterday.is_empty());
     }
@@ -389,6 +431,7 @@ mod tests {
         let now = Timestamp::now();
         let report = build_standup_report(
             &[],
+            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             now,
@@ -403,6 +446,104 @@ mod tests {
         assert!(markdown.contains("## Today"));
         assert!(markdown.contains("## Blockers"));
         assert_eq!(markdown.matches("_None._").count(), 3);
+    }
+
+    #[test]
+    fn items_at_another_machine_name_it_in_markdown_and_json() {
+        let now = Timestamp::now();
+        let cutoff = now
+            .checked_sub(jiff::SignedDuration::from_hours(24))
+            .unwrap();
+        let mut items = vec![
+            test_item(1, "S-1", Status::Blocked),
+            test_item(2, "S-2", Status::InProgress),
+        ];
+        items[0].blocked_by = Some(BlockedBy::Human);
+        let machines = HashMap::from([(1, "mini".to_string())]);
+
+        let report = build_standup_report(
+            &items,
+            &HashMap::new(),
+            &HashMap::new(),
+            &machines,
+            now,
+            cutoff,
+        );
+
+        assert_eq!(report.blockers[0].machine.as_deref(), Some("mini"));
+        assert_eq!(report.today[0].machine, None);
+        let markdown = render_standup_markdown(&report);
+        assert!(
+            markdown.contains("- **S-1** item S-1 — Blocked (on mini) · 2pt — blocked by human"),
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("- **S-2** item S-2 — In Progress · 2pt\n"),
+            "{markdown}"
+        );
+        let json = serde_json::to_value(&report).expect("json");
+        assert_eq!(json["blockers"][0]["machine"], "mini");
+        assert_eq!(json["today"][0]["machine"], serde_json::Value::Null);
+        assert!(json["today"][0].get("machine").is_some());
+    }
+
+    #[test]
+    fn open_goal_items_name_the_machine_that_works_on_them() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let sprint = store
+            .start_sprint(board.id, "S1", 7, Some("Ship it"))
+            .expect("sprint");
+        let dispatched = crate::store::dispatched_to_mini(&mut store, &board);
+        let item = store
+            .set_item_sprint(board.id, &dispatched.key, Some(sprint.id))
+            .expect("in sprint");
+        store
+            .set_goal_item(board.id, &dispatched.key, true)
+            .expect("goal item");
+        let machines = machines_elsewhere(&store, board.id).expect("machines");
+        assert_eq!(machines.get(&item.id).map(String::as_str), Some("mini"));
+        let items = store
+            .list_items(
+                board.id,
+                crate::store::ItemFilter {
+                    status: None,
+                    sprint: crate::store::SprintFilter::All,
+                    include_archived: false,
+                },
+            )
+            .expect("items");
+        let now = Timestamp::now();
+        let cutoff = now
+            .checked_sub(jiff::SignedDuration::from_hours(24))
+            .unwrap();
+        let mut report = build_standup_report(
+            &items,
+            &HashMap::new(),
+            &HashMap::new(),
+            &machines,
+            now,
+            cutoff,
+        );
+        attach_sprint_goal(
+            &mut report,
+            Some(&sprint),
+            &items,
+            &HashMap::new(),
+            &machines,
+        );
+
+        let goal = report.sprint_goal.as_ref().expect("sprint goal");
+        assert_eq!(goal.open.len(), 1);
+        assert_eq!(goal.open[0].key, item.key);
+        assert_eq!(goal.open[0].machine.as_deref(), Some("mini"));
+        let markdown = render_standup_markdown(&report);
+        assert!(
+            markdown.contains("— In Progress (on mini) · scrum-demo-s-1"),
+            "{markdown}"
+        );
     }
 
     fn test_item(id: i64, key: &str, status: Status) -> Item {
