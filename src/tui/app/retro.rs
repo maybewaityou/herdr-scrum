@@ -98,10 +98,18 @@ impl App {
     }
 
     pub(super) fn key_event_prompt(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
         let Some(prompt) = &self.view.event_prompt else {
             return;
         };
         let review = prompt.event == ScrumEvent::SprintReview;
+        if quit || matches!(code, KeyCode::Char('n' | 'N') | KeyCode::Esc) {
+            self.view.event_prompt = None;
+            self.view.info(status_text!(
+                "later: I opens the Sprint Review, T the Retrospective"
+            ));
+            return;
+        }
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
                 let sprint = prompt.sprint.clone();
@@ -116,12 +124,6 @@ impl App {
                 let sprint = prompt.sprint.clone();
                 self.view.event_prompt = None;
                 self.open_retro(&sprint);
-            }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Char('q') | KeyCode::Esc => {
-                self.view.event_prompt = None;
-                self.view.info(status_text!(
-                    "later: I opens the Sprint Review, T the Retrospective"
-                ));
             }
             _ => {}
         }
@@ -173,14 +175,23 @@ impl App {
     }
 
     pub(super) fn key_retro(&mut self, code: KeyCode) {
-        if matches!(code, KeyCode::Char(' ' | 'd' | 'e' | 'w')) && self.guard_on_main_machine() {
+        let quit = self.view.keymap.is_quit(code);
+        if matches!(code, KeyCode::Char(' ' | 'd' | 'e' | 'w'))
+            && !quit
+            && self.guard_on_main_machine()
+        {
             return;
         }
         let Some(view) = &mut self.view.retro else {
             return;
         };
         if view.existing.is_some() {
-            if let Some(answer) = ExistingDocument::from_key(code) {
+            let answer = if quit {
+                Some(ExistingDocument::Undecided)
+            } else {
+                ExistingDocument::from_key(code)
+            };
+            if let Some(answer) = answer {
                 view.existing = None;
                 match answer {
                     ExistingDocument::Overwrite => self.write_retro(true),
@@ -190,8 +201,9 @@ impl App {
             }
             return;
         }
+        let close = quit || code == KeyCode::Esc || code == KeyCode::Char('T');
         match code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('T') => self.close_retro(),
+            _ if close => self.close_retro(),
             KeyCode::Up | KeyCode::Char('k') => view.scroll_by(-3),
             KeyCode::Down | KeyCode::Char('j') => view.scroll_by(3),
             KeyCode::PageUp => view.scroll_by(-10),

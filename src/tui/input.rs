@@ -3,6 +3,10 @@
 //! crossterm does not know that answer. It takes `ESC ] 11;rgb:1a1a/1b1b/2626 ESC \`
 //! for Alt-], `1`, `1`, `;`, `r` and so on, which are keys of the board. So everything
 //! is read through [`Input`], which takes the answer out, however late it comes.
+//!
+//! Repeats of a held key come from a terminal without the keyboard enhancement protocol as
+//! ordinary presses, so this cannot tell them from separate presses, and the board does not
+//! guess with a delay. Each key event steps back one layer only.
 
 use std::collections::VecDeque;
 use std::io::{self, Write};

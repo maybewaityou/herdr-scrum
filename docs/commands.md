@@ -32,7 +32,7 @@ If the output cannot be written for another reason, such as a full disk, the com
 finishes its work, but then reports an error.
 
 ```bash
-# Board (press ? for the full key binding reference · q quit · hjkl nav ·
+# Board (press ? for the full key binding reference · q back / quit · hjkl nav ·
 #        y your turn · o all boards · n new · s start · f focus · v review ·
 #        D diff · m move · d done · / filter · r reload)
 herdr-scrum board

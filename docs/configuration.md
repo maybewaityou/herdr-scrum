@@ -162,6 +162,11 @@ written to `docs/`. Unknown locales fall back to English.
 `your_turn`, `depend`, `assign`, `follow_ups`, `boards`, `edit_config`. Arrows, Enter, Esc,
 Ctrl-* and the detail scroll keys stay fixed.
 
+`quit` (`q`) steps back wherever you are not typing: on the board it clears the marks, the
+filter, an expanded column or a closed sprint view before it quits, in an overlay without a
+text input it closes, in a selector it cancels and in a confirmation it answers no. Where you
+type, it is a letter. See [Keys](board.md#keys).
+
 `toggle_expand` (`z`) expands the current column, or restores all columns; while one is
 expanded its neighbours keep their width, the other columns are hidden, and its cards show
 more content. See [Columns](board.md#columns) and [Cards in an expanded

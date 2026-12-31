@@ -31,7 +31,7 @@ herdr plugin action invoke maybewaityou.scrum.board
 Each board opens in one overlay pane, and that pane follows you: while it is open,
 the shortcut brings it to the pane you are in, also in another tab or workspace,
 with everything you have typed or selected. The tab it leaves looks as it did
-before. `q` takes you back to the pane where you pressed the shortcut, and zooms
+before. Quitting the board takes you back to the pane where you pressed the shortcut, and zooms
 it again if it was zoomed. If Herdr cannot move the pane, the shortcut takes you to
 the board instead. When an item's tab or workspace is closed, for example after
 its merge, a board in there moves to a tab of its own first.
@@ -49,7 +49,7 @@ what finished sprints completed or cancelled, so a board that never uses sprints
 shows every item. The header names the view.
 
 `V` chooses what the board shows: **Current work**, **All items** or one sprint (newest
-first). ↑/↓ selects, Enter switches, Esc closes. The board stays with your choice until
+first). ↑/↓ selects, Enter switches, Esc or `q` closes. The board stays with your choice until
 you choose again or start a sprint on it. Closed sprints are read-only.
 
 ### The header
@@ -404,7 +404,7 @@ you cancel a review or a merge, the item waits for you as before.
 ```
 
 These are the numbers that each board shows once it is open. Boards with something for you
-come first, and `•` marks the one you are on. Enter changes to the selected board, Esc
+come first, and `•` marks the one you are on. Enter changes to the selected board, Esc or `q`
 stays. When something waits for you on another board, the header says how many items do,
 such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-board) has
 `shared` behind its numbers, or `copy failed`. One that you have
@@ -433,10 +433,20 @@ such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-boar
 
 ## Keys
 
+`q` and `Esc` do the same wherever you are not typing: each press steps back one layer, and
+only the outermost layer quits the board. On the board the layers are, in this order, the
+marks, the filter, an expanded column, and a closed sprint chosen from the sprint history
+(back to **Current work**); with none of these, `q` quits. Where you type — a form, the
+filter, the planner, the feedback of the Sprint Review or a list with a search box — `q` is
+the letter q and `Esc` closes, asking first when there is text that has not been saved. In an
+overlay without a text input, `q` or `Esc` closes it; in a selector it cancels, and in a
+confirmation it answers no and never yes. `[keys] quit` moves all of this to another key, and
+`Ctrl-C` quits at once from anywhere. The footer names what the quit key will do next.
+
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
 `s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
-most useful ones stay, and `?` and `q` are always there. `?` explains the [marks on the
+most useful ones stay, and `?` and the quit key (`q` by default) are always there. `?` explains the [marks on the
 cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
 `no key` stands for an action that has [left its key to another one](configuration.md#keys), or
 is bound to something no key sends, such as a tab, and the name to set under `[keys]` is behind
@@ -520,8 +530,9 @@ active sprint, or back to the backlog if they are all in it already. Items that 
 Cancelled, archived or already in the sprint are skipped; the message says how many were
 moved, and how many were skipped and why. As with `A`, items that already entered the flow
 only leave the sprint after a confirmation. `M` assigns all marked items to a
-[machine](commands.md#machines), or none if one of them cannot be. `Esc` clears the marks first, then the filter,
-then an expanded column, one at a time, and only quits when there is none of these.
+[machine](commands.md#machines), or none if one of them cannot be. `Esc` and `q` clear the marks
+first, then the filter, then an expanded column, then leave a closed sprint view, one at a
+time, and only quit when there is none of these.
 
 ### Mouse, undo and refresh
 
@@ -577,7 +588,7 @@ within about 250 ms. What is written while it reloads is shown right after that.
 ### Filter
 
 `/` filters by key, title, description, acceptance, external ref, agent, machine or label;
-Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c` clears it, and
+Enter or `Esc` ends the input and keeps the filter. After that, `Esc`, `q` or `c` clears it, and
 the selected item stays selected.
 
 If the text is the key of an item in the view, that item is selected, whichever column it is
@@ -607,7 +618,7 @@ Home / End scroll it when the content is taller than the panel; they do nothing 
 is hidden, and it always appears from the top. Press Enter on a card to open the same
 information as a read-only popup with the full event history, timestamps and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it, `r` reloads
-the snapshot in place (keeping the scroll position), and Esc / Enter closes it. Background
+the snapshot in place (keeping the scroll position), and Esc, `q` or Enter closes it. Background
 refreshes leave the popup untouched so the text does not shift while it is being read,
 except that an async review or finalize round changing state refreshes it once in place
 (scroll position kept). The panel and the popup keep the line breaks and the indentation
@@ -637,7 +648,8 @@ moves between fields.
 Kind / Priority / Sprint / Difficulty are dropdowns: Enter or Space opens the list, ↑/↓
 selects and Enter confirms (←/→ also cycles quickly). Description and
 Acceptance open `$EDITOR` for multi-line text, with a preview shown in the
-form. Enter on Create submits and Esc cancels. New items follow the Sprint
+form. Enter on Create submits and Esc cancels; `q` is a letter in every field of a form,
+whichever has the focus, and never cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned. The [difficulty](commands.md#difficulty) can stay `not set`. To
 change or clear it later, edit the item with `e`, where it is a line of its own.

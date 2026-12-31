@@ -1027,6 +1027,15 @@ impl BoardView {
         }
     }
 
+    /// Whether the board shows a sprint that is over, chosen from the sprint history.
+    /// Going back one layer from it returns to the Current work.
+    pub fn viewing_closed_sprint(&self) -> bool {
+        matches!(self.sprint_view, SprintView::Sprint(_))
+            && self
+                .viewed_sprint()
+                .is_none_or(|sprint| sprint.state.is_finished())
+    }
+
     /// Whether an item depends on the other one directly.
     pub fn depends_on(&self, item_id: i64, blocker_id: i64) -> bool {
         let blockers = self.dependencies.get(&item_id);

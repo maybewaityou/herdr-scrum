@@ -14,7 +14,7 @@ In the TUI, `t` opens the same report as a scrollable overlay over the whole
 board (not just the sprint currently in view). `↑`/`↓`, `j`/`k` and PageUp/
 PageDown scroll; `r` rebuilds the snapshot from the latest board state and
 `w` writes `standup-YYYY-MM-DD.md` next to the repository root (or in the
-working directory when the board has no repo). Esc or `t` closes it.
+working directory when the board has no repo). Esc, `q` or `t` closes it.
 
 ## Burndown
 
@@ -54,7 +54,7 @@ which the statuses are stacked, from Done at the bottom to Backlog at the top, s
 its height is the total of that day. The legend to the right of the chart shows
 the colour and the pattern of each status, with the counts of the latest day.
 Every status with items gets at least one row if there is room, so with more
-items than rows the heights are approximate.
+items than rows the heights are approximate. Esc or `q` closes it.
 
 ## Swimlanes
 

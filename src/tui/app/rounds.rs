@@ -95,44 +95,67 @@ impl App {
     }
 
     pub(super) fn key_round(&mut self, code: KeyCode) {
-        let Some(dialog) = &mut self.view.round_dialog else {
+        let quit = self.view.keymap.is_quit(code);
+        let Some(dialog) = &self.view.round_dialog else {
             return;
         };
         let is_open = dialog.round.is_open();
-        match code {
-            KeyCode::Char('y') | KeyCode::Char('Y') if dialog.confirms => self.cancel_shown_round(),
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc if dialog.confirms => {
-                dialog.confirms = false;
+        let confirms = dialog.confirms;
+        let has_agent = dialog.round.has_agent();
+        if quit || code == KeyCode::Esc {
+            if confirms {
+                if let Some(dialog) = &mut self.view.round_dialog {
+                    dialog.confirms = false;
+                }
+                return;
             }
-            _ if dialog.confirms => {}
-            KeyCode::Char('c') if is_open => dialog.confirms = true,
-            KeyCode::Char('f') if dialog.round.has_agent() => self.focus_shown_round(),
-            KeyCode::Esc | KeyCode::Char('q') => {
-                let Some(RoundDialog {
-                    item_key, round, ..
-                }) = self.view.round_dialog.take()
-                else {
-                    return;
-                };
-                match round {
-                    _ if !is_open => {}
-                    Round::Review(_) => self
-                        .view
-                        .info(status_text!("{}: the review goes on", item_key)),
-                    Round::Merge(merge) if merge.is_queued() => self
-                        .view
-                        .info(status_text!("{}: it is still accepted", item_key)),
-                    Round::Merge(_) => self
-                        .view
-                        .info(status_text!("{}: the merge goes on", item_key)),
-                    Round::Start(queued) if !queued.is_starting() => self
-                        .view
-                        .info(status_text!("{}: it stays in the queue", item_key)),
-                    Round::Start(_) | Round::Dispatch { .. } => self
-                        .view
-                        .info(status_text!("{}: the start goes on", item_key)),
+            let Some(RoundDialog {
+                item_key, round, ..
+            }) = self.view.round_dialog.take()
+            else {
+                return;
+            };
+            if !is_open {
+                return;
+            }
+            match round {
+                Round::Review(_) => self
+                    .view
+                    .info(status_text!("{}: the review goes on", item_key)),
+                Round::Merge(merge) if merge.is_queued() => self
+                    .view
+                    .info(status_text!("{}: it is still accepted", item_key)),
+                Round::Merge(_) => self
+                    .view
+                    .info(status_text!("{}: the merge goes on", item_key)),
+                Round::Start(queued) if !queued.is_starting() => self
+                    .view
+                    .info(status_text!("{}: it stays in the queue", item_key)),
+                Round::Start(_) | Round::Dispatch { .. } => self
+                    .view
+                    .info(status_text!("{}: the start goes on", item_key)),
+            }
+            return;
+        }
+        if confirms {
+            match code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => self.cancel_shown_round(),
+                KeyCode::Char('n') | KeyCode::Char('N') => {
+                    if let Some(dialog) = &mut self.view.round_dialog {
+                        dialog.confirms = false;
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        match code {
+            KeyCode::Char('c') if is_open => {
+                if let Some(dialog) = &mut self.view.round_dialog {
+                    dialog.confirms = true;
                 }
             }
+            KeyCode::Char('f') if has_agent => self.focus_shown_round(),
             _ => {}
         }
     }
