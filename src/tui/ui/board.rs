@@ -14,22 +14,19 @@ use super::boards::work_elsewhere;
 use super::help::key_label;
 use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
 use super::joined::{joined_label, joined_problem};
-use super::machines::{
-    MACHINE_MARK, chosen_on_card, machine_color, machine_on_card, offline_machines,
-};
+use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
+use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, WAITS, agent_mark, difficulty_mark};
 use super::theme::{
     accent, bar_rest, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
     red, yellow,
 };
 use super::wrap::{clamped_parts, hanging, wrapped};
-use super::{
-    agent_mark, difficulty_mark, fit_count, fit_line, pending_label, points_label, selection_style,
-    step_label,
-};
+use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, ProgressBar,
-    QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState, Status,
+    AGENT_CHECKING, AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize,
+    ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState,
+    Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -513,12 +510,12 @@ fn card_lines(
     let machine = item.machine.as_ref();
     let machine = machine.map(|name| {
         let color = machine_color(view, name);
-        (MACHINE_MARK, machine_on_card(view, item, name), color)
+        (MACHINE.symbol, machine_on_card(view, item, name), color)
     });
     let machine = machine.or_else(|| {
         let queued = view.queued_starts.get(&item.id)?;
         let (text, color) = chosen_on_card(view, queued)?;
-        Some((MACHINE_MARK, text, color))
+        Some((MACHINE.symbol, text, color))
     });
     let state = |(mark, text, color): (&str, String, Color)| {
         let style = style.fg(color);
@@ -580,7 +577,7 @@ fn card_bar(
     lines.find(|line| !number.content.is_empty() && line.width() <= width)
 }
 
-/// How much an item in Review changes, such as `+131 -36`, behind `indent`.
+/// How much an item in Review changes, such as `diff: +131 -36`, behind `indent`.
 fn card_changes(
     view: &BoardView,
     item: &Item,
@@ -595,11 +592,20 @@ fn card_changes(
         _ => format!("{}k", (lines + 500) / 1000),
     });
     let exact = lines.map(|lines| lines.to_string());
-    // As in the heading, a narrow column gets a shorter form, never a part of a number.
-    let forms = [(&exact, " "), (&exact, ""), (&rounded, "")];
-    let mut forms = forms.into_iter().map(|([added, removed], between)| {
+    let label = tr("diff: ");
+    // As in the heading, a narrow column gets a shorter form, never a part of a number. It
+    // loses what the numbers are before any of their digits.
+    let forms = [
+        (label, &exact, " "),
+        (label, &exact, ""),
+        ("", &exact, " "),
+        ("", &exact, ""),
+        ("", &rounded, ""),
+    ];
+    let mut forms = forms.into_iter().map(|(label, [added, removed], between)| {
         Line::from(vec![
             indent.clone(),
+            Span::styled(label, style.fg(gray())),
             Span::styled(format!("+{added}"), style.fg(green())),
             Span::styled(between, style),
             Span::styled(format!("-{removed}"), style.fg(red())),
@@ -624,18 +630,15 @@ fn card_heading(
         Span::styled(format!("{arrow} "), style.fg(accent())),
         Span::styled(item.key.clone(), style.fg(accent())),
     ]);
-    for (shown, mark, color) in [
-        (view.marked.contains(&item.key), " ✓", green()),
-        (has_open_blockers(view, item), " ⛓", yellow()),
-        (item.goal_item, " ◎", accent()),
-    ] {
-        if shown {
-            heading.push_span(Span::styled(mark, style.fg(color)));
-        }
-    }
-    if let Some(mark) = difficulty_mark(item.difficulty) {
-        heading.push_span(Span::styled(format!(" {mark}"), style.fg(gray())));
-    }
+    let marks = [
+        (view.marked.contains(&item.key), MARKED),
+        (has_open_blockers(view, item), WAITS),
+        (item.goal_item, GOAL),
+    ];
+    let marks = marks.into_iter().filter(|(is_shown, _)| *is_shown);
+    let marks = marks.map(|(_, mark)| mark);
+    let marks = marks.chain(item.difficulty.map(difficulty_mark));
+    heading.extend(marks.map(|mark| mark.behind(style)));
 
     // A narrow column gets a shorter form, never a part of a number. The time is the
     // first to go if even the shortest form has no room for it.
@@ -716,7 +719,7 @@ fn agent_lines(
 /// its colour. What needs the human comes first, where a long card is least likely to be
 /// cut off. `room` is what a line has for all of that.
 fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
-    const WARNING: &str = "⚠ ";
+    const WARNING: &str = NEEDS_YOU.symbol;
     let mut states = Vec::new();
 
     let auto_review = view.auto_review(item);
@@ -747,6 +750,7 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     // Its name is in the details: it repeats the board and the key.
     let status = view.agent_status.get(&item.id).map(String::as_str);
     let color = match status.map(AgentStatus::parse) {
+        _ if waits_for_checks(view, item) => check_color(CheckState::Running),
         Some(AgentStatus::Working) => green(),
         Some(AgentStatus::Blocked) => yellow(),
         Some(AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_)) | None => gray(),
@@ -771,6 +775,12 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
         (None, None) => {}
     }
     states
+}
+
+/// Whether the agent of an item has ended its turn only until the checks are through.
+fn waits_for_checks(view: &BoardView, item: &Item) -> bool {
+    let status = view.agent_status.get(&item.id);
+    status.is_some_and(|status| status == AGENT_CHECKING)
 }
 
 /// What a card says at its end, in the same form: the checks, the review, the merge and the
@@ -847,7 +857,9 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     if view.marks_sprint(item) {
         states.push(("", tr("this sprint").to_string(), accent()));
     }
-    if let Some(round) = view.checks.get(&item.id) {
+    // Its agent waits for them, and the line about that says so already.
+    let round = view.checks.get(&item.id);
+    if let Some(round) = round.filter(|_| !waits_for_checks(view, item)) {
         let text = tr(round.state.label()).to_string();
         states.push(("", text, check_color(round.state)));
     }
@@ -2229,17 +2241,25 @@ pub(super) mod tests {
             .insert(1, check_round(CheckState::Passed, "2026-12-26T00:00:00Z"));
         assert_eq!(
             states(&view),
-            ["    ● working", "    +131 -36", "    checks passed"]
+            ["    ● working", "    diff: +131 -36", "    checks passed"]
         );
-        in_every_theme(|theme| {
-            let lines = card_lines(&view, 4, 0, &view.items[0], 60);
-            let line = lines.iter().find(|line| line.to_string().contains('+'));
-            let spans = line.expect("the changes").spans.iter();
-            let colors = spans.map(|span| (span.content.trim(), span.style.fg));
-            let colors: Vec<_> = colors.filter(|(text, _)| !text.is_empty()).collect();
-            let expected = [("+131", Some(green())), ("-36", Some(red()))];
-            assert_eq!(colors, expected, "{theme}");
-        });
+        for (locale, label) in [(Locale::En, "diff:"), (Locale::Zh, "改动：")] {
+            TEST_LOCALE.set(Some(locale));
+            in_every_theme(|theme| {
+                let lines = card_lines(&view, 4, 0, &view.items[0], 60);
+                let line = lines.iter().find(|line| line.to_string().contains('+'));
+                let spans = line.expect("the changes").spans.iter();
+                let colors = spans.map(|span| (span.content.trim(), span.style.fg));
+                let colors: Vec<_> = colors.filter(|(text, _)| !text.is_empty()).collect();
+                let expected = [
+                    (label, Some(gray())),
+                    ("+131", Some(green())),
+                    ("-36", Some(red())),
+                ];
+                assert_eq!(colors, expected, "{theme}");
+            });
+        }
+        TEST_LOCALE.set(None);
         // Nothing is known about it, for example because it has no branch.
         view.changes.clear();
         assert!(!is_shown(&view));
@@ -2247,24 +2267,72 @@ pub(super) mod tests {
 
     #[test]
     fn the_changes_on_a_card_get_shorter_but_never_cut_a_number() {
+        /// Each form with the narrowest column that has it, for every width down to 8.
+        type Forms = &'static [(u16, &'static str)];
+
         let mut view = sample_view();
         view.items[0].status = Status::Review;
-        for (lines, width, shown) in [
-            ((0, 0), 11, Some("  +0 -0")),
-            ((131, 36), 14, Some("    +131 -36")),
-            ((131, 36), 11, Some("  +131 -36")),
-            ((1310, 366), 14, Some("    +1310 -366")),
-            ((1310, 366), 11, Some("  +1310-366")),
-            ((1310, 1366), 11, Some("  +1k-1k")),
-            ((12_500, 999), 11, Some("  +13k-999")),
-            ((12_500, 999), 8, None),
-        ] {
-            view.changes.insert(1, changes(lines.0, lines.1));
-            let card = card_lines(&view, 4, 0, &view.items[0], width);
-            let mut card = card.iter().map(Line::to_string);
-            let line = card.find(|line| line.contains('+'));
-            assert_eq!(line.as_deref(), shown, "{lines:?} in {width}");
+        let forms: [((u64, u64), Forms); 4] = [
+            (
+                (0, 0),
+                &[
+                    (15, "    diff: +0 -0"),
+                    (14, "    diff: +0-0"),
+                    // From here on the line begins further to the left.
+                    (13, "  diff: +0 -0"),
+                    (12, "  diff: +0-0"),
+                    (8, "  +0 -0"),
+                ],
+            ),
+            (
+                (131, 36),
+                &[
+                    (18, "    diff: +131 -36"),
+                    (17, "    diff: +131-36"),
+                    (14, "    +131 -36"),
+                    (10, "  +131 -36"),
+                    (9, "  +131-36"),
+                ],
+            ),
+            (
+                (1310, 366),
+                &[
+                    (20, "    diff: +1310 -366"),
+                    (19, "    diff: +1310-366"),
+                    (14, "    +1310 -366"),
+                    (12, "  +1310 -366"),
+                    (11, "  +1310-366"),
+                    (9, "  +1k-366"),
+                ],
+            ),
+            (
+                (12_500, 1366),
+                &[
+                    (22, "    diff: +12500 -1366"),
+                    (21, "    diff: +12500-1366"),
+                    (16, "    +12500 -1366"),
+                    (15, "    +12500-1366"),
+                    (14, "    +13k-1k"),
+                    (13, "  +12500-1366"),
+                    (9, "  +13k-1k"),
+                ],
+            ),
+        ];
+        for (locale, label) in [(Locale::En, "diff: "), (Locale::Zh, "改动：")] {
+            TEST_LOCALE.set(Some(locale));
+            for ((added, removed), forms) in forms {
+                view.changes.insert(1, changes(added, removed));
+                for width in 8..=40 {
+                    let form = forms.iter().find(|(narrowest, _)| width >= *narrowest);
+                    let expected = form.map(|(_, text)| text.replace("diff: ", label));
+                    let card = card_lines(&view, 4, 0, &view.items[0], width);
+                    let mut card = card.iter().map(Line::to_string);
+                    let line = card.find(|line| line.contains('+'));
+                    assert_eq!(line, expected, "+{added} -{removed} in {width}");
+                }
+            }
         }
+        TEST_LOCALE.set(None);
     }
 
     #[test]
@@ -2775,25 +2843,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_mark_of_an_agent_takes_one_cell_and_is_no_other_mark_of_a_card() {
-        let kinds = ["claude", "codex", "pi", "omp", "gemini", "cursor"];
-        let marks = kinds.map(agent_mark);
-        assert_eq!(agent_mark("agy"), agent_mark("gemini"));
-        for (at, mark) in marks.into_iter().enumerate() {
-            assert_eq!(
-                Span::raw(mark).width(),
-                2,
-                "{mark}: with the blank after it"
-            );
-            assert_eq!(mark.chars().count(), 2, "{mark}");
-            assert!(!marks[..at].contains(&mark), "{mark}");
-            let icon = mark.trim_end();
-            assert_eq!(Span::raw(icon).width(), 1, "{mark}");
-            assert!(!"▸✓⛓◎▽▲▣⚠●".contains(icon), "{mark}");
-        }
-    }
-
-    #[test]
     fn a_card_without_an_agent_or_a_state_has_at_most_three_lines() {
         let mut view = two_cards();
         view.agent_status.clear();
@@ -3020,12 +3069,12 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_card_marks_what_is_easy_or_hard_and_nothing_else() {
+    fn a_card_marks_how_hard_its_item_is_if_anybody_has_said_that() {
         let mut view = two_cards();
         let marks = [
             (None, "  S-5 ◎  5pt · P1"),
             (Some(Difficulty::Easy), "  S-5 ◎ ▽  5pt · P1"),
-            (Some(Difficulty::Medium), "  S-5 ◎  5pt · P1"),
+            (Some(Difficulty::Medium), "  S-5 ◎ △  5pt · P1"),
             (Some(Difficulty::Hard), "  S-5 ◎ ▲  5pt · P1"),
         ];
         for (difficulty, text) in marks {
@@ -3033,8 +3082,23 @@ pub(super) mod tests {
             assert_eq!(heading(&view, 40), text, "{difficulty:?}");
         }
         // In a narrow column it leaves the numbers their shorter forms.
-        assert_eq!(heading(&view, 16), "  S-5 ◎ ▲ 5pt·P1");
-        assert_eq!(heading(&view, 14), "  S-5 ◎ ▲ 5·P1");
+        for (difficulty, mark) in [(Difficulty::Medium, "△"), (Difficulty::Hard, "▲")] {
+            view.items[0].difficulty = Some(difficulty);
+            for (width, rest) in [
+                (19, "  5pt · P1"),
+                (18, " 5pt·P1"),
+                (16, " 5pt·P1"),
+                (15, " 5·P1"),
+                (14, " 5·P1"),
+                (13, " P1"),
+                (12, " P1"),
+                (11, ""),
+                (9, ""),
+            ] {
+                let text = format!("  S-5 ◎ {mark}{rest}");
+                assert_eq!(heading(&view, width), text, "{width}");
+            }
+        }
     }
 
     #[test]
@@ -3049,7 +3113,7 @@ pub(super) mod tests {
         for (difficulty, english, chinese) in [
             (None, "P1·5pt", "P1·5点"),
             (Some(Difficulty::Easy), "P1·5pt·▽easy", "P1·5点·▽简单"),
-            (Some(Difficulty::Medium), "P1·5pt·medium", "P1·5点·中等"),
+            (Some(Difficulty::Medium), "P1·5pt·△medium", "P1·5点·△中等"),
             (Some(Difficulty::Hard), "P1·5pt·▲hard", "P1·5点·▲困难"),
         ] {
             view.items[0].difficulty = difficulty;
@@ -3165,6 +3229,29 @@ pub(super) mod tests {
         let changed: Vec<_> = changed.filter(|(before, after)| before != after).collect();
         // One digit on each card.
         assert_eq!(changed, vec![("2".to_string(), "3".to_string()); 2]);
+    }
+
+    #[test]
+    fn a_card_says_once_that_its_agent_waits_for_the_checks() {
+        let mut view = two_cards();
+        view.agent_kinds.developers.insert(1, "claude".to_string());
+        let asked = (view.now - jiff::SignedDuration::from_mins(3)).to_string();
+        view.checks
+            .insert(1, check_round(CheckState::Running, &asked));
+        let says = |view: &BoardView| {
+            let states = card(view).split_off(1);
+            let text = states.join("\n");
+            (text.matches("checking").count(), text)
+        };
+        let (count, text) = says(&view);
+        assert!(count == 1 && text.contains("claude · working"), "{text}");
+
+        view.agent_status.insert(1, AGENT_CHECKING.to_string());
+        let (count, text) = says(&view);
+        assert!(count == 1 && text.contains("claude · checking"), "{text}");
+        view.agent_kinds.developers.clear();
+        let (count, text) = says(&view);
+        assert!(count == 1 && text.contains("● checking"), "{text}");
     }
 
     #[test]
@@ -3294,7 +3381,7 @@ pub(super) mod tests {
                 "    ⚠ not ready",
                 "    ● working",
                 &format!("    {}{} 1/3", "━".repeat(17), "─".repeat(35)),
-                "    +131 -36",
+                "    diff: +131 -36",
                 "    agent rejected",
                 "    finalize failed",
                 "    due 2020-01-15 overdue",

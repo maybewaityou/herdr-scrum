@@ -280,7 +280,7 @@ herdr-scrum doctor
 
 - `item new` 和 `item edit` 用 `--difficulty` 设置,`item edit KEY --clear-difficulty` 清除。[看板的表单](board.zh-CN.md#表单)和[计划](sprints.zh-CN.md#根据文件规划冲刺)也可以。用[规划器](sprints.zh-CN.md#冲刺规划器)或技能拆分需求的 Agent 会给每一项标上难度。
 - 可以不填。没有标明的工作项按中等看待,所以 `item list --difficulty medium` 也列出它们。
-- `item show`、详情和导出都写明难度,[卡片](board.zh-CN.md#卡片)标出简单和困难的。列出的工作项里有标明难度的,`item list` 才有 `DIFF` 一列。加 `--json` 时,只有标明了难度的工作项才有 `difficulty` 字段。
+- `item show`、详情和导出都写明难度,[卡片](board.zh-CN.md#卡片)用标记表示它。列出的工作项里有标明难度的,`item list` 才有 `DIFF` 一列。加 `--json` 时,只有标明了难度的工作项才有 `difficulty` 字段。
 - 难度不影响点数、容量、速率、报表和工作项的次序。
 - [备份](#备份与恢复)和[转移到另一个看板](#转移到另一个看板)之后,难度还在。
 

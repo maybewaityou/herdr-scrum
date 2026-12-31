@@ -210,6 +210,8 @@ Agent 在[另一台机器上](machines.zh-CN.md#给那里的-agent-发消息)工
 
 Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
 
+Agent 在后台启动 [`item check`](review-and-merge.zh-CN.md#item-check),结束这一轮、等校验跑完,不算停下。工作项留在 In Progress,卡片和详情写`校验中`,`standup` 写 `checking`,而不是 Herdr 报告的状态。校验结束后,Agent 有一分钟接着做;到那时仍然停着,工作项才像上面说的那样进入 Review。校验是 Agent 启动的还是你启动的,都一样。校验的进程被杀或电脑重启,也算校验结束。校验期间 Agent 退出时,工作项仍然马上进入 Review;Agent 等待审批时,工作项仍然是 Blocked。
+
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
 
 工作项的 Agent 也可能在[另一台机器](machines.zh-CN.md#agent-在另一台机器上工作时)上。这时由那台机器说明它的状态,主机上的 `sync` 不会改动这个工作项。

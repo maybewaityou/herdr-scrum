@@ -673,7 +673,7 @@ fn items(screens: &mut Screens) {
     screens.item("overdue", |view| {
         view.items[0].due_on = text("2020-01-01");
     });
-    for status in ["working", "blocked", "done", "idle", "unknown"] {
+    for status in ["working", "blocked", "done", "idle", "unknown", "checking"] {
         screens.item(format!("agent {status}"), |view| {
             view.agent_status.insert(1, status.to_string());
         });

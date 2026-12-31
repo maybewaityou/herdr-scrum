@@ -37,6 +37,7 @@ use super::rework::{
 };
 use super::steps::{Round, steps_instructions};
 use super::unmerged;
+use super::warnings as own_warnings;
 use super::worktree::{
     CREATION_LIMIT, base_branch_for_start, commit_for_start, configured_or_current_branch,
     hold_worktrees, item_worktree_path, local_branch_exists, started_base_branch,
@@ -163,7 +164,7 @@ pub struct StartOutcome {
     pub earlier_work: Option<Message>,
     /// Non-fatal notice, for example a worktree start falling back to the
     /// default mode because the board is not a Git working tree.
-    pub warning: Option<String>,
+    pub warning: Option<Message>,
     /// What an earlier agent of the item has in another Herdr session.
     #[serde(skip)]
     pub left_open: LeftOpen,
@@ -484,14 +485,10 @@ fn launch(
     };
     let warning = join_warnings([
         warning,
-        reminder.map(|reminder| reminder.to_string()),
+        reminder,
         earlier_work.as_ref().and_then(|earlier| {
             let other = earlier.other()?;
-            Some(format!(
-                "there is other work on {}, which its agent does not begin with; it is kept at \
-                 {other}",
-                item.key
-            ))
+            Some(own_warnings::other_work_not_begun(&item.key, other))
         }),
     ]);
     let setup = branch.as_ref().and(options.setup.command.clone());
@@ -768,9 +765,8 @@ fn find_earlier_work(
     Ok(find().unwrap_or_default())
 }
 
-pub(super) fn join_warnings<const N: usize>(warnings: [Option<String>; N]) -> Option<String> {
-    let warnings: Vec<String> = warnings.into_iter().flatten().collect();
-    (!warnings.is_empty()).then(|| warnings.join("; "))
+pub(super) fn join_warnings<const N: usize>(warnings: [Option<Message>; N]) -> Option<Message> {
+    own_warnings::combine(warnings.into_iter().flatten().collect())
 }
 
 /// Unlink `item` from an earlier agent, so that it can be started again. Refused if that is
@@ -1700,7 +1696,7 @@ struct Launch<'a> {
     repo_root: &'a str,
     /// Requested mode, downgraded when worktree mode has no Git repository.
     mode: WorkspaceMode,
-    warning: Option<String>,
+    warning: Option<Message>,
     tab_label: String,
     workspace_label: String,
     /// Worktree branch; `None` outside worktree mode.
@@ -1735,9 +1731,9 @@ fn resolve_launch<'a>(
             return Err(Refusal::NeedsWorktree { key, repo }.into());
         }
         mode = WorkspaceMode::default();
-        warning = Some(format!(
-            "worktree mode needs a Git repository; {repo_root} is not one, so {} mode is used",
-            mode.as_str()
+        warning = Some(own_warnings::worktree_mode_fallback(
+            repo_root,
+            mode.as_str(),
         ));
     }
 
