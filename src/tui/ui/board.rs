@@ -746,7 +746,8 @@ fn agent_is_known(view: &BoardView, item: &Item) -> bool {
             presence(&dispatch.machine),
             Some(Presence::Here | Presence::Online)
         ),
-        // Its agent is in this Herdr session. But the card can say that its Machine is offline.
+        // Its agent is on the Main Machine, in this Herdr session or as the copy says. But the card
+        // can say that its Machine is offline.
         None => {
             let machine = item.machine.as_deref();
             let machine = machine.filter(|_| item.is_being_worked_on());
