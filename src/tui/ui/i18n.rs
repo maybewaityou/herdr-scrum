@@ -861,6 +861,7 @@ translations! {
         "labels" => "标签",
         "external_ref" => "外部引用",
         "link" => "关联",
+        "last agent" => "上一个 Agent",
         "base branch" => "基础分支",
         "changes" => "改动",
         "{} in 1 file" => "{}，1 个文件",
