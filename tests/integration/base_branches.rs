@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::Connection;
@@ -18,9 +18,6 @@ use crate::live_connection::Process;
 use crate::messages::signed;
 use crate::test_hub::TestHub;
 use crate::watch::Home;
-
-/// A commit is there long before the next minute.
-const SECONDS: Duration = Duration::from_secs(30);
 
 /// `mac` shares the board `demo`, which `mini` and `air` have joined.
 struct Machines {
@@ -61,10 +58,13 @@ impl Machines {
         }
     }
 
-    /// All of them stay connected to the hub.
+    /// All of them stay connected to the hub. The live connections do not wait for the next
+    /// minute: it is an hour away here.
     fn live(&self) -> [Process; 3] {
         [&self.mac, &self.mini, &self.air].map(|home| {
-            let process = Process::start(home.command(&["hub", "run"]));
+            let mut command = home.command(&["hub", "run"]);
+            without_own_steps(&mut command);
+            let process = Process::start(command);
             wait_until("connected", || {
                 status(home)["live_connection"]["state"] == "connected"
             });
@@ -74,7 +74,6 @@ impl Machines {
 
     /// Wait until `main` is on both others where it is on `mac`, and `mac` knows that.
     fn wait_for_all(&self) {
-        let started = Instant::now();
         let new = head(&self.mac);
         wait_until("on all machines", || {
             [&self.mini, &self.air].iter().all(|home| head(home) == new)
@@ -82,7 +81,6 @@ impl Machines {
         wait_until("the main machine knows", || {
             all_others(&self.mac, |machine| machine["state"] == "up_to_date")
         });
-        assert!(started.elapsed() < SECONDS, "{:?}", started.elapsed());
         for home in [&self.mini, &self.air] {
             assert_eq!(git(&home.path("demo"), &["status", "--porcelain"]), "");
         }

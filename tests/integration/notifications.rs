@@ -236,14 +236,16 @@ fn an_automatic_review_without_a_checkout_stops_once() {
     assert_eq!(sent(&board), [why]);
 }
 
-/// The item stays in Review while they wait, so its status does not show it.
+/// The item is in Blocked while they wait, but its status is still Review.
 #[test]
-fn a_reviewer_or_finalizer_that_waits_for_approval_is_escalated_once_per_wait() {
+fn an_agent_that_waits_for_approval_in_review_is_escalated_once_per_wait() {
     let facilitator = "[facilitator]\nenabled = true\n";
     let begin = |role: &str| {
         let board = Board::new(&format!("{FINALIZE}{facilitator}"));
         board.report();
-        let (table, name, pane) = if role == "reviewer" {
+        let (table, name, pane) = if role == "agent" {
+            ("item", "dev".into(), PANE.into())
+        } else if role == "reviewer" {
             board.ok(&["item", "review", "start", "S-1"]);
             let review = board.review();
             let [name, pane] = ["reviewer_agent", "reviewer_pane"].map(|it| review[it].clone());
@@ -260,16 +262,21 @@ fn a_reviewer_or_finalizer_that_waits_for_approval_is_escalated_once_per_wait() 
         let [name, pane] = [name, pane].map(|it| it.as_str().expect("an agent").to_string());
         (board, table, name, pane)
     };
-    for role in ["reviewer", "finalizer"] {
+    for role in ["agent", "reviewer", "finalizer"] {
         let (board, table, name, pane) = begin(role);
+        let since = match role {
+            "agent" => "agent_waiting_since",
+            _ => "waiting_since",
+        };
         let agent_is = |status: &str| {
             let agents = [("dev", PANE, "done"), (&*name, &*pane, status)];
-            list_agents(&board.log, &agents);
+            let agents = &agents[usize::from(role == "agent")..];
+            list_agents(&board.log, agents);
             everybody_syncs(&board);
         };
         agent_is("blocked");
         assert_eq!(sent(&board), [""; 0], "it may take only a moment");
-        board.age(table, "waiting_since", 11 * 60);
+        board.age(table, since, 11 * 60);
         everybody_syncs(&board);
         let escalation = format!(
             "S-1 retry uploads: {role} {name} has been waiting for approval for 11m; \
@@ -277,17 +284,20 @@ fn a_reviewer_or_finalizer_that_waits_for_approval_is_escalated_once_per_wait() 
         );
         assert_eq!(sent(&board), [&*escalation]);
         assert_eq!(board.events("escalated"), 1);
-        board.age(table, "waiting_since", 60 * 60);
+        board.age(table, since, 60 * 60);
         agent_is("blocked");
         assert_eq!(sent(&board).len(), 1, "the same wait");
 
         agent_is("working");
         board.age("item_event", "at", 60 * 60);
         agent_is("blocked");
-        board.age(table, "waiting_since", 11 * 60);
+        board.age(table, since, 11 * 60);
         agent_is("blocked");
         assert_eq!(sent(&board), [&*escalation, &*escalation], "the next one");
+        assert_eq!(board.show()["item"]["status"], "blocked");
+        agent_is("working");
         assert_eq!(board.show()["item"]["status"], "review");
+        assert_eq!(sent(&board).len(), 2);
     }
 }
 

@@ -36,8 +36,8 @@ enabled` is set.
 
 - **Escalations**: an agent that has been Waiting for Approval for 10 minutes is
   escalated once per wait (the clock restarts when the agent resumes). That can
-  be the Developer Agent, whose item is Blocked meanwhile, or a Reviewer or
-  Finalizer, whose item stays in Review. An Impediment (`item block --reason`) is
+  be the Developer Agent, a Reviewer or a Finalizer; the item [is in Blocked
+  meanwhile](working-with-agents.md#when-an-agent-waits-for-you-in-review). An Impediment (`item block --reason`) is
   escalated after 4 hours, then at most once a day. Each one is an `escalated`
   item event, counted by `report impediments` and `retro write`. If the Developer Agent
   is on another machine, the reminder [names that
@@ -96,15 +96,16 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | Nobody goes on with an item that was [returned to another machine](machines.md#return-an-item-for-rework) | `[notifications] enabled` |
 | An item of another machine [is finished](machines.md#when-the-item-is-finished), but its worktree or branch stays on this computer | `[notifications] enabled` |
 | What you [wrote to an agent on another machine](machines.md#write-to-an-agent-there) was not delivered | `[notifications] enabled` |
+| An agent, Reviewer or Finalizer is Waiting for Approval, on a board without the Facilitator | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
 | A machine that works on items, or is to start some, has been offline for 30 minutes | `[facilitator] enabled` |
 
 - Both are off by default. `[facilitator]` can differ per board; it needs
   [something that syncs regularly](#facilitator).
-- On a board without the Facilitator, `[notifications] enabled` tells you at once that
-  a Developer Agent is Waiting for Approval. Nobody tells you about a Reviewer or
-  Finalizer then.
+- That an agent is Waiting for Approval is said once per wait: with the Facilitator only
+  after it has lasted for a while, and without it at once, such as `S-1 needs you: its
+  Reviewer is Waiting for Approval`.
 - You are told once, whether the event hook, the background timer, a TUI or a `sync`
   notices it first, and in whichever Herdr session. If the sandbox of an agent keeps
   its command from notifying you, the next sync does.

@@ -17,6 +17,7 @@ use super::agents::{
     AgentStateUpdate, AgentSyncChange, Agents, find_agent_update, follow_agent, linked_items,
 };
 use super::checks::item_checks;
+use super::dispatches::open_dispatch;
 use super::error::StoreError;
 use super::items::query_item;
 use super::messages::{Handling, send_written_at};
@@ -268,6 +269,17 @@ fn follow_told(
     )
 }
 
+/// Have an item that a human has just moved to Review follow its agent, if that is at another
+/// Machine. One that is Waiting for Approval has said so, and does not repeat it.
+pub(super) fn follow_there(tx: &Transaction<'_>, item: &Item) -> Result<(), StoreError> {
+    if let Some(dispatch) = open_dispatch(tx, item.id)?
+        && !dispatch.is_starting()
+    {
+        follow_told(tx, &dispatch)?;
+    }
+    Ok(())
+}
+
 impl Handling<'_> {
     /// The agent of a dispatched item is like this since `at`.
     pub fn agent_is(
@@ -404,7 +416,9 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{AgentStatus, Automation, Board, Outgoing};
+    use crate::domain::dispatch::DispatchEnd;
+    use crate::domain::{AgentRole, AgentStatus, Automation, Board, Outgoing};
+    use crate::store::IncomingReport;
     use crate::store::sqlite::test_support::*;
     use crate::test_dispatch::{self, TestDispatch};
 
@@ -489,6 +503,30 @@ mod tests {
         sync(&mut store, &board, Some("done"));
         assert!(!sync(&mut store, &board, Some("idle")));
         assert_eq!(told(&store, &dispatch).len(), expected.len() + 1);
+    }
+
+    /// It has reported, and goes on all the same. The human is told on the Main Machine.
+    #[test]
+    fn an_agent_that_waits_in_review_is_told_as_well() {
+        let (mut store, board, dispatch) = mini();
+        let key = &dispatch.key;
+        let report = store.report_completion(board.id, key, "done", Some(test_dispatch::PANE));
+        report.expect("report");
+        store
+            .conn
+            .execute("DELETE FROM outgoing_message", [])
+            .unwrap();
+        for (agent, column) in [
+            ("blocked", Status::Blocked),
+            ("working", Status::Review),
+            ("blocked", Status::Blocked),
+        ] {
+            assert!(sync(&mut store, &board, Some(agent)));
+            assert_eq!(told(&store, &dispatch).pop(), Some(status(agent)));
+            let item = item(&store, &board, key);
+            assert_eq!((item.status, item.column()), (Status::Review, column));
+            assert!(store.undecided_waits(board.id).unwrap().is_empty());
+        }
     }
 
     #[test]
@@ -894,6 +932,87 @@ mod tests {
             store.follow_told_states(board.id, &[&key]).expect("follow");
             let (status, blocked_by, waits, _) = state(&store, &board, &key);
             assert_eq!((status, blocked_by, waits), expected, "{known:?}");
+        }
+    }
+
+    /// Also a version that knows nothing of it there says how its agent is, whatever the status
+    /// of the item.
+    #[test]
+    fn an_item_in_review_is_in_blocked_while_its_agent_waits_elsewhere() {
+        let (mut store, board, id, key) = mac();
+        hear(&mut store, id, Agent(Working), 1);
+        store.move_item(board.id, &key, Status::Review).unwrap();
+        for (at, (says, column)) in [
+            (Agent(Blocked), Status::Blocked),
+            (Agent(Unknown), Status::Blocked),
+            (Agent(Working), Status::Review),
+            (Agent(Blocked), Status::Blocked),
+            (Agent(Idle), Status::Review),
+            (Agent(Blocked), Status::Blocked),
+            (Agent(Gone), Status::Review),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(hear(&mut store, id, says, at as i64 + 2), Outcome::Done);
+            let item = item(&store, &board, &key);
+            assert_eq!(item.column(), column, "{says:?}");
+            assert_eq!(item.status, Status::Review, "{says:?}");
+            if let Some(wait) = item.agent_wait() {
+                assert_eq!(wait.role, AgentRole::Developer);
+                assert_eq!(wait.machine.as_deref(), Some("mini"));
+            }
+        }
+        let changes = store.agent_changes_after(0).expect("changes");
+        assert_eq!(changes.len(), 6, "{changes:?}");
+        assert!(changes.iter().all(|change| {
+            change.machine.as_deref() == Some("mini")
+                && change.waiting == Some(AgentRole::Developer)
+        }));
+
+        // An Impediment that the agent declares is about something else, and lasts.
+        hear(&mut store, id, Agent(Blocked), 20);
+        hear(&mut store, id, Impeded("why?"), 21);
+        hear(&mut store, id, Agent(Working), 22);
+        let item = item(&store, &board, &key);
+        assert_eq!((item.status, item.agent_wait()), (Status::Blocked, None));
+        assert_eq!(item.blocked_by, Some(BlockedBy::Human));
+    }
+
+    #[test]
+    fn an_agent_does_not_wait_any_more_once_its_dispatch_is_over() {
+        let (mut store, board, id, key) = mac();
+        store.move_item(board.id, &key, Status::Review).unwrap();
+        hear(&mut store, id, Agent(Blocked), 1);
+        assert_eq!(item(&store, &board, &key).column(), Status::Blocked);
+        let dispatch = store.open_dispatch(id).unwrap().expect("a dispatch");
+        let ended = store.in_one_transaction(|handling| {
+            handling.end_dispatch(&dispatch.id, &DispatchEnd::Withdrawn)
+        });
+        ended.expect("end it");
+        assert_eq!(item(&store, &board, &key).column(), Status::Review);
+    }
+
+    /// The report has come before the message that the agent goes on.
+    #[test]
+    fn an_agent_elsewhere_that_reports_does_not_wait() {
+        let (mut store, board, id, key) = mac();
+        for is_in_review in [false, true] {
+            if is_in_review {
+                hear(&mut store, id, Agent(Working), 3);
+            }
+            hear(&mut store, id, Agent(Blocked), 4);
+            assert_eq!(item(&store, &board, &key).column(), Status::Blocked);
+            let dispatch = store.open_dispatch(id).unwrap().expect("a dispatch");
+            let message = format!("report {is_in_review}");
+            let report = IncomingReport {
+                message: &message,
+                dispatch: &dispatch.id,
+                report: "it works".into(),
+                checks: &[],
+            };
+            let reported = store.report_incoming(board.id, &key, report);
+            assert_eq!(reported.expect("report").column(), Status::Review);
         }
     }
 
