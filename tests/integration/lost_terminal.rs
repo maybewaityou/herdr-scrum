@@ -3,6 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ExitStatus};
@@ -10,7 +11,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::process::{Pid, Signal, kill_process, setsid};
+use rustix::fs::OFlags;
+use rustix::process::{Pid, Signal, WaitOptions, kill_process, setsid, waitpid};
+use rustix::pty::ptsname;
 use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
 
 use crate::common::*;
@@ -179,6 +182,35 @@ impl Board {
         kill_process(Pid::from_child(&self.process), signal).expect("send the signal");
     }
 
+    /// Whether the board has stopped in the background since this was last asked.
+    #[track_caller]
+    fn has_stopped(&self) -> bool {
+        let options = WaitOptions::UNTRACED | WaitOptions::NOHANG;
+        let status = waitpid(Some(Pid::from_child(&self.process)), options).expect("ask");
+        status.is_some_and(|(_, status)| {
+            assert!(status.stopped(), "it has ended: {status:?}");
+            true
+        })
+    }
+
+    /// Have the board go on after it has stopped, and wait until it writes something.
+    ///
+    /// macOS says that a process has stopped a moment before it is so. A SIGCONT in between has
+    /// no effect on any program, and nobody can see that, so there it is sent until it has one.
+    #[track_caller]
+    fn go_on(&mut self) {
+        self.output.clear();
+        self.signal(Signal::CONT);
+        self.read_until("going on", |board| {
+            assert!(!board.has_stopped(), "it has stopped again");
+            let goes_on = !board.output.is_empty();
+            if !goes_on && cfg!(target_os = "macos") {
+                board.signal(Signal::CONT);
+            }
+            goes_on
+        });
+    }
+
     /// Wait for the end of the board while its terminal is there.
     #[track_caller]
     fn read_to_the_end(&mut self) -> ExitStatus {
@@ -230,6 +262,26 @@ impl Board {
             &["item", "show", "S-1", "--json"],
         )["item"]
             .clone()
+    }
+
+    /// Leave no room in the terminal, so that the board cannot write before somebody reads.
+    fn fill_terminal(&mut self) {
+        let name = ptsname(self.user(), Vec::new()).expect("its name");
+        let flags = OFlags::NOCTTY | OFlags::NONBLOCK;
+        let mut terminal = File::options()
+            .write(true)
+            .custom_flags(flags.bits().cast_signed())
+            .open(name.to_str().expect("utf-8"))
+            .expect("open the terminal");
+        // Linux makes some room again a moment later.
+        let mut is_full = false;
+        while !is_full {
+            is_full = true;
+            while terminal.write(&[b'\r'; 64]).is_ok() {
+                is_full = false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// The size of the terminal, which changes what the board draws.
@@ -562,10 +614,11 @@ fn a_suspended_board_gives_the_terminal_back_and_draws_again() {
             modes.contains(LocalModes::ICANON | LocalModes::ECHO),
             "{start:?}: {modes:?}"
         );
+        // As a shell does before `fg`.
+        board.read_until("stopped", Board::has_stopped);
 
         board.resize(24, 70);
-        board.output.clear();
-        board.signal(Signal::CONT);
+        board.go_on();
         board.wait_to_see("▸ S-1");
         let modes = board.modes();
         assert!(!modes.contains(LocalModes::ICANON), "{start:?}: {modes:?}");
@@ -590,6 +643,32 @@ fn a_suspended_board_gives_the_terminal_back_and_draws_again() {
         });
         board.press("q");
         board.wait_to_see("▸ S-1");
+        board.press("q");
+        let status = board.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+    }
+}
+
+/// Whoever sends both signals one right after the other does not wait until it has stopped, and
+/// it takes as long to give the terminal back as nobody reads what it writes.
+#[test]
+fn a_board_goes_on_after_a_sigcont_that_comes_before_it_has_stopped() {
+    for start in [Start::First, Start::Untold] {
+        let mut board = Board::open(start, "", "");
+        board.fill_terminal();
+        board.output.clear();
+        board.signal(Signal::TSTP);
+        // It writes after that, for which there is no room.
+        wait_until("the modes from before", || {
+            board.modes().contains(LocalModes::ICANON)
+        });
+        board.signal(Signal::CONT);
+
+        board.read_until("back on the first screen", |board| {
+            String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
+        });
+        board.wait_to_see("▸ S-1");
+        assert!(!board.modes().contains(LocalModes::ICANON), "{start:?}");
         board.press("q");
         let status = board.read_to_the_end();
         assert!(status.success(), "{start:?}: {status}");

@@ -655,4 +655,5 @@ removes the draft. The same happens when you quit with `q` or `Ctrl-C`.
 When the board is stopped with a SIGTSTP, such as `kill -TSTP PID`, it gives
 the terminal back before it stops: the shell gets a normal terminal with the first screen, not
 the board's alternate screen. With `fg`, or a SIGCONT, it takes the terminal again in raw mode
-and draws the board again, also when the window has changed its size in between.
+and draws the board again, also when the window has changed its size in between. If the SIGCONT
+comes before the board has stopped, it goes on without stopping.

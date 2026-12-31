@@ -8,10 +8,12 @@
 //! A SIGTERM ends the board in the same way as a lost terminal: it tidies up and gives the
 //! terminal back. A SIGTSTP stops the process in the background. Before it stops, it gives the
 //! terminal back like it does for an editor, and it takes the terminal again once the process
-//! goes on after a SIGCONT.
+//! goes on after a SIGCONT. If that comes before the process has stopped, it does not stop.
 
 use std::io;
+use std::mem;
 use std::os::fd::{AsFd, BorrowedFd};
+use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -40,6 +42,8 @@ static RAW: OnceLock<Termios> = OnceLock::new();
 static ON_SCREEN: AtomicBool = AtomicBool::new(false);
 /// Whether the board has just come back from the background, so it has to draw again.
 static RESUMED: AtomicBool = AtomicBool::new(false);
+/// Whether there was a SIGCONT since the last SIGTSTP.
+static CONTINUED: AtomicBool = AtomicBool::new(false);
 
 /// From now on, a SIGHUP or a SIGTERM does not kill this process, and [`is_gone`] has to be
 /// asked again and again. A SIGTSTP gives the terminal back and stops the process until a
@@ -61,13 +65,39 @@ pub fn watch(enter: Vec<u8>, leave: Vec<u8>) -> io::Result<()> {
     let gone = GONE.get_or_init(Arc::default);
     signal_hook::flag::register(SIGHUP, gone.clone())?;
     signal_hook::flag::register(SIGTERM, gone.clone())?;
-    // SAFETY: the handler reads only statics that are set before and never change, and
-    // writes, restores modes and stops the process with direct system calls. It neither
-    // allocates nor takes a lock nor panics.
+    notice_sigcont()?;
+    // SAFETY: the handler reads only statics that are set before and never change, or are
+    // atomic, and writes, restores modes and stops the process with direct system calls. It
+    // neither allocates nor takes a lock nor panics.
     unsafe {
         signal_hook::low_level::register(SIGTSTP, stop_and_resume)?;
     }
     Ok(())
+}
+
+/// From now on, a SIGCONT sets [`CONTINUED`].
+///
+/// Unlike a handler of signal-hook, this one does not block its signal while it runs. macOS
+/// suspends a process a moment after it counts as stopped. If a SIGCONT comes in between, the
+/// process is suspended although it does not count as stopped, and if that is at the beginning
+/// of the handler in its only thread, a SIGCONT that is blocked there never wakes it again.
+fn notice_sigcont() -> io::Result<()> {
+    extern "C" fn continued(_: libc::c_int) {
+        CONTINUED.store(true, Ordering::Release);
+    }
+    // SAFETY: zeros are a valid `sigaction` that blocks no signal, and the handler does nothing
+    // but to set an atomic.
+    let done = unsafe {
+        let mut action: libc::sigaction = mem::zeroed();
+        action.sa_sigaction = continued as *const () as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART | libc::SA_NODEFER;
+        libc::sigaction(libc::SIGCONT, &raw const action, ptr::null_mut())
+    };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// From now on, the board has the terminal in raw mode and its screen, until [`screen_off`].
@@ -102,6 +132,7 @@ fn has_hung_up(terminal: BorrowedFd<'_>) -> bool {
 /// Gives the terminal back, stops until a SIGCONT, and takes the terminal again. Without the
 /// terminal, as while an editor has it, it only stops.
 fn stop_and_resume() {
+    CONTINUED.store(false, Ordering::Release);
     if !ON_SCREEN.load(Ordering::Acquire) {
         stop();
         return;
@@ -118,9 +149,14 @@ fn stop_and_resume() {
     RESUMED.store(true, Ordering::Release);
 }
 
+/// Stops until a SIGCONT, unless there was one since the SIGTSTP. By itself, it only counts for a
+/// process that has stopped already, and this one would wait for another one. To give the
+/// terminal back takes a while, above all if nobody reads what is written there.
 fn stop() {
-    // SIGSTOP cannot be caught, so it stops this process where it is, until a SIGCONT.
-    let _ = kill_process(getpid(), Signal::STOP);
+    if !CONTINUED.load(Ordering::Acquire) {
+        // SIGSTOP cannot be caught, so it stops this process where it is.
+        let _ = kill_process(getpid(), Signal::STOP);
+    }
 }
 
 fn set_modes(modes: Option<&Termios>) {
@@ -170,6 +206,20 @@ mod tests {
             assert!(start.elapsed().as_secs() < 120, "it has not hung up");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    /// A board that hangs because of that is too rare for a test to wait for.
+    #[test]
+    fn a_sigcont_is_not_blocked_while_another_one_is_handled() {
+        notice_sigcont().expect("handle it");
+        // SAFETY: this only asks for the handler, into a `sigaction` that zeros are valid for.
+        let action = unsafe {
+            let mut action: libc::sigaction = mem::zeroed();
+            let asked = libc::sigaction(libc::SIGCONT, ptr::null(), &raw mut action);
+            assert_eq!(asked, 0);
+            action
+        };
+        assert_ne!(action.sa_flags & libc::SA_NODEFER, 0);
     }
 
     #[test]
