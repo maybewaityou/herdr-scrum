@@ -1032,8 +1032,9 @@ fn the_processes_of_tests_start_with_the_default_signal_handlers() {
     use std::os::unix::process::ExitStatusExt;
 
     for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM, libc::SIGQUIT] {
+        // `exec`, because a non-interactive shell of some systems ignores SIGQUIT itself.
         let mut command = Command::new("sh");
-        command.args(["-c", &format!("kill -{signal} $$")]);
+        command.args(["-c", &format!("exec /bin/kill -{signal} $$")]);
         // SAFETY: `signal` may be called between fork and exec.
         unsafe {
             command.pre_exec(move || {

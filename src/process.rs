@@ -507,7 +507,8 @@ mod tests {
     #[test]
     fn a_child_starts_with_the_default_signal_handlers() {
         for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM, libc::SIGQUIT] {
-            let mut command = sh(&format!("kill -{signal} $$"));
+            // `exec`, because a non-interactive shell of some systems ignores SIGQUIT itself.
+            let mut command = sh(&format!("exec /bin/kill -{signal} $$"));
             // SAFETY: `signal` may be called between fork and exec.
             unsafe {
                 command.pre_exec(move || {
