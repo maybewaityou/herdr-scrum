@@ -913,7 +913,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   with the name of the repository as well, and that stayed.
 - The shared workspace of a board is always opened in the repository. The Finalizer or the checks
   could open it in the worktree of an item, and the tabs of other items then came in there. A
-  shared workspace that an older version has left in a worktree is not used any more; close it when
+  shared workspace that an older version has left in a worktree is not used any more, even if the
+  worktree is gone by now: the board opens another one in the repository. Close the old one when
   nothing in it is running.
 - Cancelling an item in `worktree` mode closes its workspace. The worktree stays, and so does a
   workspace in which you have opened a tab of your own.

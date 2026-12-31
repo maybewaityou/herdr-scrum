@@ -253,8 +253,10 @@ The workspace of an item closes with everything in it when the Finalizer has mer
 a tab of your own in there or cancel the item from there, the workspace stays as well.
 
 An older version may have opened the shared workspace of a board in the worktree of an item. It is
-not used any more, and you can close it when nothing in it is running. Until then, this
-one item cannot have a workspace of its own, and new tabs for it are in that of the repository.
+not used any more, in `shared` mode either, and also when the worktree is gone by now: the board
+opens another one in the repository. You can close the old one when nothing in it is running. As
+long as it is open and the worktree is there, this one item cannot have a workspace of its own, and
+new tabs for it are in that of the repository.
 
 ### Commits
 

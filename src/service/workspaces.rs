@@ -205,7 +205,8 @@ pub(super) fn repository_workspace(
             it.repo_key.as_ref() == repository && it.source_workspace_id.as_deref() == Some(id)
         })
     };
-    let is_first = !is_an_items(first);
+    // Herdr would not group worktrees with one whose own directory is gone, but open another.
+    let is_first = !is_an_items(first) && !has_lost_its_directory(herdr, repo, first);
     if let Some(callers) = callers_workspace(herdr)
         && callers != *first
         && !is_an_items(&callers)
@@ -264,7 +265,7 @@ pub(super) fn ensure_shared_workspace(
             .workspaces
             .iter()
             .find(|workspace| workspace.workspace_id == workspace_id)
-            && !is_in_a_worktree(herdr, repo, workspace_id)
+            && !is_in_a_worktree(herdr, repo, workspace)
         {
             // An older version did not record which session it is in.
             store.claim_board_workspace(board.id, workspace_id)?;
@@ -275,7 +276,7 @@ pub(super) fn ensure_shared_workspace(
             return Ok(Place::open(workspace_id.to_string()));
         }
         // The user closed the shared workspace, or an older version has opened it in the
-        // worktree of an item; start a fresh one.
+        // worktree of an item; start a fresh one. The old one stays, others may be in there.
         store.set_board_workspace(board.id, None)?;
     }
 
@@ -292,7 +293,7 @@ pub(super) fn ensure_shared_workspace(
         .find(|workspace| {
             workspace.label.as_deref() == Some(label.as_str())
                 && is_free(&workspace.workspace_id)
-                && !is_in_a_worktree(herdr, repo, &workspace.workspace_id)
+                && !is_in_a_worktree(herdr, repo, workspace)
         })
         .map(|workspace| workspace.workspace_id.clone())
     {
@@ -304,20 +305,67 @@ pub(super) fn ensure_shared_workspace(
     open_shared_workspace(store, herdr, board, repo)
 }
 
-/// Whether Herdr takes this workspace for that of a worktree, and not for one of the repository.
-fn is_in_a_worktree(herdr: &Herdr, repo: &Path, workspace_id: &str) -> bool {
-    // A plain directory has no worktrees.
-    let Ok(listed) = herdr.worktree_list(repo) else {
-        return false;
+/// Whether this workspace was opened in the worktree of an item, be that still there or not, and
+/// not in the repository `repo` of the board. When in doubt, it was not.
+fn is_in_a_worktree(herdr: &Herdr, repo: &Path, workspace: &Workspace) -> bool {
+    // The board may be that of a worktree.
+    let is_an_items = |path: &str| !is_inside(repo, Path::new(path));
+    if let Some(checkout) = &workspace.worktree
+        && checkout.is_linked_worktree
+    {
+        // Herdr does not forget that, even if Git does.
+        return checkout.checkout_path.as_deref().is_some_and(is_an_items);
+    }
+    let id = &workspace.workspace_id;
+    match herdr.worktree_list_of(id) {
+        Ok(listed) if first_workspace(&listed) == Some(id) => false,
+        Ok(listed) => {
+            let place = first_directory(herdr, id);
+            let is_in = |worktree: &WorktreeEntry| {
+                // Herdr names only the first workspace of each.
+                worktree.open_workspace_id.as_ref() == Some(id)
+                    || place
+                        .as_deref()
+                        .is_some_and(|place| is_inside(place, Path::new(&worktree.path)))
+            };
+            let mut worktrees = listed.worktrees.iter();
+            worktrees.any(|it| it.is_linked_worktree && is_an_items(&it.path) && is_in(it))
+        }
+        // After a restart, Herdr does not know any more what the directory was.
+        Err(error) if error.is_not_git() => {
+            let is_gone = first_directory(herdr, id).is_some_and(|place| !place.exists());
+            // A plain directory has no worktrees.
+            is_gone && herdr.worktree_list(repo).is_ok()
+        }
+        Err(_) => has_lost_its_directory(herdr, repo, id),
+    }
+}
+
+/// Whether the directory that a workspace was opened in is gone, like that of a worktree that was
+/// removed. For Herdr it belongs there until a restart, whatever its tabs are in by now.
+fn has_lost_its_directory(herdr: &Herdr, repo: &Path, id: &str) -> bool {
+    let fails = || {
+        let listed = herdr.worktree_list_of(id);
+        listed.is_err_and(|error| error.is_worktree_list_failure())
     };
-    let mut worktrees = listed.worktrees.iter();
-    first_workspace(&listed).is_none_or(|first| first != workspace_id)
-        && worktrees.any(|worktree| {
-            worktree.is_linked_worktree
-                && worktree.open_workspace_id.as_deref() == Some(workspace_id)
-                // The board may be that of a worktree.
-                && !is_same_directory(Path::new(&worktree.path), repo)
-        })
+    // Somebody may just be creating a worktree, which Git does not get along with either.
+    fails() && herdr.worktree_list(repo).is_ok() && fails()
+}
+
+/// Where the first tab of a workspace is, which is what Herdr goes by.
+fn first_directory(herdr: &Herdr, id: &str) -> Option<PathBuf> {
+    let tabs = herdr.tabs(id).ok()?.tabs;
+    let first = &tabs.first()?.tab_id;
+    let panes = herdr.panes().ok()?.panes;
+    let pane = panes
+        .into_iter()
+        .find(|it| it.tab_id.as_ref() == Some(first));
+    pane?.cwd.map(PathBuf::from)
+}
+
+fn is_inside(path: &Path, directory: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or(path.to_path_buf());
+    real(path).starts_with(real(directory))
 }
 
 fn is_same_directory(one: &Path, other: &Path) -> bool {

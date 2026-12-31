@@ -5,6 +5,7 @@
 #   label      what it is called
 #   checkout   only for that of a worktree, and for those that worktrees are grouped with: the
 #              directory, the Git directory of the repository, and whether it is a linked worktree
+#   began      the checkout that it was opened in, if any, until Herdr restarts
 #   tabs/N     the label, the directory, the checkout and the Git directory of a tab
 #   next_tab, next_pane
 # $state/panes and the like say which panes there are, $state/busy has the ids of those that run
@@ -42,15 +43,31 @@ belongs_to() { # NUMBER
   { read -r _; read -r _; read -r checkout; read -r git_dir; } < "$open/$1/tabs/$first"
   [ "$checkout" = "${git_dir%/.git}" ] || is_linked=true
 }
-# The first workspace that belongs to a directory.
+# Whether the checkout that a workspace was opened in is gone. Herdr still looks for it there.
+is_lost() { # NUMBER
+  began=$(cat "$open/$1/began" 2>/dev/null)
+  [ ! -f "$open/$1/checkout" ] && [ -n "$began" ] && [ ! -d "$began" ]
+}
+# The first workspace that belongs to a directory, or was opened there.
 open_in() { # DIRECTORY
   for number in $(numbers_in "$open"); do
     belongs_to "$number"
-    if [ "$checkout" = "$1" ]; then
+    if [ "$checkout" = "$1" ] || { [ $is_grouped = false ] && [ "$(cat "$open/$number/began" 2>/dev/null)" = "$1" ]; }; then
       echo "$number"
       return
     fi
   done
+}
+# The workspace that Herdr groups the worktrees of a repository with.
+parent_of() { # DIRECTORY
+  for number in $(numbers_in "$open"); do
+    belongs_to "$number"
+    if [ "$checkout" = "$1" ] && ! is_lost "$number"; then
+      echo "$number"
+      return
+    fi
+  done
+  open_in "$1"
 }
 # Whether worktrees are open that are grouped with a workspace.
 has_group() { # NUMBER
@@ -85,6 +102,7 @@ add_workspace() { # DIRECTORY LABEL; prints its number
   mkdir "$open/$new"
   echo "$2" > "$open/$new/label"
   add_tab "$new" "$1" "" > "$state/ignored"
+  sed -n 3p "$open/$new/tabs/1" > "$open/$new/began"
   [ -s "$state/focused_workspace" ] || echo "$new" > "$state/focused_workspace"
   echo "$new"
 }
@@ -164,6 +182,9 @@ look_up_repository() { # ARGUMENTS
   if [ -n "$workspace" ]; then
     [ -z "$directory" ] || fail invalid_request "--cwd and --workspace cannot be used together"
     need_workspace "$workspace"
+    if is_lost "${workspace#w}"; then
+      fail worktree_list_failed "fatal: cannot change to '$began': No such file or directory"
+    fi
     belongs_to "${workspace#w}"
     directory="$checkout"
     [ -n "$directory" ] || fail not_git_worktree "Herdr worktree actions require a workspace inside a Git work tree"
@@ -172,7 +193,7 @@ look_up_repository() { # ARGUMENTS
   repository=$(git -C "$directory" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   [ -n "$repository" ] || fail not_git_worktree "Herdr worktree actions require a path inside a Git work tree"
   repository=${repository%/.git}
-  [ -n "$parent" ] || parent=$(open_in "$repository")
+  [ -n "$parent" ] || parent=$(parent_of "$repository")
 }
 worktree_json() { # PATH BRANCH PRUNABLE
   is_worktree=true
@@ -208,7 +229,7 @@ open_worktree() { # PATH BRANCH ARGUMENTS
   on="$2"
   shift 2
   label=$(flag_value --label "$@")
-  if [ -z "$parent" ]; then
+  if [ -z "$parent" ] || is_lost "$parent"; then
     parent=$(add_workspace "$repository" "${repository##*/}")
   fi
   into=$(open_in "$path")

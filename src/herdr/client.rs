@@ -723,6 +723,12 @@ impl HerdrError {
         self.code() == Some("not_git_worktree")
     }
 
+    /// Git has failed to list the worktrees, as it does in a directory that is gone. For a moment
+    /// it also does while it creates another one.
+    pub fn is_worktree_list_failure(&self) -> bool {
+        self.code() == Some("worktree_list_failed")
+    }
+
     /// The code that [`error_message`] puts in front of Herdr's own errors.
     fn code(&self) -> Option<&str> {
         match self {

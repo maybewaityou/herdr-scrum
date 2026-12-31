@@ -81,6 +81,54 @@ impl Desk {
             .collect()
     }
 
+    /// Herdr starts again. It has forgotten what it knew about directories that are gone.
+    fn restart(&self) {
+        for id in self.list() {
+            let id = id["workspace_id"].as_str().expect("an id")[1..].to_string();
+            let state = format!("{}.state/workspaces/{id}/began", self.0.log.display());
+            fs::remove_file(state).expect("forget");
+        }
+    }
+
+    /// The shared workspace of the board, which it has opened in this directory.
+    fn open_shared(&self, directory: &Path) -> String {
+        let shared = self.open(directory, SHARED);
+        let bind = "INSERT INTO board_workspace (board_id, herdr_socket, workspace_id)
+                    SELECT id, '', ?1 FROM board";
+        self.change_board(bind, &shared);
+        shared
+    }
+
+    fn change_board(&self, change: &str, value: &str) {
+        let database = self.0.temp.path().join("state/scrum.db");
+        let database = rusqlite::Connection::open(database).expect("open");
+        let changed = database.execute(change, [value]).expect("change");
+        assert_eq!(changed, 1, "{change}");
+    }
+
+    /// A worktree that no item of the board has any more, or that the user has made.
+    fn add_worktree(&self, name: &str) -> PathBuf {
+        let path = self.0.temp.path().join(name);
+        let at = path.to_str().expect("UTF-8");
+        let add = ["worktree", "add", "--quiet", "-b", name, at];
+        git(&self.0.project, &add);
+        fs::canonicalize(path).expect("a worktree")
+    }
+
+    fn remove_worktree(&self, path: &Path) {
+        let path = path.to_str().expect("UTF-8");
+        git(&self.0.project, &["worktree", "remove", path]);
+    }
+
+    /// Where the agent of an item was started.
+    fn directory_of(&self, at: usize) -> PathBuf {
+        let pane = self.item(at)["pane_id"].clone();
+        let panes = self.herdr(&["pane", "list"]);
+        let mut panes = panes["panes"].as_array().expect("panes").iter();
+        let pane = panes.find(|it| it["pane_id"] == pane).expect("a pane");
+        fs::canonicalize(pane["cwd"].as_str().expect("a directory")).expect("a directory")
+    }
+
     /// How often a workspace was opened and closed so far, other than by the user.
     fn opened_and_closed(&self) -> (usize, usize) {
         counted(&self.log())
@@ -418,13 +466,7 @@ fn a_shared_workspace_in_a_worktree_is_neither_used_nor_closed() {
         desk.commit_and_report(at, &format!("work-{at}"));
     }
     desk.herdr(&["workspace", "close", "w2"]);
-    let old = desk.open(&desk.worktree(1), SHARED);
-    assert_eq!(old, "w4");
-    let database = desk.0.temp.path().join("state/scrum.db");
-    let database = rusqlite::Connection::open(database).expect("open");
-    let bind = "INSERT INTO board_workspace (board_id, herdr_socket, workspace_id)
-                SELECT id, '', 'w4' FROM board";
-    database.execute(bind, []).expect("bind");
+    assert_eq!(desk.open_shared(&desk.worktree(1)), "w4");
 
     desk.review("approved");
     let tabs = |workspace: &str| desk.tabs(workspace).len();
@@ -436,6 +478,176 @@ fn a_shared_workspace_in_a_worktree_is_neither_used_nor_closed() {
     desk.accept(1);
     desk.tidy_up();
     assert_eq!(desk.workspaces(), ["mine", "[S-2] item 2", SHARED]);
+}
+
+/// How an older version may have left the shared workspace of the board in a worktree.
+type Left = (&'static str, fn(&Desk, &Path));
+
+/// What an older version has left can be seen in several ways, depending on what has happened
+/// since. The board opens another one in the repository every time, once, and closes nothing.
+#[test]
+fn a_shared_workspace_from_a_worktree_is_not_used_in_shared_mode_either() {
+    let cases: [Left; 8] = [
+        ("the worktree is there", |desk, worktree| {
+            desk.open_shared(worktree);
+        }),
+        ("the worktree is open twice", |desk, worktree| {
+            // Herdr only names the older one as that of the worktree.
+            desk.open(worktree, "its own");
+            desk.open_shared(worktree);
+        }),
+        ("the worktree is gone", |desk, worktree| {
+            desk.open_shared(worktree);
+            desk.remove_worktree(worktree);
+        }),
+        ("Herdr has grouped it since", |desk, worktree| {
+            desk.open_shared(worktree);
+            let path = worktree.to_str().expect("UTF-8");
+            let repository = desk.0.project.to_str().expect("UTF-8");
+            let open = ["worktree", "open", "--cwd", repository, "--path", path];
+            desk.herdr(&[&open[..], &["--label", SHARED]].concat());
+            desk.remove_worktree(worktree);
+            desk.restart();
+        }),
+        ("the board has forgotten it", |desk, worktree| {
+            // It still has the name.
+            desk.open(worktree, SHARED);
+            desk.remove_worktree(worktree);
+        }),
+        ("Herdr has started again since", |desk, worktree| {
+            desk.open_shared(worktree);
+            desk.remove_worktree(worktree);
+            desk.restart();
+        }),
+        ("only a tab in the repository is left", |desk, worktree| {
+            desk.open_shared(worktree);
+            desk.open_tab("w1", &desk.0.project);
+            desk.remove_worktree(worktree);
+            desk.herdr(&["tab", "close", "w1:t1"]);
+        }),
+        (
+            "only a tab in another worktree is left",
+            |desk, worktree| {
+                desk.open_shared(worktree);
+                let other = desk.add_worktree("other");
+                desk.open_tab("w1", &other);
+                desk.herdr(&["tab", "close", "w1:t1"]);
+                desk.remove_worktree(worktree);
+                desk.remove_worktree(&other);
+                desk.restart();
+            },
+        ),
+    ];
+    for (case, happens) in cases {
+        let desk = Desk::new("shared", 2);
+        let worktree = desk.add_worktree("old");
+        happens(&desk, &worktree);
+        let before = desk.workspaces();
+
+        desk.start(1);
+        desk.start(2);
+
+        assert_eq!(
+            desk.workspaces(),
+            [&before[..], &[SHARED.into()]].concat(),
+            "{case}"
+        );
+        assert_eq!(desk.opened_and_closed(), (1, 0), "{case}: {}", desk.log());
+        let new = desk.list().pop().expect("a workspace")["workspace_id"].clone();
+        let project = fs::canonicalize(&desk.0.project).expect("the repository");
+        for at in [1, 2] {
+            assert_eq!(desk.item(at)["workspace_id"], new, "{case}");
+            assert_eq!(desk.directory_of(at), project, "{case}");
+        }
+    }
+}
+
+/// What may have happened to the shared workspace of the board.
+type Used = (&'static str, fn(&Desk));
+
+/// A shared workspace in the repository stays the one of the board, whatever happens in there.
+#[test]
+fn the_shared_workspace_in_the_repository_goes_on_being_used() {
+    let cases: [Used; 4] = [
+        ("nothing has happened", |desk| {
+            desk.open_shared(&desk.0.project);
+        }),
+        ("Herdr has started again", |desk| {
+            desk.open_shared(&desk.0.project);
+            desk.restart();
+        }),
+        ("the human has gone somewhere else in it", |desk| {
+            desk.open_shared(desk.0.temp.path());
+        }),
+        ("its first tab was closed", |desk| {
+            desk.open_shared(&desk.0.project);
+            desk.open_tab("w1", &desk.0.project);
+            desk.herdr(&["tab", "close", "w1:t1"]);
+        }),
+    ];
+    for (case, happens) in cases {
+        let desk = Desk::new("shared", 2);
+        happens(&desk);
+
+        desk.start(1);
+        desk.start(2);
+
+        assert_eq!(desk.workspaces(), [SHARED], "{case}");
+        assert_eq!(desk.opened_and_closed(), (0, 0), "{case}");
+    }
+}
+
+/// The repository of a board can be a worktree itself, or a directory in one.
+#[test]
+fn a_board_in_a_worktree_has_its_shared_workspace_there() {
+    for inside in ["", "web"] {
+        let desk = Desk::new("shared", 2);
+        let place = desk.add_worktree("place").join(inside);
+        fs::create_dir_all(&place).expect("a directory");
+        let place = fs::canonicalize(&place).expect("a directory");
+        let at = place.to_str().expect("UTF-8");
+        desk.change_board("UPDATE board SET repo_root = ?1", at);
+        // The board is not found by the directory any more.
+        let start = |key: &str| desk.0.ok(&["--board", "demo", "item", "start", key]);
+
+        start("S-1");
+        desk.restart();
+        start("S-2");
+
+        assert_eq!(desk.workspaces(), [SHARED], "{inside:?}");
+        assert_eq!(desk.opened_and_closed(), (1, 0), "{inside:?}");
+        let panes = desk.herdr(&["pane", "list"]);
+        for pane in panes["panes"].as_array().expect("panes") {
+            assert_eq!(pane["cwd"], at, "{inside:?}");
+        }
+    }
+}
+
+/// Herdr takes such a workspace for the one of the repository if only tabs in there are left, but
+/// does not group worktrees with it.
+#[test]
+fn worktrees_are_not_grouped_with_a_shared_workspace_from_a_worktree() {
+    let desk = Desk::new("worktree", 2);
+    let worktree = desk.add_worktree("old");
+    let old = desk.open_shared(&worktree);
+    desk.open_tab(&old, &desk.0.project);
+    desk.remove_worktree(&worktree);
+    desk.herdr(&["tab", "close", "w1:t1"]);
+
+    desk.start(1);
+    desk.start(2);
+
+    // There is none that Herdr has opened by itself and named after the repository.
+    assert_eq!(desk.workspaces(), [SHARED, SHARED, OWN, "[S-2] item 2"]);
+    assert_eq!(desk.opened_and_closed(), (3, 0), "{}", desk.log());
+    for at in [1, 2] {
+        git(&desk.worktree(at), &["merge", "--quiet", "main"]);
+        desk.commit_and_report(at, &format!("work-{at}"));
+        desk.accept(at);
+    }
+    desk.tidy_up();
+    assert_eq!(desk.workspaces(), [SHARED]);
+    assert_eq!(desk.list()[0]["workspace_id"], old.as_str());
 }
 
 /// In `shared` mode the tabs of all items are in one workspace, and that is in the repository.
