@@ -2,13 +2,14 @@
 //! copies that other Machines see.
 //!
 //! The Hub only gets a copy while another Machine has the board open or has just read it with a
-//! command, and only if there is something new in it. That is part of the step that every Machine
-//! does at least once a minute, see [`super::hub::check_in`]. Neither the board nor any other
-//! command waits for it.
+//! command, and only if there is something new in it. Otherwise this computer confirms that the
+//! last one is still the newest, so that a command there need not guess. That is part of the step
+//! that every Machine does at least once a minute, see [`super::hub::check_in`]. Neither the board
+//! nor any other command waits for it.
 
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use jiff::Timestamp;
@@ -31,6 +32,11 @@ use crate::store::{Store, StoreError};
 /// copy that is not through by then goes on with the next step, unless the board has changed.
 /// Messages that are passed on meanwhile have time of their own.
 const COPY_LIMIT: Duration = Duration::from_secs(60);
+
+/// From one round of confirmations to the next, there is this much for each board that somebody
+/// looks at. The Hub takes no more than 600 calls of a Machine in a minute, and most of these are
+/// for the rest of the steps.
+const BETWEEN_CONFIRMATIONS: Duration = Duration::from_millis(300);
 
 /// Higher ones take several times as long for a few percent.
 const COMPRESSION: u8 = 6;
@@ -119,11 +125,13 @@ pub(super) fn root_commit(repo: &Path, base: Option<&str>) -> anyhow::Result<Str
 }
 
 /// Give the Hub a new copy of every Shared Board that another Machine has open and that has
-/// changed. Returns how soon this wants to be asked again; `None` leaves it at a minute.
+/// changed, and confirm that it has the newest one of the others. Returns how soon this wants to be
+/// asked again; `None` leaves it at a minute.
 ///
-/// This is a part of the step, so only one process at a time does it. In the middle of a copy,
-/// `exchange` goes on with the messages. What goes wrong with a copy is recorded for `hub
-/// status` and for the board. An error is about the Hub as a whole, or about the database.
+/// This is a part of the step, which began at `begun`, so only one process at a time does it. In
+/// the middle of a copy, `exchange` goes on with the messages. What goes wrong with a copy is
+/// recorded for `hub status` and for the board. An error is about the Hub as a whole, or about the
+/// database.
 ///
 /// `keeps_replaced` says whether the Hub keeps Replaced Copies for a while, see
 /// [`SharedBoard::pause_after`].
@@ -131,12 +139,14 @@ pub(super) fn hand_over_copies(
     store: &mut Store,
     exchange: &mut Exchange<'_>,
     keeps_replaced: bool,
+    begun: Instant,
 ) -> anyhow::Result<Option<Duration>> {
     let shared = store.shared_boards()?;
     if shared.is_empty() {
         return Ok(None);
     }
     let me = exchange.me;
+    // Only what is read after this is as of the time in it.
     let listed = exchange.hub.within(LIMIT).boards()?;
     let mut wanted = Vec::new();
     for board in shared {
@@ -146,7 +156,9 @@ pub(super) fn hand_over_copies(
             store.keep_machines(&board.hub_id, &on_hub.machine_ids)?;
         }
         match on_hub {
-            Some(on_hub) if on_hub.copy_wanted => wanted.push(board.board_id),
+            Some(on_hub) if on_hub.copy_wanted => {
+                wanted.push((board.board_id, on_hub.server_time.clone()));
+            }
             // Nobody misses what could not be sent.
             Some(_) if board.problem.is_some() => store.record_copy_problem(&board, None)?,
             Some(_) => {}
@@ -163,25 +175,36 @@ pub(super) fn hand_over_copies(
             }
         }
     }
-    if wanted.is_empty() {
+    let Ok(boards @ 1..) = u32::try_from(wanted.len()) else {
         return Ok(None);
-    }
+    };
 
-    let hub = exchange.hub.within(COPY_LIMIT);
+    let pause = BETWEEN_CONFIRMATIONS * boards;
+    let step = CopyStep {
+        hub: exchange.hub.within(COPY_LIMIT),
+        keeps_replaced,
+        // The Live Connection leaves a second between two steps in any case.
+        confirms: pause <= Duration::from_secs(1) || store.begin_confirmations(begun, pause),
+    };
     let mut next = Duration::MAX;
-    for id in wanted {
+    for (id, as_of) in wanted {
         // The human may have ended it while the copy of another board was on its way.
         let Some(board) = store.shared_board(id)? else {
             continue;
         };
-        let wait = board.next_copy_in(Timestamp::now());
-        if !wait.is_zero() {
-            next = next.min(wait.max(COPY_INTERVAL));
-            continue;
+        let mut done = step.keep_current(store, exchange, &board, as_of.as_deref());
+        if as_of.is_some() && done.as_ref().is_err_and(is_bad_request) {
+            // The clock of the Hub may have been set back since it was asked for the time.
+            let listed = exchange.hub.within(LIMIT).boards()?;
+            let on_hub = listed.into_iter().find(|other| other.id == board.hub_id);
+            let as_of = on_hub.and_then(|on_hub| on_hub.server_time);
+            done = step.keep_current(store, exchange, &board, as_of.as_deref());
         }
-        let handed_over = hand_over_copy(store, &hub, exchange, &board, keeps_replaced);
-        next = next.min(match handed_over {
-            Ok(()) => COPY_INTERVAL,
+        next = next.min(match done {
+            // As often as the protocol wants it, however long this step has taken.
+            Ok(Done::Confirmed) => COPY_INTERVAL.max(pause).saturating_sub(begun.elapsed()),
+            Ok(Done::HandedOver) => COPY_INTERVAL,
+            Ok(Done::Waits(wait)) => wait.max(COPY_INTERVAL),
             Err(error) => {
                 // The database may be busy, for example.
                 let cause = error.downcast_ref::<HubError>();
@@ -196,35 +219,139 @@ pub(super) fn hand_over_copies(
     Ok((next < Duration::MAX).then_some(next))
 }
 
-/// Give the Hub the board as it is now, unless it has that already.
-fn hand_over_copy(
-    store: &mut Store,
-    hub: &Hub,
-    exchange: &mut Exchange<'_>,
-    board: &SharedBoard,
+fn is_bad_request(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<HubError>()
+        .is_some_and(HubError::is_bad_request)
+}
+
+/// How one step sees to it that the Hub has the newest copies.
+struct CopyStep {
+    hub: Hub,
     keeps_replaced: bool,
-) -> anyhow::Result<()> {
-    if !store.may_differ_from_copy(board.board_id)? {
-        return Ok(());
-    }
-    let version = store.data_version()?;
-    let at = board.time_of_copy(Timestamp::now());
-    let time_left = hub.time_left();
-    let copy = store.copy_of_board(board.board_id)?;
-    let written = store.own_writes();
-    let mut has_changed = false;
-    let file = compress_to_vec_zlib(&copy.database, COMPRESSION);
-    let name = sha256(&file);
-    if board.copied_sha256.as_ref() == Some(&name) {
-        // What has changed belongs to another board, or to this computer.
-        if board.problem.is_some() {
-            store.record_copy_problem(board, None)?;
+    /// Whether it says which ones still are the newest.
+    confirms: bool,
+}
+
+/// What became of a board in one step.
+enum Done {
+    /// It is as in the copy that the Hub has.
+    Confirmed,
+    /// The Hub has a new copy, or an older Hub has the newest one.
+    HandedOver,
+    /// It is too soon for the next copy.
+    Waits(Duration),
+}
+
+/// A copy that the Hub does not have.
+struct NewCopy {
+    /// [`Store::data_version`] and [`Store::own_writes`] from before and after it was made.
+    version: i64,
+    written: u64,
+    at: Timestamp,
+    file: Vec<u8>,
+    sha256: String,
+    schema_version: i64,
+}
+
+impl NewCopy {
+    /// The board as it is now. `None` if that is what `last` has, the SHA-256 of a copy.
+    fn of(
+        store: &mut Store,
+        board: &SharedBoard,
+        last: Option<&str>,
+    ) -> anyhow::Result<Option<Self>> {
+        let version = store.data_version()?;
+        let at = board.time_of_copy(Timestamp::now());
+        let copy = store.copy_of_board(board.board_id)?;
+        let written = store.own_writes();
+        let file = compress_to_vec_zlib(&copy.database, COMPRESSION);
+        let sha256 = sha256(&file);
+        if last == Some(&*sha256) {
+            // What has changed belongs to another board, or to this computer.
+            store.remember_copy(board.board_id, version);
+            return Ok(None);
         }
-    } else {
+        Ok(Some(Self {
+            version,
+            written,
+            at,
+            file,
+            sha256,
+            schema_version: copy.schema_version,
+        }))
+    }
+}
+
+impl CopyStep {
+    /// Give the Hub the board as it is now, or confirm that it has that already. Its answer from
+    /// `as_of` has come before this, see [`ListedBoard::server_time`].
+    fn keep_current(
+        &self,
+        store: &mut Store,
+        exchange: &mut Exchange<'_>,
+        board: &SharedBoard,
+        as_of: Option<&str>,
+    ) -> anyhow::Result<Done> {
+        let wait = board.next_copy_in(Timestamp::now());
+        // Otherwise it can still turn out that there is nothing to wait for.
+        let is_of_no_use =
+            || as_of.is_none() || board.problem.is_some() || store.has_known_change(board);
+        if !wait.is_zero() && is_of_no_use() {
+            return Ok(Done::Waits(wait));
+        }
+        let time_left = self.hub.time_left();
+        let last = board.copied_sha256.as_deref();
+        let mut new = None;
+        if store.may_differ_from_copy(board.board_id)? {
+            new = NewCopy::of(store, board, last)?;
+        }
+        if new.is_none() {
+            let is_there = match (as_of, last) {
+                (Some(as_of), Some(last)) if self.confirms => {
+                    confirm(exchange.hub, board, last, as_of)?
+                }
+                _ => true,
+            };
+            if is_there {
+                if board.problem.is_some() {
+                    store.record_copy_problem(board, None)?;
+                }
+                return Ok(match as_of {
+                    Some(_) => Done::Confirmed,
+                    None => Done::HandedOver,
+                });
+            }
+            // It may have lost the last one, for example with a backup that was restored.
+            new = NewCopy::of(store, board, None)?;
+        }
+        let Some(new) = new else {
+            return Ok(Done::HandedOver);
+        };
+        if !wait.is_zero() {
+            store.remember_change(board);
+            return Ok(Done::Waits(wait));
+        }
+        self.send(store, exchange, board, &new, as_of, time_left)?;
+        Ok(Done::HandedOver)
+    }
+
+    /// `time_left` is what there was of the time for all copies before this one was made.
+    fn send(
+        &self,
+        store: &mut Store,
+        exchange: &mut Exchange<'_>,
+        board: &SharedBoard,
+        new: &NewCopy,
+        as_of: Option<&str>,
+        time_left: Duration,
+    ) -> anyhow::Result<()> {
+        let NewCopy { file, sha256, .. } = new;
+        let hub = &self.hub;
         let payload = json!({
             "format": COPY_FORMAT,
-            "made_at": at.to_string(),
-            "schema_version": copy.schema_version,
+            "made_at": new.at.to_string(),
+            "schema_version": new.schema_version,
             "program_version": env!("CARGO_PKG_VERSION"),
         })
         .to_string();
@@ -232,38 +359,53 @@ fn hand_over_copy(
             kind: "copy",
             board_id: &board.hub_id,
             from: exchange.me,
-            file: Some(&name),
+            file: Some(sha256),
             payload: &payload,
             ..Signed::default()
         };
         let signature = signed.sign(&exchange.credentials.key)?;
         let mut upload = || {
-            hub.upload(&board.hub_id, &name, &file, || {
+            hub.upload(&board.hub_id, sha256, file, || {
                 hub.meanwhile(|| exchange.keep_up(store));
                 true
             })
         };
+        // However long the file takes, this stays the time before the board was read.
+        let set_copy = || hub.set_copy(&board.hub_id, sha256, &payload, &signature, as_of);
         upload()?;
-        match hub.set_copy(&board.hub_id, &name, &payload, &signature) {
+        match set_copy() {
             // The Hub has cleaned up in between.
             Err(HubError::FileIncomplete) => {
                 upload()?;
-                hub.set_copy(&board.hub_id, &name, &payload, &signature)?;
+                set_copy()?;
             }
             result => result?,
         }
         // By a message, which this store has written like everything here.
-        has_changed = store.own_writes() != written;
+        let has_changed = store.own_writes() != new.written;
         // Without the messages that were passed on meanwhile, and without what an earlier attempt
         // has sent of the same file.
         let took = time_left.saturating_sub(hub.time_left());
-        let pause = board.pause_after(at, file.len(), took, keeps_replaced);
-        store.record_copy(board, at, &name, pause)?;
+        let pause = board.pause_after(new.at, file.len(), took, self.keeps_replaced);
+        store.record_copy(board, new.at, sha256, pause)?;
+        if !has_changed {
+            store.remember_copy(board.board_id, new.version);
+        }
+        Ok(())
     }
-    if !has_changed {
-        store.remember_copy(board.board_id, version);
+}
+
+/// Tell the Hub that the board was still as in its copy `last` when it was read after `as_of`.
+/// `false` if the Hub has another copy, or none.
+fn confirm(hub: &Hub, board: &SharedBoard, last: &str, as_of: &str) -> Result<bool, HubError> {
+    let confirmed = hub.within(LIMIT).confirm_copy(&board.hub_id, last, as_of);
+    match confirmed {
+        Ok(()) => Ok(true),
+        Err(HubError::NotCurrentCopy) => Ok(false),
+        // The copy is there all the same, and the next step says so.
+        Err(error) if error.is_temporary() => Ok(true),
+        Err(error) => Err(error),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -273,7 +415,6 @@ pub(super) mod tests {
     use std::sync::Barrier;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread::{self, sleep};
-    use std::time::Instant;
 
     use jiff::SignedDuration;
     use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
@@ -397,6 +538,22 @@ pub(super) mod tests {
 
     const SOON: Option<Duration> = Some(COPY_INTERVAL);
 
+    /// Whether this is when to come back after a copy was confirmed: about two seconds after the
+    /// step began.
+    fn is_soon(next: Option<Duration>) -> bool {
+        next.is_some_and(|next| next <= COPY_INTERVAL)
+    }
+
+    fn confirmations(hub: &TestHub) -> usize {
+        hub.times("boards.confirmCopy").len()
+    }
+
+    /// As of when the Hub has the last copy, and which one that is.
+    fn newest(hub: &TestHub) -> (Option<Timestamp>, String) {
+        let copy = hub.copies("demo").pop().expect("a copy");
+        (copy.as_of, copy.file)
+    }
+
     #[test]
     fn what_changes_reaches_the_hub_while_somebody_looks() {
         let hub = TestHub::start();
@@ -414,10 +571,10 @@ pub(super) mod tests {
         // Nothing is new, also for another process.
         let_a_minute_pass(&mac);
         let sent = uploads(&hub);
-        assert_eq!(mac.check_in().expect("check in"), SOON);
+        assert!(is_soon(mac.check_in().expect("check in")));
         let mut again = Store::open(&mac.dir.path().join("scrum.db")).expect("open");
         let next = hub::check_in(&mut again, &Config::default());
-        assert_eq!(next.expect("check in"), SOON);
+        assert!(is_soon(next.expect("check in")));
         assert_eq!(uploads(&hub), sent);
 
         // Another process writes, as the board or a command does.
@@ -458,9 +615,9 @@ pub(super) mod tests {
         let mut other = Store::open(&mac.dir.path().join("scrum.db")).expect("open");
         while hub.copies("demo").len() < 2 {
             add_item(&mut other, &demo, "more");
-            assert!(mac.check_in().expect("check in") >= SOON);
+            assert!(mac.check_in().expect("check in").is_some());
             let next = hub::check_in(&mut other, &Config::default());
-            assert!(next.expect("check in") >= SOON);
+            assert!(next.expect("check in").is_some());
             sleep(Duration::from_millis(50));
         }
         let copies = hub.copies("demo");
@@ -524,7 +681,7 @@ pub(super) mod tests {
             });
             for process in processes {
                 let next = process.join().expect("no panic");
-                assert!(next.expect("check in") >= SOON);
+                assert!(next.expect("check in").is_some());
             }
         });
         assert_eq!(hub.copies("demo").len(), 1);
@@ -622,7 +779,7 @@ pub(super) mod tests {
         let_a_minute_pass(&mac);
         let sent = uploads(&hub);
         add_item(&mut mac.store, &secret, "more");
-        assert_eq!(mac.check_in().expect("check in"), SOON);
+        assert!(is_soon(mac.check_in().expect("check in")));
         assert_eq!(uploads(&hub), sent);
 
         assert!(unshare(&mut mac.store, &demo).expect("unshare"));
@@ -741,9 +898,165 @@ pub(super) mod tests {
         let board = Store::open(&mac.dir.path().join("scrum.db")).expect("open");
         let version = board.data_version().expect("version");
         for _ in 0..3 {
-            assert!(mac.check_in().expect("check in") >= SOON);
+            assert!(is_soon(mac.check_in().expect("check in")));
         }
         assert_eq!(board.data_version().expect("version"), version);
+    }
+
+    #[test]
+    fn a_copy_that_is_still_the_newest_is_confirmed_while_somebody_looks() {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        hub.watch("demo", true);
+        mac.check_in().expect("check in");
+        let (handed_over, file) = newest(&hub);
+        assert_eq!(
+            confirmations(&hub),
+            0,
+            "it is as of the time when it was made"
+        );
+
+        // Also while the next copy has to wait.
+        let sent = uploads(&hub);
+        mac.check_in().expect("check in");
+        let (confirmed, same) = newest(&hub);
+        assert!(confirmed > handed_over && same == file);
+        // Something is written that concerns nobody else.
+        let (secret, _) = board(&mut mac, "secret");
+        add_item(&mut mac.store, &secret, "hidden");
+        mac.check_in().expect("check in");
+        assert!(newest(&hub).0 > confirmed);
+        assert_eq!((confirmations(&hub), uploads(&hub)), (2, sent));
+
+        // What has changed is neither handed over nor confirmed until its time has come.
+        let later = Timestamp::now() + SignedDuration::from_mins(1);
+        let shared = mac.store.shared_boards().expect("list").remove(0);
+        mac.store
+            .record_copy(
+                &shared,
+                later - SignedDuration::from_mins(1),
+                &file,
+                Duration::from_secs(60),
+            )
+            .expect("record");
+        add_item(&mut mac.store, &demo, "one");
+        let before = newest(&hub);
+        for _ in 0..2 {
+            assert!(mac.check_in().expect("check in") > SOON);
+        }
+        assert_eq!(newest(&hub), before);
+        assert_eq!((confirmations(&hub), uploads(&hub)), (2, sent));
+        let_a_minute_pass(&mac);
+        mac.check_in().expect("check in");
+        assert_eq!(titles(&hub, "demo"), ["one"]);
+        assert!(newest(&hub).0 > before.0);
+
+        hub.watch("demo", false);
+        for _ in 0..2 {
+            assert_eq!(mac.check_in().expect("check in"), None);
+        }
+        assert_eq!(confirmations(&hub), 2, "nobody looks");
+    }
+
+    #[test]
+    fn an_old_hub_is_not_told_as_of_when_a_copy_is() {
+        let hub = TestHub::start();
+        hub.forget_times_of_copies();
+        let (mut mac, _) = main_machine(&hub);
+        hub.watch("demo", true);
+        for _ in 0..3 {
+            assert_eq!(mac.check_in().expect("check in"), SOON);
+        }
+        assert_eq!(newest(&hub).0, None);
+        assert_eq!((confirmations(&hub), problem(&mac)), (0, None));
+    }
+
+    /// Such as one that was restored from a backup.
+    #[test]
+    fn a_hub_with_another_copy_gets_the_newest_one_again() {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        hub.watch("demo", true);
+        mac.check_in().expect("check in");
+        let old = hub.copies("demo").pop().expect("a copy");
+        let_a_minute_pass(&mac);
+        add_item(&mut mac.store, &demo, "one");
+        mac.check_in().expect("check in");
+        let (_, file) = newest(&hub);
+        hub.offer("demo", old);
+        let_a_minute_pass(&mac);
+        mac.check_in().expect("check in");
+        assert_eq!((newest(&hub).1, problem(&mac)), (file, None));
+        assert_eq!(titles(&hub, "demo"), ["one"]);
+    }
+
+    #[test]
+    fn when_the_clock_of_the_hub_is_set_back_the_step_asks_for_the_time_again() {
+        for (procedure, titles_then) in [
+            ("boards.confirmCopy", &[][..]),
+            ("boards.setCopy", &["one"]),
+        ] {
+            let hub = TestHub::start();
+            let (mut mac, demo) = main_machine(&hub);
+            hub.watch("demo", true);
+            mac.check_in().expect("check in");
+            let_a_minute_pass(&mac);
+            for title in titles_then {
+                add_item(&mut mac.store, &demo, title);
+            }
+            let ago = SignedDuration::from_secs(30);
+            let next = thread::scope(|scope| {
+                hub.hold(procedure);
+                let step = scope.spawn(|| mac.check_in());
+                while !hub.holds(procedure) {
+                    assert!(!step.is_finished());
+                    sleep(Duration::from_millis(5));
+                }
+                hub.set_clock_ahead(-ago);
+                hub.stop_holding(procedure);
+                step.join().expect("no panic")
+            });
+            next.expect("check in");
+            assert_eq!(problem(&mac), None, "{procedure}");
+            assert_eq!(titles(&hub, "demo"), titles_then);
+            let as_of = newest(&hub).0.expect("a time");
+            assert!(
+                as_of < Timestamp::now() - ago / 2,
+                "by the clock of the hub"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_confirmation_that_never_gets_through_is_a_problem() {
+        let hub = TestHub::start();
+        let (mut mac, _) = main_machine(&hub);
+        hub.watch("demo", true);
+        mac.check_in().expect("check in");
+        let mut fail = |code: &str, status| {
+            let fault = Fault::Error {
+                code: code.to_string(),
+                status,
+                data: Value::Null,
+            };
+            hub.fail_after(0, "boards.confirmCopy", Some(fault));
+            let next = mac.check_in().expect("check in");
+            (next, problem(&mac))
+        };
+        let (next, says) = fail("INTERNAL_SERVER_ERROR", 500);
+        assert!(is_soon(next) && says.is_none(), "{says:?}");
+        let (next, says) = fail("BAD_REQUEST", 400);
+        assert!(says.expect("a problem").contains("BAD_REQUEST"));
+        assert!(next > SOON);
+        // It is not tried again at once, and the board is not loaded anew by that.
+        let before = confirmations(&hub);
+        assert!(fail("BAD_REQUEST", 400).0 > SOON);
+        assert_eq!(confirmations(&hub), before);
+
+        hub.fail_after(0, "boards.confirmCopy", None);
+        let_a_minute_pass(&mac);
+        mac.check_in().expect("check in");
+        assert_eq!((confirmations(&hub), problem(&mac)), (before + 1, None));
     }
 
     #[test]
