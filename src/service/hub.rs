@@ -9,7 +9,7 @@
 
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
 use jiff::{SignedDuration, Timestamp};
@@ -449,6 +449,7 @@ pub(super) fn check_in_with(
     let Standing::Connected(credentials) = Standing::of(store)? else {
         return Ok(None);
     };
+    let begun = Instant::now();
     let link = store.hub()?;
     let hub = hub(&credentials);
     match contact(&hub) {
@@ -469,7 +470,7 @@ pub(super) fn check_in_with(
             // Somebody may just have said which commits are missing there.
             let bases = send_base_branches(store, &mut exchange);
             let keeps_replaced = !me.keeps_replaced_for.is_zero();
-            let handed_over = hand_over_copies(store, &mut exchange, keeps_replaced);
+            let handed_over = hand_over_copies(store, &mut exchange, keeps_replaced, begun);
             let fetched = fetch_copies(store, &mut exchange);
             unshared?;
             let next = [overdue?, messages?, bases?, handed_over?, fetched?];

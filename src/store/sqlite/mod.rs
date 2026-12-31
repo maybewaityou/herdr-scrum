@@ -3,7 +3,6 @@
 //! The [`Store`] type is defined here; its operations are grouped by domain
 //! in the child modules, each adding an `impl Store` block.
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -108,8 +107,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Store {
     conn: Connection,
     path: Option<PathBuf>,
-    /// Shared Boards by their id, and where the database was when each was last copied.
-    copied: HashMap<i64, copy::Position>,
+    copies: copy::Remembered,
 }
 
 fn parse_rfc3339(value: &str) -> Option<Timestamp> {
@@ -209,7 +207,7 @@ impl Store {
         Ok(Some(Self {
             conn,
             path: Some(path),
-            copied: HashMap::new(),
+            copies: copy::Remembered::default(),
         }))
     }
 
@@ -230,7 +228,7 @@ impl Store {
         Ok(Self {
             conn,
             path,
-            copied: HashMap::new(),
+            copies: copy::Remembered::default(),
         })
     }
 

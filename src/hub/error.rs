@@ -43,6 +43,14 @@ pub enum HubError {
     #[error("a file that belongs to this is not completely uploaded yet; upload it first")]
     FileIncomplete,
 
+    /// Either the Hub does not have the copy that was confirmed, or the one that was handed over
+    /// is older than what it has.
+    #[error(
+        "the hub has another copy of this board than the one that this computer sent last; it gets \
+         a new one soon"
+    )]
+    NotCurrentCopy,
+
     /// What has arrived there is not what its SHA-256 says, twice in a row.
     #[error(
         "a file has arrived damaged at the hub, and once more when it was sent again; check the \
@@ -108,6 +116,7 @@ impl HubError {
             "MACHINE_NAME_TAKEN" => Self::MachineNameTaken,
             "ALREADY_SHARED" => Self::AlreadyShared,
             "FILE_INCOMPLETE" => Self::FileIncomplete,
+            "NOT_CURRENT_COPY" => Self::NotCurrentCopy,
             "FILE_MISMATCH" => Self::FileMismatch,
             "TOO_MANY_REQUESTS" => Self::TooManyRequests,
             _ if status >= 500 => Self::Unavailable(status),
@@ -122,6 +131,7 @@ impl HubError {
     pub fn is_temporary(&self) -> bool {
         match self {
             Self::FileGone
+            | Self::NotCurrentCopy
             | Self::TooManyRequests
             | Self::Unavailable(_)
             | Self::Unreachable(_)
@@ -140,6 +150,11 @@ impl HubError {
             | Self::Refused { .. }
             | Self::NotAHub(_) => false,
         }
+    }
+
+    /// Whether something about the request itself is wrong.
+    pub fn is_bad_request(&self) -> bool {
+        matches!(self, Self::Refused { code, .. } if code == "BAD_REQUEST")
     }
 
     /// Set if no request at all has a chance until the human has done something.
@@ -162,6 +177,7 @@ impl HubError {
             Self::MachineNameTaken => "machine_name_taken",
             Self::AlreadyShared => "already_shared",
             Self::FileIncomplete => "file_incomplete",
+            Self::NotCurrentCopy => "not_current_copy",
             Self::FileMismatch => "file_mismatch",
             Self::FileGone => "file_gone",
             Self::DamagedFile => "damaged_file",
@@ -245,6 +261,7 @@ mod tests {
                 false,
             ),
             (from("FILE_INCOMPLETE", 412), "upload it", false, false),
+            (from("NOT_CURRENT_COPY", 409), "a new one soon", true, false),
             (
                 from("FILE_MISMATCH", 400),
                 "check the network",
