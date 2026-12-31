@@ -7,10 +7,10 @@ use jiff::ZonedDateTime;
 use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::{Ctx, open_board};
 use crate::commands::refusal::with_advice;
-use crate::domain::{Board, Difficulty};
+use crate::domain::{Board, Difficulty, Message};
 use crate::service::{
-    SprintPlan, guard_plan_machines, parse_plan, requirements_doc_path, save_requirements_doc,
-    validate_requirements_document,
+    SprintPlan, guard_plan_machines, parse_plan, plan_warnings, requirements_doc_path,
+    save_requirements_doc, validate_requirements_document,
 };
 
 pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -111,6 +111,7 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let document_label = document_target
         .as_deref()
         .map(|path| display_path(path, repo_root.as_deref()));
+    let warnings = plan_warnings(&store, &board, config, &plan)?;
 
     if args.dry_run {
         print_preview(
@@ -118,6 +119,7 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             args.mode,
             &name,
             &plan,
+            &warnings,
             document_label.as_deref(),
             args.json,
         )?;
@@ -176,9 +178,14 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "items": &created,
             "reused": &reused,
             "requirements_path": document_path,
+            "warnings": &warnings,
         });
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
+    }
+
+    for warning in &warnings {
+        eprintln!("warning: {warning}");
     }
 
     match args.mode {
@@ -266,6 +273,7 @@ fn print_preview(
     mode: PlanMode,
     name: &str,
     plan: &SprintPlan,
+    warnings: &[Message],
     document: Option<&str>,
     json: bool,
 ) -> anyhow::Result<()> {
@@ -305,6 +313,7 @@ fn print_preview(
             },
             "items": items,
             "requirements_path": document,
+            "warnings": warnings,
         });
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
@@ -357,6 +366,9 @@ fn print_preview(
             reuse,
             machine.unwrap_or_default()
         );
+    }
+    for warning in warnings {
+        println!("warning: {warning}");
     }
     if let Some(path) = document {
         println!("requirements: {path}");

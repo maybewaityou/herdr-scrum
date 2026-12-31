@@ -343,6 +343,9 @@ Rules for `plan`:
 - Set an item's `existing_key` to reuse a backlog item (for example `"S-3"`);
   unknown keys abort the plan. `--mode append` adds the plan to the active
   sprint instead of creating a new one.
+- If a plan changes the difficulty of a reused item so that it is too hard for
+  its machine, it is still saved and warns: in the `--dry-run` preview, on
+  stderr when applied, and in `warnings` with `--json`. Tell the user.
 - Set an item's `machine` (for example `"mini"`) to assign it to one of the user's
   machines. Say so when you show the preview: such an item is started on that machine. With a
   hub, only the names in `hub status --json` are accepted.

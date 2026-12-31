@@ -390,6 +390,7 @@ pub(super) mod tests {
                 let plan = format!(r#"{{"days":7,"items":[{items}]}}"#);
                 view.planner_preview = Some(PlannerPreview {
                     plan: crate::service::parse_plan(&plan, 14).expect("plan"),
+                    warnings: Vec::new(),
                     scroll: Default::default(),
                 });
                 "y/⏎ Create sprint  • n/Esc Back"
