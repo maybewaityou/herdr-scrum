@@ -19,7 +19,7 @@ use anyhow::{Context, anyhow};
 use tempfile::TempDir;
 
 use super::bundle::{command, directory_in, finished, git, line_of, objects_of, without_hooks};
-use super::finalize::{rev_parse, shell_quote, take_turn};
+use super::finalize::{branch_is_merged, rev_parse, shell_quote, take_turn};
 use super::held_branch::{HeldBranch, NoAnswer};
 use super::old_files::{OldFiles, PutBack, WRITTEN, taken_place};
 use super::received_commits::{OwnCommits, ReceivedCommits};
@@ -113,8 +113,8 @@ fn list(files: &[PathBuf]) -> String {
 ///
 /// It fails if nothing has arrived yet, if Git cannot write one of the files, if somebody else
 /// keeps it from doing so for two seconds, or if Git does not say for ten seconds whether it
-/// has locked or moved the branch. Nothing has changed then either, or the error names what
-/// could not be put back. Before that, it waits for as long as a merge or the creation of a
+/// has locked or moved the branch. Nothing has changed then either, or the error says which new
+/// files are still there. Before that, it waits for as long as a merge or the creation of a
 /// Worktree takes in this repository.
 pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
     // A Finalizer moves the same branch, in the same checkout.
@@ -346,7 +346,7 @@ enum Failure {
     Refused(anyhow::Error),
     /// Git had written something, which was put back.
     PutBack(anyhow::Error),
-    /// The same, but not all could be put back. The error says what the human can do.
+    /// The same, but not all could be put back, or was to be. The error says what is there now.
     Left(anyhow::Error),
 }
 
@@ -451,11 +451,8 @@ impl Step {
             let written = run(&mut self.write_files(checkout));
             written.map_err(|error| self.put_back(&old, finished, error))?;
         }
-        // Git may have moved it and then not said so.
-        if let Err(error) = branch.release()
-            && rev_parse(&self.repo, &self.reference).as_ref() != Some(&self.new)
-        {
-            return Err(self.put_back(&old, old.len(), error));
+        if let Err(error) = branch.release() {
+            self.settle(&old, error)?;
         }
         for note in &self.notes {
             // Most of the time there is none.
@@ -477,6 +474,44 @@ impl Step {
         ];
         let update = self.command(place, &update);
         HeldBranch::take(update, &self.reference, [&self.old, &self.new])
+    }
+
+    /// Decide what becomes of the new files after the `error` of [`HeldBranch::release`]. It
+    /// succeeds if they are to stay because the branch has got the new commit.
+    ///
+    /// Git may have moved the branch and then not said so. And nobody holds it any more, so by
+    /// now somebody else may have moved it as well. Only where it was do the old files fit:
+    /// anywhere else they would look like changes of the human.
+    fn settle(&self, old: &[OldFiles<'_>], error: anyhow::Error) -> Result<(), Failure> {
+        let commit = format!("{}^{{commit}}", self.reference);
+        let at = git(&self.repo, &["rev-parse", "--verify", &commit]).map(|at| line_of(&at));
+        let has_new = |at: &str| branch_is_merged(&self.repo, &self.new, at).unwrap_or(false);
+        let (place, at) = match at {
+            Ok(at) if at == self.old => return Err(self.put_back(old, old.len(), error)),
+            Ok(at) if at == self.new || has_new(&at) => return Ok(()),
+            Ok(at) => (format!("{} is at {} now", self.reference, &at[..12]), at),
+            Err(unknown) => {
+                let place = format!("cannot tell where {} is now ({unknown:#})", self.reference);
+                (place, self.old.clone())
+            }
+        };
+        if old.is_empty() {
+            return Err(Failure::Refused(error.context(place)));
+        }
+        // If the branch is still there the next time, they are no changes of the human either.
+        for (files, note) in old.iter().zip(&self.notes) {
+            let reason = Reason::HalfWritten {
+                checkout: files.checkout().to_path_buf(),
+                files: files.paths(),
+                note: note_in(note.parent().unwrap_or(note), &at),
+            };
+            reason.note_again();
+        }
+        Err(Failure::Left(error.context(format!(
+            "{place}, so the files of {} stay in {}",
+            &self.new[..12],
+            list(&self.checkouts)
+        ))))
     }
 
     /// Put back what was in these checkouts, after the `error`. In the first ones, as many as
@@ -873,7 +908,7 @@ mod tests {
 
     use crate::service::bundle::tests::{commit, everything_in, git, identify, path};
     use crate::service::bundle::{Bundle, Destination, pack, receive};
-    use crate::service::held_branch::tests::{use_an_old_git, use_git};
+    use crate::service::held_branch::tests::{OtherGit, use_an_old_git, use_git};
     use crate::test_script::write_script;
 
     /// The Main Machine, and another one whose `main` is to follow the one there.
@@ -1556,6 +1591,163 @@ mod tests {
         assert_eq!(status(here), "");
     }
 
+    /// A Git that holds the branch, and fails when it is to release it. Whether it has moved the
+    /// branch before or not, nobody holds it any more when it runs `meanwhile` in `checkout`.
+    fn fail_to_release(
+        machines: &Machines,
+        checkout: &Path,
+        moves: bool,
+        meanwhile: &str,
+    ) -> OtherGit {
+        let hold = if moves {
+            // Without a word about it.
+            "git \"$@\" >/dev/null"
+        } else {
+            // It never gets to read `commit`.
+            "{ head -n 3; cat >/dev/null; } | git \"$@\""
+        };
+        let script = format!(
+            "#!/bin/sh\n{hold}\ncd '{}' || exit\n{meanwhile}\necho 'it broke' >&2\nexit 1\n",
+            checkout.display()
+        );
+        use_git(machines.dir.path(), &script, Duration::from_secs(60))
+    }
+
+    /// What differs from the commit `new` in the files of a checkout, and in its index.
+    fn differences(checkout: &Path, new: &str) -> [String; 2] {
+        let diff = ["diff", "--name-only", new];
+        let staged = ["diff", "--name-only", "--cached", new];
+        [git(checkout, &diff), git(checkout, &staged)]
+    }
+
+    #[test]
+    fn the_old_files_come_back_if_the_branch_was_not_moved() {
+        let machines = Machines::new();
+        let checkout = machines.worktree();
+        machines.merge_there();
+        let before = state(&checkout);
+
+        let git = fail_to_release(&machines, &checkout, false, "");
+        let error = fast_forward(&machines.here, "main").expect_err("it is not released");
+        drop(git);
+
+        assert!(error.to_string().contains("it broke"), "{error:#}");
+        assert_eq!(state(&checkout), before);
+
+        let git = fail_to_release(&machines, &checkout, false, "echo mine >>first");
+        let outcome = machines.follow();
+        drop(git);
+
+        let reason = Reason::UncommittedChanges {
+            checkout: checkout.clone(),
+            hidden: Vec::new(),
+        };
+        assert_eq!(outcome, FastForward::Stayed { reason, behind: 2 });
+        let first = fs::read_to_string(checkout.join("first")).expect("read");
+        assert_eq!(first, "changed theremine\n");
+        assert_eq!(status(&checkout), " M first");
+    }
+
+    /// Old files would look like changes of the human there, and the branch would never follow
+    /// again.
+    #[test]
+    fn the_new_files_stay_if_somebody_has_gone_on_from_the_new_commit() {
+        let commit_here = "echo mine >mine && git add mine && git commit -q -m mine";
+        // The checkout does not notice this one.
+        let move_only = "tree=$(git rev-parse main~2^{tree})\n\
+                         git update-ref refs/heads/main $(git commit-tree -p main -m mine $tree)";
+        for (goes_on, staged) in [("", ""), (commit_here, "mine"), (move_only, "")] {
+            let machines = Machines::new();
+            let checkout = machines.worktree();
+            let new = machines.merge_there();
+            let meanwhile = format!("{goes_on}\necho mine >>third");
+
+            let git = fail_to_release(&machines, &checkout, true, &meanwhile);
+            let outcome = machines.follow();
+            drop(git);
+
+            assert_eq!(outcome, FastForward::Advanced(2), "{goes_on}");
+            let tip = if goes_on.is_empty() { "main" } else { "main~1" };
+            assert_eq!(at(&checkout, tip), new, "{goes_on}");
+            // Also what they have changed after that.
+            let third = fs::read_to_string(checkout.join("third")).expect("read");
+            assert!(third.ends_with("mine\n"), "{third}");
+            let [files, index] = differences(&checkout, &new);
+            assert_eq!(files.replace("mine\n", ""), "third", "{goes_on}");
+            assert_eq!(index, staged, "{goes_on}");
+        }
+    }
+
+    #[test]
+    fn no_old_files_are_written_if_the_branch_is_anywhere_else() {
+        // The last two cannot be read.
+        let cases = [
+            "git commit -q -m mine",
+            "git update-ref refs/heads/main main~1",
+            "git update-ref -d refs/heads/main",
+            "echo broken >\"$(git rev-parse --git-path refs/heads/main)\"",
+        ];
+        for (index, meanwhile) in cases.into_iter().enumerate() {
+            let machines = Machines::new();
+            let checkout = machines.worktree();
+            let new = machines.merge_there();
+            let meanwhile = format!("{meanwhile}\necho mine >>third");
+
+            let git = fail_to_release(&machines, &checkout, false, &meanwhile);
+            let error = fast_forward(&machines.here, "main").expect_err("it is elsewhere");
+            drop(git);
+
+            let text = format!("{error:#}");
+            let is_at = rev_parse(&machines.here, "refs/heads/main");
+            assert_eq!(is_at.is_some(), index < 2, "{meanwhile}");
+            let place = match &is_at {
+                Some(at) => format!("refs/heads/main is at {} now", &at[..12]),
+                None => "cannot tell where refs/heads/main is now".to_string(),
+            };
+            assert!(text.starts_with(&place), "{text}");
+            let files = format!("the files of {} stay in {}", &new[..12], checkout.display());
+            assert!(text.contains(&files), "{text}");
+            assert!(text.contains("it broke"), "{text}");
+            let expected = ["third", ""].map(str::to_string);
+            assert_eq!(differences(&checkout, &new), expected, "{meanwhile}");
+            let third = fs::read_to_string(checkout.join("third")).expect("read");
+            assert!(third.ends_with("mine\n"), "{third}");
+        }
+    }
+
+    /// The next attempt has to tell them from changes of the human. No file is deleted here:
+    /// `git stash` fails if it is to put aside a deletion that is staged.
+    #[test]
+    fn new_files_on_an_older_commit_are_named_until_somebody_cares_for_them() {
+        for goes_back in [
+            "git update-ref refs/heads/main main~1",
+            "echo broken >\"$(git rev-parse --git-path refs/heads/main)\"",
+        ] {
+            let machines = Machines::new();
+            let checkout = machines.worktree();
+            let new = machines.merge_there_without_goes();
+
+            let git = fail_to_release(&machines, &checkout, false, goes_back);
+            fast_forward(&machines.here, "main").expect_err("it is elsewhere");
+            drop(git);
+            if rev_parse(&machines.here, "refs/heads/main").is_none() {
+                let main = machines.here.join(".git/refs/heads/main");
+                fs::write(main, format!("{}\n", machines.first)).expect("write");
+            }
+
+            let outcome = machines.follow();
+            let FastForward::Stayed { reason, .. } = outcome else {
+                panic!("{outcome:?}");
+            };
+            assert!(matches!(reason, Reason::HalfWritten { .. }), "{reason}");
+            put_aside(&reason);
+            assert_eq!(status(&checkout), "", "{goes_back}");
+            assert!(matches!(machines.follow(), FastForward::Advanced(_)));
+            assert_eq!(at(&checkout, "HEAD"), new);
+            assert_eq!(status(&checkout), "");
+        }
+    }
+
     /// Such as with Git LFS, whose files do not come with the commits.
     #[test]
     fn a_filter_that_fails_leaves_nothing_half_written() {
@@ -1702,6 +1894,16 @@ mod tests {
         assert_eq!(at(here, "main"), machines.first);
     }
 
+    /// Do as it says.
+    fn put_aside(reason: &Reason) {
+        let text = reason.to_string();
+        let (_, advice) = text.split_once("puts them aside: ").expect("a command");
+        let mut advised = Command::new("sh");
+        advised.args(["-c", advice]);
+        let output = process::output(&mut advised).expect("run");
+        assert!(output.status.success(), "{output:?}");
+    }
+
     /// The human puts a file into a directory that takes the place of a file.
     #[test]
     fn what_cannot_be_put_back_is_named_until_somebody_cares_for_it() {
@@ -1743,12 +1945,7 @@ mod tests {
         git(here, &["reset", "-q"]);
         assert_stays(&machines, here, &reason, 1);
 
-        // As it says.
-        let text = reason.to_string();
-        let (_, advice) = text.split_once("puts them aside: ").expect("a command");
-        let mut advised = Command::new("sh");
-        advised.args(["-c", advice]);
-        assert!(process::output(&mut advised).expect("run").status.success());
+        put_aside(&reason);
         assert_eq!(status(here), "");
         assert_eq!(machines.follow(), FastForward::Advanced(1));
         assert_eq!(at(here, "main"), new);
