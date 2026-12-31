@@ -39,6 +39,7 @@ pub fn end_refused(store: &mut Store) -> Result<(), StoreError> {
     for starting in store.starting_dispatches()? {
         if let Some(why) = &starting.refused {
             let end = DispatchEnd::NotStarted(why.clone());
+            // Written when the Hub refused the message, with the Hub's own words; kept as it is.
             fail(store, &starting, &end, &Message::verbatim(why))?;
         }
     }
