@@ -675,12 +675,16 @@ fn changes_text(view: &BoardView, item: &Item) -> Option<String> {
     })
 }
 
-/// How the review of an item stands and who does it, and the Reviewer's note.
+/// How the review of an item stands, who does it and why it is the fallback, and the Reviewer's
+/// note.
 fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
     let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
     let review = view.review(item_id).filter(|review| !cancelled(review))?;
     let state = tr(review.state.label());
-    let verdict = format!("{state} · {}", review.reviewer_agent);
+    let mut verdict = format!("{state} · {}", review.reviewer());
+    if let Some(shortage) = &review.instead_of {
+        verdict = format!("{verdict} · {}", translate(&shortage.message()));
+    }
     Some((verdict, review.note.as_deref()))
 }
 
@@ -888,15 +892,15 @@ mod tests {
 
     use super::{
         auto_review_text, check_text, draw_details, draw_item_detail, format_timestamp, note_text,
-        panel_label,
+        panel_label, review_text,
     };
     use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
         AgentRole, AheadState, Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState,
         Completion, DodCheckResult, DodItem, DodStatus, Enforce, EventKind, FinalizeState,
-        ItemEvent, Message, OpenCheck, ReviewStages, ReviewState, StageState, Status, Steps,
-        StopCause, Waiting,
+        ItemEvent, ItemReview, Message, OpenCheck, ReviewStages, ReviewState, StageState, Status,
+        Steps, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -2226,6 +2230,59 @@ mod tests {
                 assert!(text.contains(part), "{part}: {text}");
             }
         }
+    }
+
+    #[test]
+    fn a_fallback_is_shown_with_its_reason_and_the_local_time_of_the_renewal() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let shortage = shortage(Some(300));
+        let at = format_timestamp(shortage.resets_at.as_deref().expect("a time"));
+        let note = shortage.fallback("review-1", "pi").to_string();
+        let requested = ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: "2026-12-31T10:00:00Z".to_string(),
+            kind: EventKind::ReviewRequested.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.clone()),
+        };
+        view.reviews.insert(
+            1,
+            ItemReview {
+                agent_kind: Some("pi".to_string()),
+                instead_of: Some(shortage),
+                ..finished_review(ReviewState::Pending)
+            },
+        );
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: vec![requested.clone()],
+            scroll: Default::default(),
+        });
+
+        let why = format!("codex has used 93% of its 5-hour quota, which is renewed at {at}");
+        let pane = panel(&view).join("\n");
+        assert!(pane.contains(&format!("reviewer (pi) · {why}")), "{pane}");
+        // Its lines are shorter.
+        let overlay = render(&view, 60);
+        for part in ["reviewer (pi) · codex has used 93%", &at] {
+            assert!(overlay.contains(part), "{part}: {overlay}");
+        }
+        assert_eq!(
+            note_text(&requested, &note),
+            format!("reviewer review-1 is pi, because {why}")
+        );
+        in_chinese(|| {
+            let why = format!("codex 的 5 小时额度已用 93%，{at} 恢复");
+            let (text, _) = review_text(&view, 1).expect("a review");
+            assert_eq!(text, format!("审核中 · reviewer (pi) · {why}"));
+            assert_eq!(
+                note_text(&requested, &note),
+                format!("审核者 review-1 用的是 pi，因为 {why}")
+            );
+        });
     }
 
     #[test]

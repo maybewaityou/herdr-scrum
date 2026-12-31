@@ -38,6 +38,7 @@ fn start_review(app: &mut App, auto_review: Option<i64>) -> ItemReview {
             key: "S-1",
             reviewer_agent: REVIEWER,
             agent_kind: "claude",
+            instead_of: None,
             reviewer_pane: Some("w9:p9"),
             reviewer_workspace: None,
             reviewer_tab: None,

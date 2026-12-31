@@ -926,6 +926,7 @@ esac
                 key: &review_key,
                 reviewer_agent: "review-dev",
                 agent_kind: "claude",
+                instead_of: None,
                 reviewer_pane: Some("w5:p1"),
                 reviewer_workspace: Some("w5"),
                 reviewer_tab: Some("w5:t1"),

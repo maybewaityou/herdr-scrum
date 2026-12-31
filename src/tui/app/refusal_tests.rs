@@ -347,6 +347,7 @@ fn an_entry_of_the_definition_of_done_that_the_reviewer_found_unmet() {
             key: "S-1",
             reviewer_agent: "review-demo-s-1",
             agent_kind: "claude",
+            instead_of: None,
             reviewer_pane: None,
             reviewer_workspace: None,
             reviewer_tab: None,

@@ -208,6 +208,7 @@ pub(super) fn start_test_review_for(
             key,
             reviewer_agent: "review-s-1",
             agent_kind: "claude",
+            instead_of: None,
             reviewer_pane: Some("w10:p1"),
             reviewer_workspace: Some("w10"),
             reviewer_tab: Some("w10:t1"),

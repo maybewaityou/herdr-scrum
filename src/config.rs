@@ -940,6 +940,9 @@ pub struct StartConfig {
 /// `max_rework` times in a row at most. With both, no human sees an item between
 /// its Completion Report and its Base Branch (ADR 0003).
 ///
+/// `fallback_agent` reviews instead of `agent` while that has too little of its quota
+/// left. Nobody records that: the quota is looked up for every Reviewer that starts.
+///
 /// Every field is optional so `[boards.<slug>.review]` can override single
 /// settings; [`Config::review_for`] resolves the defaults.
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -948,6 +951,8 @@ pub struct ReviewConfig {
     /// Herdr agent kind pre-selected by the TUI review form and
     /// `item review start`.
     pub agent: Option<String>,
+    /// Default none.
+    pub fallback_agent: Option<String>,
     /// Default `false`.
     pub auto: Option<bool>,
     /// Default 2; with 0, Automatic Review never returns an item.
@@ -963,6 +968,9 @@ pub struct ReviewSettings {
     /// then `claude`. An explicit `--agent` on the CLI or the TUI dropdown
     /// overrides it.
     pub agent: String,
+    /// Who reviews while `agent` has too little of its quota left. An empty string in
+    /// `[boards.<slug>.review]` turns that off for the board.
+    pub fallback_agent: Option<String>,
     /// Whether Automatic Review judges what is reported.
     pub auto: bool,
     /// How often in a row Automatic Review may return an item for Rework.
@@ -1470,6 +1478,11 @@ impl Config {
             )
             .or_else(|| self.default_agent_kind.clone())
             .unwrap_or_else(|| "claude".to_string()),
+            fallback_agent: non_blank(
+                board
+                    .and_then(|board| board.fallback_agent.as_ref())
+                    .or(self.review.fallback_agent.as_ref()),
+            ),
             auto: board
                 .and_then(|board| board.auto)
                 .or(self.review.auto)
@@ -2659,6 +2672,26 @@ mod tests {
         std::fs::write(&path, "[review]\nagent = \"  codex  \"\n").expect("write");
         let config = Config::load_from(&path).expect("config");
         assert_eq!(config.review_for("any").agent, "codex");
+    }
+
+    #[test]
+    fn a_board_can_have_its_own_fallback_for_the_reviewer_or_none() {
+        assert_eq!(Config::default().review_for("any").fallback_agent, None);
+        let config: Config = toml::from_str(
+            "[review]\nagent = \"codex\"\nfallback_agent = \" pi \"\n\
+             [boards.docs.review]\nfallback_agent = \"claude\"\n\
+             [boards.careful.review]\nfallback_agent = \"\"\n",
+        )
+        .expect("config");
+        for (slug, fallback) in [
+            ("any", Some("pi")),
+            ("docs", Some("claude")),
+            ("careful", None),
+        ] {
+            let review = config.review_for(slug);
+            assert_eq!(review.agent, "codex");
+            assert_eq!(review.fallback_agent.as_deref(), fallback, "{slug}");
+        }
     }
 
     #[test]

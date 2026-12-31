@@ -81,6 +81,8 @@ pub enum NextStep<'a> {
         /// What the checkout is at now that the Reviewer begins.
         commit: Option<&'a str>,
     },
+    /// See [`Store::ask_another_reviewer`] for what can follow.
+    CheckingQuota,
     Returning {
         reason: &'a str,
         /// What was found wanting, if that is not what the step before judged.
@@ -100,6 +102,7 @@ impl NextStep<'_> {
         match self {
             NextStep::Asking => AutoReviewStep::Asking,
             NextStep::Reviewing { .. } => AutoReviewStep::Reviewing,
+            NextStep::CheckingQuota => AutoReviewStep::CheckingQuota,
             NextStep::Returning { .. } => AutoReviewStep::Returning,
             NextStep::Approved => AutoReviewStep::Approved,
             NextStep::Stopped { .. } => AutoReviewStep::Stopped,
@@ -469,6 +472,32 @@ impl Store {
         Ok(changed)
     }
 
+    /// Cancel the Reviewer that `review` waits for, whose agent of this `kind` has used up its
+    /// quota, and have the calling process start another one. The human need not hear of it.
+    ///
+    /// `false` if that is out of date: the Reviewer has given its verdict after all, or somebody
+    /// else goes on with the item.
+    pub fn ask_another_reviewer(
+        &mut self,
+        review: &AutoReview,
+        kind: &str,
+    ) -> Result<bool, StoreError> {
+        let tx = self.write_tx()?;
+        let is_judged: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM item_review
+                            WHERE id = ?1 AND state IN ('approved', 'rejected'))",
+            [review.review_id],
+            |row| row.get(0),
+        )?;
+        if is_judged || !step(&tx, review, NextStep::Asking, true)? {
+            return Ok(false);
+        }
+        let note = Message::new(event_note::QUOTA_USED_UP, [kind.to_string()]);
+        cancel_its_review(&tx, review.item_id, &note.to_string())?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Leave an item to the human if they have begun to deal with it: they accept
     /// it, or have started a Reviewer themselves.
     pub fn leave_to_human(&self, review: &AutoReview) -> Result<bool, StoreError> {
@@ -780,7 +809,7 @@ mod tests {
     use super::*;
 
     use crate::domain::{
-        Automation, Board, CheckState, FinalizeState, ReviewState, ReviewVerdict, Status,
+        Automation, Board, CheckState, FinalizeState, ReviewState, ReviewVerdict, Shortage, Status,
         automatic_acceptance,
     };
     use crate::store::sqlite::test_support::*;
@@ -976,6 +1005,120 @@ mod tests {
         round
     }
 
+    /// The Reviewer has stopped, and somebody finds out whether its quota is used up.
+    fn checking_quota(store: &mut Store, board: &Board, item: &Item) -> (AutoReview, ItemReview) {
+        let asking = FirstStep::Asking;
+        let asking = store.start_auto_review(item.id, None, asking).unwrap();
+        let round = start_test_review_for(store, board.id, &item.key, Some(asking.id));
+        for (step, next) in [
+            (asking.step, NextStep::Reviewing { commit: None }),
+            (AutoReviewStep::Reviewing, NextStep::CheckingQuota),
+        ] {
+            let review = current(store, item);
+            assert_eq!(review.step, step);
+            assert!(store.step_auto_review(&review, next, false).unwrap());
+        }
+        (current(store, item), round)
+    }
+
+    #[test]
+    fn a_reviewer_without_quota_is_cancelled_for_another_one_that_the_human_need_not_hear_of() {
+        let (mut store, board, item) = in_review();
+        let (review, round) = checking_quota(&mut store, &board, &item);
+        assert!(review.is_waiting());
+        let by = Automation {
+            review: true,
+            facilitator: false,
+        };
+        assert!(store.your_turns(board.id, by).unwrap().is_empty());
+
+        assert!(store.ask_another_reviewer(&review, "codex").unwrap());
+
+        let round = store.review_by_id(round.id).unwrap().unwrap();
+        assert_eq!(round.state, ReviewState::Cancelled);
+        let why = "codex had used up its quota before a verdict";
+        assert_eq!(round.note.as_deref(), Some(why));
+        let events = store.events_for_item(item.id).unwrap();
+        let last = events.last().unwrap();
+        assert!(last.is(EventKind::ReviewCancelled));
+        assert_eq!(last.note.as_deref(), Some(why));
+        assert!(store.undecided_turns(board.id, by).unwrap().is_empty());
+        assert!(store.your_turns(board.id, by).unwrap().is_empty());
+        let asking = current(&store, &item);
+        assert_eq!(asking.step, AutoReviewStep::Asking);
+        assert!(!asking.is_waiting(), "the same process starts it");
+        assert!(!store.ask_another_reviewer(&review, "codex").unwrap());
+    }
+
+    #[test]
+    fn a_verdict_or_a_human_is_faster_than_the_check_of_the_quota() {
+        for is_judged in [true, false] {
+            let (mut store, board, item) = in_review();
+            let (review, round) = checking_quota(&mut store, &board, &item);
+            if is_judged {
+                let (reject, entries) = (ReviewVerdict::Rejected, EntryVerdicts::default());
+                let (key, token) = (&item.key, "secret-token");
+                store
+                    .finish_review(board.id, key, reject, None, token, false, entries)
+                    .unwrap();
+            } else {
+                store.end_auto_review(review.id).unwrap();
+            }
+            let before = store.review_by_id(round.id).unwrap().unwrap().state;
+            assert!(!store.ask_another_reviewer(&review, "codex").unwrap());
+            let after = store.review_by_id(round.id).unwrap().unwrap().state;
+            assert_eq!(after, before);
+        }
+    }
+
+    #[test]
+    fn a_fallback_is_recorded_with_its_reason_and_nothing_else_about_the_account() {
+        let (mut store, board, item) = in_review();
+        let shortage = Shortage {
+            agent_kind: "codex".to_string(),
+            used_up: false,
+            used_percent: Some(93),
+            window_minutes: Some(300),
+            resets_at: Some("2026-12-31T13:52:50Z".to_string()),
+        };
+        let round = store.start_review(NewReview {
+            board_id: board.id,
+            key: &item.key,
+            reviewer_agent: "review-s-1",
+            agent_kind: "pi",
+            instead_of: Some(&shortage),
+            reviewer_pane: None,
+            reviewer_workspace: None,
+            reviewer_tab: None,
+            token: "secret-token",
+            base_ref: None,
+            head_ref: None,
+            commit: None,
+            auto_review: None,
+            settled: &[],
+        });
+        let round = round.unwrap();
+        assert_eq!(round.agent_kind.as_deref(), Some("pi"));
+        assert_eq!(round.instead_of, Some(shortage));
+        let json: String = store
+            .conn
+            .query_row("SELECT instead_of_json FROM item_review", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let expected = "{\"agent_kind\":\"codex\",\"used_up\":false,\"used_percent\":93,\
+                        \"window_minutes\":300,\"resets_at\":\"2026-12-31T13:52:50Z\"}";
+        assert_eq!(json, expected);
+        let events = store.events_for_item(item.id).unwrap();
+        assert_eq!(
+            events.last().unwrap().note.as_deref(),
+            Some(
+                "reviewer review-s-1 is pi, because codex has used 93% of its 5-hour quota, \
+                 which is renewed at 2026-12-31T13:52:50Z"
+            )
+        );
+    }
+
     #[test]
     fn a_verdict_only_resumes_what_stopped_without_one() {
         for cause in StopCause::ALL {
@@ -1110,6 +1253,7 @@ mod tests {
                 key: &item.key,
                 reviewer_agent: "review-s-1",
                 agent_kind: "claude",
+                instead_of: None,
                 reviewer_pane: None,
                 reviewer_workspace: None,
                 reviewer_tab: None,
@@ -1550,6 +1694,7 @@ mod tests {
             key: &item.key,
             reviewer_agent: "review-s-1",
             agent_kind: "claude",
+            instead_of: None,
             reviewer_pane: None,
             reviewer_workspace: None,
             reviewer_tab: None,

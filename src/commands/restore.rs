@@ -226,6 +226,7 @@ mod tests {
                     key: &key,
                     reviewer_agent: "reviewer",
                     agent_kind: "claude",
+                    instead_of: None,
                     reviewer_pane: None,
                     reviewer_workspace: None,
                     reviewer_tab: None,

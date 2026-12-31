@@ -128,10 +128,24 @@ TUI 在 Review 卡片上按 `v` 打开审核表单。`[review] agent` 决定其�
 ```toml
 [review]
 agent = "codex"     # 默认审核 Agent;未设置时回退到 default_agent_kind,再回退到 claude
+# fallback_agent = "pi"  # Codex 额度不够时由谁审核;默认没有
 auto = false        # true:工作项报告完工后自动校验、审核和退回(自动审核)
 max_rework = 2      # 自动审核最多连续退回同一个工作项几次
 auto_done = false   # true:审核通过后自动接受,不需要你操作(自动接受)
 ```
+
+### <a id="fallback"></a>Codex 额度不够时
+
+设置了 `fallback_agent` 时,每次启动审核者都会现查 Codex 的额度。5 小时或每周的额度用到 90%,或者 Codex 已经不能用,这一次就由兜底的 Agent 审核。额度恢复以后,下一次审核自动用回 Codex,不用改设置。看板可以在 `[boards.<slug>.review]` 里单独写 `fallback_agent`,写 `""` 表示这个看板不用。
+
+- [自动审核](#自动审核automatic-review)途中额度用完时,这一轮取消,马上由兜底的 Agent 重新审核同一个提交。不通知你,也不算一次返工。这样最多换一次:兜底的 Agent 也没有给出结论时,就需要你处理。
+- 正在进行的审核不会因为额度恢复而换回 Codex。
+- 你用 `--agent` 或在表单里选了 Agent 时,不管额度还剩多少,都用你选的。写了 `--agent-arg` 也算选了,因为参数只适用于一种 Agent。
+- 查询不消耗额度,大约 3 秒,最多 20 秒,在启动审核者的标签页里进行,看板和其他审核不用等。查不到时(Codex 没有安装、没有登录、版本太旧或回答太慢)照样由 Codex 审核。
+- `item show`、`item review show`、详情和历史写明这一轮用的是哪种 Agent;用了兜底的时,还写明原因和额度什么时候恢复。`herdr-scrum doctor` 会说明现在会由谁审核。
+- 只记录不够用的那一项额度的数字,不记录任何账号信息。
+
+目前只有 Codex 能查额度。`agent` 是其他 Agent 时 `fallback_agent` 不起作用,`doctor` 会指出来。
 
 ### 审核者什么时候驳回
 
@@ -262,14 +276,14 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 在 `[review]` 里设置 `auto = true`(只对一个看板启用时写在 `[boards.<slug>.review]` 里),工作项从报告完工到等你接受之间就不用你操心。工作项移到 Review 时,不管是 Agent 提交[完工报告](#完工报告completion-report)还是你自己移动,都会依次:
 
 1. 在 Herdr 里单独的标签页中运行完成定义的校验,你可以看着它们跑。没有校验命令或 `enforce = "off"` 时跳过这一步。
-2. 请审核者(`[review] agent`)审核,与 `item review start` 相同。有校验失败时,`enforce = "warn"` 把结果写进审核简报,由审核者判断;`block` 不经审核直接退回。
+2. 请审核者(`[review] agent`,或者[兜底的 Agent](#fallback))审核,与 `item review start` 相同。有校验失败时,`enforce = "warn"` 把结果写进审核简报,由审核者判断;`block` 不经审核直接退回。
 3. 审核通过后,工作项留在 Review 等你接受,值得以后处理的问题记为[遗留事项](#遗留事项follow-up);开启 `auto_done` 时则[自动接受](#自动接受automatic-acceptance)。审核驳回时,工作项带着审核者的备注退回[返工](#返工rework),下次报告完工时从头再来。
 
 需要你处理时,它会停下,把工作项留在 Review。卡片显示「⚠ 需要你处理」,`item show` 和详情顶部说明原因;`notifications.enabled` 开启时[通知你一次](facilitator-and-notifications.zh-CN.md#通知)。这些情况会停下:
 
 - 没有通过,或者[不改代码就无法合并](#unmerged),而且已经连续自动退回了 `max_rework` 次(默认 2;0 表示从不自动退回)。你自己用 `item rework` 退回之后重新计数。
 - 返工后没有新提交就又报告完工。同样的内容不会再审一次。`worktree` 以外的模式不要求 Agent 提交,所以那里有未提交的改动也算新内容。
-- 审核者没有给出结论就退出或停下。不会另请一个,也不算一次返工。如果它只是有问题要问,回答它即可:之后给出的结论仍然有效。你也可以不等它,直接退回、接受或重新请人审核:原来那轮审核随即取消,迟到的结论不再起作用。
+- 审核者没有给出结论就退出或停下。除非是[额度用完](#fallback),否则不会另请一个;这不算一次返工。如果它只是有问题要问,回答它即可:之后给出的结论仍然有效。你也可以不等它,直接退回、接受或重新请人审核:原来那轮审核随即取消,迟到的结论不再起作用。
 - 校验被中断、审核者启动不了,或工作项退不回去,例如它的 Agent 正在等待审批(Waiting for Approval)。
 - 工作项的分支[没有 worktree](#gone-worktree)。用原因里的命令把它开回来,然后自己审核、接受或退回,也可以再报告一次完工,从头开始。
 - 审核者[启动时要你确认](working-with-agents.zh-CN.md#agent-启动时要你确认)。这时卡片会直接说明:「⚠ codex 在 demo 等你确认：先按 f，再按 v」。
@@ -280,7 +294,7 @@ herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
 - Agent 或审核者所在的沙箱可能访问不到 Herdr。这时由下一次同步接着做,事件钩子、TUI 和 `sync` 都会同步。
 - 标签页用完自动关闭;有校验失败或其他步骤出错的会一直开着,直到工作项离开 Review 或重新报告完工。
 - 校验正在运行或者[在排队](#校验队列check-queue)的工作项不能接受,除非在 CLI 中加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
-- 你自己用 `item review start` 请的审核者驳回后,由你决定下一步。
+- 你自己用 `item review start` 请的审核者驳回后,由你决定下一步;它停下时也一样,即使是因为额度用完。
 - 同时开启 `auto_done` 时,审核通过的工作项也不用等你,见[自动接受](#自动接受automatic-acceptance)。
 
 <a id="item-check"></a>`item check S-1` 在你自己的终端里运行校验,`auto` 没开也能用,有校验失败时以错误退出。工作项要处于 In Progress 或 Review:

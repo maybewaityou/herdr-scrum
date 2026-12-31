@@ -74,6 +74,7 @@ mod repo_boards;
 mod reports;
 mod reports_from_machines;
 mod review;
+mod review_fallback;
 mod rework;
 mod rework_elsewhere;
 mod screen;

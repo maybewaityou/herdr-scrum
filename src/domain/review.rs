@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{EventKind, ItemEvent};
+use super::{EventKind, ItemEvent, Shortage};
 
 /// Lifecycle of one agent review round.
 ///
@@ -64,6 +64,12 @@ pub struct ItemReview {
     pub id: i64,
     pub item_id: i64,
     pub reviewer_agent: String,
+    /// Such as `codex`. `None` if nobody has recorded it.
+    #[serde(default)]
+    pub agent_kind: Option<String>,
+    /// Why this one reviews and not the agent of the settings, if it is the fallback.
+    #[serde(default)]
+    pub instead_of: Option<Shortage>,
     #[serde(default)]
     pub reviewer_pane: Option<String>,
     #[serde(default)]
@@ -96,8 +102,24 @@ pub struct ItemReview {
 }
 
 impl ItemReview {
+    /// The note of a round whose Reviewer has exited without a verdict.
+    pub const EXITED: &str = "reviewer exited";
+
     pub fn is_pending(&self) -> bool {
         self.state == ReviewState::Pending
+    }
+
+    /// The Reviewer, with its kind if that is known.
+    pub fn reviewer(&self) -> String {
+        match &self.agent_kind {
+            Some(kind) => format!("{} ({kind})", self.reviewer_agent),
+            None => self.reviewer_agent.clone(),
+        }
+    }
+
+    /// Whether the Reviewer was cancelled because it is not there any more.
+    pub fn has_exited(&self) -> bool {
+        self.state == ReviewState::Cancelled && self.note.as_deref() == Some(Self::EXITED)
     }
 
     /// Whether `event` is the entry in the history for the verdict of this round.

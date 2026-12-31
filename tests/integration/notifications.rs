@@ -338,6 +338,10 @@ fn an_upgraded_board_has_no_old_news() {
             "ALTER TABLE item_event DROP COLUMN announced_at;
              ALTER TABLE item_review DROP COLUMN waiting_since;
              ALTER TABLE item_finalize DROP COLUMN waiting_since;
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET sql = replace(sql, '''checking_quota'',', '')
+             WHERE name = 'auto_review';
+             PRAGMA writable_schema = RESET;
              PRAGMA user_version = 24;",
         )
         .expect("go back to the version before");

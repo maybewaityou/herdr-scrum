@@ -628,6 +628,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Without the setting nothing changes. Before you set it, reopen the boards that are still open
   from before the update: an older version cannot read a configuration with this setting, and
   after two minutes it takes queued checks for interrupted ones.
+- `[review] fallback_agent`, also under `[boards.<slug>.review]`, names the agent that
+  reviews while Codex is short of its quota. The quota is looked up each time a Reviewer
+  starts: from 90% of the 5-hour or weekly quota on, the fallback reviews, and once it is
+  renewed Codex does again. If it runs out during an automatic review, the fallback reviews
+  the same commit at once, without a Rework or a notification. An agent that you choose
+  yourself always reviews. `item show`, `item review show` and the details name the kind of
+  the Reviewer, and with the history they say why it is the fallback and when the quota is
+  renewed; `doctor` says who would review now. Without the setting nothing changes.
 
 ### Changed
 

@@ -20,6 +20,9 @@ pub enum AutoReviewStep {
     Asking,
     /// The Reviewer is at work: see the review round.
     Reviewing,
+    /// The Reviewer has stopped or is gone without a verdict, and a process has to find out
+    /// whether its quota is used up. Then the fallback of the settings reviews instead.
+    CheckingQuota,
     /// The item has to go back for Rework: it was not approved, or it was accepted
     /// and could not be merged without a change to it. That ends its visit to Review,
     /// and this Automatic Review with it.
@@ -34,10 +37,11 @@ pub enum AutoReviewStep {
 }
 
 impl AutoReviewStep {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Checking,
         Self::Asking,
         Self::Reviewing,
+        Self::CheckingQuota,
         Self::Returning,
         Self::Accepting,
         Self::Approved,
@@ -49,6 +53,7 @@ impl AutoReviewStep {
             Self::Checking => "checking",
             Self::Asking => "asking",
             Self::Reviewing => "reviewing",
+            Self::CheckingQuota => "checking_quota",
             Self::Returning => "returning",
             Self::Accepting => "accepting",
             Self::Approved => "approved",
@@ -66,6 +71,7 @@ impl AutoReviewStep {
             Self::Checking => "checking",
             Self::Asking => "starting a Reviewer",
             Self::Reviewing => "reviewing",
+            Self::CheckingQuota => "checking the quota",
             Self::Returning => "returning for Rework",
             Self::Accepting => "accepting",
             Self::Approved => "agent approved",
@@ -216,7 +222,10 @@ impl AutoReview {
     pub fn needs_process(&self) -> bool {
         matches!(
             self.step,
-            AutoReviewStep::Asking | AutoReviewStep::Returning | AutoReviewStep::Accepting
+            AutoReviewStep::Asking
+                | AutoReviewStep::CheckingQuota
+                | AutoReviewStep::Returning
+                | AutoReviewStep::Accepting
         )
     }
 

@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
     Acceptance, Assignment, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-    EventKind, FollowUp, Item, Message, Rework, ReworkBy, Status, event_note,
+    EventKind, FollowUp, Item, Message, Rework, ReworkBy, Shortage, Status, event_note,
     reworks_since_acceptance, short_commit,
 };
 use crate::herdr::client::HerdrError;
@@ -29,6 +29,7 @@ use super::finalize::own_command;
 use super::finish_steps::Finish;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
+use super::quota;
 use super::refusal::{NotStartable, Refusal};
 use super::release::LeftOpen;
 use super::rework::{
@@ -917,6 +918,8 @@ pub(crate) struct StartTarget {
 #[derive(Debug, Clone)]
 pub struct ReviewOptions {
     pub agent_kind: String,
+    /// Why that is the fallback and not the agent of the settings, if it is.
+    pub instead_of: Option<Shortage>,
     pub agent_args: Vec<String>,
     pub dry_run: bool,
     /// That of the board, as in [`StartOptions::workspace_mode`].
@@ -939,6 +942,7 @@ impl Default for ReviewOptions {
     fn default() -> Self {
         Self {
             agent_kind: "claude".to_string(),
+            instead_of: None,
             agent_args: Vec::new(),
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
@@ -961,6 +965,7 @@ impl ReviewOptions {
         Self {
             agent_args: config.agent_args_for(&agent_kind),
             agent_kind,
+            instead_of: None,
             dry_run: false,
             workspace_mode: config.workspace_mode_for(&board.slug),
             base_branch: config.base_branch_for(&board.slug),
@@ -969,6 +974,24 @@ impl ReviewOptions {
             auto_review: None,
             auto_done: settings.auto_done,
             finalizer: config.finalize_for(&board.slug).agent.is_some(),
+        }
+    }
+
+    /// The same for a Reviewer that starts now and that nobody has chosen: the fallback, if the
+    /// configured one is short of its quota. With a fallback in the settings this takes seconds.
+    pub fn for_next(config: &Config, board: &Board) -> Self {
+        let shortage = quota::shortage(&config.review_for(&board.slug));
+        Self::with_shortage(config, board, shortage)
+    }
+
+    /// The same when it is known already whether the configured Reviewer has a `shortage`.
+    pub fn with_shortage(config: &Config, board: &Board, shortage: Option<Shortage>) -> Self {
+        let settings = config.review_for(&board.slug);
+        let fallback = quota::fallback_of(&settings).filter(|_| shortage.is_some());
+        let instead_of = shortage.filter(|_| fallback.is_some());
+        Self {
+            instead_of,
+            ..Self::from_config(config, board, fallback.map(str::to_string))
         }
     }
 }
@@ -1013,6 +1036,11 @@ pub fn request_review(
         .as_deref()
         .and_then(|_| started_base_branch(repo, item, options.base_branch.as_deref()).ok());
     let herdr = Herdr::new();
+    // Whoever has not chosen the agent has to know that it is not the one of the settings.
+    let fallback = |reviewer: &str| {
+        let shortage = options.instead_of.as_ref()?;
+        Some(shortage.fallback(reviewer, &options.agent_kind))
+    };
     let token = agent_token();
     let mut record = ReviewRecord::load(store, item)?;
     // Only in the item's own checkout. One that items share may hold another item's
@@ -1034,12 +1062,14 @@ pub fn request_review(
             base_branch.as_deref(),
             options,
         );
+        let agent_name = agent_name_base("review", board, item);
         return Ok(StartOutcome {
             key: item.key.clone(),
             workspace_id: None,
             tab_id: None,
             pane_id: None,
-            agent_name: agent_name_base("review", board, item),
+            warning: join_warnings([warning, fallback(&agent_name)]),
+            agent_name,
             workspace_label,
             tab_label,
             workspace_mode: effective_mode.as_str().to_string(),
@@ -1052,7 +1082,6 @@ pub fn request_review(
             dry_run: true,
             prompt_error: None,
             earlier_work: None,
-            warning,
             left_open: LeftOpen::default(),
         });
     }
@@ -1120,6 +1149,7 @@ pub fn request_review(
         key: &item.key,
         reviewer_agent: &reviewer_agent,
         agent_kind: &options.agent_kind,
+        instead_of: options.instead_of.as_ref(),
         reviewer_pane: Some(&target.pane_id),
         reviewer_workspace: Some(&target.workspace_id),
         reviewer_tab: target.tab_id.as_deref(),
@@ -1174,6 +1204,7 @@ pub fn request_review(
         workspace_id: Some(target.workspace_id),
         tab_id: target.tab_id,
         pane_id: Some(target.pane_id),
+        warning: join_warnings([warning, fallback(&reviewer_agent), target_warning]),
         agent_name: reviewer_agent,
         workspace_label,
         tab_label,
@@ -1187,7 +1218,6 @@ pub fn request_review(
         dry_run: false,
         prompt_error: None,
         earlier_work: None,
-        warning: join_warnings([warning, target_warning]),
         left_open: LeftOpen::default(),
     })
 }

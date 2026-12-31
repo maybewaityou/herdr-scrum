@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    PATIENCE, fake_herdr, git, git_init, herdr_scrum, link_script, list_agent, with_git,
-    write_config,
+    PATIENCE, fake_herdr, git, git_init, herdr_scrum, link_script, list_agent, path_with_git,
+    with_git, write_config,
 };
 
 pub const AUTO: &str = "[review]\nauto = true\n";
@@ -96,12 +96,23 @@ impl Board {
             .current_dir(&self.project)
             .env("HERDR_PLUGIN_STATE_DIR", self.temp.path().join("state"))
             .env("HERDR_PLUGIN_CONFIG_DIR", self.temp.path().join("config"))
+            .env("PATH", self.path())
             .env("HERDR_SOCKET_PATH", self.socket())
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
             .env_remove("HERDR_PANE_ID")
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
         command
+    }
+
+    /// Where stand-ins for other programs go. They come before all others.
+    pub fn bin(&self) -> PathBuf {
+        self.temp.path().join("bin")
+    }
+
+    fn path(&self) -> String {
+        let path = path_with_git(&std::env::var("PATH").unwrap_or_default());
+        format!("{}:{path}", self.bin().display())
     }
 
     /// The one Herdr server that the commands and the tabs belong to, wherever the tests
@@ -218,6 +229,7 @@ impl Board {
             .args(["-c", &command])
             .current_dir(&self.project)
             .env("HOME", self.temp.path())
+            .env("PATH", self.path())
             .env("HERDR_SOCKET_PATH", self.socket())
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)

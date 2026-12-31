@@ -862,7 +862,10 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         && review.state != ReviewState::Cancelled
     {
         let state = review.state.label();
-        println!("  review:      {state} · {}", review.reviewer_agent);
+        println!("  review:      {state} · {}", review.reviewer());
+        if let Some(shortage) = &review.instead_of {
+            println!("    fallback: {}", shortage.message());
+        }
         if let Some(note) = &review.note {
             println!("{}", indent(note));
         }

@@ -319,6 +319,9 @@ pub struct StartForm {
     /// One item, or every marked one when starting a batch.
     pub item_keys: Vec<String>,
     pub agent_kind: String,
+    /// Who reviews if `agent_kind` is short of its quota. `None` once the human has chosen an
+    /// agent: then that one does, whatever is left.
+    pub fallback: Option<String>,
     pub dry_run: bool,
     pub field: StartField,
     pub mode: StartMode,

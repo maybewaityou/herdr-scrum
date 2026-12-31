@@ -294,7 +294,7 @@ fn the_next_reviewer_gets_every_reason_and_its_suggestions_are_shown() {
     succeeded(board.verdict("approved", note).output().unwrap());
     let shown = board.ok(&["item", "show", "S-1"]);
     let section = format!(
-        "\n  review:      agent approved · {REVIEWER}\n    All resolved.\n    Suggestions:\n    \
+        "\n  review:      agent approved · {REVIEWER} (claude)\n    All resolved.\n    Suggestions:\n    \
          - a shorter name for `retry`\n"
     );
     assert!(shown.contains(&section), "{shown}");

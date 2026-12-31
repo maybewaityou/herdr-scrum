@@ -3839,6 +3839,10 @@ pub(super) mod tests {
             (AutoReviewStep::Checking, None),
             (AutoReviewStep::Asking, Some("    starting a Reviewer")),
             (AutoReviewStep::Reviewing, None),
+            (
+                AutoReviewStep::CheckingQuota,
+                Some("    checking the quota"),
+            ),
             (AutoReviewStep::Returning, Some("    returning for Rework")),
             (AutoReviewStep::Accepting, Some("    accepting")),
             (AutoReviewStep::Approved, None),
