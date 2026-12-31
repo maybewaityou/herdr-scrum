@@ -13,13 +13,13 @@ use super::view::{BoardColumn, Modal, SprintView};
 use super::{App, KeyAction, Keymap};
 use crate::config::Config;
 use crate::domain::Incoming;
-use crate::domain::Status;
 use crate::domain::dispatch::{NewDispatch, StartPayload};
+use crate::domain::{NewItem, ReviewVerdict, Status};
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::joined_boards::tests::{Joining, facts};
 use crate::service::live_connection::LiveState;
 use crate::store::migrations::SCHEMA_VERSION;
-use crate::store::{NewReport, ReorderTarget, Store};
+use crate::store::{EntryVerdicts, NewReport, NewReview, ReorderTarget, Store};
 use crate::test_dispatch::TestDispatch;
 use crate::test_script::write_script;
 use crate::tui::ui;
@@ -684,6 +684,156 @@ fn a_column_of_the_copy_expands_like_any_other() {
     assert_eq!(app.view.expanded_column(), None);
     assert!(!app.should_quit);
     assert!(app.view.joined.is_some());
+}
+
+/// What an expanded card shows on the board of another Machine comes from its copy, and
+/// what the copy does not have is left out.
+#[test]
+fn an_expanded_card_on_the_copy_shows_what_the_board_has_and_nothing_more() {
+    let mut both = Joining::new();
+    let board = both.demo.id;
+    let store = &mut both.mac.store;
+    let blocker = store
+        .create_item(board, &sample_new_item("open blocker"), None)
+        .expect("blocker");
+    let described = store
+        .create_item(
+            board,
+            &NewItem {
+                description: Some("Read **me** first".to_string()),
+                labels: vec!["ui".to_string()],
+                ..sample_new_item("on the copy")
+            },
+            None,
+        )
+        .expect("item");
+    store
+        .move_item(board, &described.key, Status::Ready)
+        .unwrap();
+    store
+        .add_dependency(board, &described.key, &blocker.key)
+        .unwrap();
+    let blocked = store
+        .create_item(board, &sample_new_item("blocked on mac"), None)
+        .expect("blocked");
+    for status in [Status::Ready, Status::InProgress] {
+        store.move_item(board, &blocked.key, status).unwrap();
+    }
+    store
+        .block_item(board, &blocked.key, Some("waiting on call"), None)
+        .unwrap();
+    let reviewed = store
+        .create_item(board, &sample_new_item("reviewed on mac"), None)
+        .expect("reviewed");
+    for status in [Status::Ready, Status::InProgress, Status::Review] {
+        store.move_item(board, &reviewed.key, status).unwrap();
+    }
+    store
+        .report_completion(board, &reviewed.key, "Report **text**", None)
+        .unwrap();
+    store
+        .start_review(NewReview {
+            board_id: board,
+            key: &reviewed.key,
+            reviewer_agent: "reviewer-on-mac",
+            agent_kind: "claude",
+            reviewer_pane: None,
+            reviewer_workspace: None,
+            reviewer_tab: None,
+            token: "token",
+            base_ref: None,
+            head_ref: None,
+            commit: None,
+            auto_review: None,
+            settled: &[],
+        })
+        .unwrap();
+    store
+        .finish_review(
+            board,
+            &reviewed.key,
+            ReviewVerdict::Rejected,
+            Some("Missing **tests**"),
+            "token",
+            false,
+            EntryVerdicts::default(),
+        )
+        .unwrap();
+    let done = store
+        .create_item(board, &sample_new_item("done on mac"), None)
+        .expect("done");
+    for status in [Status::Ready, Status::InProgress, Status::Review] {
+        store.move_item(board, &done.key, status).unwrap();
+    }
+    store
+        .report_completion(board, &done.key, "Shipped **it**", None)
+        .unwrap();
+    store.move_item(board, &done.key, Status::Done).unwrap();
+    both.check_in();
+
+    let mut app = open_here(&both, Config::default());
+    assert!(app.is_joined());
+    let more = |app: &App, key: &str| {
+        let item = app.view.items.iter().find(|it| it.key == key).expect(key);
+        app.view
+            .card_more
+            .get(&item.id)
+            .cloned()
+            .expect("card more")
+    };
+    let described_more = more(&app, &described.key);
+    assert_eq!(described_more.description.as_deref(), Some("Read me first"));
+    assert_eq!(described_more.labels.as_deref(), Some("ui"));
+    assert_eq!(
+        described_more.waits_for.as_deref(),
+        Some(blocker.key.as_str())
+    );
+    let blocked_more = more(&app, &blocked.key);
+    assert_eq!(
+        blocked_more
+            .blocked
+            .as_ref()
+            .map(|reason| reason.note.as_str()),
+        Some("waiting on call")
+    );
+    let reviewed_more = more(&app, &reviewed.key);
+    assert_eq!(reviewed_more.report.as_deref(), Some("Report text"));
+    assert_eq!(reviewed_more.review.as_deref(), Some("Missing tests"));
+    let done_more = more(&app, &done.key);
+    assert_eq!(done_more.report.as_deref(), Some("Shipped it"));
+    assert_eq!(done_more.review, None);
+    assert_eq!(done_more.blocked, None);
+
+    // The expanded cards of the copy say the same.
+    app.select_item(&described.key);
+    let column = app.view.selected_col;
+    app.view.expand_column(column);
+    let text = shown(&app);
+    assert!(text.contains("description: Read me first"), "{text}");
+    assert!(
+        text.contains(&format!("waits for: {}", blocker.key)),
+        "{text}"
+    );
+    app.view.collapse_columns();
+    app.select_item(&blocked.key);
+    app.view.expand_column(app.view.selected_col);
+    let text = shown(&app);
+    assert!(text.contains("blocked: waiting on call"), "{text}");
+    app.view.collapse_columns();
+    app.select_item(&reviewed.key);
+    app.view.expand_column(app.view.selected_col);
+    let text = shown(&app);
+    assert!(text.contains("report: Report text"), "{text}");
+    assert!(text.contains("review: Missing tests"), "{text}");
+
+    // An item without any of it has no extra rows.
+    app.view.collapse_columns();
+    app.select_item(&blocker.key);
+    app.view.expand_column(app.view.selected_col);
+    let text = shown(&app);
+    assert!(!text.contains("description:"), "{text}");
+    assert!(!text.contains("labels:"), "{text}");
+    assert!(!text.contains("waits for:"), "{text}");
 }
 
 /// The ids of the Main Machine's Herdr may exist here too. Focus asks that machine instead of

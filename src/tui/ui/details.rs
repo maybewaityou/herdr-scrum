@@ -744,7 +744,7 @@ fn format_time(at: Timestamp) -> String {
 }
 
 /// Show stored RFC 3339 timestamps in the reader's local time zone.
-fn format_timestamp(value: &str) -> String {
+pub(super) fn format_timestamp(value: &str) -> String {
     value
         .parse::<Timestamp>()
         .map(format_time)

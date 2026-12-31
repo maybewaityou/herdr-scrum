@@ -262,7 +262,7 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                 (
                     "{} / {} / {}",
                     &[ToggleCancelled, ToggleArchived, ToggleExpand],
-                    "show / hide Cancelled / Archived, expand a column",
+                    "show/hide Cancelled / Archived, expand a column for more",
                 ),
                 (
                     "{} / {}",
