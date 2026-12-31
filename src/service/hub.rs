@@ -223,6 +223,7 @@ pub fn connect(store: &mut Store, text: &str) -> anyhow::Result<Connection> {
     // What was wrong with the token before is over.
     live_connection::forget(store);
     store.connect_hub(&me.machine_id, &me.name, me.can_invite, &machines)?;
+    store.record_clock(me.clock_ahead)?;
     Ok(Connection {
         link: store.hub()?.context("the connection was just recorded")?,
         is_stranger,
@@ -459,6 +460,7 @@ pub(super) fn check_in_with(
                 // The connection has just ended, or is another one now.
                 return Ok(None);
             }
+            store.record_clock(me.clock_ahead)?;
             let mut exchange = Exchange::new(store, &hub, &credentials, id, config, handler)?;
             // Messages do not wait for copies. What is wrong with one of these does not keep
             // the others from being done.
@@ -545,6 +547,7 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
         Ok((me, machines)) => {
             // Not only an update: `connect` may have failed after it had written the file.
             store.connect_hub(&me.machine_id, &me.name, me.can_invite, &machines)?;
+            store.record_clock(me.clock_ahead)?;
             (None, Some(me.clock_ahead))
         }
         Err(error) => {

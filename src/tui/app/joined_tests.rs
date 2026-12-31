@@ -6,18 +6,21 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::test_support::*;
 use super::view::{Modal, SprintView};
 use super::{App, KeyAction, Keymap};
 use crate::config::Config;
+use crate::domain::Incoming;
 use crate::domain::Status;
+use crate::domain::dispatch::{NewDispatch, StartPayload};
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::joined_boards::tests::{Joining, facts};
 use crate::service::live_connection::LiveState;
 use crate::store::migrations::SCHEMA_VERSION;
 use crate::store::{NewReport, ReorderTarget, Store};
+use crate::test_dispatch::TestDispatch;
 use crate::test_script::write_script;
 use crate::tui::ui;
 
@@ -268,7 +271,11 @@ const REFUSED: [&str; 2] = ["main machine mac", "主机 mac 上"];
 /// what it does here, and is pressed by this. So is every other key, in every overlay.
 #[test]
 fn no_key_changes_the_board_of_another_machine() {
-    let busy = Busy::new();
+    let mut busy = Busy::new();
+    // Focus would send a request to the Main Machine, which this computer writes down.
+    let hours = SignedDuration::from_hours(3);
+    busy.both.hub.last_seen("mac", hours);
+    busy.both.mini.check_in().expect("check in");
     let mut app = open_here(&busy.both, Config::default());
     assert_eq!(titles(&app), ["later", "next", "now", "over", "read"]);
     let files = busy.files();
@@ -290,8 +297,14 @@ fn no_key_changes_the_board_of_another_machine() {
                 assert_only_shown(&app, &what);
                 let said = app.view.status.to_string();
                 let is_refused = app.view.status_is_error && said.contains(REFUSED[0]);
-                assert_eq!(is_refused, !action.only_shows(), "{what}: {said}");
-                if !action.only_shows() {
+                // Focus only says where the agent is; it changes nothing.
+                let is_focus = matches!(action, KeyAction::Focus);
+                assert_eq!(
+                    is_refused,
+                    !action.only_shows() && !is_focus,
+                    "{what}: {said}"
+                );
+                if !action.only_shows() && !is_focus {
                     assert_eq!(app.view.active_modal(), None, "{what}");
                     assert!(!app.reload_requested, "{what}");
                 }
@@ -628,4 +641,130 @@ fn the_list_of_boards_has_the_numbers_of_the_copy_and_goes_there_and_back() {
         .find(|it| it.key == "S-2")
         .expect("S-2");
     assert_eq!(started.status, Status::InProgress);
+}
+
+/// The ids of the Main Machine's Herdr may exist here too. Focus asks that machine instead of
+/// going to them.
+#[test]
+fn f_on_a_copy_asks_the_machine_that_the_agent_is_on() {
+    let mut both = Joining::new();
+    let board = both.demo.id;
+    let item = both
+        .mac
+        .store
+        .create_item(board, &sample_new_item("on mac"), None)
+        .expect("item");
+    let key = item.key.clone();
+    both.mac
+        .store
+        .move_item(board, &key, Status::Ready)
+        .expect("ready");
+    both.mac
+        .store
+        .start_item_link(board, &key, "w1", "w1:p1", Some("w1:t1"), "mac-dev")
+        .expect("start");
+    both.check_in();
+    let log = both.mini.dir.path().join("calls");
+    let script = format!(
+        "echo \"$*\" >> '{}'\necho '{{\"result\":{{\"agents\":[]}}}}'",
+        log.display()
+    );
+    herdr_running(both.mini.dir.path(), &script);
+    let mut app = open_here(&both, Config::default());
+    app.select_item(&key);
+    press(&mut app, KeyCode::Char('f'));
+    let asking = format!("asking mac to show the agent of {key}…");
+    assert_eq!(app.view.status.to_string(), asking);
+    assert!(!app.view.status_is_error);
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    assert!(!calls.contains("focus"), "{calls}");
+}
+
+/// A Dispatch that came to this computer is followed to its agent here.
+#[test]
+fn f_on_a_copy_jumps_to_the_agent_that_works_here() {
+    let mut both = Joining::new();
+    let board = both.demo.id;
+    let item = both
+        .mac
+        .store
+        .create_item(board, &sample_new_item("here"), None)
+        .expect("item");
+    let key = item.key.clone();
+    both.mac
+        .store
+        .move_item(board, &key, Status::Ready)
+        .expect("ready");
+    let start: StartPayload = serde_json::from_value(
+        TestDispatch {
+            key: key.clone(),
+            ..TestDispatch::default()
+        }
+        .start(),
+    )
+    .expect("a start");
+    let dispatch = both
+        .mac
+        .store
+        .in_one_transaction(|handling| {
+            let dispatch = handling.dispatch(NewDispatch {
+                board_id: board,
+                machine: "mini",
+                start: &start,
+                file: None,
+                replaces: None,
+                turn: None,
+            })?;
+            handling.agent_has_started(&dispatch, "mini-dev")?;
+            Ok(dispatch)
+        })
+        .expect("dispatch");
+    let message = Incoming {
+        id: dispatch.id.clone(),
+        board: both.joined.hub_id.clone(),
+        from: both.joined.main_machine_id.clone(),
+        kind: "start".to_string(),
+        sent_at: "2026-12-31T00:00:00Z".to_string(),
+        payload: serde_json::to_value(&start).expect("json"),
+        ..Incoming::default()
+    };
+    both.mini
+        .store
+        .in_one_transaction(|handling| {
+            let received = handling.receive_start(&message)?.expect("start");
+            handling.have_started(both.joined.board_id, &received)
+        })
+        .expect("receive");
+    both.mini
+        .store
+        .start_item_link(
+            both.joined.board_id,
+            &key,
+            "w2",
+            "w2:p1",
+            Some("w2:t1"),
+            "mini-dev",
+        )
+        .expect("link here");
+    both.check_in();
+    let log = both.mini.dir.path().join("calls");
+    let script = format!(
+        r#"echo "$*" >> '{}'
+case "$1 $2" in
+  "agent focus") echo '{{"result":{{}}}}' ;;
+  *) echo '{{"result":{{"agents":[]}}}}' ;;
+esac"#,
+        log.display()
+    );
+    herdr_running(both.mini.dir.path(), &script);
+    let mut app = open_here(&both, Config::default());
+    app.select_item(&key);
+    press(&mut app, KeyCode::Char('f'));
+    assert!(!app.view.status_is_error, "{}", app.view.status);
+    assert_eq!(said(&app), format!("focused agent mini-dev of {key}"));
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        calls.lines().any(|line| line == "agent focus mini-dev"),
+        "{calls}"
+    );
 }

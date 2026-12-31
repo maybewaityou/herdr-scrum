@@ -48,6 +48,20 @@ impl Item {
         }
     }
 
+    /// The same on a board with Automatic Review and no Definition of Done check commands.
+    fn without_checks() -> Self {
+        let board = Board::with_an_item("");
+        board.configure(&format!("{AUTO}{WORKTREE}"));
+        board.ok(&["item", "start", "S-1", "--agent", "claude"]);
+        let checkout = checkout(&board);
+        let commit = commit(&checkout, "ok");
+        Self {
+            board,
+            checkout,
+            commit,
+        }
+    }
+
     fn lose_worktree(&self, how: Lost) {
         match how {
             Lost::Removed => {
@@ -311,6 +325,23 @@ fn automatic_review_continues_when_the_deleted_worktree_is_created_again() {
     succeeded(board.run_tab());
     assert_eq!(board.step(), "reviewing");
     assert_eq!(ran(board), [canonical(&item.checkout)]);
+}
+
+#[test]
+fn automatic_review_without_checks_warns_when_the_worktree_is_created_again() {
+    let item = Item::without_checks();
+    let board = &item.board;
+    fs::write(item.checkout.join("draft"), "wip").expect("write");
+    item.lose_worktree(Lost::Deleted);
+
+    let output = board.run(&["item", "move", "S-1", "review", "--summary", "it works"]);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    succeeded(output);
+    assert_recreated_warning(&stderr, "S-1", &item.checkout);
+    assert_eq!(board.step(), "asking");
+    assert_eq!(git(&item.checkout, &["branch", "--show-current"]), BRANCH);
+    assert_eq!(git(&item.checkout, &["rev-parse", "HEAD"]), item.commit);
+    assert!(!item.checkout.join("draft").exists());
 }
 
 #[test]

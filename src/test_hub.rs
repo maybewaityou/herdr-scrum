@@ -1555,19 +1555,67 @@ impl State {
                 return refused(412, "FILE_INCOMPLETE");
             }
         }
+        if !self.is_as_agreed(&message, board.main == message.from) {
+            return refused(400, "NOT_AS_IN_THE_PROTOCOL");
+        }
         if message.kind == "agent"
             && let Err(problem) = self.check_agent(&message)
         {
             eprintln!("{problem}: {}", message.payload);
-            return refused(400, "BAD_REQUEST");
+            return refused(400, "NOT_AS_IN_THE_PROTOCOL");
         }
         self.put_message(message);
         Ok(Value::Null)
     }
 
-    /// Whether an `agent` message says what the protocol lets it say. A real Hub does not read
-    /// it, but the machine that gets it would only pass over what is wrong, and no test would
-    /// notice.
+    /// Whether a message that is about showing an agent (`focus` and its answers) is as the protocol
+    /// says. A real Hub does not look into the messages. Here a test notices what the other version
+    /// of a computer would not understand.
+    fn is_as_agreed(&self, message: &Message, is_from_main: bool) -> bool {
+        let kind = &*message.kind;
+        if !matches!(kind, "focus" | "focused" | "not_focused") {
+            return true;
+        }
+        let Ok(payload) = serde_json::from_str::<Value>(&message.payload) else {
+            return false;
+        };
+        let is_text = |name: &str| payload[name].is_string();
+        // Only the Main Machine knows the Dispatch when it asks, and gets it back.
+        let has_dispatch = is_from_main == (kind == "focus");
+        let dispatch = &payload["dispatch"];
+        let is_dispatch = if has_dispatch {
+            dispatch.is_string()
+        } else {
+            dispatch.is_null()
+        };
+        if message.file.is_some() || payload["format"] != 1 || !is_text("key") || !is_dispatch {
+            return false;
+        }
+        if kind == "focus" {
+            let until = payload["expires_at"].as_str().map(str::parse::<Timestamp>);
+            // The clocks are compared to within the time that a request takes.
+            let longest = self.now() + SignedDuration::from_secs(32);
+            return until.is_some_and(|until| until.is_ok_and(|until| until <= longest));
+        }
+        let asked = self.messages.iter().find(|it| payload["message"] == *it.id);
+        let is_answer = asked.is_some_and(|asked| {
+            let about = serde_json::from_str::<Value>(&asked.payload).unwrap_or_default();
+            asked.kind == "focus"
+                && (&asked.from, &asked.to) == (&message.to, &message.from)
+                && ["key", "dispatch"]
+                    .iter()
+                    .all(|name| about[name] == payload[name])
+        });
+        let is_told_why = is_text("code") && is_text("reason");
+        is_answer
+            && match kind {
+                "focused" => is_text("machine") && payload.get("code").is_none(),
+                _ => is_told_why && (is_text("machine") || payload["machine"].is_null()),
+            }
+    }
+
+    /// Whether an `agent` message says what the protocol lets it say. The machine that
+    /// gets it would only pass over what is wrong, and no test would notice.
     fn check_agent(&self, message: &Message) -> Result<(), &'static str> {
         let payload = message.contents();
         let fields = payload.as_object().ok_or("it is no object")?;

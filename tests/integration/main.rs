@@ -35,6 +35,7 @@ mod excluded_machines;
 mod facilitator;
 mod finalize;
 mod focus;
+mod focus_elsewhere;
 mod follow_ups;
 mod gone_worktree;
 mod hub;
