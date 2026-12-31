@@ -10,16 +10,16 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-use super::agents::{is_own_agent, other_server, round_on_this_server, round_server, this_server};
+use super::agents::{
+    end_approval_wait, has_got_approval, other_server, round_on_this_server, round_server,
+    this_server,
+};
 use super::dispatches::open_dispatch;
 use super::error::StoreError;
 use super::goals::insert_dod_check;
 use super::items::query_item;
-use super::transitions::apply_transition;
 use super::{Store, now_rfc3339};
-use crate::domain::{
-    AGENT_WORKING, BlockedBy, CheckRound, CheckState, DodCheckResult, EventKind, Item, Status,
-};
+use crate::domain::{CheckRound, CheckState, DodCheckResult, EventKind, Item, Status};
 
 const CHECK_COLUMNS: &str = "c.id, c.item_id, c.state, c.requested_at, c.opened_at, \
                              c.workspace_id, c.tab_id, c.head_commit, c.note, c.finished_at";
@@ -92,12 +92,9 @@ fn guard_checkable(
         let (key, machine) = (item.key.clone(), dispatch.machine);
         return Err(StoreError::CheckedElsewhere { key, machine });
     }
-    // An agent may need approval to run `item check`, and has it by the time the
-    // command runs, as in `block_item`.
-    let was_approved = item.status == Status::Blocked
-        && item.blocked_by == Some(BlockedBy::Agent)
-        && is_own_agent(item, caller_pane);
-    if was_approved || matches!(item.status, Status::InProgress | Status::Review) {
+    if has_got_approval(item, caller_pane)
+        || matches!(item.status, Status::InProgress | Status::Review)
+    {
         return Ok(());
     }
     Err(StoreError::ItemNotCheckable {
@@ -193,16 +190,13 @@ impl Store {
         caller_pane: Option<&str>,
     ) -> Result<CheckRound, StoreError> {
         let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
+        let mut item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if item.archived_at.is_some() {
             return Err(StoreError::ItemArchived(item.key));
         }
         guard_checkable(&tx, &item, caller_pane)?;
-        if item.status == Status::Blocked {
-            let (to, kind) = (Status::InProgress, EventKind::AgentSync);
-            apply_transition(&tx, &item, to, None, kind, Some(AGENT_WORKING))?;
-        }
+        end_approval_wait(&tx, &mut item)?;
         let round = request_check(&tx, item.id, None)?;
         tx.commit()?;
         Ok(round)

@@ -1830,8 +1830,16 @@ fn unblock(args: ItemUnblockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
 fn steps(args: ItemStepsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
-    let (board, _) = resolve_board_of(&mut store, ctx, &args.key)?;
-    let item = report_steps(&mut store, &board, &args.key, args.steps)?;
+    let (board, config) = resolve_board_of(&mut store, ctx, &args.key)?;
+    let caller = own_pane_id();
+    let item = report_steps(
+        &mut store,
+        &board,
+        config.as_ref(),
+        &args.key,
+        args.steps,
+        caller.as_deref(),
+    )?;
 
     if args.json {
         let reported = serde_json::json!({ "key": item.key, "steps": args.steps });

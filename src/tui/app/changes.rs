@@ -222,7 +222,7 @@ mod tests {
         move_to(&mut app, Status::InProgress);
         assert_eq!(bar(&mut app), ProgressBar::Unknown);
         let steps = Steps { done: 3, total: 5 };
-        let reported = app.store.report_steps(app.board.id, "S-1", steps);
+        let reported = app.store.report_steps(app.board.id, "S-1", steps, None);
         reported.expect("report");
         assert_eq!(bar(&mut app), ProgressBar::Done { done: 3, total: 5 });
         assert!(app.view.stages.is_empty() && app.view.commits.is_empty());
