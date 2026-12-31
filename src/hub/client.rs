@@ -217,6 +217,7 @@ impl Hub {
                 program_version: machine.program_version.as_deref().map(plain),
                 last_seen_at: last_seen_at.transpose().map_err(not_understood)?,
                 online: machine.online,
+                is_live: machine.live,
                 without_live_since: (machine.online && machine.live == Some(false)).then_some(now),
                 ..Machine::default()
             })

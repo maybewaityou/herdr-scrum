@@ -357,9 +357,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   signed is not used. One from a newer herdr-scrum is not opened, and the board names both
   versions. The database moves to schema v40. Boards that are not joined work as before.
 - Commands that read a joined board, such as `item list` and `item show`, and `boards` get its
-  newest copy first, whether or not the board is open there. The first one in a while waits up
-  to 3 seconds for the main machine to make one. On stderr they say that the board is up to date,
-  or from when it is and why there may be newer changes, such as `mac has been offline for 5m`.
+  newest copy first, whether or not the board is open there. They wait up to 3 seconds for the
+  main machine to make or confirm one. On stderr they say that the board is up to date, or from
+  when it is and why there may be newer changes, such as `mac has been offline for 5m`.
   They do not wait for a main machine that is offline or a hub that is out of reach. Output with
   `--json` stays the same, and commands on other boards send no requests.
 - A computer that has joined a board starts agents for the items that the main machine
@@ -586,6 +586,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- On a narrow card, such as at 80 columns with a three-digit key, the difficulty mark now
+  gives way to the priority when both do not fit on the first line. Where the priority fits
+  next to the mark, or where not even the mark's space is enough for the priority, the card
+  looks as before. The key is never cut, and `✓`, `⛓` and `◎` keep their order.
+- A card in Review says right below what needs you what it does or waits for now, such as
+  `merge queue · 2 ahead`, `check queue · 2 ahead`, `finalizing`, `reviewing` or `checking`,
+  before the bar and the rest of the card, so it stays visible when a column cuts the card
+  off. Completed stages such as `checks passed` stay at the end. A card in the Merge Queue no
+  longer repeats that its agent is `idle`, nor does a Review card in the Check Queue repeat
+  that it is `queued`. In a narrow column `merge queue · 2 ahead` becomes `merge · 2 ahead`
+  and then `merge +2`, and `check queue · 2 ahead` becomes `check · 2 ahead` and then
+  `check +2`, without cutting the number. Both queues have the same readable colour.
 - An item goes to Blocked for as long as one of its agents waits for an approval or an answer,
   also from Review: its Developer Agent, its Reviewer or its Finalizer, here or on another
   machine. The card says which one waits and which key leads there, and once you have answered,
@@ -873,6 +885,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The board quits by itself when its terminal is gone, for example because the window was closed
+  or SSH lost the connection. If the system did not tell it with a signal, it stayed and kept a
+  processor core busy until somebody killed it. If the system did, it died at once, without
+  tidying up. Now both end like `q`, within seconds. An open editor is told to end as well, and
+  what it has written is saved or kept for the next edit. The planner no longer goes on after
+  the board has ended, also after `q`.
 - An agent that runs `item check` and had to get approval for it no longer leaves the badges
   of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
   found nothing to change and left the badges as they were; the command now refreshes them
@@ -1327,6 +1345,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   answer in time.
 - A command that reads a joined board no longer calls it up to date when its three seconds are
   over while the newest copy is still on its way. It says now that the copy takes longer.
+- A command that reads a joined board only calls it up to date once the main machine has said so.
+  Until now it concluded that from three seconds without a new copy, which was wrong when the main
+  machine was busy or could not send its copy. The main machine confirms about every two seconds
+  that the last copy is still the newest, as long as somebody looks at the board. So a command
+  goes on as soon as it has heard that instead of waiting for three seconds, but also waits for it
+  if another command has just run. If the main machine is too busy to answer, the command says so,
+  and no longer that it has no live connection. This needs the new version on both computers and on
+  the hub; with an older one, all is as before.
+- A main machine sends the newest copy of a shared board again if the hub has lost it, for example
+  after a backup of the hub was restored. Until now it did so only after the next change.
 - Changes to a large shared board reach the other machines within seconds. Now and then they
   took up to a minute, because the main machine waited for machines with a slow connection. These
   now finish the copy that they are getting and go on with the newest, also if one takes several

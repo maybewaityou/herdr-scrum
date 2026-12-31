@@ -21,11 +21,13 @@ use crate::commands::context::{Ctx, current_cwd, resolve_board_silently, resolve
 use crate::config::home_dir;
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
+use crate::process;
 use crate::service::{
     BoardPane, RepoBoard, change_board_in_pane, edit_config_interactive, edit_item_interactive,
     edit_text_interactive, give_up_board_in_pane, leave_board_pane, show_board_pane,
 };
 use crate::store::Store;
+use crate::terminal;
 use crate::tui::app::App;
 use crate::tui::input::Input;
 use crate::tui::ui::{self, status_text};
@@ -67,6 +69,8 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ));
     }
 
+    terminal::watch().context("failed to watch the terminal")?;
+    process::have_helpers_end_with_us();
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = screen();
     enter_screen(&mut stdout, mouse).context("failed to enter alternate screen")?;
@@ -80,12 +84,18 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut terminal = Terminal::new(backend).context("failed to create terminal")?;
     let result = run_loop(&mut terminal, &mut app, &mut input, refresh, mouse);
 
+    process::end_helpers();
     if let Some(pane) = own_pane_id() {
         leave_board_pane(&Herdr::new(), &pane);
     }
-    suspend_terminal(&mut terminal, &mut input)?;
-
-    result
+    let suspended = suspend_terminal(&mut terminal, &mut input);
+    if terminal::is_gone() {
+        // Whatever failed did so because of that, and nobody is there to read it. ratatui would
+        // still try to say that it cannot show the cursor, and panic.
+        std::mem::forget(terminal);
+        return Ok(());
+    }
+    suspended.and(result)
 }
 
 /// What the board draws on. Unlike a command, it has nothing left to do without that.
@@ -156,7 +166,7 @@ fn run_loop(
     let mut changed = true;
     // Where the mouse is means something only on what was drawn last.
     let mut screen = Rect::default();
-    loop {
+    while !terminal::is_gone() {
         // First, because the results are about boards as well.
         changed |= app.notice_deleted_boards();
         // Fold in any background start results before drawing: the form was

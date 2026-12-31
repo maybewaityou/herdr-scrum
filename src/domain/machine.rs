@@ -39,6 +39,9 @@ pub struct Machine {
     pub program_version: Option<String>,
     pub last_seen_at: Option<Timestamp>,
     pub online: bool,
+    /// Whether it has a Live Connection. `None` if the Hub does not say it, and also in the list
+    /// that was recorded: this is only certain right after the Hub was asked.
+    pub is_live: Option<bool>,
     /// Since when it has been online without a Live Connection, as far as this computer has
     /// heard. `None` also if the Hub does not say whether it has one.
     pub without_live_since: Option<Timestamp>,
@@ -116,6 +119,7 @@ impl HubLink {
     ) -> bool {
         let without_time = |machine: &Machine| Machine {
             last_seen_at: machine.last_seen_at.filter(|_| !machine.online),
+            is_live: None,
             without_live_since: machine.without_live_since.map(|_| Timestamp::UNIX_EPOCH),
             away: None,
             absence: None,

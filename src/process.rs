@@ -12,7 +12,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, getpgrp, getpid, kill_process_group, waitid,
+};
 
 /// Like [`Command::spawn`], but only one process is started at a time.
 ///
@@ -128,6 +130,56 @@ pub fn start_detached(command: &mut Command) -> io::Result<()> {
     Ok(())
 }
 
+/// The processes that only work for this one: nobody else gets what they find out.
+enum Helpers {
+    /// They are left alone. In a command, Ctrl-C ends them as well.
+    LeftAlone,
+    /// They end with this process, by [`end_helpers`]. Each has a process group of its own.
+    EndWithUs(Vec<Pid>),
+    /// That has happened, and no more are started.
+    Ended,
+}
+
+static HELPERS: Mutex<Helpers> = Mutex::new(Helpers::LeftAlone);
+
+fn helpers() -> MutexGuard<'static, Helpers> {
+    HELPERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whoever calls this also has to call [`end_helpers`] at the end.
+pub fn have_helpers_end_with_us() {
+    *helpers() = Helpers::EndWithUs(Vec::new());
+}
+
+/// Tell what [`output_of_helper`] still runs to end, without waiting for that.
+pub fn end_helpers() {
+    let mut helpers = helpers();
+    if let Helpers::EndWithUs(running) = &*helpers {
+        // They are only taken off the list, not waited for, until this lets go of it. So
+        // nobody else can have got their ids.
+        running.iter().copied().for_each(end_group);
+        *helpers = Helpers::Ended;
+    }
+}
+
+/// Like [`output_within`], for a `command` that does nothing but answer, such as the planner.
+/// The answer is of no use to anybody once this process has ended.
+pub fn output_of_helper(command: &mut Command, limit: Duration) -> io::Result<Option<Output>> {
+    outcome(limit, || {
+        let mut helpers = helpers();
+        match &mut *helpers {
+            Helpers::LeftAlone => Running::spawn(captured(command)),
+            Helpers::EndWithUs(running) => {
+                let mut helper = Running::spawn(captured(command).process_group(0))?;
+                helper.is_helper = true;
+                running.push(Pid::from_child(&helper.child));
+                Ok(helper)
+            }
+            Helpers::Ended => Err(io::Error::other("herdr-scrum is about to end")),
+        }
+    })
+}
+
 /// A child process that can be waited for with a limit, which [`Child`] cannot do.
 ///
 /// The system wakes a thread when the process ends. Asking again and again would either
@@ -138,6 +190,8 @@ pub struct Running {
     child: Child,
     /// Gets one message, once the process has ended. `None` after that.
     ended: Option<Receiver<io::Result<()>>>,
+    /// Whether it is on the list of [`Helpers`].
+    is_helper: bool,
 }
 
 impl Running {
@@ -156,6 +210,7 @@ impl Running {
         Ok(Self {
             child,
             ended: Some(ended),
+            is_helper: false,
         })
     }
 
@@ -182,7 +237,7 @@ impl Running {
             // Without a message the thread is gone, and there is nothing to wait for.
             end.unwrap_or(Ok(()))?;
         }
-        self.child.wait().map(Some)
+        self.give_up_id().map(Some)
     }
 
     /// Wait without a limit.
@@ -192,6 +247,17 @@ impl Running {
         // The thread has to be done with the process id before that is given up.
         if let Some(ended) = self.ended.take() {
             let _ = ended.recv();
+        }
+        self.give_up_id()
+    }
+
+    /// The exit status of the process, which has ended. Others can get its id from now on.
+    fn give_up_id(&mut self) -> io::Result<ExitStatus> {
+        if std::mem::take(&mut self.is_helper)
+            && let Helpers::EndWithUs(running) = &mut *helpers()
+        {
+            let pid = Pid::from_child(&self.child);
+            running.retain(|it| *it != pid);
         }
         self.child.wait()
     }
@@ -224,6 +290,17 @@ pub fn end_group(group: Pid) {
     }
 }
 
+/// Tell all that this process has started that its terminal is gone, except for what has a
+/// process group of its own. The system does the same when the first process of a terminal ends.
+/// This process gets the signal as well, so it has to [`watch`](crate::terminal::watch).
+pub fn hang_up_own_group() {
+    let own = getpid();
+    // Otherwise whoever has started this process is in the group.
+    if getpgrp() == own {
+        let _ = kill_process_group(own, Signal::HUP);
+    }
+}
+
 /// The same for a group that does not want to end.
 pub fn kill_group(group: Pid) {
     let _ = kill_process_group(group, Signal::KILL);
@@ -235,12 +312,22 @@ pub fn kill_group(group: Pid) {
 /// If it leaves a process behind that still has its output open, the output is only
 /// complete when that one closes it. This waits for that, and the limit does not count.
 pub fn output_within(command: &mut Command, limit: Duration) -> io::Result<Option<Output>> {
-    let mut running = Running::spawn(
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
-    )?;
+    outcome(limit, || Running::spawn(captured(command)))
+}
+
+fn captured(command: &mut Command) -> &mut Command {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+}
+
+/// See [`output_within`]. `spawn` starts a command that is [`captured`].
+fn outcome(
+    limit: Duration,
+    spawn: impl FnOnce() -> io::Result<Running>,
+) -> io::Result<Option<Output>> {
+    let mut running = spawn()?;
     // Both at once and while it runs: a process that fills a pipe stops until somebody
     // reads it.
     let stdout = read_in_background(running.child.stdout.take());

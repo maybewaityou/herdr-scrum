@@ -9,8 +9,8 @@ use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use rustix::io::ioctl_fionread;
-use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
+
+use crate::terminal;
 
 /// Red, green and blue.
 pub type Rgb = (u8, u8, u8);
@@ -27,6 +27,9 @@ const PATIENCE: Duration = Duration::from_millis(120);
 /// For how long after the question the terminal is not handed on without an answer:
 /// it would end up in whatever runs there next.
 const HANDOVER: Duration = Duration::from_secs(1);
+/// For how long crossterm looks for an event at least. With no time at all, it does not even
+/// say what it has read already.
+const LOOK: Duration = Duration::from_millis(10);
 
 /// When an event came, as far as the board can tell. The terminal keeps what comes while
 /// the board is busy, for example with a reload.
@@ -91,7 +94,7 @@ impl Input {
     }
 
     fn wait_for_answer(&mut self, deadline: Instant) -> io::Result<Option<Rgb>> {
-        while self.question.is_some() && Instant::now() < deadline {
+        while self.question.is_some() && Instant::now() < deadline && !terminal::is_gone() {
             if let Some(answer) = self.read(deadline)? {
                 return Ok(answer.background);
             }
@@ -106,7 +109,8 @@ impl Input {
         if let Some(left) = self.question.as_ref().and_then(Question::left) {
             timeout = timeout.min(left);
         }
-        let event = poll(timeout)?.then(event::read).transpose()?;
+        let event = event::poll(timeout.max(LOOK))?;
+        let event = event.then(event::read).transpose()?;
         let Some(question) = &mut self.question else {
             self.ready.extend(event);
             return Ok(None);
@@ -122,28 +126,6 @@ impl Input {
             self.question = None;
         }
         Ok(answer)
-    }
-}
-
-/// Whether there is an event within `timeout`.
-///
-/// crossterm reads about 1000 bytes at once, and hears of the rest on Linux only when more
-/// comes. So a key after many events of the mouse, or after a long paste, would wait for the
-/// next key: <https://github.com/crossterm-rs/crossterm/issues/1142>.
-fn poll(timeout: Duration) -> io::Result<bool> {
-    if cfg!(target_os = "linux") && !event::poll(Duration::ZERO)? {
-        announce_what_is_unread();
-    }
-    event::poll(timeout)
-}
-
-/// Linux does that when the mode of a terminal is set, even to what it is already.
-fn announce_what_is_unread() {
-    let terminal = io::stdin();
-    if ioctl_fionread(&terminal).is_ok_and(|unread| unread > 0)
-        && let Ok(mode) = tcgetattr(&terminal)
-    {
-        let _ = tcsetattr(&terminal, OptionalActions::Now, &mode);
     }
 }
 

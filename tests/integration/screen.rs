@@ -268,7 +268,7 @@ pub fn complete_frames(output: &str) -> &str {
 
 /// What a terminal shows after the last complete frame in `output`. It knows the sequences
 /// that place text and clear the screen, and skips the others, such as colours.
-fn shown(output: &str) -> String {
+pub fn shown(output: &str) -> String {
     let mut rows = vec![vec![' '; 120]; 40];
     let (mut row, mut column) = (0, 0);
     let mut output = complete_frames(output).chars();
