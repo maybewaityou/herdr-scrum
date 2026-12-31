@@ -99,6 +99,35 @@ impl Store {
         Ok(events)
     }
 
+    /// Why the items of a board that are in Blocked are blocked, by item id: the last event
+    /// that blocked an item or gave a reason while it is blocked. Items without a reason are
+    /// left out. One query for the whole board.
+    pub fn blocked_reasons(&self, board_id: i64) -> Result<HashMap<i64, ItemEvent>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note
+             FROM item i
+             JOIN item_event e ON e.id = (
+                 SELECT MAX(t.id) FROM item_event t
+                 WHERE t.item_id = i.id
+                   AND (t.kind = 'blocked' OR t.to_status = 'blocked')
+             )
+             WHERE i.board_id = ?1 AND i.status = 'blocked' AND i.archived_at IS NULL",
+        )?;
+        let rows = stmt.query_map([board_id], map_event)?;
+        let mut reasons = HashMap::new();
+        for row in rows {
+            let event: ItemEvent = row?;
+            let has_note = event
+                .note
+                .as_deref()
+                .is_some_and(|note| !note.trim().is_empty());
+            if has_note {
+                reasons.insert(event.item_id, event);
+            }
+        }
+        Ok(reasons)
+    }
+
     /// Since when every item that is In Progress, Blocked or in Review has had that
     /// status, by item id. Like in the report on aging work, that is the last event
     /// that moved it there, or else its last update. One query for the whole board:
@@ -234,5 +263,57 @@ mod tests {
         let since = store.status_since(board.id).expect("since");
         let updated_at = "2026-12-05T08:00:00Z".parse().expect("a time");
         assert_eq!(since, HashMap::from([(restored.id, updated_at)]));
+    }
+    #[test]
+    fn blocked_reasons_are_the_last_event_of_the_current_block() {
+        let mut store = store();
+        let board = board(&mut store);
+        let other = store
+            .get_or_create_board("other", "Other", None)
+            .expect("board");
+        let mut working = |board_id: i64, title: &str| {
+            let item = store
+                .create_item(board_id, &new_item(title, None), None)
+                .expect("item");
+            store.move_item(board_id, &item.key, Status::Ready).unwrap();
+            store
+                .start_item_link(board_id, &item.key, "w9", "w9:p1", None, "scrum-s-1")
+                .unwrap();
+            item.key
+        };
+        let key = working(board.id, "with a reason");
+        let without = working(board.id, "without a reason");
+        let archived = working(board.id, "archived");
+        let elsewhere = working(other.id, "elsewhere");
+        store.block_item(board.id, &without, None, None).unwrap();
+        store
+            .block_item(board.id, &archived, Some("archived"), None)
+            .unwrap();
+        store.archive_item(board.id, &archived).unwrap();
+        store
+            .block_item(other.id, &elsewhere, Some("other board"), None)
+            .unwrap();
+        let item = store
+            .block_item(board.id, &key, Some("waiting for the API key"), None)
+            .expect("block with a reason");
+
+        let reasons = store.blocked_reasons(board.id).expect("reasons");
+        assert_eq!(reasons.len(), 1);
+        let event = &reasons[&item.id];
+        assert_eq!(event.note.as_deref(), Some("waiting for the API key"));
+        assert_eq!(event.kind, "blocked");
+
+        // Another reason while it is blocked takes the place of the first.
+        store
+            .record_item_event(board.id, &key, EventKind::Blocked, Some("now the database"))
+            .unwrap();
+        let reasons = store.blocked_reasons(board.id).expect("reasons");
+        assert_eq!(reasons[&item.id].note.as_deref(), Some("now the database"));
+
+        // Unblocked, it has no reason; blocked again without one, neither.
+        store.unblock_item(board.id, &key, None, None).unwrap();
+        assert!(store.blocked_reasons(board.id).unwrap().is_empty());
+        store.block_item(board.id, &key, None, None).unwrap();
+        assert!(store.blocked_reasons(board.id).unwrap().is_empty());
     }
 }

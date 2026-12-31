@@ -22,9 +22,10 @@ use super::{PendingOperation, SpawnKind};
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
-    DodStatus, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine, Message,
-    OpenCheck, Presence, ProgressBar, QueuedStart, ReviewStages, ReviewState, ScrumEvent,
-    SharedBoard, Sprint, SprintProgress, SprintSnapshot, Status, Steps,
+    DodStatus, EventKind, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine,
+    Message, OpenCheck, Presence, ProgressBar, QueuedStart, ReviewStages, ReviewState, ScrumEvent,
+    SharedBoard, Sprint, SprintProgress, SprintSnapshot, Status, Steps, markdown_excerpt,
+    markdown_plain,
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
@@ -496,6 +497,39 @@ pub struct JoinedView {
     pub hub: Option<HubLink>,
 }
 
+/// What a card in an expanded column shows in addition to what every card of its column
+/// shows. Built when the board is read, so that drawing only reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardMore {
+    /// The first paragraph of the description without Markdown marks.
+    pub description: Option<String>,
+    /// The labels, joined for one row.
+    pub labels: Option<String>,
+    /// The keys of the items that it waits for, joined for one row.
+    pub waits_for: Option<String>,
+    /// The step that the agent is doing now and how many steps there are, while one is
+    /// left to do.
+    pub step: Option<(u32, u32)>,
+    /// How many acceptance criteria are met, such as `2/3`.
+    pub acceptance: Option<String>,
+    /// Why an item in Blocked is blocked.
+    pub blocked: Option<BlockedReason>,
+    /// The first paragraph of the Completion Report without Markdown marks.
+    pub report: Option<String>,
+    /// The first paragraph of the Reviewer's note without Markdown marks.
+    pub review: Option<String>,
+}
+
+/// The reason why an item is Blocked, as the last event that blocked it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockedReason {
+    /// The kind of the event, by which the program's own notes are shown in the language of
+    /// the TUI.
+    pub kind: Option<EventKind>,
+    /// The note without Markdown marks.
+    pub note: String,
+}
+
 #[derive(Debug, Default)]
 pub struct BoardView {
     pub board_name: String,
@@ -586,6 +620,12 @@ pub struct BoardView {
     pub pending: HashMap<String, PendingOperation>,
     /// `blocked item id -> blocker item ids`.
     pub dependencies: HashMap<i64, Vec<i64>>,
+    /// The last event that blocked each item of the Blocked column, per item id, read with
+    /// the board. Items whose current block has no reason are not among them.
+    pub blocked_reasons: HashMap<i64, ItemEvent>,
+    /// What the cards of an expanded column show in addition, per item id. Built from what
+    /// the board has read, so that drawing does not read anything again.
+    pub card_more: HashMap<i64, CardMore>,
     /// The Machines that items of the board are assigned to, in this view or not. Their
     /// colours depend on all of them.
     pub machines: BTreeSet<String>,
@@ -1277,6 +1317,71 @@ impl BoardView {
         let (passed, ahead) = items.split_at(passed);
         let mut in_turn = ahead.iter().chain(passed);
         in_turn.find(|item| turns.contains(&item.key)).copied()
+    }
+
+    /// Build what the cards of an expanded column show from the items, their reports, their
+    /// reviews, their steps and the reasons of Blocked items. Called when the board is read.
+    pub fn refresh_card_more(&mut self) {
+        let mut more = HashMap::new();
+        for item in &self.items {
+            let description = item.description.as_deref().and_then(markdown_excerpt);
+            let labels = (!item.labels.is_empty()).then(|| item.labels.join(", "));
+            let waits_for = self.open_blockers(item);
+            let step = self
+                .steps
+                .get(&item.id)
+                .filter(|steps| steps.done < steps.total)
+                .map(|steps| (steps.done + 1, steps.total));
+            let acceptance = self.acceptance(item);
+            let acceptance = (acceptance.criteria().count() > 0).then(|| acceptance.summary());
+            let blocked = self.blocked_reasons.get(&item.id).and_then(|event| {
+                let note = markdown_plain(event.note.as_deref()?)?;
+                Some(BlockedReason {
+                    kind: event.event_kind(),
+                    note,
+                })
+            });
+            let report = match self.completions.get(&item.id) {
+                Some(Completion::Reported { summary, .. }) => markdown_excerpt(summary),
+                _ => None,
+            };
+            let review = self
+                .review(item.id)
+                .filter(|review| review.state != ReviewState::Cancelled)
+                .and_then(|review| review.note.as_deref())
+                .and_then(markdown_excerpt);
+            more.insert(
+                item.id,
+                CardMore {
+                    description,
+                    labels,
+                    waits_for,
+                    step,
+                    acceptance,
+                    blocked,
+                    report,
+                    review,
+                },
+            );
+        }
+        self.card_more = more;
+    }
+
+    /// The keys of the unfinished items that `item` waits for, joined for one row.
+    fn open_blockers(&self, item: &Item) -> Option<String> {
+        let blockers = self.dependencies.get(&item.id)?;
+        let mut keys: Vec<&str> = blockers
+            .iter()
+            .filter_map(|id| {
+                let blocker = self.items.iter().find(|candidate| candidate.id == *id)?;
+                let is_open = blocker.archived_at.is_none()
+                    && !matches!(blocker.status, Status::Done | Status::Cancelled);
+                is_open.then_some(blocker.key.as_str())
+            })
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        (!keys.is_empty()).then(|| keys.join(", "))
     }
 
     /// The acceptance criteria of an item with the verdicts of its last review.
