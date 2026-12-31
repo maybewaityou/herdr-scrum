@@ -224,6 +224,7 @@ mod tests {
                     board_id: id,
                     key: &key,
                     reviewer_agent: "reviewer",
+                    agent_kind: "claude",
                     reviewer_pane: None,
                     reviewer_workspace: None,
                     reviewer_tab: None,

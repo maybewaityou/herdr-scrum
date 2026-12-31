@@ -743,6 +743,7 @@ mod tests {
         tab_id: None,
         pane_id: "w9:p1",
         agent_name: "scrum-s-1",
+        kind: "claude",
     };
 
     fn ready_items<const N: usize>(store: &mut Store, board: &Board) -> [String; N] {

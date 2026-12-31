@@ -20,13 +20,16 @@ use crate::service::queue;
 use crate::service::retro::RetroDraft;
 use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
-    RunningBuild, StartOutcome, Undelivered, agent_statuses, announce, arrived_reports,
-    chosen_queue, cleanup_finished_rounds, exceeded_limits, refresh_changed_badges,
-    refresh_workspace_summary, release_items, sync_agents, unsaved_items, your_turns,
+    RunningBuild, StartOutcome, Undelivered, agent_kinds, agent_statuses, announce,
+    arrived_reports, chosen_queue, cleanup_finished_rounds, exceeded_limits,
+    refresh_changed_badges, refresh_workspace_summary, release_items, sync_agents, unsaved_items,
+    your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
 
+#[cfg(test)]
+mod agent_kind_tests;
 mod agents;
 #[cfg(test)]
 mod another_session_tests;
@@ -754,6 +757,10 @@ impl App {
         // Not before: what is done above can bring an item another agent.
         match agent_statuses(&self.store, &self.board, agents) {
             Ok(statuses) => self.view.agent_status = statuses,
+            Err(error) => problems.push(status_text!("agents: {}", error)),
+        }
+        match agent_kinds(&self.store, &self.board, agents) {
+            Ok(kinds) => self.view.agent_kinds = kinds,
             Err(error) => problems.push(status_text!("agents: {}", error)),
         }
         match self.store.status_since(self.board.id) {

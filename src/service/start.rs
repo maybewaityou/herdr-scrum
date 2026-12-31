@@ -671,18 +671,12 @@ fn launch(
         tab_id: target.tab_id.as_deref(),
         pane_id: &target.pane_id,
         agent_name: &agent_name,
+        kind: &options.agent_kind,
     };
     let linked = match occasion {
         Occasion::Rework(rework) => store.rework_item(board.id, &item.key, rework, Some(agent)),
         Occasion::Turn(turn) => store.start_queued_item(board.id, &item.key, agent, turn),
-        Occasion::ByHand => store.start_item_link(
-            board.id,
-            &item.key,
-            &target.workspace_id,
-            &target.pane_id,
-            target.tab_id.as_deref(),
-            &agent_name,
-        ),
+        Occasion::ByHand => store.start_item(board.id, &item.key, agent),
     };
     let linked = match linked {
         Ok(item) => item,
@@ -1084,6 +1078,7 @@ pub fn request_review(
         board_id: board.id,
         key: &item.key,
         reviewer_agent: &reviewer_agent,
+        agent_kind: &options.agent_kind,
         reviewer_pane: Some(&target.pane_id),
         reviewer_workspace: Some(&target.workspace_id),
         reviewer_tab: target.tab_id.as_deref(),
@@ -3652,6 +3647,60 @@ esac
             let worktree = worktree.to_str().expect("UTF-8");
             repository.git(&["worktree", "remove", worktree]);
         }
+    }
+
+    /// Once its pane is closed, Herdr cannot say it any more.
+    #[test]
+    fn a_start_a_review_and_a_rework_record_the_kind_of_their_agent() {
+        let repository = Repository::new();
+        let (mut store, board, item) = repository.item(true);
+        let kinds = |store: &Store| {
+            let kinds = crate::service::agent_kinds(store, &board, &[]).expect("kinds");
+            let [developer, reviewer] = [kinds.developers, kinds.reviewers]
+                .map(|kinds| kinds.get(&item.id).cloned().unwrap_or_default());
+            (developer, reviewer)
+        };
+        let is = |developer: &str, reviewer: &str| (developer.to_string(), reviewer.to_string());
+        let with = |kind: &str| StartOptions {
+            agent_kind: kind.to_string(),
+            ..StartOptions::default()
+        };
+        start_item(&mut store, &board, &item, &with("codex"), &mut |_| {}).expect("start");
+        assert_eq!(kinds(&store), is("codex", ""));
+
+        let review = store.move_item(board.id, "S-1", Status::Review);
+        let options = ReviewOptions {
+            agent_kind: "pi".to_string(),
+            ..ReviewOptions::default()
+        };
+        // Its worktree is still there, but this Herdr does not list it.
+        let worktree = repository.worktree();
+        let worktree = worktree.to_str().expect("UTF-8");
+        repository.git(&["worktree", "remove", worktree]);
+        request_review(&mut store, &board, &review.expect("review"), &options).expect("review");
+        assert_eq!(kinds(&store), is("codex", "pi"));
+
+        let round = store.current_review(item.id).expect("look up");
+        let round = round.expect("a round").id;
+        store.abandon_review(round, "enough").expect("cancel");
+        repository.git(&["worktree", "remove", worktree]);
+        let rework = NewRework {
+            by: ReworkBy::Human,
+            reason: "no tests",
+            commit: None,
+            unmerged_base: None,
+        };
+        let returned = crate::service::rework_item(
+            &mut store,
+            &board,
+            &Config::default(),
+            "S-1",
+            rework,
+            &with("omp"),
+            &mut |_| {},
+        );
+        returned.expect("rework").started.expect("a new agent");
+        assert_eq!(kinds(&store), is("omp", ""));
     }
 
     /// As on the Main Machine, where the commits of another one arrive without a checkout.

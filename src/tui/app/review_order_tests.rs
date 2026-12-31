@@ -91,6 +91,7 @@ fn start_review(app: &mut App, key: &str) {
             board_id: app.board.id,
             key,
             reviewer_agent: "reviewer",
+            agent_kind: "claude",
             reviewer_pane: Some("w9:p9"),
             reviewer_workspace: None,
             reviewer_tab: None,

@@ -37,6 +37,8 @@ pub struct NewReview<'a> {
     pub board_id: i64,
     pub key: &'a str,
     pub reviewer_agent: &'a str,
+    /// Such as `claude`.
+    pub agent_kind: &'a str,
     pub reviewer_pane: Option<&'a str>,
     pub reviewer_workspace: Option<&'a str>,
     pub reviewer_tab: Option<&'a str>,
@@ -304,9 +306,15 @@ impl Store {
             end_for_human(&tx, item.id)?;
         }
         tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
-             VALUES (?1, ?2, 'review_requested', 'review', 'review', ?3)",
-            params![item.id, now, format!("reviewer {}", request.reviewer_agent)],
+            "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note, payload_json)
+             VALUES (?1, ?2, 'review_requested', 'review', 'review', ?3,
+                     json_object('agent_kind', ?4))",
+            params![
+                item.id,
+                now,
+                format!("reviewer {}", request.reviewer_agent),
+                request.agent_kind
+            ],
         )?;
         tx.commit()?;
 
@@ -902,6 +910,7 @@ mod tests {
                 board_id: board.id,
                 key: &item.key,
                 reviewer_agent: "scrum-s-1",
+                agent_kind: "claude",
                 reviewer_pane: Some("w11:p1"),
                 reviewer_workspace: Some("w11"),
                 reviewer_tab: None,
@@ -924,6 +933,7 @@ mod tests {
                 board_id: board.id,
                 key: &item.key,
                 reviewer_agent: "review-s-1-2",
+                agent_kind: "claude",
                 reviewer_pane: Some("w11:p1"),
                 reviewer_workspace: Some("w11"),
                 reviewer_tab: None,
@@ -1080,6 +1090,7 @@ mod tests {
                 board_id: board.id,
                 key: &item.key,
                 reviewer_agent: "review-s-1",
+                agent_kind: "claude",
                 reviewer_pane: None,
                 reviewer_workspace: None,
                 reviewer_tab: None,
