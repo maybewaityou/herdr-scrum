@@ -686,6 +686,7 @@ mod tests {
                     board_id: board,
                     key,
                     reviewer_agent: "review-demo-s-1",
+                    agent_kind: "claude",
                     reviewer_pane: None,
                     reviewer_workspace: None,
                     reviewer_tab: None,

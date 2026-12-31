@@ -457,7 +457,7 @@ was started in another session stay as they are until something syncs there, and
 does their Automatic Review. The same goes for a Reviewer or Finalizer, which can run in
 another session than the item's agent: it belongs to the session that you started it
 from. The board shows the state of all of them. What the item's agent is doing right now,
-such as `● working` on the card, is only known in its own session: in the others, the card,
+such as `working` on the card, is only known in its own session: in the others, the card,
 the details and the standup show no status for it. Only when a session [has
 ended](#when-a-session-has-ended) do the others look after its items.
 

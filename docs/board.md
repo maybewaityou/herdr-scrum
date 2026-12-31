@@ -115,7 +115,7 @@ S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   an agent change…
   ▣ mini              machine that the item is assigned to
   ⚠ needs you         what needs you comes first
-  ● working           status of its agent
+  ✳ claude · working  its agent and what that is doing
   due 12-31           checks, review, merge, due date
 ```
 
@@ -138,6 +138,18 @@ is being started there](machines.md#start-an-item-on-another-machine). `▣ any 
 in the start queue whose machine [the queue
 chooses](machines.md#let-the-queue-choose-the-machine), and `mini` the one that it would be now.
 The details always say whether the machine is online.
+
+In In Progress, Blocked and Review, a card names the kind of agent that works on the item:
+`✳` claude, `⬡` codex, `π` pi, `Ω` omp, `✦` gemini and agy, and `◇` any other. The name is that
+of the agent that was started last, also once its pane is closed, and on [another
+machine](machines.md#open-a-board-on-another-machine) that shows the board. For an item at
+another machine it is the agent that you dispatched it with. The board has no record of an agent
+that was linked with `item link` or started by an older version, so it only knows what Herdr says
+as long as the pane is there. After the name comes what the agent is doing, if that is known. The
+colour stands for that as well: green for `working`, yellow for `blocked`, which waits for you,
+and grey for the rest. While a review goes on, a line such as `π pi · reviewing` names the agent
+that reviews, which can be of another kind. In a narrow column the name and the status each have
+a line of their own.
 
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.

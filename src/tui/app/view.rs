@@ -29,7 +29,9 @@ use crate::domain::{
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
 use crate::service::retro::{Retro, RetroNotes};
-use crate::service::{ArrivedReport, BoardOverview, KeptText, SprintPlan, StandupReport};
+use crate::service::{
+    AgentKinds, ArrivedReport, BoardOverview, KeptText, SprintPlan, StandupReport,
+};
 use crate::store::ProgressElsewhere;
 use crate::tui::ui::{StatusText, joined_label, status_text};
 
@@ -517,6 +519,8 @@ pub struct BoardView {
     /// How the agent of an item is doing, per item id. Only those that have an agent in
     /// this Herdr session have it, see [`agent_statuses`](crate::service::agent_statuses).
     pub agent_status: HashMap<i64, String>,
+    /// Of what kind the agents and the Reviewers of the items are, also once they are gone.
+    pub agent_kinds: AgentKinds,
     /// Since when an item has had its status, per item id. Only those that are In
     /// Progress, Blocked or in Review have it; see [`Self::lasted`].
     pub status_since: HashMap<i64, Timestamp>,

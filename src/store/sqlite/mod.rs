@@ -68,7 +68,7 @@ mod waiting;
 #[cfg(test)]
 mod test_support;
 
-pub use self::agents::{AgentStateUpdate, AgentSyncChange};
+pub use self::agents::{AgentStateUpdate, AgentSyncChange, RecordedAgent};
 pub use self::auto_review::{FirstStep, NextStep, TakeOver, Unmerged};
 pub use self::completion::{IncomingReport, NewReport, RecordedReport};
 pub use self::dispatch_progress::Starting;

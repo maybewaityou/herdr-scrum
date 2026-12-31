@@ -149,7 +149,8 @@ pub use start_queue::{
     start_claimed,
 };
 pub use sync::{
-    AgentChanges, AgentSync, agent_statuses, boards_of_agent, refresh_changed_badges, sync_agents,
+    AgentChanges, AgentKinds, AgentSync, agent_kinds, agent_statuses, boards_of_agent,
+    refresh_changed_badges, sync_agents,
 };
 pub use unsaved::{
     EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, retro_text,

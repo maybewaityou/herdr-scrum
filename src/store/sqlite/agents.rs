@@ -119,9 +119,39 @@ pub(super) fn other_server(row: &Row<'_>) -> rusqlite::Result<Option<String>> {
     Ok(server.filter(|server| *server != this_server()))
 }
 
-/// The payload of an event that links an item, for `LINK_SERVER`.
-pub(super) fn link_payload() -> String {
-    serde_json::json!({ "herdr_socket": this_server() }).to_string()
+/// SQL: the kind of the agent that the link of the item `i` is about, if it says so. Events
+/// of an older version and links to another agent by hand do not.
+const LINK_KIND: &str = "(SELECT json_extract(e.payload_json, '$.agent_kind')
+                          FROM item_event e
+                          WHERE e.item_id = i.id AND e.kind IN ('created', 'started', 'linked')
+                          ORDER BY e.id DESC LIMIT 1)";
+
+/// The payload of an event that links an item, for `LINK_SERVER` and `LINK_KIND`.
+pub(super) fn link_payload(agent_kind: Option<&str>) -> String {
+    let mut payload = serde_json::json!({ "herdr_socket": this_server() });
+    if let Some(kind) = agent_kind {
+        payload["agent_kind"] = kind.into();
+    }
+    payload.to_string()
+}
+
+/// What is on record about an agent that works on an item or reviews it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedAgent {
+    pub item_id: i64,
+    /// Such as `claude`.
+    pub kind: Option<String>,
+    /// Its pane, if that can be in this Herdr session. Any other is somebody else's here.
+    pub pane_id: Option<String>,
+}
+
+fn map_recorded(row: &Row<'_>) -> rusqlite::Result<RecordedAgent> {
+    let kind: Option<String> = row.get(1)?;
+    Ok(RecordedAgent {
+        item_id: row.get(0)?,
+        kind: kind.filter(|kind| !kind.is_empty()),
+        pane_id: row.get(2)?,
+    })
 }
 
 fn status_column(row: &Row<'_>, index: usize) -> rusqlite::Result<Status> {
@@ -318,6 +348,37 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The agents that the items of a board are linked to. That of an item at another Machine is
+    /// of the kind that the item was dispatched with.
+    pub fn recorded_agents(&self, board_id: i64) -> Result<Vec<RecordedAgent>, StoreError> {
+        let here = on_this_server();
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT i.id, CASE WHEN d.id IS NULL THEN {LINK_KIND} ELSE d.agent END,
+                    CASE WHEN d.id IS NULL AND {here} THEN i.pane_id END
+             FROM item i
+             LEFT JOIN dispatch d ON d.item_id = i.id AND d.ended_at IS NULL
+             WHERE i.board_id = ?1
+               AND (d.id IS NOT NULL OR i.pane_id IS NOT NULL OR i.agent_name IS NOT NULL)"
+        ))?;
+        let agents = stmt.query_map(params![board_id, this_server()], map_recorded)?;
+        Ok(agents.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The Reviewers of a board that are at work.
+    pub fn recorded_reviewers(&self, board_id: i64) -> Result<Vec<RecordedAgent>, StoreError> {
+        let here = round_on_this_server("r.herdr_socket");
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT i.id, (SELECT json_extract(e.payload_json, '$.agent_kind') FROM item_event e
+                           WHERE e.item_id = i.id AND e.kind = 'review_requested'
+                           ORDER BY e.id DESC LIMIT 1),
+                    CASE WHEN {here} THEN r.reviewer_pane END
+             FROM item_review r JOIN item i ON i.id = r.item_id
+             WHERE i.board_id = ?1 AND r.state = 'pending'"
+        ))?;
+        let reviewers = stmt.query_map(params![board_id, this_server()], map_recorded)?;
+        Ok(reviewers.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Record the branch an item's worktree is cut from and merged back into.
     pub fn record_base_branch(
         &mut self,
@@ -338,6 +399,17 @@ impl Store {
     }
 
     /// Take down that a human has started an agent on a Ready item.
+    pub fn start_item(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        agent: NewAgentLink<'_>,
+    ) -> Result<Item, StoreError> {
+        self.link_started(board_id, key, agent, None)
+    }
+
+    /// Test helper: the same for a `claude`.
+    #[cfg(test)]
     pub fn start_item_link(
         &mut self,
         board_id: i64,
@@ -352,8 +424,9 @@ impl Store {
             tab_id,
             pane_id,
             agent_name,
+            kind: "claude",
         };
-        self.link_started(board_id, key, agent, None)
+        self.start_item(board_id, key, agent)
     }
 
     /// The same for an agent that was started because it was the turn of the item in the
@@ -381,6 +454,7 @@ impl Store {
             tab_id,
             pane_id,
             agent_name,
+            kind,
         } = agent;
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
@@ -411,7 +485,7 @@ impl Store {
                 now,
                 item.status.as_str(),
                 agent_name,
-                link_payload()
+                link_payload(Some(kind))
             ],
         )?;
         is_started(&tx, &item, agent_name)?;
@@ -440,7 +514,7 @@ impl Store {
         // From here on the item belongs to this session, where an id of the other one
         // would be somebody else's.
         let here = on_this_server();
-        tx.execute(
+        let forgotten = tx.execute(
             &format!(
                 "UPDATE item AS i
                  SET workspace_id = NULL, pane_id = NULL, tab_id = NULL, agent_name = NULL
@@ -458,10 +532,26 @@ impl Store {
              WHERE id = ?6",
             params![workspace_id, pane_id, tab_id, agent_name, now, item.id],
         )?;
+        // A workspace or a tab says nothing new about the agent. Of what kind another one is,
+        // Herdr knows.
+        let is_same = |given: Option<&str>, known: &Option<String>| {
+            given.is_none_or(|given| known.as_deref() == Some(given))
+        };
+        let keeps_agent = forgotten == 0
+            && is_same(pane_id, &item.pane_id)
+            && is_same(agent_name, &item.agent_name);
+        let kind: Option<String> = match keeps_agent {
+            true => tx.query_row(
+                &format!("SELECT {LINK_KIND} FROM item i WHERE i.id = ?1"),
+                [item.id],
+                |row| row.get(0),
+            )?,
+            false => None,
+        };
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, note, payload_json)
              VALUES (?1, ?2, 'linked', 'workspace/pane/agent link updated', ?3)",
-            params![item.id, now, link_payload()],
+            params![item.id, now, link_payload(kind.as_deref())],
         )?;
 
         tx.commit()?;
@@ -732,10 +822,10 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{AgentStatus, BlockedBy, ReviewVerdict, Status};
+    use crate::domain::{AgentStatus, BlockedBy, ReviewVerdict, ReworkBy, Status};
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
-    use crate::store::{EntryVerdicts, FirstStep};
+    use crate::store::{EntryVerdicts, FirstStep, NewRework};
 
     #[test]
     fn unlink_keeps_a_human_block_but_clears_an_agent_block() {
@@ -941,6 +1031,92 @@ mod tests {
         for item in [&created, &started, &unlinked] {
             assert_eq!(recorded(&store, item), Some(this_server()), "{}", item.key);
         }
+    }
+
+    #[test]
+    fn the_kind_of_an_agent_is_that_of_the_last_one_that_was_started_or_linked() {
+        let mut store = store();
+        let board = board(&mut store);
+        let key = ready_item(&mut store, board.id);
+        let agent = |pane_id, agent_name, kind| NewAgentLink {
+            workspace_id: "w9",
+            tab_id: None,
+            pane_id,
+            agent_name,
+            kind,
+        };
+        let rework = NewRework {
+            by: ReworkBy::Human,
+            reason: "no tests",
+            commit: None,
+            unmerged_base: None,
+        };
+        let recorded = |store: &Store| {
+            let agents = store.recorded_agents(board.id).expect("agents");
+            let agents = agents.into_iter().map(|agent| (agent.kind, agent.pane_id));
+            agents.collect::<Vec<_>>()
+        };
+        let is =
+            |kind: Option<&str>, pane: &str| vec![(kind.map(String::from), Some(pane.to_string()))];
+        assert_eq!(recorded(&store), []);
+
+        let started = store.start_item(board.id, &key, agent("w9:p1", "dev", "codex"));
+        let id = started.expect("start").id;
+        assert_eq!(recorded(&store), is(Some("codex"), "w9:p1"));
+        for (new_agent, expected) in [
+            (None, is(Some("codex"), "w9:p1")),
+            (Some(agent("w9:p2", "dev-2", "pi")), is(Some("pi"), "w9:p2")),
+        ] {
+            let review = store.move_item(board.id, &key, Status::Review);
+            review.expect("review");
+            let returned = store.rework_item(board.id, &key, rework, new_agent);
+            returned.expect("rework");
+            assert_eq!(recorded(&store), expected);
+        }
+
+        // It is still the same agent.
+        let link = |store: &mut Store, workspace, pane, name| {
+            let linked = store.link_item(board.id, &key, workspace, pane, None, name);
+            linked.expect("link");
+            recorded(store)
+        };
+        let same = link(&mut store, Some("w10"), Some("w9:p2"), None);
+        assert_eq!(same, is(Some("pi"), "w9:p2"));
+        // Herdr knows more about any other one than what was here before.
+        let other = link(&mut store, None, Some("w9:p3"), None);
+        assert_eq!(other, is(None, "w9:p3"));
+
+        // It is in the pane with the same id somewhere else.
+        link_in_session(&store, id, ELSEWHERE);
+        assert_eq!(recorded(&store), [(None, None)]);
+        store.unlink_item(board.id, &key).expect("unlink");
+        assert_eq!(recorded(&store), []);
+    }
+
+    #[test]
+    fn a_reviewer_is_on_record_for_as_long_as_it_is_at_work() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        let recorded = |store: &Store| {
+            let reviewers = store.recorded_reviewers(board.id).expect("reviewers");
+            let reviewers = reviewers.into_iter().map(|it| (it.kind, it.pane_id));
+            reviewers.collect::<Vec<_>>()
+        };
+        assert_eq!(recorded(&store), []);
+        let review = start_test_review(&mut store, board.id, &item.key);
+        let (kind, pane) = (Some("claude".to_string()), Some("w10:p1".to_string()));
+        assert_eq!(recorded(&store), [(kind.clone(), pane.clone())]);
+        rounds_in_session(&store, item.id, ELSEWHERE);
+        assert_eq!(recorded(&store), [(kind, None)]);
+
+        // As an older version has left it.
+        rounds_in_session(&store, item.id, None);
+        let forget = "UPDATE item_event SET payload_json = NULL WHERE kind = 'review_requested'";
+        store.conn.execute(forget, []).expect("forget");
+        assert_eq!(recorded(&store), [(None, pane)]);
+        store.abandon_review(review.id, "enough").expect("cancel");
+        assert_eq!(recorded(&store), []);
     }
 
     #[test]

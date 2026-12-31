@@ -19,8 +19,8 @@ use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{
-    centered_rect_fixed, clear_popup, difficulty_label, keep_in_range, max_scroll, padded,
-    pending_label, points_label,
+    agent_mark, centered_rect_fixed, clear_popup, difficulty_label, keep_in_range, max_scroll,
+    padded, pending_label, points_label,
 };
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
@@ -678,9 +678,13 @@ fn detail_field(label: &'static str, value: &str, width: usize) -> Vec<Line<'sta
     hanging(label, blank, value, Style::default(), width)
 }
 
-/// Where the agent of an item is, and how it is doing.
+/// Where the agent of an item is, of what kind it is and how it is doing.
 fn link_text(view: &BoardView, item: &Item) -> String {
+    let kind = view.agent_kinds.developers.get(&item.id);
+    let kind = kind.map(|kind| format!("{}{kind}", agent_mark(kind)));
     let status = view.agent_status.get(&item.id);
+    let status = status.map(|status| agent_status_label(status).to_string());
+    let known: Vec<String> = kind.into_iter().chain(status).collect();
     let part = |id: &Option<String>| id.clone().unwrap_or_else(|| "-".to_string());
     fill(
         "workspace={} tab={} pane={} agent={} ({})",
@@ -689,9 +693,11 @@ fn link_text(view: &BoardView, item: &Item) -> String {
             part(&item.tab_id),
             part(&item.pane_id),
             part(&item.agent_name),
-            status
-                .map_or("-", |status| agent_status_label(status))
-                .to_string(),
+            if known.is_empty() {
+                "-".to_string()
+            } else {
+                known.join(" · ")
+            },
         ],
     )
 }

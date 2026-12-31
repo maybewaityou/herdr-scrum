@@ -20,7 +20,8 @@ use super::machines::{
 use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
 use super::wrap::{clamped, hanging, wrapped};
 use super::{
-    difficulty_mark, fit_count, fit_line, pending_label, points_label, selection_style, step_label,
+    agent_mark, difficulty_mark, fit_count, fit_line, pending_label, points_label, selection_style,
+    step_label,
 };
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
@@ -44,7 +45,7 @@ const CARD_INDENT: &str = "    ";
 const TITLE_ROWS: usize = 2;
 
 /// Narrower columns have the states of a card below its key instead of its title, so
-/// that `● working` stays on one line and `finalizing` or a date is seldom cut.
+/// that the status of an agent stays on one line and `finalizing` or a date is seldom cut.
 const INDENTED_STATES_WIDTH: usize = CARD_INDENT.len() + "finalizing".len();
 
 /// Where the parts of the board are, for drawing and for the mouse alike.
@@ -504,7 +505,8 @@ fn card_lines(
         let (text, color) = chosen_on_card(view, queued)?;
         Some((MACHINE_MARK, text, color))
     });
-    for (mark, text, color) in machine.into_iter().chain(card_states(view, item)) {
+    let states = card_states(view, item, width.saturating_sub(indent.len()));
+    for (mark, text, color) in machine.into_iter().chain(states) {
         let style = style.fg(color);
         let first = Span::styled(format!("{indent}{mark}"), style);
         let further = Span::styled(" ".repeat(first.width()), style);
@@ -578,9 +580,34 @@ fn has_open_blockers(view: &BoardView, item: &Item) -> bool {
     blockers.is_some_and(|blockers| blockers.iter().any(is_open))
 }
 
+/// An agent on a card, as marks and texts for `room` columns: of what kind it is and, if that
+/// is known, what it is doing. If both are too long for one line, each has its own, because
+/// neither is ever cut. `None` if there is no room for the kind.
+fn agent_lines(
+    kind: &str,
+    status: Option<&str>,
+    room: usize,
+) -> Option<Vec<(&'static str, String)>> {
+    let fits = |mark: &str, text: &str| Span::raw(mark).width() + Span::raw(text).width() <= room;
+    let mut marks = [agent_mark(kind), ""].into_iter();
+    let mark = marks.find(|mark| fits(mark, kind))?;
+    let Some(status) = status else {
+        return Some(vec![(mark, kind.to_string())]);
+    };
+    let on_one_line = [" · ", "·"].map(|dot| format!("{kind}{dot}{status}"));
+    if let Some(text) = on_one_line.into_iter().find(|text| fits(mark, text)) {
+        return Some(vec![(mark, text)]);
+    }
+    let mut lines = vec![(mark, kind.to_string())];
+    let below = ["  ", ""].into_iter().find(|blank| fits(blank, status));
+    lines.extend(below.map(|blank| (blank, status.to_string())));
+    Some(lines)
+}
+
 /// What a card says below its title: a mark, the text and its colour. What needs
-/// the human comes first, where a long card is least likely to be cut off.
-fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Color)> {
+/// the human comes first, where a long card is least likely to be cut off. `room` is what a
+/// line has for all of that.
+fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
     const WARNING: &str = "⚠ ";
     let mut states = Vec::new();
 
@@ -610,13 +637,30 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
     }
 
     // Its name is in the details: it repeats the board and the key.
-    if let Some(status) = view.agent_status.get(&item.id) {
-        let color = match AgentStatus::parse(status) {
-            AgentStatus::Working => green(),
-            AgentStatus::Blocked => yellow(),
-            AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_) => gray(),
-        };
-        states.push(("● ", agent_status_label(status).to_string(), color));
+    let status = view.agent_status.get(&item.id).map(String::as_str);
+    let color = match status.map(AgentStatus::parse) {
+        Some(AgentStatus::Working) => green(),
+        Some(AgentStatus::Blocked) => yellow(),
+        Some(AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_)) | None => gray(),
+    };
+    let is_worked_on = item.archived_at.is_none()
+        && matches!(
+            item.status,
+            Status::InProgress | Status::Blocked | Status::Review
+        );
+    let kind = view.agent_kinds.developers.get(&item.id);
+    let agent = kind.filter(|_| is_worked_on).and_then(|kind| {
+        // Herdr can also say that it does not know.
+        let known = status.filter(|status| *status != "unknown");
+        agent_lines(kind, known.map(agent_status_label), room)
+    });
+    match (agent, status) {
+        (Some(lines), _) => {
+            let lines = lines.into_iter();
+            states.extend(lines.map(|(mark, text)| (mark, text, color)));
+        }
+        (None, Some(status)) => states.push(("● ", agent_status_label(status).to_string(), color)),
+        (None, None) => {}
     }
 
     // A verdict describes the Review column, not the item forever. Once the
@@ -633,7 +677,13 @@ fn card_states(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Colo
             ReviewState::Rejected => red(),
             ReviewState::Cancelled => muted_text(),
         };
-        states.push(("", tr(review.state.label()).to_string(), color));
+        let label = tr(review.state.label());
+        let reviewer = view.agent_kinds.reviewers.get(&item.id);
+        let reviewer = reviewer
+            .filter(|_| review.is_pending())
+            .and_then(|kind| agent_lines(kind, Some(label), room));
+        let lines = reviewer.unwrap_or_else(|| vec![("", label.to_string())]);
+        states.extend(lines.into_iter().map(|(mark, text)| (mark, text, color)));
     }
     let finalize = view.finalize(item.id);
     if let Some(finalize) = finalize
@@ -2265,6 +2315,138 @@ pub(super) mod tests {
         }
     }
 
+    /// What the first of [`two_cards`] says below its title, in a column with `width` cells.
+    fn agent_rows(kind: &str, status: Option<&str>, width: u16) -> Vec<Line<'static>> {
+        let mut view = two_cards();
+        view.items[0].title = "T".to_string();
+        view.agent_kinds.developers.insert(1, kind.to_string());
+        view.agent_status.remove(&1);
+        let status = status.map(|status| (1, status.to_string()));
+        view.agent_status.extend(status);
+        card_lines(&view, 2, 1, &view.items[0], width).split_off(2)
+    }
+
+    #[test]
+    fn a_card_names_its_agent_and_never_cuts_the_name_or_the_status() {
+        for (kind, status, width, rows) in [
+            (
+                "claude",
+                Some("working"),
+                26,
+                &["    ✳ claude · working"][..],
+            ),
+            ("claude", Some("working"), 22, &["    ✳ claude · working"]),
+            ("claude", Some("working"), 21, &["    ✳ claude·working"]),
+            (
+                "claude",
+                Some("working"),
+                19,
+                &["    ✳ claude", "      working"],
+            ),
+            (
+                "claude",
+                Some("working"),
+                11,
+                &["  ✳ claude", "    working"],
+            ),
+            ("claude", Some("working"), 10, &["  ✳ claude", "  working"]),
+            ("claude", Some("working"), 9, &["  claude", "  working"]),
+            ("claude", Some("working"), 8, &["  claude"]),
+            ("pi", Some("blocked"), 18, &["    π pi · blocked"]),
+            ("cursor", None, 18, &["    ◇ cursor"]),
+            // Herdr does not know it either.
+            ("codex", Some("unknown"), 26, &["    ⬡ codex"]),
+        ] {
+            let shown = agent_rows(kind, status, width);
+            let shown: Vec<String> = shown.iter().map(Line::to_string).collect();
+            assert_eq!(shown, rows, "{kind} {status:?} {width}");
+        }
+        TEST_LOCALE.set(Some(Locale::Zh));
+        let shown = agent_rows("claude", Some("working"), 26);
+        TEST_LOCALE.set(None);
+        assert_eq!(shown[0].to_string(), "    ✳ claude · 工作中");
+    }
+
+    #[test]
+    fn the_color_of_an_agent_on_a_card_is_that_of_its_status() {
+        in_every_theme(|theme| {
+            for (status, color) in [
+                (Some("working"), green()),
+                (Some("blocked"), yellow()),
+                (Some("idle"), gray()),
+                (None, gray()),
+            ] {
+                for width in [26, 19] {
+                    for line in agent_rows("claude", status, width) {
+                        let is_colored = |span: &Span| span.style.fg == Some(color);
+                        assert!(line.iter().all(is_colored), "{theme} {status:?}: {line:?}");
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_card_only_names_its_agent_while_the_item_is_worked_on() {
+        let mut view = two_cards();
+        view.show_cancelled = true;
+        view.agent_kinds.developers.insert(1, "claude".to_string());
+        for status in Status::ALL {
+            view.items[0].status = status;
+            let expected = match status {
+                Status::InProgress | Status::Blocked | Status::Review => "    ✳ claude · working",
+                _ => "    ● working",
+            };
+            assert_eq!(states(&view), [expected], "{status}");
+        }
+    }
+
+    #[test]
+    fn a_card_names_the_reviewer_for_as_long_as_it_is_at_work() {
+        let mut view = two_cards();
+        view.items[0].status = Status::Review;
+        view.agent_status.clear();
+        let kinds = &mut view.agent_kinds;
+        kinds.developers.insert(1, "claude".to_string());
+        kinds.reviewers.insert(1, "pi".to_string());
+        for (state, text) in [
+            (ReviewState::Pending, "    π pi · reviewing"),
+            (ReviewState::Approved, "    agent approved"),
+            (ReviewState::Rejected, "    agent rejected"),
+        ] {
+            view.reviews.insert(1, finished_review(state));
+            assert_eq!(states(&view), ["    ✳ claude", text]);
+        }
+
+        view.reviews
+            .insert(1, finished_review(ReviewState::Pending));
+        // On a screen with 80 columns.
+        let lines = card_lines(&view, 4, 1, &view.items[0], 11);
+        let rows: Vec<String> = lines.iter().map(Line::to_string).collect();
+        assert_eq!(rows[3..], ["  ✳ claude", "  π pi", "  reviewing"]);
+        view.agent_kinds.reviewers.clear();
+        assert_eq!(states(&view), ["    ✳ claude", "    reviewing"]);
+    }
+
+    #[test]
+    fn the_mark_of_an_agent_takes_one_cell_and_is_no_other_mark_of_a_card() {
+        let kinds = ["claude", "codex", "pi", "omp", "gemini", "cursor"];
+        let marks = kinds.map(agent_mark);
+        assert_eq!(agent_mark("agy"), agent_mark("gemini"));
+        for (at, mark) in marks.into_iter().enumerate() {
+            assert_eq!(
+                Span::raw(mark).width(),
+                2,
+                "{mark}: with the blank after it"
+            );
+            assert_eq!(mark.chars().count(), 2, "{mark}");
+            assert!(!marks[..at].contains(&mark), "{mark}");
+            let icon = mark.trim_end();
+            assert_eq!(Span::raw(icon).width(), 1, "{mark}");
+            assert!(!"▸✓⛓◎▽▲▣⚠●".contains(icon), "{mark}");
+        }
+    }
+
     #[test]
     fn a_card_without_an_agent_or_a_state_has_at_most_three_lines() {
         let mut view = two_cards();
@@ -2530,6 +2712,13 @@ pub(super) mod tests {
             scroll: Default::default(),
         });
         assert!(screen(&view).contains(&text), "the full details");
+        let kinds = &mut view.agent_kinds.developers;
+        kinds.insert(1, "claude".to_string());
+        let text = format!("agent={NAME} (✳ claude · working)");
+        assert!(screen(&view).contains(&text), "with the kind");
+        view.agent_status.clear();
+        let text = format!("agent={NAME} (✳ claude)");
+        assert!(screen(&view).contains(&text), "without a status");
     }
 
     /// The first card of [`two_cards`] in Review, with as much to say as possible.

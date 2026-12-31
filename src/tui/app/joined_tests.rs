@@ -391,6 +391,8 @@ fn a_reload_does_nothing_for_the_board_of_another_machine() {
         app.view.agent_status.is_empty(),
         "the panes there are others"
     );
+    let kind = app.view.agent_kinds.developers.get(&agent.id);
+    assert_eq!(kind.map(String::as_str), Some("claude"));
     assert_eq!(app.view.event_prompt.as_ref().map(|it| it.event), None);
     assert_eq!(app.view.notice.to_string(), "");
     assert_eq!(busy.calls(), [""; 0]);

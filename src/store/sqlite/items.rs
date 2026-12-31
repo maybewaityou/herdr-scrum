@@ -300,7 +300,7 @@ impl Store {
                 id,
                 now,
                 new.title.trim(),
-                new.is_linked().then(link_payload)
+                new.is_linked().then(|| link_payload(None))
             ],
         )?;
         record_assignment(&tx, id, None, new.machine.as_deref(), &now)?;
