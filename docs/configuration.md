@@ -158,8 +158,9 @@ written to `docs/`. Unknown locales fall back to English.
 Ctrl-* and the detail scroll keys stay fixed.
 
 `toggle_expand` (`z`) expands the current column, or restores all columns; while one is
-expanded its neighbours keep their width and the other columns are hidden. See
-[Columns](board.md#columns).
+expanded its neighbours keep their width, the other columns are hidden, and its cards show
+more content. See [Columns](board.md#columns) and [Cards in an expanded
+column](board.md#cards-in-an-expanded-column).
 
 An entry has no effect if its name is no action, if its value is not a single character, or if
 another action has that key. The line above the columns names each of these entries with the
