@@ -22,6 +22,7 @@ use super::moves::{self, MoveOutcome};
 use super::prepare::prepare;
 use super::refusal::Refusal;
 use super::start::{ensure_worktree, worktree_branch};
+use super::warnings as own_warnings;
 use super::worktree::{CREATION_LIMIT, branch_tip, hold_worktrees, item_worktree_path};
 use crate::config::{Config, SetupSettings};
 use crate::domain::{Board, Completion, Item, Message, Status, ensure_transition, short_commit};
@@ -63,7 +64,7 @@ pub fn take_in(
         board: board.slug.clone(),
     })?;
 
-    let mut warnings = Vec::new();
+    let mut warnings: Vec<Message> = Vec::new();
     match store.incoming_report(item.id, report.message)? {
         Some(recorded) if is_over(store, board, &item, commit, recorded)? => {
             return Ok(MoveOutcome::default());
@@ -93,7 +94,7 @@ pub fn take_in(
     };
     let unprepared = unprepared.as_deref();
     let mut outcome = moves::report_incoming(store, board, config, key, report, unprepared)?;
-    outcome.warn(warnings.into_iter().map(Message::verbatim));
+    outcome.warn(warnings);
     Ok(outcome)
 }
 
@@ -180,7 +181,7 @@ pub(super) fn move_branch(
     item: &Item,
     repo: &Path,
     commit: &str,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<Message>> {
     if rev_parse(repo, commit).as_deref() != Some(commit) {
         let repo = repo.display();
         return Err(anyhow!("{commit} is not a commit in {repo}"));
@@ -203,19 +204,15 @@ pub(super) fn move_branch(
         return Ok(None);
     };
     let is_left_behind = !branch_is_merged(repo, &before, commit)?;
-    let left_behind = is_left_behind.then(|| {
-        format!(
-            "{branch} was at {}, which is not part of the work that has arrived",
-            short_commit(&before)
-        )
-    });
-    let warnings: Vec<String> = warning.into_iter().chain(left_behind).collect();
-    Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
+    let left_behind = is_left_behind
+        .then(|| own_warnings::incoming_branch_left_behind(&branch, short_commit(&before)));
+    let warnings: Vec<Message> = warning.into_iter().chain(left_behind).collect();
+    Ok(own_warnings::combine(warnings))
 }
 
 /// Move the branch that is checked out in `worktree`, and the files there with it. Returns what
 /// the human has to know about that.
-fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<Option<String>> {
+fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<Option<Message>> {
     if is_clean(worktree)? {
         // Git takes a file for changed that was only written again, until it has looked.
         git_once_unlocked(worktree, &["update-index", "-q", "--refresh"])?;
@@ -226,10 +223,9 @@ fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<O
     } else if let Some((sent, kept_at)) = earlier_work::sent_elsewhere(worktree, &item.key)? {
         // What has arrived goes on from that. Without this, it could never be taken in.
         earlier_work::replace(worktree, &sent, commit)?;
-        return Ok(Some(format!(
-            "the uncommitted changes in {} had gone to the other machine, so what has come back \
-             takes their place; they are kept at {kept_at}",
-            worktree.display()
+        return Ok(Some(own_warnings::incoming_worktree_replaced(
+            &worktree.display().to_string(),
+            &kept_at,
         )));
     } else {
         return Err(Refusal::UncommittedChanges {
@@ -285,7 +281,7 @@ fn make_ready(
     worktree: &Path,
     commit: &str,
     setup: &SetupSettings,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Message>,
 ) -> anyhow::Result<Option<String>> {
     let prepared = match prepare(repo, worktree, setup, &mut |_| {}) {
         Ok(prepared) => prepared,

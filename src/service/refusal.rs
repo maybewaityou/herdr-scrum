@@ -347,6 +347,8 @@ impl Refusal {
                 ..
             } => event_note::takes_none(machine, *limit, *difficulty),
             Self::TooHardForAll { difficulty, .. } => event_note::none_takes(*difficulty),
+            // Only the refusals of the Start Queue get here, and those above say which one
+            // it is. Any other one is an error shown as it is, in its own Display words.
             other => Message::verbatim(other.to_string()),
         }
     }

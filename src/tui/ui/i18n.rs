@@ -1637,6 +1637,45 @@ translations! {
         "notification: {}" => "通知失败：{}",
         "Merge Queue: {}" => "合并队列：{}",
         "Start Queue: {}" => "启动队列：{}",
+        "worktree mode needs a Git repository; {} is not one, so {} mode is used" => {
+            "worktree 模式需要 Git 仓库；{} 不是 Git 仓库，所以改用 `{}` 模式"
+        }
+        "there is other work on {}, which its agent does not begin with; it is kept at {}" => {
+            "{} 上还有别的工作，它的 Agent 不会带着这些工作开始；这些工作保存在 {}"
+        }
+        "not copied, because Git does not ignore them in {}: {}" => {
+            "没有复制，因为 Git 在 {} 里不忽略它们：{}"
+        }
+        "there is other work on {}, which stays on this computer; it is kept at {}" => {
+            "{} 上还有别的工作，它留在这台电脑上；保存在 {}"
+        }
+        "the hub does not have it yet: {}; the background timer tries again every minute" => {
+            "同步服务还没有收到它：{}；后台定时器每分钟会再试一次"
+        }
+        "nothing on this computer listens for the answer, so the item stays Ready until `herdr-scrum watch install` has set that up" => {
+            "这台电脑上没有监听回答的进程，所以工作项会停在“就绪”，直到用 `herdr-scrum watch install` 设置好"
+        }
+        "nothing on this computer listens to the hub, so what waits for another machine is not started until `herdr-scrum watch install` has set that up" => {
+            "这台电脑上没有监听同步服务的进程，所以等待其它机器的工作项不会启动，直到用 `herdr-scrum watch install` 设置好"
+        }
+        "the uncommitted changes in {} had gone to the other machine, so what has come back takes their place; they are kept at {}" => {
+            "{} 里未提交的改动已经去了另一台机器，所以回来的工作取代了它们；那些改动保存在 {}"
+        }
+        "{} was at {}, which is not part of the work that has arrived" => {
+            "{} 原来在 {}，那个提交不属于已经到达的工作"
+        }
+        "--criteria-json ignored: {} has no acceptance criteria" => {
+            "--criteria-json 已忽略：{} 没有验收标准"
+        }
+        "--dod-json ignored: no Definition of Done is configured ({} bytes)" => {
+            "--dod-json 已忽略：没有配置完成定义（{} 字节）"
+        }
+        "an approval must report every Definition of Done entry with --dod-json; missing: {}" => {
+            "通过审核时必须用 --dod-json 报告每一项完成定义；缺少：{}"
+        }
+        "the review approves an item whose Definition of Done is unmet: {}" => {
+            "这次审核通过的工作项有未满足的完成定义：{}"
+        }
         "{} is Blocked: its agent is Waiting for Approval" => {
             "{} 已阻塞：它的 Agent 正在等待你确认"
         }

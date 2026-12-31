@@ -461,7 +461,6 @@ pub fn run_turn(
                         let _ = writeln!(out, "{earlier_work}");
                     }
                     let left_open = started.left_open.messages();
-                    let left_open = left_open.iter().map(ToString::to_string);
                     for warning in started.warning.into_iter().chain(left_open) {
                         let _ = writeln!(out, "warning: {warning}");
                     }
