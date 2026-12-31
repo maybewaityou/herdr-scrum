@@ -567,6 +567,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `standup`, its `--json` and `t` on the board name the Machine of an item that another
+  Machine works on, such as `Blocked (on mini)`, in both languages. Items worked on here
+  say nothing; `machine` in `--json` is `null` for them.
 - The selected card is highlighted as a whole, from one border of its column to the other.
   Only the text had the background, so its edge was ragged.
 - The lists in overlays highlight the selected entry in the same way, in all of its lines:
