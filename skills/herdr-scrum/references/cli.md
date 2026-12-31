@@ -550,6 +550,9 @@ are done. It is what the agent itself says, neither points nor acceptance criter
 
 - Only for an item In Progress; for any other the error names its status. The total is 1 to 99,
   and no more steps can be done than there are. A refused report leaves the last one as it was.
+- If the item is Blocked only because its own agent had to get approval for the command, that
+  agent's report counts, and the item goes back to In Progress. A block that was declared with
+  `item block` stays.
 - The total may change later, and fewer steps may be done than before.
 - `item start`, `item rework`, reopening and going back to Ready or Backlog clear the steps;
   a block does not.

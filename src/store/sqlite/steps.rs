@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::Store;
+use super::agents::{end_approval_wait, has_got_approval};
 use super::error::StoreError;
 use super::items::query_item;
 use crate::domain::{Item, Status, Steps};
@@ -39,17 +40,25 @@ impl Store {
     /// The history does not have it, because an agent says so many times. It is no update of the
     /// item either: an agent that stops right afterwards would then count as one that has yet to
     /// begin, see [`AGENT_SETTLE_GRACE_SECS`](crate::domain::agent_sync::AGENT_SETTLE_GRACE_SECS).
+    ///
+    /// `caller_pane` is the Herdr pane the request comes from. If the item is Blocked because its
+    /// own agent had to get approval for this, it goes back to In Progress first, as the returned
+    /// item says.
     pub fn report_steps(
         &mut self,
         board_id: i64,
         key: &str,
         steps: Steps,
+        caller_pane: Option<&str>,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
+        let mut item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if item.archived_at.is_some() {
             return Err(StoreError::ItemArchived(item.key));
+        }
+        if has_got_approval(&item, caller_pane) {
+            end_approval_wait(&tx, &mut item)?;
         }
         if item.status != Status::InProgress {
             let (key, status) = (item.key, item.status);
@@ -88,7 +97,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{AgentStatus, ReworkBy};
+    use crate::domain::{AGENT_WORKING, AgentStatus, BlockedBy, EventKind, ReworkBy};
     use crate::store::migrations;
     use crate::store::sqlite::delete_board::tests::{board_with_everything, contents};
     use crate::store::sqlite::test_support::*;
@@ -114,7 +123,9 @@ mod tests {
         store.move_item(board, &key, Status::Ready).expect("ready");
         let started = store.start_item_link(board, &key, "w9", "w9:p1", None, "scrum-s-1");
         let item = started.expect("start");
-        store.report_steps(board, &key, STEPS).expect("report");
+        store
+            .report_steps(board, &key, STEPS, None)
+            .expect("report");
         assert_eq!(steps(&store, &item), Some(STEPS));
         (store, board, item)
     }
@@ -140,7 +151,9 @@ mod tests {
         store.conn.execute(updated, []).expect("long ago");
         for (done, total) in [(3, 5), (3, 8), (0, 2), (99, 99)] {
             let next = Steps { done, total };
-            store.report_steps(board, "S-1", next).expect("report");
+            store
+                .report_steps(board, "S-1", next, None)
+                .expect("report");
             assert_eq!(steps(&store, &item), Some(next));
         }
         let after = store.events_for_item(item.id).expect("history").len();
@@ -153,9 +166,14 @@ mod tests {
     fn only_an_item_in_progress_gets_steps() {
         let (mut store, board, item) = at_work();
         let next = Steps { done: 3, total: 5 };
+        // Neither for a human nor for its own agent.
         let refused = |store: &mut Store, key: &str| {
-            let refused = store.report_steps(board, key, next);
-            refused.expect_err("not in progress").to_string()
+            let [human, agent] = [None, Some("w9:p1")].map(|caller| {
+                let refused = store.report_steps(board, key, next, caller);
+                refused.expect_err("not in progress").to_string()
+            });
+            assert_eq!(human, agent);
+            human
         };
         for (status, label) in [(Status::Review, "Review"), (Status::Done, "Done")] {
             store.move_item(board, "S-1", status).expect("move");
@@ -179,6 +197,51 @@ mod tests {
         assert!(refused(&mut store, &other.key).starts_with("S-2 is Ready; "));
         assert_eq!(steps(&store, &other), None);
         assert_eq!(refused(&mut store, "S-9"), "item not found: S-9");
+    }
+
+    /// The agent had to ask before it could run the command, so a sync has blocked the item.
+    #[test]
+    fn an_agent_that_got_the_approval_for_it_is_not_refused() {
+        let (mut store, board, item) = at_work();
+        let update = AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: Some("scrum-s-1".to_string()),
+            status: AgentStatus::Blocked,
+        };
+        store.apply_agent_states(board, &[update]).expect("sync");
+        let state = |store: &Store| {
+            let item = store.get_item(board, "S-1").expect("look up").expect("S-1");
+            let history = store.events_for_item(item.id).expect("history");
+            (item.status, item.blocked_by, history.len())
+        };
+        let (status, blocked_by, before) = state(&store);
+        assert_eq!(
+            (status, blocked_by),
+            (Status::Blocked, Some(BlockedBy::Agent))
+        );
+
+        let next = Steps { done: 3, total: 5 };
+        for caller in [None, Some("w9:p2")] {
+            let refused = store.report_steps(board, "S-1", next, caller);
+            let refused = refused.expect_err("somebody else").to_string();
+            assert!(refused.starts_with("S-1 is Blocked; "), "{refused}");
+            assert_eq!(state(&store), (status, blocked_by, before), "{caller:?}");
+            assert_eq!(steps(&store, &item), Some(STEPS), "{caller:?}");
+        }
+
+        for next in [next, Steps { done: 4, total: 5 }] {
+            let reported = store.report_steps(board, "S-1", next, Some("w9:p1"));
+            assert_eq!(reported.expect("report").status, Status::InProgress);
+            assert_eq!(steps(&store, &item), Some(next));
+            // Only the first report changes the status.
+            assert_eq!(state(&store), (Status::InProgress, None, before + 1));
+        }
+        let history = store.events_for_item(item.id).expect("history");
+        let last = history.last().expect("an event");
+        assert_eq!(last.kind, EventKind::AgentSync.as_str());
+        assert_eq!(last.from_status, Some(Status::Blocked));
+        assert_eq!(last.to_status, Some(Status::InProgress));
+        assert_eq!(last.note.as_deref(), Some(AGENT_WORKING));
     }
 
     #[test]
@@ -319,7 +382,9 @@ mod tests {
 
         let key = ready_item(&mut store, board.id);
         store.move_item(board.id, &key, Status::InProgress).unwrap();
-        let item = store.report_steps(board.id, &key, STEPS).expect("report");
+        let item = store
+            .report_steps(board.id, &key, STEPS, None)
+            .expect("report");
         assert_eq!(steps(&store, &item), Some(STEPS));
         let wrong = store.conn.execute("UPDATE item_steps SET done = 6", []);
         wrong.expect_err("more than there are");

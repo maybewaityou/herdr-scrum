@@ -526,9 +526,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Agents say how far they have come. Their brief asks them to divide the work into 3 to 8 steps
   and to report after each with the new command `item steps KEY 2/5`. The details, `item show` and
   the JSON of `item show` and `item list` have the last report. Each round of work begins without
-  any steps, and they are not part of the history. A custom brief gets the request appended, or in
-  the place of `{steps_instructions}`. Agents that work for the board of another machine are not
-  asked. The database moves to schema v56.
+  any steps, and they are not part of the history. A report for which the agent had to get approval
+  is not lost: it takes the item from Blocked back to In Progress. A custom brief gets the request
+  appended, or in the place of `{steps_instructions}`. Agents that work for the board of another
+  machine are not asked. The database moves to schema v56.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
@@ -845,6 +846,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - If Git does not answer for 10 seconds while the Base Branch is locked, that attempt is given
   up and nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a
   minute later.
+- When Git fails to say that it has moved the Base Branch, the old files are put back only if the
+  branch is still where it was. If you had committed on top of the new commits in the meantime,
+  they were put back as well, looked like changes of yours, and the branch did not follow any
+  more. If the branch is anywhere else, the files stay as they are, and the error says where it
+  is and which commit they are from.
 - `hub status` says when a process has been at the Base Branch for more than 3 minutes, and how to
   end it: until then, nothing new follows. `hub follow` does so at once in that case. It said
   `nothing new` after waiting for a minute.
