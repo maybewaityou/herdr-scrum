@@ -863,6 +863,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `hub status` says when a process has been at the Base Branch for more than 3 minutes, and how to
   end it: until then, nothing new follows. `hub follow` does so at once in that case. It said
   `nothing new` after waiting for a minute.
+- If `hub follow` is killed while it writes new files, or the computer goes off, the next attempt
+  puts back what was written and then follows. Until now these files were taken for changes of
+  yours, and the branch did not follow any more. Files that you have changed since then stay as they
+  are, and the reason names them. Nothing old is written if you have moved the branch in the
+  meantime, and locks that a killed Git has left are removed.
 - With Git 2.30, the Base Branch stays as it is while a locked worktree that is on it is not
   there, for example because its drive is not connected. That needed Git 2.31.
 - Several commands or tabs at the same moment no longer take one that has just begun for one

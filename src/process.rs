@@ -205,18 +205,28 @@ impl Running {
     /// Tell it and all that it has started to end. Unlike [`Self::kill_group`], this lets them
     /// tidy up first, and does not wait. It has to have a process group of its own.
     pub fn end_group(&self) {
-        let group = Pid::from_child(&self.child);
-        // One that was stopped only hears of the first signal once it goes on.
-        for signal in [Signal::TERM, Signal::CONT] {
-            let _ = kill_process_group(group, signal);
-        }
+        end_group(Pid::from_child(&self.child));
     }
 
     /// Kill it with all that it has started. It has to have a process group of its own.
     pub fn kill_group(&mut self) {
-        let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
+        kill_group(Pid::from_child(&self.child));
         let _ = self.wait();
     }
+}
+
+/// Tell all processes of a group to end, without waiting for that. Whoever calls this knows that
+/// the `group` is still there: once it is gone, others can get its number.
+pub fn end_group(group: Pid) {
+    // One that was stopped only hears of the first signal once it goes on.
+    for signal in [Signal::TERM, Signal::CONT] {
+        let _ = kill_process_group(group, signal);
+    }
+}
+
+/// The same for a group that does not want to end.
+pub fn kill_group(group: Pid) {
+    let _ = kill_process_group(group, Signal::KILL);
 }
 
 /// Run `command` without any input. `None` if it did not end within `limit`; it is killed

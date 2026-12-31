@@ -4,9 +4,11 @@
 //! To look at the files costs next to nothing, and most of the time that is all. Their content
 //! is in the old commit, from where Git writes it once more if it comes to that.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 
@@ -59,6 +61,69 @@ impl Identity {
                 (found.ctime(), found.ctime_nsec()),
             ],
         }
+    }
+}
+
+/// The one of a file that an earlier process has seen, which has not kept more than that. It is
+/// that of no other file, so what tells is only the content, see [`OldFiles::is_new`]. If that
+/// takes an old file for a new one, the same content comes back.
+const NOT_KEPT: Identity = Identity {
+    file: (0, 0),
+    size: 0,
+    dates: [(0, 0); 2],
+};
+
+/// What [`OldFiles::look`] has found, for a process that has to put it back later.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Seen {
+    places: Vec<(PathBuf, bool, Found)>,
+    new_directories: Vec<PathBuf>,
+}
+
+/// How the entries of [`OldFiles::entries`] begin. The second one is for a file that only the new
+/// commit has, and [`Found::name`] follows after the first two.
+const CHANGED: &[u8] = b"changed, was ";
+const ADDED: &[u8] = b"added, was ";
+const NEW_DIRECTORY: &[u8] = b"new directory: ";
+
+impl Found {
+    fn name(self) -> &'static [u8] {
+        match self {
+            Self::Nothing => b"nothing: ",
+            Self::Directory => b"directory: ",
+            Self::File(_) => b"file: ",
+        }
+    }
+}
+
+impl Seen {
+    /// `None` if one of the entries is not from [`OldFiles::entries`].
+    pub fn from_entries<'a>(entries: impl Iterator<Item = &'a [u8]>) -> Option<Self> {
+        let path = |path: &[u8]| PathBuf::from(OsStr::from_bytes(path));
+        let mut seen = Self {
+            places: Vec::new(),
+            new_directories: Vec::new(),
+        };
+        for entry in entries {
+            if let Some(directory) = entry.strip_prefix(NEW_DIRECTORY) {
+                seen.new_directories.push(path(directory));
+                continue;
+            }
+            let (is_added, entry) = match entry.strip_prefix(ADDED) {
+                Some(entry) => (true, entry),
+                None => (false, entry.strip_prefix(CHANGED)?),
+            };
+            let mut found = [Found::Nothing, Found::Directory, Found::File(NOT_KEPT)].into_iter();
+            let (before, file) =
+                found.find_map(|before| Some((before, entry.strip_prefix(before.name())?)))?;
+            seen.places.push((path(file), is_added, before));
+        }
+        Some(seen)
+    }
+
+    pub fn paths(&self) -> Vec<PathBuf> {
+        let paths = self.places.iter().map(|(path, ..)| path.clone());
+        paths.collect()
     }
 }
 
@@ -122,6 +187,41 @@ impl<'a> OldFiles<'a> {
             places,
             new_directories,
         }
+    }
+
+    /// What an earlier process has found, which was killed after that. For `directory`, see
+    /// [`Self::look`].
+    pub fn seen(checkout: &'a Path, seen: &'a Seen, directory: &'a Path) -> Self {
+        let places = seen.places.iter().map(|(path, is_added, before)| Place {
+            path,
+            is_added: *is_added,
+            before: *before,
+        });
+        Self {
+            checkout,
+            directory,
+            places: places.collect(),
+            new_directories: seen.new_directories.iter().map(PathBuf::as_path).collect(),
+        }
+    }
+
+    /// The same for a file, see [`Seen::from_entries`]. No entry contains a zero.
+    pub fn entries(&self) -> Vec<Vec<u8>> {
+        let mut entries = Vec::new();
+        for place in &self.places {
+            let begin = if place.is_added { ADDED } else { CHANGED };
+            let path = place.path.as_os_str().as_bytes();
+            entries.push([begin, place.before.name(), path].concat());
+        }
+        for directory in &self.new_directories {
+            entries.push([NEW_DIRECTORY, directory.as_os_str().as_bytes()].concat());
+        }
+        entries
+    }
+
+    /// Do not touch these files.
+    pub fn leave_alone(&mut self, paths: &HashSet<PathBuf>) {
+        self.places.retain(|place| !paths.contains(place.path));
     }
 
     pub fn checkout(&self) -> &'a Path {
@@ -369,6 +469,8 @@ mod tests {
     struct Trial {
         dir: TempDir,
         checkout: PathBuf,
+        /// Whether another process puts it back, which knows only what was kept in a file.
+        is_later: bool,
     }
 
     impl Trial {
@@ -380,7 +482,11 @@ mod tests {
             for file in old {
                 write(&checkout.join(file), &format!("old {file}"));
             }
-            let trial = Self { dir, checkout };
+            let trial = Self {
+                dir,
+                checkout,
+                is_later: false,
+            };
             fs::create_dir(trial.temporary().join(WRITTEN)).expect("mkdir");
             for file in new {
                 trial.will_write(file);
@@ -415,6 +521,13 @@ mod tests {
             let paths = (&changed[..], &added[..]);
             let files = OldFiles::look(&self.checkout, paths, self.temporary());
             git(&self.checkout);
+            let entries = files.entries();
+            let seen = Seen::from_entries(entries.iter().map(Vec::as_slice)).expect("entries");
+            let files = if self.is_later {
+                OldFiles::seen(&self.checkout, &seen, self.temporary())
+            } else {
+                files
+            };
             files.put_back(|paths, to| {
                 assert!(!self.temporary().join(WRITTEN).exists(), "takes up room");
                 paths.iter().all(|path| {
@@ -445,8 +558,9 @@ mod tests {
     #[test]
     fn everything_is_as_it_was_wherever_git_stopped() {
         let old = ["a", "b", "goes", "deep/down/goes", "stays"];
-        for stopped_after in 0..=6 {
-            let trial = Trial::new(&old, &["a", "b", "new/one", "new/two"]);
+        for (stopped_after, is_later) in (0..=6).flat_map(|it| [(it, false), (it, true)]) {
+            let mut trial = Trial::new(&old, &["a", "b", "new/one", "new/two"]);
+            trial.is_later = is_later;
             write(&trial.checkout.join("notes"), "mine");
             fs::create_dir(trial.checkout.join("empty")).expect("mkdir");
             let before = everything_in(&trial.checkout);
@@ -473,28 +587,58 @@ mod tests {
 
     #[test]
     fn what_the_human_has_changed_meanwhile_stays() {
-        let trial = Trial::new(&["a", "b", "goes"], &["a", "b", "new/one", "new/two"]);
-        let changed = ["a", "b", "goes"];
+        for is_later in [false, true] {
+            let mut trial = Trial::new(&["a", "b", "goes"], &["a", "b", "new/one", "new/two"]);
+            trial.is_later = is_later;
+            let changed = ["a", "b", "goes"];
 
-        let result = trial.put_back(&changed, &["new/one", "new/two"], |checkout| {
-            // Instead of what Git has written, after it, and where Git has not been.
-            replace(&checkout.join("a"), "mine");
-            fs::write(checkout.join("b"), "old b, and mine").expect("write");
-            replace(&checkout.join("goes"), "mine");
-            write(&checkout.join("new/one"), "new new/one, and mine");
-            write(&checkout.join("new/two"), "new new/two");
-            write(&checkout.join("new/three"), "mine");
-        });
+            let result = trial.put_back(&changed, &["new/one", "new/two"], |checkout| {
+                // Instead of what Git has written, after it, and where Git has not been.
+                replace(&checkout.join("a"), "mine");
+                fs::write(checkout.join("b"), "old b, and mine").expect("write");
+                replace(&checkout.join("goes"), "mine");
+                write(&checkout.join("new/one"), "new new/one, and mine");
+                write(&checkout.join("new/two"), "new new/two");
+                write(&checkout.join("new/three"), "mine");
+            });
 
-        assert!(result.has_changed);
-        assert_eq!(result.left, NOTHING);
-        let content = |file: &str| read(&trial.checkout.join(file));
-        assert_eq!(content("a"), "mine");
-        assert_eq!(content("b"), "old b, and mine");
-        assert_eq!(content("goes"), "mine");
-        assert_eq!(content("new/one"), "new new/one, and mine");
-        assert_eq!(content("new/three"), "mine");
-        assert!(!trial.checkout.join("new/two").exists());
+            assert!(result.has_changed);
+            assert_eq!(result.left, NOTHING);
+            let content = |file: &str| read(&trial.checkout.join(file));
+            assert_eq!(content("a"), "mine");
+            assert_eq!(content("b"), "old b, and mine");
+            assert_eq!(content("goes"), "mine");
+            assert_eq!(content("new/one"), "new new/one, and mine");
+            assert_eq!(content("new/three"), "mine");
+            assert!(!trial.checkout.join("new/two").exists());
+        }
+    }
+
+    /// Nobody knows any more whether it is the old one, but it has the old content in any case.
+    #[test]
+    fn a_file_that_only_gets_longer_is_the_old_one_also_later() {
+        for has_begun in [false, true] {
+            let mut trial = Trial::new(&["a"], &[]);
+            trial.is_later = true;
+            let longer = "old a, and more";
+            write(&trial.temporary().join(WRITTEN).join("a"), longer);
+
+            let result = trial.put_back(&["a"], &[], |checkout| {
+                if has_begun {
+                    replace(&checkout.join("a"), "old a, an");
+                }
+            });
+
+            assert_eq!(result.left, NOTHING);
+            assert_eq!(read(&trial.checkout.join("a")), "old a");
+        }
+    }
+
+    #[test]
+    fn an_entry_that_nobody_has_written_is_refused() {
+        for entry in ["", "changed, was ", "added, was a file", "first"] {
+            assert_eq!(Seen::from_entries([entry.as_bytes()].into_iter()), None);
+        }
     }
 
     /// Such as a changelog.
@@ -533,22 +677,25 @@ mod tests {
 
     #[test]
     fn a_directory_and_a_file_change_places() {
-        let trial = Trial::new(&["one", "two/file"], &["one/file", "two", "three"]);
-        fs::create_dir(trial.checkout.join("three")).expect("mkdir");
-        let before = everything_in(&trial.checkout);
+        for is_later in [false, true] {
+            let mut trial = Trial::new(&["one", "two/file"], &["one/file", "two", "three"]);
+            trial.is_later = is_later;
+            fs::create_dir(trial.checkout.join("three")).expect("mkdir");
+            let before = everything_in(&trial.checkout);
 
-        let added = ["one/file", "three", "two"];
-        let result = trial.put_back(&["one", "two/file"], &added, |checkout| {
-            fs::remove_file(checkout.join("one")).expect("remove");
-            write(&checkout.join("one/file"), "new one/file");
-            fs::remove_dir_all(checkout.join("two")).expect("remove");
-            write(&checkout.join("two"), "new two");
-            fs::remove_dir(checkout.join("three")).expect("remove");
-            write(&checkout.join("three"), "new three");
-        });
+            let added = ["one/file", "three", "two"];
+            let result = trial.put_back(&["one", "two/file"], &added, |checkout| {
+                fs::remove_file(checkout.join("one")).expect("remove");
+                write(&checkout.join("one/file"), "new one/file");
+                fs::remove_dir_all(checkout.join("two")).expect("remove");
+                write(&checkout.join("two"), "new two");
+                fs::remove_dir(checkout.join("three")).expect("remove");
+                write(&checkout.join("three"), "new three");
+            });
 
-        assert!(everything_in(&trial.checkout) == before);
-        assert_eq!(result.left, NOTHING);
+            assert!(everything_in(&trial.checkout) == before);
+            assert_eq!(result.left, NOTHING);
+        }
     }
 
     #[test]
@@ -596,20 +743,23 @@ mod tests {
 
     #[test]
     fn a_name_that_changed_only_its_case_comes_back() {
-        let trial = Trial::new(&["first"], &["First"]);
+        for is_later in [false, true] {
+            let mut trial = Trial::new(&["first"], &["First"]);
+            trial.is_later = is_later;
 
-        let result = trial.put_back(&["first"], &["First"], |checkout| {
-            fs::remove_file(checkout.join("first")).expect("remove");
-            write(&checkout.join("First"), "new First");
-        });
+            let result = trial.put_back(&["first"], &["First"], |checkout| {
+                fs::remove_file(checkout.join("first")).expect("remove");
+                write(&checkout.join("First"), "new First");
+            });
 
-        assert_eq!(result.left, NOTHING);
-        let names = fs::read_dir(&trial.checkout).expect("directory");
-        let names: Vec<_> = names
-            .map(|entry| entry.expect("entry").file_name())
-            .collect();
-        assert_eq!(names, ["first"]);
-        assert_eq!(read(&trial.checkout.join("first")), "old first");
+            assert_eq!(result.left, NOTHING);
+            let names = fs::read_dir(&trial.checkout).expect("directory");
+            let names: Vec<_> = names
+                .map(|entry| entry.expect("entry").file_name())
+                .collect();
+            assert_eq!(names, ["first"]);
+            assert_eq!(read(&trial.checkout.join("first")), "old first");
+        }
     }
 
     /// Where a file cannot have a second name.
