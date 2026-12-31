@@ -181,10 +181,10 @@ In Review, a stage counts once it has passed, for the commit that the item is at
 commit the checks and the review are open again from the next refresh on, and after a
 [Rework](review-and-merge.md#rework) everything begins anew. A stage that has failed is not done,
 and the lines below the bar say what went wrong. The details name the stage that comes next:
-`stage: 1/3 · next: review`. The [board of another
-machine](machines.md#open-a-board-on-another-machine) does not know the settings and the commits
-there: it counts a review only once there is one, checks only once they have run, and new commits
-not at all.
+`stage: 1/3 · next: review`. `item show` has the same line, and `stages` with `--json`. The [board
+of another machine](machines.md#open-a-board-on-another-machine) does not know the settings and the
+commits there: it counts a review only once there is one, checks only once they have run, and new
+commits not at all.
 
 An item in Review says how many lines it adds, in green, and removes, in red, after a grey
 `diff:`. It is about what [`D`](review-and-merge.md#looking-at-the-changes) shows by default: the
