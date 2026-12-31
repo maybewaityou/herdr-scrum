@@ -1,9 +1,9 @@
 //! Dispatching items out of the Start Queue (ADR 0004).
 //!
-//! An item for another Machine waits until what it depends on is Done, that Machine is Online,
-//! and it has room for one more. It belongs to no Herdr session. So whoever moves the queues on
-//! may dispatch it, and so does every step that deals with the Hub: that learns first which
-//! Machines are back, and what has become of the items that took up the room.
+//! An item for another Machine waits until what it depends on is Done and merged, that Machine is
+//! Online, and it has room for one more. It belongs to no Herdr session. So whoever moves the
+//! queues on may dispatch it, and so does every step that deals with the Hub: that learns first
+//! which Machines are back, and what has become of the items that took up the room.
 //!
 //! Some items have no Machine, and the queue chooses one of those that it could dispatch them to now
 //! ([`machine_choice`]). If it chooses this computer, the item stays in the queue until a sync
@@ -34,6 +34,7 @@ use crate::service::auto_review::{Notice, Progress};
 use crate::service::machine_choice::{self, machine_rules};
 use crate::service::messages::Exchange;
 use crate::service::refusal::Refusal;
+use crate::service::unmerged::{self, Waiting};
 use crate::service::warnings as own_warnings;
 use crate::store::{StartAt, Store, StoreError};
 
@@ -82,6 +83,30 @@ pub(in crate::service) fn guard_queueable(
         }
     }
     not_startable(problems.into_iter())
+}
+
+/// Take down which work those items depend on that is not merged yet, which are about to be queued
+/// to start `at` that place, and the same for the queue: see [`unmerged`]. A preview does so too.
+/// It decides nothing, and is only what Git says at the moment.
+pub(in crate::service) fn look_for_unmerged(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+    at: StartAt<'_>,
+) -> Result<(), StoreError> {
+    let places = Places::in_the_queue(store, board, config, at)?;
+    let mut about_to = Vec::with_capacity(keys.len());
+    for key in keys {
+        if let Some(item) = store.get_item(board.id, key)? {
+            let may_start_elsewhere = !matches!(places.of(&item), Place::Here);
+            about_to.push(Waiting {
+                item,
+                may_start_elsewhere,
+            });
+        }
+    }
+    unmerged::look(store, board, config, about_to)
 }
 
 /// Learn from the Hub how the other Machines are at the moment. If it cannot be reached, what it
@@ -299,13 +324,22 @@ fn dispatch_due(
     done: &mut Dispatched,
 ) -> anyhow::Result<()> {
     give_up_unreachable(store, board, config, done)?;
+    let queue = machine_choice::start_queue(store, board, config)?;
+    if !queue.iter().any(|(_, it)| it.may_start_elsewhere()) {
+        return Ok(());
+    }
     let mut parcels = Parcels {
         exchange,
         ..Parcels::default()
     };
     let rules = machine_rules(store, board, config)?;
     let mut tried = Vec::new();
-    while let Some(next) = next(store, board, config, &rules, &tried)? {
+    loop {
+        // Every time: packing the one before may have taken minutes.
+        unmerged::look(store, board, config, Vec::new())?;
+        let Some(next) = next(store, board, config, &rules, &tried)? else {
+            return Ok(());
+        };
         let Next {
             key,
             queued,
@@ -333,7 +367,6 @@ fn dispatch_due(
             }
         }
     }
-    Ok(())
 }
 
 /// An item whose turn it is, with the Machine that gets it.

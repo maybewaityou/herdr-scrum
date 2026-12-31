@@ -9,7 +9,9 @@
 
 use std::path::Path;
 
-use crate::domain::{CheckRound, Difficulty, DodCheckResult, Message, Status, Value, event_note};
+use crate::domain::{
+    CheckRound, Difficulty, DodCheckResult, Message, Status, UnmergedWork, Value, event_note,
+};
 
 /// Every template that the service puts into a warning of a move, a Rework, a start, a
 /// dispatch or taking in work from another Machine.
@@ -21,6 +23,11 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{}: Definition of Done checks skipped; the board has no repository checkout",
     "{} has no worktree on this machine, so there is nothing to check or to report here",
     CheckRound::WORKTREE_GONE,
+    CheckRound::WORKTREE_ELSEWHERE,
+    CheckRound::WORKTREE_LOCKED,
+    CheckRound::WORKTREE_LOCKED_NO_REASON,
+    "{}: the directory of its worktree {} was deleted; the worktree was created again at the \
+     same place, and uncommitted changes that were in it are gone",
     "{} does not meet the Definition of Done:\n  - {}",
     "{} (reviewer: {})",
     "{} (reviewer marked it unmet)",
@@ -44,6 +51,8 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "In Progress has {} item(s); the WIP limit is {}",
     "{} is offline; it gets the reason once it is back",
     TOO_HARD_BY_NOW,
+    "{} depends on work that is not in {} as far as Git can tell: {}",
+    "{} ({})",
     "no acceptance criteria",
     "no description",
     "not estimated",
@@ -136,11 +145,36 @@ macro_rules! own_warning {
         $crate::domain::Message::parts($template, values)
     }};
 }
+/// The worktree of `key` was deleted, and Git had it on record, so it was created again at
+/// the same place. Whatever was not committed in it is gone with the directory.
+pub(crate) fn worktree_recreated(key: &str, path: &Path) -> Message {
+    own_warning!(
+        "{}: the directory of its worktree {} was deleted; the worktree was created again at the \
+         same place, and uncommitted changes that were in it are gone",
+        key.to_string(),
+        path.display().to_string()
+    )
+}
+
 pub(crate) fn uncommitted_review(key: &str, path: &Path) -> Message {
     own_warning!(
         "{} worktree has uncommitted changes ({}); commit them before Review so the reviewer diff and finalize merge include them",
         key.to_string(),
         path.display().to_string()
+    )
+}
+
+/// The branch `base` lacks the `unmerged` work that the item `key` depends on.
+pub(crate) fn starts_without(key: &str, base: &str, unmerged: &[UnmergedWork]) -> Message {
+    let work = unmerged.iter().map(|work| {
+        let (branch, item) = (work.branch.clone(), work.item.clone());
+        own_warning!("{} ({})", branch, item)
+    });
+    own_warning!(
+        "{} depends on work that is not in {} as far as Git can tell: {}",
+        key.to_string(),
+        base.to_string(),
+        Value::joined(work.collect(), ", ")
     )
 }
 

@@ -29,10 +29,11 @@ use super::messages::{Exchange, Files};
 use super::refusal::{NotStartable, Refusal};
 use super::rework;
 use super::start::{
-    clear_stale_link, default_agent_kind, guard_start_anywhere, is_git_worktree, load_items,
-    worktree_branch,
+    clear_stale_link, default_agent_kind, guard_start_anywhere, is_git_worktree, join_warnings,
+    load_items, worktree_branch,
 };
 use super::start_queue::QueueFor;
+use super::unmerged;
 use super::warnings as own_warnings;
 use super::watch;
 use super::worktree::base_branch_for_start;
@@ -725,6 +726,13 @@ fn try_dispatch(
     };
 
     let mut item = item(store)?;
+    // Nothing in the Start Queue gets this far without the work.
+    let is_by_hand = turn.is_none() && config.finalize_for(&board.slug).agent.is_none();
+    let reminder = if is_by_hand {
+        unmerged::reminder(store, board, &item, repo, &parcel.base.branch)?
+    } else {
+        None
+    };
     let mut outcome = DispatchOutcome {
         key: item.key.clone(),
         machine: machine.to_string(),
@@ -734,10 +742,13 @@ fn try_dispatch(
         setup: config.setup_for(&board.slug).command,
         dry_run: options.dry_run,
         earlier_work: earlier_work.as_ref().map(|work| work.message(key)),
-        warning: earlier_work.as_ref().and_then(|work| {
-            let other = work.other()?;
-            Some(own_warnings::other_work_stays_here(key, other))
-        }),
+        warning: join_warnings([
+            reminder,
+            earlier_work.as_ref().and_then(|work| {
+                let other = work.other()?;
+                Some(own_warnings::other_work_stays_here(key, other))
+            }),
+        ]),
         branch,
         base_branch: parcel.base.branch.clone(),
     };

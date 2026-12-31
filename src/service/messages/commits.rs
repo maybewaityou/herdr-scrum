@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::send;
 use crate::config::Config;
-use crate::domain::{MESSAGE_FORMAT, NewMessage};
+use crate::domain::{MESSAGE_FORMAT, NewMessage, NotFollowed};
 use crate::process;
 use crate::service::bundle::Destination;
 use crate::service::finalize::rev_parse;
@@ -46,26 +46,46 @@ pub fn tell(
     main_machine: &str,
     commits: &[String],
 ) -> anyhow::Result<()> {
-    send(store, &has((hub_board_id, main_machine), commits, None))?;
+    tell_with(store, hub_board_id, main_machine, commits, None)
+}
+
+/// The same, and why the Base Branch did not follow, if it did not.
+pub fn tell_with(
+    store: &mut Store,
+    hub_board_id: &str,
+    main_machine: &str,
+    commits: &[String],
+    not_followed: Option<&NotFollowed>,
+) -> anyhow::Result<()> {
+    send(
+        store,
+        &has((hub_board_id, main_machine), commits, None, not_followed),
+    )?;
     Ok(())
 }
 
 /// What is said to a Main Machine about the `commits` that are here. `dispatch` is the one whose
-/// Bundle builds on others.
+/// Bundle builds on others, and `not_followed` why the Base Branch did not follow, if it did not.
+/// Every `has` says it again, because the Main Machine only keeps the newest one.
 pub fn has<'a>(
     (hub_board_id, main_machine): (&'a str, &'a str),
     commits: &[String],
     dispatch: Option<&str>,
+    not_followed: Option<&NotFollowed>,
 ) -> NewMessage<'a> {
+    let mut payload = json!({
+        "format": MESSAGE_FORMAT,
+        "commits": commits,
+        "dispatch": dispatch,
+    });
+    if let Some(not_followed) = not_followed {
+        payload["not_followed"] = json!(not_followed);
+    }
     NewMessage {
         board: hub_board_id,
         to: main_machine,
         kind: HAS,
-        payload: json!({
-            "format": MESSAGE_FORMAT,
-            "commits": commits,
-            "dispatch": dispatch,
-        }),
+        payload,
         file: None,
     }
 }
@@ -113,4 +133,35 @@ pub fn commits_of(repo: &Path, branch: &str) -> anyhow::Result<Vec<String>> {
     let mut seen = HashSet::new();
     commits.retain(|commit| seen.insert(commit.clone()));
     Ok(commits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_has_says_why_the_branch_did_not_follow_only_when_it_did_not() {
+        let commits = vec!["a".to_string()];
+        let without = has(("b_1", "m_mac"), &commits, None, None);
+        assert!(
+            without.payload.get("not_followed").is_none(),
+            "{:?}",
+            without.payload
+        );
+        let reason = NotFollowed {
+            branch: "main".to_string(),
+            code: "own_commits".to_string(),
+            reason: "one commit of its own".to_string(),
+        };
+        let with = has(("b_1", "m_mac"), &commits, Some("d-1"), Some(&reason));
+        assert_eq!(
+            with.payload["not_followed"],
+            json!({
+                "branch": "main",
+                "code": "own_commits",
+                "reason": "one commit of its own",
+            })
+        );
+        assert_eq!(with.payload["dispatch"], "d-1");
+    }
 }

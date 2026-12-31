@@ -279,16 +279,18 @@ git update-index --no-assume-unchanged config.local
 
 有时一次更新本来就很久,例如在等同一个仓库里的合并,或者 Git LFS 很慢。它结束以前,别的更新都开始不了,所以超过 3 分钟时,`hub status` 会写明是哪个进程、怎样结束它。结束它没有坏处:[下一次会收拾好](#interrupted)。
 
-**每台机器到了哪里。** 在主机上,`hub status` 按各台机器告诉它的情况,列出所有加入了这块看板的机器:
+**每台机器到了哪里。** 在主机上,`hub status` 按各台机器告诉它的情况,列出所有加入了这块看板的机器,`--json` 里也有同样的内容。分支没有跟上时,它会写明是哪台机器、哪个分支、落后多少、为什么没有跟上以及在那台机器上该怎么做;这些由机器发来的代码翻译而来:
 
 ```console
   shared boards:
     demo  last copy 12m ago
           main on air: up to date
-          main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why
+          main on mini: 1 commit behind; the checkout has uncommitted changes: /Users/me/demo has uncommitted changes; commit, stash or undo them on mini
 ```
 
-具体原因只有那台机器知道,要在那里查看:
+`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。
+
+加入看板的机器自己也显示原因:
 
 ```console
   joined boards:
@@ -339,7 +341,7 @@ herdr-scrum item start S-20 S-21 S-22 --queue             # 各去所分配的�
 herdr-scrum item start S-21 S-22 --on mini --queue        # 先分配给 mini
 ```
 
-工作项依赖的各项全部 Done、它的机器在线并且有空位时,就会派发。它从那一刻这里的基础分支所在的提交开始,所以不管所依赖的工作项是在哪台机器上做的,那里的 worktree 里都有它们合并后的改动。
+工作项依赖的各项全部 Done 并且[已经合并](working-with-agents.zh-CN.md#排队启动)、它的机器在线并且有空位时,就会派发。它从那一刻这里的基础分支所在的提交开始,所以不管所依赖的工作项是在哪台机器上做的,那里的 worktree 里都有它们合并后的改动。
 
 - **空位**按[每台机器分别](sprints.zh-CN.md#容量与-wip-上限)计算。已经派发的工作项从那一刻起就占用那里的名额,不等 Agent 开始工作。一台机器满了或离线,只耽误它自己的工作项:其他机器和这台电脑的照常启动。
 - **机器离线时**,工作项一直等着,几天也可以。这不算失败,也不会轮到你。机器恢复后会自动派发。
