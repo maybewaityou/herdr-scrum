@@ -241,8 +241,8 @@ seconds, without it a minute or two.
   machine](review-and-merge.md#check-queue), `check queue · 2 ahead`. Every machine that has [the
   board open](#open-a-board-on-another-machine) shows the same.
 - Even with the live connection, steps and checks can be ten seconds late: however often they change,
-  the other machine then sends only the last state. A Rework clears the steps on the main machine at once, and what the agent had
-  reported before does not come back.
+  the other machine then sends only the last state. A Rework clears the steps on the main machine at
+  once, and what the agent had reported before does not come back.
 - If one of the two machines has an older version, there are no steps, and the agent is `working`
   while the checks run or wait. Nothing else changes.
 - While the other machine is offline, the item stays as it is, with the last steps. As soon as the
