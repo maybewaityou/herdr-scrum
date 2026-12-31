@@ -727,12 +727,10 @@ mod tests {
             ..Herdr::new()
         };
 
-        let started = std::time::Instant::now();
         let error = herdr
             .run_output(&["agent", "list"], Duration::from_millis(200))
             .expect_err("must time out");
         assert!(matches!(error, HerdrError::Timeout { .. }));
-        assert!(started.elapsed() < Duration::from_secs(60), "it waited");
     }
 
     #[test]

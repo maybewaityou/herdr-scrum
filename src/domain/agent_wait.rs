@@ -9,7 +9,7 @@
 use serde::Serialize;
 
 use super::auto_review::values_in;
-use super::{EventKind, ItemEvent, Status};
+use super::{EventKind, ItemEvent, Message, Status};
 
 /// What an agent does for an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -72,6 +72,21 @@ impl AgentRole {
         let note = event.note.as_deref()?;
         let mut roles = Self::ALL.into_iter();
         roles.find(|role| values_in(template(*role), note).is_some())
+    }
+
+    /// The agent whose wait `event` begins.
+    pub fn waiting_agent(event: &ItemEvent) -> Option<String> {
+        if event.event_kind()? != EventKind::AgentWaiting {
+            return None;
+        }
+        let role = Self::of_event(event)?;
+        let note = event.note.as_deref()?;
+        values_in(role.waiting(), note)?.into_iter().next()
+    }
+
+    /// What the history says once the wait of `agent` is over.
+    pub fn wait_over_note(self, agent: &str) -> String {
+        Message::new(self.wait_over(), [agent.to_string()]).to_string()
     }
 
     /// Whether this ends the work of the agent, so that it cannot wait any more. That is no
@@ -146,6 +161,11 @@ impl WaitsInHistory {
 
     pub fn any(&self) -> bool {
         !self.0.is_empty()
+    }
+
+    /// The roles that are still waiting after the events followed so far.
+    pub fn open_roles(&self) -> impl Iterator<Item = AgentRole> + '_ {
+        self.0.iter().copied()
     }
 }
 

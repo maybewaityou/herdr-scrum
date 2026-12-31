@@ -42,7 +42,7 @@ fn add(args: RetroAddActionArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
     let item = add_action(&mut store, &board, &sprint, action)?;
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(&item))?);
     } else {
         println!(
             "{} added to the Product Backlog as an improvement (from {})",

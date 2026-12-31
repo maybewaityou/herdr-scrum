@@ -56,7 +56,7 @@ impl ScopeChange {
         let leaving = self.items.iter().filter(|_| !self.to_sprint);
         leaving
             .filter(|item| item.status.is_in_flight())
-            .map(|item| (item.key.clone(), item.status))
+            .map(|item| (item.key.clone(), item.column()))
             .collect()
     }
 }

@@ -112,6 +112,12 @@ fn every_command_says_that_an_agent_waits_in_review() {
             assert_eq!(item["waiting"]["role"], role);
             assert_eq!(item["waiting"]["agent"], **name);
         }
+        let exported = board.ok(&["export", "--format", "json"]);
+        let exported: Value = serde_json::from_str(&exported).expect("valid json");
+        let exported = &exported["items"][0];
+        assert_eq!(exported["status"], "blocked", "{role}");
+        assert_eq!(exported["blocked_by"], "agent", "{role}");
+        assert_eq!(exported["waiting"]["role"], role, "{role}");
         let shown = board.ok(&["item", "show", "S-1"]);
         let waits = format!("the {who} {name} is Waiting for Approval");
         assert!(
@@ -240,14 +246,51 @@ fn an_automatic_review_goes_on_after_the_answer() {
 fn a_backup_has_the_status_of_an_item_whose_agent_waits() {
     let reviewed = Reviewed::by("developer");
     reviewed.agent_is("blocked");
-    let backup = reviewed.board.temp.path().join("backup.json");
-    let backup = backup.to_str().expect("a path");
-    reviewed.board.ok(&["backup", "--out", backup]);
-    let backup: Value = serde_json::from_slice(&fs::read(backup).expect("read")).expect("json");
+    let backup_path = reviewed.board.temp.path().join("backup.json");
+    let backup_path = backup_path.to_str().expect("a path");
+    reviewed.board.ok(&["backup", "--out", backup_path]);
+    let backup: Value =
+        serde_json::from_slice(&fs::read(backup_path).expect("read")).expect("json");
     let item = &backup["items"][0];
     assert_eq!(
         (&item["status"], item.get("waiting")),
         (&json!("review"), None),
         "{item}"
+    );
+    let events = backup["events"]["S-1"].as_array().expect("events");
+    assert!(
+        events.iter().any(|event| event["kind"] == "agent_waiting"),
+        "{events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["kind"] == "agent_wait_over"),
+        "{events:?}"
+    );
+
+    // The wait has not ended in the backup; restoring ends it, so the impediment log is clean.
+    reviewed
+        .board
+        .ok(&["restore", "--from", backup_path, "--as-slug", "restored"]);
+    let restored = reviewed.json(&["--board", "restored", "item", "show", "S-1"]);
+    assert_eq!(restored["item"]["status"], "review");
+    assert_eq!(restored["item"].get("waiting"), None);
+    let found = reviewed.board.ok(&[
+        "--board",
+        "restored",
+        "report",
+        "impediments",
+        "--format",
+        "json",
+    ]);
+    let found: Value = serde_json::from_str(&found).expect("valid json");
+    let impediments = found["impediments"].as_array().expect("impediments");
+    assert!(!impediments.is_empty(), "{found}");
+    assert!(
+        impediments
+            .iter()
+            .all(|impediment| impediment["to"].is_string()),
+        "{found}"
     );
 }

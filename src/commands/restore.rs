@@ -146,9 +146,10 @@ fn read_backup(path: &str) -> anyhow::Result<String> {
 mod tests {
     use super::*;
 
-    use crate::domain::{Automation, Board, ItemKind, NewItem, Status};
+    use crate::domain::{AgentStatus, Automation, Board, ItemKind, NewItem, Status};
+    use crate::service::flow;
     use crate::service::{build_backup, file_follow_up};
-    use crate::store::{NewReport, NewReview};
+    use crate::store::{AgentStateUpdate, NewReport, NewReview};
 
     const AGENT: Option<&str> = Some("w9:p1");
     const HUMAN: Option<&str> = None;
@@ -257,6 +258,87 @@ mod tests {
         let payload = parse_backup(&old.to_string(), "old".to_string(), None).expect("parse");
         let restored = store.restore_board(&payload).expect("restore");
         assert_eq!(your_turns(&store, &restored), ["S-3", "S-4", "S-6", "S-7"]);
+    }
+
+    /// A backup from while an agent waited has the beginning of the wait, not its end.
+    #[test]
+    fn a_wait_open_in_a_backup_is_closed_by_restore() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let key = in_progress(&mut store, &board);
+        store
+            .move_item(board.id, &key, Status::Review)
+            .expect("review");
+        let live = [AgentStateUpdate {
+            pane_id: Some("w9:p1".to_string()),
+            agent_name: None,
+            status: AgentStatus::Blocked,
+        }];
+        store.apply_agent_states(board.id, &live).expect("sync");
+        let waiting = store.get_item(board.id, &key).unwrap().unwrap();
+        assert_eq!(
+            (waiting.status, waiting.column()),
+            (Status::Review, Status::Blocked)
+        );
+
+        let backup = build_backup(&store, &board).expect("backup");
+        assert!(backup.contains("\"agent_waiting\""), "{backup}");
+        assert!(!backup.contains("\"agent_wait_over\""), "{backup}");
+
+        let restore = |store: &mut Store, raw: &str, slug: &str| {
+            let payload = parse_backup(raw, slug.to_string(), None).expect("parse");
+            store.restore_board(&payload).expect("restore")
+        };
+        let check = |store: &Store, restored: &Board| {
+            let item = store
+                .get_item(restored.id, &key)
+                .expect("item")
+                .expect("the item");
+            assert_eq!(
+                (item.status, item.column()),
+                (Status::Review, Status::Review)
+            );
+            assert!(item.agent_wait().is_none());
+            let events = store.events_for_item(item.id).expect("events");
+            assert_eq!(
+                events.last().map(|event| event.kind.as_str()),
+                Some("agent_wait_over")
+            );
+            let items = store
+                .list_items(
+                    restored.id,
+                    ItemFilter {
+                        status: None,
+                        sprint: SprintFilter::All,
+                        include_archived: true,
+                    },
+                )
+                .expect("items");
+            let board_events = store.events_for_board(restored.id).expect("events");
+            let found =
+                flow::impediments(&items, &board_events, jiff::Timestamp::now(), None, None);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].to.is_some(), "the wait ended: {found:?}");
+        };
+
+        let restored = restore(&mut store, &backup, "restored");
+        check(&store, &restored);
+
+        // An older backup, without the fields that came later, restores the same way.
+        let mut old: serde_json::Value = serde_json::from_str(&backup).expect("json");
+        let fields = old.as_object_mut().expect("object");
+        for field in [
+            "events_by_human",
+            "dependencies",
+            "product_goals",
+            "follow_ups",
+        ] {
+            fields.remove(field);
+        }
+        let restored = restore(&mut store, &old.to_string(), "old");
+        check(&store, &restored);
     }
 
     #[test]

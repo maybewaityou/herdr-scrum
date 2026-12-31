@@ -164,7 +164,8 @@ fn it_says_what_is_not_handed_over_while_the_main_machine_is_offline() {
         (&item["item"], &item["reason"], &item["taken_back"]),
         (&json!("S-1"), &json!("main_machine_offline"), &json!(false))
     );
-    // The newest state is at the hub, although the last message was a moment ago.
+    // The newest state is at the hub, although the last message was a moment ago. This is a
+    // lower bound: a busy machine only makes it later.
     let saved = item["saved_as_of"].as_str().expect("a time");
     let saved: Timestamp = saved.parse().expect("a time");
     assert!(saved >= before - SignedDuration::from_secs(1), "{item}");

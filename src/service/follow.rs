@@ -2766,15 +2766,40 @@ mod tests {
         assert_eq!(third(), written);
     }
 
+    /// Make `path` look as if it had not been changed for a long time.
+    fn age(path: &Path) {
+        fs::File::open(path)
+            .expect("open")
+            .set_modified(UNIX_EPOCH)
+            .expect("set the date");
+    }
+
     #[test]
     fn the_next_attempt_removes_the_temporary_directories_that_nobody_uses() {
         let machines = Machines::new();
         let objects = objects_of(&machines.here).expect("the objects");
         let in_use = directory_in(&objects).expect("a directory in use");
         fs::write(in_use.path().join("file"), "in use").expect("write");
+        age(in_use.path());
         let dead = objects.join("tmp_objdir-scrum-dead");
         fs::create_dir(&dead).expect("mkdir");
         fs::write(dead.join("file"), "dead").expect("write");
+        age(&dead);
+        // A process of this program has just made it, before it locked it.
+        let fresh = objects.join("tmp_objdir-scrum-fresh");
+        fs::create_dir(&fresh).expect("mkdir");
+        // An older version of this program uses it without a lock.
+        let old_version = objects.join("tmp_objdir-scrum-old-version");
+        fs::create_dir(&old_version).expect("mkdir");
+        fs::write(old_version.join("file"), "in use").expect("write");
+        // A process was killed between making the mark and locking it.
+        let fresh_marked = objects.join("tmp_objdir-scrum-fresh-marked");
+        fs::create_dir(&fresh_marked).expect("mkdir");
+        fs::write(fresh_marked.join("scrum-in-use"), "").expect("write");
+        let old_marked = objects.join("tmp_objdir-scrum-old-marked");
+        fs::create_dir(&old_marked).expect("mkdir");
+        fs::write(old_marked.join("scrum-in-use"), "").expect("write");
+        age(&old_marked);
         let foreign = objects.join("tmp_objdir-other");
         fs::create_dir(&foreign).expect("mkdir");
         fs::write(foreign.join("file"), "not ours").expect("write");
@@ -2786,6 +2811,13 @@ mod tests {
 
         assert!(in_use.path().join("file").exists(), "the one in use stays");
         assert!(!dead.exists(), "the dead one is gone");
+        assert!(fresh.exists(), "the one just made stays");
+        assert!(
+            old_version.join("file").exists(),
+            "an older version may use it"
+        );
+        assert!(fresh_marked.exists(), "the one just made stays");
+        assert!(!old_marked.exists(), "the old one nobody holds is gone");
         assert!(foreign.join("file").exists(), "not ours");
         assert!(not_a_directory.exists(), "not ours");
     }

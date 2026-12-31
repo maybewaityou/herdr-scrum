@@ -202,7 +202,8 @@ fn a_command_says_why_there_may_be_newer_changes_and_does_not_wait() {
     hub.fail(Some(Fault::Silence));
     let begun = Instant::now();
     assert_eq!(run(too_late), 2);
-    // It does give the hub its three seconds.
+    // It does give the hub its three seconds. This is a lower bound: a busy machine only
+    // waits longer.
     assert!(begun.elapsed() >= 2 * Duration::from_secs(3));
 
     // It waits for less than six, so an answer after that is too late, however fast the computer

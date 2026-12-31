@@ -100,7 +100,8 @@ pub fn build_sprint_review(
     let mut excluded = Vec::new();
     let mut unfinished = Vec::new();
     for item in &items {
-        match item.status {
+        // As on the board: an item in Review is in Blocked while one of its agents waits.
+        match item.column() {
             Status::Done => {
                 let entry = increment_entry(store, dod, item)?;
                 match exclusion_reason(store, &entry, item)? {
@@ -132,10 +133,13 @@ pub fn build_sprint_review(
         )?
         .into_iter()
         .filter(|item| item.external_ref.as_deref() == Some(reference.as_str()))
-        .map(|item| FeedbackEntry {
-            key: item.key,
-            title: item.title,
-            status: item.status,
+        .map(|item| {
+            let status = item.column();
+            FeedbackEntry {
+                key: item.key,
+                title: item.title,
+                status,
+            }
         })
         .collect();
 
@@ -518,9 +522,9 @@ fn git(repo: &Path, args: &[&str]) -> anyhow::Result<String> {
 mod tests {
     use super::*;
     use crate::config::DodConfig;
-    use crate::domain::{DodItem, Enforce};
+    use crate::domain::{AgentStatus, DodItem, Enforce};
     use crate::service::moves::{MoveOptions, move_one};
-    use crate::store::NewReport;
+    use crate::store::{AgentStateUpdate, NewReport};
 
     fn new_item(title: &str, points: u32) -> NewItem {
         NewItem {
@@ -702,5 +706,57 @@ mod tests {
         let item = add_feedback(&mut store, &board, &sprint, &text).unwrap();
         assert_eq!(item.title, "make it faster");
         assert!(item.description.unwrap().contains(&text));
+    }
+
+    /// The status shown is the column of the board: Blocked while an agent waits in Review.
+    #[test]
+    fn the_status_of_an_unfinished_or_feedback_item_follows_its_column() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+        let item = store
+            .create_item(board.id, &new_item("open", 5), Some(sprint.id))
+            .expect("item");
+        let feedback =
+            add_feedback(&mut store, &board, &sprint, "users want dark mode").expect("feedback");
+        let prepare = |store: &mut Store, item: &Item, pane: &str| {
+            store.move_item(board.id, &item.key, Status::Ready).unwrap();
+            store
+                .start_item_link(
+                    board.id,
+                    &item.key,
+                    "w9",
+                    pane,
+                    None,
+                    &format!("agent-{pane}"),
+                )
+                .expect("start link");
+            store
+                .move_item(board.id, &item.key, Status::Review)
+                .unwrap();
+        };
+        prepare(&mut store, &item, "w9:p1");
+        prepare(&mut store, &feedback, "w9:p2");
+        let live = ["w9:p1", "w9:p2"].map(|pane| AgentStateUpdate {
+            pane_id: Some(pane.to_string()),
+            agent_name: None,
+            status: AgentStatus::Blocked,
+        });
+        store.apply_agent_states(board.id, &live).expect("sync");
+        for item in [&item, &feedback] {
+            let waiting = store.get_item(board.id, &item.key).unwrap().unwrap();
+            assert_eq!(
+                (waiting.status, waiting.column()),
+                (Status::Review, Status::Blocked)
+            );
+        }
+
+        let review =
+            build_sprint_review(&store, &Config::default(), &board, &sprint).expect("review");
+        assert_eq!(review.unfinished[0].status, Status::Blocked);
+        assert_eq!(review.feedback[0].status, Status::Blocked);
+        let markdown = render_sprint_review_markdown(&review);
+        assert!(markdown.contains("— Blocked"), "{markdown}");
+        assert!(!markdown.contains("— Review"), "{markdown}");
     }
 }
