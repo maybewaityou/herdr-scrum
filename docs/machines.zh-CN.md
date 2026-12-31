@@ -292,7 +292,7 @@ git update-index --no-assume-unchanged config.local
           main on mini: 1 commit behind; the checkout has uncommitted changes: /Users/me/demo has uncommitted changes; commit, stash or undo them on mini
 ```
 
-`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。
+`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。原因只有一行,`--json` 和按 `M` 出现的列表里也一样。每次尝试都可能不同的临时目录(`tmp_objdir-scrum-*`)不会写进原因,所以同一个故障只会发给主机一次。
 
 加入看板的机器自己也显示原因:
 
