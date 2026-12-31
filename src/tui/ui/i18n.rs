@@ -2187,8 +2187,8 @@ translations! {
         "some files could not be put back after a failed update" => {
             "上次更新失败，有些文件没能恢复原样"
         }
-        "on {} run the `git stash` command that `herdr-scrum hub status` prints" => {
-            "请在 {} 上运行 `herdr-scrum hub status` 给出的 `git stash` 命令"
+        "on {} follow the reason to commit, stash or undo the files" => {
+            "请在 {} 上按原因里的说明提交、贮藏或撤销这些文件"
         }
         "writing files failed" => "写文件失败",
         "check disk space or Git LFS on {}; it tries again by itself" => {

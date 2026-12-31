@@ -207,7 +207,7 @@ impl Drop for HeldBranch {
 }
 
 /// The integration tests run a debug build, and do not wait that long for a Git that is stuck.
-fn limit() -> Duration {
+pub(super) fn limit() -> Duration {
     #[cfg(test)]
     if let Some(limit) = tests::limit() {
         return limit;

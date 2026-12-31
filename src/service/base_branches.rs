@@ -568,7 +568,7 @@ pub fn not_followed_text(not_followed: &NotFollowed, machine: &str) -> NotFollow
         ),
         not_followed::HALF_WRITTEN => (
             Message::new("some files could not be put back after a failed update", []),
-            machine_text("on {} run the `git stash` command that `herdr-scrum hub status` prints"),
+            machine_text("on {} follow the reason to commit, stash or undo the files"),
         ),
         not_followed::WRITE_FAILED => (
             Message::new("writing files failed", []),

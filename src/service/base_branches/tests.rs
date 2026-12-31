@@ -519,6 +519,22 @@ fn reasons_and_errors_become_the_codes_of_the_protocol() {
             },
             "half_written",
         ),
+        (
+            Reason::Interrupted {
+                checkout: PathBuf::from("/code/shop"),
+                files: vec!["new".into()],
+                note: PathBuf::from("/code/shop/.git/note"),
+            },
+            "half_written",
+        ),
+        (
+            Reason::LostRecord {
+                checkout: PathBuf::from("/code/shop"),
+                files: vec!["new".into()],
+                record: PathBuf::from("/code/shop/.git/record"),
+            },
+            "half_written",
+        ),
     ] {
         let not_followed = not_followed_of("main", reason.code(), reason.to_string());
         assert_eq!(not_followed.code, code);

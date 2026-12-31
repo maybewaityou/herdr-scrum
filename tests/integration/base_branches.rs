@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::Connection;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use serde_json::{Value, json};
 
 use crate::common::*;
@@ -607,42 +607,57 @@ fn a_git_that_is_stuck_is_given_up_until_it_works_again() {
     behind.assert_follows();
 }
 
-/// Whoever has locked the branch gives it up when nobody is there any more to tell it more.
+/// Whoever has locked the branch gives it up when nobody is there any more to tell it more, and the
+/// next attempt puts back what was written.
 #[test]
-fn a_process_that_is_killed_leaves_no_locks() {
+fn a_process_that_is_killed_while_it_writes_the_files_makes_no_difference() {
     for is_old in [false, true] {
         let behind = Behind::new();
         let demo = behind.mini().path("demo");
         if is_old {
             behind.use_an_old_git();
         }
-        // It stands still while Git writes the file in the checkout.
-        let [writes, may_end] = ["writes", "may-end"].map(|name| behind.mini().path(name));
+        // The first time, it stands still while Git writes the file in the checkout.
+        let writes = behind.mini().path("writes");
         let filter = behind.mini().path("bin/filter");
         let script = format!(
-            "#!/bin/sh\n[ \"$(pwd -P)\" = '{}' ] || exec cat\ntouch '{}'\n\
-             until [ -e '{}' ]; do sleep 0.05; done\ncat\n",
+            "#!/bin/sh\n[ \"$(pwd -P)\" = '{}' ] && [ ! -e '{writes}' ] || exec cat\n\
+             echo $$ >'{writes}'\nexec sleep 600\n",
             demo.canonicalize().expect("the clone").display(),
-            writes.display(),
-            may_end.display(),
+            writes = writes.display(),
         );
         write_script(&filter, script);
         let filter = filter.display().to_string();
         git_run(&demo, &["config", "filter.wait.smudge", &filter]);
         fs::write(demo.join(".git/info/attributes"), "one filter=wait\n").expect("write");
+        fs::write(demo.join("notes"), "mine").expect("write");
         let before = behind.send("one");
         behind.get();
-        wait_until("it writes the files", || writes.exists());
+        let number = |text: &str| Pid::from_raw(text.trim().parse().ok()?);
+        wait_until("it writes the files", || {
+            fs::read_to_string(&writes).is_ok_and(|text| number(&text).is_some())
+        });
         assert_eq!(behind.locks(), [true; 2]);
 
         let follows = fs::read_to_string(behind.follow_lock()).expect("read");
         let (process, _) = follows.split_once(' ').expect("a process");
-        let process = Pid::from_raw(process.parse().expect("a number")).expect("a process");
-        kill_process(process, Signal::KILL).expect("kill it");
+        kill_process(number(process).expect("a process"), Signal::KILL).expect("kill it");
 
         wait_until("the locks are gone", || behind.locks() == [false; 2]);
         assert_eq!(head(behind.mini()), before);
-        fs::write(&may_end, "").expect("write");
+        let line = "main is 1 commit behind and follows within a minute";
+        assert_eq!(behind.line(), line);
+        let said = behind.mini().ok(&["hub", "follow"]);
+        assert_eq!(said, "demo: main got 1 commit\n");
+        fs::remove_file(demo.join("notes")).expect("nobody has touched it");
+        behind.assert_follows();
+        for name in ["scrum-follow", "index.lock"] {
+            assert!(!demo.join(".git").join(name).exists(), "{name}");
+        }
+        // Git would have gone on, but nobody was there any more to do what comes after that.
+        let filter = fs::read_to_string(&writes).expect("read");
+        let filter = number(&filter).expect("a process");
+        wait_until("nothing goes on", || test_kill_process(filter).is_err());
     }
 }
 

@@ -463,8 +463,15 @@ fn sha256_of(file: &Path) -> io::Result<String> {
             length => hash.update(&part[..length]),
         }
     }
-    let hash = hash.finish();
-    Ok(hash.as_ref().iter().map(|it| format!("{it:02x}")).collect())
+    Ok(hex(&hash.finish()))
+}
+
+pub(super) fn sha256(bytes: &[u8]) -> String {
+    hex(&digest::digest(&digest::SHA256, bytes))
+}
+
+fn hex(hash: &digest::Digest) -> String {
+    hash.as_ref().iter().map(|it| format!("{it:02x}")).collect()
 }
 
 /// Whether `text` is the full id of a commit, in a repository that uses SHA-1 or SHA-256.
