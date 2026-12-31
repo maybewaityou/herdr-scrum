@@ -33,7 +33,7 @@ use crate::service::retro::{Retro, RetroNotes};
 use crate::service::{
     AgentKinds, ArrivedReport, BoardOverview, Changes, KeptText, SprintPlan, StandupReport,
 };
-use crate::store::ProgressElsewhere;
+use crate::store::{CycleTime, ProgressElsewhere};
 use crate::tui::ui::{StatusText, joined_label, status_text};
 
 /// Which slice of items the board is showing.
@@ -561,6 +561,9 @@ pub struct BoardView {
     /// Since when an item has had its status, per item id. Only those that are In
     /// Progress, Blocked or in Review have it; see [`Self::lasted`].
     pub status_since: HashMap<i64, Timestamp>,
+    /// From the first In Progress to completion for each Done item, per item id; see
+    /// [`Self::cycle_time`].
+    pub cycle_times: HashMap<i64, CycleTime>,
     /// What the times on the screen are counted up to, see [`Self::advance_to`].
     pub now: Timestamp,
     /// Latest review round per item id, shown on Review cards.
@@ -1238,6 +1241,15 @@ impl BoardView {
     pub fn lasted(&self, item: &Item) -> Option<Lasted> {
         let since = self.step_since(item)?;
         Some(Lasted::between(since, self.now))
+    }
+
+    /// How long a Done item took, from its first In Progress to completion. `None` if it
+    /// was never In Progress or has no completion, and for Cancelled and Archived items.
+    pub fn cycle_time(&self, item: &Item) -> Option<CycleTime> {
+        if item.archived_at.is_some() || item.column() != Status::Done {
+            return None;
+        }
+        self.cycle_times.get(&item.id).copied()
     }
 
     /// Let the time on the board go on to `now`. Returns whether that changes what is

@@ -413,7 +413,7 @@ pub(super) fn prepare_next(
     };
     let key = item.key.clone();
     Ok(Some(
-        match open_tab(store, herdr, board, &item, id, checkout) {
+        match open_tab(store, herdr, board, config, &item, id, checkout) {
             Ok(tab) => Notice::Preparing { key, after, tab },
             Err(error) => {
                 store.forget_ahead(id)?;
@@ -464,12 +464,14 @@ fn open_tab(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
+    config: &Config,
     item: &Item,
     id: i64,
     dir: &Path,
 ) -> anyhow::Result<String> {
     let label = format!("{} · start preparing", item_label(item));
-    let target = create_side_tab(store, herdr, board, item, dir, &label)?;
+    let mode = config.workspace_mode_for(&board.slug);
+    let target = create_side_tab(store, herdr, board, item, mode, dir, &label)?;
     store.set_ahead_start_tab(id, target.tab_id.as_deref())?;
     let command = format!("item finalize prepare {} --id {id}", item.key);
     tab::run(herdr, board, &target, &command)?;
@@ -561,7 +563,8 @@ fn start(
     }
 
     let plan = Plan::new(store, herdr, board, &item, &target, &options, Some(&ahead))?;
-    let spawn = create_side_tab(store, herdr, board, &item, checkout, &plan.tab_label)?;
+    let (mode, label) = (options.workspace_mode, &plan.tab_label);
+    let spawn = create_side_tab(store, herdr, board, &item, mode, checkout, label)?;
     let agent = AheadAgent {
         agent: &plan.agent,
         pane_id: &spawn.pane_id,

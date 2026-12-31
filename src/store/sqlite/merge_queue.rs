@@ -10,7 +10,7 @@ use super::error::StoreError;
 use super::finalize::{
     FINALIZE_COLUMNS, MERGES, accept, acceptable_item, cancel_round, finalize_by_id, map_finalize,
 };
-use super::{Store, clean_text, now_rfc3339};
+use super::{Store, UnusedTab, clean_text, now_rfc3339};
 use crate::domain::{ChosenAgent, Item, ItemFinalize, Message, event_note};
 
 /// An item that was accepted and has to be merged.
@@ -235,20 +235,22 @@ impl Store {
 
     /// The tabs of this Herdr session in which a Finalizer was started, once that is
     /// done: the id of the round, the workspace and the tab.
-    pub fn unused_start_tabs(
-        &self,
-        board_id: i64,
-    ) -> Result<Vec<(i64, Option<String>, String)>, StoreError> {
+    pub fn unused_start_tabs(&self, board_id: i64) -> Result<Vec<UnusedTab>, StoreError> {
         let here = round_on_this_server("f.herdr_socket");
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT f.id, f.start_workspace_id, f.start_tab_id FROM item_finalize f
+            "SELECT f.id, f.item_id, f.start_workspace_id, f.start_tab_id FROM item_finalize f
              JOIN item i ON i.id = f.item_id
              WHERE i.board_id = ?1 AND f.start_tab_id IS NOT NULL
                AND f.state <> 'queued' AND {here}
              ORDER BY f.id"
         ))?;
         let rows = stmt.query_map(params![board_id, this_server()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok(UnusedTab {
+                id: row.get(0)?,
+                item_id: row.get(1)?,
+                workspace_id: row.get(2)?,
+                tab_id: row.get(3)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -778,7 +780,12 @@ mod tests {
             .set_start_tab(waiting.id, "w20", Some("w20:t3"))
             .unwrap();
         start(&mut store, &item, &waiting, None).unwrap();
-        let tab = (waiting.id, Some("w20".to_string()), "w20:t3".to_string());
+        let tab = UnusedTab {
+            id: waiting.id,
+            item_id: item.id,
+            workspace_id: Some("w20".to_string()),
+            tab_id: "w20:t3".to_string(),
+        };
         assert_eq!(store.unused_start_tabs(board.id).unwrap(), [tab]);
         rounds_in_session(&store, item.id, ELSEWHERE);
         assert_eq!(store.unused_start_tabs(board.id).unwrap(), []);

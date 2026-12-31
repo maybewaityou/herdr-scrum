@@ -1426,14 +1426,14 @@ fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut place = look_up_focus_board(ctx)?;
     let copy = place
         .local
-        .as_ref()
+        .as_mut()
         .map(|(local, joined)| CopyHere { local, joined });
     let focused = focus_item(
-        &place.store,
+        &mut place.store,
         &Herdr::new(),
         &place.board,
         &args.key,
-        copy.as_ref(),
+        copy,
     );
     let nowhere = match focused {
         Err(FocusError::Nowhere(nowhere)) if nowhere.is_elsewhere() => nowhere,

@@ -34,7 +34,7 @@ use super::start::{
 };
 use super::unmerged;
 use super::wip_limits::limit_here;
-use crate::config::{self, Config};
+use crate::config::{self, Config, WorkspaceMode};
 use crate::domain::{Board, Item, QueuedStart};
 use crate::herdr::Herdr;
 use crate::store::{NewQueuedStart, NewStarts, StartAt, Store, StoreError};
@@ -316,7 +316,7 @@ fn try_advance(
         }
         progress
             .notices
-            .extend(launch(store, herdr, board, &item, &queued)?);
+            .extend(launch(store, herdr, board, config, &item, &queued)?);
     }
     Ok(())
 }
@@ -374,6 +374,7 @@ fn launch(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
+    config: &Config,
     item: &Item,
     queued: &QueuedStart,
 ) -> anyhow::Result<Option<Notice>> {
@@ -386,8 +387,9 @@ fn launch(
         }
     };
     let key = item.key.clone();
+    let mode = config.workspace_mode_for(&board.slug);
     Ok(Some(
-        match open_tab(store, herdr, board, item, queued, repo) {
+        match open_tab(store, herdr, board, item, mode, queued, repo) {
             Ok(tab) => Notice::Starting { key, tab },
             Err(error) => {
                 store.clear_queued_start_tab(queued.id)?;
@@ -411,17 +413,19 @@ pub(super) fn repository(board: &Board) -> Result<&Path, Refusal> {
     Ok(path)
 }
 
-/// Have a new tab start the agent of an item that this process has claimed. Returns the tab.
+/// Have a new tab start the agent of an item that this process has claimed. `configured` is the
+/// mode of the board. Returns the tab.
 pub(super) fn open_tab(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
     item: &Item,
+    configured: WorkspaceMode,
     queued: &QueuedStart,
     repo: &Path,
 ) -> anyhow::Result<String> {
     let label = format!("{} · start", item_label(item));
-    let target = create_side_tab(store, herdr, board, item, repo, &label)?;
+    let target = create_side_tab(store, herdr, board, item, configured, repo, &label)?;
     store.set_queued_start_tab(queued.id, &target.workspace_id, target.tab_id.as_deref())?;
     let command = format!("item start-queued {} --id {}", item.key, queued.id);
     tab::run(herdr, board, &target, &command)?;

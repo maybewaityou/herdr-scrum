@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
-use crate::common::{end_session, git, list_agents};
+use crate::common::{end_session, git, list_agents, open_workspace, track_workspaces};
 use crate::unread_output::nobody;
 
 pub const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
@@ -26,8 +26,9 @@ impl Queue {
     /// `config` is about more than merging, which every one of them does.
     pub fn new(items: usize, config: &str) -> Self {
         let board = Board::with_an_item(&format!("{config}{FINALIZE}{WORKTREE}"));
+        track_workspaces(&board.log);
+        open_workspace(&board.herdr, &board.log, &board.project, "demo");
         let queue = Self { board, items };
-        let mut listed = String::new();
         for at in 1..=items {
             let key = format!("S-{at}");
             if at > 1 {
@@ -44,23 +45,6 @@ impl Queue {
             let link = ["item", "link", &key, "--pane", &pane, "--agent", &agent];
             queue.board.ok(&link);
             queue.report(at);
-            let entry = json!({
-                "path": path, "branch": branch, "label": key, "open_workspace_id": null,
-                "is_linked_worktree": true, "is_bare": false, "is_detached": false,
-                "is_prunable": false,
-            });
-            listed.push_str(&format!("{entry},"));
-        }
-        // The fake `herdr` puts them before a Worktree of its own.
-        let state = PathBuf::from(format!("{}.state", queue.board.log.display()));
-        fs::create_dir_all(&state).expect("state");
-        fs::write(state.join("earlier_worktrees"), listed).expect("list the worktrees");
-        for (name, value) in [
-            ("path", "/nowhere"),
-            ("branch", "other"),
-            ("label", "other"),
-        ] {
-            fs::write(state.join(format!("worktree_{name}")), value).expect("write");
         }
         queue.agents(&[]);
         queue
@@ -385,19 +369,20 @@ fn a_finalizer_that_waits_for_the_human_does_not_keep_the_others_waiting() {
     }
 }
 
-/// Herdr takes the workspace of the board for that of the Worktree it was made for.
+/// Older versions opened the workspace of the board in the Worktree of an item, and Herdr takes it
+/// for that of the item.
 #[test]
 fn the_end_of_a_merge_leaves_the_workspace_of_the_board_open() {
-    let queue = Queue::accepted(2, "");
-    let workspace = queue.round(1)["workspace_id"].clone();
-    assert!(workspace.is_string(), "{workspace}");
-    let listed = PathBuf::from(format!("{}.state", queue.board.log.display()));
-    let listed = listed.join("earlier_worktrees");
-    let worktrees = fs::read_to_string(&listed).expect("the worktrees");
-    let open = format!("\"open_workspace_id\":{workspace}");
-    let worktrees = worktrees.replacen("\"open_workspace_id\":null", &open, 1);
-    assert!(worktrees.contains(&open), "{worktrees}");
-    fs::write(&listed, worktrees).expect("write");
+    let queue = Queue::new(2, "");
+    let Board { herdr, log, .. } = &queue.board;
+    let shared = open_workspace(herdr, log, &queue.checkout(1), "demo · scrum");
+    queue.accept(1);
+    queue.accept(2);
+    // It is not used any more either.
+    assert_eq!(
+        (shared.as_str(), &queue.round(1)["workspace_id"]),
+        ("w2", &json!("w1"))
+    );
 
     queue.finish(1);
     let log = fs::read_to_string(&queue.board.log).expect("log");
@@ -410,11 +395,7 @@ fn the_end_of_a_merge_leaves_the_workspace_of_the_board_open() {
 fn a_merge_ends_the_same_when_nobody_reads_the_result() {
     for json in [&[][..], &["--json"]] {
         let queue = Queue::accepted(2, "");
-        let listed = PathBuf::from(format!("{}.state", queue.board.log.display()));
-        let listed = listed.join("earlier_worktrees");
-        let worktrees = fs::read_to_string(&listed).expect("the worktrees");
-        let (closed, open) = ("\"open_workspace_id\":null", "\"open_workspace_id\":\"w5\"");
-        fs::write(&listed, worktrees.replacen(closed, open, 1)).expect("write");
+        assert_eq!(queue.round(1)["workspace_id"], "w2");
         git(&queue.checkout(1), &["merge", "--quiet", "main"]);
 
         let mut finish = queue.result(1, "finish");
@@ -425,7 +406,7 @@ fn a_merge_ends_the_same_when_nobody_reads_the_result() {
         assert_eq!(queue.status(1), "done");
         assert_eq!(queue.turns(), ["S-2"]);
         let log = fs::read_to_string(&queue.board.log).expect("log");
-        assert!(log.contains("workspace close w5\n"), "{log}");
+        assert!(log.contains("workspace close w2\n"), "{log}");
     }
 }
 

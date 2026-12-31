@@ -90,6 +90,7 @@ mod unsaved;
 pub(crate) mod warnings;
 pub mod watch;
 mod wip_limits;
+mod workspaces;
 pub mod worktree;
 
 pub use arrived_reports::{

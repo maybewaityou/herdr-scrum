@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, Config, FinalizeSettings};
+use crate::config::{AgentLanguage, Config, FinalizeSettings, WorkspaceMode};
 use crate::domain::{
     Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, MergeAhead, ShownItem,
     Status, short_commit,
@@ -26,6 +26,7 @@ use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
     unique_agent_name, worktree_branch,
 };
+use crate::service::workspaces::{OwnWorkspace, is_opened_for, own_workspace};
 use crate::service::worktree::{hold_worktrees, started_base_branch};
 use crate::store::{BuiltOn, NewFinalize, NewMerge, Store, StoreError};
 
@@ -58,6 +59,8 @@ pub struct FinalizeOptions {
     pub returns_unmerged: bool,
     /// The Definition of Done. What has passed its checks is not tested again.
     pub dod: Vec<DodItem>,
+    /// The mode of the board.
+    pub workspace_mode: WorkspaceMode,
 }
 
 impl FinalizeOptions {
@@ -86,6 +89,7 @@ impl FinalizeOptions {
             auto_review: None,
             returns_unmerged: auto_review::is_on(config, board),
             dod: config.dod_for(&board.slug).items.clone(),
+            workspace_mode: config.workspace_mode_for(&board.slug),
         })
     }
 }
@@ -393,7 +397,8 @@ fn start_finalizer(
     let cwd = worktree_path.as_deref().map(Path::new);
     let cwd = cwd.unwrap_or(&target.source);
     let planned = Plan::new(store, herdr, board, item, &target, options, None).and_then(|plan| {
-        let spawn = create_side_tab(store, herdr, board, item, cwd, &plan.tab_label)?;
+        let (mode, label) = (options.workspace_mode, &plan.tab_label);
+        let spawn = create_side_tab(store, herdr, board, item, mode, cwd, label)?;
         Ok((plan, spawn))
     });
     let (plan, spawn) = planned.inspect_err(|error| give_up(store, error))?;
@@ -611,13 +616,14 @@ pub(super) fn complete(
     let mut warnings = Vec::new();
     let path = finalize.worktree_path.as_deref();
     let branch = finalize.head_ref.as_deref();
-    let worktree_workspace = match remove_worktree(&herdr, board, path, branch, &mut warnings) {
-        Ok(workspace) => workspace,
-        Err(error) => {
-            let _ = store.fail_finalize(board.id, &item.key, token, Some(&error.to_string()));
-            return Err(error);
-        }
-    };
+    let worktree_workspace =
+        match remove_worktree(store, &herdr, board, path, branch, &mut warnings) {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                let _ = store.fail_finalize(board.id, &item.key, token, Some(&error.to_string()));
+                return Err(error);
+            }
+        };
 
     // The commit also anchors the Increment in the Sprint Review.
     let commit = merged.as_ref().map(|merged| merged.commit.as_str());
@@ -1062,11 +1068,12 @@ pub(super) fn rev_parse(repo: &std::path::Path, reference: &str) -> Option<Strin
 }
 
 /// Remove an item's checkout, which is at `path` or on `branch`, and return the workspace Herdr
-/// has open for it.
+/// has open for it, unless others are at work in there.
 ///
 /// This is only the first half of `herdr worktree remove`, which also closes the
 /// workspace and so would kill a finalizer in there before Done is recorded.
 pub(super) fn remove_worktree(
+    store: &Store,
     herdr: &Herdr,
     board: &Board,
     path: Option<&str>,
@@ -1118,13 +1125,17 @@ pub(super) fn remove_worktree(
     } else {
         warnings.push(format!("worktree {} was already gone", entry.path));
     }
-    // Herdr takes the board's workspace for that of the worktree if it was made for the
-    // Finalizer. Others are at work in it, such as the one that starts the next merge.
-    let is_shared = |workspace: &String| Some(workspace) == board.workspace_id.as_ref();
-    Ok(entry
-        .open_workspace_id
-        .clone()
-        .filter(|workspace| !workspace.is_empty() && !is_shared(workspace)))
+    let own = listed
+        .as_ref()
+        .map(|listed| own_workspace(store, herdr, listed, entry));
+    Ok(match own {
+        Some(Ok(OwnWorkspace::Open(workspace))) => Some(workspace),
+        Some(Err(error)) => {
+            warnings.push(format!("its workspace stays open: {error:#}"));
+            None
+        }
+        _ => None,
+    })
 }
 
 /// Close what `item` has in this Herdr session, except for what the Finalizer runs
@@ -1147,10 +1158,19 @@ fn close_implementation_surfaces(
     let board_workspace = board.workspace_id.as_deref();
 
     // A shared-mode item is one tab in the board workspace. A dedicated item
-    // workspace is closed as a whole, unless it is the finalizer's own.
-    if let Some(workspace) = item_workspace
-        && Some(workspace) != board_workspace
-        && Some(workspace) != finalizer_workspace
+    // workspace is closed as a whole, unless it is the finalizer's own. Anything else is
+    // the human's, or that of other items, whatever the item has a tab in there for.
+    let is_dedicated = |workspace: &str| {
+        let open = herdr.workspaces().map(|list| list.workspaces);
+        let mut open = open.iter().flatten();
+        open.any(|it| it.workspace_id == workspace && is_opened_for(item, it))
+    };
+    let dedicated = item_workspace.filter(|workspace| {
+        Some(*workspace) != board_workspace
+            && Some(*workspace) != finalizer_workspace
+            && is_dedicated(workspace)
+    });
+    if let Some(workspace) = dedicated
         && let Err(error) =
             close_workspace(herdr, workspace, board.repo_root.as_deref().map(Path::new))
     {
@@ -1159,9 +1179,7 @@ fn close_implementation_surfaces(
 
     if let Some(tab) = item.tab_id.as_deref()
         && Some(tab) != finalizer_tab
-        && (item_workspace == board_workspace
-            || item_workspace.is_none()
-            || item_workspace == finalizer_workspace)
+        && dedicated.is_none()
         && let Err(error) = close_tab(herdr, tab)
     {
         warnings.push(format!("close tab {tab}: {error}"));

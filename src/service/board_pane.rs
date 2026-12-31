@@ -306,6 +306,11 @@ pub fn leave_board_pane(herdr: &Herdr, own_pane: &str) {
     let _ = covered.restore(herdr);
 }
 
+/// Whether a board is open in this pane.
+pub(super) fn shows_a_board(pane: &Pane) -> bool {
+    pane.tokens.contains_key(BOARD_TOKEN)
+}
+
 /// Close a tab, but none of the boards in it: they get a tab of their own in the
 /// same workspace.
 pub fn close_tab(herdr: &Herdr, tab_id: &str) -> Result<(), HerdrError> {
@@ -345,7 +350,7 @@ fn move_boards_out(
     to: impl Fn(&Pane) -> Option<String>,
 ) -> Result<(), HerdrError> {
     let panes = herdr.panes()?.panes;
-    let is_leaving = |pane: &Pane| doomed(pane) && pane.tokens.contains_key(BOARD_TOKEN);
+    let is_leaving = |pane: &Pane| doomed(pane) && shows_a_board(pane);
     if !panes.iter().any(is_leaving) {
         return Ok(());
     }

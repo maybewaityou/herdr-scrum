@@ -1,5 +1,6 @@
 //! Flow metrics: daily sprint snapshots, item timings and CFD points.
 
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use jiff::tz::TimeZone;
@@ -18,6 +19,29 @@ pub struct ItemTiming {
     pub key: String,
     pub lead_minutes: Option<i64>,
     pub cycle_minutes: Option<i64>,
+}
+
+/// From the first In Progress of a Done item until its completion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CycleTime {
+    pub started_at: Timestamp,
+    pub finished_at: Timestamp,
+}
+
+impl CycleTime {
+    /// Whole minutes, as `report cycle` counts them, not below zero.
+    pub fn minutes(&self) -> i64 {
+        (self.finished_at - self.started_at).as_mins().max(0)
+    }
+}
+
+/// One Done item and the times that its timings come from.
+struct TimingRow {
+    id: i64,
+    key: String,
+    created_at: Option<Timestamp>,
+    started_at: Option<Timestamp>,
+    finished_at: Option<Timestamp>,
 }
 
 /// The work that is in a sprint at the moment. Done items count even if they are
@@ -175,15 +199,20 @@ impl Store {
         )?)
     }
 
-    /// Lead and cycle times for Done items on a board.
-    ///
-    /// Lead = `created_at` -> completion; cycle = first `in_progress` event ->
-    /// completion. Items without a completion timestamp are skipped.
-    pub fn item_timings(&self, board_id: i64) -> Result<Vec<ItemTiming>, StoreError> {
+    /// The times that lead and cycle time come from, for every Done item of a board, in
+    /// one query whatever number of items the board has.
+    fn timing_rows(&self, board_id: i64) -> Result<Vec<TimingRow>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, key, created_at, completed_at FROM item
-             WHERE board_id = ?1 AND status = 'done'
-             ORDER BY completed_at DESC, id DESC",
+            "SELECT i.id, i.key, i.created_at, i.completed_at,
+                    (SELECT e.at FROM item_event e
+                     WHERE e.item_id = i.id AND e.to_status = 'in_progress'
+                     ORDER BY e.id ASC LIMIT 1),
+                    (SELECT e.at FROM item_event e
+                     WHERE e.item_id = i.id AND e.to_status = 'done'
+                     ORDER BY e.id DESC LIMIT 1)
+             FROM item i
+             WHERE i.board_id = ?1 AND i.status = 'done'
+             ORDER BY i.completed_at DESC, i.id DESC",
         )?;
         let rows = stmt.query_map([board_id], |row| {
             Ok((
@@ -191,50 +220,66 @@ impl Store {
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })?;
 
         let mut timings = Vec::new();
         for row in rows {
-            let (id, key, created_at, completed_at) = row?;
-            let finished = completed_at.as_deref().and_then(parse_rfc3339).or_else(|| {
-                self.conn
-                    .query_row(
-                        "SELECT at FROM item_event
-                             WHERE item_id = ?1 AND to_status = 'done'
-                             ORDER BY id DESC LIMIT 1",
-                        [id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()
-                    .ok()
-                    .flatten()
-                    .and_then(|value| parse_rfc3339(&value))
-            });
-            let Some(finished) = finished else {
-                continue;
-            };
-
+            let (id, key, created_at, completed_at, started_at, done_at) = row?;
             let created = parse_rfc3339(&created_at);
-            let started = self
-                .conn
-                .query_row(
-                    "SELECT at FROM item_event
-                     WHERE item_id = ?1 AND to_status = 'in_progress'
-                     ORDER BY id ASC LIMIT 1",
-                    [id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-                .and_then(|value| parse_rfc3339(&value));
-
-            timings.push(ItemTiming {
+            let finished = completed_at
+                .as_deref()
+                .and_then(parse_rfc3339)
+                .or_else(|| done_at.as_deref().and_then(parse_rfc3339));
+            let started = started_at.as_deref().and_then(parse_rfc3339);
+            timings.push(TimingRow {
+                id,
                 key,
-                lead_minutes: created.map(|created| (finished - created).as_mins().max(0)),
-                cycle_minutes: started.map(|started| (finished - started).as_mins().max(0)),
+                created_at: created,
+                started_at: started,
+                finished_at: finished,
             });
         }
         Ok(timings)
+    }
+
+    /// Lead and cycle times for Done items on a board.
+    ///
+    /// Lead = `created_at` -> completion; cycle = first `in_progress` event ->
+    /// completion. Items without a completion timestamp are skipped.
+    pub fn item_timings(&self, board_id: i64) -> Result<Vec<ItemTiming>, StoreError> {
+        let timings = self.timing_rows(board_id)?;
+        let timings = timings.into_iter().filter_map(|row| {
+            let finished = row.finished_at?;
+            let lead_minutes = row
+                .created_at
+                .map(|created| (finished - created).as_mins().max(0));
+            let cycle_minutes = row
+                .started_at
+                .map(|started| (finished - started).as_mins().max(0));
+            Some(ItemTiming {
+                key: row.key,
+                lead_minutes,
+                cycle_minutes,
+            })
+        });
+        Ok(timings.collect())
+    }
+
+    /// Cycle time of every Done item on a board, by item id: from the first In Progress to
+    /// completion, counted as [`Self::item_timings`] does. One query for the whole board.
+    pub fn cycle_times(&self, board_id: i64) -> Result<HashMap<i64, CycleTime>, StoreError> {
+        let times = self.timing_rows(board_id)?;
+        let times = times.into_iter().filter_map(|row| {
+            let time = CycleTime {
+                started_at: row.started_at?,
+                finished_at: row.finished_at?,
+            };
+            Some((row.id, time))
+        });
+        Ok(times.collect())
     }
 
     /// Count the items in one [column](crate::domain::Item::column) of a board.
@@ -660,5 +705,138 @@ mod tests {
         assert_eq!(timings[0].key, "S-1");
         assert!(timings[0].lead_minutes.is_some());
         assert!(timings[0].cycle_minutes.is_some());
+    }
+
+    fn walk(store: &mut Store, board_id: i64, key: &str, statuses: &[Status]) {
+        for status in statuses {
+            store.move_item(board_id, key, *status).expect("move");
+        }
+    }
+
+    #[test]
+    fn cycle_times_are_the_cycle_of_every_done_item() {
+        let mut store = store();
+        let board = board(&mut store);
+        let reopened = store
+            .create_item(board.id, &new_item("reopened", Some(3)), None)
+            .expect("reopened");
+        walk(
+            &mut store,
+            board.id,
+            &reopened.key,
+            &[
+                Status::Ready,
+                Status::InProgress,
+                Status::Review,
+                Status::Done,
+            ],
+        );
+        store
+            .conn
+            .execute(
+                "UPDATE item_event SET at = '2026-12-01T09:00:00Z'
+                 WHERE item_id = ?1 AND to_status = 'in_progress'",
+                [reopened.id],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE item_event SET at = '2026-12-01T10:08:00Z'
+                 WHERE item_id = ?1 AND to_status = 'done'",
+                [reopened.id],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE item SET completed_at = '2026-12-01T10:08:00Z' WHERE id = ?1",
+                [reopened.id],
+            )
+            .unwrap();
+        let before: i64 = store
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(id), 0) FROM item_event WHERE item_id = ?1",
+                [reopened.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        // Reopened and completed again: the first In Progress stays the start, and the
+        // latest completion the end.
+        walk(
+            &mut store,
+            board.id,
+            &reopened.key,
+            &[Status::InProgress, Status::Review, Status::Done],
+        );
+        store
+            .conn
+            .execute(
+                "UPDATE item_event SET at = '2026-12-01T11:00:00Z'
+                 WHERE item_id = ?1 AND id > ?2",
+                params![reopened.id, before],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE item SET completed_at = '2026-12-01T11:00:00Z' WHERE id = ?1",
+                [reopened.id],
+            )
+            .unwrap();
+
+        // Done without ever having been In Progress.
+        let skipped = store
+            .create_item(board.id, &new_item("skipped", Some(2)), None)
+            .expect("skipped");
+        walk(
+            &mut store,
+            board.id,
+            &skipped.key,
+            &[
+                Status::Ready,
+                Status::InProgress,
+                Status::Review,
+                Status::Done,
+            ],
+        );
+        store
+            .conn
+            .execute(
+                "DELETE FROM item_event WHERE item_id = ?1 AND to_status = 'in_progress'",
+                [skipped.id],
+            )
+            .unwrap();
+
+        // Not Done yet.
+        let working = store
+            .create_item(board.id, &new_item("working", Some(1)), None)
+            .expect("working");
+        walk(
+            &mut store,
+            board.id,
+            &working.key,
+            &[Status::Ready, Status::InProgress],
+        );
+
+        let times = store.cycle_times(board.id).expect("cycle times");
+        assert_eq!(times.len(), 1);
+        let cycle = times[&reopened.id];
+        let expected_start: Timestamp = "2026-12-01T09:00:00Z".parse().unwrap();
+        let expected_finish: Timestamp = "2026-12-01T11:00:00Z".parse().unwrap();
+        assert_eq!(cycle.started_at, expected_start);
+        assert_eq!(cycle.finished_at, expected_finish);
+        assert_eq!(cycle.minutes(), 120);
+        assert!(!times.contains_key(&skipped.id));
+        assert!(!times.contains_key(&working.id));
+
+        let timings = store.item_timings(board.id).expect("timings");
+        let matching: Vec<_> = timings
+            .iter()
+            .filter(|time| time.key == reopened.key)
+            .collect();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].cycle_minutes, Some(cycle.minutes()));
     }
 }
