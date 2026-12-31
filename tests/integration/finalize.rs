@@ -280,6 +280,26 @@ impl WorktreeItem {
     }
 }
 
+/// It has no agent any more, and its card still says which one did the work.
+#[test]
+fn an_item_whose_new_agent_could_not_start_can_be_accepted_and_merged() {
+    let item = WorktreeItem::in_review();
+    let broken = PathBuf::from(format!("{}.state", item.log.display())).join("agents_broken");
+    fs::write(&broken, "").expect("break agents");
+    let output = item.run(&["item", "rework", "S-1", "no tests"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(item.status(), "review");
+    fs::remove_file(broken).expect("repair agents");
+
+    item.accept_and_merge();
+    let output = item.finish();
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(item.status(), "done");
+    assert_eq!(item.finalize()["state"], "completed");
+    assert!(!item.branch_exists());
+}
+
 #[test]
 fn an_accepted_items_branch_is_deleted_wherever_the_main_checkout_is() {
     for elsewhere in [false, true] {
