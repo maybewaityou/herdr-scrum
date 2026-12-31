@@ -438,6 +438,46 @@ fn every_command_that_changes_the_board_names_the_main_machine_instead() {
     assert_eq!(mini.ok(&["export"]), before, "it reads the copy");
 }
 
+/// The settings and the commits of `mini` say nothing about the board of `mac`.
+#[test]
+fn an_item_in_review_has_the_stages_that_have_begun_on_the_main_machine() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    let told = |home: &Home| {
+        let text = home.ok(&["item", "show", "S-1"]);
+        let line = text.lines().find_map(|it| it.strip_prefix("  stage:"));
+        let line = line.map(|it| it.trim().to_string());
+        let shown = json_of(home, &["item", "show", "S-1", "--json"]);
+        (line, shown.get("stages").cloned())
+    };
+    let stages = |done: u32, total: u32, next: &str, label: &str| {
+        let line = format!("{done}/{total} · next: {label}");
+        let field = serde_json::json!({ "done": done, "total": total, "next": next });
+        (Some(line), Some(field))
+    };
+    let (last, merge) = ("acceptance", "acceptance and merge");
+    let check = "[dod]\nitems = [{ text = \"it runs\", check = \"true\" }]\n";
+    mac.configure(check);
+    mini.configure("[review]\nauto = true\n");
+    assert_eq!(told(mini), (None, None));
+    for status in ["ready", "in-progress", "review"] {
+        mac.ok(&["item", "move", "S-1", status]);
+    }
+    assert_eq!(told(mac), stages(0, 2, "checks", "checks"));
+    // Copies do not follow each other at once.
+    let copy_has = |expected| wait_until("the newest copy", || told(mini) == expected);
+    copy_has(stages(0, 1, last, merge));
+
+    mac.ok(&["item", "check", "S-1"]);
+    let commit = ["commit", "--quiet", "--allow-empty", "-m", "another"];
+    git_run(&mini.path("demo"), &commit);
+    assert_eq!(told(mac), stages(1, 2, last, merge));
+    copy_has(stages(1, 2, last, merge));
+    git_run(&mac.path("demo"), &commit);
+    assert_eq!(told(mac), stages(0, 2, "checks", "checks"));
+    assert_eq!(told(mini), stages(1, 2, last, merge));
+}
+
 /// `mini` has a pane with the same id as that of the agent of S-1 on `mac`, and another agent
 /// of the same name in it. It must not be taken for that one.
 #[test]
