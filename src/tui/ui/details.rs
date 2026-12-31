@@ -117,6 +117,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             }
             None => {}
         }
+        if let Some(stage) = stage_text(view, item) {
+            lines.extend(field("stage", &stage, plain));
+        }
         if let Some(changes) = changes_text(view, item) {
             lines.extend(field("changes", &changes, plain));
         }
@@ -481,6 +484,9 @@ pub(super) fn draw_item_detail(
     if let Some(steps) = view.steps.get(&item.id) {
         lines.extend(field("steps", &steps.to_string()));
     }
+    if let Some(stage) = stage_text(view, item) {
+        lines.extend(field("stage", &stage));
+    }
     if let Some(changes) = changes_text(view, item) {
         lines.extend(field("changes", &changes));
     }
@@ -627,6 +633,17 @@ fn arrived_report_text(view: &BoardView, item_id: i64) -> Option<(String, bool)>
         Some(problem) => (problem.clone(), true),
         None => (fill(TAKEN_IN_NOW, &[&report.machine]), false),
     })
+}
+
+/// How many stages an item in Review is through with, as on its card, and which one is next.
+fn stage_text(view: &BoardView, item: &Item) -> Option<String> {
+    let stages = view.stages.get(&item.id).filter(|_| item.is_in_review())?;
+    let now = view.commit(item.id);
+    let passed = format!("{}/{}", stages.passed(now), stages.total());
+    Some(fill(
+        "{} · next: {}",
+        &[&passed, tr(stages.next(now).label())],
+    ))
 }
 
 /// How much an item in Review changes.
@@ -823,8 +840,8 @@ mod tests {
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
-        DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message, ReviewState,
-        Status, Steps, StopCause, Waiting,
+        DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message, ReviewStages,
+        ReviewState, StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -2101,6 +2118,71 @@ mod tests {
             screen(&view).contains("base branch  develop"),
             "detail overlay"
         );
+    }
+
+    #[test]
+    fn both_detail_views_show_which_stage_of_the_review_is_next() {
+        let mut view = sample_view();
+        view.selected_col = 4; // Review
+        view.items[0].status = Status::Review;
+        let shown = |view: &mut BoardView, locale| {
+            TEST_LOCALE.set(Some(locale));
+            let panel = panel(view).join("\n");
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(view, 60);
+            view.item_detail = None;
+            TEST_LOCALE.set(None);
+            // Wide characters take two cells.
+            [panel, overlay].map(|text| text.replace(' ', ""))
+        };
+        let passed = || StageState::Passed(Some("a".to_string()));
+        for (checks, review, texts) in [
+            (
+                StageState::Open,
+                StageState::Open,
+                ["0/3·next:checks", "0/3·下一步：校验"],
+            ),
+            (
+                passed(),
+                StageState::Open,
+                ["1/3·next:review", "1/3·下一步：审核"],
+            ),
+            (
+                passed(),
+                passed(),
+                ["2/3·next:acceptanceandmerge", "2/3·下一步：接受并合并"],
+            ),
+        ] {
+            let stages = ReviewStages {
+                checks: Some(checks),
+                review: Some(review),
+                is_accepted: false,
+            };
+            view.stages.insert(1, stages);
+            view.commits.insert(1, "a".to_string());
+            for (locale, label, text) in [
+                (Locale::En, "stage", texts[0]),
+                (Locale::Zh, "阶段", texts[1]),
+            ] {
+                let [panel, overlay] = shown(&mut view, locale);
+                assert!(panel.contains(&format!("{label}:{text}")), "{panel}");
+                assert!(overlay.contains(&format!("{label}{text}")), "{overlay}");
+            }
+        }
+        // As on the card, these are over with a new commit.
+        view.commits.insert(1, "b".to_string());
+        for text in shown(&mut view, Locale::En) {
+            assert!(text.contains("0/3·next:checks"), "{text}");
+        }
+        view.items[0].status = Status::Blocked;
+        view.selected_col = 3;
+        for text in shown(&mut view, Locale::En) {
+            assert!(!text.contains("next:"), "{text}");
+        }
     }
 
     #[test]

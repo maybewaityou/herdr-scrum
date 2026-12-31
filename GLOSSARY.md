@@ -69,6 +69,10 @@ _Avoid_: Final summary, handoff
 What the **Developer Agent** itself says about how many steps its work on an item is divided into, and how many of them are done, such as 2/5. They are neither points nor an **Acceptance Criterion**, and prove nothing. Each round of work begins without any. In Chinese it is 步骤.
 _Avoid_: Progress (**Saved Progress** is something else), percentage, tasks
 
+**Review Stage**:
+One of the things that stand between an item in Review and Done: the checks, the review, and the acceptance with the merge. A **Board** has only those that its settings ask for. The first two count for one commit, and all of them only for one visit to Review. In Chinese it is 阶段.
+_Avoid_: Step (**Steps** are what a **Developer Agent** says), phase, gate
+
 **Follow-up**:
 A suggestion or limitation that a **Reviewer** or **Developer Agent** leaves on an item because it is worth handling later, but does not stand in the way of accepting the item. The human puts it into the Product Backlog as an item of its own or dismisses it. No work waits for that, so it is never **Your Turn**. In Chinese it is 遗留事项.
 _Avoid_: Suggestion, known issue, TODO

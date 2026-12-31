@@ -1,6 +1,7 @@
 //! Definition of Done: running `check` commands and building the per-item
 //! status shown by `item show` and the TUI.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -76,6 +77,16 @@ pub(super) fn work_commit(board: &Board, item: &Item, mode: WorkspaceMode) -> Op
         Ok(dir) => head(&dir?),
         Err(_) => branch_tip(board, item),
     }
+}
+
+/// [`work_commit`] of each of `items`, by its id, as far as this computer knows it. This asks
+/// Git, which can take as long as it likes.
+pub fn work_commits(config: &Config, board: &Board, items: &[Item]) -> HashMap<i64, String> {
+    let commit = |item: &Item| work_commit(board, item, config.workspace_mode_of(board, item));
+    let commits = items
+        .iter()
+        .filter_map(|item| Some((item.id, commit(item)?)));
+    commits.collect()
 }
 
 /// Why the checks that an item still needs for Done cannot run, if so.
@@ -249,19 +260,38 @@ impl PassedChecks {
         commit: String,
     ) -> anyhow::Result<Option<Self>> {
         let passed = store.passed_checks(item.id, &commit)?;
+        Ok(Self::among(dod, commit, &passed))
+    }
+
+    /// The same for the commit that the last run since the last Rework was about, wherever the
+    /// work is by now.
+    pub fn in_last_run(
+        store: &Store,
+        dod: &[DodItem],
+        item: &Item,
+    ) -> anyhow::Result<Option<Self>> {
+        let results = store.latest_dod_check_since_rework(item.id)?;
+        let mut results = results.unwrap_or_default();
+        results.retain(|result| result.passed);
+        let commit = results.first().and_then(|result| result.commit.clone());
+        Ok(commit.and_then(|commit| Self::among(dod, commit, &results)))
+    }
+
+    /// `None` if one of the checks is not among those that `passed` on this commit.
+    fn among(dod: &[DodItem], commit: String, passed: &[DodCheckResult]) -> Option<Self> {
         let results: Option<Vec<_>> = dod
             .iter()
             .filter(|entry| entry.check().is_some())
             .map(|entry| {
-                let result = result_of(entry, &passed)?.clone();
+                let result = result_of(entry, passed)?.clone();
                 // Spelled as the entry is now.
                 let text = entry.text.clone();
                 Some(DodCheckResult { text, ..result })
             })
             .collect();
-        Ok(results
+        results
             .filter(|results| !results.is_empty())
-            .map(|results| Self { commit, results }))
+            .map(|results| Self { commit, results })
     }
 
     /// What this settles about the Definition of Done.

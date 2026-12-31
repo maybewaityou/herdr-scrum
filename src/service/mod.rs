@@ -57,6 +57,7 @@ pub mod release;
 mod repo_board;
 mod report_back;
 pub mod retro;
+mod review_stages;
 pub mod rework;
 mod rework_elsewhere;
 mod running_build;
@@ -104,6 +105,7 @@ pub use dispatch::queued::{GivenUp, dispatch_queued, look_around, preview_dispat
 pub use dispatch::{
     DispatchOptions, DispatchOutcome, dispatch_planned, first_elsewhere, plan_starts,
 };
+pub use dod::work_commits;
 pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
 pub use focus::{FocusError, focus_item};
@@ -132,6 +134,7 @@ pub use repo_board::{
     RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
     repo_root, unsaved_repo_board,
 };
+pub use review_stages::review_stages;
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
 #[cfg(test)]

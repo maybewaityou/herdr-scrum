@@ -18,7 +18,8 @@ use super::machines::{
     MACHINE_MARK, chosen_on_card, machine_color, machine_on_card, offline_machines,
 };
 use super::theme::{
-    accent, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color, red, yellow,
+    accent, bar_rest, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
+    red, yellow,
 };
 use super::wrap::{clamped, hanging, wrapped};
 use super::{
@@ -27,8 +28,8 @@ use super::{
 };
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, QueuedStart,
-    ReviewState, SharedBoard, Sprint, SprintProgress, SprintState, Status,
+    AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, ProgressBar,
+    QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -516,10 +517,55 @@ fn card_lines(
     let room = width.saturating_sub(indent.len());
     let states = machine.into_iter().chain(card_states(view, item, room));
     lines.extend(states.flat_map(state));
+    lines.extend(card_bar(view, item, selected, style, width));
     let indent = Span::styled(indent, style);
     lines.extend(card_changes(view, item, indent, style, width));
     lines.extend(card_rounds(view, item, room).into_iter().flat_map(state));
     lines
+}
+
+/// How far an item has come, such as `━━━━━━──── 3/5`, as wide as its title can be. If nobody
+/// has said that, the bar is empty and has no number.
+fn card_bar(
+    view: &BoardView,
+    item: &Item,
+    selected: bool,
+    style: Style,
+    width: usize,
+) -> Option<Line<'static>> {
+    /// A shorter one says nothing that its number does not.
+    const LEAST_CELLS: usize = 4;
+
+    let bar = view.progress_bar(item)?;
+    let number = match bar {
+        ProgressBar::Unknown => String::new(),
+        ProgressBar::Done { done, total } => format!("{done}/{total}"),
+    };
+    let rest = style.fg(bar_rest(selected));
+    let room = width.saturating_sub(CARD_INDENT.len());
+    let taken = if number.is_empty() {
+        0
+    } else {
+        number.len() + 1
+    };
+    let cells = room.saturating_sub(taken);
+    let number = Span::styled(number, style.fg(gray()));
+    if cells >= LEAST_CELLS {
+        let full = bar.full_cells(cells);
+        let done = style.fg(priority_color(item.priority));
+        return Some(Line::from(vec![
+            Span::styled(CARD_INDENT, style),
+            Span::styled("━".repeat(full), done),
+            Span::styled("─".repeat(cells - full), rest),
+            Span::styled(" ".repeat(taken.min(1)), style),
+            number,
+        ]));
+    }
+    // Never a part of a number.
+    let indents = [CARD_INDENT, CARD_GUTTER].into_iter();
+    let mut lines =
+        indents.map(|indent| Line::from(vec![Span::styled(indent, style), number.clone()]));
+    lines.find(|line| !number.content.is_empty() && line.width() <= width)
 }
 
 /// How much an item in Review changes, such as `+131 -36`, behind `indent`.
@@ -1095,8 +1141,8 @@ pub(super) mod tests {
 
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, Message, ReviewState,
-        Sprint, SprintState, Status, StopCause, Waiting,
+        Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, Message, ReviewStages,
+        ReviewState, Sprint, SprintState, StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -1733,9 +1779,24 @@ pub(super) mod tests {
         lines.iter().map(Line::to_string).collect()
     }
 
-    /// The same without its heading and its title.
+    /// The same without its heading, its title and its bar.
     fn states(view: &BoardView) -> Vec<String> {
-        card(view).split_off(2)
+        let mut lines = card(view).split_off(2);
+        lines.retain(|line| !is_bar(line));
+        lines
+    }
+
+    fn is_bar(line: &str) -> bool {
+        line.contains(['━', '─'])
+    }
+
+    /// An item that has passed its checks and waits for its review.
+    fn checked() -> ReviewStages {
+        ReviewStages {
+            checks: Some(StageState::Passed(None)),
+            review: Some(StageState::Open),
+            is_accepted: false,
+        }
     }
 
     #[test]
@@ -1996,6 +2057,136 @@ pub(super) mod tests {
         assert!(states(&view).is_empty());
     }
 
+    /// The bar on the first card of `view` in a column with room for `width` cells.
+    fn bar(view: &BoardView, width: u16) -> Option<Line<'static>> {
+        let column = match view.items[0].status {
+            Status::InProgress => 2,
+            _ => 4,
+        };
+        let lines = card_lines(view, column, 0, &view.items[0], width);
+        let has_number = |line: &Line| line.spans.last().is_some_and(|it| it.content.contains('/'));
+        let is_bar = |line: &Line| is_bar(&line.to_string()) || has_number(line);
+        lines.into_iter().skip(2).find(is_bar)
+    }
+
+    #[test]
+    fn only_a_card_in_progress_or_in_review_has_a_bar() {
+        let mut view = two_cards();
+        (view.show_cancelled, view.show_archived) = (true, true);
+        view.steps.insert(1, Steps { done: 3, total: 5 });
+        view.stages.insert(1, checked());
+        let bars = |view: &BoardView, column: usize| {
+            let item = &view.items[0];
+            let lines = card_lines(view, column, 0, item, 20);
+            let lines = lines.iter().map(Line::to_string);
+            lines.filter(|line| is_bar(line)).collect::<Vec<_>>()
+        };
+        for (column, shown) in view.columns().into_iter().enumerate() {
+            let BoardColumn::Status(status) = shown else {
+                view.items[0].status = Status::Review;
+                view.items[0].archived_at = Some("2026-12-30T00:00:00Z".to_string());
+                assert!(bars(&view, column).is_empty(), "archived");
+                continue;
+            };
+            view.items[0].status = status;
+            let expected = match status {
+                Status::InProgress => vec!["    ━━━━━━━───── 3/5"],
+                Status::Review => vec!["    ━━━━──────── 1/3"],
+                _ => Vec::new(),
+            };
+            assert_eq!(bars(&view, column), expected, "{status}");
+        }
+    }
+
+    #[test]
+    fn a_bar_without_reported_steps_is_empty_and_has_no_number() {
+        let mut view = two_cards();
+        let shown = |view: &BoardView| bar(view, 20).expect("a bar").to_string();
+        let empty = format!("    {}", "─".repeat(16));
+        assert_eq!(shown(&view), empty);
+        // At another machine as well, which does not say how many there are.
+        view.items[0].machine = Some("mini".to_string());
+        assert_eq!(shown(&view), empty);
+        // Here the agent has divided its work, but not done any of it.
+        view.steps.insert(1, Steps { done: 0, total: 5 });
+        assert_eq!(shown(&view), "    ──────────── 0/5");
+        view.steps.insert(1, Steps { done: 5, total: 5 });
+        assert_eq!(shown(&view), "    ━━━━━━━━━━━━ 5/5");
+    }
+
+    #[test]
+    fn a_new_commit_takes_back_what_the_bar_of_an_item_in_review_has() {
+        let mut view = two_cards();
+        view.items[0].status = Status::Review;
+        let passed = || Some(StageState::Passed(Some("a".to_string())));
+        let stages = ReviewStages {
+            checks: passed(),
+            review: passed(),
+            is_accepted: false,
+        };
+        view.stages.insert(1, stages);
+        for (commit, shown) in [("a", "    ━━━━━━━━──── 2/3"), ("b", "    ──────────── 0/3")]
+        {
+            view.commits.insert(1, commit.to_string());
+            assert_eq!(bar(&view, 20).expect("a bar").to_string(), shown);
+        }
+    }
+
+    #[test]
+    fn a_bar_has_the_colour_of_the_priority_as_far_as_it_is_done() {
+        let mut view = two_cards();
+        view.steps.insert(1, Steps { done: 3, total: 5 });
+        in_every_theme(|theme| {
+            for selected in [false, true] {
+                (view.selected_col, view.selected_row) = (2, usize::from(!selected));
+                let mut colors = Vec::new();
+                for priority in 1..=5 {
+                    view.items[0].priority = priority;
+                    let bar = bar(&view, 20).expect("a bar");
+                    let spans = bar.spans.iter();
+                    let spans = spans.filter(|span| !span.content.trim().is_empty());
+                    let spans: Vec<_> = spans
+                        .map(|span| (span.content.as_ref(), span.style.fg))
+                        .collect();
+                    let expected = [
+                        ("━━━━━━━", Some(priority_color(priority))),
+                        ("─────", Some(bar_rest(selected))),
+                        ("3/5", Some(gray())),
+                    ];
+                    assert_eq!(spans, expected, "{theme}, P{priority}, {selected}");
+                    assert!(!colors.contains(&spans[0].1), "{theme}, P{priority}");
+                    colors.push(spans[0].1);
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_bar_gives_way_to_its_number_in_a_narrow_column_and_never_cuts_it() {
+        let mut view = two_cards();
+        for (steps, width, shown) in [
+            ((1, 5), 12, Some("    ━─── 1/5")),
+            ((1, 5), 11, Some("    1/5")),
+            ((1, 5), 7, Some("    1/5")),
+            ((1, 5), 6, Some("  1/5")),
+            ((1, 5), 4, None),
+            ((12, 15), 14, Some("    ━━━─ 12/15")),
+            ((12, 15), 13, Some("    12/15")),
+            ((12, 15), 8, Some("  12/15")),
+            ((12, 15), 6, None),
+            // There is always a part that is done, and one that is not.
+            ((1, 99), 20, Some("    ━────────── 1/99")),
+            ((98, 99), 20, Some("    ━━━━━━━━━─ 98/99")),
+        ] {
+            let (done, total) = steps;
+            view.steps.insert(1, Steps { done, total });
+            let line = bar(&view, width).map(|line| line.to_string());
+            assert_eq!(line.as_deref(), shown, "{steps:?} in {width}");
+        }
+        view.steps.clear();
+        assert_eq!(bar(&view, 8).expect("a bar").to_string(), "    ────");
+    }
+
     #[test]
     fn a_card_in_review_says_how_much_its_item_changes() {
         let mut view = two_cards();
@@ -2241,12 +2432,13 @@ pub(super) mod tests {
                 "    ▣ mini",
                 "    ⚠ no report",
                 "    ● working",
+                &format!("    {}", "─".repeat(56)),
             ]
         );
+        view.show_cancelled = true;
         // Also once it is Done, where most of a card is gone.
         for status in Status::ALL {
             view.items[0].status = status;
-            view.show_cancelled = true;
             assert_eq!(states(&view)[0], "    ▣ mini", "{status}");
         }
         // Without one, a card is as it always was.
@@ -2380,7 +2572,8 @@ pub(super) mod tests {
 
     #[test]
     fn a_card_has_its_title_below_the_key_and_a_line_for_its_agent() {
-        let view = two_cards();
+        let mut view = two_cards();
+        view.steps.insert(1, Steps { done: 3, total: 5 });
         for (width, rows) in [
             (
                 80,
@@ -2389,10 +2582,12 @@ pub(super) mod tests {
                     "    Sync as",
                     "    soon a…",
                     "  ● working",
+                    "    3/5",
                     "  S-45 5·P1",
                     "    重排卡",
                     "    片：标…",
                     "  ● blocked",
+                    "    ───────",
                 ],
             ),
             (
@@ -2402,10 +2597,12 @@ pub(super) mod tests {
                     "    Sync as soon",
                     "    as an agent c…",
                     "    ● working",
+                    "    ━━━━━━──── 3/5",
                     "  S-45  5pt · P1",
                     "    重排卡片：标题",
                     "    缩进、最多两…",
                     "    ● blocked",
+                    "    ──────────────",
                 ],
             ),
             (
@@ -2415,10 +2612,12 @@ pub(super) mod tests {
                     "    Sync as soon as an agent",
                     "    changes its status",
                     "    ● working",
+                    "    ━━━━━━━━━━━━━━───────── 3/5",
                     "  S-45  5pt · P1",
                     "    重排卡片：标题缩进、最多两",
                     "    行，不重复 Agent 名",
                     "    ● blocked",
+                    "    ───────────────────────────",
                 ],
             ),
         ] {
@@ -2426,7 +2625,7 @@ pub(super) mod tests {
         }
     }
 
-    /// What the first of [`two_cards`] says below its title, in a column with `width` cells.
+    /// What the first of [`two_cards`] says about its agent, in a column with `width` cells.
     fn agent_rows(kind: &str, status: Option<&str>, width: u16) -> Vec<Line<'static>> {
         let mut view = two_cards();
         view.items[0].title = "T".to_string();
@@ -2434,7 +2633,9 @@ pub(super) mod tests {
         view.agent_status.remove(&1);
         let status = status.map(|status| (1, status.to_string()));
         view.agent_status.extend(status);
-        card_lines(&view, 2, 1, &view.items[0], width).split_off(2)
+        let mut lines = card_lines(&view, 2, 1, &view.items[0], width).split_off(2);
+        lines.retain(|line| !is_bar(&line.to_string()));
+        lines
     }
 
     #[test]
@@ -2534,7 +2735,8 @@ pub(super) mod tests {
         // On a screen with 80 columns.
         let lines = card_lines(&view, 4, 1, &view.items[0], 11);
         let rows: Vec<String> = lines.iter().map(Line::to_string).collect();
-        assert_eq!(rows[3..], ["  ✳ claude", "  π pi", "  reviewing"]);
+        let bar = "    ───────";
+        assert_eq!(rows[3..], ["  ✳ claude", bar, "  π pi", "  reviewing"]);
         view.agent_kinds.reviewers.clear();
         assert_eq!(states(&view), ["    ✳ claude", "    reviewing"]);
     }
@@ -2565,10 +2767,11 @@ pub(super) mod tests {
         for item in &mut view.items {
             // The name stays when the agent is gone.
             item.pane_id = None;
+            item.status = Status::Ready;
             item.title = item.title.repeat(3);
         }
         for width in [80, 120, 200] {
-            let rows = column_rows(&view, width, 2);
+            let rows = column_rows(&view, width, 1);
             assert_eq!(rows.len(), 6, "{width}: {rows:#?}");
             assert!(
                 rows[2].ends_with('…') && rows[5].ends_with('…'),
@@ -2576,7 +2779,7 @@ pub(super) mod tests {
             );
         }
         view.items[0].title = "Short".to_string();
-        assert_eq!(column_rows(&view, 120, 2).len(), 5);
+        assert_eq!(column_rows(&view, 120, 1).len(), 5);
     }
 
     #[test]
@@ -2912,6 +3115,7 @@ pub(super) mod tests {
         };
         view.finalizes.insert(1, failed);
         view.changes.insert(1, changes(131, 36));
+        view.stages.insert(1, checked());
         view
     }
 
@@ -2927,6 +3131,7 @@ pub(super) mod tests {
                 "    ⚠ no report",
                 "    ⚠ not ready",
                 "    ● working",
+                &format!("    {}{} 1/3", "━".repeat(17), "─".repeat(35)),
                 "    +131 -36",
                 "    agent rejected",
                 "    finalize failed",
@@ -3005,7 +3210,7 @@ pub(super) mod tests {
                 column_rows(&view, width, 2)
             });
             assert!(first[0].starts_with("▸ S-5"), "{first:#?}");
-            assert!(second[4].starts_with("▸ S-45"), "{second:#?}");
+            assert!(second[5].starts_with("▸ S-45"), "{second:#?}");
             let bare = |rows: Vec<String>| rows.join("\n").replace('▸', " ");
             assert_eq!(bare(first), bare(second), "{width}");
         }
@@ -3079,6 +3284,7 @@ pub(super) mod tests {
         assert!(border.contains(" ↑ 1  ↓ 1 ┘"), "{border}");
     }
 
+    /// Apart from the rest of a bar, which has a colour that is nearly that of the background.
     #[test]
     fn the_highlight_changes_nothing_but_the_background() {
         in_every_theme(|theme| {
@@ -3094,7 +3300,13 @@ pub(super) mod tests {
                     let bare = |symbol: &str| symbol.replace('▸', " ");
                     let case = format!("{theme}, {width} wide, {at}");
                     assert_eq!(bare(one.symbol()), bare(other.symbol()), "{case}");
-                    assert_eq!(one.fg, other.fg, "{case}");
+                    let is_rest = |fg| fg == bar_rest(true) || fg == bar_rest(false);
+                    let is_same = if one.symbol() == "─" {
+                        is_rest(one.fg) == is_rest(other.fg)
+                    } else {
+                        one.fg == other.fg
+                    };
+                    assert!(is_same, "{case}");
                 }
             }
         });
