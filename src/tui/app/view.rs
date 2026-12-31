@@ -23,8 +23,8 @@ use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
     DodStatus, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine, Message,
-    Presence, QueuedStart, ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress,
-    SprintSnapshot, Status, Steps,
+    Presence, ProgressBar, QueuedStart, ReviewStages, ReviewState, ScrumEvent, SharedBoard, Sprint,
+    SprintProgress, SprintSnapshot, Status, Steps,
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
@@ -551,6 +551,11 @@ pub struct BoardView {
     pub completions: HashMap<i64, Completion>,
     /// How much an item changes per item id, as far as it is known; see [`Self::changes_of`].
     pub changes: HashMap<i64, Changes>,
+    /// How an item stands with its checks, its review and its merge, per item id. Only items in
+    /// Review have it; see [`Self::progress_bar`].
+    pub stages: HashMap<i64, ReviewStages>,
+    /// The commit that the work on an item in Review is at, per item id, as far as it is known.
+    pub commits: HashMap<i64, String>,
     /// Keys of the items that wait for the human, on the whole board and not only in
     /// the part of it on screen. See [`Self::turns`].
     pub your_turns: HashSet<String>,
@@ -976,6 +981,17 @@ impl BoardView {
     /// have left the column since.
     pub fn changes_of(&self, item: &Item) -> Option<&Changes> {
         self.changes.get(&item.id).filter(|_| item.is_in_review())
+    }
+
+    /// The bar on the card of an item, in the columns that have one.
+    pub fn progress_bar(&self, item: &Item) -> Option<ProgressBar> {
+        let steps = self.steps.get(&item.id).copied();
+        ProgressBar::of(item, steps, self.stages.get(&item.id), self.commit(item.id))
+    }
+
+    /// See [`Self::commits`].
+    pub fn commit(&self, item_id: i64) -> Option<&str> {
+        self.commits.get(&item_id).map(String::as_str)
     }
 
     /// The Automatic Review of an item, while it says more than the checks and

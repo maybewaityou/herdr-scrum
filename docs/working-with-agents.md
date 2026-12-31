@@ -461,7 +461,7 @@ herdr-scrum item steps S-1 0/5      # divided into five steps, none is done yet
 herdr-scrum item steps S-1 2/5
 ```
 
-The details and `item show` then say `steps: 2/5`. This is what the agent itself says: it is
+The details and `item show` then say `steps: 2/5`, and the card has [a bar](board.md#cards). This is what the agent itself says: it is
 neither points nor acceptance criteria, and the board checks nothing. The total can be 1 to 99
 and may change on the way, and fewer steps may be done than before.
 

@@ -85,17 +85,40 @@ impl Store {
         &self,
         item_id: i64,
     ) -> Result<Option<(String, Vec<DodCheckResult>)>, StoreError> {
+        let entered =
+            "to_status = 'review' AND from_status IS NOT NULL AND from_status <> 'review'";
+        self.latest_dod_check_since(item_id, entered)
+    }
+
+    /// The results of the latest run since the item last left Review, if it ever did. That can
+    /// also be one from before it came there again, such as the one of its agent.
+    pub fn latest_dod_check_since_rework(
+        &self,
+        item_id: i64,
+    ) -> Result<Option<Vec<DodCheckResult>>, StoreError> {
+        let left = "from_status = 'review' AND to_status <> 'review'";
+        let latest = self.latest_dod_check_since(item_id, left)?;
+        Ok(latest.map(|(_, results)| results))
+    }
+
+    /// The latest one after the last event for which the SQL condition `since` holds, with the
+    /// time at which it ended.
+    fn latest_dod_check_since(
+        &self,
+        item_id: i64,
+        since: &str,
+    ) -> Result<Option<(String, Vec<DodCheckResult>)>, StoreError> {
         let row: Option<(String, Option<String>)> = self
             .conn
             .query_row(
-                "SELECT at, payload_json FROM item_event
-                 WHERE item_id = ?1 AND kind = 'dod_checked'
-                   AND id > COALESCE((
-                     SELECT MAX(id) FROM item_event
-                     WHERE item_id = ?1 AND to_status = 'review'
-                       AND from_status IS NOT NULL AND from_status <> 'review'
-                   ), 0)
-                 ORDER BY id DESC LIMIT 1",
+                &format!(
+                    "SELECT at, payload_json FROM item_event
+                     WHERE item_id = ?1 AND kind = 'dod_checked'
+                       AND id > COALESCE((
+                         SELECT MAX(id) FROM item_event WHERE item_id = ?1 AND {since}
+                       ), 0)
+                     ORDER BY id DESC LIMIT 1"
+                ),
                 [item_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )

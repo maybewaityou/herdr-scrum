@@ -116,6 +116,7 @@ S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   ▣ mini              machine that the item is assigned to
   ⚠ needs you         what needs you comes first
   ● working           status of its agent
+  ━━━━━━━──── 3/5     how far it is, only in In Progress and Review
   +131 -36            lines added and removed, only in Review
   due 12-31           checks, review, merge, due date
 ```
@@ -145,6 +146,29 @@ in the start queue whose machine [the queue
 chooses](machines.md#let-the-queue-choose-the-machine), and `mini` the one that it would be now.
 The details always say whether the machine is online.
 
+The bar says how far an item has come, and the number after it how many parts of how many are
+done. The part that is done has the colour of the priority. It is full only once everything is
+done.
+
+- In Progress, it has the
+  [steps that the agent reports](working-with-agents.md#how-far-an-agent-is). An empty bar without
+  a number means that nobody has said how far the work is: the agent has not reported any steps
+  yet, or it works on another machine.
+- In Review, it has the stages up to Done, and only those that this board has: the
+  [checks](review-and-merge.md#item-check), if the Definition of Done has an entry with a `check`;
+  the review, if [Automatic Review](review-and-merge.md#automatic-review) is on or you have
+  started one; and your acceptance with the merge. The last one is done only in Done, so an item
+  in Review has at most `2/3`.
+
+In Review, a stage counts once it has passed, for the commit that the item is at. After a new
+commit the checks and the review are open again from the next refresh on, and after a
+[Rework](review-and-merge.md#rework) everything begins anew. A stage that has failed is not done,
+and the lines below the bar say what went wrong. The details name the stage that comes next:
+`stage: 1/3 · next: review`. The [board of another
+machine](machines.md#open-a-board-on-another-machine) does not know the settings and the commits
+there: it counts a review only once there is one, checks only once they have run, and new commits
+not at all.
+
 An item in Review says how many lines it adds, in green, and removes, in red. It is about what
 [`D`](review-and-merge.md#looking-at-the-changes) shows by default: the commits on the item's own
 branch, without what is not committed and without what others have done on the Base Branch. No
@@ -166,7 +190,8 @@ It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
 time is left out, and then the points. Changes of thousands of lines become `+1310-366` and then
-`+1k-366`. In its title a narrow column shortens the status and
+`+1k-366`. Where a bar would have fewer than four cells, only its number is left. In its title a
+narrow column shortens the status and
 keeps the number of items: `In Pr… (12)`.
 
 ### Cancelled and archived items

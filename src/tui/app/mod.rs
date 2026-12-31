@@ -22,7 +22,8 @@ use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
     RunningBuild, StartOutcome, Undelivered, agent_statuses, announce, arrived_reports,
     chosen_queue, cleanup_finished_rounds, exceeded_limits, refresh_changed_badges,
-    refresh_workspace_summary, release_items, sync_agents, unsaved_items, your_turns,
+    refresh_workspace_summary, release_items, review_stages, sync_agents, unsaved_items,
+    your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -841,6 +842,24 @@ impl App {
                 }
             }
         }
+        // Another Machine does not say which settings its board has.
+        let settings = Some(&self.config).filter(|_| !self.is_joined());
+        let mut stages = HashMap::new();
+        for item in self.view.items.iter().filter(|item| item.is_in_review()) {
+            match review_stages(&self.store, settings, &self.board, item) {
+                Ok(of_item) => {
+                    stages.insert(item.id, of_item);
+                }
+                Err(error) => {
+                    problems.push(status_text!(
+                        "progress in Review: {}",
+                        format_args!("{error:#}")
+                    ));
+                    break;
+                }
+            }
+        }
+        self.view.stages = stages;
         self.view.dod.clear();
         self.view.not_ready.clear();
         {

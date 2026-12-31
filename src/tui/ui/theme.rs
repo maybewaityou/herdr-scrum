@@ -20,6 +20,8 @@ struct Theme {
     muted_text: Color,
     /// Borders that step back behind the one in `accent`.
     muted_border: Color,
+    /// The same on the background of the selected card, where that would hardly be visible.
+    selected_border: Color,
     /// Cards in a column that is finished with.
     dimmed: Style,
     red: Color,
@@ -46,6 +48,7 @@ impl Theme {
             hint_text: Color::Rgb(0xc0, 0xca, 0xf5),
             muted_text: Color::Rgb(0x9a, 0xa5, 0xce),
             muted_border: Color::Rgb(0x73, 0x7a, 0xa2),
+            selected_border: Color::Rgb(0x7b, 0x82, 0xab),
             machines: [
                 Color::Rgb(0x2e, 0xe2, 0xfa),
                 Color::Rgb(0x4d, 0xac, 0xcb),
@@ -79,6 +82,7 @@ impl Theme {
             hint_text: Color::Rgb(0x34, 0x3b, 0x58),
             muted_text,
             muted_border: Color::Rgb(0x74, 0x7c, 0xa6),
+            selected_border: Color::Rgb(0x65, 0x6d, 0x98),
             dimmed: Style::new().fg(muted_text),
             red: Color::Rgb(0x9c, 0x10, 0x38),
             yellow: Color::Rgb(0x6b, 0x4a, 0x00),
@@ -114,6 +118,7 @@ impl Theme {
             hint_text: Color::Gray,
             muted_text: Color::Gray,
             muted_border: Color::DarkGray,
+            selected_border: Color::Black,
             dimmed: Style::new().add_modifier(Modifier::DIM),
             red: Color::Red,
             yellow: Color::Yellow,
@@ -243,6 +248,15 @@ pub(super) fn muted_border() -> Color {
     theme().muted_border
 }
 
+/// For the part of a progress bar that is not done, on a card that is selected or not.
+pub(super) fn bar_rest(selected: bool) -> Color {
+    if selected {
+        theme().selected_border
+    } else {
+        theme().muted_border
+    }
+}
+
 pub(super) fn red() -> Color {
     theme().red
 }
@@ -291,8 +305,9 @@ mod tests {
     use ratatui::style::{Color, Modifier};
 
     use super::{
-        TEST_THEME, Theme, accent, green, hint_text, in_every_theme, is_light, muted_border,
-        muted_text, on_accent, priority_color, red, status_color, yellow,
+        TEST_THEME, Theme, accent, bar_rest, green, hint_text, in_every_theme, is_light,
+        muted_border, muted_text, on_accent, priority_color, red, selection_bg, status_color,
+        yellow,
     };
     use crate::domain::Status;
     use crate::tui::app::{
@@ -357,6 +372,7 @@ mod tests {
                 assert!(contrast >= 4.5, "{color} on {background}: {contrast:.2}");
             }
         }
+        assert!(contrast(theme.selected_border, theme.selection_bg) >= 3.0);
         let border = contrast(theme.muted_border, NIGHT);
         assert!(border >= 3.0, "{border:.2}");
         assert!(border < contrast(theme.accent, NIGHT), "{border:.2}");
@@ -374,6 +390,7 @@ mod tests {
             hint_text,
             muted_text,
             muted_border,
+            selected_border,
             dimmed,
             red,
             yellow,
@@ -409,6 +426,7 @@ mod tests {
             }
         }
         assert!(contrast(on_accent, accent) >= 4.5);
+        assert!(contrast(selected_border, selection_bg) >= 3.0);
         let border = contrast(muted_border, DAY);
         assert!(border >= 3.0, "{border:.2}");
         assert!(border < contrast(accent, DAY), "{border:.2}");
@@ -463,6 +481,20 @@ mod tests {
                 assert!(most >= Some(0x28), "{pair:?}");
             }
         }
+    }
+
+    /// The part that is done from the one that is not, and that from what is behind it.
+    #[test]
+    fn both_parts_of_a_progress_bar_stand_out_on_every_card() {
+        in_every_theme(|theme| {
+            for selected in [false, true] {
+                let rest = bar_rest(selected);
+                let done = [1, 2, 3, 4, 5].map(priority_color);
+                assert!(!done.contains(&rest), "{theme}, selected: {selected}");
+                assert!(!selected || rest != selection_bg(), "{theme}");
+            }
+            assert_eq!(bar_rest(false), muted_border(), "{theme}");
+        });
     }
 
     /// A board with an item in every column, and as much on it as possible.
@@ -608,6 +640,7 @@ mod tests {
             hint_text,
             muted_text,
             muted_border,
+            selected_border,
             dimmed,
             red,
             yellow,
@@ -628,6 +661,7 @@ mod tests {
             hint_text,
             muted_text,
             muted_border,
+            selected_border,
             red,
             yellow,
             green,

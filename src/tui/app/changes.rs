@@ -1,4 +1,4 @@
-//! How much the items in Review change.
+//! How much the items in Review change, and at which commits they are.
 //!
 //! Git can take long in a large repository, so it runs in a thread of its own. Neither a key
 //! nor a reload waits for it, and what goes wrong there only leaves out the numbers.
@@ -9,14 +9,21 @@ use std::thread::{self, JoinHandle};
 
 use super::App;
 use crate::domain::Item;
-use crate::service::{Changes, count_changes, is_elsewhere};
+use crate::service::{Changes, count_changes, is_elsewhere, work_commits};
 
 /// The count that is under way. There is one at a time, however often the board reloads.
 #[derive(Default)]
 pub(super) struct Counting {
-    thread: Option<JoinHandle<HashMap<i64, Changes>>>,
+    thread: Option<JoinHandle<Found>>,
     /// Somebody has asked for another one since it began, which it may not know all about.
     again: bool,
+}
+
+/// What Git says about the items in Review, by their ids.
+#[derive(Default)]
+struct Found {
+    changes: HashMap<i64, Changes>,
+    commits: HashMap<i64, String>,
 }
 
 impl App {
@@ -37,12 +44,16 @@ impl App {
         let items: Vec<Item> = items.cloned().collect();
         if items.is_empty() {
             self.view.changes.clear();
+            self.view.commits.clear();
             return;
         }
-        let board = self.board.clone();
+        let (board, config) = (self.board.clone(), self.config.clone());
         let base = self.config.base_branch_for(&board.slug);
         let known = self.view.changes.clone();
-        let count = move || count_changes(&board, &items, base.as_deref(), &known);
+        let count = move || Found {
+            changes: count_changes(&board, &items, base.as_deref(), &known),
+            commits: work_commits(&config, &board, &items),
+        };
         self.counting.thread = Some(thread::spawn(count));
     }
 
@@ -52,9 +63,10 @@ impl App {
         let Some(finished) = thread.take_if(|thread| thread.is_finished()) else {
             return false;
         };
-        let changes = finished.join().unwrap_or_default();
-        let is_new = self.view.changes != changes;
+        let Found { changes, commits } = finished.join().unwrap_or_default();
+        let is_new = self.view.changes != changes || self.view.commits != commits;
         self.view.changes = changes;
+        self.view.commits = commits;
         if mem::take(&mut self.counting.again) {
             self.count_changes();
         }
@@ -74,9 +86,9 @@ mod tests {
     use super::super::joined_tests::open_here;
     use super::super::test_support::*;
     use super::*;
-    use crate::config::Config;
-    use crate::domain::Status;
+    use crate::domain::{ProgressBar, Status, Steps};
     use crate::process;
+    use crate::service::auto_review::{CheckRun, check_item};
     use crate::service::joined_boards::tests::Joining;
     use crate::store::dispatched_to_mini;
 
@@ -164,6 +176,48 @@ mod tests {
         assert_eq!(refreshed(&mut app), None);
     }
 
+    /// A result only counts for its commit. The branch moves without the database, so a reload
+    /// alone would not notice.
+    #[test]
+    fn a_refresh_takes_back_what_a_new_commit_has_undone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut app, repo) = board(dir.path());
+        let settings = "[dod]\nitems = [{ text = \"tests\", check = \"true\" }]\n\
+                        [review]\nauto = true\n";
+        app.config = toml::from_str(settings).expect("config");
+        let bar = |app: &mut App| {
+            refreshed(app);
+            app.view.progress_bar(&app.view.items[0]).expect("a bar")
+        };
+        let done = |done| ProgressBar::Done { done, total: 3 };
+        assert_eq!(bar(&mut app), done(0));
+
+        let check = |app: &mut App| {
+            let (board, config) = (app.board.clone(), app.config.clone());
+            let mut out = Vec::new();
+            let checked = check_item(&mut app.store, &board, &config, "S-1", None, None, &mut out);
+            assert!(matches!(checked.expect("check"), CheckRun::Finished { .. }));
+        };
+        check(&mut app);
+        assert_eq!(bar(&mut app), done(1));
+        assert!(shown(&app).contains(" 1/3"), "{}", shown(&app));
+        commit(&repo, "more.txt", 2);
+        assert_eq!(bar(&mut app), done(0));
+        check(&mut app);
+        assert_eq!(bar(&mut app), done(1));
+
+        // Once it is returned, it is up to the agent to say how far it is.
+        move_to(&mut app, Status::InProgress);
+        assert_eq!(bar(&mut app), ProgressBar::Unknown);
+        let steps = Steps { done: 3, total: 5 };
+        let reported = app.store.report_steps(app.board.id, "S-1", steps);
+        reported.expect("report");
+        assert_eq!(bar(&mut app), ProgressBar::Done { done: 3, total: 5 });
+        assert!(app.view.stages.is_empty() && app.view.commits.is_empty());
+        move_to(&mut app, Status::Review);
+        assert_eq!(bar(&mut app), done(0), "although nothing is new");
+    }
+
     #[test]
     fn only_items_in_review_have_their_changes_counted() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -193,7 +247,7 @@ mod tests {
         let (go_on, waits) = mpsc::channel::<()>();
         app.counting.thread = Some(thread::spawn(move || {
             let _ = waits.recv();
-            HashMap::new()
+            Found::default()
         }));
         for _ in 0..2 {
             app.reload();
@@ -243,11 +297,16 @@ mod tests {
             store.move_item(board, &key, status).expect("move");
         }
         both.check_in();
-        let mut app = open_here(&both, Config::default());
+        // These are the settings of this computer.
+        let settings = toml::from_str("[review]\nauto = true\n").expect("config");
+        let mut app = open_here(&both, settings);
         assert!(app.view.items.iter().any(Item::is_in_review));
         app.board.repo_root = Some("/nowhere".to_string());
         app.reload();
         assert!(app.counting.thread.is_none());
-        assert!(app.view.changes.is_empty());
+        assert!(app.view.changes.is_empty() && app.view.commits.is_empty());
+        let item = app.view.items.iter().find(|item| item.is_in_review());
+        let bar = app.view.progress_bar(item.expect("the item"));
+        assert_eq!(bar, Some(ProgressBar::Done { done: 0, total: 1 }));
     }
 }
