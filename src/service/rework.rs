@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, WorkspaceMode};
 use crate::domain::{
     AgentStatus, Board, CheckState, DodCheckResult, FinalizeState, Item, ItemFinalize, ItemReview,
-    Message, ReviewState, Rework, ReworkBy, Status, hanging,
+    Message, ReviewState, Rework, ReworkBy, ShownItem, Status, hanging,
 };
 use crate::herdr::Herdr;
 use crate::store::{NewRework, Store, StoreError};
@@ -51,6 +51,7 @@ pub enum Recipient {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ReworkOutcome {
+    #[serde(serialize_with = "ShownItem::of")]
     pub item: Item,
     /// The agent that has the reason now, or soon has it on another machine. If its name is not
     /// known there, that of the machine.

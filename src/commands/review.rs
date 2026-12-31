@@ -9,8 +9,8 @@ use crate::commands::follow_up::print_recorded;
 use crate::commands::sync::print_notices;
 use crate::config::DodConfig;
 use crate::domain::{
-    Acceptance, Enforce, EntryVerdict, ItemReview, Message, ReviewVerdict, complete_verdicts,
-    hanging, parse_dod_verdicts, short_commit,
+    Acceptance, Enforce, EntryVerdict, ItemReview, Message, ReviewVerdict, ShownItem,
+    complete_verdicts, hanging, parse_dod_verdicts, short_commit,
 };
 use crate::herdr::{Herdr, own_pane_id};
 use crate::output;
@@ -354,7 +354,7 @@ fn show(args: ReviewShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
-                "item": item,
+                "item": ShownItem(&item),
                 "current": current,
                 "reviews": reviews,
             }))?
@@ -362,7 +362,7 @@ fn show(args: ReviewShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("{} {} · {}", item.key, item.title, item.status.label());
+    println!("{} {} · {}", item.key, item.title, item.column().label());
     if reviews.is_empty() {
         println!("no review rounds");
         return Ok(());

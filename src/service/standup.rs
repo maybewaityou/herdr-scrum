@@ -136,8 +136,8 @@ pub fn attach_sprint_goal(
                 && !matches!(item.status, Status::Done | Status::Cancelled)
         })
         .map(|item| {
-            let blocked = item.status == Status::Blocked;
-            let note = blocked.then(|| Block::by(item.blocked_by));
+            let blocked = item.column() == Status::Blocked;
+            let note = blocked.then(|| Block::by(raised_by(item)));
             standup_item(item, agent_status, machines, note)
         })
         .collect();
@@ -155,11 +155,19 @@ pub fn attach_sprint_goal(
     });
 }
 
+/// Who keeps an item from going on.
+fn raised_by(item: &Item) -> Option<BlockedBy> {
+    match item.agent_wait() {
+        Some(_) => Some(BlockedBy::Agent),
+        None => item.blocked_by,
+    }
+}
+
 /// Build the report from a board snapshot.
 ///
 /// `yesterday` holds items that reached Review or Done inside the window,
-/// `today` the items currently In Progress, and `blockers` every Blocked item
-/// together with who owns the block. `agent_status` is what
+/// `today` the items currently In Progress, and `blockers` every item in the Blocked
+/// column together with who owns the block. `agent_status` is what
 /// [`agent_statuses`](super::agent_statuses) returns, and `machines` what
 /// [`machines_elsewhere`] returns.
 pub fn build_standup_report(
@@ -206,18 +214,19 @@ pub fn build_standup_report(
     let open_impediments = super::flow::impediments(items, events, now, None, None);
     let mut blockers = items
         .iter()
-        .filter(|item| item.status == Status::Blocked)
+        .filter(|item| item.column() == Status::Blocked)
         .map(|item| {
+            let by = raised_by(item);
             let open = open_impediments
                 .iter()
                 .find(|impediment| impediment.key == item.key && impediment.to.is_none());
             let note = match open {
                 Some(open) => Some(Block {
-                    by: item.blocked_by,
+                    by,
                     hours: Some(open.hours),
                     reason: open.reason.clone(),
                 }),
-                None => item.blocked_by.map(|by| Block::by(Some(by))),
+                None => by.map(|by| Block::by(Some(by))),
             };
             standup_item(item, agent_status, machines, note)
         })
@@ -328,7 +337,7 @@ fn standup_item(
     StandupItem {
         key: item.key.clone(),
         title: item.title.clone(),
-        status: item.status,
+        status: item.column(),
         points: item.points,
         agent: item.agent_name.clone(),
         agent_status: agent_status.get(&item.id).cloned(),
@@ -340,6 +349,7 @@ fn standup_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{AgentRole, AgentWait};
 
     #[test]
     fn sections_split_review_in_progress_and_blocked_items() {
@@ -353,10 +363,17 @@ mod tests {
             (2, "S-2", Status::InProgress),
             (3, "S-3", Status::Blocked),
             (4, "S-4", Status::Backlog),
+            (5, "S-5", Status::Review),
         ] {
             items.push(test_item(id, key, status));
         }
         items[2].blocked_by = Some(BlockedBy::Human);
+        items[4].waiting = Some(AgentWait {
+            role: AgentRole::Reviewer,
+            agent: Some("review-s-5".to_string()),
+            since: "2026-12-10T00:00:00Z".to_string(),
+            machine: None,
+        });
         let events = HashMap::from([(
             1,
             vec![ItemEvent {
@@ -383,7 +400,13 @@ mod tests {
         assert_eq!(report.yesterday[0].key, "S-1");
         assert_eq!(report.today.len(), 1);
         assert_eq!(report.today[0].key, "S-2");
-        assert_eq!(report.blockers.len(), 1);
+        assert_eq!(report.blockers.len(), 2);
+        assert_eq!(
+            report.blockers[1].note,
+            Some(Block::by(Some(BlockedBy::Agent))),
+            "its Reviewer waits"
+        );
+        assert_eq!(report.blockers[1].status, Status::Blocked);
         assert_eq!(
             report.blockers[0].note,
             Some(Block::by(Some(BlockedBy::Human)))
@@ -577,6 +600,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            waiting: None,
             base_branch: None,
             goal_item: false,
             machine: None,

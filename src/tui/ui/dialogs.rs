@@ -763,7 +763,7 @@ pub(super) fn draw_dependencies(
     }
     let state_of = |item: &Item| match item.archived_at {
         Some(_) => tr("Archived"),
-        None => status_label(item.status),
+        None => status_label(item.column()),
     };
     let widest = |text: &dyn Fn(&Item) -> usize| picker.items.iter().map(text).max().unwrap_or(0);
     let key_width = widest(&|item| Span::raw(&item.key).width());

@@ -19,7 +19,7 @@ use super::turns::mark_own;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
     EntryVerdict, EventKind, FollowUp, FollowUpSource, Item, ItemReview, Message, ReviewState,
-    ReviewVerdict, Status, event_note,
+    ReviewVerdict, ShownItem, Status, event_note,
 };
 
 const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, reviewer_pane, reviewer_workspace, \
@@ -78,6 +78,7 @@ impl EntryVerdicts<'_> {
 #[derive(Debug, Clone, Serialize)]
 pub struct ReviewOutcome {
     pub review: ItemReview,
+    #[serde(serialize_with = "ShownItem::of")]
     pub item: Item,
     /// All that there are on the item.
     pub follow_ups: Vec<FollowUp>,

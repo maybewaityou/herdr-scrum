@@ -149,6 +149,10 @@ fn item_actions(item: &Item, read_only: bool) -> Vec<(KeyAction, &'static str)> 
         Status::Done => vec![(Diff, "Changes"), (Move, "Move")],
         Status::Cancelled => vec![(Move, "Move")],
     };
+    if item.agent_wait().is_some() {
+        // Its agent goes on once it has an answer.
+        actions.sort_by_key(|(action, _)| *action != Focus);
+    }
     if read_only || item.archived_at.is_some() {
         // Looking at the changes is all that is left.
         actions.retain(|(action, _)| *action == Diff);
@@ -714,7 +718,7 @@ pub(super) fn draw_help(frame: &mut Frame, view: &BoardView, area: Rect) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::Status;
+    use crate::domain::{AgentRole, Status};
     use crate::tui::app::{BoardView, Keymap};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
@@ -766,6 +770,12 @@ mod tests {
                 )
             );
         }
+
+        // One of its agents waits for an answer.
+        let mut view = view_of(Status::Review);
+        view.items[0].waiting = Some(waits(AgentRole::Reviewer));
+        view.selected_col = 3;
+        assert!(footer(&view, 200).starts_with("f Focus  • D Changes  • w Rework  • "));
 
         // Nobody to send a prompt to.
         let mut view = view_of(Status::Review);

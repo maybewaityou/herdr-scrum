@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 57;
+pub const SCHEMA_VERSION: i64 = 58;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -339,6 +339,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             "CHECK(kind IN ('story','task','bug','infra','spike','improvement'))",
         )?;
         conn.pragma_update(None, "user_version", 57)?;
+    }
+
+    if version < 58 {
+        add_columns(conn, SCHEMA_V58_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V58)?;
+        conn.pragma_update(None, "user_version", 58)?;
     }
 
     Ok(())
@@ -1591,3 +1597,19 @@ CREATE TABLE IF NOT EXISTS item_steps (
   CHECK(total BETWEEN 1 AND 99 AND done BETWEEN 0 AND total)
 );
 "#;
+
+/// v58 (M17) records since when the Developer Agent of an item is Waiting for Approval while the
+/// item is in Review. Reviewers and Finalizers have had that in their rounds since v25. The
+/// agents of this computer are seen with the next sync. One at another Machine has said it
+/// already and does not repeat it, so its item takes it over from the Dispatch.
+///
+/// It is about an agent that is there now, so it is not backed up or restored. A copy for other
+/// Machines has it, because the board there shows the item in the same column.
+const SCHEMA_V58_COLUMNS: &[(&str, &str, &str)] = &[("item", "agent_waiting_since", "TEXT")];
+
+const SCHEMA_V58: &str = "
+UPDATE item SET agent_waiting_since = (
+  SELECT strftime('%Y-%m-%dT%H:%M:%SZ', d.agent_status_at) FROM dispatch d
+  WHERE d.item_id = item.id AND d.ended_at IS NULL AND d.agent_status = 'blocked'
+) WHERE status = 'review';
+";

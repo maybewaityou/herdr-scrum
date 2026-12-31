@@ -2563,6 +2563,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            waiting: None,
             base_branch: None,
             goal_item: false,
             machine: None,

@@ -93,6 +93,24 @@ fn try_announce(
             }
         }
     }
+    // The Facilitator tells them once that lasts too long, as for an item in progress.
+    let waits = match by.facilitator {
+        true => Vec::new(),
+        false => store.undecided_waits(board.id)?,
+    };
+    for (event_id, waiting) in waits {
+        if !store.claim_announcement(event_id)? {
+            continue;
+        }
+        let body = format!("{} needs you: {}", waiting.key, waiting.wait.reason());
+        if let Err(error) = notify(&config.notifications, &title, &body) {
+            warnings.push(own_warnings::notification_failed(&error));
+            if undelivered == Undelivered::LeaveToSync {
+                store.release_announcement(event_id)?;
+                break;
+            }
+        }
+    }
     for prompt in store.unannounced_prompts(board.id)? {
         if !store.claim_announcement(prompt.event_id)? {
             continue;

@@ -720,6 +720,16 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     const WARNING: &str = "⚠ ";
     let mut states = Vec::new();
 
+    if let Some(wait) = item.agent_wait() {
+        let role = tr(wait.role.label());
+        // On the board of another Machine, the key leads nowhere.
+        let key = view.keymap.key(KeyAction::Focus);
+        let text = match key.filter(|_| view.joined.is_none() && wait.machine.is_none()) {
+            Some(key) => fill("{} waits for you: {}", &[role, &key]),
+            None => fill("{} waits for you", &[role]),
+        };
+        states.push((WARNING, text, yellow()));
+    }
     let auto_review = view.auto_review(item);
     // It says so once, whatever else needs the human.
     if let Some(review) = auto_review.filter(|review| !review.needs_process()) {
@@ -1163,13 +1173,13 @@ pub(super) mod tests {
 
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, ItemKind, Message,
-        ReviewStages, ReviewState, Sprint, SprintState, StageState, Status, Steps, StopCause,
-        Waiting,
+        AgentRole, Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, ItemKind,
+        Message, ReviewStages, ReviewState, Sprint, SprintState, StageState, Status, Steps,
+        StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
-    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, in_chinese};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::theme::in_every_theme;
     use crate::tui::ui::{StatusText, draw};
@@ -3982,6 +3992,63 @@ pub(super) mod tests {
             cards.push(seen);
         }
         assert!(cards[0] > cards[1] && cards[1] > 3, "{cards:?}");
+    }
+
+    #[test]
+    fn an_item_in_review_whose_agent_waits_is_in_blocked_and_says_which_one() {
+        const BLOCKED: usize = 3;
+        const REVIEW: usize = 4;
+        for (role, english, chinese) in [
+            (
+                AgentRole::Developer,
+                "⚠ Developer Agent waits for you",
+                "⚠ 等你确认：实现 Agent",
+            ),
+            (
+                AgentRole::Reviewer,
+                "⚠ Reviewer waits for you",
+                "⚠ 等你确认：审核者",
+            ),
+            (
+                AgentRole::Finalizer,
+                "⚠ Finalizer waits for you",
+                "⚠ 等你确认：收尾 Agent",
+            ),
+        ] {
+            let mut view = sample_view();
+            view.items[0].status = Status::Review;
+            view.items[0].waiting = Some(waits(role));
+            view.arrange();
+            assert_eq!(view.items_in_column(BLOCKED).len(), 1);
+            assert_eq!(view.items_in_column(REVIEW).len(), 0);
+            let screen = |view: &BoardView| {
+                let cells = screen_cells(320, 30, |frame| draw(frame, view));
+                let text = cells.concat().concat();
+                // Wide characters take two cells.
+                text.replace(' ', "")
+            };
+            let squeezed = |text: &str| text.replace(' ', "");
+            let shown = screen(&view);
+            assert!(
+                shown.contains(&squeezed(&format!("{english}: f"))),
+                "{shown}"
+            );
+            let shown = in_chinese(|| screen(&view));
+            assert!(
+                shown.contains(&squeezed(&format!("{chinese}（f）"))),
+                "{shown}"
+            );
+
+            // The key does not lead to another computer.
+            let wait = view.items[0].waiting.as_mut().expect("it waits");
+            wait.machine = Some("mini".to_string());
+            let shown = screen(&view);
+            assert!(shown.contains(&squeezed(english)), "{shown}");
+            assert!(
+                !shown.contains(&squeezed(&format!("{english}: f"))),
+                "{shown}"
+            );
+        }
     }
 
     #[test]

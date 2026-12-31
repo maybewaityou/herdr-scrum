@@ -137,6 +137,10 @@ pub struct AgentSyncDecision {
     /// Status changes clear the flag anyway; this covers `working` while the
     /// item is already In Progress.
     pub resume_work: bool,
+    /// Whether the agent of an item in Review is Waiting for Approval. The item keeps its status
+    /// then, see [`AgentWait`](super::AgentWait). `None` in any other status, and if the agent
+    /// says nothing either way.
+    pub waits: Option<bool>,
     pub transition: Option<AgentSyncTransition>,
 }
 
@@ -186,6 +190,10 @@ fn decide(
 ) -> AgentSyncDecision {
     let resume_work = item.awaiting_agent_work
         && matches!(agent, Some(AgentStatus::Working | AgentStatus::Blocked));
+    let waits = match item.status {
+        Status::Review => is_waiting(agent),
+        _ => None,
+    };
 
     let transition = match agent {
         // Herdr only lists live agents. A linked item whose agent or pane
@@ -237,7 +245,18 @@ fn decide(
 
     AgentSyncDecision {
         resume_work,
+        waits,
         transition,
+    }
+}
+
+/// Whether an agent is Waiting for Approval. One that has gone on, has stopped or has exited is
+/// not. `None` if its status says nothing about that.
+pub fn is_waiting(agent: Option<&AgentStatus>) -> Option<bool> {
+    match agent {
+        Some(AgentStatus::Blocked) => Some(true),
+        Some(AgentStatus::Other(_)) => None,
+        Some(AgentStatus::Working | AgentStatus::Done | AgentStatus::Idle) | None => Some(false),
     }
 }
 
@@ -330,6 +349,7 @@ pub(super) mod tests {
             spent_minutes: None,
             goal_item: false,
             awaiting_agent_work: false,
+            waiting: None,
             base_branch: None,
             machine: None,
             always_worktree: false,
@@ -402,6 +422,32 @@ pub(super) mod tests {
             decide(&item(Status::Review, LONG_AGO), Some(AgentStatus::Blocked)),
             None
         );
+    }
+
+    #[test]
+    fn an_agent_that_waits_in_review_moves_nothing_and_is_noted() {
+        let waits = |status, agent: Option<&str>| {
+            let agent = agent.map(AgentStatus::parse);
+            let now = NOW.parse().unwrap();
+            let item = item(status, JUST_NOW);
+            let decision = agent_sync_transition(&item, agent.as_ref(), ItemChecks::None, now);
+            assert!(status != Status::Review || decision.transition.is_none());
+            decision.waits
+        };
+        for (agent, expected) in [
+            (Some("blocked"), Some(true)),
+            (Some("working"), Some(false)),
+            (Some("done"), Some(false)),
+            (Some("idle"), Some(false)),
+            (None, Some(false)),
+            (Some("unknown"), None),
+        ] {
+            assert_eq!(waits(Status::Review, agent), expected, "{agent:?}");
+        }
+        // There the item gets the status Blocked, or it does not matter.
+        for status in [Status::Ready, Status::InProgress, Status::Done] {
+            assert_eq!(waits(status, Some("blocked")), None, "{status}");
+        }
     }
 
     #[test]

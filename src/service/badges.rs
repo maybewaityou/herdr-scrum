@@ -214,15 +214,15 @@ fn refresh_shared_summary(herdr: &Herdr, board: &Board, items: &[Item]) {
         .count();
     let working = items
         .iter()
-        .filter(|item| item.status == Status::InProgress)
+        .filter(|item| item.column() == Status::InProgress)
         .count();
     let blocked = items
         .iter()
-        .filter(|item| item.status == Status::Blocked)
+        .filter(|item| item.column() == Status::Blocked)
         .count();
     let review = items
         .iter()
-        .filter(|item| item.status == Status::Review)
+        .filter(|item| item.column() == Status::Review)
         .count();
 
     let tokens = [
@@ -244,7 +244,10 @@ fn token_refs(tokens: &[(String, String)]) -> Vec<(&str, &str)> {
 fn badge_tokens(item: &Item) -> Vec<(String, String)> {
     vec![
         ("scrum_key".to_string(), item.key.clone()),
-        ("scrum_status".to_string(), item.status.as_str().to_string()),
+        (
+            "scrum_status".to_string(),
+            item.column().as_str().to_string(),
+        ),
         (
             "scrum_agent".to_string(),
             item.agent_name.clone().unwrap_or_else(|| "-".to_string()),
