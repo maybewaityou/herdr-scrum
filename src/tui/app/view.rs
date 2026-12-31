@@ -23,8 +23,8 @@ use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
     DodStatus, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine, Message,
-    Presence, ProgressBar, QueuedStart, ReviewStages, ReviewState, ScrumEvent, SharedBoard, Sprint,
-    SprintProgress, SprintSnapshot, Status, Steps,
+    OpenCheck, Presence, ProgressBar, QueuedStart, ReviewStages, ReviewState, ScrumEvent,
+    SharedBoard, Sprint, SprintProgress, SprintSnapshot, Status, Steps,
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
@@ -617,6 +617,10 @@ pub struct BoardView {
     pub columns: Vec<Status>,
     pub selected_col: usize,
     pub selected_row: usize,
+    /// The column that the human has expanded. While one is expanded, the screen shows
+    /// only it and its neighbours, and it takes the width of the columns that are hidden.
+    /// This belongs to the open board, not to the config: leaving the board lets go of it.
+    pub expanded: Option<BoardColumn>,
     /// The item id selected last in each column that the selection has left.
     pub last_selected: HashMap<BoardColumn, i64>,
     pub column_scroll: RefCell<HashMap<BoardColumn, ColumnScroll>>,
@@ -1030,10 +1034,18 @@ impl BoardView {
         checks.map(|round| &round.requested_at)
     }
 
-    /// How many runs of checks come before that of an item, if that waits for its turn.
+    /// How many runs of checks come before that of an item, if that waits for its turn, here or at
+    /// the Machine that the item is at.
     pub fn checks_ahead(&self, item_id: i64) -> Option<u32> {
         let round = self.checks.get(&item_id).and_then(|round| round.ahead);
-        round.or_else(|| self.acceptances_ahead.get(&item_id).copied())
+        round
+            .or_else(|| self.acceptances_ahead.get(&item_id).copied())
+            .or_else(|| self.checks_elsewhere(item_id)?.ahead())
+    }
+
+    /// The checks of an item that are under way at another Machine.
+    pub fn checks_elsewhere(&self, item_id: i64) -> Option<OpenCheck> {
+        self.dispatches.get(&item_id)?.check
     }
 
     /// What the human has to know about the checks of an item before they accept it, if these
@@ -1324,6 +1336,145 @@ impl BoardView {
         columns
     }
 
+    /// The columns on the screen, with their places in [`Self::columns`]. While a column
+    /// is expanded and the board has more than three, only it and its two neighbours stay.
+    pub fn visible_columns(&self) -> Vec<(usize, BoardColumn)> {
+        let columns = self.columns();
+        let shown = self.shown_columns(&columns);
+        shown
+            .into_iter()
+            .map(|index| (index, columns[index]))
+            .collect()
+    }
+
+    /// The columns that an expanded column hides, with their places in [`Self::columns`].
+    /// Empty while no column is expanded.
+    pub fn hidden_columns(&self) -> Vec<(usize, BoardColumn)> {
+        let columns = self.columns();
+        let shown = self.shown_columns(&columns);
+        let hidden = (0..columns.len()).filter(|index| !shown.contains(index));
+        hidden.map(|index| (index, columns[index])).collect()
+    }
+
+    /// The places in `columns` that the board shows.
+    fn shown_columns(&self, columns: &[BoardColumn]) -> Vec<usize> {
+        let all: Vec<usize> = (0..columns.len()).collect();
+        let Some(expanded) = self.expanded else {
+            return all;
+        };
+        let Some(at) = columns.iter().position(|column| *column == expanded) else {
+            return all;
+        };
+        if columns.len() <= 3 {
+            return all;
+        }
+        // The two next to it; at an end of the board, the two nearest.
+        let start = at.saturating_sub(1).min(columns.len() - 3);
+        (start..start + 3).collect()
+    }
+
+    /// The expanded column, if any; see [`Self::expanded`].
+    pub fn expanded_column(&self) -> Option<BoardColumn> {
+        self.expanded
+    }
+
+    /// Whether the column at `index` in [`Self::columns`] is the expanded one. Its cards
+    /// have more room and show more than those of the others.
+    pub fn is_expanded(&self, index: usize) -> bool {
+        let columns = self.columns();
+        columns
+            .get(index)
+            .is_some_and(|column| self.expanded == Some(*column))
+    }
+
+    /// Expand the current column, or restore all columns if it is expanded already. A
+    /// board with one column has nothing to expand.
+    pub fn toggle_expand(&mut self) {
+        self.toggle_expand_column(self.selected_col);
+    }
+
+    /// Expand `column`, or restore all columns if it is expanded already.
+    pub fn toggle_expand_column(&mut self, column: usize) {
+        let columns = self.columns();
+        if columns.len() <= 1 {
+            return;
+        }
+        let Some(expanded) = columns.get(column).copied() else {
+            return;
+        };
+        if self.expanded == Some(expanded) {
+            self.expanded = None;
+        } else {
+            self.expand_column(column);
+        }
+    }
+
+    /// Expand the column at `index`. Nothing happens on a board with one column, or for
+    /// a column that the board does not have.
+    pub fn expand_column(&mut self, index: usize) {
+        let columns = self.columns();
+        if columns.len() <= 1 {
+            return;
+        }
+        let Some(column) = columns.get(index).copied() else {
+            return;
+        };
+        self.expanded = Some(column);
+        self.follow_expanded(column);
+    }
+
+    /// Show all columns again.
+    pub fn collapse_columns(&mut self) {
+        self.expanded = None;
+    }
+
+    /// If expanding `column` hides the selected one, the selection goes to it.
+    fn follow_expanded(&mut self, column: BoardColumn) {
+        let columns = self.columns();
+        let Some(at) = columns.iter().position(|other| *other == column) else {
+            return;
+        };
+        if !self.shown_columns(&columns).contains(&self.selected_col) {
+            self.select_column(at);
+        }
+    }
+
+    /// Go to the next column on the left or right. While a column is expanded, the one
+    /// the selection goes to becomes the expanded one, also when it was hidden until now.
+    pub fn move_column(&mut self, step: isize) {
+        let len = self.columns().len();
+        if len == 0 {
+            return;
+        }
+        let next = self.selected_col.saturating_add_signed(step).min(len - 1);
+        if next == self.selected_col {
+            return;
+        }
+        self.select_column(next);
+        if self.expanded.is_some() {
+            self.expand_column(self.selected_col);
+        }
+    }
+
+    /// While a column is expanded, the selection is never in a hidden one: if it has got
+    /// there, that column becomes the expanded one. If the expanded column is gone, as
+    /// when the Cancelled column is hidden, all columns show again.
+    fn reveal_selection(&mut self) {
+        let Some(expanded) = self.expanded else {
+            return;
+        };
+        let columns = self.columns();
+        if !columns.contains(&expanded) {
+            self.expanded = None;
+            return;
+        }
+        if self.selected_col < columns.len()
+            && !self.shown_columns(&columns).contains(&self.selected_col)
+        {
+            self.expanded = Some(columns[self.selected_col]);
+        }
+    }
+
     /// Toggle the Cancelled column and keep the selection inside the board.
     pub fn toggle_cancelled(&mut self) {
         self.change_columns(|view| view.show_cancelled = !view.show_cancelled);
@@ -1356,6 +1507,7 @@ impl BoardView {
         let column = columns.iter().position(|column| Some(*column) == selected);
         self.selected_col = column.unwrap_or(columns.len().saturating_sub(1));
         self.selected_row = self.last_selected_row(self.selected_col);
+        self.reveal_selection();
         self.clamp_selection();
         self.clamp_details_scroll();
     }
@@ -1370,6 +1522,7 @@ impl BoardView {
         self.column_scroll.get_mut().clear();
         self.selected_col = 0;
         self.selected_row = 0;
+        self.reveal_selection();
         self.details_scroll.set(0);
     }
 
@@ -1379,7 +1532,8 @@ impl BoardView {
     }
 
     /// Change the items or what their order depends on. Each column keeps its place: the
-    /// same item stays selected, and the same card stays the first on the screen.
+    /// same item stays selected, also when it is in another column now, and the same card
+    /// stays the first on the screen.
     fn keep_places(&mut self, change: impl FnOnce(&mut Self)) {
         let ids = |items: Vec<&Item>| -> Vec<i64> { items.iter().map(|item| item.id).collect() };
         let before = self.columns().into_iter().enumerate();
@@ -1393,9 +1547,28 @@ impl BoardView {
         change(self);
         self.places = self.find_places();
 
-        for (index, (column, shown, all)) in before.into_iter().enumerate() {
-            let shown_now = ids(self.items_in_column(index));
-            if index == self.selected_col {
+        let shown_now: Vec<Vec<i64>> = (0..before.len())
+            .map(|index| ids(self.items_in_column(index)))
+            .collect();
+        // While a column is expanded, the selection stays on the same item also when it
+        // moves to another column; `reveal_selection` then brings its column into sight.
+        // Without one, a column keeps its place.
+        let followed = selected
+            .filter(|_| self.expanded.is_some())
+            .and_then(|selected| {
+                shown_now.iter().enumerate().find_map(|(index, shown)| {
+                    let row = shown.iter().position(|id| *id == selected)?;
+                    Some((index, row))
+                })
+            });
+        if let Some((column, row)) = followed {
+            self.selected_col = column;
+            self.selected_row = row;
+        }
+        for ((index, (column, shown, all)), shown_now) in
+            before.into_iter().enumerate().zip(shown_now)
+        {
+            if index == self.selected_col && followed.is_none() {
                 let row = shown_now.iter().position(|id| Some(*id) == selected);
                 self.selected_row =
                     row.unwrap_or_else(|| moved_row(&shown, self.selected_row, &shown_now));
@@ -1416,6 +1589,7 @@ impl BoardView {
             }
         }
         self.clamp_selection();
+        self.reveal_selection();
         self.clamp_details_scroll();
     }
 
@@ -1562,6 +1736,7 @@ impl BoardView {
         };
         (self.selected_col, self.selected_row) = found.unwrap_or(nothing);
         self.column_scroll.get_mut().clear();
+        self.reveal_selection();
         self.clamp_details_scroll();
     }
 
@@ -1604,6 +1779,7 @@ impl BoardView {
         self.selected_col = column;
         self.selected_row = row;
         self.clamp_selection();
+        self.reveal_selection();
         if self.filter_mode {
             self.set_filter_home();
         }
@@ -1843,6 +2019,18 @@ mod tests {
         view.refresh_items(items);
     }
 
+    /// Refresh with the same items, except for these, which are cancelled and no longer
+    /// in the view.
+    fn leave(view: &mut BoardView, ids: &[i64]) {
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if ids.contains(&item.id) {
+                item.status = Status::Cancelled;
+            }
+        }
+        view.refresh_items(items);
+    }
+
     #[test]
     fn a_column_remembers_its_selected_item() {
         let mut view = two_columns();
@@ -1877,10 +2065,10 @@ mod tests {
             view.select_column(READY);
             assert_eq!(selected_id(&view), Some(near), "{left:?}");
 
-            // The same without going to another column.
+            // The same without going to another column, when the item leaves the view.
             let mut view = two_columns();
             view.selected_row = 5;
-            finish(&mut view, &left);
+            leave(&mut view, &left);
             assert_eq!(selected_id(&view), Some(near), "{left:?}");
         }
 
@@ -1889,6 +2077,57 @@ mod tests {
         finish(&mut view, &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
         view.select_column(READY);
         assert_eq!((selected_id(&view), view.selected_row), (None, 0));
+    }
+
+    #[test]
+    fn the_selection_follows_its_item_into_another_column_and_expands_it() {
+        let mut view = two_columns();
+        view.select(READY, 5);
+        assert_eq!(selected_id(&view), Some(6));
+        // In Progress is expanded; Review is hidden.
+        view.toggle_expand_column(2);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::InProgress))
+        );
+        assert_eq!(view.selected_col, READY);
+
+        // Another process changes the status of the selected item, which stays selected.
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if item.id == 6 {
+                item.status = Status::InProgress;
+            }
+        }
+        view.refresh_items(items);
+        assert_eq!(selected_id(&view), Some(6));
+        assert_eq!(view.selected_col, 2);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::InProgress))
+        );
+
+        // Now into Review, which is hidden while In Progress is expanded.
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if item.id == 6 {
+                item.status = Status::Review;
+            }
+        }
+        view.refresh_items(items);
+        assert_eq!(selected_id(&view), Some(6));
+        assert_eq!(view.selected_col, REVIEW);
+        let review = view.items_in_column(REVIEW);
+        assert_eq!(review.get(view.selected_row).map(|item| item.id), Some(6));
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+        assert!(
+            view.visible_columns()
+                .iter()
+                .any(|(index, _)| *index == REVIEW)
+        );
     }
 
     #[test]
@@ -2094,5 +2333,208 @@ mod tests {
         let archived = app.view.items_in_column(columns.len() - 1);
         assert_eq!(archived.len(), 1);
         assert_eq!(archived[0].key, item.key);
+    }
+
+    #[test]
+    fn the_expanded_column_is_remembered_by_itself() {
+        let mut view = two_columns();
+        view.select_column(READY);
+        view.toggle_expand();
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+        assert!(view.is_expanded(READY));
+        let visible = |view: &BoardView| -> Vec<usize> {
+            view.visible_columns()
+                .into_iter()
+                .map(|(index, _)| index)
+                .collect()
+        };
+        assert_eq!(visible(&view), [0, 1, 2]);
+        assert_eq!(view.hidden_columns().len(), 3);
+
+        // Cancelled and Archived are columns like the others, and the same one stays
+        // expanded when they come and go.
+        view.toggle_cancelled();
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+        assert!(view.is_expanded(READY));
+        assert_eq!(visible(&view), [0, 1, 2]);
+        assert_eq!(view.hidden_columns().len(), 4);
+        view.toggle_archived();
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+        assert!(view.is_expanded(READY));
+
+        // Hiding the expanded column lets go of it.
+        view.collapse_columns();
+        view.toggle_expand_column(6);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Cancelled))
+        );
+        view.toggle_cancelled();
+        assert_eq!(view.expanded_column(), None);
+        assert!(view.hidden_columns().is_empty());
+
+        // Archived moves one place to the right when Cancelled comes before it, and
+        // stays the expanded column.
+        view.toggle_expand_column(6);
+        assert_eq!(view.expanded_column(), Some(BoardColumn::Archived));
+        view.toggle_cancelled();
+        assert_eq!(view.columns()[7], BoardColumn::Archived);
+        assert!(view.is_expanded(7));
+        assert_eq!(view.expanded_column(), Some(BoardColumn::Archived));
+        assert_eq!(visible(&view), [5, 6, 7]);
+    }
+
+    #[test]
+    fn moving_columns_with_the_keyboard_expands_them() {
+        let mut view = two_columns();
+        view.select_column(READY);
+        view.toggle_expand();
+        // Within a column, the expanded one stays.
+        assert!(view.step_in_column(READY, 1));
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+
+        let visible = |view: &BoardView| -> Vec<usize> {
+            view.visible_columns()
+                .into_iter()
+                .map(|(index, _)| index)
+                .collect()
+        };
+        for (step, column, shown) in [
+            (1, 2, vec![1, 2, 3]),
+            (1, 3, vec![2, 3, 4]),
+            (-1, 2, vec![1, 2, 3]),
+            (-1, 1, vec![0, 1, 2]),
+            (-1, 0, vec![0, 1, 2]),
+            // There is no column further left.
+            (-1, 0, vec![0, 1, 2]),
+            (1, 1, vec![0, 1, 2]),
+        ] {
+            view.move_column(step);
+            assert_eq!(view.selected_col, column, "step {step}");
+            assert_eq!(
+                view.expanded_column(),
+                Some(BoardColumn::Status(Status::BOARD[column])),
+                "step {step}"
+            );
+            assert_eq!(visible(&view), shown, "step {step}");
+        }
+
+        // From a neighbour that is on the screen into one that is hidden.
+        view.collapse_columns();
+        view.select_column(READY);
+        view.toggle_expand();
+        view.select_column(2);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+        view.move_column(1);
+        assert_eq!(view.selected_col, 3);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Blocked))
+        );
+        assert_eq!(visible(&view), [2, 3, 4]);
+
+        // At the right end there is no column further right.
+        view.collapse_columns();
+        view.select_column(5);
+        view.toggle_expand();
+        view.move_column(1);
+        assert_eq!(view.selected_col, 5);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+
+        // Without an expanded column the keys only move.
+        view.collapse_columns();
+        view.select_column(READY);
+        view.move_column(-1);
+        assert_eq!(view.selected_col, 0);
+        assert_eq!(view.expanded_column(), None);
+        view.move_column(1);
+        assert_eq!(view.selected_col, 1);
+        assert_eq!(view.expanded_column(), None);
+    }
+
+    #[test]
+    fn expanding_a_column_that_hides_the_selection_takes_the_selection_along() {
+        let mut view = two_columns();
+        view.select_column(REVIEW);
+        view.toggle_expand_column(READY);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+        assert_eq!(view.selected_col, READY);
+        assert!(view.selected_item().is_some());
+        assert!(
+            view.visible_columns()
+                .iter()
+                .any(|(index, _)| *index == READY)
+        );
+    }
+
+    #[test]
+    fn a_filter_that_finds_an_item_in_a_hidden_column_expands_it() {
+        let mut view = two_columns();
+        view.select_column(READY);
+        view.toggle_expand();
+        view.edit_filter(|filter| filter.push_str("S-12"));
+        assert_eq!(view.selected_col, REVIEW);
+        assert_eq!(selected_id(&view), Some(12));
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+        assert!(
+            view.hidden_columns()
+                .iter()
+                .all(|(index, _)| *index != REVIEW)
+        );
+
+        // Clearing it keeps the item and the column on the screen.
+        view.clear_filter();
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+        assert_eq!(selected_id(&view), Some(12));
+    }
+
+    #[test]
+    fn selecting_an_item_in_a_hidden_column_expands_it() {
+        let mut view = two_columns();
+        view.select_column(READY);
+        view.toggle_expand();
+        // The Review column is hidden while Ready is expanded.
+        assert!(
+            view.hidden_columns()
+                .iter()
+                .any(|(index, _)| *index == REVIEW)
+        );
+        view.select(REVIEW, 0);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+        assert!(
+            view.visible_columns()
+                .iter()
+                .any(|(index, _)| *index == REVIEW)
+        );
     }
 }

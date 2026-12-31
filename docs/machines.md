@@ -235,11 +235,19 @@ seconds, without it a minute or two.
 - Only what the other machine says counts. That Herdr on the main machine does not know the agent
   means nothing. Once the other machine says that the agent has exited, the item goes to Review
   without a Completion Report.
-- While the agent waits for the checks of its item, the board of the main machine says that it is
-  `working`: only the other machine knows about these checks, and whether they are
-  [queued](review-and-merge.md#check-queue) there.
-- While the other machine is offline, the item stays as it is. As soon as the machine is back, the
-  item catches up with what has happened there. A message that comes late does not undo a later one.
+- The card, the details and `item show` have the
+  [steps](working-with-agents.md#how-far-an-agent-is) that the agent reports there. While the checks
+  of the item run there, they say `checking`, and while these wait in the [queue of that
+  machine](review-and-merge.md#check-queue), `check queue · 2 ahead`. Every machine that has [the
+  board open](#open-a-board-on-another-machine) shows the same.
+- Even with the live connection, steps and checks can be ten seconds late: however often they change,
+  the other machine then sends only the last state. A Rework clears the steps on the main machine at
+  once, and what the agent had reported before does not come back.
+- If one of the two machines has an older version, there are no steps, and the agent is `working`
+  while the checks run or wait. Nothing else changes.
+- While the other machine is offline, the item stays as it is, with the last steps. As soon as the
+  machine is back, the item catches up with what has happened there. A message that comes late does
+  not undo a later one.
 
 ## Share a board
 

@@ -8,6 +8,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A column of the board can be expanded with `z`, or by a double click on its title or where
+  it has no card: the board then shows only it and its two neighbours, which keep the width
+  of a column, while it takes the rest, and the line above the columns names the hidden
+  columns with their item counts. `h`/`l` and the arrow keys move to the next column and
+  expand it, `Esc` restores all columns after the marks and the filter, and `y`, the filter
+  or an item that changes status expands the column of the card it selects. The expanded
+  column belongs to the open board and is not saved; `[keys] toggle_expand = "..."` changes
+  the key.
 - `hub status` on the main machine, and `hub status --json`, now say why the Base Branch of
   another machine did not follow: which machine, which branch, how far behind it is, the reason
   and what to do there. The machine sends the reason and a code in `has` (`not_followed`)
@@ -541,8 +549,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the JSON of `item show` and `item list` have the last report. Each round of work begins without
   any steps, and they are not part of the history. A report for which the agent had to get approval
   is not lost: it takes the item from Blocked back to In Progress. A custom brief gets the request
-  appended, or in the place of `{steps_instructions}`. Agents that work for the board of another
-  machine are not asked. The database moves to schema v56.
+  appended, or in the place of `{steps_instructions}`. The database moves to schema v56.
+- An item at another machine has the steps of its agent as well: the brief and the Rework message
+  there ask for them, and the main machine and all that show its board have the bar, the details,
+  `item show` and `--json` as for an agent of their own. While the checks run there, they say
+  `checking` instead of `working`, and `check queue · 2 ahead` while these wait in the Check Queue of
+  that machine; `item show --json` has it in `dispatch.check`. However fast the steps change, the
+  machine sends at most one message in ten seconds because of them. If one of the two machines has
+  an older version, the item looks as before. The database moves to schema v64.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`△`) and hard (`▲`)
   items, and the details, the form and the preview of a sprint plan have the word next to the

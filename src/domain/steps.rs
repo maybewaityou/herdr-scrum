@@ -4,6 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::Serialize;
+use serde_json::Value;
 
 use super::item::DomainError;
 
@@ -29,6 +30,12 @@ impl Steps {
             return Err(DomainError::MoreStepsDoneThanThereAre { done, total });
         }
         Ok(Self { done, total })
+    }
+
+    /// Read what [`Serialize`] writes; `None` if it is anything else.
+    pub fn read(value: &Value) -> Option<Self> {
+        let number = |name: &str| value[name].as_u64()?.try_into().ok();
+        Self::new(number("done")?, number("total")?).ok()
     }
 }
 
@@ -64,6 +71,7 @@ mod tests {
         }
         let json = serde_json::to_value(Steps { done: 2, total: 5 }).expect("json");
         assert_eq!(json, serde_json::json!({ "done": 2, "total": 5 }));
+        assert_eq!(Steps::read(&json), Some(Steps { done: 2, total: 5 }));
     }
 
     #[test]
