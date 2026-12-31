@@ -28,6 +28,16 @@ items = [
 ]
 "#;
 
+/// A command that goes on while `hold` exists, and leaves a line in `ran` when it begins and
+/// ends. It also ends when the tests are gone, which may have been killed.
+pub fn slow() -> String {
+    let tests = std::process::id();
+    format!(
+        "echo begin >> ../ran; while test -f ../hold && kill -0 {tests} 2>/dev/null; \
+         do sleep 0.02; done; echo end >> ../ran"
+    )
+}
+
 /// Writes a line next to the path that it is called by.
 const NOTIFY: &str = r#"#!/bin/sh
 printf '%s|%s\n' "$1" "$2" >> "${0%/*}/notifications"
