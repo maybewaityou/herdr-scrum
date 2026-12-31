@@ -253,23 +253,29 @@ impl Store {
         Ok(items.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Record that nobody works on an item here any more that its Main Machine has taken back.
-    /// It does nothing if another process has done so, or if the item was dispatched again.
-    pub fn let_go_of_taken_back(&mut self, item_id: i64) -> Result<(), StoreError> {
-        let tx = self.write_tx()?;
-        let item = tx
-            .prepare_cached(&format!(
-                "SELECT {ITEM_COLUMNS_QUALIFIED}
-                 FROM received_dispatch r JOIN item ON item.id = r.item_id
-                 WHERE r.stop_reason = 'taken_back' AND item.id = ?1 AND {UNSETTLED}"
-            ))?
-            .query_map([item_id], map_item)?
-            .next()
-            .transpose()?;
-        if let Some(item) = item {
-            let_go(&tx, &item, event_note::TAKEN_BACK_BY)?;
-            tx.commit()?;
+    /// Record that nobody works on these items here any more that their Main Machines have taken
+    /// back, on all of them or on none. It leaves out those for which another process has done so,
+    /// or which were dispatched again.
+    pub fn let_go_of_taken_back(&mut self, item_ids: &[i64]) -> Result<(), StoreError> {
+        if item_ids.is_empty() {
+            return Ok(());
         }
+        let tx = self.write_tx()?;
+        for item_id in item_ids {
+            let item = tx
+                .prepare_cached(&format!(
+                    "SELECT {ITEM_COLUMNS_QUALIFIED}
+                     FROM received_dispatch r JOIN item ON item.id = r.item_id
+                     WHERE r.stop_reason = 'taken_back' AND item.id = ?1 AND {UNSETTLED}"
+                ))?
+                .query_map([item_id], map_item)?
+                .next()
+                .transpose()?;
+            if let Some(item) = item {
+                let_go(&tx, &item, event_note::TAKEN_BACK_BY)?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 }
@@ -569,7 +575,7 @@ mod tests {
         assert_eq!(store.open_received().expect("list").len(), 1);
         assert!(to_let_go(&store).is_empty() && !has_to_wait(&mut store));
         let id = item(&store, &board, &dispatch.key).id;
-        store.let_go_of_taken_back(id).expect("too early");
+        store.let_go_of_taken_back(&[id]).expect("too early");
         assert_eq!(
             item(&store, &board, &dispatch.key).status,
             Status::InProgress
@@ -584,7 +590,7 @@ mod tests {
         let held = item(&store, &board, &dispatch.key);
         assert_eq!(held.pane_id.as_deref(), Some(test_dispatch::PANE));
 
-        store.let_go_of_taken_back(id).expect("let go");
+        store.let_go_of_taken_back(&[id]).expect("let go");
 
         let free = item(&store, &board, &dispatch.key);
         assert_eq!((free.status, free.linked_to()), (Status::Ready, None));
@@ -599,7 +605,7 @@ mod tests {
         assert!(to_let_go(&store).is_empty() && !has_to_wait(&mut store));
         // Another process has done the same.
         let events = store.events_for_item(id).expect("events").len();
-        store.let_go_of_taken_back(id).expect("again");
+        store.let_go_of_taken_back(&[id]).expect("again");
         assert_eq!(store.events_for_item(id).expect("events").len(), events);
     }
 }

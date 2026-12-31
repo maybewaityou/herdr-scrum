@@ -1018,9 +1018,18 @@ report that never comes. So are `boards leave` and `hub disconnect` on that mach
 list the items, and what to run for them. For `hub revoke`, only those at the machine that you
 remove count.
 
+An item that was taken back can still have its old agent at work on the other machine, because
+Herdr did not answer there when it was to be stopped. `boards leave` and `hub disconnect` try that
+once more, and go on when it has worked. If one agent cannot be stopped, they are refused, and say
+which item it is and why. The connection, the board and all items stay as they are then, but the
+agents that could be stopped have ended. Run the command again once Herdr answers. If Herdr answers
+but cannot close the pane of the agent, close it yourself first. For `boards leave`, only the items
+of that board count.
+
 If the main machine or the hub is gone for good, nobody can take the items back. Then run
 `herdr-scrum hub disconnect --force` on the other machine: it stops the agents of these items and
-keeps their branches.
+keeps their branches. It disconnects even if an agent cannot be stopped, and lists those that may
+still be at work. Nobody stops them after that, so close their panes yourself.
 
 ## Take a machine with you
 
