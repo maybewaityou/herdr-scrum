@@ -674,9 +674,12 @@ changes.
 ### Review an item (reviewer role)
 
 If the task brief says you are the independent reviewer, your only write
-action is the verdict command at the end of the brief:
+action is the verdict command at the end of the brief. Run your tests with the first of these
+commands, and copy each from the brief, because another `herdr-scrum` on the machine may be an
+older build:
 
 ```bash
+herdr-scrum --board <board> item review test S-12 --token <token> -- cargo test
 herdr-scrum --board <board> item review finish S-12 --verdict approved \
   --note "tests pass" --token <token> \
   --criteria-json '[{"index":1,"met":true,"note":"tested by hand"},{"index":2,"met":true}]'
@@ -684,6 +687,13 @@ herdr-scrum --board <board> item review finish S-12 --verdict rejected \
   --note "missing timeout regression test" --token <token> \
   --criteria-json '[{"index":1,"met":true},{"index":2,"met":false,"note":"nothing tests the timeout"}]'
 ```
+
+Run every test and build command with `item review test`, in the foreground or in the
+background. It has the output and the exit code of the command. The board then knows that you
+wait for it, even if you end your turn until it is through. Without it, the board takes you
+for stopped, ends the automatic review and leaves the item to the human. After the test has
+ended you have a minute to go on. Do not run anything like this that does not end by itself,
+such as a development server, and write shell syntax as `-- sh -c '...'`.
 
 Judge every **acceptance criterion** on its own. The brief numbers them; name each by
 that `index` (or by its `text`) in `--criteria-json`, and put your evidence, or what
@@ -753,7 +763,8 @@ Rules for the reviewer role:
   sync returns it for Rework` and `the next sync accepts it` mean that nothing is left
   for you to do.
 - If you cannot complete the review, run the `item review cancel` command from your
-  brief. Never just stop: the board waits for your verdict.
+  brief. Never just stop, except while an `item review test` runs: the board waits for your
+  verdict.
 - If `item review finish` fails because the item has no pending review, or your token
   does not match, a human went on without your verdict. Nothing is left for you to do.
 
@@ -766,7 +777,9 @@ herdr-scrum item review show S-12 --json                      # rounds and verdi
 ```
 
 `--agent` is optional: it defaults to `[review] agent`, then
-`default_agent_kind`, then `claude`.
+`default_agent_kind`, then `claude`. If `[review] fallback_agent` is set, that agent reviews
+instead while the default one is short of its quota; with `--agent` or `--agent-arg`, the chosen
+agent does.
 
 ### Earlier work
 
@@ -941,6 +954,7 @@ machine-readable view.
 | Request a review | `item review start S-12 --json` |
 | Return for Rework | `item rework S-12 "reason" --json` |
 | Was it returned, and why? | `item show S-12 --json` → `rework` (`at`, `by`, `kind`, `reason`, `count`) |
+| Test for a review (reviewer) | `item review test S-12 --token ... -- cargo test` |
 | Record a review verdict | `item review finish S-12 --verdict approved --token ...` |
 | Inspect finalize | `item finalize show S-12 --json` |
 | Test a merge (finalizer) | `item finalize test S-12 --token ... -- cargo test` |

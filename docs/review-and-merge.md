@@ -587,6 +587,12 @@ Good to know:
 
 - An item whose agent only stopped, without a report, is left alone: the agent may just
   have a question.
+- <a id="reviewer-tests"></a>A Reviewer that starts its tests in the background and ends its
+  turn until they are through has not stopped, and the item is still being reviewed. For that,
+  its brief has it run each test with `item review test S-1 --token ... -- cargo test`. The
+  rules are the same as [for the tests of a finalizer](#finalizer-tests): it has a minute to go
+  on after the test, a test counts for an hour at most, and a Reviewer that waits for an
+  approval or is gone needs you at once.
 - The sandbox of an agent or a Reviewer may keep it from reaching Herdr. The next sync,
   which the event hook, the TUI and `sync` all do, then takes the next step.
 - A tab closes once it is done. One with failed checks, or in which something else went

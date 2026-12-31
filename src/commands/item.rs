@@ -150,7 +150,7 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 "key": updated.key,
                 "applied": true,
                 "refinement": refinement,
-                "item": updated,
+                "item": ShownItem(&updated),
                 "children": children,
             }))?
         );
@@ -1803,7 +1803,7 @@ fn transfer(args: ItemTransferArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 "copy": args.copy,
                 "source_board": source_board.slug,
                 "target_board": target.slug,
-                "item": target_item,
+                "item": ShownItem(&target_item),
             }))?
         );
     } else if args.copy {
@@ -1852,7 +1852,7 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
             eprintln!(
                 "warning: {} was {}; archiving removes it from sprint stats",
                 before.key,
-                before.status.as_str()
+                before.column().as_str()
             );
         }
         item

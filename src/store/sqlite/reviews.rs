@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use jiff::Timestamp;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::Serialize;
 
 use super::agents::{
@@ -146,6 +146,20 @@ pub(super) fn pending_review(
             map_review,
         )
         .optional()?)
+}
+
+/// The pending round of an item, for whoever shows with the `token` that they are its Reviewer.
+pub(super) fn review_of(
+    tx: &Transaction<'_>,
+    item: &Item,
+    token: &str,
+) -> Result<ItemReview, StoreError> {
+    let review =
+        pending_review(tx, item.id)?.ok_or_else(|| StoreError::ReviewNotFound(item.key.clone()))?;
+    if review.token != token {
+        return Err(StoreError::ReviewTokenMismatch(item.key.clone()));
+    }
+    Ok(review)
 }
 
 /// The pending round that keeps a human from returning, accepting or reviewing
@@ -357,11 +371,7 @@ impl Store {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        let review = pending_review(&tx, item.id)?
-            .ok_or_else(|| StoreError::ReviewNotFound(key.to_string()))?;
-        if review.token != token {
-            return Err(StoreError::ReviewTokenMismatch(key.to_string()));
-        }
+        let review = review_of(&tx, &item, token)?;
         if item.status != Status::Review {
             return Err(StoreError::ItemNotInReview(item.status));
         }
