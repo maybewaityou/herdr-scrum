@@ -151,6 +151,9 @@ pub enum ItemCommand {
     /// Start an item whose turn it is in the start queue; run by the tab opened for it
     #[command(hide = true)]
     StartQueued(ItemStartQueuedArgs),
+    /// End the programs that an agent has left running; run by whatever closes its pane
+    #[command(hide = true)]
+    EndLeftovers(ItemEndLeftoversArgs),
     /// Take in what another machine has done for an item, or prepare its worktree again
     ///
     /// Herdr Scrum does that by itself once a Completion Report has arrived. Use this after you
@@ -492,6 +495,15 @@ pub struct ItemStartQueuedArgs {
     /// The entry in the start queue that the tab was opened for
     #[arg(long)]
     pub id: i64,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemEndLeftoversArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// Which programs, as JSON
+    pub programs: String,
 }
 
 #[derive(Debug, Args)]

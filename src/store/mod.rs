@@ -2,7 +2,7 @@ pub mod migrations;
 pub mod sqlite;
 
 pub use sqlite::{
-    AgentStateUpdate, AgentSyncChange, AheadAgent, ArrivedProgress, BuiltOn, CycleTime,
+    AgentPane, AgentStateUpdate, AgentSyncChange, AheadAgent, ArrivedProgress, BuiltOn, CycleTime,
     DueProgress, EntryVerdicts, FirstStep, FocusedDispatch, HandOver, Handling, IncomingReport,
     ItemDependency, ItemEdit, ItemElsewhere, ItemFilter, ItemHere, ItemTiming, KnownProgress,
     LastRework, NewAgentLink, NewFinalize, NewJoin, NewMerge, NewMergeAhead, NewQueuedStart,

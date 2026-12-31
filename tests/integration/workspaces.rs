@@ -20,10 +20,10 @@ const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n
 const SHARED: &str = "demo · scrum";
 
 /// A board with items in Ready, and a Herdr without a workspace.
-struct Desk(Board);
+pub struct Desk(pub Board);
 
 impl Desk {
-    fn new(mode: &str, items: usize) -> Self {
+    pub fn new(mode: &str, items: usize) -> Self {
         let mode = format!("[boards.demo]\nworkspace_mode = \"{mode}\"\n");
         let board = Board::with_an_item(&format!("{FINALIZE}{mode}"));
         track_workspaces(&board.log);
@@ -139,7 +139,7 @@ impl Desk {
         fs::read_to_string(&self.0.log).unwrap_or_default()
     }
 
-    fn start(&self, at: usize) {
+    pub fn start(&self, at: usize) {
         self.0.ok(&["item", "start", &format!("S-{at}")]);
         self.everybody_is_idle();
     }
@@ -159,12 +159,12 @@ impl Desk {
         serde_json::from_str(&self.0.ok(args)).expect("json")
     }
 
-    fn item(&self, at: usize) -> Value {
+    pub fn item(&self, at: usize) -> Value {
         self.json(&["item", "show", &format!("S-{at}"), "--json"])["item"].clone()
     }
 
     /// Where the branch of an item is checked out.
-    fn worktree(&self, at: usize) -> PathBuf {
+    pub fn worktree(&self, at: usize) -> PathBuf {
         let list = git(&self.0.project, &["worktree", "list", "--porcelain"]);
         let branch = format!("branch refs/heads/scrum/demo/s-{at}");
         let found = list.split("\n\n").find(|entry| entry.ends_with(&branch));
@@ -173,7 +173,7 @@ impl Desk {
         PathBuf::from(path.unwrap_or_else(|| panic!("{branch}: {list}")))
     }
 
-    fn commit_and_report(&self, at: usize, file: &str) {
+    pub fn commit_and_report(&self, at: usize, file: &str) {
         let worktree = self.worktree(at);
         fs::write(worktree.join(file), "").expect("write");
         git(&worktree, &["add", "."]);
@@ -184,13 +184,13 @@ impl Desk {
     }
 
     /// A Reviewer looks at S-1.
-    fn review(&self, verdict: &str) {
+    pub fn review(&self, verdict: &str) {
         self.0.ok(&["item", "review", "start", "S-1"]);
         succeeded(self.0.verdict(verdict, "said").output().expect("finish"));
     }
 
     /// The human accepts an item, and its Finalizer merges it. That dies with its tab.
-    fn accept(&self, at: usize) {
+    pub fn accept(&self, at: usize) {
         let key = format!("S-{at}");
         self.0.ok(&["item", "move", &key, "done"]);
         let brief = self.0.prompts(&format!("finalize-demo-s-{at}")).pop();
@@ -210,7 +210,7 @@ impl Desk {
     }
 
     /// The tabs of finished rounds close a moment later.
-    fn tidy_up(&self) {
+    pub fn tidy_up(&self) {
         for table in ["item_review", "item_finalize"] {
             self.0.age(table, "finished_at", 60);
         }

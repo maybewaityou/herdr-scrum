@@ -1,6 +1,6 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
@@ -103,6 +103,12 @@ impl Herdr {
             session: Some(socket.to_string()),
             ..Self::new()
         }
+    }
+
+    /// The socket of the session that this asks.
+    pub fn socket(&self) -> PathBuf {
+        let own = || config::socket_path();
+        self.session.as_ref().map_or_else(own, PathBuf::from)
     }
 
     pub(super) fn bin(&self) -> &str {

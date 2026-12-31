@@ -826,7 +826,8 @@ fn apply_link_side_effects(
     let is_cancelled = after.status == Status::Cancelled
         && before.is_none_or(|before| before.status != Status::Cancelled);
     if is_cancelled && configured == WorkspaceMode::Worktree {
-        close_cancelled(herdr, store, board, after);
+        // The new one has no link any more, which says where its agent is.
+        close_cancelled(herdr, store, board, before.unwrap_or(after));
     }
 }
 

@@ -129,15 +129,32 @@ pub fn begin_apart(args: &[&str]) -> io::Result<()> {
     start_detached(Command::new(std::env::current_exe()?).args(args))
 }
 
+/// The same for what has to go on when Herdr closes the pane that this process runs in: that
+/// ends everything which belongs to the terminal of the pane, whatever its process group is.
+pub fn begin_beyond_the_pane(args: &[&str]) -> io::Result<()> {
+    let mut command = Command::new(std::env::current_exe()?);
+    let leave = || {
+        rustix::process::setsid()
+            .map(|_| ())
+            .map_err(io::Error::from)
+    };
+    // SAFETY: this function may be called between fork and exec.
+    unsafe { command.args(args).pre_exec(leave) };
+    leave_alone(&mut command)
+}
+
 /// Start `command` without any input or output, and leave it alone: it goes on when this
 /// process ends or gets a signal from its terminal.
 pub fn start_detached(command: &mut Command) -> io::Result<()> {
+    leave_alone(command.process_group(0))
+}
+
+fn leave_alone(command: &mut Command) -> io::Result<()> {
     let mut child = spawn(
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0),
+            .stderr(Stdio::null()),
     )?;
     // Until somebody has asked how it has ended, the system keeps it in its list.
     std::thread::spawn(move || child.wait());

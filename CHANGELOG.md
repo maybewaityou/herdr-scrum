@@ -8,6 +8,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- When the board ends an agent, the programs that it has left running in the background end with
+  it, also those without a terminal: when an item is taken back, here or on another machine, when
+  it is cancelled or Done, and when the tab of a Reviewer or Finalizer closes. Until now they could
+  go on for hours. They are asked to end first and killed after five seconds, in the background, so
+  nothing waits for that or fails because of it. Only what the agent has certainly started ends:
+  your own programs in the same worktree, other agents and their checks go on. What may be yours or
+  cannot be ended stays, and you are told what it is: in the history of the item, on the status line
+  of the board and in a notification. The history also says what has ended. While an item is in
+  Review, all that its agent has started keeps running, so that you can try it.
 - While somebody is at work on an item, a short light moves over the progress bar on its card, from
   left to right every two seconds: as far as the step that is being done, or over the whole bar if
   the steps are unknown. It goes by what the card says, so it moves while the agent is `working` and

@@ -146,6 +146,10 @@ pub enum EventKind {
     /// Automatic Review went on with the item in this Herdr session and left its tab
     /// in another one open; the note says in which.
     TabLeftOpen,
+    /// An agent has left programs running, and they were ended with it; the note says which.
+    LeftoversEnded,
+    /// Some of them still run; the note says which, and why.
+    LeftoversKept,
     /// The Completion Report of another Machine had no effect; the note says why, and where
     /// its commits are.
     ReportNotUsed,
@@ -225,6 +229,8 @@ impl EventKind {
         EventKind::DodCheckInterrupted,
         EventKind::AutoReviewStopped,
         EventKind::TabLeftOpen,
+        EventKind::LeftoversEnded,
+        EventKind::LeftoversKept,
         EventKind::ReportNotUsed,
         EventKind::DodBypassed,
         EventKind::DorBypassed,
@@ -298,6 +304,8 @@ impl EventKind {
             EventKind::DodCheckInterrupted => "dod_check_interrupted",
             EventKind::AutoReviewStopped => "auto_review_stopped",
             EventKind::TabLeftOpen => "tab_left_open",
+            EventKind::LeftoversEnded => "leftovers_ended",
+            EventKind::LeftoversKept => "leftovers_kept",
             EventKind::ReportNotUsed => "report_not_used",
             EventKind::DodBypassed => "dod_bypassed",
             EventKind::DorBypassed => "dor_bypassed",

@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::Instant;
 
 use serde_json::Value;
@@ -21,7 +21,17 @@ pub struct LiveConnection(Child);
 
 impl LiveConnection {
     pub fn of(home: &Home) -> Self {
+        Self::start(home, home.command(&["hub", "run"]))
+    }
+
+    /// The same in the Herdr session of `socket`.
+    pub fn in_session(home: &Home, socket: &Path) -> Self {
         let mut command = home.command(&["hub", "run"]);
+        command.env("HERDR_SOCKET_PATH", socket);
+        Self::start(home, command)
+    }
+
+    fn start(home: &Home, mut command: Command) -> Self {
         without_own_steps(&mut command);
         command.env("FAKE_HERDR_LOG", herdr_log(home));
         let command = command.stdout(Stdio::null()).stderr(Stdio::null());

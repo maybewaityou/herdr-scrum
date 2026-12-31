@@ -20,6 +20,7 @@ use anyhow::Context;
 use jiff::Timestamp;
 
 use super::auto_review::{forget_runner, is_at_work, is_running};
+use super::leftovers::Leftovers;
 use super::workspaces::{OpenWorkspaces, close_unused};
 use super::{arrived_reports, merge_queue, saved_progress, start_queue};
 use crate::domain::{Board, CheckState};
@@ -30,9 +31,9 @@ use crate::store::{Store, UnusedTab};
 /// Give it a moment before closing the pane from another process.
 const CLOSE_GRACE_SECS: i64 = 2;
 
-/// Close tabs belonging to finished rounds and drop scrum-owned workspaces that
-/// are left empty. Returns the number of surfaces closed. The Saved Progress of items that are
-/// Done or cancelled goes as well.
+/// Close tabs belonging to finished rounds, have the programs ended that their agents have left
+/// running, and drop scrum-owned workspaces that are left empty. Returns the number of surfaces
+/// closed. The Saved Progress of items that are Done or cancelled goes as well.
 ///
 /// Best effort by design: a transient herdr failure leaves the row in place so
 /// the next reload/sync retries it.
@@ -61,7 +62,11 @@ pub fn cleanup_finished_rounds(
         let (workspace, tab) = (&review.reviewer_workspace, &review.reviewer_tab);
         touched_workspaces.extend(workspace.clone());
         let goes_on = || goes_on(store, review.item_id);
+        let (item, pane) = (review.item_id, review.reviewer_pane.as_deref());
+        let seen_at = review.finished_at.as_deref();
+        let leftovers = Leftovers::of_round(store, herdr, board, item, pane, seen_at);
         if open.close_tab(store, workspace.as_deref(), tab.as_deref(), goes_on) {
+            leftovers.end();
             store
                 .clear_review_tab(review.id)
                 .context("clear reviewer tab")?;
@@ -79,7 +84,14 @@ pub fn cleanup_finished_rounds(
         let (workspace, tab) = (&finalize.workspace_id, &finalize.tab_id);
         touched_workspaces.extend(workspace.clone());
         let goes_on = || goes_on(store, finalize.item_id);
+        let (item, pane) = (finalize.item_id, finalize.pane_id.as_deref());
+        let seen_at = finalize
+            .briefed_at
+            .as_deref()
+            .or(finalize.finished_at.as_deref());
+        let leftovers = Leftovers::of_round(store, herdr, board, item, pane, seen_at);
         if open.close_tab(store, workspace.as_deref(), tab.as_deref(), goes_on) {
+            leftovers.end();
             store
                 .clear_finalize_tab(finalize.id)
                 .context("clear finalizer tab")?;

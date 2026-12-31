@@ -95,6 +95,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | A main machine is too old to know that this computer [is away](machines.md#say-it-on-the-machine-itself) | `[notifications] enabled` |
 | Nobody goes on with an item that was [returned to another machine](machines.md#return-an-item-for-rework) | `[notifications] enabled` |
 | An item of another machine [is finished](machines.md#when-the-item-is-finished), but its worktree or branch stays on this computer | `[notifications] enabled` |
+| [Programs that an agent has left](working-with-agents.md#programs-that-an-agent-leaves-running) still run, because they could not be ended or may be yours | `[notifications] enabled` |
 | What you [wrote to an agent on another machine](machines.md#write-to-an-agent-there) was not delivered | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer is Waiting for Approval, on a board without the Facilitator | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |

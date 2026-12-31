@@ -18,19 +18,19 @@ const BRANCH: &str = "scrum/demo/s-1";
 
 /// The computers `mac`, `mini` and `vps`. S-1 of `mac` is at `mini`, whose agent has made one
 /// commit there and is about to make another one.
-struct Three {
-    machines: Machines,
+pub struct Three {
+    pub machines: Machines,
     vps: Home,
     dispatch: TestDispatch,
     mac_live: LiveConnection,
 }
 
-fn database(home: &Home) -> Connection {
+pub fn database(home: &Home) -> Connection {
     Connection::open(home.path("state/scrum.db")).expect("open database")
 }
 
 impl Three {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let (machines, [mac_live, _]) = Machines::joined();
         let mac = &machines.mac;
         let vps = Home::new();
@@ -57,11 +57,11 @@ impl Three {
         }
     }
 
-    fn mac(&self) -> &Home {
+    pub fn mac(&self) -> &Home {
         &self.machines.mac
     }
 
-    fn mini(&self) -> &Home {
+    pub fn mini(&self) -> &Home {
         &self.machines.mini
     }
 

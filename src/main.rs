@@ -10,6 +10,7 @@ mod domain;
 mod herdr;
 mod hub;
 mod process;
+mod process_list;
 mod service;
 mod store;
 mod terminal;

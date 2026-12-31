@@ -268,6 +268,8 @@ pub struct App {
     /// The last event about a message that an agent on another Machine did not get, or 0.
     /// `None` before the board was loaded: what is in the history by then is no news.
     last_undelivered: Option<i64>,
+    /// The last event that says what the agents of the board have left running.
+    last_leftovers: Option<i64>,
     /// Sprint id -> work on its Retrospective that is not in the document yet,
     /// while the overlay is closed.
     retro_work: HashMap<i64, RetroWork>,
@@ -356,6 +358,7 @@ impl App {
             prompt_drafts: HashMap::new(),
             asking: HashMap::new(),
             last_undelivered: None,
+            last_leftovers: None,
             retro_work: HashMap::new(),
             detail_stamp: None,
             last_refresh: Instant::now(),
@@ -646,6 +649,7 @@ impl App {
             self.go_on_with_work(&herdr, &mut problems)
         };
         self.load_board(&agents, &mut problems);
+        self.report_leftovers();
         if !self.is_joined() {
             self.report_undelivered_prompts();
             // Review, finalize and check tabs outlive their round unless somebody closes

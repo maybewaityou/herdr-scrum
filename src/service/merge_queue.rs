@@ -14,8 +14,7 @@ use anyhow::anyhow;
 use super::auto_review::tab::{self, Alive};
 use super::auto_review::{self, Notice, Progress};
 use super::badges::{refresh_item_badges, refresh_workspace_summary};
-use super::board_pane::close_workspace;
-use super::finalize::{FinalizeOptions, start_queued};
+use super::finalize::{FinalizeFinish, FinalizeOptions, start_queued};
 use super::notify::{Undelivered, announce};
 use super::prepare_ahead::{self, Taken, take_over};
 use super::queue::{self, is_awaited, is_gone};
@@ -205,17 +204,14 @@ pub fn run_turn(
         return Err(anyhow!("another process already starts the merge of {key}"));
     };
     // What goes wrong is in the history; the transcript is for whoever watches.
-    let unused = take_turn(store, board, config, key, id, out).unwrap_or_else(|error| {
+    let finished = take_turn(store, board, config, key, id, out).unwrap_or_else(|error| {
         let _ = writeln!(out, "{key} is not being merged: {error:#}");
         None
     });
     go_on_from_tab(store, board, config, out);
     // Nothing may follow this: Herdr ends this process as well if it runs in there.
-    if let Some(workspace) = unused {
-        let repo = board.repo_root.as_deref().map(Path::new);
-        if let Err(error) = close_workspace(&Herdr::new(), &workspace, repo) {
-            let _ = writeln!(out, "warning: close workspace {workspace}: {error}");
-        }
+    if let Some(warning) = finished.and_then(|finished| finished.close(board)) {
+        let _ = writeln!(out, "warning: {warning}");
     }
     Ok(())
 }
@@ -238,8 +234,7 @@ pub(super) fn go_on_from_tab(
     }
 }
 
-/// Returns the workspace of the item's Worktree if the item is merged already, and nobody needs
-/// it any more.
+/// Returns what is left to close if the item is merged already.
 fn take_turn(
     store: &mut Store,
     board: &Board,
@@ -247,7 +242,7 @@ fn take_turn(
     key: &str,
     id: i64,
     out: &mut dyn Write,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<Box<FinalizeFinish>>> {
     let cancelled = || Refusal::MergeCancelled {
         key: key.to_string(),
     };
@@ -308,8 +303,7 @@ fn take_turn(
     Ok(None)
 }
 
-/// Say what came of an item that was Prepared Ahead. Returns the workspace of its Worktree if
-/// nobody needs that any more.
+/// Say what came of an item that was Prepared Ahead. Returns what is left to close if it is merged.
 fn say_taken(
     store: &Store,
     board: &Board,
@@ -317,7 +311,7 @@ fn say_taken(
     item: &Item,
     taken: Taken,
     out: &mut dyn Write,
-) -> Option<String> {
+) -> Option<Box<FinalizeFinish>> {
     let key = &item.key;
     match taken {
         Taken::GoesOn(round) => {
@@ -343,7 +337,7 @@ fn say_taken(
             refresh_item_badges(&herdr, store, &finished.item, mode);
             let mode = config.workspace_mode_for(&board.slug);
             refresh_workspace_summary(&herdr, store, board, mode);
-            finished.worktree_workspace
+            Some(finished)
         }
     }
 }

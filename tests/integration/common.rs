@@ -76,6 +76,11 @@ put_pane() { # ID TAB
 drop_pane() { # ID
   left=$(tab_of "$1")
   rm -f "$state/panes/$1" "$state/pane_tabs/$1"
+  # What belongs to its terminal ends with it, see `run_in_pane`.
+  if [ -f "$state/shells/$1" ]; then
+    kill -9 "$(cat "$state/shells/$1")" 2>/dev/null
+    rm -f "$state/shells/$1"
+  fi
   if [ "$(cat "$state/tabs/$left/focused")" = "$1" ]; then
     panes_in "$left" | tail -n 1 > "$state/tabs/$left/focused"
     rm -f "$state/tabs/$left/zoomed"
@@ -207,6 +212,12 @@ case "$1" in
         id=$(current_id "$3")
         need_pane "$id"
         printf '{"id":"cli:pane:get","result":{"type":"pane_info","pane":%s}}\n' "$(pane_json "$id")"
+        ;;
+      process-info)
+        pane=$(flag_value --pane "$@")
+        need_pane "$pane"
+        shell=$(cat "$state/shells/$pane" 2>/dev/null || echo 100)
+        printf '{"id":"cli:pane:process_info","result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_processes":[]}}}\n' "$pane" "$shell"
         ;;
       layout)
         need_pane "$4"
@@ -460,6 +471,13 @@ pub fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
 pub fn track_workspaces(log: &Path) {
     let state = PathBuf::from(format!("{}.state", log.display()));
     fs::create_dir_all(state.join("workspaces")).expect("fake herdr state dir");
+}
+
+/// `shell` is the process that runs in a pane. The fake herdr says so, and ends it with the pane.
+pub fn run_in_pane(log: &Path, pane: &str, shell: u32) {
+    let shells = PathBuf::from(format!("{}.state/shells", log.display()));
+    fs::create_dir_all(&shells).expect("fake herdr state dir");
+    fs::write(shells.join(pane), shell.to_string()).expect("write its shell");
 }
 
 /// The same as [`by_hand`], for somebody who wants to do something else at the same time.
