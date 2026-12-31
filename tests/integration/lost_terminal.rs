@@ -140,6 +140,7 @@ impl Board {
         let begun = Instant::now();
         while !done(self) {
             let output = String::from_utf8_lossy(&self.output);
+            // PATIENCE only keeps a board that never shows this from hanging the test.
             assert!(begun.elapsed() < PATIENCE, "not {what}: {output:?}");
             self.read();
         }
@@ -174,6 +175,7 @@ impl Board {
             if let Some(status) = self.process.try_wait().expect("ask") {
                 return status;
             }
+            // PATIENCE only keeps a board that never ends from hanging the test.
             assert!(begun.elapsed() < PATIENCE, "it goes on");
             self.read();
         }

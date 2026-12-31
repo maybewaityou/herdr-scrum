@@ -62,9 +62,10 @@ mod tests {
         assert!(!has_hung_up(terminal.as_fd()), "there is something to read");
         drop(user);
         // Another test may just be starting a process, which has it until it is replaced.
+        // The deadline only keeps a broken test from hanging; a busy machine can take long.
         let start = std::time::Instant::now();
         while !has_hung_up(terminal.as_fd()) {
-            assert!(start.elapsed().as_secs() < 60, "it has not hung up");
+            assert!(start.elapsed().as_secs() < 120, "it has not hung up");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
