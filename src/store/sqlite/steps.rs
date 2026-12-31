@@ -78,7 +78,7 @@ impl Store {
             end_approval_wait(&tx, &mut item)?;
         }
         if item.status != Status::InProgress {
-            let (key, status) = (item.key, item.status);
+            let (status, key) = (item.column(), item.key);
             return Err(StoreError::StepsOutsideInProgress { key, status });
         }
         put_steps(&tx, item.id, steps)?;

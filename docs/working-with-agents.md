@@ -506,6 +506,9 @@ leaves Review and stays Blocked until somebody takes that back.
 
 `item list --status blocked`, `item show` and `standup` have such an item among the blocked
 ones, and `item list --status review` lacks it. With `--json`, `waiting` names the agent.
+Everything that shows an item by status goes by the column, as on the board, such as `sprint
+review`, `retro write`, `export` and the messages of commands. A backup keeps the status
+itself, without the wait.
 
 ## How far an agent is
 

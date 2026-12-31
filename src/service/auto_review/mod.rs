@@ -1170,7 +1170,7 @@ impl<'a> Conductor<'a> {
         });
         match returned {
             Ok(outcome) => {
-                let status = outcome.item.status.label();
+                let status = outcome.item.column().label();
                 let _ = match &outcome.handed_over_from {
                     Some(from) => writeln!(
                         out,

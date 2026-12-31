@@ -256,7 +256,7 @@ impl App {
             .iter()
             .filter_map(|key| self.view.items.iter().find(|item| &item.key == key))
             .filter(|item| item.archived_at.is_none() && item.status.is_in_flight())
-            .map(|item| (item.key.clone(), item.status))
+            .map(|item| (item.key.clone(), item.column()))
             .collect();
         if active.is_empty() {
             self.apply_archive(keys);
@@ -368,8 +368,11 @@ impl App {
                     Ok((Some(item), left_open)) => {
                         self.last_move = None;
                         self.pending_select = Some(item.key.clone());
-                        let mut message =
-                            status_text!("undid {} -> {}", item.key, ui::status_label(item.status));
+                        let mut message = status_text!(
+                            "undid {} -> {}",
+                            item.key,
+                            ui::status_label(item.column())
+                        );
                         message.push_left_open(&left_open);
                         self.view.info(message);
                         self.reload_requested = true;
@@ -381,7 +384,7 @@ impl App {
             Ok(Some(item)) => self.view.info(status_text!(
                 "cannot undo: {} is now {}",
                 item.key,
-                ui::status_label(item.status)
+                ui::status_label(item.column())
             )),
             Ok(None) => self
                 .view
@@ -432,7 +435,7 @@ impl App {
             self.view.error(status_text!(
                 "{} is {}; Done can only be accepted from Review",
                 item.key,
-                ui::status_label(item.status)
+                ui::status_label(item.column())
             ));
         } else if !self.show_merge(&item) {
             // What cannot be read here is an error once the human has accepted.

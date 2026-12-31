@@ -563,7 +563,7 @@ impl App {
             self.view.error(status_text!(
                 "{} is {}; only Review items can be reviewed",
                 key,
-                ui::status_label(item.status)
+                ui::status_label(item.column())
             ));
             return;
         }
@@ -975,7 +975,7 @@ impl App {
             self.view.error(status_text!(
                 "{} is {}; Done can only be accepted from Review",
                 key,
-                ui::status_label(item.status)
+                ui::status_label(item.column())
             ));
             return;
         }
