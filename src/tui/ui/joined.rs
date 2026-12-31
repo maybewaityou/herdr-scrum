@@ -56,6 +56,11 @@ fn nobody_asks(joined: &JoinedView) -> bool {
     joined.live.state == LiveState::Off && !joined.timer_runs
 }
 
+/// Whether new copies still come in, so that the board shows how it is now.
+pub(super) fn copy_is_current(joined: &JoinedView, now: Timestamp) -> bool {
+    supply(joined, now) == Supply::Works
+}
+
 pub fn joined_label(joined: &JoinedView, now: Timestamp) -> JoinedLabel {
     let machine = &joined.main_machine;
     let read_only = tr("read-only").to_string();

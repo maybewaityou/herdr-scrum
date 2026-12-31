@@ -15,11 +15,11 @@ use super::details::format_timestamp;
 use super::glide::{GlidingCard, mark_landed, take_gliding};
 use super::help::key_label;
 use super::i18n::{agent_status_label, cycle_label, fill, lasted_label, tr, translate};
-use super::joined::{joined_label, joined_problem};
+use super::joined::{copy_is_current, joined_label, joined_problem};
 use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
 use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, WAITS, agent_mark, difficulty_mark};
 use super::theme::{
-    accent, bar_rest, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
+    accent, bar_color, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
     red, yellow,
 };
 use super::wrap::{clamped_hanging, clamped_parts, hanging, wrapped};
@@ -27,12 +27,12 @@ use super::{fit_count, fit_line, pending_label, points_label, selection_style, s
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AGENT_CHECKING, AGENT_QUEUED, AgentStatus, AheadState, CheckRound, CheckState, Completion,
-    FinalizeState, Item, ItemFinalize, PreparedAhead, ProgressBar, QueuedStart, ReviewState,
-    SharedBoard, Sprint, SprintProgress, SprintState, Status,
+    FinalizeState, Item, ItemFinalize, OpenCheck, PreparedAhead, Presence, ProgressBar,
+    QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
-    Target,
+    Target, light_phase,
 };
 
 /// Fixed two-cell card gutter: one cell for the selection arrow, one for the
@@ -571,6 +571,7 @@ pub(super) fn item_key_for_id(view: &BoardView, id: i64) -> Option<&str> {
 
 /// A card for a column that has `width` cells inside its frame, broken into lines
 /// that fit.
+#[cfg(test)]
 fn card_lines(
     view: &BoardView,
     column: usize,
@@ -580,8 +581,14 @@ fn card_lines(
 ) -> Vec<Line<'static>> {
     let selected = column == view.selected_col && row == view.selected_row;
     let expanded = view.is_expanded(column);
-    let column = view.columns()[column];
-    card_lines_in(view, column, expanded, selected, item, width)
+    card_lines_in(
+        view,
+        view.columns()[column],
+        expanded,
+        selected,
+        item,
+        width,
+    )
 }
 
 /// The same for a `column` that the board need not have.
@@ -593,6 +600,33 @@ pub(super) fn card_lines_in(
     item: &Item,
     width: u16,
 ) -> Vec<Line<'static>> {
+    card_in(view, column, expanded, selected, item, width).lines
+}
+
+/// A card as it is drawn.
+struct Card {
+    lines: Vec<Line<'static>>,
+    /// `None` if the light moves over none of it.
+    lit: Option<LitBar>,
+}
+
+/// The part of a progress bar that the light moves over.
+#[derive(Debug, Clone, Copy)]
+struct LitBar {
+    /// The line of the card.
+    line: u16,
+    /// How many cells behind [`CARD_INDENT`].
+    cells: u16,
+}
+
+fn card_in(
+    view: &BoardView,
+    column: BoardColumn,
+    expanded: bool,
+    selected: bool,
+    item: &Item,
+    width: u16,
+) -> Card {
     let style = if selected {
         // Its background is up to `draw_columns`, because the lines end with their text.
         Style::default().add_modifier(Modifier::BOLD)
@@ -628,14 +662,15 @@ pub(super) fn card_lines_in(
     let machine = item.machine.as_ref();
     let machine = machine.map(|name| {
         let color = machine_color(view, name);
-        (MACHINE.symbol, machine_on_card(view, item, name), color)
+        let text = machine_on_card(view, item, name);
+        (MACHINE.symbol, text, color, Pace::Unsaid)
     });
     let machine = machine.or_else(|| {
         let queued = view.queued_starts.get(&item.id)?;
         let (text, color) = chosen_on_card(view, queued)?;
-        Some((MACHINE.symbol, text, color))
+        Some((MACHINE.symbol, text, color, Pace::Unsaid))
     });
-    let state = |(mark, text, color): (&str, String, Color)| {
+    let state = |(mark, text, color, _): StateLine| {
         let style = style.fg(color);
         let first = Span::styled(format!("{indent}{mark}"), style);
         let further = Span::styled(" ".repeat(first.width()), style);
@@ -647,11 +682,21 @@ pub(super) fn card_lines_in(
         .chain(card_warnings(view, item))
         .chain(card_now(view, item, room))
         .chain(card_agent(view, item, room));
-    lines.extend(states.flat_map(state));
-    lines.extend(card_bar(view, item, selected, style, width));
+    let states: Vec<StateLine> = states.collect();
+    let rounds = card_rounds(view, item, room);
+    let is_lit = view.animations && is_under_way(view, states.iter().chain(&rounds));
+    lines.extend(states.into_iter().flat_map(state));
+    let bar = card_bar(view, item, selected, is_lit, style, width);
+    let lit = bar.as_ref().and_then(|(_, lit)| {
+        Some(LitBar {
+            line: u16::try_from(lines.len()).ok()?,
+            cells: u16::try_from((*lit)?).ok()?,
+        })
+    });
+    lines.extend(bar.map(|(line, _)| line));
     let indent = Span::styled(indent, style);
     lines.extend(card_changes(view, item, indent, style, width));
-    lines.extend(card_rounds(view, item, room).into_iter().flat_map(state));
+    lines.extend(rounds.into_iter().flat_map(state));
     if expanded {
         lines.extend(card_more_lines(
             view,
@@ -662,7 +707,52 @@ pub(super) fn card_lines_in(
             width,
         ));
     }
-    lines
+    Card { lines, lit }
+}
+
+/// A line of a card about the state of its item: the mark, the text, the colour, and what it says
+/// about the work.
+type StateLine = (&'static str, String, Color, Pace);
+
+/// What a line of a card says about the work on its item. The light on the progress bar goes by
+/// this, so that it never says anything else than the words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    /// Somebody is at work now.
+    UnderWay,
+    /// It waits for its turn or for the human, whatever else goes on.
+    Waits,
+    Unsaid,
+}
+
+/// Whether the lines of a card say that somebody is at work on its item, and none that it waits.
+/// On the board of another Machine nobody knows that once new copies stop coming.
+fn is_under_way<'a>(view: &BoardView, mut states: impl Iterator<Item = &'a StateLine>) -> bool {
+    let joined = view.joined.as_ref();
+    let mut is_at_work = false;
+    let waits = states.any(|(_, _, _, pace)| {
+        is_at_work |= *pace == Pace::UnderWay;
+        *pace == Pace::Waits
+    });
+    is_at_work && !waits && joined.is_none_or(|joined| copy_is_current(joined, view.now))
+}
+
+/// Whether what the board knows of the agent of an item, and of the checks where that is, is how
+/// it is now. The news about an agent at another Machine end when that goes offline.
+fn agent_is_known(view: &BoardView, item: &Item) -> bool {
+    let presence = |name: &str| view.hub.as_ref().map(|hub| hub.presence(name, view.now));
+    match view.dispatches.get(&item.id) {
+        Some(dispatch) => matches!(
+            presence(&dispatch.machine),
+            Some(Presence::Here | Presence::Online)
+        ),
+        // Its agent is in this Herdr session. But the card can say that its Machine is offline.
+        None => {
+            let machine = item.machine.as_deref();
+            let machine = machine.filter(|_| item.is_being_worked_on());
+            !matches!(machine.and_then(presence), Some(Presence::Offline(_)))
+        }
+    }
 }
 
 /// What a card in an expanded column shows in addition to what every card of its column
@@ -788,15 +878,28 @@ fn more_rows(
     )
 }
 
+/// How bright the light on a progress bar is at `cell`, from 0 to 1. At `phase`, also from 0 to
+/// 1, it is on its way over the first `end` cells. It comes from before the bar and leaves behind
+/// the last of these, so that it neither appears nor goes at once.
+pub(super) fn light_at(cell: usize, phase: f64, end: usize) -> f64 {
+    if cell >= end {
+        return 0.0;
+    }
+    let center = phase * (end as f64 + 8.0) - 4.0;
+    (1.0 - (cell as f64 - center).abs() / 3.2).max(0.0)
+}
+
 /// How far an item has come, such as `━━━━━━──── 3/5`, as wide as its title can be. If nobody
-/// has said that, the bar is empty and has no number.
+/// has said that, the bar is empty and has no number. If `is_lit`, a light moves over the first
+/// cells of the bar, as many as are returned. It changes nothing but colours.
 fn card_bar(
     view: &BoardView,
     item: &Item,
     selected: bool,
+    is_lit: bool,
     style: Style,
     width: usize,
-) -> Option<Line<'static>> {
+) -> Option<(Line<'static>, Option<usize>)> {
     /// A shorter one says nothing that its number does not.
     const LEAST_CELLS: usize = 4;
 
@@ -805,7 +908,6 @@ fn card_bar(
         ProgressBar::Unknown => String::new(),
         ProgressBar::Done { done, total } => format!("{done}/{total}"),
     };
-    let rest = style.fg(bar_rest(selected));
     let room = width.saturating_sub(CARD_INDENT.len());
     let taken = if number.is_empty() {
         0
@@ -816,20 +918,33 @@ fn card_bar(
     let number = Span::styled(number, style.fg(gray()));
     if cells >= LEAST_CELLS {
         let full = bar.full_cells(cells);
-        let done = style.fg(priority_color(item.priority));
-        return Some(Line::from(vec![
-            Span::styled(CARD_INDENT, style),
-            Span::styled("━".repeat(full), done),
-            Span::styled("─".repeat(cells - full), rest),
-            Span::styled(" ".repeat(taken.min(1)), style),
-            number,
-        ]));
+        let color = |is_done, light| {
+            let color = bar_color(is_done, selected, item.priority, light);
+            style.fg(color)
+        };
+        let lit = is_lit.then(|| bar.light_end(cells));
+        let mut spans = vec![Span::styled(CARD_INDENT, style)];
+        if let Some(end) = lit {
+            let phase = light_phase(view.now);
+            spans.extend((0..cells).map(|cell| {
+                let is_done = cell < full;
+                let light = light_at(cell, phase, end);
+                Span::styled(if is_done { "━" } else { "─" }, color(is_done, light))
+            }));
+        } else {
+            spans.push(Span::styled("━".repeat(full), color(true, 0.0)));
+            spans.push(Span::styled("─".repeat(cells - full), color(false, 0.0)));
+        }
+        spans.push(Span::styled(" ".repeat(taken.min(1)), style));
+        spans.push(number);
+        return Some((Line::from(spans), lit));
     }
     // Never a part of a number.
     let indents = [CARD_INDENT, CARD_GUTTER].into_iter();
     let mut lines =
         indents.map(|indent| Line::from(vec![Span::styled(indent, style), number.clone()]));
-    lines.find(|line| !number.content.is_empty() && line.width() <= width)
+    let line = lines.find(|line| !number.content.is_empty() && line.width() <= width)?;
+    Some((line, None))
 }
 
 /// How much an item in Review changes, such as `diff: +131 -36`, behind `indent`.
@@ -1018,7 +1133,7 @@ fn agent_lines(
 
 /// What a card says right below its title, before anything else: what needs the
 /// human, where a long card is least likely to be cut off.
-fn card_warnings(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Color)> {
+fn card_warnings(view: &BoardView, item: &Item) -> Vec<StateLine> {
     const WARNING: &str = NEEDS_YOU.symbol;
     let mut states = Vec::new();
 
@@ -1030,7 +1145,7 @@ fn card_warnings(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Co
             Some(key) => fill("{} waits for you: {}", &[role, &key]),
             None => fill("{} waits for you", &[role]),
         };
-        states.push((WARNING, text, yellow()));
+        states.push((WARNING, text, yellow(), Pace::Waits));
     }
     let auto_review = view.auto_review(item);
     // It says so once, whatever else needs the human.
@@ -1046,15 +1161,19 @@ fn card_warnings(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Co
             ),
             None => tr(review.step.label()).to_string(),
         };
-        states.push((WARNING, text, yellow()));
+        states.push((WARNING, text, yellow(), Pace::Waits));
     } else if let Some(finalize) = view.stopped_finalize(item) {
-        states.push((WARNING, tr(finalize.label()).to_string(), yellow()));
+        let text = tr(finalize.label()).to_string();
+        states.push((WARNING, text, yellow(), Pace::Waits));
     }
+    // These two say what is missing. Its agent can be at that already.
     if view.completions.get(&item.id) == Some(&Completion::Missing) {
-        states.push((WARNING, tr("no report").to_string(), yellow()));
+        let text = tr("no report").to_string();
+        states.push((WARNING, text, yellow(), Pace::Unsaid));
     }
     if view.not_ready.contains_key(&item.id) {
-        states.push((WARNING, tr("not ready").to_string(), yellow()));
+        let text = tr("not ready").to_string();
+        states.push((WARNING, text, yellow(), Pace::Unsaid));
     }
     states
 }
@@ -1067,7 +1186,7 @@ fn card_warnings(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Co
 ///
 /// Another kind of waiting line, such as queued checks, belongs here as a branch of
 /// its own. `room` is what a line has behind its indent.
-fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
+fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<StateLine> {
     if !item.is_in_review() {
         return Vec::new();
     }
@@ -1079,7 +1198,8 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
         let reviewer = view.agent_kinds.reviewers.get(&item.id);
         let reviewer = reviewer.and_then(|kind| agent_lines(kind, Some(label), room));
         let lines = reviewer.unwrap_or_else(|| vec![("", label.to_string())]);
-        states.extend(lines.into_iter().map(|(mark, text)| (mark, text, yellow())));
+        let lines = lines.into_iter();
+        states.extend(lines.map(|(mark, text)| (mark, text, yellow(), Pace::UnderWay)));
     }
     let finalize = view.finalize(item.id);
     if let Some(round) = finalize.filter(|round| round.is_open()) {
@@ -1093,7 +1213,13 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
             }
             _ => yellow(),
         };
-        states.push(("", text, color));
+        // While it is Prepared Ahead, a Finalizer is at work, but it is still in the queue.
+        let pace = if round.has_stopped() || round.is_queued() && !round.is_starting() {
+            Pace::Waits
+        } else {
+            Pace::UnderWay
+        };
+        states.push(("", text, color, pace));
     }
     // Worker operation in flight for this item, shown before SQLite knows
     // about it (herdr may take seconds to create the tab and boot the agent).
@@ -1107,13 +1233,19 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
             SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => false,
         };
         if !already_shown {
-            states.push(("", pending_label(pending), yellow()));
+            let pace = match pending.kind {
+                SpawnKind::Review | SpawnKind::Finalize => Pace::UnderWay,
+                SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => {
+                    Pace::Unsaid
+                }
+            };
+            states.push(("", pending_label(pending), yellow(), pace));
         }
     }
     // Its agent waits for them, and the line about that says so already.
     if let Some(ahead) = view.checks_ahead(item.id) {
         let text = check_queue_label(ahead, room);
-        states.push(("", text, muted_text()));
+        states.push(("", text, muted_text(), Pace::Waits));
     } else if let Some(round) = view
         .checks
         .get(&item.id)
@@ -1121,13 +1253,14 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
         .filter(|round| matches!(round.state, CheckState::Pending | CheckState::Running))
     {
         let text = tr(round.label()).to_string();
-        states.push(("", text, check_color(round)));
-    } else if let Some(text) = checks_elsewhere(view, item) {
-        states.push(("", text, yellow()));
+        states.push(("", text, check_color(round), Pace::UnderWay));
+    } else {
+        states.extend(checks_elsewhere(view, item));
     }
     let auto_review = view.auto_review(item);
     if let Some(review) = auto_review.filter(|review| review.needs_process()) {
-        states.push(("", tr(review.step.label()).to_string(), yellow()));
+        let text = tr(review.step.label()).to_string();
+        states.push(("", text, yellow(), Pace::UnderWay));
     }
     states
 }
@@ -1135,7 +1268,7 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
 /// The agent of an item and what it is doing. While the item waits in the Merge Queue
 /// its `idle` says no more than the line above, and is left out; the same holds for
 /// `queued` or `checking` while that line already shows the Check Queue.
-fn card_agent(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
+fn card_agent(view: &BoardView, item: &Item, room: usize) -> Vec<StateLine> {
     let mut states = Vec::new();
     // Its name is in the details: it repeats the board and the key.
     let raw_status = view.agent_status.get(&item.id).map(String::as_str);
@@ -1152,6 +1285,13 @@ fn card_agent(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, 
         Some(AgentStatus::Blocked) => yellow(),
         Some(AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_)) | None => gray(),
     };
+    let pace = match status.map(AgentStatus::parse) {
+        _ if status == Some(AGENT_QUEUED) => Pace::Waits,
+        Some(AgentStatus::Blocked) => Pace::Waits,
+        Some(AgentStatus::Working) if agent_is_known(view, item) => Pace::UnderWay,
+        _ if status == Some(AGENT_CHECKING) && agent_is_known(view, item) => Pace::UnderWay,
+        _ => Pace::Unsaid,
+    };
     let is_worked_on = item.archived_at.is_none()
         && matches!(
             item.status,
@@ -1166,9 +1306,11 @@ fn card_agent(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, 
     match (agent, status) {
         (Some(lines), _) => {
             let lines = lines.into_iter();
-            states.extend(lines.map(|(mark, text)| (mark, text, color)));
+            states.extend(lines.map(|(mark, text)| (mark, text, color, pace)));
         }
-        (None, Some(status)) => states.push(("● ", agent_status_label(status).to_string(), color)),
+        (None, Some(status)) => {
+            states.push(("● ", agent_status_label(status).to_string(), color, pace));
+        }
         (None, None) => {}
     }
     states
@@ -1181,14 +1323,20 @@ fn waits_for_checks(view: &BoardView, item: &Item) -> bool {
 }
 
 /// That the checks of an item run at another Machine, unless the line about its agent says so.
-fn checks_elsewhere(view: &BoardView, item: &Item) -> Option<String> {
+fn checks_elsewhere(view: &BoardView, item: &Item) -> Option<StateLine> {
     let checks = view.checks_elsewhere(item.id)?;
-    (!waits_for_checks(view, item)).then(|| tr(checks.label()).to_string())
+    let pace = match checks {
+        OpenCheck::Queued { .. } => Pace::Waits,
+        OpenCheck::Running if agent_is_known(view, item) => Pace::UnderWay,
+        OpenCheck::Running => Pace::Unsaid,
+    };
+    let line = || ("", tr(checks.label()).to_string(), yellow(), pace);
+    (!waits_for_checks(view, item)).then(line)
 }
 
 /// What a card says at its end, in the same form: the checks, the review, the merge and the
 /// dates.
-fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
+fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<StateLine> {
     let mut states = Vec::new();
 
     // A verdict describes the Review column, not the item forever. Once the
@@ -1212,7 +1360,8 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
             .filter(|_| review.is_pending())
             .and_then(|kind| agent_lines(kind, Some(label), room));
         let lines = reviewer.unwrap_or_else(|| vec![("", label.to_string())]);
-        states.extend(lines.into_iter().map(|(mark, text)| (mark, text, color)));
+        let lines = lines.into_iter();
+        states.extend(lines.map(|(mark, text)| (mark, text, color, Pace::Unsaid)));
     }
     let finalize = view.finalize(item.id);
     if let Some(finalize) = finalize
@@ -1226,17 +1375,17 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
             FinalizeState::Failed => red(),
             FinalizeState::Cancelled => muted_text(),
         };
-        states.push(("", merge_label(finalize), color));
+        states.push(("", merge_label(finalize), color, Pace::Unsaid));
     }
     // While this board starts it, the operation below says how far that is.
     let queued = view.queued_starts.get(&item.id);
     if let Some(queued) = queued.filter(|_| !view.pending.contains_key(&item.key)) {
-        let color = if queued.is_starting() {
-            yellow()
+        let (color, pace) = if queued.is_starting() {
+            (yellow(), Pace::Unsaid)
         } else {
-            gray()
+            (gray(), Pace::Waits)
         };
-        states.push(("", start_label(queued), color));
+        states.push(("", start_label(queued), color, pace));
     }
     // Worker operation in flight for this item, shown before SQLite knows
     // about it (herdr may take seconds to create the tab and boot the agent).
@@ -1250,39 +1399,42 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
             SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => false,
         };
         if !already_shown && !item.is_in_review() {
-            states.push(("", pending_label(pending), yellow()));
+            states.push(("", pending_label(pending), yellow(), Pace::Unsaid));
         }
     }
     if let Some(due) = &item.due_on {
         let is_open =
             item.archived_at.is_none() && !matches!(item.status, Status::Done | Status::Cancelled);
         let (text, color) = due_state(due, is_open, ZonedDateTime::now().date());
-        states.push(("", text, color));
+        states.push(("", text, color, Pace::Unsaid));
     }
     if view.marks_sprint(item) {
-        states.push(("", tr("this sprint").to_string(), accent()));
+        let text = tr("this sprint").to_string();
+        states.push(("", text, accent(), Pace::Unsaid));
     }
     // Its agent waits for them, and the line about that says so already.
     let round = view.checks.get(&item.id);
     if let Some(ahead) = view.checks_ahead(item.id) {
         if !item.is_in_review() {
             let text = check_queue_label(ahead, usize::MAX);
-            states.push(("", text, muted_text()));
+            states.push(("", text, muted_text(), Pace::Waits));
         }
     } else if let Some(round) = round.filter(|_| !waits_for_checks(view, item)) {
         let active = matches!(round.state, CheckState::Pending | CheckState::Running);
         if !(item.is_in_review() && active) {
             let text = tr(round.label()).to_string();
-            states.push(("", text, check_color(round)));
+            let pace = if active { Pace::UnderWay } else { Pace::Unsaid };
+            states.push(("", text, check_color(round), pace));
         }
-    } else if let Some(text) = checks_elsewhere(view, item).filter(|_| !item.is_in_review()) {
-        states.push(("", text, yellow()));
+    } else if !item.is_in_review() {
+        states.extend(checks_elsewhere(view, item));
     }
     let auto_review = view.auto_review(item);
     if let Some(review) = auto_review.filter(|review| review.needs_process())
         && !item.is_in_review()
     {
-        states.push(("", tr(review.step.label()).to_string(), yellow()));
+        let text = tr(review.step.label()).to_string();
+        states.push(("", text, yellow(), Pace::UnderWay));
     }
     states
 }
@@ -1447,6 +1599,8 @@ pub(super) struct ColumnCards {
     pub cards: Vec<Vec<Line<'static>>>,
     /// Lines that each card takes.
     heights: Vec<u16>,
+    /// What the light moves over on each card.
+    lit: Vec<Option<LitBar>>,
     scroll: ColumnScroll,
 }
 
@@ -1455,10 +1609,12 @@ impl ColumnCards {
     fn new(view: &BoardView, index: usize, column: BoardColumn, inner: Rect) -> Self {
         let items = view.items_in_column(index);
         let ids = items.iter().map(|item| item.id).collect();
-        let items = items.into_iter().enumerate();
-        let cards: Vec<_> = items
-            .map(|(row, item)| card_lines(view, index, row, item, inner.width))
-            .collect();
+        let expanded = view.is_expanded(index);
+        let cards = items.into_iter().enumerate().map(|(row, item)| {
+            let selected = index == view.selected_col && row == view.selected_row;
+            card_in(view, column, expanded, selected, item, inner.width)
+        });
+        let (cards, lit): (Vec<_>, Vec<_>) = cards.map(|card| (card.lines, card.lit)).unzip();
         let height = |card: &Vec<_>| u16::try_from(card.len()).unwrap_or(u16::MAX);
         let heights: Vec<u16> = cards.iter().map(height).collect();
         let before = view.column_scroll.borrow().get(&column).copied();
@@ -1473,6 +1629,7 @@ impl ColumnCards {
             ids,
             cards,
             heights,
+            lit,
             scroll,
         }
     }
@@ -1500,6 +1657,19 @@ impl ColumnCards {
                 ..inner
             };
             (row, card.intersection(inner))
+        })
+    }
+
+    /// What the light moves over on the screen, if `inner` is the area inside the frame.
+    fn lit_bars(&self, inner: Rect) -> impl Iterator<Item = Rect> {
+        self.areas(inner).filter_map(move |(row, card)| {
+            let bar = self.lit[row].filter(|bar| bar.line < card.height)?;
+            Some(Rect {
+                x: card.x + CARD_INDENT.len() as u16,
+                y: card.y + bar.line,
+                width: bar.cells,
+                height: 1,
+            })
         })
     }
 
@@ -1581,13 +1751,16 @@ fn column_title(status: &str, count: usize, width: usize) -> String {
     }
 }
 
-/// `areas` are those of the columns in [`board_layout`]. Returns the cards that glide to one of
-/// them, which are to be drawn over everything else.
-pub(super) fn draw_columns(
-    frame: &mut Frame,
-    view: &BoardView,
-    areas: &[Rect],
-) -> Vec<GlidingCard> {
+/// What moves in the columns that a frame shows.
+pub(super) struct Moving {
+    /// The cards that glide to one of them, which are to be drawn over everything else.
+    pub gliding: Vec<GlidingCard>,
+    /// The parts of progress bars that the light moves over.
+    pub lit_bars: Vec<Rect>,
+}
+
+/// `areas` are those of the columns in [`board_layout`].
+pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) -> Moving {
     let columns = view.visible_columns().into_iter().zip(areas);
     let mut columns: Vec<ShownColumn> = columns
         .map(|((index, column), area)| {
@@ -1603,11 +1776,13 @@ pub(super) fn draw_columns(
             }
         })
         .collect();
+    let lit_bars = columns.iter().flat_map(|it| it.cards.lit_bars(it.inner));
+    let lit_bars = lit_bars.collect();
     let gliding = take_gliding(view, &mut columns, frame.area());
     for column in columns {
         draw_column(frame, view, column);
     }
-    gliding
+    Moving { gliding, lit_bars }
 }
 
 fn draw_column(frame: &mut Frame, view: &BoardView, shown: ShownColumn) {
@@ -1739,7 +1914,7 @@ pub(super) mod tests {
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
-    use crate::tui::ui::theme::in_every_theme;
+    use crate::tui::ui::theme::{bar_rest, in_every_theme};
     use crate::tui::ui::{StatusText, draw, in_chinese};
 
     #[test]

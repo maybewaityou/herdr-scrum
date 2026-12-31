@@ -699,7 +699,8 @@ pub struct UiConfig {
     pub columns: Option<Vec<String>>,
     /// Whether the board opens with the Details panel (default false).
     pub details: bool,
-    /// Whether cards glide to another column and are highlighted there (default true).
+    /// Whether cards glide to another column and are highlighted there, and a light moves over
+    /// the progress bar while somebody is at work (default true).
     pub animations: Option<bool>,
     /// Shell command that shows an item's changes; read it through
     /// [`UiConfig::diff_command`].

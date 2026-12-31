@@ -691,9 +691,10 @@ pub struct BoardView {
     pub list_tops: RefCell<HashMap<Modal, usize>>,
     /// What a click can hit in the last frame.
     pub targets: RefCell<Targets>,
-    /// Whether a card glides to another column and is highlighted there.
+    /// Whether a card glides to another column and is highlighted there, and a light moves over
+    /// the progress bar while somebody is at work.
     pub animations: bool,
-    /// The cards that do so now, see [`Self::follow_cards`].
+    /// What moves now, see [`Self::follow_cards`] and [`Self::follow_light`].
     pub motion: RefCell<Motion>,
     /// The terminal reports the mouse, so the help explains it.
     pub mouse: bool,
