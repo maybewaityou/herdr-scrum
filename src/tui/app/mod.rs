@@ -395,7 +395,11 @@ impl App {
     /// Take over where the runs of this board are in the Check Queue now, and return whether
     /// that has changed. The database does not tell when a run before them was killed.
     fn follow_check_queue(&mut self) -> bool {
-        // A copy of another Machine's board does not say, and here nobody runs its checks.
+        // A copy of another Machine's board has what that has written down, and here nobody runs its
+        // checks.
+        if self.store.is_copy() {
+            return false;
+        }
         let Ok(queue) = CheckQueue::read(&self.store, &self.config) else {
             return false;
         };

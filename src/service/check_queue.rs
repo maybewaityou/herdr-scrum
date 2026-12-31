@@ -352,13 +352,17 @@ impl CheckQueue {
 }
 
 /// [`Store::current_check`] with its place in the Check Queue, and how many runs are before an
-/// acceptance of the item that waits there.
+/// acceptance of the item that waits there. The copy of a board has the place that a round has on
+/// its Main Machine, and the queue of this computer has nothing to do with it.
 pub fn current_check(
     store: &Store,
     config: &Config,
     item_id: i64,
 ) -> anyhow::Result<(Option<CheckRound>, Option<u32>)> {
     let mut round = store.current_check(item_id)?;
+    if store.is_copy() {
+        return Ok((round, None));
+    }
     let queue = CheckQueue::read(store, config)?;
     queue.note_in(&mut round);
     let acceptance = queue.before_acceptance(config, item_id);

@@ -15,9 +15,10 @@ use crate::store::migrations::{SCHEMA_VERSION, schema_version};
 
 /// How the copies themselves get to the Hub, and from it, how often this computer has tried to
 /// take in a Completion Report, how far the work on an item has come elsewhere, which tests a
-/// Finalizer runs, and what is Prepared Ahead. With that in it, a copy would differ from the one
-/// before although the board does not, and be sent because of that.
-const LEFT_OUT: [&str; 9] = [
+/// Finalizer runs, what is Prepared Ahead, and how the agents here were seen last. With that in it,
+/// a copy would differ from the one before although the board does not, and be sent because of that.
+/// What a copy says about the agents is in `shown_agent`.
+const LEFT_OUT: [&str; 10] = [
     "shared_board",
     "joined_board",
     "hand_over",
@@ -27,6 +28,7 @@ const LEFT_OUT: [&str; 9] = [
     "progress_message",
     "finalizer_test",
     "merge_ahead",
+    "seen_agent",
 ];
 
 /// A board as it was at one moment.
@@ -118,7 +120,8 @@ impl Store {
         if version > SCHEMA_VERSION {
             return Err(StoreError::NewerCopy(version));
         }
-        let store = Self::from_conn(conn, None)?;
+        let mut store = Self::from_conn(conn, None)?;
+        store.is_copy = true;
         // They are in the Herdr sessions there. The sockets here can have the same paths.
         store.conn.execute("DELETE FROM board_workspace", [])?;
         store.conn.pragma_update(None, "query_only", true)?;

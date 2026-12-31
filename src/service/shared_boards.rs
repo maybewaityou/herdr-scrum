@@ -19,6 +19,7 @@ use serde_json::json;
 use super::hub::{self, LIMIT, connection, record_stop};
 use super::messages::Exchange;
 use super::repo_board::missing_repo;
+use super::shown_agents;
 use super::take_back::guard_nothing_elsewhere;
 use super::worktree::configured_or_current_branch;
 use crate::config::Config;
@@ -192,7 +193,8 @@ pub(super) fn hand_over_copies(
         let Some(board) = store.shared_board(id)? else {
             continue;
         };
-        let mut done = step.keep_current(store, exchange, &board, as_of.as_deref());
+        let mut done = shown_agents::show(store, exchange.config, id)
+            .and_then(|()| step.keep_current(store, exchange, &board, as_of.as_deref()));
         if as_of.is_some() && done.as_ref().is_err_and(is_bad_request) {
             // The clock of the Hub may have been set back since it was asked for the time.
             let listed = exchange.hub.within(LIMIT).boards()?;

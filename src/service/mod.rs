@@ -75,6 +75,7 @@ mod scope;
 mod sessions;
 pub mod shared_boards;
 mod shell;
+mod shown_agents;
 pub mod skills;
 mod snapshot;
 pub mod sprint_events;

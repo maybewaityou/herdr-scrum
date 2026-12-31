@@ -959,6 +959,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The board of another machine says how the agents are that work on its main machine, as that one
+  does: `working`, `checking`, `queued`, `idle` or waiting for you, on the card, in the details and
+  in `standup`. The light on the progress bar moves for them as well. Until now, only the agents
+  on other machines had a state there. Nothing is left of an agent that has exited or was unlinked,
+  or of one whose Herdr does not run. An agent that stops and goes on all the time sends a copy
+  every ten seconds at most. Checks that wait for their turn on the main machine are shown there
+  as waiting, with their place in the queue, and no longer as `checking`. This needs the new
+  version on both computers. The database moves to schema v68.
 - On Linux, a change that was not committed yet could be left out when an item went on from
   earlier work, on another machine for example: the file was as long as before and was written in
   the same second in which Git had last noted it. The next agent then went on without that

@@ -4,6 +4,7 @@
 //! fixtures, including a fake `herdr` executable that records its calls.
 
 mod agent_event;
+mod agents_on_a_copy;
 mod all_boards;
 mod another_session;
 mod auto_accept;
