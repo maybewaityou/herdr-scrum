@@ -93,6 +93,23 @@ pub(super) fn advance(
     Ok(())
 }
 
+/// End the rounds whose process is gone, of items that are still worked on. In the database they
+/// go on, and an agent that has ended its turn would seem to wait for them forever.
+///
+/// Those of items in Review are left to [`advance`]: more follows from them there.
+pub(in crate::service) fn end_abandoned(store: &mut Store, board: &Board) -> anyhow::Result<()> {
+    for (key, round, _) in store.open_checks(board.id)? {
+        if round.state != CheckState::Running || is_running(store, round.id) {
+            continue;
+        }
+        let item = store.get_item(board.id, &key)?;
+        if item.is_some_and(|item| item.status != Status::Review) {
+            interrupt(store, board, &key, &round, CheckRound::STOPPED)?;
+        }
+    }
+    Ok(())
+}
+
 fn is_unopened(round: &CheckRound) -> bool {
     round.state == CheckState::Pending && round.opened_at.is_none()
 }

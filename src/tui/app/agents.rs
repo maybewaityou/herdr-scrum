@@ -72,6 +72,7 @@ impl StartReport {
             self.note(StatusText::from(earlier_work));
         }
         if let Some(warning) = outcome.warning {
+            let warning = ui::translate(&warning);
             self.note(StatusText::verbatim(one_line(&warning)));
         }
         let mut machines = self.dispatched.iter_mut();
@@ -375,7 +376,7 @@ impl App {
         &mut self,
         results: Vec<(String, Result<DispatchOutcome, String>)>,
         waiting: Vec<String>,
-        warnings: &[String],
+        warnings: &[Message],
     ) {
         self.reload_requested = true;
         for (key, result) in results {
@@ -393,7 +394,8 @@ impl App {
             self.start_report.note(note);
         }
         for warning in warnings {
-            let warning = StatusText::verbatim(one_line(warning));
+            let warning = ui::translate(warning);
+            let warning = StatusText::verbatim(one_line(&warning));
             self.start_report.note(warning);
         }
         if self.is_under_way(SpawnKind::Dispatch) {
@@ -798,7 +800,7 @@ impl App {
                     prompt = format!("{prompt}\n{}", ui::translate(earlier_work));
                 }
                 prompts.push(prompt);
-                warning = warning.or(outcome.warning.map(Message::verbatim));
+                warning = warning.or(outcome.warning);
                 continue;
             }
             if !queued.is_starting() {

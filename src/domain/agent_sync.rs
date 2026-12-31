@@ -75,6 +75,53 @@ pub(super) const NOTES: &[&str] = &[AGENT_WORKING, AGENT_BLOCKED, STOPPED, EXITE
 /// and the agent actually transitioning to `working`.
 pub const AGENT_SETTLE_GRACE_SECS: i64 = 20;
 
+/// What a board says about an agent instead of [`AgentStatus::Done`] or [`AgentStatus::Idle`]
+/// while that only waits for the checks of its item, see [`waits_for_checks`].
+pub const AGENT_CHECKING: &str = "checking";
+
+/// How long an agent has to go on after the checks of its item have ended. Some are told at
+/// once that a command has ended, others look every now and then.
+pub const CHECKS_GRACE_SECS: i64 = 60;
+
+/// What the Definition of Done checks of an item mean for its agent. An agent can have them run
+/// in the background and end its turn until they are through.
+///
+/// It does not matter who has started them. An agent cannot run the same checks next to those of
+/// a human, so it waits for these as well.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ItemChecks {
+    /// There were none since the item came to In Progress.
+    #[default]
+    None,
+    /// A process runs them now.
+    Running,
+    /// They have ended at this time, with or without a result.
+    Ended(Timestamp),
+}
+
+impl ItemChecks {
+    /// Until when an agent that has ended its turn may do so because of them. While they run,
+    /// that is the earliest possible time.
+    fn excuse_until(self, now: Timestamp) -> Option<Timestamp> {
+        let ended = match self {
+            Self::None => return None,
+            Self::Running => now,
+            Self::Ended(at) => at,
+        };
+        let grace = SignedDuration::from_secs(CHECKS_GRACE_SECS);
+        ended.checked_add(grace).ok()
+    }
+}
+
+/// Whether an agent has ended its turn only until the checks of its `item` are through. An item
+/// that waits for its agent to begin does not count: that has not asked for these checks.
+pub fn waits_for_checks(item: &Item, agent: Option<&AgentStatus>, checks: ItemChecks) -> bool {
+    checks == ItemChecks::Running
+        && agent.is_some_and(AgentStatus::is_at_rest)
+        && is_active_work(item)
+        && !item.awaiting_agent_work
+}
+
 /// A status change the sync should apply to an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSyncTransition {
@@ -100,18 +147,43 @@ pub struct AgentSyncDecision {
 pub fn agent_sync_transition(
     item: &Item,
     agent: Option<&AgentStatus>,
+    checks: ItemChecks,
     now: Timestamp,
 ) -> AgentSyncDecision {
-    decide(item, agent, !link_is_fresh(item, now))
+    let rest = if waits_for_checks(item, agent, checks) {
+        Rest::Waits
+    } else if checks.excuse_until(now).is_some_and(|until| now < until) {
+        Rest::Excused
+    } else {
+        Rest::Stopped
+    };
+    decide(item, agent, rest, !link_is_fresh(item, now))
 }
 
 /// The same for what another Machine has said about its agent. That Machine has waited for
-/// the settle grace, and says it only once, so it counts however fresh the item is here.
+/// the settle grace and for the checks, and says it only once, so it counts however fresh the
+/// item is here.
 pub(super) fn told_agent_transition(item: &Item, agent: Option<&AgentStatus>) -> AgentSyncDecision {
-    decide(item, agent, true)
+    decide(item, agent, Rest::Stopped, true)
 }
 
-fn decide(item: &Item, agent: Option<&AgentStatus>, settled: bool) -> AgentSyncDecision {
+/// What it means that an agent has ended its turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rest {
+    /// It has stopped.
+    Stopped,
+    /// It waits for the checks of its item.
+    Waits,
+    /// These have only just ended, and it may be about to go on.
+    Excused,
+}
+
+fn decide(
+    item: &Item,
+    agent: Option<&AgentStatus>,
+    rest: Rest,
+    settled: bool,
+) -> AgentSyncDecision {
     let resume_work = item.awaiting_agent_work
         && matches!(agent, Some(AgentStatus::Working | AgentStatus::Blocked));
 
@@ -131,6 +203,14 @@ fn decide(item: &Item, agent: Option<&AgentStatus>, settled: bool) -> AgentSyncD
         Some(AgentStatus::Blocked) if item.status == Status::InProgress => {
             Some((Status::Blocked, Some(BlockedBy::Agent), AGENT_BLOCKED))
         }
+        // It would still be Waiting for Approval otherwise. Its work goes on with the checks,
+        // and nobody has seen it work since then.
+        Some(AgentStatus::Done | AgentStatus::Idle)
+            if rest == Rest::Waits && item.blocked_by == Some(BlockedBy::Agent) =>
+        {
+            Some((Status::InProgress, None, AGENT_WORKING))
+        }
+        Some(AgentStatus::Done | AgentStatus::Idle) if rest != Rest::Stopped => None,
         Some(AgentStatus::Done)
             if matches!(item.status, Status::InProgress | Status::Blocked)
                 && item.blocked_by != Some(BlockedBy::Human)
@@ -161,24 +241,38 @@ fn decide(item: &Item, agent: Option<&AgentStatus>, settled: bool) -> AgentSyncD
     }
 }
 
-/// How long until the agent's stop moves its item, if only the settle grace
-/// holds that back.
+/// How long until the agent's stop moves its item, if only the settle grace or
+/// the checks of the item hold that back. While the checks run, it is the least time
+/// that it can take.
 ///
 /// Whoever polls sees the agent again later. The event hook runs once per
-/// change, so it has to wait this long and look again.
+/// change, and the end of the checks is none, so it has to wait this long and look again.
 pub fn agent_settles_in(
     item: &Item,
     agent: Option<&AgentStatus>,
+    checks: ItemChecks,
     now: Timestamp,
 ) -> Option<SignedDuration> {
-    let settled_at = item
+    let mut settled_at = item
         .updated_at
         .parse::<Timestamp>()
         .ok()?
         .checked_add(SignedDuration::from_secs(AGENT_SETTLE_GRACE_SECS))
         .ok()?;
-    let moves_at = |at| agent_sync_transition(item, agent, at).transition.is_some();
-    (!moves_at(now) && moves_at(settled_at)).then(|| settled_at.duration_since(now))
+    if agent.is_some_and(AgentStatus::is_at_rest) {
+        let excused = checks.excuse_until(now);
+        settled_at = excused.map_or(settled_at, |until| settled_at.max(until));
+    }
+    let moves_at = |checks, at| {
+        let decision = agent_sync_transition(item, agent, checks, at);
+        decision.transition.is_some()
+    };
+    let through = match checks {
+        ItemChecks::Running => ItemChecks::Ended(now),
+        ended => ended,
+    };
+    (!moves_at(checks, now) && moves_at(through, settled_at))
+        .then(|| settled_at.duration_since(now))
 }
 
 fn link_is_fresh(item: &Item, now: Timestamp) -> bool {
@@ -244,9 +338,23 @@ pub(super) mod tests {
     }
 
     fn decide(item: &Item, agent: Option<AgentStatus>) -> Option<(Status, &'static str)> {
-        agent_sync_transition(item, agent.as_ref(), NOW.parse().unwrap())
+        decide_with(item, agent, ItemChecks::None)
+    }
+
+    fn decide_with(
+        item: &Item,
+        agent: Option<AgentStatus>,
+        checks: ItemChecks,
+    ) -> Option<(Status, &'static str)> {
+        agent_sync_transition(item, agent.as_ref(), checks, NOW.parse().unwrap())
             .transition
             .map(|t| (t.to, t.note))
+    }
+
+    /// The checks have ended so many seconds before [`NOW`].
+    pub fn ended(secs: i64) -> ItemChecks {
+        let now: Timestamp = NOW.parse().unwrap();
+        ItemChecks::Ended(now - SignedDuration::from_secs(secs))
     }
 
     #[test]
@@ -284,6 +392,7 @@ pub(super) mod tests {
         let decision = agent_sync_transition(
             &item(Status::InProgress, LONG_AGO),
             Some(&AgentStatus::Blocked),
+            ItemChecks::None,
             NOW.parse().unwrap(),
         );
         let transition = decision.transition.expect("blocks");
@@ -320,11 +429,15 @@ pub(super) mod tests {
         assert_eq!(decide(&settled, None), Some((Status::Review, EXITED)));
     }
 
+    fn wait_with(item: &Item, agent: Option<AgentStatus>, checks: ItemChecks) -> Option<i64> {
+        let now = NOW.parse().unwrap();
+        agent_settles_in(item, agent.as_ref(), checks, now).map(|wait| wait.as_secs())
+    }
+
     #[test]
     fn only_a_stop_within_the_settle_grace_is_worth_waiting_for() {
-        let wait = |item: &Item, agent: Option<AgentStatus>| {
-            agent_settles_in(item, agent.as_ref(), NOW.parse().unwrap()).map(|wait| wait.as_secs())
-        };
+        let wait =
+            |item: &Item, agent: Option<AgentStatus>| wait_with(item, agent, ItemChecks::None);
         // Changed 5 seconds ago, so 15 of the 20 are left.
         let fresh = item(Status::InProgress, JUST_NOW);
         assert_eq!(wait(&fresh, Some(AgentStatus::Idle)), Some(15));
@@ -367,11 +480,131 @@ pub(super) mod tests {
     fn working_or_blocked_ends_a_rework_wait() {
         let mut waiting = item(Status::InProgress, LONG_AGO);
         waiting.awaiting_agent_work = true;
-        let now = NOW.parse().unwrap();
-        assert!(agent_sync_transition(&waiting, Some(&AgentStatus::Working), now).resume_work);
-        assert!(agent_sync_transition(&waiting, Some(&AgentStatus::Blocked), now).resume_work);
-        assert!(!agent_sync_transition(&waiting, Some(&AgentStatus::Idle), now).resume_work);
-        assert!(!agent_sync_transition(&waiting, None, now).resume_work);
+        for checks in [ItemChecks::None, ItemChecks::Running, ended(5)] {
+            let ends_it = |agent: Option<AgentStatus>| {
+                let now = NOW.parse().unwrap();
+                agent_sync_transition(&waiting, agent.as_ref(), checks, now).resume_work
+            };
+            assert!(ends_it(Some(AgentStatus::Working)));
+            assert!(ends_it(Some(AgentStatus::Blocked)));
+            // The human can run the checks before the agent has picked the item up.
+            assert!(!ends_it(Some(AgentStatus::Idle)));
+            assert!(!ends_it(None));
+        }
+    }
+
+    const AT_REST: [AgentStatus; 2] = [AgentStatus::Done, AgentStatus::Idle];
+
+    #[test]
+    fn an_agent_that_waits_for_the_checks_of_its_item_has_not_stopped() {
+        let stopped = Some((Status::Review, STOPPED));
+        for updated_at in [LONG_AGO, JUST_NOW] {
+            let active = item(Status::InProgress, updated_at);
+            for agent in AT_REST {
+                let with = |checks| decide_with(&active, Some(agent.clone()), checks);
+                assert_eq!(with(ItemChecks::Running), None);
+                assert_eq!(with(ended(0)), None);
+                assert_eq!(with(ended(CHECKS_GRACE_SECS - 1)), None);
+                if updated_at == LONG_AGO {
+                    assert_eq!(with(ended(CHECKS_GRACE_SECS)), stopped);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn checks_excuse_nothing_but_an_agent_at_rest() {
+        let active = item(Status::InProgress, LONG_AGO);
+        let mut declared = item(Status::Blocked, LONG_AGO);
+        declared.blocked_by = Some(BlockedBy::Human);
+        for checks in [ItemChecks::Running, ended(5)] {
+            assert_eq!(
+                decide_with(&active, None, checks),
+                Some((Status::Review, EXITED))
+            );
+            assert_eq!(
+                decide_with(&active, Some(AgentStatus::Blocked), checks),
+                Some((Status::Blocked, AGENT_BLOCKED))
+            );
+            assert_eq!(
+                decide_with(&active, Some(AgentStatus::Working), checks),
+                None
+            );
+            for agent in AT_REST {
+                assert_eq!(decide_with(&declared, Some(agent), checks), None);
+            }
+        }
+    }
+
+    /// The approval was given, and the turn over, before anybody looked.
+    #[test]
+    fn an_agent_that_waits_for_checks_is_no_longer_waiting_for_approval() {
+        let mut blocked = item(Status::Blocked, LONG_AGO);
+        blocked.blocked_by = Some(BlockedBy::Agent);
+        for agent in AT_REST {
+            let with = |checks| decide_with(&blocked, Some(agent.clone()), checks);
+            assert_eq!(
+                with(ItemChecks::Running),
+                Some((Status::InProgress, AGENT_WORKING))
+            );
+            assert_eq!(with(ended(5)), None);
+            let long_ago = ended(CHECKS_GRACE_SECS);
+            assert_eq!(with(long_ago), Some((Status::Review, STOPPED)));
+        }
+    }
+
+    #[test]
+    fn only_an_agent_that_has_begun_waits_for_checks() {
+        let mut active = item(Status::InProgress, LONG_AGO);
+        let waits = |item: &Item, agent: Option<AgentStatus>, checks| {
+            waits_for_checks(item, agent.as_ref(), checks)
+        };
+        for agent in AT_REST {
+            assert!(waits(&active, Some(agent.clone()), ItemChecks::Running));
+            assert!(!waits(&active, Some(agent.clone()), ItemChecks::None));
+            assert!(!waits(&active, Some(agent.clone()), ended(5)));
+            let reported = item(Status::Review, LONG_AGO);
+            assert!(!waits(&reported, Some(agent), ItemChecks::Running));
+        }
+        for agent in [Some(AgentStatus::Working), Some(AgentStatus::Blocked), None] {
+            assert!(!waits(&active, agent, ItemChecks::Running));
+        }
+        active.awaiting_agent_work = true;
+        for agent in AT_REST {
+            assert!(!waits(&active, Some(agent), ItemChecks::Running));
+        }
+    }
+
+    #[test]
+    fn a_stop_behind_checks_is_worth_waiting_for() {
+        let active = item(Status::InProgress, LONG_AGO);
+        for agent in AT_REST {
+            let wait = |item: &Item, checks| wait_with(item, Some(agent.clone()), checks);
+            // They could end right now.
+            assert_eq!(wait(&active, ItemChecks::Running), Some(CHECKS_GRACE_SECS));
+            assert_eq!(wait(&active, ended(5)), Some(CHECKS_GRACE_SECS - 5));
+            assert_eq!(wait(&active, ended(CHECKS_GRACE_SECS)), None);
+            // Whichever grace ends last.
+            let fresh = item(Status::InProgress, JUST_NOW);
+            assert_eq!(wait(&fresh, ended(5)), Some(CHECKS_GRACE_SECS - 5));
+
+            let reported = item(Status::Review, LONG_AGO);
+            assert_eq!(wait(&reported, ItemChecks::Running), None);
+            let mut waiting = item(Status::InProgress, LONG_AGO);
+            waiting.awaiting_agent_work = true;
+            assert_eq!(wait(&waiting, ItemChecks::Running), None);
+        }
+        let fresh = item(Status::InProgress, JUST_NOW);
+        let idle = Some(AgentStatus::Idle);
+        assert_eq!(
+            wait_with(&fresh, idle, ended(CHECKS_GRACE_SECS - 1)),
+            Some(15)
+        );
+        // An agent that has exited waits for nothing.
+        assert_eq!(wait_with(&fresh, None, ItemChecks::Running), Some(15));
+        assert_eq!(wait_with(&active, None, ItemChecks::Running), None);
+        let working = Some(AgentStatus::Working);
+        assert_eq!(wait_with(&active, working, ItemChecks::Running), None);
     }
 
     #[test]

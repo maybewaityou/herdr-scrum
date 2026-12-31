@@ -1,5 +1,6 @@
 //! Warnings that herdr-scrum itself puts into words, for the board to show after a
-//! move, a Rework or an acceptance.
+//! move, a Rework, an acceptance, a start, a dispatch or taking in work from another
+//! Machine.
 //!
 //! Each is a [`Message`] template with its values, so that the CLI and `--json` keep
 //! the English wording and the TUI translates it. [`TEMPLATES`] lists them all; a new
@@ -8,9 +9,10 @@
 
 use std::path::Path;
 
-use crate::domain::{CheckRound, Difficulty, DodCheckResult, Message, Status, Value};
+use crate::domain::{CheckRound, Difficulty, DodCheckResult, Message, Status, Value, event_note};
 
-/// Every template that the service puts into a warning of a move or a Rework.
+/// Every template that the service puts into a warning of a move, a Rework, a start, a
+/// dispatch or taking in work from another Machine.
 pub(crate) const TEMPLATES: &[&str] = &[
     "{} worktree has uncommitted changes ({}); commit them before Review so the reviewer diff and finalize merge include them",
     "{} is not ready: {}",
@@ -53,6 +55,25 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{} points is above {}; split it",
     "{} open dependency",
     "{} open dependencies",
+    event_note::LEFT_OPEN,
+    "the tabs of {} stay open in the Herdr session {}",
+    "worktree mode needs a Git repository; {} is not one, so {} mode is used",
+    "there is other work on {}, which its agent does not begin with; it is kept at {}",
+    "not copied, because Git does not ignore them in {}: {}",
+    "there is other work on {}, which stays on this computer; it is kept at {}",
+    "the hub does not have it yet: {}; the background timer tries again every minute",
+    "nothing on this computer listens for the answer, so the item stays Ready until `herdr-scrum watch install` has set that up",
+    "nothing on this computer listens to the hub, so what waits for another machine is not started until `herdr-scrum watch install` has set that up",
+    "{}: {}",
+    "{}; {}",
+    "the uncommitted changes in {} had gone to the other machine, so what has come back takes their place; they are kept at {}",
+    "{} was at {}, which is not part of the work that has arrived",
+    "round cleanup: {}",
+    "timebox: {}",
+    "--criteria-json ignored: {} has no acceptance criteria",
+    "--dod-json ignored: no Definition of Done is configured ({} bytes)",
+    "an approval must report every Definition of Done entry with --dod-json; missing: {}",
+    "the review approves an item whose Definition of Done is unmet: {}",
 ];
 
 /// The item, how hard it is, its Machine with the Difficulty Limit of that, and both once more as they
@@ -120,16 +141,6 @@ macro_rules! own_warning {
         $crate::domain::Message::parts($template, values)
     }};
 }
-/// Several warnings as one, separated by `; `.
-pub(crate) fn join(messages: impl IntoIterator<Item = Message>) -> Option<Message> {
-    let messages: Vec<Message> = messages.into_iter().collect();
-    match messages.len() {
-        0 => None,
-        1 => messages.into_iter().next(),
-        _ => Some(Message::parts("{}", vec![Value::joined(messages, "; ")])),
-    }
-}
-
 /// The worktree of `key` was deleted, and Git had it on record, so it was created again at
 /// the same place. Whatever was not committed in it is gone with the directory.
 pub(crate) fn worktree_recreated(key: &str, path: &Path) -> Message {
@@ -359,4 +370,135 @@ pub(crate) fn too_hard_by_now(
         limit.as_str().to_string().into(),
     ];
     Message::parts(TOO_HARD_BY_NOW, values)
+}
+
+/// Worktree mode fell back to the default mode, because the board has no Git working tree.
+pub(crate) fn worktree_mode_fallback(repo_root: &str, mode: &str) -> Message {
+    own_warning!(
+        "worktree mode needs a Git repository; {} is not one, so {} mode is used",
+        repo_root.to_string(),
+        mode.to_string()
+    )
+}
+
+/// There is other work on the item that the agent does not find in its worktree.
+pub(crate) fn other_work_not_begun(key: &str, other: &str) -> Message {
+    own_warning!(
+        "there is other work on {}, which its agent does not begin with; it is kept at {}",
+        key.to_string(),
+        other.to_string()
+    )
+}
+
+/// The files in `.worktreeinclude` that Git does not ignore on the branch were not copied.
+pub(crate) fn not_copied(worktree: &str, names: &str) -> Message {
+    own_warning!(
+        "not copied, because Git does not ignore them in {}: {}",
+        worktree.to_string(),
+        names.to_string()
+    )
+}
+
+/// Other work on the item stays on this computer when the item is dispatched.
+pub(crate) fn other_work_stays_here(key: &str, other: &str) -> Message {
+    own_warning!(
+        "there is other work on {}, which stays on this computer; it is kept at {}",
+        key.to_string(),
+        other.to_string()
+    )
+}
+
+/// The Hub did not take the Dispatch at once; the background timer tries again.
+pub(crate) fn hub_not_have_dispatch(error: &str) -> Message {
+    own_warning!(
+        "the hub does not have it yet: {}; the background timer tries again every minute",
+        error.to_string()
+    )
+}
+
+/// Nothing on this computer watches for the answer to a Dispatch.
+pub(crate) fn no_listener_for_answer() -> Message {
+    own_warning!(
+        "nothing on this computer listens for the answer, so the item stays Ready until `herdr-scrum watch install` has set that up"
+    )
+}
+
+/// Nothing on this computer watches the Hub while the Start Queue waits for another Machine.
+pub(crate) fn no_listener_to_hub() -> Message {
+    own_warning!(
+        "nothing on this computer listens to the hub, so what waits for another machine is not started until `herdr-scrum watch install` has set that up"
+    )
+}
+
+/// A warning about one item, named by its key.
+pub(crate) fn with_key(key: &str, warning: Message) -> Message {
+    own_warning!("{}: {}", key.to_string(), warning)
+}
+
+/// Several warnings one after the other, in order.
+pub(crate) fn combine(warnings: Vec<Message>) -> Option<Message> {
+    let mut warnings = warnings.into_iter();
+    let first = warnings.next()?;
+    Some(warnings.fold(first, |first, next| own_warning!("{}; {}", first, next)))
+}
+
+/// The uncommitted changes in the worktree had gone to the other Machine, and what has come
+/// back takes their place.
+pub(crate) fn incoming_worktree_replaced(worktree: &str, kept_at: &str) -> Message {
+    own_warning!(
+        "the uncommitted changes in {} had gone to the other machine, so what has come back takes their place; they are kept at {}",
+        worktree.to_string(),
+        kept_at.to_string()
+    )
+}
+
+/// The branch was at a commit that is not part of the work that has arrived.
+pub(crate) fn incoming_branch_left_behind(branch: &str, commit: &str) -> Message {
+    own_warning!(
+        "{} was at {}, which is not part of the work that has arrived",
+        branch.to_string(),
+        commit.to_string()
+    )
+}
+
+/// Cleaning up the tabs of finished rounds failed.
+pub(crate) fn round_cleanup_failed(error: &str) -> Message {
+    own_warning!("round cleanup: {}", error.to_string())
+}
+
+/// Enforcing the timebox failed.
+pub(crate) fn timebox_failed(error: &str) -> Message {
+    own_warning!("timebox: {}", error.to_string())
+}
+
+/// `--criteria-json` was given for an item without acceptance criteria.
+pub(crate) fn criteria_json_ignored(key: &str) -> Message {
+    own_warning!(
+        "--criteria-json ignored: {} has no acceptance criteria",
+        key.to_string()
+    )
+}
+
+/// `--dod-json` was given on a board without a Definition of Done.
+pub(crate) fn dod_json_ignored(bytes: usize) -> Message {
+    own_warning!(
+        "--dod-json ignored: no Definition of Done is configured ({} bytes)",
+        bytes.to_string()
+    )
+}
+
+/// An approval did not report every Definition of Done entry.
+pub(crate) fn dod_coverage_missing(missing: &str) -> Message {
+    own_warning!(
+        "an approval must report every Definition of Done entry with --dod-json; missing: {}",
+        missing.to_string()
+    )
+}
+
+/// An approval reported that a Definition of Done entry is unmet.
+pub(crate) fn dod_coverage_unmet(unmet: &str) -> Message {
+    own_warning!(
+        "the review approves an item whose Definition of Done is unmet: {}",
+        unmet.to_string()
+    )
 }

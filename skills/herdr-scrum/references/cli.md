@@ -1163,7 +1163,8 @@ event to completion.
 `yesterday` = items that reached Review or Done inside the window; `today` =
 items currently In Progress; `blockers` = every Blocked item, with a note
 saying whether a human or an agent owns the block. `agent_status` is what the
-item's agent is doing now, such as `working` or `blocked`. It is `null`, and the
+item's agent is doing now, such as `working` or `blocked`, or `checking` if it has ended
+its turn until the checks of the item are through. It is `null`, and the
 Markdown has only the agent's name, if Herdr does not list that agent or the item
 belongs to another Herdr session. `machine` is the name of the Machine that works on
 the item when that is another one, and `null` when it is worked on here; the
@@ -1439,7 +1440,9 @@ applies every status change of a linked agent at once, so agents need not run
 `sync` for their own status. It maps
 `working → In Progress`, `blocked → Blocked (by agent)`, and `done`/`idle →
 Review`; an item never goes straight to Done. An item that `sync` moves to Review
-is marked as having no Completion Report, because its agent only stopped.
+is marked as having no Completion Report, because its agent only stopped. An agent
+that ends its turn while `item check` runs for its item has not stopped: the item stays
+In Progress until a minute after the checks have ended.
 `--json` returns the list of changes (empty when nothing changed).
 
 If the agent of an item is on another [machine](#machines), that machine says how it is, and

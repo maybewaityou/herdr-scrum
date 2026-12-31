@@ -36,6 +36,7 @@ use super::rework::{
     review_brief_section,
 };
 use super::steps::{Round, steps_instructions};
+use super::warnings as own_warnings;
 use super::worktree::{
     BranchCheckout, CREATION_LIMIT, base_branch_for_start, branch_checkout, commit_for_start,
     configured_or_current_branch, guard_worktree_place, hold_worktrees, item_worktree_path,
@@ -479,14 +480,10 @@ fn launch(
         .as_ref()
         .map(|earlier| earlier.message(&item.key));
     let warning = join_messages([
-        warning.map(Message::verbatim),
+        warning,
         earlier_work.as_ref().and_then(|earlier| {
             let other = earlier.other()?;
-            Some(Message::verbatim(format!(
-                "there is other work on {}, which its agent does not begin with; it is kept at \
-                 {other}",
-                item.key
-            )))
+            Some(own_warnings::other_work_not_begun(&item.key, other))
         }),
     ]);
     let setup = branch.as_ref().and(options.setup.command.clone());
@@ -719,11 +716,7 @@ fn launch(
         dry_run: false,
         prompt_error,
         earlier_work: goes_on,
-        warning: join_messages([
-            warning,
-            target_warning,
-            prepared.warning.take().map(Message::verbatim),
-        ]),
+        warning: join_messages([warning, target_warning, prepared.warning.take()]),
         left_open,
     })
 }
@@ -768,7 +761,7 @@ fn find_earlier_work(
 }
 
 fn join_messages<const N: usize>(messages: [Option<Message>; N]) -> Option<Message> {
-    super::warnings::join(messages.into_iter().flatten())
+    own_warnings::combine(messages.into_iter().flatten().collect())
 }
 
 /// Unlink `item` from an earlier agent, so that it can be started again. Refused if that is
@@ -976,7 +969,6 @@ pub fn request_review(
         format!("{} · review", item_label(item)),
     )?;
     let repo = Path::new(repo_root);
-    let warning = warning.map(Message::verbatim);
     // Without a base the brief falls back to "the branch point": an item from
     // before the base was recorded can still be reviewed on a detached HEAD.
     let base_branch = branch
@@ -1702,7 +1694,7 @@ struct Launch<'a> {
     repo_root: &'a str,
     /// Requested mode, downgraded when worktree mode has no Git repository.
     mode: WorkspaceMode,
-    warning: Option<String>,
+    warning: Option<Message>,
     tab_label: String,
     workspace_label: String,
     /// Worktree branch; `None` outside worktree mode.
@@ -1737,9 +1729,9 @@ fn resolve_launch<'a>(
             return Err(Refusal::NeedsWorktree { key, repo }.into());
         }
         mode = WorkspaceMode::default();
-        warning = Some(format!(
-            "worktree mode needs a Git repository; {repo_root} is not one, so {} mode is used",
-            mode.as_str()
+        warning = Some(own_warnings::worktree_mode_fallback(
+            repo_root,
+            mode.as_str(),
         ));
     }
 

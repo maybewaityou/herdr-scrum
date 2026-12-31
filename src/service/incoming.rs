@@ -22,7 +22,7 @@ use super::moves::{self, MoveOutcome};
 use super::prepare::prepare;
 use super::refusal::Refusal;
 use super::start::{ensure_worktree, worktree_branch};
-use super::warnings;
+use super::warnings as own_warnings;
 use super::worktree::{
     BranchCheckout, CREATION_LIMIT, branch_checkout, branch_tip, guard_worktree_place,
     hold_worktrees, recreate_deleted_worktree,
@@ -199,12 +199,13 @@ pub(super) fn move_branch(
     let mut warning = None;
     match branch_checkout(repo, &branch) {
         BranchCheckout::Worktree(worktree) => {
-            warning = move_worktree(item, &worktree, commit)?.map(Message::verbatim);
+            warning = move_worktree(item, &worktree, commit)?;
         }
         BranchCheckout::Deleted { path, locked } => {
             let recreated = recreate_deleted_worktree(repo, &branch, &path, &item.key, locked)?;
-            let moved = move_worktree(item, &path, commit)?.map(Message::verbatim);
-            warning = warnings::join([Some(recreated), moved].into_iter().flatten());
+            let moved = move_worktree(item, &path, commit)?;
+            warning =
+                own_warnings::combine([Some(recreated), moved].into_iter().flatten().collect());
         }
         BranchCheckout::Elsewhere { switch, .. } => {
             return Err(Refusal::WorktreeElsewhere {
@@ -223,23 +224,16 @@ pub(super) fn move_branch(
         return Ok(warning);
     };
     let is_left_behind = !branch_is_merged(repo, &before, commit)?;
-    let left_behind = is_left_behind.then(|| {
-        format!(
-            "{branch} was at {}, which is not part of the work that has arrived",
-            short_commit(&before)
-        )
-    });
-    let warnings = warnings::join(
-        warning
-            .into_iter()
-            .chain(left_behind.map(Message::verbatim)),
-    );
-    Ok(warnings)
+    let left_behind = is_left_behind
+        .then(|| own_warnings::incoming_branch_left_behind(&branch, short_commit(&before)));
+    Ok(own_warnings::combine(
+        warning.into_iter().chain(left_behind).collect(),
+    ))
 }
 
 /// Move the branch that is checked out in `worktree`, and the files there with it. Returns what
 /// the human has to know about that.
-fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<Option<String>> {
+fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<Option<Message>> {
     if is_clean(worktree)? {
         // Git takes a file for changed that was only written again, until it has looked.
         git_once_unlocked(worktree, &["update-index", "-q", "--refresh"])?;
@@ -250,10 +244,9 @@ fn move_worktree(item: &Item, worktree: &Path, commit: &str) -> anyhow::Result<O
     } else if let Some((sent, kept_at)) = earlier_work::sent_elsewhere(worktree, &item.key)? {
         // What has arrived goes on from that. Without this, it could never be taken in.
         earlier_work::replace(worktree, &sent, commit)?;
-        return Ok(Some(format!(
-            "the uncommitted changes in {} had gone to the other machine, so what has come back \
-             takes their place; they are kept at {kept_at}",
-            worktree.display()
+        return Ok(Some(own_warnings::incoming_worktree_replaced(
+            &worktree.display().to_string(),
+            &kept_at,
         )));
     } else {
         return Err(Refusal::UncommittedChanges {
@@ -320,7 +313,7 @@ fn make_ready(
         Err(error) => return Ok(Some(format!("{error:#}"))),
     };
     if let Some(warning) = prepared.warning {
-        warnings.push(Message::verbatim(warning));
+        warnings.push(warning);
     }
     if head(worktree).as_deref() != Some(commit) {
         let commit = short_commit(commit);

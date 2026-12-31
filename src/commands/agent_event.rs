@@ -70,7 +70,8 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
                 )?);
         }
 
-        // No event will follow for an agent that has stopped already.
+        // No event will follow for an agent that has stopped already, nor when the checks that it
+        // waits for are through.
         let Some(wait) = settles_in else {
             return Ok(());
         };

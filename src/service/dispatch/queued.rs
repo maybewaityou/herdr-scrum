@@ -34,6 +34,7 @@ use crate::service::auto_review::{Notice, Progress};
 use crate::service::machine_choice::{self, machine_rules};
 use crate::service::messages::Exchange;
 use crate::service::refusal::Refusal;
+use crate::service::warnings as own_warnings;
 use crate::store::{StartAt, Store, StoreError};
 
 /// Refuse items that may not be queued to start `at` that place. All of them may be, or none.
@@ -174,11 +175,7 @@ pub fn dispatch_queued(
     if done.results.iter().any(|(_, result)| result.is_ok()) {
         done.warnings = send_dispatched(store, config);
     } else if waits_for_machine(store, board, config)? && !somebody_listens(store) {
-        done.warnings.push(
-            "nothing on this computer listens to the hub, so what waits for another machine is \
-             not started until `herdr-scrum watch install` has set that up"
-                .to_string(),
-        );
+        done.warnings.push(own_warnings::no_listener_to_hub());
     }
     // It may have given the item up as well, and the Hub may have refused it just now.
     for (item, _) in elsewhere() {
@@ -221,6 +218,8 @@ fn given_up(store: &Store, item: &Item) -> Result<Option<GivenUp>, StoreError> {
             EventKind::QueuedStartFailed | EventKind::DispatchFailed
         );
         let read = || kind.read_note(&note);
+        // Anything that no template reads was written by an error or an older version, in
+        // its own words; it stays that way.
         is_failure.then(|| read().unwrap_or_else(|| Message::verbatim(&note)))
     });
     Ok(why.map(GivenUp))
@@ -272,7 +271,7 @@ pub(in crate::service) fn advance(
     let mut done = Dispatched::default();
     let mut progress = Progress::default();
     if let Err(error) = dispatch_due(store, board, config, exchange, &mut done) {
-        let warning = super::super::warnings::start_queue_failed(&format!("{error:#}"));
+        let warning = own_warnings::start_queue_failed(&format!("{error:#}"));
         progress.warnings.push(warning);
     }
     for (key, result) in done.results {
@@ -282,7 +281,7 @@ pub(in crate::service) fn advance(
         };
         let warning = outcome
             .warning
-            .map(|warning| Message::verbatim(format!("{key}: {warning}")));
+            .map(|warning| own_warnings::with_key(&key, warning));
         progress.warnings.extend(warning);
         let machine = outcome.machine;
         progress.notices.push(Notice::Dispatched { key, machine });
