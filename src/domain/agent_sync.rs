@@ -86,6 +86,9 @@ pub const AGENT_QUEUED: &str = "queued";
 /// once that a command has ended, others look every now and then.
 pub const CHECKS_GRACE_SECS: i64 = 60;
 
+/// How long the board waits for one test of a Finalizer, see [`ItemChecks::of_test`].
+const TEST_LIMIT: SignedDuration = SignedDuration::from_hours(1);
+
 /// The settle grace of this build. A test of a debug build can make it longer with
 /// [`SETTLE_GRACE`], so that the event hook has only a moment left to wait while a program
 /// that waited the whole grace would take an hour. Release builds ignore the variable, as the
@@ -117,18 +120,40 @@ fn configured_grace(variable: &str, seconds: i64) -> SignedDuration {
 ///
 /// It does not matter who has started them. An agent cannot run the same checks next to those of
 /// a human, so it waits for these as well.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// For a Finalizer, the tests that it runs itself count as well. Of several, the greatest one
+/// says what they mean together.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ItemChecks {
     /// There were none since the item came to In Progress.
     #[default]
     None,
-    /// A process runs them now, or waits for its turn to do so.
-    Running,
     /// They have ended at this time, with or without a result.
     Ended(Timestamp),
+    /// A process runs them now, or waits for its turn to do so.
+    Running,
 }
 
 impl ItemChecks {
+    /// What a test means for the Finalizer that has started it.
+    ///
+    /// One that takes too long counts no more until it ends. It may hang, or never have been
+    /// meant to end, and the other items of the board would wait for it forever.
+    pub fn of_test(started: Timestamp, ended: Option<Timestamp>, now: Timestamp) -> Self {
+        match ended {
+            Some(ended) => Self::Ended(ended),
+            None if now.duration_since(started) < TEST_LIMIT => Self::Running,
+            None => Self::None,
+        }
+    }
+
+    /// How long an agent that has ended its turn is excused because of them, `None` if it is
+    /// not. While they run, that is the least time that it can take.
+    pub fn excuse_for(self, now: Timestamp) -> Option<SignedDuration> {
+        let until = self.excuse_until(now)?;
+        Some(now.duration_until(until)).filter(SignedDuration::is_positive)
+    }
+
     /// Until when an agent that has ended its turn may do so because of them. While they run,
     /// that is the earliest possible time.
     fn excuse_until(self, now: Timestamp) -> Option<Timestamp> {
@@ -184,7 +209,7 @@ pub fn agent_sync_transition(
 ) -> AgentSyncDecision {
     let rest = if waits_for_checks(item, agent, checks) {
         Rest::Waits
-    } else if checks.excuse_until(now).is_some_and(|until| now < until) {
+    } else if checks.excuse_for(now).is_some() {
         Rest::Excused
     } else {
         Rest::Stopped
@@ -679,6 +704,41 @@ pub(super) mod tests {
         assert_eq!(wait_with(&active, None, ItemChecks::Running), None);
         let working = Some(AgentStatus::Working);
         assert_eq!(wait_with(&active, working, ItemChecks::Running), None);
+    }
+
+    #[test]
+    fn a_test_counts_until_it_has_ended_or_takes_too_long() {
+        let now: Timestamp = NOW.parse().unwrap();
+        let ago = |secs| now - SignedDuration::from_secs(secs);
+        let limit = TEST_LIMIT.as_secs();
+        for (started, runs) in [(0, true), (limit - 1, true), (limit, false)] {
+            let expected = if runs {
+                ItemChecks::Running
+            } else {
+                ItemChecks::None
+            };
+            let started = ago(started);
+            assert_eq!(ItemChecks::of_test(started, None, now), expected);
+            // However long it took.
+            assert_eq!(ItemChecks::of_test(started, Some(ago(0)), now), ended(0));
+        }
+    }
+
+    #[test]
+    fn of_several_checks_those_that_go_on_or_ended_last_count() {
+        let now = NOW.parse().unwrap();
+        let excuse = |checks: &[ItemChecks]| {
+            let checks = checks.iter().copied().max().unwrap_or_default();
+            checks.excuse_for(now).map(|wait| wait.as_secs())
+        };
+        let (none, running) = (ItemChecks::None, ItemChecks::Running);
+        assert_eq!(excuse(&[]), None);
+        assert_eq!(excuse(&[none, ended(CHECKS_GRACE_SECS)]), None);
+        assert_eq!(excuse(&[ended(5), none]), Some(CHECKS_GRACE_SECS - 5));
+        let last = [ended(50), ended(5), ended(CHECKS_GRACE_SECS)];
+        assert_eq!(excuse(&last), Some(CHECKS_GRACE_SECS - 5));
+        // They could end right now.
+        assert_eq!(excuse(&[running, ended(5)]), Some(CHECKS_GRACE_SECS));
     }
 
     #[test]

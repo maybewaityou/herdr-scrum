@@ -211,7 +211,13 @@ fn an_automatic_review_goes_on_after_the_answer() {
     board.report();
     succeeded(board.run_tab());
     assert_eq!(board.step(), "reviewing");
-    let checks = board.round();
+    // Its tab is closed a moment after the checks have ended.
+    let round = || {
+        let mut round = board.round();
+        round["tab_id"].take();
+        round
+    };
+    let checks = round();
     assert_eq!(checks["state"], "passed");
     let review = board.review();
     let [name, pane] = ["reviewer_agent", "reviewer_pane"].map(|it| {
@@ -227,7 +233,7 @@ fn an_automatic_review_goes_on_after_the_answer() {
         everybody_syncs(&board);
         assert_eq!(board.show()["item"]["status"], shown);
         assert_eq!(board.step(), "reviewing");
-        assert_eq!(board.round(), checks);
+        assert_eq!(round(), checks);
         assert_eq!(board.review()["id"], review["id"]);
     }
     succeeded(board.verdict("approved", "fine").output().expect("run"));

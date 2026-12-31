@@ -962,6 +962,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   to go on. An agent that exits meanwhile is still noticed at once, and one that is Waiting for
   Approval is still Blocked. A machine that works on an item for another one does not report such
   an agent as stopped either; the main machine needs no update for that.
+- A Finalizer that runs its tests in the background and ends its turn until they are through no
+  longer counts as stopped. It became your turn, and the merge queue went on with the next item,
+  so that one of the two had to be merged and tested again. Now the merge keeps its place while
+  the tests run, and the Finalizer has a minute to go on once they have ended or were killed. For
+  that, its brief has it run each test with the new `item finalize test KEY --token T --
+  COMMAND`; a running `item check` of the item counts as well. A Finalizer that is Waiting for
+  Approval or has exited still gives up its place at once. What a test leaves running, such as a
+  server, does not count, nor does a test after an hour. The database moves to schema v63. If
+  your agent may only run certain commands, allow it this one.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of

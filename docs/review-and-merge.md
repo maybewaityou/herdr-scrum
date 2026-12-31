@@ -388,6 +388,7 @@ because another one was faster.
   result](#when-a-finalizer-stops-without-a-result), [waits for an
   approval](working-with-agents.md#when-an-agent-waits-for-you-in-review) or is gone. It
   can go on later all the same; `finish` then checks for new commits as always.
+  A finalizer that only [waits for its tests](#finalizer-tests) keeps the place.
 - To take an item out of the queue, press `d` on it, then `c` and `y`, or run `item finalize
   cancel`. It stays in Review, and the merge that is under way goes on. `item review cancel`
   does the same for an item that `auto_done` accepted. It does not take back what you
@@ -433,6 +434,26 @@ once](facilitator-and-notifications.md#notifications). It makes no difference wh
   later changes nothing.
 
 A finalizer that has just got its brief is given 20 seconds to begin.
+
+<a id="finalizer-tests"></a>A finalizer that starts its tests in the background and ends its
+turn until they are through has not stopped. The card still says `finalizing`, it is not your
+turn, and the next item does not begin. For the board to know that, the brief has the finalizer
+run each test like this:
+
+```bash
+herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
+```
+
+The command prints and returns what the test does.
+
+- Once the test has ended, the finalizer has a minute to go on. If it is still at rest then, it
+  has stopped. A test whose process was killed, or that ended with the computer, counts as
+  ended.
+- A finalizer that waits for an approval or is gone gives up its place at once, even if a test
+  still runs. A question that it only writes in its tab is noticed when the test has ended.
+- Only what runs like this counts, and an [`item check`](#item-check) of the item. A server that
+  the finalizer or a test leaves running does not keep the queue waiting. A test that takes
+  longer than an hour does not either: you are told as above, and the test itself goes on.
 
 ## Automatic Review
 
