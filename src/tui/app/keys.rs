@@ -107,6 +107,7 @@ impl App {
                 });
             }
             KeyAction::ToggleDetails => self.view.toggle_details(),
+            KeyAction::ToggleExpand => self.view.toggle_expand(),
             KeyAction::ToggleArchived => {
                 self.view.toggle_archived();
                 self.view.info(if self.view.show_archived {
@@ -443,6 +444,7 @@ impl App {
                 self.view.info(status_text!("selection cleared"));
             }
             KeyCode::Esc if !self.view.filter.is_empty() => self.view.clear_filter(),
+            KeyCode::Esc if self.view.expanded_column().is_some() => self.view.collapse_columns(),
             KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('z') if modifiers.contains(KeyModifiers::CONTROL) => {
                 self.undo_last_move()
@@ -459,13 +461,8 @@ impl App {
             KeyCode::Char('K') | KeyCode::PageUp => self.view.scroll_details(-3),
             KeyCode::Home => self.view.details_scroll.set(0),
             KeyCode::End => self.view.details_scroll.set(u16::MAX),
-            KeyCode::Left | KeyCode::Char('h') => {
-                let column = self.view.selected_col.saturating_sub(1);
-                self.view.select_column(column);
-            }
-            KeyCode::Right | KeyCode::Char('l') => {
-                self.view.select_column(self.view.selected_col + 1);
-            }
+            KeyCode::Left | KeyCode::Char('h') => self.view.move_column(-1),
+            KeyCode::Right | KeyCode::Char('l') => self.view.move_column(1),
             KeyCode::Up | KeyCode::Char('k') => {
                 self.view.step_in_column(self.view.selected_col, -1);
             }
@@ -559,6 +556,7 @@ mod tests {
 
     use crate::domain::Status;
     use crate::tui::app::App;
+    use crate::tui::app::BoardColumn;
     use crate::tui::app::keymap::Keymap;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{Modal, NoCards, SprintView};
@@ -1180,5 +1178,270 @@ mod tests {
         assert_eq!(selected_key(&app), None);
         press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
         assert_eq!(selected_key(&app), Some("S-6"));
+    }
+
+    /// A board with one item in each of these columns, in the order in which they
+    /// come. They are `S-1`, `S-2` and so on.
+    fn app_with_items(statuses: &[Status]) -> App {
+        let mut app = test_app();
+        for status in statuses {
+            let item = sample_new_item("work");
+            let item = app
+                .store
+                .create_item(app.board.id, &item, None)
+                .expect("item");
+            let path: &[Status] = match status {
+                Status::Backlog => &[],
+                Status::Ready => &[Status::Ready],
+                Status::InProgress => &[Status::Ready, Status::InProgress],
+                Status::Blocked => &[Status::Ready, Status::InProgress, Status::Blocked],
+                Status::Review => &[Status::Ready, Status::InProgress, Status::Review],
+                Status::Done => &[
+                    Status::Ready,
+                    Status::InProgress,
+                    Status::Review,
+                    Status::Done,
+                ],
+                Status::Cancelled => &[Status::Cancelled],
+            };
+            for step in path {
+                app.store
+                    .move_item(app.board.id, &item.key, *step)
+                    .expect("move");
+            }
+        }
+        app.reload();
+        app
+    }
+
+    #[test]
+    fn z_expands_the_current_column_and_can_be_changed() {
+        let mut app = app_with_items(&[Status::Backlog, Status::Ready]);
+        app.select_item("S-2");
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+        assert!(app.view.is_expanded(1));
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(app.view.expanded_column(), None);
+
+        let keys = [("toggle_expand".to_string(), "x".to_string())];
+        app.view.keymap = Keymap::from_config(&keys.into());
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(app.view.expanded_column(), None);
+        app.handle_key(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+    }
+
+    #[test]
+    fn the_arrow_keys_move_and_expand_while_a_column_is_expanded() {
+        let mut app = app_with_items(&[
+            Status::Backlog,
+            Status::Ready,
+            Status::InProgress,
+            Status::Blocked,
+            Status::Review,
+            Status::Done,
+        ]);
+        app.select_item("S-2");
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+
+        for (key, column) in [
+            (KeyCode::Right, 2),
+            (KeyCode::Char('l'), 3),
+            (KeyCode::Right, 4),
+            (KeyCode::Right, 5),
+            // There is no column further right.
+            (KeyCode::Right, 5),
+            (KeyCode::Left, 4),
+            (KeyCode::Char('h'), 3),
+            (KeyCode::Left, 2),
+            (KeyCode::Left, 1),
+            (KeyCode::Left, 0),
+            // And none further left.
+            (KeyCode::Char('h'), 0),
+        ] {
+            app.handle_key(key, KeyModifiers::NONE);
+            assert_eq!(app.view.selected_col, column, "{key:?}");
+            assert_eq!(
+                app.view.expanded_column(),
+                Some(BoardColumn::Status(Status::BOARD[column])),
+                "{key:?}"
+            );
+            assert!(
+                app.view
+                    .visible_columns()
+                    .iter()
+                    .any(|(index, _)| *index == column)
+            );
+        }
+
+        // A hidden column next to the selected one becomes visible and expanded.
+        app.view.collapse_columns();
+        app.select_item("S-2");
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        app.view.select_column(2);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Ready))
+        );
+        app.handle_key(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(app.view.selected_col, 3);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Blocked))
+        );
+        assert!(
+            app.view
+                .visible_columns()
+                .iter()
+                .any(|(index, _)| *index == 3)
+        );
+    }
+
+    #[test]
+    fn esc_clears_the_marks_and_the_filter_before_the_expanded_column() {
+        let mut app = filtered_app();
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Backlog))
+        );
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        assert_eq!(app.view.marked.len(), 1);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.marked.is_empty());
+        assert_eq!(app.view.filter, "target");
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Backlog))
+        );
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.filter.is_empty());
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Backlog))
+        );
+        assert!(!app.view.hidden_columns().is_empty());
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.expanded_column(), None);
+        assert!(app.view.hidden_columns().is_empty());
+        assert!(!app.should_quit);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn y_expands_the_column_of_the_item_that_needs_you() {
+        let mut app = app_with_items(&[
+            Status::Backlog,
+            Status::Ready,
+            Status::InProgress,
+            Status::Done,
+        ]);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Backlog))
+        );
+        app.view.your_turns.insert("S-4".to_string());
+        assert!(
+            app.view
+                .hidden_columns()
+                .iter()
+                .any(|(index, _)| *index == 5)
+        );
+
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+        assert_eq!(selected_key(&app), Some("S-4"));
+        assert_eq!(app.view.selected_col, 5);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+        assert!(
+            app.view
+                .visible_columns()
+                .iter()
+                .any(|(index, _)| *index == 5)
+        );
+    }
+
+    #[test]
+    fn a_filter_typed_on_the_board_expands_the_column_it_finds() {
+        let mut app = app_with_items(&[
+            Status::Backlog,
+            Status::Ready,
+            Status::InProgress,
+            Status::Done,
+        ]);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('/'), KeyModifiers::NONE);
+        type_text(&mut app, "s-4");
+        assert_eq!(selected_key(&app), Some("S-4"));
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(selected_key(&app), Some("S-4"));
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+    }
+
+    #[test]
+    fn an_item_that_comes_into_a_hidden_column_expands_it() {
+        let mut app = app_with_items(&[Status::Backlog, Status::Ready]);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Backlog))
+        );
+
+        // Its work is done, and the board selects it where it is now.
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store
+                .move_item(app.board.id, "S-1", status)
+                .expect("move");
+        }
+        app.pending_select = Some("S-1".to_string());
+        app.reload();
+        assert_eq!(selected_key(&app), Some("S-1"));
+        assert_eq!(app.view.selected_col, 5);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+        assert!(
+            app.view
+                .visible_columns()
+                .iter()
+                .any(|(index, _)| *index == 5)
+        );
     }
 }

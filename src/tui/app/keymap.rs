@@ -43,6 +43,7 @@ pub enum KeyAction {
     ToggleCancelled,
     ToggleArchived,
     ToggleDetails,
+    ToggleExpand,
     Burndown,
     Cfd,
     Swimlane,
@@ -74,6 +75,7 @@ impl KeyAction {
             | Self::ToggleCancelled
             | Self::ToggleArchived
             | Self::ToggleDetails
+            | Self::ToggleExpand
             | Self::Burndown
             | Self::Cfd
             | Self::Swimlane
@@ -146,6 +148,7 @@ pub struct Keymap {
     toggle_cancelled: char,
     toggle_archived: char,
     toggle_details: char,
+    toggle_expand: char,
     burndown: char,
     cfd: char,
     swimlane: char,
@@ -199,6 +202,7 @@ impl Default for Keymap {
             toggle_cancelled: 'C',
             toggle_archived: 'H',
             toggle_details: 'i',
+            toggle_expand: 'z',
             burndown: 'B',
             cfd: 'F',
             swimlane: 'W',
@@ -224,6 +228,7 @@ const LATER_ACTIONS: &[KeyAction] = &[
     KeyAction::Depend,
     KeyAction::YourTurn,
     KeyAction::ToggleDetails,
+    KeyAction::ToggleExpand,
     KeyAction::Rework,
     KeyAction::Retro,
     KeyAction::Diff,
@@ -239,6 +244,7 @@ const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("depend", KeyAction::Depend),
     ("your_turn", KeyAction::YourTurn),
     ("toggle_details", KeyAction::ToggleDetails),
+    ("toggle_expand", KeyAction::ToggleExpand),
     ("rework", KeyAction::Rework),
     ("retro", KeyAction::Retro),
     ("new_item", KeyAction::NewItem),
@@ -434,6 +440,7 @@ impl Keymap {
             KeyAction::ToggleCancelled => self.toggle_cancelled,
             KeyAction::ToggleArchived => self.toggle_archived,
             KeyAction::ToggleDetails => self.toggle_details,
+            KeyAction::ToggleExpand => self.toggle_expand,
             KeyAction::Burndown => self.burndown,
             KeyAction::Cfd => self.cfd,
             KeyAction::Swimlane => self.swimlane,
@@ -500,6 +507,7 @@ impl Keymap {
             KeyAction::ToggleCancelled => self.toggle_cancelled = character,
             KeyAction::ToggleArchived => self.toggle_archived = character,
             KeyAction::ToggleDetails => self.toggle_details = character,
+            KeyAction::ToggleExpand => self.toggle_expand = character,
             KeyAction::Burndown => self.burndown = character,
             KeyAction::Cfd => self.cfd = character,
             KeyAction::Swimlane => self.swimlane = character,

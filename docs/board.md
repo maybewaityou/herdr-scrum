@@ -106,6 +106,27 @@ view and the same item selected; a column that is at its top stays there and sho
 new. When you leave a column with `h` or `l` and return, the item you had selected there is
 selected again, or one near it if it has left the column.
 
+Press `z`, or double-click the title of a column or a place in it where there is no card, to
+expand it; the same again restores all columns. The board then shows only that column and
+its two neighbours: the columns on each side of it, or the two nearest when it is the first
+or the last. The neighbours keep the width that a column has when none is expanded (the
+window divided by the number of columns, including Cancelled and Archived when they are
+shown); the expanded column takes the rest. For example, 120 columns with six columns give
+20, 80 and 20. A board with two or three columns keeps all of them, and one with a single
+column cannot be expanded. The line above the columns names the hidden columns and their
+number of items, such as `hidden: Backlog 3 · Ready 5 · Blocked 1`, after what the last
+action came to; where it does not fit it gets shorter, and keeps Blocked if it has items.
+
+While a column is expanded, `h` or `l` and ← or → go to the next column, also one that is
+hidden, and expand it. A single click on a card next to the expanded column only selects
+it, and the column widths stay; double-clicking the title or the blank part of a neighbour
+expands that one instead, and a double-click on a card still opens its details. The wheel
+and clicks act on the column under the pointer. When `y`, the filter or an item that changes
+its status selects a card in a hidden column, that column is expanded, so the selected card
+is never out of sight. The expanded column belongs to the open board and is not saved in the
+config: closing the board or switching to another one restores all columns. It is the
+column that is remembered and not its place, so it stays the same after `C` or `H`.
+
 ### Cards
 
 A card shows what you need to scan the board; the details have the rest:
@@ -360,6 +381,7 @@ TUI item actions mirror the CLI:
 | `report cfd` | `F` (cumulative flow for the active sprint, or the last closed one) |
 | — | `W` (swimlanes grouped by kind/label/agent/machine; `g` cycles the grouping) |
 | — | `,` (opens the [config file](configuration.md#the-file) of this computer in [your editor](#your-editor)) |
+| — | `z` (expands the current column, or restores all columns; see [Columns](#columns)) |
 
 Both have the same rules for a move, a start, a Rework and an acceptance. If one of them
 is in the way, the TUI says what you can do about it on the board. There is no `--force`
@@ -385,20 +407,20 @@ Cancelled, archived or already in the sprint are skipped; the message says how m
 moved, and how many were skipped and why. As with `A`, items that already entered the flow
 only leave the sprint after a confirmation. `M` assigns all marked items to a
 [machine](commands.md#machines), or none if one of them cannot be. `Esc` clears the marks first, then the filter,
-one at a time, and only quits when there is neither.
+then an expanded column, one at a time, and only quits when there is none of these.
 
 ### Mouse, undo and refresh
 
 Mouse capture is enabled by default. Set `[ui] mouse = false` to restore terminal text
 selection.
 
-A left click selects what is under the pointer, and a double click does what Enter does
-there:
+A left click selects what is under the pointer, and a double click opens the card there or
+expands the column, see [Columns](#columns):
 
 | Place | Click | Double click |
 |---|---|---|
 | A card | selects it | opens its full details |
-| The title of a column, or where it has no card | goes to the column, to the card you had selected there | nothing more |
+| The title of a column, or where it has no card | goes to the column, to the card you had selected there | expands the column, or restores all columns if it is expanded already |
 | A list in an overlay | selects the entry | moves the item, assigns it to the machine, switches to the board, shows the sprint or takes the option |
 | The list of dependencies | selects the item | adds or removes it, like `Space` |
 | The list of follow-ups | selects the follow-up | nothing more |
