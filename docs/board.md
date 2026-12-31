@@ -195,10 +195,10 @@ selected entry of a list in an overlay looks the same, with a background as wide
 overlay.
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items, `◎` for one
-that serves the Sprint Goal, and for the [difficulty](commands.md#difficulty) `▽` easy, `△`
+that serves the Sprint Goal, and for the [difficulty](commands.md#difficulty) `▽` easy, `◐`
 medium and `▲` hard. An item whose difficulty nobody has said has none of these three. The
 details, the form for a new item and the preview of a sprint plan have the word next to the
-mark, such as `△ medium`. `?` explains all marks of the cards, also those of the machines and
+mark, such as `◐ medium`. `?` explains all marks of the cards, also those of the machines and
 the agents.
 
 Before the title stands the [kind](commands.md#kind) of the item: `feature`, `fix`, `infra`,

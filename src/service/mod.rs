@@ -1,3 +1,4 @@
+pub mod agent_tests;
 mod arrived_reports;
 mod assign;
 pub mod auto_review;
@@ -23,7 +24,6 @@ pub mod edit;
 pub mod facilitator;
 mod file_lock;
 pub mod finalize;
-pub mod finalizer_tests;
 mod finish_steps;
 pub mod finished_elsewhere;
 pub mod flow;

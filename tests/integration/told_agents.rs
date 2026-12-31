@@ -260,8 +260,11 @@ fn an_agent_that_waits_for_its_checks_there_has_not_stopped() {
     let machines = reports_from_machines::Machines::new(1, "");
     let (mac, mini) = (&machines.mac, &machines.mini);
     fs::write(mini.path("hold"), "").expect("hold the check");
-    let slow = r#"[{ "text": "tests pass",
-                    "check": "touch \"$HOME/begun\"; while test -f \"$HOME/hold\"; do sleep 0.02; done" }]"#;
+    let tests = std::process::id();
+    let slow = format!(
+        r#"[{{ "text": "tests pass",
+                    "check": "touch \"$HOME/begun\"; while test -f \"$HOME/hold\" && kill -0 {tests} 2>/dev/null; do sleep 0.02; done" }}]"#
+    );
     let set = "UPDATE received_dispatch
                SET payload = json_set(payload, '$.definition_of_done', json(?1))";
     let set = database(mini).execute(set, [slow]);

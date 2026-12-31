@@ -11,7 +11,9 @@ use crate::domain::Board;
 
 const ON_THE_BOARD: &str = "board_id = ?1";
 const ON_AN_ITEM: &str = "item_id IN (SELECT id FROM item WHERE board_id = ?1)";
-const OF_A_MERGE: &str = "finalize_id IN (SELECT f.id FROM item_finalize f
+const OF_A_REVIEW_OR_MERGE: &str = "review_id IN (SELECT r.id FROM item_review r
+     JOIN item i ON i.id = r.item_id WHERE i.board_id = ?1)
+     OR finalize_id IN (SELECT f.id FROM item_finalize f
      JOIN item i ON i.id = f.item_id WHERE i.board_id = ?1)";
 const ABOUT_A_RECEIVED_ONE: &str = "dispatch IN (SELECT r.id FROM received_dispatch r
      JOIN item i ON i.id = r.item_id WHERE i.board_id = ?1)";
@@ -20,8 +22,8 @@ const ABOUT_A_RECEIVED_ONE: &str = "dispatch IN (SELECT r.id FROM received_dispa
 /// A row comes before the one that it refers to.
 pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("auto_review", ON_AN_ITEM),
+    ("finalizer_test", OF_A_REVIEW_OR_MERGE),
     ("item_review", ON_AN_ITEM),
-    ("finalizer_test", OF_A_MERGE),
     ("merge_ahead", ON_AN_ITEM),
     ("item_finalize", ON_AN_ITEM),
     ("item_check", ON_AN_ITEM),
@@ -227,8 +229,11 @@ pub(super) mod tests {
                    FROM item_finalize f JOIN new_item ON new_item.id = f.item_id;
                  INSERT INTO item_review (item_id, reviewer_agent, token, requested_at, state)
                    SELECT id, 'reviewer', 'secret-review', '', 'approved' FROM new_item;
+                 INSERT INTO finalizer_test (review_id)
+                   SELECT r.id FROM item_review r JOIN new_item ON new_item.id = r.item_id;
                  INSERT INTO auto_review (item_id, requested_at, step, review_id)
-                   SELECT id, '', 'approved', last_insert_rowid() FROM new_item;
+                   SELECT r.item_id, '', 'approved', r.id
+                   FROM item_review r JOIN new_item ON new_item.id = r.item_id;
                  INSERT INTO queued_start (item_id, agent_kind, herdr_socket, queued_at, state)
                    SELECT id, 'claude', 'socket', '', 'started' FROM new_item;
                  INSERT INTO dispatch (id, item_id, machine_id, machine, base_branch, base_commit,

@@ -823,3 +823,42 @@ fn an_item_does_not_wait_for_one_whose_finalizer_has_stopped() {
     ahead.finish(2);
     assert_eq!(ahead.files("main"), ["work-2"]);
 }
+
+/// The Finalizer of the first item stops without merging it, or waits for the human. What
+/// was prepared is void because that item was not merged, not because the Base Branch got
+/// other commits.
+#[test]
+fn an_item_whose_finalizer_stopped_was_not_merged() {
+    for status in ["idle", "blocked"] {
+        let ahead = Ahead::ready(2, "");
+        let second = ahead.tip("scrum/demo/s-2");
+        ahead.queue.board.commit("work-of-the-human");
+        ahead.queue.board.age("item_finalize", "requested_at", 60);
+        ahead.queue.board.age("item_finalize", "briefed_at", 60);
+        ahead.queue.board.age("finalizer_test", "ended_at", 60);
+        ahead.finalizers_are(status);
+        ahead.queue.board.ok(&["sync"]);
+        ahead.assert_untouched(2, &second);
+        let void = ahead.queue.events(2, "prepared_ahead_void");
+        assert_eq!(void, ["S-1 was not merged"], "{status}");
+    }
+}
+
+/// The Base Branch really got other commits: that is the reason, also when the Finalizer
+/// of the first item has stopped.
+#[test]
+fn other_commits_on_the_base_branch_still_count_when_the_finalizer_stopped() {
+    let ahead = Ahead::ready(2, "");
+    let second = ahead.tip("scrum/demo/s-2");
+    let merged = ["merge", "--quiet", "--no-ff", "-m", "S-1", "scrum/demo/s-1"];
+    git(&ahead.queue.board.project, &merged);
+    ahead.queue.board.commit("work-of-the-human");
+    ahead.queue.board.age("item_finalize", "requested_at", 60);
+    ahead.queue.board.age("item_finalize", "briefed_at", 60);
+    ahead.queue.board.age("finalizer_test", "ended_at", 60);
+    ahead.finalizers_are("idle");
+    ahead.queue.board.ok(&["sync"]);
+    ahead.assert_untouched(2, &second);
+    let void = ahead.queue.events(2, "prepared_ahead_void");
+    assert_eq!(void, ["main has new commits"]);
+}

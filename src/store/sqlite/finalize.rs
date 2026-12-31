@@ -6,6 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::Serialize;
 
+use super::agent_tests::AgentTests;
 use super::agents::{
     AgentStateUpdate, Agents, clear_link, in_session, round_on_this_server, round_server,
     this_server,
@@ -13,7 +14,6 @@ use super::agents::{
 use super::auto_review::{Unmerged, accepted_by, end_for_human, forget_acceptance, return_next};
 use super::error::StoreError;
 use super::events::events_of;
-use super::finalizer_tests::FinalizerTests;
 use super::items::query_item;
 use super::merge_ahead::use_ahead;
 use super::merge_queue::{drop_from_queue, guard_not_queued, leave_queue, queued_finalize};
@@ -559,6 +559,19 @@ impl Store {
         blocking_finalize(&self.conn, item_id)
     }
 
+    /// Whether the Finalizer of a pending round has given up its place without a result: it
+    /// has stopped, or it waits for the human. Its result may still come, but the merge queue
+    /// does not wait for it.
+    pub fn finalizer_gave_up(&self, finalize_id: i64) -> Result<bool, StoreError> {
+        let query = "SELECT EXISTS (
+                       SELECT 1 FROM item_finalize
+                       WHERE id = ?1 AND state = 'pending'
+                         AND (stopped_at IS NOT NULL OR waiting_since IS NOT NULL))";
+        Ok(self
+            .conn
+            .query_row(query, [finalize_id], |row| row.get(0))?)
+    }
+
     /// A human goes on with an item without whoever has stopped before saying what
     /// became of it, be it a Reviewer (see [`Store::take_over_review`]) or a
     /// Finalizer. What either of them says from now on comes too late. An item in the
@@ -764,12 +777,12 @@ impl Store {
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
         let mut stopped = Vec::new();
         let now = Timestamp::now();
-        let tests = FinalizerTests::load(&self.conn, board_id, now)?;
+        let tests = AgentTests::load(&self.conn, board_id, now)?;
         for (key, finalize) in self.pending_finalizes(board_id, Agents::Here(live))? {
             let Some(agent) = live.iter().find(|agent| agent.is_finalizer_of(&finalize)) else {
                 continue;
             };
-            let tests = tests.of(&finalize);
+            let tests = tests.of_merge(&finalize);
             if finalize.has_stopped() {
                 // Its turn may be over again before anybody has seen it at work.
                 let waits = agent.status.is_at_rest() && tests == ItemChecks::Running;
@@ -842,14 +855,14 @@ impl Store {
         // One that is still being started normally gets its brief long before the limit.
         let grace = SignedDuration::from_secs(REVIEW_SETTLE_GRACE_SECS);
         let now = Timestamp::now();
-        let tests = FinalizerTests::load(&self.conn, board_id, now)?;
+        let tests = AgentTests::load(&self.conn, board_id, now)?;
         let longest = self
             .pending_finalizes(board_id, Agents::Here(live))?
             .iter()
             .filter(|(_, finalize)| !finalize.has_stopped() && rests(finalize))
             .filter_map(|(_, finalize)| {
                 let settles = settles_in(finalize).map(|wait| wait.min(grace));
-                settles.max(tests.of(finalize).excuse_for(now))
+                settles.max(tests.of_merge(finalize).excuse_for(now))
             })
             .max();
         Ok(longest)
@@ -1188,6 +1201,25 @@ mod tests {
             }
             assert_eq!(other.data_version().unwrap(), version);
         }
+    }
+
+    #[test]
+    fn a_finalizer_that_stopped_or_waits_for_a_human_has_given_up() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = finalizing(&mut store, board.id);
+        let round = store.current_finalize(item.id).unwrap().unwrap().id;
+        assert!(!store.finalizer_gave_up(round).unwrap());
+        let blocked = finalizer("blocked");
+        store.record_waiting_agents(board.id, &blocked).unwrap();
+        assert!(store.finalizer_gave_up(round).unwrap());
+        let working = finalizer("working");
+        store.record_waiting_agents(board.id, &working).unwrap();
+        assert!(!store.finalizer_gave_up(round).unwrap());
+
+        let rounds = store.record_stopped_finalizers(board.id, &finalizer("idle"));
+        assert_eq!(rounds.unwrap().len(), 1);
+        assert!(store.finalizer_gave_up(round).unwrap());
     }
 
     #[test]

@@ -573,7 +573,9 @@ herdr-scrum item take-back S-12
 
 **结束连接之前。** 还有工作项在另一台机器上时,主机上的 `boards unshare`、`hub revoke` 和 `hub disconnect` 会被拒绝,否则这些工作项会一直等一份不会来的报告。那台机器上的 `boards leave` 和 `hub disconnect` 也一样。命令会列出这些工作项,以及要运行什么。`hub revoke` 只看要移除的那台机器上的工作项。
 
-主机或同步服务永远不会恢复时,没有人能收回工作项。这时在另一台机器上运行 `herdr-scrum hub disconnect --force`:它停下这些工作项的 Agent,保留它们的分支。
+工作项已经收回时,另一台机器上的旧 Agent 也可能还在工作,因为要停下它的时候,那里的 Herdr 没有应答。`boards leave` 和 `hub disconnect` 会先再试一次停下它,停下了就继续。只要有一个停不下,命令就会被拒绝,并写明是哪个工作项,以及为什么停不下;这时连接、看板和所有工作项都保持不变,但已经停下的 Agent 不会恢复。等 Herdr 能应答以后再运行一次;Herdr 能应答、却关不掉那个 Agent 的面板时,先自己把面板关掉。`boards leave` 只看那一块看板的工作项。
+
+主机或同步服务永远不会恢复时,没有人能收回工作项。这时在另一台机器上运行 `herdr-scrum hub disconnect --force`:它停下这些工作项的 Agent,保留它们的分支。有 Agent 停不下时它也会断开,并列出哪些可能还在工作。以后不会再有谁去停下它们,所以要自己关掉它们的面板。
 
 ## 带走一台机器
 

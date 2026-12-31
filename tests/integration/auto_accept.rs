@@ -737,10 +737,12 @@ fn a_rejected_item_is_returned_first_and_accepted_later() {
 
 #[test]
 fn the_acceptance_waits_for_checks_that_a_human_runs() {
-    let config = format!(
-        "{ACCEPT}{}",
-        blocking("touch began; while [ -f ../hold ]; do sleep 0.05; done; rm began")
+    let tests = std::process::id();
+    let check = format!(
+        "touch began; while [ -f ../hold ] && kill -0 {tests} 2>/dev/null; do sleep 0.05; done; \
+         rm began"
     );
+    let config = format!("{ACCEPT}{}", blocking(&check));
     let board = under_review(&config);
     let hold = board.temp.path().join("hold");
     fs::write(&hold, "").expect("hold the check");

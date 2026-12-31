@@ -679,9 +679,10 @@ fn rework(args: &HubReworkArgs) -> anyhow::Result<()> {
 fn disconnect(args: &HubDisconnectArgs) -> anyhow::Result<()> {
     let mut store = open()?;
     if args.force {
-        for NotStopped { key, why } in hub::give_up_items(&mut store)? {
+        for NotStopped { board, key, why } in hub::give_up_items(&mut store)? {
             eprintln!(
-                "warning: the agent of {key} may still be at work; close its pane yourself: {why}"
+                "warning: the agent of {key} on board {board} may still be at work; close its \
+                 pane yourself: {why}"
             );
         }
     }
@@ -701,7 +702,11 @@ fn disconnect(args: &HubDisconnectArgs) -> anyhow::Result<()> {
         .into_iter()
         .map(|board| board.slug)
         .collect();
-    let link = hub::disconnect(&mut store)?;
+    let link = if args.force {
+        hub::disconnect_anyway(&mut store)?
+    } else {
+        hub::disconnect(&mut store)?
+    };
     if let Err(error) = BackgroundTimer::new().uninstall_connection() {
         eprintln!(
             "warning: the live connection is still installed, although it has nothing to do any \
