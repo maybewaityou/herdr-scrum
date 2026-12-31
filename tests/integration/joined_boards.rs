@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Output, Stdio};
+use std::thread;
 use std::time::Instant;
 
 use serde_json::Value;
@@ -383,6 +384,9 @@ const SHOWS: &[&str] = &[
 /// Those that read the copy and then say there is nowhere to jump on this board yet.
 const FOCUS: &[&str] = &["item focus S-1"];
 
+/// How many of those that read run at the same time at most: other tests need this computer too.
+const AT_ONCE: usize = 8;
+
 /// The others are about this computer, not about the board in this repository. What they do
 /// with a joined board has tests of its own.
 const OTHERS: &[&str] = &[
@@ -456,18 +460,28 @@ fn every_command_that_changes_the_board_names_the_main_machine_instead() {
             wrong.push(format!("{command}: {output:?}"));
         }
     }
-    for command in SHOWS {
+    let is_shown = |output: &Output| output.status.success();
+    let is_nowhere = |output: &Output| {
+        let says = String::from_utf8_lossy(&output.stderr);
+        !output.status.success() && says.contains("S-1 has not been started yet")
+    };
+    let problem = |command: &str| {
         let args: Vec<&str> = command.split(' ').collect();
-        let is_right = |output: &Output| output.status.success();
-        wrong.extend(problem_until_confirmed(mini, &args, is_right));
-    }
-    for command in FOCUS {
-        let args: Vec<&str> = command.split(' ').collect();
-        let is_right = |output: &Output| {
-            let says = String::from_utf8_lossy(&output.stderr);
-            !output.status.success() && says.contains("S-1 has not been started yet")
-        };
-        wrong.extend(problem_until_confirmed(mini, &args, is_right));
+        if FOCUS.contains(&command) {
+            problem_until_confirmed(mini, &args, is_nowhere)
+        } else {
+            problem_until_confirmed(mini, &args, is_shown)
+        }
+    };
+    // Each of them waits for about two seconds until `mac` confirms its copy, and one confirmation
+    // is enough for all that have asked by then.
+    for commands in [SHOWS, FOCUS].concat().chunks(AT_ONCE) {
+        wrong.extend(thread::scope(|scope| {
+            let run = |command| scope.spawn(move || problem(command));
+            let runs: Vec<_> = commands.iter().copied().map(run).collect();
+            let problems = runs.into_iter().map(|run| run.join().expect("a run"));
+            problems.flatten().collect::<Vec<_>>()
+        }));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(mac.ok(&["export"]), before);
