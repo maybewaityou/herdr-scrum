@@ -15,12 +15,13 @@ use super::i18n::{
 };
 use super::joined::clock;
 use super::machines::{machine_color, machine_state};
+use super::marks::{GOAL, agent_mark, difficulty_label};
 use super::refusal::joined;
 use super::theme::{accent, gray, muted_text, priority_color, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{
-    agent_mark, centered_rect_fixed, clear_popup, difficulty_label, keep_in_range, max_scroll,
-    padded, pending_label, points_label,
+    centered_rect_fixed, clear_popup, keep_in_range, max_scroll, padded, pending_label,
+    points_label,
 };
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
@@ -152,11 +153,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             lines.extend(field("not ready", &joined(problems, ", "), warning));
         }
         if item.goal_item {
-            lines.extend(field(
-                "goal",
-                &format!("◎ {}", tr("serves the Sprint Goal")),
-                Style::default().fg(accent()),
-            ));
+            lines.extend(field("goal", &GOAL.label(), Style::default().fg(accent())));
         }
         if let Some(pending) = view.pending.get(&item.key) {
             let already_shown = match pending.kind {
