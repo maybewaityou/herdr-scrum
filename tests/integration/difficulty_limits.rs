@@ -382,6 +382,143 @@ fn whoever_changes_a_difficulty_hears_that_the_item_is_too_hard_for_its_machine(
     assert_eq!(edit("hard"), "");
 }
 
+/// A plan that changes the difficulty of a reused item so that it is too hard for its machine
+/// warns in the preview and when it is applied, in the text output and in `--json`, and saves it.
+#[test]
+fn a_plan_that_makes_a_reused_item_too_hard_warns_and_still_saves() {
+    let machines = Machines::new();
+    let mac = &machines.mac;
+    for key in ["S-1", "S-2"] {
+        mac.ok(&["item", "edit", key, "--machine", "mini"]);
+    }
+    mac.configure(&format!("enabled = true\n{}", limit("mini", "medium")));
+    let write = |name: &str, item: Value| {
+        let path = mac.path(name);
+        fs::write(&path, json!({ "items": [item] }).to_string()).expect("write");
+        path.to_str().expect("UTF-8").to_string()
+    };
+    let first = write(
+        "first.json",
+        json!({ "title": "first", "existing_key": "S-1", "difficulty": "hard" }),
+    );
+    let expected = "warning: S-1 is hard now, and mini only takes items up to medium: \
+                    `[machines.mini] max_difficulty = \"medium\"` in config.toml; it cannot be \
+                    started there unless you change its difficulty or this setting, or assign it \
+                    to another machine";
+
+    let before = mac.ok(&["item", "list", "--json"]);
+    let output = mac.run(&["plan", "--from", &first, "--mode", "append", "--dry-run"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(stdout.contains(expected), "{stdout}");
+    assert!(stderr.is_empty(), "{stderr}");
+    assert_eq!(mac.ok(&["item", "list", "--json"]), before);
+
+    let output = mac.run(&[
+        "plan",
+        "--from",
+        &first,
+        "--mode",
+        "append",
+        "--dry-run",
+        "--json",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let preview: Value = serde_json::from_slice(&output.stdout).expect("json");
+    let warning = expected.strip_prefix("warning: ").expect("prefix");
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["warnings"], json!([warning]));
+    assert_eq!(mac.ok(&["item", "list", "--json"]), before);
+
+    let output = mac.run(&["plan", "--from", &first, "--mode", "append"]);
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(stderr.contains(expected), "{stderr}");
+    assert_eq!(machines.show("S-1")["item"]["difficulty"], "hard");
+
+    let second = write(
+        "second.json",
+        json!({ "title": "second", "existing_key": "S-2", "difficulty": "hard" }),
+    );
+    let output = mac.run(&["plan", "--from", &second, "--mode", "append", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let applied: Value = serde_json::from_slice(&output.stdout).expect("json");
+    let warning = warning.replace("S-1", "S-2");
+    assert_eq!(applied["warnings"], json!([warning]));
+    assert_eq!(machines.show("S-2")["item"]["difficulty"], "hard");
+}
+
+/// A plan that leaves the difficulty alone, or stays within the limit, is quiet.
+#[test]
+fn a_plan_warns_only_when_it_makes_a_reused_item_too_hard() {
+    let machines = Machines::new();
+    let mac = &machines.mac;
+    mac.ok(&[
+        "item",
+        "edit",
+        "S-1",
+        "--machine",
+        "mini",
+        "--difficulty",
+        "easy",
+    ]);
+    mac.configure(&format!("enabled = true\n{}", limit("mini", "medium")));
+    let write = |name: &str, item: Value| {
+        let path = mac.path(name);
+        fs::write(&path, json!({ "items": [item] }).to_string()).expect("write");
+        path.to_str().expect("UTF-8").to_string()
+    };
+    let quiet = |name: &str, item: Value| {
+        let plan = write(name, item);
+        let output = mac.run(&["plan", "--from", &plan, "--mode", "append", "--dry-run"]);
+        assert!(output.status.success(), "{output:?}");
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8(said).expect("UTF-8");
+        assert!(!said.contains("warning:"), "{said}");
+        let output = mac.run(&[
+            "plan",
+            "--from",
+            &plan,
+            "--mode",
+            "append",
+            "--dry-run",
+            "--json",
+        ]);
+        assert!(output.status.success(), "{output:?}");
+        let preview: Value = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(preview["warnings"], json!([]));
+        plan
+    };
+    // Changed, but within the limit.
+    let medium = quiet(
+        "medium.json",
+        json!({ "title": "first", "existing_key": "S-1", "difficulty": "medium" }),
+    );
+    // Unchanged: no difficulty, or the one that it has.
+    quiet(
+        "unchanged.json",
+        json!({ "title": "first", "existing_key": "S-1" }),
+    );
+    quiet(
+        "same.json",
+        json!({ "title": "first", "existing_key": "S-1", "difficulty": "easy" }),
+    );
+
+    let output = mac.run(&["plan", "--from", &medium, "--mode", "append", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let applied: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(applied["warnings"], json!([]));
+    assert_eq!(machines.show("S-1")["item"]["difficulty"], "medium");
+
+    // The same difficulty again, now in the active sprint.
+    let output = mac.run(&["plan", "--from", &medium, "--mode", "append", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let applied: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(applied["warnings"], json!([]));
+    assert_eq!(machines.show("S-1")["item"]["difficulty"], "medium");
+}
+
 /// S-2 is assigned to this computer, so it goes nowhere else.
 #[test]
 fn this_computer_keeps_to_its_limit_and_finishes_what_it_has() {

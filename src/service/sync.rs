@@ -308,7 +308,8 @@ pub fn agent_statuses(
 /// which nobody knows it is not among them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentKinds {
-    /// The agents that the items are linked to, whether or not they are still there.
+    /// The agents that the items are linked to, whether or not they are still there, and those
+    /// whose work is in Review.
     pub developers: HashMap<i64, String>,
     /// The Reviewers that are at work.
     pub reviewers: HashMap<i64, String>,

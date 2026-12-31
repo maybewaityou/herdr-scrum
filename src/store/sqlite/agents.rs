@@ -129,6 +129,18 @@ const LINK_KIND: &str = "(SELECT json_extract(e.payload_json, '$.agent_kind')
                           WHERE e.item_id = i.id AND e.kind IN ('created', 'started', 'linked')
                           ORDER BY e.id DESC LIMIT 1)";
 
+/// SQL condition: what is in Review is the work of the agent that `LINK_KIND` is about, even
+/// if the item `i` has no link any more. A new agent for a Rework that could not start leaves
+/// it like that. An agent from before the item was accepted, or back in Ready, is of an
+/// earlier run.
+const IN_REVIEW_AFTER_LINK: &str = "(i.status = 'review' AND NOT EXISTS (
+                          SELECT 1 FROM item_event e
+                          WHERE e.item_id = i.id
+                            AND e.to_status IN ('backlog', 'ready', 'done', 'cancelled')
+                            AND e.id > (SELECT MAX(link.id) FROM item_event link
+                                        WHERE link.item_id = i.id
+                                          AND link.kind IN ('created', 'started', 'linked'))))";
+
 /// The payload of an event that links an item, for `LINK_SERVER` and `LINK_KIND`.
 pub(super) fn link_payload(agent_kind: Option<&str>) -> String {
     let mut payload = serde_json::json!({ "herdr_socket": this_server() });
@@ -380,8 +392,9 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The agents that the items of a board are linked to. That of an item at another Machine is
-    /// of the kind that the item was dispatched with.
+    /// The agents that the items of a board are linked to, and for an item in Review without a
+    /// link the one that did the work. That of an item at another Machine is of the kind that
+    /// the item was dispatched with.
     pub fn recorded_agents(&self, board_id: i64) -> Result<Vec<RecordedAgent>, StoreError> {
         let here = on_this_server();
         let mut stmt = self.conn.prepare_cached(&format!(
@@ -390,7 +403,8 @@ impl Store {
              FROM item i
              LEFT JOIN dispatch d ON d.item_id = i.id AND d.ended_at IS NULL
              WHERE i.board_id = ?1
-               AND (d.id IS NOT NULL OR i.pane_id IS NOT NULL OR i.agent_name IS NOT NULL)"
+               AND (d.id IS NOT NULL OR i.pane_id IS NOT NULL OR i.agent_name IS NOT NULL
+                    OR {IN_REVIEW_AFTER_LINK})"
         ))?;
         let agents = stmt.query_map(params![board_id, this_server()], map_recorded)?;
         Ok(agents.collect::<rusqlite::Result<_>>()?)
@@ -1143,6 +1157,40 @@ mod tests {
         assert_eq!(recorded(&store), [(None, None)]);
         store.unlink_item(board.id, &key).expect("unlink");
         assert_eq!(recorded(&store), []);
+    }
+
+    #[test]
+    fn work_in_review_stays_that_of_its_agent_without_a_link_until_the_run_ends() {
+        use Status::{Done, InProgress, Ready, Review};
+        let claude = Some((Some("claude".to_string()), None));
+        for end in [Done, Ready] {
+            let mut store = store();
+            let board = board(&mut store);
+            let item = item_in_review(&mut store, board.id, "work");
+            let recorded = |store: &Store| {
+                let agents = store.recorded_agents(board.id).expect("agents");
+                let mut agents = agents.into_iter().map(|agent| (agent.kind, agent.pane_id));
+                agents.next()
+            };
+            store.unlink_item(board.id, &item.key).expect("unlink");
+            // It is nobody to ask, or to send anything to.
+            assert_eq!(recorded(&store), claude);
+
+            let mut move_to = |status| {
+                let moved = store.move_item(board.id, &item.key, status);
+                moved.expect("move");
+                recorded(&store)
+            };
+            assert_eq!(move_to(InProgress), None, "nobody works on it");
+            assert_eq!(move_to(Review), claude);
+            if end == Ready {
+                move_to(InProgress);
+            }
+            // What comes to Review after that is somebody else's work.
+            for status in [end, InProgress, Review] {
+                assert_eq!(move_to(status), None, "{end}, then {status}");
+            }
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::common::{
     fake_herdr, git, git_init, git_run, herdr_scrum, item_in_review_with_fake, list_agent,
     review_token_from_log, scrum_with_fake, write_config,
 };
+use crate::screen::Screen;
 
 const AGENT: &str = "scrum-demo-project-s-1";
 
@@ -111,6 +112,21 @@ impl Demo {
 
     fn show(&self) -> Value {
         self.json(&["item", "show", "S-1", "--json"])
+    }
+
+    /// Open the board in a terminal.
+    fn board(&self) -> Screen {
+        let mut command = herdr_scrum();
+        command
+            .arg("board")
+            .current_dir(&self.project)
+            .env("HERDR_PLUGIN_STATE_DIR", &self.state)
+            .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
+            .env("HERDR_BIN_PATH", &self.herdr)
+            .env("FAKE_HERDR_LOG", &self.log)
+            .env_remove("HERDR_PANE_ID")
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
+        Screen::show(command, self.temp.path())
     }
 
     fn item(&self) -> Value {
@@ -319,6 +335,51 @@ fn a_new_agent_that_does_not_get_the_reason_leaves_the_item_in_review() {
     demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
     assert_eq!(demo.item()["status"], "in_progress");
     assert_eq!(demo.events("rework_requested").len(), 1);
+}
+
+/// The new agent never got to the item, so the work is still that of the one before it.
+#[test]
+fn a_new_agent_that_cannot_start_leaves_the_name_of_the_one_before_it_on_the_card() {
+    const WORKTREE: &str = "workspace_mode = \"worktree\"\n";
+    let demo = Demo::worktree();
+    let rework = [
+        "item", "rework", "S-1", "no tests", "--agent", "codex", "--json",
+    ];
+    let fails = |event: &str| {
+        let output = demo.run(&rework);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(demo.item()["status"], "review");
+        assert_eq!(demo.events(event).len(), 1, "{output:?}");
+        // Enter opens the details of the item in Review, the only one on the board.
+        let mut board = demo.board();
+        board.wait_to_see("✳ claude");
+        board.send("llll\r");
+        board.wait_to_see("last agent   ✳ claude");
+        assert!(!board.shown().contains("codex"), "{}", board.shown());
+    };
+
+    write_config(
+        &demo.config,
+        &format!("{WORKTREE}[worktree]\nsetup = \"exit 4\"\n"),
+    );
+    fails("preparation_failed");
+    write_config(&demo.config, WORKTREE);
+    let broken = demo.herdr_state("agents_broken");
+    fs::write(&broken, "").expect("break agents");
+    fails("start_failed");
+    fs::remove_file(broken).expect("repair agents");
+
+    // The name on the card is nobody to talk to.
+    let refused = demo.refused(&["item", "prompt", "S-1", "hello"]);
+    assert!(refused.contains("has no linked agent"), "{refused}");
+    assert!(!demo.herdr_calls().contains("agent prompt"));
+
+    let outcome = demo.json(&rework);
+    assert_eq!(outcome["started"]["agent_name"], AGENT);
+    assert_eq!(demo.events("rework_requested").len(), 1);
+    let board = demo.board();
+    board.wait_to_see("⬡ codex");
+    assert!(!board.shown().contains("claude"), "{}", board.shown());
 }
 
 #[test]

@@ -186,7 +186,8 @@ difficulty counts as medium.
   difficulty or a setting. An item that no machine takes cannot be queued in the first place.
 - If you change the difficulty of an item so that it is too hard for the machine that it is assigned
   to, the change is saved, and a warning names the machine and its limit: the item cannot be started
-  there. The CLI and the board both say so, but not once somebody has started the item.
+  there. The CLI (also `plan --dry-run` and its `--json`), the board and the sprint planner preview
+  say so, but not once somebody has started the item.
 - What is at work on a machine goes on there, also with a Rework, however hard it turns out to be.
 
 `hub status`, `doctor` and the list of `M` show what differs from the defaults, such as
