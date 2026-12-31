@@ -420,7 +420,7 @@ fn put_back(
         // The human has staged some of these files, and they fit the index as they are.
         files.leave_alone(&staged(checkout, &attempt.old)?);
     }
-    let left = step.put_back_files(&files).left;
+    let left = step.put_back_files(&files, &directories[0]).left;
     let mut others = attempt.files.paths();
     others.retain(|path| !left.contains(path));
     if !left.is_empty() {

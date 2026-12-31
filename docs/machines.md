@@ -236,7 +236,8 @@ seconds, without it a minute or two.
   means nothing. Once the other machine says that the agent has exited, the item goes to Review
   without a Completion Report.
 - While the agent waits for the checks of its item, the board of the main machine says that it is
-  `working`: only the other machine knows about these checks.
+  `working`: only the other machine knows about these checks, and whether they are
+  [queued](review-and-merge.md#check-queue) there.
 - While the other machine is offline, the item stays as it is. As soon as the machine is back, the
   item catches up with what has happened there. A message that comes late does not undo a later one.
 
@@ -448,6 +449,7 @@ git update-index --no-assume-unchanged config.local
 lost its connection, everything is put back as it was, and it is tried again a minute later. What
 you have changed in the meantime is not touched. If a file cannot be put back either, the reason
 says that it is not a change of yours, and gives the command that puts it aside with `git stash`.
+It also works when one of the files is already deleted in the index, and with spaces in their names.
 
 <a id="interrupted"></a>**If the process is killed while it writes the files,** or the computer goes
 off, the next attempt puts back what was written and then follows as usual. You need not do
@@ -457,17 +459,27 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
   because they can also hold parts of the new version. Commit, stash or undo the changes, and the
   branch follows.
 - If you have gone to another commit in the meantime, no old file is written there. The reason
-  names what is left of the new version.
+  names what is left of the new version, except for files that you have changed since then: those
+  stay as your uncommitted changes.
 - What an attempt is doing is in the file `scrum-follow` in the Git directory of the checkout, until
   it is over. If that file is damaged or from another version, nothing is put back, and the reason
   says so.
+- The files `scrum-half-written-<commit>` and `scrum-interrupted-<commit>` there name what is left
+  for a commit. Once the branch has followed, those of other commits are removed; one for the
+  commit that the branch is at stays as long as its files still differ.
+- A killed attempt may also leave a directory `tmp_objdir-scrum-*` in `.git/objects`. The next
+  attempt removes it when no process uses it any more, without waiting for `git gc`. Other
+  directories stay.
 
-**If Git gets stuck** while the branch is locked for this, it is stopped after 10 seconds, and
-nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a minute later.
-The files are put back only if the branch is still where it was. If it has got the new commits
-after all, the new files stay, also if you have already committed something on top of them. If the
-branch is anywhere else, they stay as well, and the reason says where it is and which commit the
-files are from.
+**If Git gets stuck** while the branch is locked for this, it is given up after 10 seconds.
+`hub follow` and `hub status` say so, and it is tried again a minute later. Git is then told to
+end. A Git that still holds the lock on the branch gets up to 60 more seconds to remove its
+locks, because a busy computer may not get to that at once, and is killed only after that. If it
+has to be killed then, its lock on the branch is removed when it still holds the new commit. So
+nothing stays locked. The files are put back only if the branch is still where it was. If it has
+got the new commits after all, the new files stay, also if you have already committed something
+on top of them. If the branch is anywhere else, they stay as well, and the reason says where it
+is and which commit the files are from.
 
 An attempt can also take long because it waits for a merge in the same repository, or because
 Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub status` names its
@@ -663,7 +675,8 @@ without `--queue`, items without a machine start on this computer.
 - Several items start at the same time, each in its own tab. One whose setup is slow or fails does
   not hold up the others, and the WIP limit there does not either.
 - The Definition of Done, the time limit of its checks, the language and the setup command come
-  from the main machine. Only `[agent_args]` and a custom brief are those of the computer itself.
+  from the main machine. Only `[agent_args]`, a custom brief and [how many items it checks at a
+  time](review-and-merge.md#check-queue) are those of the computer itself.
 - If the setup has to be another one there, put it into the
   [configuration](configuration.md) of that computer, under the name of the board. It then
   replaces that of the main machine. A setup for all boards there does not:
@@ -824,6 +837,9 @@ S-12 is In Progress again; mini gets the reason and goes on with it
   base branch into it, go along. The branch there moves to them before the agent goes on. If the
   agent has something that would be lost by that, because it has not committed or not reported
   it, nothing moves: the agent is told to merge them itself, from `refs/scrum/incoming/s-12`.
+- After a [merge that has failed](review-and-merge.md#unmerged), the agent gets the reason only
+  once the newest commits of the [base branch](#the-base-branch-on-every-machine) are there,
+  because it has to merge them first. Usually they are there within seconds.
 - If you have [sent that machine away](#take-a-machine-with-you), another one does the Rework. The
   item is Ready again and first in the start queue, and its next agent gets the reason.
 - The next report is taken in like the first one. If the agent has rewritten its commits, the
@@ -834,8 +850,9 @@ S-12 is In Progress again; mini gets the reason and goes on with it
 turn](board.md#your-turn), and you are [told once](facilitator-and-notifications.md#notifications)
 why: the agent is Waiting for Approval, for example, the setup has failed, the computer was
 switched off in the middle of it, or the hub has lost the commits. Return the item once more when
-you have seen to that. Only if the other machine lacks commits that the Rework builds on, they are
-sent once more without you.
+you have seen to that. Only if the other machine lacks commits that the Rework needs, they are
+sent once more without you. If that is not enough, or not possible, it is your turn as well: the
+agent does not begin later by itself.
 
 ### Write to an agent there
 

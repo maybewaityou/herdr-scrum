@@ -220,7 +220,7 @@ impl App {
             .view
             .checks
             .get(&item_id)
-            .map(|round| format!("{}:{}", round.id, round.state.as_str()))
+            .map(|round| format!("{}:{}:{:?}", round.id, round.state.as_str(), round.ahead))
             .unwrap_or_default();
         let auto_review = self
             .view

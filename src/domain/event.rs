@@ -90,6 +90,12 @@ pub enum EventKind {
     Blocked,
     Unblocked,
     AgentSync,
+    /// An agent is Waiting for Approval while the item is in Review, whose status stays; the
+    /// note says which agent.
+    AgentWaiting,
+    /// It does not wait any more. A wait can also end with its result or with the visit to
+    /// Review, which this event does not repeat.
+    AgentWaitOver,
     AgentOutput,
     /// A Developer Agent's Completion Report; the note is its summary.
     CompletionReported,
@@ -179,6 +185,8 @@ impl EventKind {
         EventKind::Blocked,
         EventKind::Unblocked,
         EventKind::AgentSync,
+        EventKind::AgentWaiting,
+        EventKind::AgentWaitOver,
         EventKind::AgentOutput,
         EventKind::CompletionReported,
         EventKind::Prompted,
@@ -246,6 +254,8 @@ impl EventKind {
             EventKind::Blocked => "blocked",
             EventKind::Unblocked => "unblocked",
             EventKind::AgentSync => "agent_sync",
+            EventKind::AgentWaiting => "agent_waiting",
+            EventKind::AgentWaitOver => "agent_wait_over",
             EventKind::AgentOutput => "agent_output",
             EventKind::CompletionReported => "completion_reported",
             EventKind::Prompted => "prompted",

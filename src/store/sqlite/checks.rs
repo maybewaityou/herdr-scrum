@@ -37,6 +37,7 @@ fn map_check(row: &Row<'_>) -> rusqlite::Result<CheckRound> {
         commit: row.get("head_commit")?,
         note: row.get("note")?,
         finished_at: row.get("finished_at")?,
+        ahead: None,
     })
 }
 
@@ -129,28 +130,27 @@ pub(super) fn end_finished_checks(tx: &Transaction<'_>, item_id: i64) -> Result<
 /// What the checks of the items of a board mean for their agents, by the id of the item. Items
 /// without any are not among them.
 ///
-/// Whether the process of a running round still exists is not known here. A sync ends those
+/// Whether the process of such a round still exists is not known here. A sync ends those
 /// whose process is gone before it asks for this.
 pub(super) fn item_checks(
     conn: &Connection,
     board_id: i64,
 ) -> Result<HashMap<i64, ItemChecks>, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT c.item_id, c.state, c.finished_at FROM item_check c
-         JOIN item i ON i.id = c.item_id
-         WHERE i.board_id = ?1 AND c.superseded_at IS NULL
-         ORDER BY c.id",
-    )?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {CHECK_COLUMNS} FROM item_check c
+             JOIN item i ON i.id = c.item_id
+             WHERE i.board_id = ?1 AND c.superseded_at IS NULL
+             ORDER BY c.id"
+    ))?;
     let checks = stmt.query_map([board_id], |row| {
-        let state: String = row.get(1)?;
-        let finished_at: Option<String> = row.get(2)?;
-        let checks = match CheckState::parse(&state) {
-            Some(CheckState::Running) => ItemChecks::Running,
-            _ => finished_at
-                .and_then(|at| parse_rfc3339(&at))
-                .map_or(ItemChecks::None, ItemChecks::Ended),
+        let round = map_check(row)?;
+        let checks = if round.is_under_way() {
+            ItemChecks::Running
+        } else {
+            let ended = round.finished_at.as_deref().and_then(parse_rfc3339);
+            ended.map_or(ItemChecks::None, ItemChecks::Ended)
         };
-        Ok((row.get(0)?, checks))
+        Ok((round.item_id, checks))
     })?;
     Ok(checks.collect::<rusqlite::Result<_>>()?)
 }
@@ -178,22 +178,25 @@ impl Store {
         Ok(round)
     }
 
-    /// Ask for the checks of an item in Review anew, because the process of the running
-    /// `round` is gone. `None` when another process was faster: it has asked already, or the
-    /// result is not wanted any more.
+    /// Ask for the checks of an item in Review anew, because the process that ran `round`, or
+    /// waited for its turn to, is gone. `None` when another process was faster: it has asked
+    /// already, or the result is not wanted any more.
     pub fn request_stopped_check(
         &mut self,
         round: &CheckRound,
     ) -> Result<Option<CheckRound>, StoreError> {
         let tx = self.write_tx()?;
-        let is_open: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM item_check WHERE id = ?1 AND state = 'running')",
-            [round.id],
+        let is_as_seen: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM item_check
+                            WHERE id = ?1 AND state = ?2 AND state IN ('pending', 'running'))",
+            params![round.id, round.state.as_str()],
             |row| row.get(0),
         )?;
-        if !is_open {
+        if !is_as_seen {
             return Ok(None);
         }
+        // One that is still pending would serve the request, and nobody would run it.
+        end_checks(&tx, round.item_id, "replaced by a new request")?;
         let again = request_check(&tx, round.item_id, None)?;
         tx.commit()?;
         Ok(Some(again))
@@ -211,7 +214,8 @@ impl Store {
     /// Ask for the checks of an item that is In Progress or in Review, for whoever runs
     /// them at once. `caller_pane` is the Herdr pane the request comes from.
     ///
-    /// The new round takes the place of the earlier ones, also of one that still runs.
+    /// The new round takes the place of the earlier ones, also of one that still runs. It is
+    /// taken on already, so that no sync opens a tab for it while it waits for its turn.
     pub fn request_check_by_hand(
         &mut self,
         board_id: i64,
@@ -227,8 +231,16 @@ impl Store {
         guard_checkable(&tx, &item, caller_pane)?;
         end_approval_wait(&tx, &mut item)?;
         let round = request_check(&tx, item.id, None)?;
+        let opened_at = round.opened_at.unwrap_or_else(now_rfc3339);
+        tx.execute(
+            "UPDATE item_check SET opened_at = ?1 WHERE id = ?2",
+            params![opened_at, round.id],
+        )?;
         tx.commit()?;
-        Ok(round)
+        Ok(CheckRound {
+            opened_at: Some(opened_at),
+            ..round
+        })
     }
 
     /// Get to be the only process that opens a tab for a round.
@@ -292,9 +304,18 @@ impl Store {
 
     /// Whether anyone still waits for the result of a running round.
     pub fn check_is_running(&self, id: i64) -> Result<bool, StoreError> {
+        self.check_is(id, CheckState::Running)
+    }
+
+    /// The same for one that waits for its turn.
+    pub fn check_is_pending(&self, id: i64) -> Result<bool, StoreError> {
+        self.check_is(id, CheckState::Pending)
+    }
+
+    fn check_is(&self, id: i64, state: CheckState) -> Result<bool, StoreError> {
         Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM item_check WHERE id = ?1 AND state = 'running')",
-            [id],
+            "SELECT EXISTS (SELECT 1 FROM item_check WHERE id = ?1 AND state = ?2)",
+            params![id, state.as_str()],
             |row| row.get(0),
         )?)
     }
@@ -688,21 +709,30 @@ mod tests {
         assert_eq!(up_to(&store, board.id).as_deref(), ELSEWHERE);
     }
 
-    /// Two syncs can find at the same time that the process of a round is gone.
+    /// Two syncs can find at the same time that the process of a round is gone, whether it ran
+    /// the checks or waited for its turn.
     #[test]
     fn a_stopped_round_is_only_replaced_once() {
-        let (mut store, board, item) = in_review();
-        let stopped = store.request_check(board.id, &item.key, None).unwrap();
-        store.begin_check(stopped.id).unwrap();
+        for began in [false, true] {
+            let (mut store, board, item) = in_review();
+            let stopped = store.request_check_by_hand(board.id, &item.key, None);
+            let stopped = stopped.expect("round");
+            assert!(!store.claim_check(stopped.id).unwrap(), "it needs no tab");
+            if began {
+                store.begin_check(stopped.id).unwrap();
+            }
+            let (_, seen, _) = store.open_checks(board.id).unwrap().remove(0);
 
-        let again = store.request_stopped_check(&stopped).unwrap();
-        let again = again.expect("a new round");
-        assert_ne!(again.id, stopped.id);
-        // That one runs by the time the other sync gets here.
-        store.begin_check(again.id).unwrap();
-        assert!(store.request_stopped_check(&stopped).unwrap().is_none());
-        assert_eq!(store.current_check(item.id).unwrap().unwrap().id, again.id);
-        assert!(store.check_is_running(again.id).unwrap());
+            let again = store.request_stopped_check(&seen).unwrap();
+            let again = again.expect("a new round");
+            assert_ne!(again.id, stopped.id);
+            assert_eq!(again.opened_at, None, "nobody has begun with it");
+            // That one runs by the time the other sync gets here.
+            store.begin_check(again.id).unwrap();
+            assert!(store.request_stopped_check(&seen).unwrap().is_none());
+            assert_eq!(store.current_check(item.id).unwrap().unwrap().id, again.id);
+            assert!(store.check_is_running(again.id).unwrap());
+        }
     }
 
     #[test]

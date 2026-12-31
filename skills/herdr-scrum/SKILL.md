@@ -200,7 +200,9 @@ herdr-scrum item list --ready --json
 finished, and they are neither in the start queue nor assigned to another machine.
 `--status ready` lists those too. Narrow further with `--kind`, `--label`,
 `--priority`, `--text` and `--limit`. Use `--status in-progress` for work already claimed (possibly by
-another agent), and `--status blocked` for runtime blockers. When the user names a specific
+another agent), and `--status blocked` for runtime blockers. An item with a `waiting` field is
+blocked only until the human has answered the agent that it names; its review goes on after that,
+so leave it alone. When the user names a specific
 item, prefer its key (`S-12`) over the title.
 
 ### Claim an item
@@ -621,7 +623,8 @@ move to Review. All its checks together keep the machine busy for minutes, so th
    resolve conflicts.
 3. Run `herdr-scrum item check S-12` once instead of the listed check commands. It runs
    them in the item's checkout and records the results for its commit. Raise the timeout
-   of your tool: a run that is stopped has no result.
+   of your tool: a run that is stopped has no result. If it says `waiting for other checks
+   on this computer: 2 ahead`, let it wait: a run that is stopped loses its place.
 4. If it exits with an error, fix that, commit and run it again. If it warns that the
    results do not count, commit and run it again as well. If the error says that the checks
    `have no result`, somebody has moved or reported the item meanwhile: do what it says

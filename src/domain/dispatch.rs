@@ -263,6 +263,24 @@ pub struct ReworkPayload {
     /// The commit that the branch of the item is at on the Main Machine. The Bundle has what
     /// the other one lacks of it.
     pub head: String,
+    /// After a merge that has failed, the commit of the Base Branch that the agent has to merge
+    /// first. Its commits usually come with a message of their own, which can be later than this
+    /// one. An earlier version does not say this, and takes no notice of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Base>,
+    /// The id of the message that this one takes the place of, because the Machine lacked commits
+    /// for that. It is the same Rework, which no agent may get twice. Only with a `base`: without
+    /// one, the Machine does not begin before it gets the second message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeats: Option<String>,
+}
+
+impl ReworkPayload {
+    /// Whether the Machine keeps the Rework until the commits are there that it lacks. After a
+    /// second message, it gives up instead.
+    pub fn may_wait(&self) -> bool {
+        self.base.is_some() && self.repeats.is_none()
+    }
 }
 
 /// What a [`STOP`] message contains.
@@ -495,6 +513,33 @@ pub(crate) mod tests {
         for (by, text) in [(ReturnedBy::Human, "human"), (ReturnedBy::Merge, "merge")] {
             assert_eq!(serde_json::to_value(by).expect("write"), json!(text));
         }
+    }
+
+    #[test]
+    fn a_rework_after_a_failed_merge_says_what_to_merge_and_which_one_it_repeats() {
+        let mut example = json!({
+          "format": 1,
+          "key": "S-12",
+          "dispatch": "0b0e5c1a-0000-4000-8000-000000000002",
+          "by": "merge",
+          "reason": "合并到 main 时有冲突：src/login.ts",
+          "head": "9b2d7f3e5a1c4d6e8f0a2b4c6d8e0f1a3b5c7d9e",
+          "base": { "branch": "main", "commit": "4c1e9a7b2d5f8036e1a4c7b0d3f6928e5b1a4c7d" }
+        });
+        let first: ReworkPayload = serde_json::from_value(example.clone()).expect("the example");
+        assert_eq!(serde_json::to_value(&first).expect("write"), example);
+        assert!(first.may_wait());
+
+        example["repeats"] = json!("6f1f7c1e-0000-4000-8000-000000000003");
+        let second: ReworkPayload = serde_json::from_value(example.clone()).expect("the example");
+        assert_eq!(serde_json::to_value(&second).expect("write"), example);
+        assert!(!second.may_wait());
+        let earlier = ReworkPayload {
+            base: None,
+            repeats: None,
+            ..first
+        };
+        assert!(!earlier.may_wait());
     }
 
     #[test]

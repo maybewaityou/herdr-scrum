@@ -102,7 +102,8 @@ pub(super) struct DoneEvidence<'a> {
     pub completion: Option<&'a Completion>,
     pub acceptance: Acceptance,
     pub dod: Option<&'a DodStatus>,
-    pub checks_running: bool,
+    /// What there is to say about checks that are not over, see [`BoardView::open_checks`].
+    pub open_checks: Option<&'static str>,
     /// Why the checks cannot run, see [`BoardView::done_uncheckable`].
     pub uncheckable: Option<&'a str>,
 }
@@ -119,7 +120,7 @@ pub(super) fn draw_done_modal(
         completion,
         acceptance,
         dod,
-        checks_running,
+        open_checks,
         uncheckable,
     } = evidence;
     let width = area.width.saturating_sub(4).min(72);
@@ -162,13 +163,10 @@ pub(super) fn draw_done_modal(
             lines.extend(dod_entry_lines(entry, inner_width));
         }
         if dod.entries.iter().any(|entry| entry.check.is_some()) {
-            let (hint, color) = match uncheckable {
-                _ if *checks_running => (
-                    tr("the checks are running; accept once they are done"),
-                    yellow(),
-                ),
-                Some(why) => (*why, yellow()),
-                None => (
+            let (hint, color) = match (open_checks, uncheckable) {
+                (Some(state), _) => (tr(state), yellow()),
+                (None, Some(why)) => (*why, yellow()),
+                (None, None) => (
                     tr("accepting runs the checks not yet passed on this commit"),
                     muted_text(),
                 ),
@@ -763,7 +761,7 @@ pub(super) fn draw_dependencies(
     }
     let state_of = |item: &Item| match item.archived_at {
         Some(_) => tr("Archived"),
-        None => status_label(item.status),
+        None => status_label(item.column()),
     };
     let widest = |text: &dyn Fn(&Item) -> usize| picker.items.iter().map(text).max().unwrap_or(0);
     let key_width = widest(&|item| Span::raw(&item.key).width());

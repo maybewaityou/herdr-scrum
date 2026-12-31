@@ -11,7 +11,7 @@ use super::{live_connection, saved_progress};
 use crate::config::Config;
 use crate::domain::{
     BlockedBy, Board, EventKind, GoalOutcome, Item, ItemEvent, Message, Sprint, SprintState,
-    Status, Wording,
+    Status, WaitsInHistory, Wording,
 };
 use crate::store::{SprintCloseSummary, Store, StoreError};
 
@@ -211,7 +211,10 @@ pub fn wip_aging(
                 )
         })
         .map(|item| {
-            let since = entered_status(item, events.get(&item.id).map_or(&[], Vec::as_slice));
+            let since = match item.agent_wait() {
+                Some(wait) => wait.since.clone(),
+                None => entered_status(item, events.get(&item.id).map_or(&[], Vec::as_slice)),
+            };
             let age_hours = since
                 .parse::<Timestamp>()
                 .map(|at| (now.as_second() - at.as_second()) / 3600)
@@ -220,7 +223,7 @@ pub fn wip_aging(
             AgingItem {
                 key: item.key.clone(),
                 title: item.title.clone(),
-                status: item.status,
+                status: item.column(),
                 since,
                 age_hours,
                 stale: age_hours >= threshold_hours,
@@ -272,7 +275,8 @@ pub struct StageTime {
 }
 
 /// The time `items` spent in each stage between `from` and `until`. A stage
-/// without any item is included, with nothing in it.
+/// without any item is included, with nothing in it. An item whose agent is Waiting
+/// for Approval in Review has not left that stage.
 pub fn stage_times<'a>(
     items: impl IntoIterator<Item = &'a Item>,
     events: &HashMap<i64, Vec<ItemEvent>>,
@@ -341,7 +345,7 @@ pub fn stage_times<'a>(
 // Impediments
 // ---------------------------------------------------------------------------
 
-/// One stretch of time an item spent Blocked.
+/// One stretch of time an item spent in the Blocked column.
 #[derive(Debug, Clone, Serialize)]
 pub struct Impediment {
     pub key: String,
@@ -375,11 +379,24 @@ pub fn impediments(
         };
         let mut open: Option<&ItemEvent> = None;
         let mut escalations = 0;
+        let mut waits = WaitsInHistory::default();
         for event in item_events {
-            let enters = event.to_status == Some(Status::Blocked)
-                && event.from_status != Some(Status::Blocked);
+            let waited = waits.any();
+            waits.follow(event);
+            let is_blocked = event.to_status == Some(Status::Blocked);
+            // The human can block an item while an agent waits in Review. That is about
+            // something else.
+            if is_blocked
+                && waited
+                && let Some(start) = open.take()
+            {
+                found.push(period(item, start, Some(event), now, escalations));
+            }
+            let enters =
+                is_blocked && event.from_status != Some(Status::Blocked) || !waited && waits.any();
             let leaves = event.from_status == Some(Status::Blocked)
-                && event.to_status.is_some_and(|to| to != Status::Blocked);
+                && event.to_status.is_some_and(|to| to != Status::Blocked)
+                || waited && !waits.any();
             if enters {
                 open = Some(event);
                 escalations = 0;
@@ -410,7 +427,7 @@ fn period(
     escalations: u32,
 ) -> Impediment {
     let raised_by = match start.event_kind() {
-        Some(EventKind::AgentSync) => BlockedBy::Agent.as_str(),
+        Some(EventKind::AgentSync | EventKind::AgentWaiting) => BlockedBy::Agent.as_str(),
         _ => BlockedBy::Human.as_str(),
     };
     let end_at = end
@@ -460,7 +477,8 @@ fn resolution(event: &ItemEvent) -> Option<String> {
 
 /// Why an item was blocked. If its agent waited for an approval, the sync wrote that.
 pub fn block_reason(reason: &str, words: Wording) -> String {
-    match EventKind::AgentSync.read_note(reason) {
+    let kinds = [EventKind::AgentSync, EventKind::AgentWaiting];
+    match kinds.into_iter().find_map(|kind| kind.read_note(reason)) {
         Some(note) => words.message(&note),
         None => reason.to_string(),
     }
@@ -516,6 +534,7 @@ pub fn render_impediments_markdown(title: &str, impediments: &[Impediment]) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::AgentRole;
 
     fn event(
         id: i64,
@@ -607,6 +626,65 @@ mod tests {
         assert_eq!(windowed.len(), 1);
         let markdown = render_impediments_markdown("s1", &found);
         assert!(markdown.contains("1 still open"), "{markdown}");
+    }
+
+    /// The status of the item does not change, so only the other events tell.
+    #[test]
+    fn impediments_have_the_waits_of_agents_in_review() {
+        let waits = |id, at: &str, role: AgentRole, waits: bool| {
+            let (kind, template) = match waits {
+                true => ("agent_waiting", role.waiting()),
+                false => ("agent_wait_over", role.wait_over()),
+            };
+            let note = Message::new(template, ["scrum-s-1".to_string()]).to_string();
+            event(id, at, kind, None, None, Some(&note))
+        };
+        let (reviewer, developer) = (AgentRole::Reviewer, AgentRole::Developer);
+        let events = HashMap::from([(
+            1,
+            vec![
+                waits(1, "2026-12-01T00:00:00Z", reviewer, true),
+                waits(2, "2026-12-01T06:00:00Z", developer, true),
+                // Both have to have an answer.
+                waits(3, "2026-12-01T12:00:00Z", reviewer, false),
+                waits(4, "2026-12-02T00:00:00Z", developer, false),
+                waits(5, "2026-12-03T00:00:00Z", reviewer, true),
+                // It has answered with this.
+                event(
+                    6,
+                    "2026-12-03T02:00:00Z",
+                    "review_approved",
+                    None,
+                    None,
+                    None,
+                ),
+                waits(7, "2026-12-04T00:00:00Z", developer, true),
+                event(
+                    8,
+                    "2026-12-04T01:00:00Z",
+                    "blocked",
+                    Some(Status::Review),
+                    Some(Status::Blocked),
+                    Some("no key"),
+                ),
+            ],
+        )]);
+        let now: Timestamp = "2026-12-04T06:00:00Z".parse().unwrap();
+        let found = impediments(&[item(Status::Blocked)], &events, now, None, None);
+        let mut found: Vec<_> = found
+            .iter()
+            .map(|it| (&*it.from, it.hours, it.raised_by, it.to.is_some()))
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                ("2026-12-01T00:00:00Z", 24, "agent", true),
+                ("2026-12-03T00:00:00Z", 2, "agent", true),
+                ("2026-12-04T00:00:00Z", 1, "agent", true),
+                ("2026-12-04T01:00:00Z", 5, "human", false),
+            ]
+        );
     }
 
     #[test]

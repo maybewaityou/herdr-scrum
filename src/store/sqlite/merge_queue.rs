@@ -473,6 +473,42 @@ mod tests {
         assert!(again.is_starting() && again.id > waiting.id);
     }
 
+    /// The item is in Blocked for a while, but what was decided about it stays.
+    #[test]
+    fn an_item_keeps_its_place_while_its_developer_agent_waits() {
+        let mut store = store();
+        let board = board(&mut store);
+        let queue = queue(&mut store, board.id, 3);
+        let (second, accepted) = &queue[1];
+        store
+            .link_item(board.id, &second.key, None, Some("w9:p2"), None, None)
+            .expect("an agent of its own");
+        for (status, column) in [
+            (AgentStatus::Blocked, Status::Blocked),
+            (AgentStatus::Working, Status::Review),
+            (AgentStatus::Blocked, Status::Blocked),
+        ] {
+            let agent = [AgentStateUpdate {
+                pane_id: Some("w9:p2".to_string()),
+                agent_name: None,
+                status,
+            }];
+            store.apply_agent_states(board.id, &agent).expect("sync");
+            let now = store.get_item(board.id, &second.key).unwrap().unwrap();
+            assert_eq!(now.column(), column);
+            assert_eq!(ahead(&store, second), Some(1));
+            assert_eq!(keys(&store, board.id), [&*second.key, &*queue[2].0.key]);
+        }
+
+        // It is merged once it is its turn.
+        let (first, _) = &queue[0];
+        let merged = store.finish_finalize(board.id, &first.key, "token", None, None);
+        merged.expect("merge the first one");
+        assert!(store.claim_merge(accepted.id).unwrap());
+        let started = start(&mut store, second, accepted, None).expect("start");
+        assert_eq!(started.id, accepted.id);
+    }
+
     #[test]
     fn a_finalizer_that_needs_the_human_lets_the_others_pass() {
         for column in ["stopped_at", "waiting_since"] {

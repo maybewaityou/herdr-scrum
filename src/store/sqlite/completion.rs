@@ -9,14 +9,17 @@ use super::follow_ups::record_follow_ups;
 use super::goals::insert_dod_check;
 use super::items::query_item;
 use super::merge_queue::leave_queue;
+use super::rework_elsewhere::is_reported_meanwhile;
 use super::saved_progress::report_replaces_progress;
 use super::sent_progress::progress_is_reported;
 use super::transitions::move_in_tx;
 use super::turns::{mark_known, mark_own};
+use super::waiting::developer_waits;
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::ReceivedStep;
 use crate::domain::{
-    Completion, DodCheckResult, EventKind, FollowUpSource, Item, NewMessage, Status, event_note,
+    AgentStatus, Completion, DodCheckResult, EventKind, FollowUpSource, Item, NewMessage, Status,
+    event_note,
 };
 
 /// What a Completion Report says. A summary alone is one as well.
@@ -88,6 +91,9 @@ fn record_report(
     if item.status != Status::Review {
         let (board_id, kind) = (item.board_id, EventKind::Moved);
         move_in_tx(tx, board_id, &item.key, Status::Review, kind)?;
+    } else if by_agent {
+        // It may have needed approval for this, and got as far as running the command.
+        developer_waits(tx, item, false, AgentStatus::Working.as_str(), None)?;
     }
     // Whoever accepted it did not know of this report.
     if leave_queue(tx, item.id, event_note::REPORTED_AGAIN)? {
@@ -230,6 +236,7 @@ impl Store {
                 params![dispatch, message.payload["commit"].as_str()],
             )?;
             progress_is_reported(&handling.0, dispatch, message.payload["commit"].as_str())?;
+            is_reported_meanwhile(&handling.0, dispatch)?;
             let by_agent = is_own_agent(&item, caller_pane);
             record_report(&handling.0, &item, summary.into(), by_agent)?;
             handling.send(message)?;

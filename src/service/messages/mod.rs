@@ -80,13 +80,16 @@ pub(super) trait Handler {
 
     /// The file that has to come before `message` can take effect is gone for good, so that will
     /// never happen, `why` says which. The Main Machine may wait for an answer all the same.
+    ///
+    /// [`Outcome::Done`] says that the human has to know. It is something else if the message
+    /// would not have had an effect with its file either, or if that is not known yet.
     fn has_lost_its_file(
         &self,
         _message: &Incoming,
         _why: &str,
         _handling: &Handling<'_>,
-    ) -> Result<(), StoreError> {
-        Ok(())
+    ) -> Result<Outcome, StoreError> {
+        Ok(Outcome::Done)
     }
 
     /// Have other processes do what handled messages have left to do. This must not wait for
@@ -578,12 +581,23 @@ impl<'a> Exchange<'a> {
             // It will never come. Nothing else about the item has to wait for that.
             let text = format!("{what} from {from} has no effect: the hub has lost its file");
             let why = "the hub has lost the file with the commits";
-            store.handle_message(&message.id, |handling| {
-                self.handler.has_lost_its_file(message, why, handling)?;
-                Ok(Outcome::Problem(text.clone()))
+            let outcome = store.handle_message(&message.id, |handling| {
+                let outcome = self.handler.has_lost_its_file(message, why, handling)?;
+                Ok(match outcome {
+                    Outcome::Done => Outcome::Problem(text.clone()),
+                    outcome => outcome,
+                })
             })?;
-            if message.kind != PROGRESS {
-                self.tell(&text);
+            match outcome {
+                Some(Outcome::Problem(_)) if message.kind != PROGRESS => self.tell(&text),
+                Some(Outcome::Later(why)) => {
+                    let text = format!("{what} from {from} has to wait: {why}");
+                    let before = message.problem.as_ref();
+                    let problem = Failure::after(before, Timestamp::now(), text, true);
+                    store.message_has_to_wait(&message.id, &problem)?;
+                }
+                // It may have been dealt with while its file was on its way.
+                _ => {}
             }
             return Ok(());
         }

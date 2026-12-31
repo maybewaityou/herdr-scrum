@@ -322,7 +322,7 @@ pub struct SwimlaneView {
 impl SwimlaneView {
     /// Whether there is a column for this item.
     pub fn has_column_for(item: &Item) -> bool {
-        item.archived_at.is_none() && Status::BOARD.contains(&item.status)
+        item.archived_at.is_none() && Status::BOARD.contains(&item.column())
     }
 
     /// The next way to group the items. That by machine is left out if none of them is
@@ -550,6 +550,9 @@ pub struct BoardView {
     /// Latest check round per item id, open or finished. Only items in Review
     /// have one.
     pub checks: HashMap<i64, CheckRound>,
+    /// How many runs of checks come before the one that accepts an item, per item id, while
+    /// that waits for its turn in the Check Queue.
+    pub acceptances_ahead: HashMap<i64, u32>,
     /// Automatic Review per item id. Only items in Review have one; see
     /// [`Self::auto_review`].
     pub auto_reviews: HashMap<i64, AutoReview>,
@@ -1027,10 +1030,39 @@ impl BoardView {
         checks.map(|round| &round.requested_at)
     }
 
-    /// Since when the current step of an item goes on: the merge or the wait for it, the
-    /// review or the checks that are under way, or else its status.
-    fn step_since(&self, item_id: i64) -> Option<Timestamp> {
+    /// How many runs of checks come before that of an item, if that waits for its turn.
+    pub fn checks_ahead(&self, item_id: i64) -> Option<u32> {
+        let round = self.checks.get(&item_id).and_then(|round| round.ahead);
+        round.or_else(|| self.acceptances_ahead.get(&item_id).copied())
+    }
+
+    /// What the human has to know about the checks of an item before they accept it, if these
+    /// run or wait for their turn.
+    pub fn open_checks(&self, item_id: i64) -> Option<&'static str> {
+        let round = self.checks.get(&item_id)?;
+        if round.ahead.is_some() {
+            Some("the checks are waiting for their turn; accept once they are done")
+        } else if round.state == CheckState::Running {
+            Some("the checks are running; accept once they are done")
+        } else {
+            None
+        }
+    }
+
+    /// Since when one of the agents of an item is Waiting for Approval in Review.
+    fn waiting_since(&self, item: &Item) -> Option<Timestamp> {
+        item.agent_wait()?.since.parse().ok()
+    }
+
+    /// Since when the current step of an item goes on: the wait for an answer to one of its
+    /// agents, the merge or the wait for it, the review or the checks that are under way, or
+    /// else its status.
+    fn step_since(&self, item: &Item) -> Option<Timestamp> {
+        let item_id = item.id;
         let status_since = *self.status_since.get(&item_id)?;
+        if let Some(since) = self.waiting_since(item) {
+            return Some(since);
+        }
         let finalize = self.finalize(item_id).filter(|round| round.is_open());
         let requested_at = finalize
             .map(|round| &round.requested_at)
@@ -1059,7 +1091,7 @@ impl BoardView {
 
     /// Where an item in Review belongs now.
     fn review_place(&self, item: &Item) -> ReviewPlace {
-        // As long as a Finalizer is Waiting for Approval, others are merged.
+        // One whose agent is Waiting for Approval is not in this column.
         let needs_human = self.your_turns.contains(&item.key);
         let merge = self.finalize(item.id).filter(|round| round.is_open());
         if let Some(round) = merge.filter(|_| !needs_human) {
@@ -1112,6 +1144,7 @@ impl BoardView {
     fn lasting_place(&self, item: &Item) -> LastingPlace {
         // Without a time it has only just come, and that has not been read yet.
         let since = self.status_since.get(&item.id).copied();
+        let since = self.waiting_since(item).or(since);
         let since = since.unwrap_or(Timestamp::MAX);
         // Not `turns`, for the same reason as in Review.
         if self.your_turns.contains(&item.key) {
@@ -1123,7 +1156,7 @@ impl BoardView {
 
     /// Where an item belongs now, if its column has places.
     fn place(&self, item: &Item) -> Option<Place> {
-        Some(match item.status {
+        Some(match item.column() {
             Status::Ready => Place::Ready(self.ready_place(item)),
             Status::InProgress | Status::Blocked => Place::Lasting(self.lasting_place(item)),
             Status::Review => Place::Review(self.review_place(item)),
@@ -1151,7 +1184,7 @@ impl BoardView {
     /// For how long the current step of an item has gone on. `None` if it is not In
     /// Progress, Blocked or in Review.
     pub fn lasted(&self, item: &Item) -> Option<Lasted> {
-        let since = self.step_since(item.id)?;
+        let since = self.step_since(item)?;
         Some(Lasted::between(since, self.now))
     }
 
@@ -1179,8 +1212,8 @@ impl BoardView {
                 };
                 shown(before) != shown(now)
             })
-            || self.status_since.keys().any(|id| {
-                let since = self.step_since(*id);
+            || self.items.iter().any(|item| {
+                let since = self.step_since(item);
                 since.is_some_and(|since| {
                     Lasted::between(since, before) != Lasted::between(since, now)
                 })
@@ -1400,7 +1433,7 @@ impl BoardView {
     /// own. Where that makes no difference, the order of the store remains.
     pub(super) fn items_of(&self, column: BoardColumn) -> Vec<&Item> {
         let is_in_column = |item: &&Item| match column {
-            BoardColumn::Status(status) => item.archived_at.is_none() && item.status == status,
+            BoardColumn::Status(status) => item.archived_at.is_none() && item.column() == status,
             BoardColumn::Archived => item.archived_at.is_some(),
         };
         let mut items: Vec<&Item> = self.items.iter().filter(is_in_column).collect();

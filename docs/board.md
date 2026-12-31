@@ -85,13 +85,14 @@ From top to bottom, the columns have:
 - **In Progress** and **Blocked**: what is [your turn](#your-turn), then the rest, each with the
   item on top that has been in the column longest.
 - **Review**: the item that is [being merged](review-and-merge.md#one-merge-at-a-time), what is
-  your turn, the merge queue with the next one first, what is being checked or reviewed with the
-  one that began first on top, and then the rest by priority.
+  your turn, the merge queue with the next one first, what is being checked or reviewed, or waits for
+  its checks, with the one that began first on top, and then the rest by priority.
 - **Done**: the items completed last on top.
 
 An item that is returned from Review comes to the end of In Progress, because it counts from its
 return. A card moves by itself as soon as its state changes, and the selection stays on the same
-item. So the item that is being merged is always the first one in Review.
+item. While an agent waits for an answer from you, the card is in Blocked, [also from
+Review](working-with-agents.md#when-an-agent-waits-for-you-in-review). So the item that is being merged is always the first one in Review.
 
 `[` and `]` move an item in Backlog. In Ready they move one whose start failed among the others
 that are your turn, and one that is not queued among the others that are not. In In Progress,
@@ -165,7 +166,9 @@ linked with `item link` or started by an older version, so it only knows what He
 as long as the pane is there. After the name comes what the agent is doing, if that is known. The
 colour stands for that as well: green for `working`, yellow for `blocked`, which waits for you,
 and for `checking`, which [waits for the
-checks](working-with-agents.md#how-an-item-follows-its-agent), and grey for the rest. While a review goes on, a line such as `π pi · reviewing` names the agent
+checks](working-with-agents.md#how-an-item-follows-its-agent), and grey for the rest. If the checks
+have to wait, a line such as `check queue · 2 ahead` says [how many come
+first](review-and-merge.md#check-queue). While a review goes on, a line such as `π pi · reviewing` names the agent
 that reviews, which can be of another kind. In a narrow column the name and the status each have
 a line of their own.
 
@@ -209,7 +212,7 @@ an item that has waited for a day stand out. It counts from the last change of t
 or from the start of the checks, the review or the merge while one of them is under way. For
 an item that [waits to be merged](review-and-merge.md#one-merge-at-a-time) it counts from
 when it was accepted.
-It goes on by itself.
+While an agent waits for you, it says for how long. It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
 time is left out, and then the points. `diff: +1310 -366` becomes `diff: +1310-366`, then
