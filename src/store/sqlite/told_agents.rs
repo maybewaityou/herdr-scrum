@@ -412,6 +412,7 @@ impl Store {
 mod tests {
     use super::*;
 
+    use crate::domain::dispatch::DispatchEnd;
     use crate::domain::{AgentRole, AgentStatus, Automation, Board, Outgoing};
     use crate::store::IncomingReport;
     use crate::store::sqlite::test_support::*;
@@ -498,6 +499,30 @@ mod tests {
         sync(&mut store, &board, Some("done"));
         assert!(!sync(&mut store, &board, Some("idle")));
         assert_eq!(told(&store, &dispatch).len(), expected.len() + 1);
+    }
+
+    /// It has reported, and goes on all the same. The human is told on the Main Machine.
+    #[test]
+    fn an_agent_that_waits_in_review_is_told_as_well() {
+        let (mut store, board, dispatch) = mini();
+        let key = &dispatch.key;
+        let report = store.report_completion(board.id, key, "done", Some(test_dispatch::PANE));
+        report.expect("report");
+        store
+            .conn
+            .execute("DELETE FROM outgoing_message", [])
+            .unwrap();
+        for (agent, column) in [
+            ("blocked", Status::Blocked),
+            ("working", Status::Review),
+            ("blocked", Status::Blocked),
+        ] {
+            assert!(sync(&mut store, &board, Some(agent)));
+            assert_eq!(told(&store, &dispatch).pop(), Some(status(agent)));
+            let item = item(&store, &board, key);
+            assert_eq!((item.status, item.column()), (Status::Review, column));
+            assert!(store.undecided_waits(board.id).unwrap().is_empty());
+        }
     }
 
     #[test]
@@ -928,6 +953,20 @@ mod tests {
         let item = item(&store, &board, &key);
         assert_eq!((item.status, item.agent_wait()), (Status::Blocked, None));
         assert_eq!(item.blocked_by, Some(BlockedBy::Human));
+    }
+
+    #[test]
+    fn an_agent_does_not_wait_any_more_once_its_dispatch_is_over() {
+        let (mut store, board, id, key) = mac();
+        store.move_item(board.id, &key, Status::Review).unwrap();
+        hear(&mut store, id, Agent(Blocked), 1);
+        assert_eq!(item(&store, &board, &key).column(), Status::Blocked);
+        let dispatch = store.open_dispatch(id).unwrap().expect("a dispatch");
+        let ended = store.in_one_transaction(|handling| {
+            handling.end_dispatch(&dispatch.id, &DispatchEnd::Withdrawn)
+        });
+        ended.expect("end it");
+        assert_eq!(item(&store, &board, &key).column(), Status::Review);
     }
 
     /// The report has come before the message that the agent goes on.

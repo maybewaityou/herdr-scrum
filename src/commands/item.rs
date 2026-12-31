@@ -1899,6 +1899,7 @@ fn standing(wait: &AgentWait, key: &str) -> String {
     let there = wait.machine.as_ref().map(|name| format!(" on {name}"));
     let since = wait.since.parse::<Timestamp>().ok();
     let lasted = since.map(|since| Timestamp::now().duration_since(since));
+    let lasted = lasted.filter(|lasted| lasted.as_mins() > 0);
     let lasted = lasted.map(|lasted| format!(" for {}", format_lasted(lasted)));
     format!(
         "{who}{}{}; answer it in Herdr (`item focus {key}`), and the item is in Review again",
