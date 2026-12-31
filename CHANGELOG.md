@@ -583,7 +583,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and only counted as your turn. `item list --status`, `item show`, `standup`, the reports and
   `--json` say the same, with the agent in `waiting`; a script that reads `status` gets `blocked`
   meanwhile. Without the Facilitator, `[notifications] enabled` now also tells you at once, and
-  once, that a Reviewer or Finalizer waits; before, nobody did. The database moves to schema v60.
+  once, that a Reviewer or Finalizer waits; before, nobody did. The database moves to schema v61.
 - `standup`, its `--json` and `t` on the board name the Machine of an item that another
   Machine works on, such as `Blocked (on mini)`, in both languages. Items worked on here
   say nothing; `machine` in `--json` is `null` for them.

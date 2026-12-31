@@ -684,7 +684,7 @@ mod tests {
                 "UPDATE dispatch SET agent_status = '{status}',
                                      agent_status_at = '2026-12-01T10:00:00.5Z';
                  ALTER TABLE item DROP COLUMN agent_waiting_since;
-                 PRAGMA user_version = 59;"
+                 PRAGMA user_version = 60;"
             );
             store.conn.execute_batch(&as_before).expect("an old one");
             migrations::migrate(&store.conn).expect("upgrade");
