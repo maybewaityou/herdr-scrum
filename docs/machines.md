@@ -561,8 +561,9 @@ herdr-scrum item start S-20 S-21 S-22 --queue             # each where it is ass
 herdr-scrum item start S-21 S-22 --on mini --queue        # assigns them to mini first
 ```
 
-An item is sent once everything it depends on is Done, its machine is online, and that machine
-has room. It begins at the commit that the base branch here is at by then, so its worktree there
+An item is sent once everything it depends on is Done and
+[merged](working-with-agents.md#items-that-start-by-themselves), its machine is online, and that
+machine has room. It begins at the commit that the base branch here is at by then, so its worktree there
 has the merged work it depends on, wherever that was done.
 
 - **Room** is counted for [each machine by itself](sprints.md#capacity-and-wip-limits). An item

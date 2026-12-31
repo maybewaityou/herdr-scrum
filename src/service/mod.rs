@@ -78,6 +78,7 @@ mod steps;
 pub mod sync;
 pub mod take_back;
 pub mod tips;
+mod unmerged;
 mod unsaved;
 pub(crate) mod warnings;
 pub mod watch;
