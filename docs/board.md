@@ -154,9 +154,11 @@ The details always say whether the machine is online.
 In In Progress, Blocked and Review, a card names the kind of agent that works on the item:
 `✳` claude, `⬡` codex, `π` pi, `Ω` omp, `✦` gemini and agy, and `◇` any other. The name is that
 of the agent that was started last, also once its pane is closed, and on [another
-machine](machines.md#open-a-board-on-another-machine) that shows the board. For an item at
-another machine it is the agent that you dispatched it with. The board has no record of an agent
-that was linked with `item link` or started by an older version, so it only knows what Herdr says
+machine](machines.md#open-a-board-on-another-machine) that shows the board. In Review it also
+stays once the item has no link to that agent any more, for example because you returned the item
+and the new agent did not start; the details then call it the `last agent`. For an item at another
+machine it is the agent that you dispatched it with. The board has no record of an agent that was
+linked with `item link` or started by an older version, so it only knows what Herdr says
 as long as the pane is there. After the name comes what the agent is doing, if that is known. The
 colour stands for that as well: green for `working`, yellow for `blocked`, which waits for you,
 and grey for the rest. While a review goes on, a line such as `π pi · reviewing` names the agent

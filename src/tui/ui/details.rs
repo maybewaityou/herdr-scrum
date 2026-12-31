@@ -230,12 +230,8 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(chosen) = chosen_text(view, item.id) {
             lines.extend(field("machine", &chosen, plain));
         }
-        if item.workspace_id.is_some()
-            || item.tab_id.is_some()
-            || item.pane_id.is_some()
-            || item.agent_name.is_some()
-        {
-            lines.extend(field("link", &link_text(view, item), plain));
+        if let Some((label, text)) = agent_text(view, item) {
+            lines.extend(field(label, &text, plain));
         }
         if let Some(base) = &item.base_branch {
             lines.extend(field("base branch", base, plain));
@@ -471,12 +467,8 @@ pub(super) fn draw_item_detail(
     if let Some(chosen) = chosen_text(view, item.id) {
         lines.extend(field("machine", &chosen));
     }
-    if item.workspace_id.is_some()
-        || item.tab_id.is_some()
-        || item.pane_id.is_some()
-        || item.agent_name.is_some()
-    {
-        lines.extend(field("link", &link_text(view, item)));
+    if let Some((label, text)) = agent_text(view, item) {
+        lines.extend(field(label, &text));
     }
     if let Some(base) = &item.base_branch {
         lines.extend(field("base branch", base));
@@ -728,10 +720,24 @@ fn detail_field(label: &'static str, value: &str, width: usize) -> Vec<Line<'sta
     hanging(label, blank, value, Style::default(), width)
 }
 
-/// Where the agent of an item is, of what kind it is and how it is doing.
-fn link_text(view: &BoardView, item: &Item) -> String {
+/// The label and the text about the agent of an item. Without a link, there is only the kind of
+/// the one whose work is in Review.
+fn agent_text(view: &BoardView, item: &Item) -> Option<(&'static str, String)> {
     let kind = view.agent_kinds.developers.get(&item.id);
     let kind = kind.map(|kind| format!("{}{kind}", agent_mark(kind)));
+    let is_linked = item.workspace_id.is_some()
+        || item.tab_id.is_some()
+        || item.pane_id.is_some()
+        || item.agent_name.is_some();
+    if is_linked {
+        return Some(("link", link_text(view, item, kind)));
+    }
+    let kind = kind.filter(|_| item.status == Status::Review)?;
+    Some(("last agent", kind))
+}
+
+/// Where the agent of an item is, of what `kind` it is and how it is doing.
+fn link_text(view: &BoardView, item: &Item, kind: Option<String>) -> String {
     let status = view.agent_status.get(&item.id);
     let status = status.map(|status| agent_status_label(status).to_string());
     let known: Vec<String> = kind.into_iter().chain(status).collect();
@@ -1386,6 +1392,43 @@ mod tests {
                 assert!(!squeeze(shown).contains("收尾中"), "{shown}");
             }
         }
+    }
+
+    #[test]
+    fn an_item_in_review_without_a_link_names_its_last_agent_in_both_detail_views() {
+        let mut view = sample_view();
+        view.agent_kinds.developers.insert(1, "claude".to_string());
+        let item = &mut view.items[0];
+        (item.workspace_id, item.tab_id) = (None, None);
+        (item.pane_id, item.agent_name) = (None, None);
+        for (status, column, locale, expected) in [
+            (Status::Review, 4, Locale::En, Some("last agent ✳ claude")),
+            (Status::Review, 4, Locale::Zh, Some("上一个 Agent ✳ claude")),
+            // Nobody works on it.
+            (Status::InProgress, 2, Locale::En, None),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            view.items[0].status = status;
+            view.selected_col = column;
+            view.item_detail = None;
+            let rows = panel(&view).concat();
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 60);
+            let squeeze = |text: &str| text.replace([' ', ':', '：'], "");
+            for shown in [&rows, &overlay] {
+                match expected {
+                    Some(text) => assert!(squeeze(shown).contains(&squeeze(text)), "{shown}"),
+                    None => assert!(!shown.contains("last agent"), "{shown}"),
+                }
+                // There is no agent to go to.
+                assert!(!shown.contains("pane="), "{shown}");
+            }
+        }
+        TEST_LOCALE.set(None);
     }
 
     #[test]

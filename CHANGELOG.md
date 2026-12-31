@@ -537,9 +537,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   mark of its own, and what it is doing, such as `✳ claude · working`. The colour stands for the
   status. The kind is recorded when the agent is started, so it stays after the pane is closed
   and is there on other machines that show the board; for an item at another machine it is the one
-  that you dispatched it with. For agents that were linked by hand or started before the update, it
-  is what Herdr says. While a review goes on, its line names the reviewing agent, such as `π pi ·
-  reviewing`. The details name the kind as well.
+  that you dispatched it with. It also stays when you return an item from Review and the new agent
+  does not start: the details then call it the `last agent`. For agents that were linked by hand or
+  started before the update, it is what Herdr says. While a review goes on, its line names the
+  reviewing agent, such as `π pi · reviewing`. The details name the kind as well.
 - A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
   on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
   them in the background, and only again once the branch or its Base Branch has moved.
