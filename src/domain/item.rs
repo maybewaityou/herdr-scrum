@@ -176,6 +176,11 @@ impl Item {
     pub fn is_being_worked_on(&self) -> bool {
         self.archived_at.is_none() && matches!(self.status, Status::InProgress | Status::Blocked)
     }
+
+    /// Whether it is in the Review column.
+    pub fn is_in_review(&self) -> bool {
+        self.archived_at.is_none() && self.status == Status::Review
+    }
 }
 
 #[derive(Debug, Clone)]

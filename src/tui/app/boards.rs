@@ -10,6 +10,7 @@ use std::sync::mpsc;
 use anyhow::Context;
 use crossterm::event::KeyCode;
 
+use super::changes::Counting;
 use super::view::{BoardList, BoardView, ListedBoard};
 use super::{App, KeyAction};
 use crate::store::{Store, StoreError};
@@ -185,6 +186,7 @@ impl App {
         // What its workers still come to must not reach the view any more.
         (self.start_tx, self.start_rx) = mpsc::channel();
         (self.planner_tx, self.planner_rx) = mpsc::channel();
+        self.counting = Counting::default();
         self.has_lost_board = true;
         true
     }

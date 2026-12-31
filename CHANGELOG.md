@@ -540,6 +540,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   that you dispatched it with. For agents that were linked by hand or started before the update, it
   is what Herdr says. While a review goes on, its line names the reviewing agent, such as `π pi ·
   reviewing`. The details name the kind as well.
+- A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
+  on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
+  them in the background, and only again once the branch or its Base Branch has moved.
 
 ### Changed
 

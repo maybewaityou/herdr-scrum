@@ -507,14 +507,47 @@ fn card_lines(
         let (text, color) = chosen_on_card(view, queued)?;
         Some((MACHINE_MARK, text, color))
     });
-    let states = card_states(view, item, width.saturating_sub(indent.len()));
-    for (mark, text, color) in machine.into_iter().chain(states) {
+    let state = |(mark, text, color): (&str, String, Color)| {
         let style = style.fg(color);
         let first = Span::styled(format!("{indent}{mark}"), style);
         let further = Span::styled(" ".repeat(first.width()), style);
-        lines.extend(hanging(first, further, &text, style, width));
-    }
+        hanging(first, further, &text, style, width)
+    };
+    let room = width.saturating_sub(indent.len());
+    let states = machine.into_iter().chain(card_states(view, item, room));
+    lines.extend(states.flat_map(state));
+    let indent = Span::styled(indent, style);
+    lines.extend(card_changes(view, item, indent, style, width));
+    lines.extend(card_rounds(view, item, room).into_iter().flat_map(state));
     lines
+}
+
+/// How much an item in Review changes, such as `+131 -36`, behind `indent`.
+fn card_changes(
+    view: &BoardView,
+    item: &Item,
+    indent: Span<'static>,
+    style: Style,
+    width: usize,
+) -> Option<Line<'static>> {
+    let changes = view.changes_of(item)?;
+    let lines = [changes.added, changes.removed];
+    let rounded = lines.map(|lines| match lines {
+        ..1000 => lines.to_string(),
+        _ => format!("{}k", (lines + 500) / 1000),
+    });
+    let exact = lines.map(|lines| lines.to_string());
+    // As in the heading, a narrow column gets a shorter form, never a part of a number.
+    let forms = [(&exact, " "), (&exact, ""), (&rounded, "")];
+    let mut forms = forms.into_iter().map(|([added, removed], between)| {
+        Line::from(vec![
+            indent.clone(),
+            Span::styled(format!("+{added}"), style.fg(green())),
+            Span::styled(between, style),
+            Span::styled(format!("-{removed}"), style.fg(red())),
+        ])
+    });
+    forms.find(|line| line.width() <= width)
 }
 
 /// The first line of a card: its key, its marks, its points and priority, and for how
@@ -621,9 +654,9 @@ fn agent_lines(
     Some(lines)
 }
 
-/// What a card says below its title: a mark, the text and its colour. What needs
-/// the human comes first, where a long card is least likely to be cut off. `room` is what a
-/// line has for all of that.
+/// What a card says below its title, down to how its agent is doing: a mark, the text and
+/// its colour. What needs the human comes first, where a long card is least likely to be
+/// cut off. `room` is what a line has for all of that.
 fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
     const WARNING: &str = "⚠ ";
     let mut states = Vec::new();
@@ -679,6 +712,13 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
         (None, Some(status)) => states.push(("● ", agent_status_label(status).to_string(), color)),
         (None, None) => {}
     }
+    states
+}
+
+/// What a card says at its end, in the same form: the checks, the review, the merge and the
+/// dates.
+fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
+    let mut states = Vec::new();
 
     // A verdict describes the Review column, not the item forever. Once the
     // item leaves Review (changes requested, blocked, accepted, cancelled) the
@@ -753,6 +793,7 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
         let text = tr(round.state.label()).to_string();
         states.push(("", text, check_color(round.state)));
     }
+    let auto_review = view.auto_review(item);
     if let Some(review) = auto_review.filter(|review| review.needs_process()) {
         states.push(("", tr(review.step.label()).to_string(), yellow()));
     }
@@ -1956,6 +1997,59 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_card_in_review_says_how_much_its_item_changes() {
+        let mut view = two_cards();
+        view.changes.insert(1, changes(131, 36));
+        let is_shown = |view: &BoardView| card(view).iter().any(|line| line.contains('+'));
+        for status in Status::ALL {
+            view.items[0].status = status;
+            view.show_cancelled = true;
+            assert_eq!(is_shown(&view), status == Status::Review, "{status}");
+        }
+        view.items[0].status = Status::Review;
+        view.checks
+            .insert(1, check_round(CheckState::Passed, "2026-12-26T00:00:00Z"));
+        assert_eq!(
+            states(&view),
+            ["    ● working", "    +131 -36", "    checks passed"]
+        );
+        in_every_theme(|theme| {
+            let lines = card_lines(&view, 4, 0, &view.items[0], 60);
+            let line = lines.iter().find(|line| line.to_string().contains('+'));
+            let spans = line.expect("the changes").spans.iter();
+            let colors = spans.map(|span| (span.content.trim(), span.style.fg));
+            let colors: Vec<_> = colors.filter(|(text, _)| !text.is_empty()).collect();
+            let expected = [("+131", Some(green())), ("-36", Some(red()))];
+            assert_eq!(colors, expected, "{theme}");
+        });
+        // Nothing is known about it, for example because it has no branch.
+        view.changes.clear();
+        assert!(!is_shown(&view));
+    }
+
+    #[test]
+    fn the_changes_on_a_card_get_shorter_but_never_cut_a_number() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        for (lines, width, shown) in [
+            ((0, 0), 11, Some("  +0 -0")),
+            ((131, 36), 14, Some("    +131 -36")),
+            ((131, 36), 11, Some("  +131 -36")),
+            ((1310, 366), 14, Some("    +1310 -366")),
+            ((1310, 366), 11, Some("  +1310-366")),
+            ((1310, 1366), 11, Some("  +1k-1k")),
+            ((12_500, 999), 11, Some("  +13k-999")),
+            ((12_500, 999), 8, None),
+        ] {
+            view.changes.insert(1, changes(lines.0, lines.1));
+            let card = card_lines(&view, 4, 0, &view.items[0], width);
+            let mut card = card.iter().map(Line::to_string);
+            let line = card.find(|line| line.contains('+'));
+            assert_eq!(line.as_deref(), shown, "{lines:?} in {width}");
+        }
+    }
+
+    #[test]
     fn a_card_says_when_its_agent_stopped_without_a_report() {
         let mut view = sample_view();
         view.items[0].status = Status::Review;
@@ -2817,6 +2911,7 @@ pub(super) mod tests {
             ..pending_finalize(1)
         };
         view.finalizes.insert(1, failed);
+        view.changes.insert(1, changes(131, 36));
         view
     }
 
@@ -2832,6 +2927,7 @@ pub(super) mod tests {
                 "    ⚠ no report",
                 "    ⚠ not ready",
                 "    ● working",
+                "    +131 -36",
                 "    agent rejected",
                 "    finalize failed",
                 "    due 2020-01-15 overdue",

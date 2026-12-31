@@ -157,7 +157,7 @@ impl Busy {
 }
 
 /// Open the board in the clone on `mini`, as the shortcut does.
-fn open_here(both: &Joining, config: Config) -> App {
+pub(super) fn open_here(both: &Joining, config: Config) -> App {
     let path = both.mini.dir.path().join("scrum.db");
     let store = Store::open(&path).expect("open");
     let own = store.board_by_id(both.joined.board_id).expect("look up");
