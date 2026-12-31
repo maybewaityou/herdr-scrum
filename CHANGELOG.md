@@ -864,6 +864,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On a board that another machine shares, `f` and `item focus` now jump to the agent of an item
+  that this computer received; if its agent has exited, they try its tab, workspace and worktree
+  as on the main machine. For an item worked on by the main machine or a third machine, including
+  one in review or merge, they say on which machine the agent is instead of using the Herdr ids
+  recorded in the copy, which may mean another pane, tab or workspace here.
 - An agent that runs `item check` and had to get approval for it no longer leaves the badges
   of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
   found nothing to change and left the badges as they were; the command now refreshes them

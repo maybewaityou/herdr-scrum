@@ -465,7 +465,11 @@ impl App {
 
     /// Go to whoever works on an item, and say where that was or why it did not work.
     pub(super) fn focus_item(&mut self, key: &str) {
-        match focus_item(&self.store, &Herdr::new(), &self.board, key) {
+        let result = {
+            let copy = self.copy_here();
+            focus_item(&self.store, &Herdr::new(), &self.board, key, copy.as_ref())
+        };
+        match result {
             Ok(focused) => self.view.info(StatusText::from(&focused.message())),
             Err(FocusError::Nowhere(reason)) => {
                 self.view.error(StatusText::from(&reason.message()));

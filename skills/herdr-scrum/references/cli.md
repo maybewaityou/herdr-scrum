@@ -414,6 +414,10 @@ if needed.
 - If the agent works on another machine, it also exits with status 1, and says on which one and
   what to run there: ``the agent of S-1 is on mini; run `herdr agent focus scrum-demo-s-1`
   there``.
+- On a joined board, it follows an item dispatched to this computer to its agent here, or to
+  its tab, workspace or worktree. For an item worked on by the main machine or a third machine,
+  including one in review or merge, it exits with status 1 and says on which machine the agent
+  is, never using the Herdr ids recorded in the copy.
 - It changes nothing on the board.
 
 ### Cross-board transfer
