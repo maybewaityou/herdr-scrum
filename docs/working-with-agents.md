@@ -466,6 +466,8 @@ neither points nor acceptance criteria, and the board checks nothing. The total 
 and may change on the way, and fewer steps may be done than before.
 
 Steps can only be reported while the item is In Progress, and they are not part of its history.
+If the item is Blocked only because its agent had to get your approval for this very command, the
+report goes through and the item is In Progress again.
 Each round of work begins without any, so starting an item, returning it for
 [Rework](review-and-merge.md#rework), reopening it and moving it back to Ready clear them. A
 block does not. The Rework message asks the agent to report anew.
