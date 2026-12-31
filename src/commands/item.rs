@@ -1085,12 +1085,16 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let CheckRun::Finished {
         results,
         void,
+        warning,
         alive,
     } = run
     else {
         eprintln!("{key}: this check round is over; `item check {key}` runs the checks by hand");
         return Ok(());
     };
+    if let Some(warning) = &warning {
+        eprintln!("warning: {warning}");
+    }
 
     let failed = results.iter().filter(|result| !result.passed).count();
     let commit = results.iter().find_map(|result| result.commit.as_deref());
