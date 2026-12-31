@@ -2180,6 +2180,22 @@ translations! {
         "{} cannot be checked: its branch has no worktree here; open it again with `{}`" => {
             "无法校验 {}：它的分支在这里没有 worktree；用这条命令开回来：`{}`"
         }
+        "{}: its worktree is on another branch or a detached HEAD; switch back to the item's \
+         branch in it with `{}`" => {
+            "{}：它的 worktree 在别的分支或没有检出分支的状态；请在它的目录里用这条命令切回工作项的分支：`{}`"
+        }
+        "{}: its worktree {} is locked ({}), so its registration stays; unlock it with `{}` if \
+         the directory is gone" => {
+            "{} 的 worktree {} 被锁住了（{}），所以没有清除它的登记；如果目录确实已经不在，用这条命令解锁：`{}`"
+        }
+        "{}: its worktree {} is locked, so its registration stays; unlock it with `{}` if the \
+         directory is gone" => {
+            "{} 的 worktree {} 被锁住了，所以没有清除它的登记；如果目录确实已经不在，用这条命令解锁：`{}`"
+        }
+        "{}: the directory of its worktree {} was deleted; the worktree was created again at \
+         the same place, and uncommitted changes that were in it are gone" => {
+            "{}：它的 worktree 目录 {} 被删除了；已在原位置重新开出 worktree，其中没有提交的改动已经没有了"
+        }
         "{} has no worktree on this machine, so there is nothing to check or to report here" => {
             "{} 在这台机器上没有 worktree，这里没有可以校验或报告的内容"
         }

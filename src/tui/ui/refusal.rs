@@ -484,6 +484,34 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             key,
             reopen
         ),
+        Refusal::WorktreeElsewhere { key, switch } => status_text!(
+            "{}: its worktree is on another branch or a detached HEAD; switch back to the item's \
+             branch in it with `{}`",
+            key,
+            switch
+        ),
+        Refusal::WorktreeLocked {
+            key,
+            path,
+            reason,
+            unlock,
+        } => match reason {
+            Some(reason) => status_text!(
+                "{}: its worktree {} is locked ({}), so its registration stays; unlock it with \
+                 `{}` if the directory is gone",
+                key,
+                path,
+                reason,
+                unlock
+            ),
+            None => status_text!(
+                "{}: its worktree {} is locked, so its registration stays; unlock it with `{}` \
+                 if the directory is gone",
+                key,
+                path,
+                unlock
+            ),
+        },
         Refusal::NoWorktree { key } => status_text!(
             "{} has no worktree on this machine, so there is nothing to check or to report here",
             key
@@ -765,6 +793,44 @@ mod tests {
                  `herdr worktree create --cwd '/demo'`",
                 "无法校验 S-1：它的分支在这里没有 worktree；用这条命令开回来：\
                  `herdr worktree create --cwd '/demo'`",
+            ),
+            (
+                Refusal::WorktreeElsewhere {
+                    key: key(),
+                    switch: "git -C '/demo' switch 'scrum/demo/s-1'".to_string(),
+                },
+                "S-1: its worktree is on another branch or a detached HEAD; switch back to the \
+                 item's branch in it with `git -C '/demo' switch 'scrum/demo/s-1'`",
+                "S-1：它的 worktree 在别的分支或没有检出分支的状态；请在它的目录里用这条命令切回\
+                 工作项的分支：`git -C '/demo' switch 'scrum/demo/s-1'`",
+            ),
+            (
+                Refusal::WorktreeLocked {
+                    key: key(),
+                    path: "/demo/.worktrees/s-1".to_string(),
+                    reason: Some("on usb".to_string()),
+                    unlock: "git -C '/demo' worktree unlock '/demo/.worktrees/s-1'".to_string(),
+                },
+                "S-1: its worktree /demo/.worktrees/s-1 is locked (on usb), so its registration \
+                 stays; unlock it with `git -C '/demo' worktree unlock '/demo/.worktrees/s-1'` \
+                 if the directory is gone",
+                "S-1 的 worktree /demo/.worktrees/s-1 被锁住了（on usb），所以没有清除它的登记；\
+                 如果目录确实已经不在，用这条命令解锁：\
+                 `git -C '/demo' worktree unlock '/demo/.worktrees/s-1'`",
+            ),
+            (
+                Refusal::WorktreeLocked {
+                    key: key(),
+                    path: "/demo/.worktrees/s-1".to_string(),
+                    reason: None,
+                    unlock: "git -C '/demo' worktree unlock '/demo/.worktrees/s-1'".to_string(),
+                },
+                "S-1: its worktree /demo/.worktrees/s-1 is locked, so its registration stays; \
+                 unlock it with `git -C '/demo' worktree unlock '/demo/.worktrees/s-1'` if the \
+                 directory is gone",
+                "S-1 的 worktree /demo/.worktrees/s-1 被锁住了，所以没有清除它的登记；\
+                 如果目录确实已经不在，用这条命令解锁：\
+                 `git -C '/demo' worktree unlock '/demo/.worktrees/s-1'`",
             ),
             (
                 Refusal::NoWorktree { key: key() },

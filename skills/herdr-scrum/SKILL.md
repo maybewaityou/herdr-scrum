@@ -628,7 +628,10 @@ move to Review. All its checks together keep the machine busy for minutes, so th
    results do not count, commit and run it again as well. If the error says that the checks
    `have no result`, somebody has moved or reported the item meanwhile: do what it says
    instead. If it says that the item's branch `has no worktree here`, you have left that
-   branch: go back to it. Once it passes without a warning, report.
+   branch: go back to it. If it says that its worktree is on another branch or a detached
+   HEAD, run the `git -C ... switch ...` command it gives. If a deleted worktree was created
+   again and the warning says so, what was not committed is gone. Once it passes without a
+   warning, report.
 
 In `shared` and `per-item` mode, run each listed check command yourself instead: without a
 commit, a result cannot be recorded for later.
