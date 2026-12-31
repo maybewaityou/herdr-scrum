@@ -346,6 +346,13 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 58)?;
     }
 
+    // v59 (M17) records why a Machine's Base Branch did not follow, as it tells the Main
+    // Machine, and what this computer told the Main Machine last about it.
+    if version < 59 {
+        add_columns(conn, SCHEMA_V59_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 59)?;
+    }
+
     if version < 60 {
         add_columns(conn, SCHEMA_V60_COLUMNS)?;
         conn.execute_batch(SCHEMA_V60)?;
@@ -1612,6 +1619,20 @@ CREATE TABLE IF NOT EXISTS item_steps (
 const SCHEMA_V58_COLUMNS: &[(&str, &str, &str)] = &[
     ("item_dependency", "unmerged_branch", "TEXT"),
     ("item_dependency", "unmerged_base", "TEXT"),
+];
+
+/// v59 (M17) adds why the Base Branch of a Machine did not follow, as the Machine tells its Main
+/// Machine in `has`.
+///
+/// `machine_commits.not_followed` is the last `not_followed` object of that Machine, as JSON, or
+/// NULL if its last `has` had none. `received_base.told_not_followed` is what this computer last
+/// told its Main Machine, so that it says it again only when it changes.
+///
+/// Like the messages, this is between the computer and the Hub, so it is not backed up or
+/// restored, and a copy for other Machines does not have it.
+const SCHEMA_V59_COLUMNS: &[(&str, &str, &str)] = &[
+    ("machine_commits", "not_followed", "TEXT"),
+    ("received_base", "told_not_followed", "TEXT"),
 ];
 
 /// v60 (M17) records since when the Developer Agent of an item is Waiting for Approval while the
