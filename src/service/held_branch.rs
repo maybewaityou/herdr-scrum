@@ -4,8 +4,10 @@
 //! do next. If its input ends there, it gives everything up. So nothing stays locked if this
 //! process is killed.
 
+use std::fs;
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write};
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
@@ -19,6 +21,11 @@ use crate::process::{self, Running};
 /// How long to wait for an answer of Git. It takes a second at most to wait for the locks of
 /// others, and the rest is there for a busy computer.
 const LIMIT: Duration = Duration::from_secs(10);
+
+/// How long Git gets to remove the locks of the branch after it was told to end, once it has
+/// them. It does that at once, but a computer may be so busy that Git is not at it for a
+/// while. Killing it then would leave the locks behind.
+const REMOVING: Duration = Duration::from_secs(60);
 
 /// How often to look whether Git has read its input, as long as there is no answer.
 const LOOK: Duration = Duration::from_millis(10);
@@ -43,6 +50,11 @@ pub(super) struct HeldBranch {
     /// All that Git says about problems, once nobody is left who could add to it.
     problems: Receiver<String>,
     limit: Duration,
+    /// Where Git runs, from `-C` of the command. `None` if the command has none.
+    place: Option<PathBuf>,
+    /// The full name of the branch that Git locks, and the commit that it is to get.
+    reference: String,
+    new: String,
     /// Whether Git has got the first letter of [`COMMIT`] already.
     has_begun_to_commit: bool,
     has_given_up: bool,
@@ -63,6 +75,7 @@ impl HeldBranch {
     ) -> anyhow::Result<Self> {
         #[cfg(test)]
         tests::replace_git(&mut update);
+        let place = place_of(&update);
         let (unread, input) = process::pipe().context("create a pipe")?;
         let read = unread.try_clone().context("create a pipe")?;
         update.stdin(read).stdout(Stdio::piped());
@@ -94,6 +107,9 @@ impl HeldBranch {
             answers,
             problems,
             limit,
+            place,
+            reference: reference.to_string(),
+            new: new.to_string(),
             has_begun_to_commit: false,
             has_given_up: false,
         };
@@ -182,6 +198,15 @@ impl HeldBranch {
         let said = self.problems.recv_timeout(limit);
         !matches!(said, Err(RecvTimeoutError::Timeout))
     }
+
+    /// The lock that Git has on the branch, if it is the one that carries the new commit. Git
+    /// writes that into it before it tries to lock the HEAD of the checkout.
+    fn branch_lock(&self) -> Option<PathBuf> {
+        let place = self.place.as_deref()?;
+        let lock = common_dir(place)?.join(format!("{}.lock", self.reference));
+        let ours = fs::read(&lock).is_ok_and(|content| content.trim_ascii() == self.new.as_bytes());
+        ours.then_some(lock)
+    }
 }
 
 impl Drop for HeldBranch {
@@ -197,13 +222,61 @@ impl Drop for HeldBranch {
             // Git also removes its locks when it is told to end.
             self.git.end_group();
             if !self.has_ended_within(self.limit) {
-                self.git.kill_group();
+                // It may be in the middle of removing them, and on a computer that busy not
+                // at it for a while. Only a Git that holds this lock has something to remove.
+                let lock = self.branch_lock();
+                let grace = if lock.is_some() {
+                    REMOVING
+                } else {
+                    Duration::ZERO
+                };
+                if !self.has_ended_within(grace) {
+                    self.git.kill_group();
+                    if let Some(lock) = lock {
+                        // Still the one with the new commit: nobody else has taken it since.
+                        let ours = fs::read(&lock)
+                            .is_ok_and(|content| content.trim_ascii() == self.new.as_bytes());
+                        if ours {
+                            let _ = fs::remove_file(&lock);
+                        }
+                    }
+                }
             }
         }
         if !matches!(self.git.wait_for(self.limit), Ok(Some(_))) {
             self.git.kill_group();
         }
     }
+}
+
+/// Where `update` runs Git, from `-C` of its arguments. `None` if there is none.
+fn place_of(update: &Command) -> Option<PathBuf> {
+    let mut args = update.get_args();
+    while let Some(arg) = args.next() {
+        if arg == "-C" {
+            return args.next().map(PathBuf::from);
+        }
+    }
+    None
+}
+
+/// What Git keeps for all checkouts of the repository at `place`.
+fn common_dir(place: &Path) -> Option<PathBuf> {
+    let mut command = Command::new("git");
+    command.arg("--no-replace-objects").arg("-C").arg(place);
+    command.args(["rev-parse", "--git-common-dir"]);
+    let output = process::output(&mut command).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let dir = PathBuf::from(text.trim());
+    // It is relative to where Git runs.
+    Some(if dir.is_absolute() {
+        dir
+    } else {
+        place.join(dir)
+    })
 }
 
 /// The integration tests run a debug build, and do not wait that long for a Git that is stuck.
@@ -436,6 +509,43 @@ pub(super) mod tests {
             assert_gone(repository.pid("pid")?);
             dir.join("has-locks").exists().then_some(())
         });
+    }
+
+    /// A Git that has the locks and removes them only a while after it was told to end, as a
+    /// Git on a very busy computer does. Killing it then would leave the lock on the branch.
+    #[test]
+    fn a_git_that_takes_its_time_to_remove_its_locks_is_not_killed_before() {
+        // A busy computer may not get as far as the locks within the first limit.
+        for limit in [200, 400, 800, 1600, 3200].map(Duration::from_millis) {
+            let repository = Repository::new();
+            let dir = repository.dir.path();
+            // Longer than the limit after which Git is given up.
+            let takes = limit.as_secs_f32() * 1.5;
+            let script = format!(
+                "#!/bin/sh\ncd '{}'\necho $$ >pid\n\
+                 trap 'sleep {takes}; rm -f repo/.git/HEAD.lock repo/.git/refs/heads/main.lock; \
+                 exit 0' TERM\n\
+                 read start; read update; read prepare\n\
+                 new=$(echo \"$update\" | cut -d' ' -f3)\n\
+                 mkdir -p repo/.git/refs/heads\n\
+                 printf '%s\\n' \"$new\" > repo/.git/refs/heads/main.lock\n\
+                 : > repo/.git/HEAD.lock\n\
+                 touch has-locks\n\
+                 while :; do sleep 0.01; done\n",
+                path(dir)
+            );
+            let _git = use_git(dir, &script, limit);
+
+            let held = repository.hold();
+            let locks = dir.join("has-locks").exists();
+            let (Some(pid), true) = (repository.pid("pid"), locks) else {
+                continue;
+            };
+            repository.assert_stuck(held);
+            assert_gone(pid);
+            return;
+        }
+        panic!("it got far enough within 3.2 s");
     }
 
     #[test]

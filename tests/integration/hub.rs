@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jiff::SignedDuration;
 use serde_json::{Value, json};
@@ -320,11 +320,12 @@ fn a_hub_that_does_not_answer_holds_up_no_board() {
     let mac = Home::new();
     connect(&mac, &hub, "mac");
     mac.ok(&["watch", "install"]);
-    hub.fail(Some(Fault::Silence));
+    // The hub answers only after the five seconds that a step gives it. A step that waited on
+    // would get the answer and not say that the hub did not answer in time.
+    hub.set_slow("machines.checkIn", Duration::from_secs(15));
 
-    let started = Instant::now();
     let output = mac.tick();
-    let took = started.elapsed();
+    hub.set_slow("machines.checkIn", Duration::ZERO);
     assert!(output.status.success(), "{output:?}");
     assert!(stdout(&output).starts_with("[demo] standup: s1 · ship"));
     let says = stderr(&output);
@@ -332,8 +333,6 @@ fn a_hub_that_does_not_answer_holds_up_no_board() {
         says.contains("hub: the hub did not answer in time"),
         "{says}"
     );
-    // 5 seconds for the hub. The rest is for a computer that has much else to do.
-    assert!(took < Duration::from_secs(20), "{took:?}");
 
     let last = &mac.status()["last_run"];
     assert_eq!(last["result"], "ok");
