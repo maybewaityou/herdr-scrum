@@ -959,6 +959,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A reason why a Base Branch did not follow becomes one line only at line breaks and the
+  whitespace around them, so a `git -C` command in it keeps a path with two spaces in a row.
+  The reason that a joined machine shows for its own branch in `hub status` is on one line
+  too, also in `--json`. Leaving out temporary directory names (`tmp_objdir-scrum-*`) gives
+  the same result when done more than once.
 - On Linux, a change that was not committed yet could be left out when an item went on from
   earlier work, on another machine for example: the file was as long as before and was written in
   the same second in which Git had last noted it. The next agent then went on without that
@@ -1009,6 +1014,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `waiting`), the messages of `item move`, `item rework`, `item start`, taking back and
   other Machines, and the confirmations before archiving or returning to the Product
   Backlog. Before, some of them still said Review.
+- The warning of `item archive` now says `blocked` for an item that waits in Review, as the
+  board shows it, instead of `review`. `item refine --json` and the `reused` items of `plan
+  --json` print the item as `item show --json` does, with `status` `blocked` and the waiting
+  agent in `waiting`.
 - A backup written while an agent was Waiting for Approval in Review no longer leaves an
   open blocked period after restore. `report impediments` showed one that never ended,
   because the history had the beginning of the wait without its end. Restore now ends a
