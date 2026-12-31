@@ -204,7 +204,10 @@ fn follow_board(
         let not_followed = not_followed_of_result(&base.branch, &result);
         let told = tell_what_is_here(store, board, &mut base, not_followed.as_ref());
         let result = result.and_then(|outcome| told.map(|()| outcome));
-        base.problem = result.as_ref().err().map(|error| format!("{error:#}"));
+        base.problem = result
+            .as_ref()
+            .err()
+            .map(|error| one_line_reason(&format!("{error:#}")));
         // Its commits and the reason why it does not follow can change without a new `base`,
         // so the next look is a little less than a minute later, also when it has followed.
         let try_at = Some(Timestamp::now() + AGAIN_AFTER);
@@ -309,8 +312,16 @@ fn not_followed_of(branch: &str, code: &str, reason: String) -> NotFollowed {
     NotFollowed {
         branch: branch.to_string(),
         code: code.to_string(),
-        reason,
+        reason: one_line_reason(&reason),
     }
+}
+
+/// A reason on one line, without the random names of temporary directories. Git errors can
+/// have several lines and name the temporary directory of an attempt, which changes from one
+/// attempt to the next.
+pub fn one_line_reason(reason: &str) -> String {
+    let reason = bundle::without_temporary_paths(reason);
+    reason.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn not_followed_of_result(
@@ -410,7 +421,7 @@ pub fn base_here(store: &Store, board: &JoinedBoard) -> anyhow::Result<Option<Ba
         branch: base.branch,
         commit: base.commit,
         outcome,
-        problem: base.problem,
+        problem: base.problem.map(|problem| one_line_reason(&problem)),
         stuck: busy.filter(Busy::is_stuck),
     }))
 }
@@ -529,7 +540,7 @@ pub struct NotFollowedText {
 /// translates it. A code that this build does not know is shown as its `reason`.
 pub fn not_followed_text(not_followed: &NotFollowed, machine: &str) -> NotFollowedText {
     let branch = not_followed.branch.as_str();
-    let reason = not_followed.reason.clone();
+    let reason = one_line_reason(&not_followed.reason);
     let machine_text = |template: &'static str| Message::new(template, [machine.to_string()]);
     let (what, advice) = match not_followed.code.as_str() {
         not_followed::NOT_ARRIVED => (

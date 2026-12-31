@@ -4,6 +4,7 @@ use super::forms::{
     LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice, TextEditRequest,
     TextTarget,
 };
+use super::joined::Joined;
 use super::{App, KeyAction, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
@@ -473,8 +474,13 @@ impl App {
 
     /// Go to whoever works on an item, and say where that was or why it did not work.
     pub(super) fn focus_item(&mut self, key: &str) {
-        match focus_item(&mut self.store, &Herdr::new(), &self.board, key) {
+        let copy = self.joined.as_deref_mut().map(Joined::copy_here);
+        let result = focus_item(&mut self.store, &Herdr::new(), &self.board, key, copy);
+        match result {
             Ok(focused) => self.view.info(StatusText::from(&focused.message())),
+            Err(FocusError::Nowhere(reason)) if reason.is_elsewhere() => {
+                self.focus_elsewhere(key, reason);
+            }
             Err(FocusError::Nowhere(reason)) => {
                 self.view.error(StatusText::from(&reason.message()));
             }

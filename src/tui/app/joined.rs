@@ -9,6 +9,9 @@ use std::collections::HashMap;
 use super::App;
 use super::view::{JoinedView, Modal};
 use crate::domain::{Board, JoinedBoard};
+use crate::service::CopyHere;
+use crate::service::focus::Nowhere;
+use crate::service::focus_elsewhere::{self, Asking, SeenOn};
 use crate::service::joined_boards::{
     self, CopyOnHand, CopyStamp, CopyTrouble, CopyWatch, OpenedCopy, main_machine_link,
 };
@@ -31,6 +34,16 @@ pub(super) struct Joined {
     copy: Option<OpenedAt>,
     /// Why the one in the file cannot be shown.
     trouble: Option<CopyTrouble>,
+}
+
+impl Joined {
+    /// What this computer has of the board that is on the screen as a Board Copy.
+    pub(super) fn copy_here(&mut self) -> CopyHere<'_> {
+        CopyHere {
+            local: &mut self.local,
+            joined: &self.joined,
+        }
+    }
 }
 
 type OpenedAt = jiff::Timestamp;
@@ -82,6 +95,20 @@ impl App {
     /// Whether this is the board of another Machine.
     pub fn is_joined(&self) -> bool {
         self.joined.is_some()
+    }
+
+    /// Ask the Machine that an agent is on to show it, see [`focus_elsewhere::ask`].
+    pub(super) fn ask_to_focus(&mut self, nowhere: Nowhere) -> anyhow::Result<Asking> {
+        match self.joined.as_deref_mut() {
+            Some(it) => {
+                let seen_on = SeenOn::Copy(&it.joined);
+                focus_elsewhere::ask(&mut it.local, seen_on, nowhere)
+            }
+            None => {
+                let seen_on = SeenOn::OwnBoard(&self.board);
+                focus_elsewhere::ask(&mut self.store, seen_on, nowhere)
+            }
+        }
     }
 
     /// This computer has another board in place of the one that the human goes back to.

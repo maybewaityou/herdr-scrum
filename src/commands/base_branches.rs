@@ -11,7 +11,7 @@ use crate::config::Config;
 use crate::domain::{JoinedBoard, SharedBoard};
 use crate::service::base_branches::{
     BaseElsewhere, BaseHere, Busy, Followed, Place, PlaceState, base_elsewhere, base_here, follow,
-    not_followed_report, not_followed_text,
+    not_followed_report, not_followed_text, one_line_reason,
 };
 use crate::service::follow::{FastForward, Reason};
 use crate::store::Store;
@@ -175,7 +175,7 @@ pub(super) fn json_elsewhere(store: &Store, board: &SharedBoard, config: &Config
             json!({
                 "branch": branch,
                 "code": it.code,
-                "reason": it.reason,
+                "reason": one_line_reason(&it.reason),
                 "advice": text.advice.to_string(),
             })
         });
@@ -258,7 +258,11 @@ pub(super) fn json_here(store: &Store, board: &JoinedBoard) -> Value {
                 Reason::Rewritten { .. } => "rewritten",
                 _ => "behind",
             };
-            (state, Some(*behind), Some(reason.to_string()))
+            (
+                state,
+                Some(*behind),
+                Some(one_line_reason(&reason.to_string())),
+            )
         }
     };
     json!({

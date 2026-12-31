@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 61;
+pub const SCHEMA_VERSION: i64 = 62;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -362,6 +362,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         add_columns(conn, SCHEMA_V61_COLUMNS)?;
         conn.execute_batch(SCHEMA_V61)?;
         conn.pragma_update(None, "user_version", 61)?;
+    }
+
+    if version < 62 {
+        add_columns(conn, SCHEMA_V62_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V62)?;
+        conn.pragma_update(None, "user_version", 62)?;
     }
 
     Ok(())
@@ -1673,3 +1679,47 @@ UPDATE item SET agent_waiting_since = (
   WHERE d.item_id = item.id AND d.ended_at IS NULL AND d.agent_status = 'blocked'
 ) WHERE status = 'review';
 ";
+
+/// v62 (M17) adds Focus Requests, with which one Machine asks another to have Herdr show an agent
+/// there.
+///
+/// `asked_focus` has those from this computer, by the id of the `focus` message. `state` says what
+/// has become of one; `machine`, `code` and `reason` are from the answer. If the Main Machine has
+/// passed it on for another Machine, `for_message` is what that one had sent, and `for_machine` its
+/// id. A row stays for as long as an answer can come, so that nobody takes a late one for trouble
+/// with the item.
+///
+/// `received_focus` has those that have arrived here, until somebody sets out to do them. The
+/// times are by the clock of the Hub, and `hub.clock_ahead_ms` says by how much that of this
+/// computer is ahead.
+///
+/// They are over within a minute and belong to the messages, so they are not backed up or
+/// restored, and a copy for other Machines does not have them.
+const SCHEMA_V62_COLUMNS: &[(&str, &str, &str)] = &[("hub", "clock_ahead_ms", "INTEGER")];
+
+const SCHEMA_V62: &str = r#"
+CREATE TABLE IF NOT EXISTS asked_focus (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  hub_board_id TEXT NOT NULL,
+  to_machine TEXT NOT NULL,
+  key TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('open','late','focused','not_focused','not_understood',
+                                      'not_sent','not_picked_up','refused')),
+  machine TEXT,
+  code TEXT,
+  reason TEXT,
+  for_message TEXT,
+  for_machine TEXT
+);
+CREATE TABLE IF NOT EXISTS received_focus (
+  seq INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  hub_board_id TEXT NOT NULL,
+  from_machine TEXT NOT NULL,
+  key TEXT NOT NULL,
+  dispatch TEXT,
+  expires_at TEXT NOT NULL
+);
+"#;
