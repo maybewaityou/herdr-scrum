@@ -2863,7 +2863,7 @@ mod tests {
     }
 
     #[test]
-    fn every_brief_says_once_how_to_report_steps_unless_nobody_would_see_them() {
+    fn every_brief_says_once_how_to_report_steps() {
         for (language, heading) in [
             (AgentLanguage::English, "\nSteps:\n"),
             (AgentLanguage::Chinese, "\n步骤：\n"),
@@ -2901,11 +2901,9 @@ mod tests {
                 let report = prompt.find("item move S-12 review").expect("the report");
                 assert!(prompt.find(command) < Some(report), "{prompt}");
 
-                // It came from another Machine.
-                let prompt = brief(Some("main"));
-                assert!(!prompt.contains("item steps"), "{prompt}");
-                assert!(!prompt.contains(heading), "{prompt}");
-                assert!(!prompt.contains("{steps_instructions}"), "{prompt}");
+                // The Main Machine is told about them.
+                let from_another_machine = brief(Some("main"));
+                assert_eq!(from_another_machine, prompt);
             }
         }
         assert!(unknown_prompt_placeholders("{steps_instructions}").is_empty());

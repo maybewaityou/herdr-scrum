@@ -343,6 +343,7 @@ pub(super) fn dispatch_to(machine: &str) -> Dispatch {
         dispatched_at: Timestamp::now() - SignedDuration::from_mins(1),
         started_at: None,
         reported_at: None,
+        check: None,
     }
 }
 

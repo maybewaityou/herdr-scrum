@@ -26,6 +26,23 @@ pub(super) fn forget_steps(conn: &Connection, item_id: i64) -> rusqlite::Result<
     Ok(())
 }
 
+/// Take them down in the place of those before.
+pub(super) fn put_steps(conn: &Connection, item_id: i64, steps: Steps) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO item_steps (item_id, done, total) VALUES (?1, ?2, ?3)
+         ON CONFLICT(item_id) DO UPDATE SET done = excluded.done, total = excluded.total",
+        params![item_id, steps.done, steps.total],
+    )?;
+    Ok(())
+}
+
+/// See [`Store::steps_of_item`].
+pub(super) fn steps_of(conn: &Connection, item_id: i64) -> Result<Option<Steps>, StoreError> {
+    let steps = "SELECT done, total FROM item_steps WHERE item_id = ?1";
+    let mut stmt = conn.prepare_cached(steps)?;
+    Ok(stmt.query_row([item_id], map_steps).optional()?)
+}
+
 fn map_steps(row: &Row<'_>) -> rusqlite::Result<Steps> {
     Ok(Steps {
         done: row.get("done")?,
@@ -64,11 +81,7 @@ impl Store {
             let (status, key) = (item.column(), item.key);
             return Err(StoreError::StepsOutsideInProgress { key, status });
         }
-        tx.execute(
-            "INSERT INTO item_steps (item_id, done, total) VALUES (?1, ?2, ?3)
-             ON CONFLICT(item_id) DO UPDATE SET done = excluded.done, total = excluded.total",
-            params![item.id, steps.done, steps.total],
-        )?;
+        put_steps(&tx, item.id, steps)?;
         tx.commit()?;
         Ok(item)
     }
@@ -87,9 +100,7 @@ impl Store {
 
     /// The same for one item.
     pub fn steps_of_item(&self, item_id: i64) -> Result<Option<Steps>, StoreError> {
-        let steps = "SELECT done, total FROM item_steps WHERE item_id = ?1";
-        let mut stmt = self.conn.prepare_cached(steps)?;
-        Ok(stmt.query_row([item_id], map_steps).optional()?)
+        steps_of(&self.conn, item_id)
     }
 }
 

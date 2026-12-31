@@ -375,6 +375,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 63)?;
     }
 
+    if version < 64 {
+        add_columns(conn, SCHEMA_V64_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 64)?;
+    }
+
     if version < 66 {
         widen_check(
             conn,
@@ -1759,6 +1764,30 @@ CREATE TABLE IF NOT EXISTS finalizer_test (
 
 CREATE INDEX IF NOT EXISTS idx_finalizer_test_round ON finalizer_test(finalize_id);
 "#;
+
+/// v64 (M17) has a Machine tell its Main Machine how far an agent has come and which checks it has
+/// under way, together with how the agent is.
+///
+/// `dispatch.agent_check` is the `check` object of the last `agent` message, as JSON, or NULL if it
+/// had none. The Steps go to `item_steps`, like those of an agent of this computer.
+/// `awaits_new_round` says that a Rework was sent and that the Machine has not said since that its
+/// agent has it: until then, neither of the two is about the Rework.
+///
+/// `received_dispatch.told_steps` (such as `2/5`) and `told_check` (JSON) are what this computer has
+/// told the Main Machine last. `told_agent_at` is when that was, by the clock of this computer.
+/// `replaceable_message` is the id of the last `agent` message if only these two had changed. As
+/// long as the Hub does not have it, the next one takes its place.
+///
+/// Like the rest of the two tables, none of it is backed up or restored. A copy for other Machines
+/// has it, because the board there shows the same.
+const SCHEMA_V64_COLUMNS: &[(&str, &str, &str)] = &[
+    ("dispatch", "agent_check", "TEXT"),
+    ("dispatch", "awaits_new_round", "INTEGER NOT NULL DEFAULT 0"),
+    ("received_dispatch", "told_steps", "TEXT"),
+    ("received_dispatch", "told_check", "TEXT"),
+    ("received_dispatch", "told_agent_at", "TEXT"),
+    ("received_dispatch", "replaceable_message", "TEXT"),
+];
 
 /// v66 (M17) lets a fallback review while the configured Reviewer is short of its quota.
 ///

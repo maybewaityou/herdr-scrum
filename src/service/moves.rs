@@ -302,7 +302,15 @@ pub fn report_completion(
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
     let mut outcome = MoveOutcome::default();
     if let Some(received) = store.received_dispatch(before.id)? {
-        let after = report_back(store, board, &before, &received, report, caller_pane)?;
+        let after = report_back(
+            store,
+            board,
+            config,
+            &before,
+            &received,
+            report,
+            caller_pane,
+        )?;
         outcome.reported_to = Some(name_of(store, &received.main_machine)?);
         // Whatever else follows from a report happens there.
         settle_move(store, board, config, before, after, options, &mut outcome);

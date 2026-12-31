@@ -6,7 +6,9 @@ use std::io::{BufRead, BufReader, Read, Write, pipe};
 use std::process::{Command, Output, Stdio};
 
 use crate::auto_review::{Board, CHECKS};
-use crate::common::{fake_planner, in_terminal, list_agent, open_terminal, wait_until};
+use crate::common::{
+    fake_planner, in_terminal, list_agent, open_terminal, restore_default_handlers, wait_until,
+};
 
 /// The end of a pipe whose reader is gone.
 pub fn nobody() -> Stdio {
@@ -76,6 +78,7 @@ fn head_gets_the_first_line_and_nothing_else() {
         let script = format!("{{ \"$0\" {args}; echo $? > ../code; }} | head -1");
         let scrum = board.command(&[]);
         let mut shell = Command::new("sh");
+        restore_default_handlers(&mut shell);
         shell.args(["-c", &script]).arg(scrum.get_program());
         shell.current_dir(&board.project);
         for (name, value) in scrum.get_envs() {

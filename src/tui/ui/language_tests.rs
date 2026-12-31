@@ -15,11 +15,11 @@ use super::test_support::*;
 use crate::domain::dispatch::{Dispatch, SavedProgress};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AGENT_QUEUED, AutoReview, AutoReviewStep, Away, BlockedBy, CfdPoint, CheckRound, CheckState,
-    Completion, DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind,
-    FinalizeState, FollowUp, FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop, Item,
-    ItemEvent, ItemFinalize, ItemKind, ItemReview, Message, Presence, QueueChoice, QueuedStart,
-    ReviewStages, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress,
+    AGENT_CHECKING, AGENT_QUEUED, AutoReview, AutoReviewStep, Away, BlockedBy, CfdPoint,
+    CheckRound, CheckState, Completion, DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict,
+    EventKind, FinalizeState, FollowUp, FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop,
+    Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, Message, OpenCheck, Presence, QueueChoice,
+    QueuedStart, ReviewStages, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress,
     SprintSnapshot, SprintState, StageState, StartState, Status, StopCause, Value,
 };
 use crate::herdr::AGENT_KINDS;
@@ -746,6 +746,21 @@ fn items(screens: &mut Screens) {
                 view.elsewhere.insert(1, elsewhere);
             });
         }
+    }
+    for (check, status) in [
+        (OpenCheck::Running, AGENT_CHECKING),
+        (OpenCheck::Running, "blocked"),
+        (OpenCheck::Queued { ahead: 2 }, AGENT_QUEUED),
+    ] {
+        screens.item(format!("{check:?} elsewhere, {status}"), |view| {
+            let there = Dispatch {
+                started_at: Some(jiff::Timestamp::now()),
+                check: Some(check),
+                ..dispatch_to("甲")
+            };
+            view.dispatches.insert(1, there);
+            view.agent_status.insert(1, status.to_string());
+        });
     }
     screens.item("not ready", |view| {
         let problems = [
