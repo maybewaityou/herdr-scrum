@@ -179,6 +179,13 @@ pub(super) fn end_dispatch(
         params![id, now_rfc3339(), end.as_str(), reason],
     )?;
     was_open(ended, id)?;
+    // Nobody will say here any more that the agent has its answer.
+    tx.execute(
+        "UPDATE item SET agent_waiting_since = NULL
+         WHERE id = (SELECT item_id FROM dispatch WHERE id = ?1)
+           AND agent_waiting_since IS NOT NULL",
+        [id],
+    )?;
     // The Hub may not have been reached since. An agent would start for nothing.
     tx.execute(
         "DELETE FROM outgoing_message WHERE id = ?1 AND NOT refused",
@@ -370,7 +377,8 @@ impl Handling<'_> {
     pub fn dispatch_reported(&self, id: &str) -> Result<(), StoreError> {
         let changed = self.0.execute(
             "UPDATE dispatch SET reported_at = ?2, started_at = COALESCE(started_at, ?2),
-                                 rework = NULL, rework_message = NULL, reworks_sent = 0
+                                 rework = NULL, rework_message = NULL, reworks_sent = 0,
+                                 rework_problem = NULL
              WHERE id = ?1 AND ended_at IS NULL",
             params![id, now_rfc3339()],
         )?;

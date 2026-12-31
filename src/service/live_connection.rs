@@ -252,7 +252,21 @@ pub fn run(
     let step = |store: &mut Store| hub::check_in(store, &config());
     let mut bases = BaseWatch::default();
     let has_news = |store: &Store| bases.has_news(store, &config);
-    keep_connected(store, Pace::REAL, step, has_news, is_replaced, say)
+    keep_connected(store, pace(), step, has_news, is_replaced, say)
+}
+
+/// The pace of the real process. Integration tests make the minute long, so that only the
+/// Hub's events bring a step about: a change that waited for the next minute does not show
+/// in time then, however long the computer takes for the work itself. Only a debug build
+/// reads that setting.
+fn pace() -> Pace {
+    let minute = std::env::var("HERDR_SCRUM_TEST_MINUTE_MS").ok();
+    let minute = minute.filter(|_| cfg!(debug_assertions));
+    let minute = minute.and_then(|ms| ms.parse().ok());
+    minute.map_or(Pace::REAL, |ms| Pace {
+        minute: Duration::from_millis(ms),
+        ..Pace::REAL
+    })
 }
 
 fn keep_connected(

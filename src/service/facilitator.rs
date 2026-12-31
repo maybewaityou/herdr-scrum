@@ -16,7 +16,7 @@ use crate::domain::facilitator::{
     Reminder, STANDUP_MARK, approval_escalation_due, cadence_due, date_key, escalation_due,
     format_lasted, offline_work, standup_due,
 };
-use crate::domain::{Board, EventKind, Item, Sprint, Status};
+use crate::domain::{AgentRole, Board, EventKind, Item, Sprint, Status};
 use crate::herdr::Agent;
 use crate::store::{ItemFilter, SprintFilter, Store};
 
@@ -154,25 +154,32 @@ fn escalate(
             escalation_text(&item, &escalation, machine.as_deref()),
         ));
     }
-    for wait in store.waiting_agents(board.id)? {
+    for waiting in store.waiting_agents(board.id)? {
+        let (key, wait) = (&waiting.key, &waiting.wait);
         let Ok(since) = wait.since.parse::<Timestamp>() else {
             continue;
         };
-        let events = store.events_for_item(wait.item_id)?;
+        let events = store.events_for_item(waiting.item_id)?;
         let Some(lasted) = approval_escalation_due(since, &events, now, &thresholds) else {
             continue;
         };
-        let (role, agent) = (wait.role, &wait.agent);
+        let role = match wait.role {
+            AgentRole::Developer => "agent",
+            role => role.as_str(),
+        };
+        let agent = wait.agent.as_deref().unwrap_or("-");
+        let there = wait.machine.as_deref().map(|name| format!(" on {name}"));
+        let there = there.unwrap_or_default();
         let lasted = format!(
             "{} for {}",
             EscalationKind::WaitingForApproval.as_str(),
             format_lasted(lasted)
         );
         let note = format!("{role} {agent} {lasted}");
-        store.record_item_event(board.id, &wait.key, EventKind::Escalated, Some(&note))?;
+        store.record_item_event(board.id, key, EventKind::Escalated, Some(&note))?;
         let text = format!(
-            "{} {}: {role} {agent} has been {lasted}; answer its prompt in Herdr",
-            wait.key, wait.title
+            "{key} {}: {role} {agent} has been {lasted}; answer its prompt in Herdr{there}",
+            waiting.title
         );
         notices.push(notice(board, NoticeKind::Escalation, text));
     }
@@ -288,7 +295,7 @@ fn standup_digest(
     attach_sprint_goal(&mut report, sprint, &items, &agent_status, &machines);
     let review = items
         .iter()
-        .filter(|item| item.status == Status::Review)
+        .filter(|item| item.column() == Status::Review)
         .count();
     Ok(render_digest(sprint, &report, review))
 }
@@ -535,6 +542,31 @@ mod tests {
         );
         assert_eq!(escalations(&mut store, 11), [expected]);
         assert_eq!(escalations(&mut store, 12), [""; 0], "once is enough");
+    }
+
+    #[test]
+    fn an_approval_wait_in_review_is_escalated_as_well() {
+        let (mut store, board) = fixture();
+        let dispatched = dispatched_to_mini(&mut store, &board);
+        let key = &dispatched.key;
+        let item = store.move_item(board.id, key, Status::Review).unwrap();
+        let now = Timestamp::now();
+        let dispatch = store.open_dispatch(item.id).unwrap().expect("a dispatch");
+        let told = store
+            .in_one_transaction(|handling| handling.agent_is(&dispatch, ToldStatus::Blocked, now));
+        told.expect("handle");
+        let expected = format!(
+            "{key} {}: agent scrum-demo-s-1 has been waiting for approval for 11m; \
+             answer its prompt in Herdr on mini",
+            item.title
+        );
+        for (after, said) in [(5, vec![]), (11, vec![expected]), (12, vec![])] {
+            let notices = run(&mut store, &board, now + SignedDuration::from_mins(after));
+            let notices = notices.into_iter();
+            let escalations = notices.filter(|it| it.kind == NoticeKind::Escalation);
+            let escalations: Vec<String> = escalations.map(|notice| notice.body).collect();
+            assert_eq!(escalations, said, "after {after} minutes");
+        }
     }
 
     #[test]

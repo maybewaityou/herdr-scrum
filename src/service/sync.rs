@@ -9,7 +9,9 @@ use std::fs::File;
 use anyhow::Context;
 
 use crate::config::WorkspaceMode;
-use crate::domain::{AGENT_CHECKING, Board, Item, ItemFinalize, Message, Status};
+use crate::domain::{
+    AGENT_CHECKING, AGENT_QUEUED, Board, CheckState, Item, ItemFinalize, Message, Status,
+};
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review;
 use crate::service::live_connection;
@@ -212,11 +214,12 @@ fn apply(
     updates: &[AgentStateUpdate],
     gone: &[String],
 ) -> anyhow::Result<AgentChanges> {
-    store.record_waiting_agents(board.id, updates)?;
+    let mut items = store.record_waiting_agents(board.id, updates)?;
     // After the agents were read: one that has ended its turn has started its checks before.
     auto_review::end_abandoned(store, board)?;
+    items.extend(store.apply_agent_states(board.id, updates)?);
     let mut changes = AgentChanges {
-        items: store.apply_agent_states(board.id, updates)?,
+        items,
         // A reviewer that exits without a verdict must not lock the item out of
         // the next review round. This is independent from the implementation
         // link.
@@ -276,7 +279,8 @@ pub fn refresh_changed_badges(
 
 /// How the agent of each item of a board is doing, by the id of the item. `agents` are
 /// those of this Herdr session. For an item at another Machine, it is what that has said last.
-/// One that has ended its turn to wait for the checks of its item is [`AGENT_CHECKING`].
+/// One that has ended its turn to wait for the checks of its item is [`AGENT_CHECKING`], or
+/// [`AGENT_QUEUED`] while it is not their turn.
 ///
 /// An item whose agent is in another session has no status here, just like one whose agent
 /// is gone: the agent with the same pane id is somebody else's.
@@ -298,7 +302,8 @@ pub fn agent_statuses(
         if let Some(status) = statuses.get_mut(&item_id)
             && auto_review::is_running(store, round.id)
         {
-            *status = AGENT_CHECKING.to_string();
+            let waits = round.state == CheckState::Pending;
+            *status = if waits { AGENT_QUEUED } else { AGENT_CHECKING }.to_string();
         }
     }
     Ok(statuses)

@@ -26,13 +26,14 @@ use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
-    Acceptance, AcceptancePart, Board, Completion, Difficulty, Item, ItemEvent, ItemFinalize,
-    ItemKind, Message, NewItem, Presence, QueuedStart, ReviewState, ReworkBy, Status, Steps,
-    automatic_acceptance, hanging, short_commit,
+    Acceptance, AcceptancePart, AgentWait, Board, Completion, Difficulty, Item, ItemEvent,
+    ItemFinalize, ItemKind, Message, NewItem, Presence, QueuedStart, ReviewState, ReworkBy,
+    ShownItem, Status, Steps, automatic_acceptance, hanging, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
 use crate::service::auto_review::{self, CheckRun, check_item};
+use crate::service::check_queue;
 use crate::service::dod::dod_status;
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
@@ -338,7 +339,7 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(&item))?);
     } else {
         print_item(&item);
     }
@@ -346,11 +347,16 @@ fn new_item(args: ItemNewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Several items as the commands print them in JSON.
+fn shown(items: &[Item]) -> Vec<ShownItem<'_>> {
+    items.iter().map(ShownItem).collect()
+}
+
 /// One item in the output of `item list --json` and `sprint current --json`.
 #[derive(Serialize)]
 pub(super) struct Listed<'a> {
     #[serde(flatten)]
-    item: &'a Item,
+    item: ShownItem<'a>,
     /// Its place in the Start Queue, as in `item show --json`.
     queued_start: Option<&'a QueuedStart>,
     /// The other Machine that it is at, or on its way to. Few items have one.
@@ -369,7 +375,7 @@ impl<'a> Listed<'a> {
         steps: &HashMap<i64, Steps>,
     ) -> Vec<Self> {
         let listed = items.iter().map(|item| Self {
-            item,
+            item: ShownItem(item),
             queued_start: starts.queue.get(&item.id),
             dispatch: starts.dispatches.get(&item.id),
             steps: steps.get(&item.id).copied(),
@@ -410,12 +416,17 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         store.list_ready_items(board.id)?
     } else {
         let filter = ItemFilter {
-            status: args.status.map(Into::into),
+            status: None,
             sprint: args.sprint.into(),
             include_archived: args.include_archived,
         };
         store.list_items(board.id, filter)?
     };
+    if let Some(status) = args.status.filter(|_| !args.ready) {
+        // As on the board: an item in Review is in Blocked while one of its agents waits.
+        let status: Status = status.into();
+        items.retain(|item| item.column() == status);
+    }
     let starts = Starts::of(&store, &board, ctx.config)?;
     let hub = store.hub()?;
     if args.ready {
@@ -536,12 +547,12 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         machine_column("MACHINE")
     );
     for line in &listed {
-        let item = line.item;
+        let item = line.item.0;
         println!(
             "{:<6} {:<11} {:<12} {:<4} {:<6} {}{:<8} {}{}",
             item.key,
             item.kind.as_str(),
-            item.status.label(),
+            item.column().label(),
             item.priority_label(),
             item.points_label(),
             difficulty_column(item.difficulty.map_or("", Difficulty::as_str)),
@@ -569,7 +580,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (blocked_by, blocks) = store.dependencies_for_item(board.id, &args.key)?;
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
-    let check_round = store.current_check(item.id)?;
+    let check_round = check_queue::current_check(&store, item.id)?;
     let auto_review = auto_review::current(&store, config, &board)?.remove(&item.id);
     let finalize = store.current_finalize(item.id)?;
     let queue = chosen_queue(&store, &board, config)?.into_iter();
@@ -598,7 +609,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     if args.json {
         let mut payload = serde_json::json!({
-            "item": item,
+            "item": ShownItem(&item),
             "completion_report": completion,
             "arrived_report": arrived,
             "review": review,
@@ -635,6 +646,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     print_item(&item);
+    if let Some(wait) = item.agent_wait() {
+        println!("  blocked:     {}", standing(wait, &item.key));
+    }
     if let Some(description) = &item.description {
         println!("  description: {description}");
     }
@@ -675,8 +689,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             println!("               {way_out}");
         }
     }
-    // The copy of a board of another Machine leaves this out, and has no connection to the Hub.
-    if store.hub()?.is_some()
+    // The copy of a board of another Machine does not have the Saved Progress, which stays on
+    // its Main Machine.
+    if !is_copy
         && let Some(standing) = saved_progress::standing(&elsewhere, dispatch.as_ref(), as_of)
     {
         println!("  progress:    {standing}");
@@ -759,7 +774,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     if let Some(round) = &check_round {
-        let state = round.state.label().trim_start_matches("checks ");
+        let state = round.label().trim_start_matches("checks ");
         println!("  dod checks:  {state}{}", in_brackets(round.detail()));
     }
     let queued = finalize.as_ref().filter(|round| round.is_queued());
@@ -947,6 +962,9 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let config = config.as_ref();
     let options = MoveOptions {
         force: args.force,
+        say_ahead: Some(|ahead| {
+            eprintln!("waiting for other checks on this computer: {ahead} ahead");
+        }),
         ..MoveOptions::default()
     };
 
@@ -986,7 +1004,7 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             let item = store
                 .get_item(board.id, key)?
                 .ok_or_else(|| anyhow!("item not found: {key}"))?;
-            println!("{}", serde_json::to_string_pretty(&item)?);
+            println!("{}", serde_json::to_string_pretty(&ShownItem(&item))?);
             eprintln!("finalize started for {key} as {}", started.agent_name);
         } else {
             println!("finalize started for {key} as {}", started.agent_name);
@@ -1004,6 +1022,7 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if let (Some(queued), Some(key)) = (&outcome.merge_queued, &args.key) {
         if args.json {
             let item = store.get_item(board.id, key)?;
+            let item = item.as_ref().map(ShownItem);
             println!("{}", serde_json::to_string_pretty(&item)?);
             eprintln!("{key} is accepted; {}", queued.standing());
         } else {
@@ -1018,9 +1037,12 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     if args.json {
         if args.key.is_some() {
-            println!("{}", serde_json::to_string_pretty(&outcome.items[0])?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&ShownItem(&outcome.items[0]))?
+            );
         } else {
-            println!("{}", serde_json::to_string_pretty(&outcome.items)?);
+            println!("{}", serde_json::to_string_pretty(&shown(&outcome.items))?);
         }
     } else {
         for (key, results) in &outcome.dod_checks {
@@ -1427,7 +1449,7 @@ fn link(args: ItemLinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     );
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(&item))?);
     } else {
         println!(
             "{} linked to workspace={} tab={} pane={} agent={}",
@@ -1456,7 +1478,7 @@ fn unlink(args: ItemUnlinkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(&item))?);
     } else {
         println!("{} unlinked", item.key);
     }
@@ -1470,8 +1492,8 @@ fn take_back(args: ItemTakeBackArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let taken = take_back::take_back(&mut store, &board, ctx.config, &args.keys)?;
     if args.json {
         match &taken.items[..] {
-            [item] => println!("{}", serde_json::to_string_pretty(item)?),
-            items => println!("{}", serde_json::to_string_pretty(items)?),
+            [item] => println!("{}", serde_json::to_string_pretty(&ShownItem(item))?),
+            items => println!("{}", serde_json::to_string_pretty(&shown(items))?),
         }
     } else {
         for from in &taken.from {
@@ -1635,7 +1657,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     );
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&updated)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(&updated))?);
     } else {
         print_item(&updated);
     }
@@ -1662,7 +1684,7 @@ fn block(args: ItemBlockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     refresh_workspace_summary(&herdr, &store, &board, mode);
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(&item))?);
     } else {
         match &args.reason {
             Some(reason) => println!("{} blocked: {reason}", item.key),
@@ -1737,7 +1759,7 @@ fn rank(args: ItemRankArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let item = store.reorder_item(board.id, &args.key, target)?;
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(&item))?);
     } else {
         println!("{} ranked (rank {})", item.key, item.rank);
     }
@@ -1783,7 +1805,7 @@ fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result
     }
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(&item))?);
     } else if archive {
         println!("{} archived", item.key);
     } else {
@@ -1838,7 +1860,7 @@ fn unblock(args: ItemUnblockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let item = &outcome.items[0];
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(item)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(item))?);
     } else {
         match &args.note {
             Some(note) => println!("{} unblocked: {note}", item.key),
@@ -1879,6 +1901,22 @@ fn in_brackets(detail: Option<(&'static str, String)>) -> String {
         .unwrap_or_default()
 }
 
+/// Which agent of the item `key` waits, for how long, and what follows from the answer.
+fn standing(wait: &AgentWait, key: &str) -> String {
+    let agent = wait.agent.as_deref().unwrap_or("-");
+    let who = wait.role.waiting().replace("{}", agent);
+    let there = wait.machine.as_ref().map(|name| format!(" on {name}"));
+    let since = wait.since.parse::<Timestamp>().ok();
+    let lasted = since.map(|since| Timestamp::now().duration_since(since));
+    let lasted = lasted.filter(|lasted| lasted.as_mins() > 0);
+    let lasted = lasted.map(|lasted| format!(" for {}", format_lasted(lasted)));
+    format!(
+        "{who}{}{}; answer it in Herdr (`item focus {key}`), and the item is in Review again",
+        there.unwrap_or_default(),
+        lasted.unwrap_or_default()
+    )
+}
+
 fn print_item(item: &Item) {
     let goal = if item.goal_item { " · ◎ goal" } else { "" };
     let machine = item.machine.as_deref();
@@ -1888,7 +1926,7 @@ fn print_item(item: &Item) {
         "{} [{}] {} · {} · {}{}{goal}{}",
         item.key,
         item.kind.as_str(),
-        item.status.label(),
+        item.column().label(),
         item.priority_label(),
         item.points_label(),
         difficulty.unwrap_or_default(),

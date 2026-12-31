@@ -114,11 +114,10 @@ pub fn escalation_due(
     })
 }
 
-/// How long the Reviewer or Finalizer of an item has been Waiting for Approval,
-/// if that needs an Escalation now. As for a Developer Agent, each wait is
-/// escalated once.
+/// How long an agent of an item in Review has been Waiting for Approval, if that
+/// needs an Escalation now. As for an item in progress, each wait is escalated once.
 ///
-/// The item stays in Review meanwhile, so its events do not say that it began.
+/// The item keeps its status meanwhile, so [`escalation_due`] does not see it.
 pub fn approval_escalation_due(
     since: Timestamp,
     events: &[ItemEvent],
@@ -130,8 +129,8 @@ pub fn approval_escalation_due(
         .then_some(lasted)
 }
 
-/// When an item was last escalated, if that was not before `since`. An item in
-/// Review cannot be Blocked as well, so this is about the same wait.
+/// When an item was last escalated, if that was not before `since`. The status of an
+/// item cannot be Review and Blocked as well, so this is about the same wait.
 fn last_escalation(events: &[ItemEvent], since: Timestamp) -> Option<Timestamp> {
     events
         .iter()
@@ -475,6 +474,7 @@ mod tests {
             spent_minutes: None,
             goal_item: false,
             awaiting_agent_work: false,
+            waiting: None,
             base_branch: None,
             machine: None,
             always_worktree: false,

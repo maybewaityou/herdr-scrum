@@ -64,7 +64,7 @@ pub fn exceeded_limits(
         };
         check(Status::InProgress, machine, count, limit);
     }
-    let in_review = store.count_items_in_status(board.id, Status::Review)?;
+    let in_review = store.count_items_in_column(board.id, Status::Review)?;
     let limit = config.wip_limits.limit_for(Status::Review);
     check(Status::Review, None, in_review, limit);
     Ok(exceeded)
@@ -315,6 +315,7 @@ mod tests {
             undo: false,
             skip_herdr: true,
             accepting: None,
+            say_ahead: None,
         };
         let config = limits("in_progress = 1\nreview = 0\nmachines.air = 2");
         let here = "In Progress has 3 item(s); the WIP limit is 1";

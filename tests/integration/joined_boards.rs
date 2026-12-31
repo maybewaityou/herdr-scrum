@@ -4,13 +4,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::auto_review::succeeded;
 use crate::common::*;
+use crate::dispatches::database;
 use crate::screen::Screen;
+use crate::test_dispatch::dispatched;
 use crate::test_hub::TestHub;
 use crate::watch::Home;
 
@@ -20,6 +21,7 @@ pub struct LiveConnection(Child);
 impl LiveConnection {
     pub fn of(home: &Home) -> Self {
         let mut command = home.command(&["hub", "run"]);
+        without_own_steps(&mut command);
         command.env("FAKE_HERDR_LOG", herdr_log(home));
         let command = command.stdout(Stdio::null()).stderr(Stdio::null());
         let process = Self(command.spawn().expect("start"));
@@ -134,18 +136,15 @@ fn a_change_on_the_main_machine_is_on_the_open_board_within_seconds() {
     board.send("j\r");
     board.wait_to_see("Details · S-2");
 
-    // Long before the next minute.
-    let seconds = Duration::from_secs(20);
+    // The live connections do not wait for the next minute: it is an hour away here.
     let changes: [(&[&str], &str); 2] = [
         (&["item", "edit", "S-2", "--title", "renamed"], "renamed"),
         // Above the other two.
         (&["item", "new", "urgent", "--priority", "1"], "urgent"),
     ];
     for (change, shows) in changes {
-        let started = Instant::now();
         mac.ok(change);
         board.wait_to_see(shows);
-        assert!(started.elapsed() < seconds, "{:?}", started.elapsed());
         assert!(board.shown().contains("Details · S-2"));
     }
     board.send("\x1b");
@@ -550,4 +549,29 @@ fn the_timer_and_the_event_hook_do_nothing_for_the_board_of_another_machine() {
     mini.ok(&["boards", "leave"]);
     let says = run(&["watch", "run"]);
     assert!(says.starts_with("[demo] standup: s1 · ship"), "{says}");
+}
+
+/// What `item show` says about the Saved Progress of S-1.
+fn progress_line(home: &Home) -> Option<String> {
+    let shown = home.ok(&["item", "show", "S-1"]);
+    let line = shown.lines().find_map(|it| it.strip_prefix("  progress: "));
+    line.map(|line| line.trim().to_string())
+}
+
+/// The copy of a board has none of the Saved Progress, which stays on its Main Machine.
+#[test]
+fn a_copy_leaves_out_what_is_saved_of_an_item_at_another_machine() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    let dispatch = dispatched(&database(mac), "S-1", "mini");
+    assert_eq!(dispatch.key, "S-1");
+    // Have the main machine give the Hub a new copy.
+    fs::write(mac.path("state/hub-wake"), "").expect("wake the live connection");
+    wait_until("the copy shows S-1 at mini", || {
+        let shown = json_of(mini, &["item", "show", "S-1", "--json"]);
+        shown["item"]["status"] == "in_progress" && shown["item"]["machine"] == "mini"
+    });
+    assert_eq!(progress_line(mac).as_deref(), Some("nothing saved so far"));
+    let shown = mini.ok(&["item", "show", "S-1"]);
+    assert!(!shown.contains("progress:"), "{shown}");
 }

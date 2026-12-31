@@ -2633,6 +2633,7 @@ mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             awaiting_agent_work: false,
+            waiting: None,
             base_branch: None,
             goal_item: false,
             machine: None,
@@ -2934,6 +2935,7 @@ mod tests {
             commit: Some("0123456789".to_string()),
             note: None,
             finished_at: None,
+            ahead: None,
         };
         let checks = (round, vec![result("lint", true), result("tests", false)]);
         for (language, heading, passed, failed, by_hand, automatic) in [

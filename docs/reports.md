@@ -82,7 +82,9 @@ median, as Markdown or JSON.
 ## Aging and Impediments
 
 - **WIP aging**: `report aging [--hours 48] [--stale]` lists In Progress, Blocked and
-  Review items by how long they have sat in their status.
+  Review items by how long they have sat in their status. One whose agent [waits for you in
+  Review](working-with-agents.md#when-an-agent-waits-for-you-in-review) is Blocked here, since
+  the agent began to wait. That is a blocked period in the next report as well.
 - **Impediments**: `report impediments [--sprint NAME]` pairs every block with its
   unblock: reason, who raised it (human/agent), duration and resolution. `standup` shows
   each open block's reason and age, and `retro write` adds an *Impediments* section for

@@ -3,7 +3,7 @@
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
@@ -25,7 +25,7 @@ use super::{
 };
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
-    ItemFinalize, ItemReview, ReviewState, Status, Value, automatic_acceptance,
+    ItemFinalize, ItemReview, Message, ReviewState, Status, Value, automatic_acceptance,
 };
 use crate::service::saved_progress::standing;
 use crate::store::ProgressElsewhere;
@@ -55,7 +55,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 format!(
                     "[{}]  {}  ·  ",
                     tr(item.kind.label()),
-                    tr(item.status.label())
+                    tr(item.column().label())
                 ),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
@@ -141,12 +141,8 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let text = with_note(outcome);
             lines.extend(field("finalize", &text, plain));
         }
-        if let Some(round) = view.checks.get(&item.id) {
-            lines.extend(field(
-                "checks",
-                &check_text(round),
-                Style::default().fg(check_color(round.state)),
-            ));
+        if let Some((checks, color)) = checks_text(view, item.id) {
+            lines.extend(field("checks", &checks, Style::default().fg(color)));
         }
         if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
             lines.extend(field("DoD", &dod.summary(), plain));
@@ -254,7 +250,7 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let time = fill("estimate {} min · spent {} min", &minutes);
             lines.extend(field("time", &time, plain));
         }
-        if item.status == Status::Blocked {
+        if item.column() == Status::Blocked {
             lines.extend(field("blocked", &blocked_by_text(item), warning));
         }
 
@@ -332,7 +328,7 @@ pub(super) fn draw_item_detail(
             format!(
                 "[{}]  {}  ·  ",
                 tr(item.kind.label()),
-                tr(item.status.label())
+                tr(item.column().label())
             ),
             Style::default().add_modifier(Modifier::BOLD),
         ),
@@ -429,15 +425,15 @@ pub(super) fn draw_item_detail(
         lines.extend(section_text(&follow_ups, Style::default(), text_width));
     }
 
-    let round = view.checks.get(&item.id);
+    let checks = checks_text(view, item.id);
     let dod = view.dod.get(&item.id).filter(|dod| !dod.is_empty());
-    if round.is_some() || dod.is_some() {
+    if checks.is_some() || dod.is_some() {
         detail_section(&mut lines, "Definition of Done");
     }
-    if let Some(round) = round {
+    if let Some((checks, color)) = checks {
         lines.push(Line::from(Span::styled(
-            format!("  {}", check_text(round)),
-            Style::default().fg(check_color(round.state)),
+            format!("  {checks}"),
+            Style::default().fg(color),
         )));
     }
     if let Some(dod) = dod {
@@ -488,7 +484,7 @@ pub(super) fn draw_item_detail(
     if let Some(accepted) = accepted_text(&detail.events) {
         lines.extend(field("accepted", &accepted));
     }
-    if item.status == Status::Blocked {
+    if item.column() == Status::Blocked {
         let label = Span::styled(tr("  blocked_by  "), Style::default().fg(gray()));
         let text = Span::styled(blocked_by_text(item), Style::default().fg(yellow()));
         lines.push(Line::from(vec![label, text]));
@@ -549,12 +545,22 @@ fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usiz
     }
 }
 
+/// How the checks of an item stand, and the colour for that. `None` if there are none.
+fn checks_text(view: &BoardView, item_id: i64) -> Option<(String, Color)> {
+    if let Some(ahead) = view.acceptances_ahead.get(&item_id) {
+        let detail = ("{} ahead", ahead.to_string());
+        return Some((with_detail("queued to be checked", Some(detail)), gray()));
+    }
+    let round = view.checks.get(&item_id)?;
+    Some((check_text(round), check_color(round)))
+}
+
 fn check_text(round: &CheckRound) -> String {
     let detail = round.detail().map(|(template, value)| {
         let note = EventKind::DodCheckInterrupted.read_note(&value);
         (template, note.map_or(value, |note| translate(&note)))
     });
-    with_detail(round.state.label(), detail)
+    with_detail(round.label(), detail)
 }
 
 /// Why a text could not be saved and where it is. The status line often has no room for
@@ -764,6 +770,10 @@ fn link_text(view: &BoardView, item: &Item, kind: Option<String>) -> String {
 }
 
 fn blocked_by_text(item: &Item) -> String {
+    if let Some(wait) = item.agent_wait() {
+        let agent = wait.agent.clone().unwrap_or_else(|| "-".to_string());
+        return translate(&Message::new(wait.role.waiting(), [agent]));
+    }
     match item.blocked_by {
         Some(by) => fill("by {}", &[tr(by.as_str())]),
         None => tr("by -").to_string(),
@@ -850,9 +860,9 @@ mod tests {
     use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
-        DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message, ReviewStages,
-        ReviewState, StageState, Status, Steps, StopCause, Waiting,
+        AgentRole, Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion,
+        DodCheckResult, DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message,
+        ReviewStages, ReviewState, StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -1431,6 +1441,43 @@ mod tests {
                 }
                 // There is no agent to go to.
                 assert!(!shown.contains("pane="), "{shown}");
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn an_agent_that_waits_in_review_is_named_in_both_detail_views() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        view.items[0].waiting = Some(waits(AgentRole::Finalizer));
+        view.selected_col = 3;
+        for (locale, column, who) in [
+            (
+                Locale::En,
+                "Blocked",
+                "the Finalizer finalizer-s-1 is Waiting for Approval",
+            ),
+            (
+                Locale::Zh,
+                "阻塞",
+                "收尾 Agent finalizer-s-1 正在等待你确认",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            view.item_detail = None;
+            let rows = panel(&view).concat();
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 60);
+            let squeeze = |text: &str| text.replace(' ', "");
+            for shown in [&rows, &overlay] {
+                for text in [column, who] {
+                    assert!(squeeze(shown).contains(&squeeze(text)), "{text}: {shown}");
+                }
             }
         }
         TEST_LOCALE.set(None);
@@ -2054,6 +2101,7 @@ mod tests {
                 commit: Some("0123456789".to_string()),
                 note: None,
                 finished_at: None,
+                ahead: None,
             },
         );
         // The round, the heading, the entry, the command and ten lines.

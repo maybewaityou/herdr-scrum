@@ -33,7 +33,7 @@ impl App {
         };
         let place = self.view.places.get(&item.id).copied();
         // The rank would change, but nothing on the board.
-        let sorted = match item.status {
+        let sorted = match item.column() {
             Status::Ready => match place {
                 Some(Place::Ready(ReadyPlace::Starting)) => Some(status_text!(
                     "{} is being started; it cannot be reordered",
@@ -49,7 +49,7 @@ impl App {
             },
             Status::InProgress | Status::Blocked => Some(status_text!(
                 "{} is sorted by how long its items have been there; they cannot be reordered",
-                ui::status_label(item.status)
+                ui::status_label(item.column())
             )),
             Status::Review => Some(status_text!(
                 "Review is sorted by what is dealt with first; its items cannot be reordered"

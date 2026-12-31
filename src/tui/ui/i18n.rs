@@ -1,7 +1,8 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{
-    AGENT_CHECKING, EventKind, ItemEvent, ItemFinalize, Message, Status, Value, Wording,
+    AGENT_CHECKING, AGENT_QUEUED, EventKind, ItemEvent, ItemFinalize, Message, Status, Value,
+    Wording,
 };
 use crate::tui::app::Lasted;
 
@@ -50,7 +51,8 @@ pub fn translate(message: &Message) -> String {
 /// For the reports that the service writes: the TUI shows them in its own language.
 pub(super) const WORDING: Wording = Wording::new(translate);
 
-/// The state of an agent, as Herdr names it, or that it waits for the checks of its item.
+/// The state of an agent, as Herdr names it, or that it waits for the checks of its item or for
+/// their turn.
 pub(super) fn agent_status_label(status: &str) -> &str {
     if locale() == Locale::En {
         return status;
@@ -62,6 +64,7 @@ pub(super) fn agent_status_label(status: &str) -> &str {
         "idle" => "空闲",
         "unknown" => "未知",
         AGENT_CHECKING => tr(AGENT_CHECKING),
+        AGENT_QUEUED => "排队中",
         _ => status,
     }
 }
@@ -130,6 +133,8 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::Blocked => "阻塞",
         EventKind::Unblocked => "解除阻塞",
         EventKind::AgentSync => "同步 Agent",
+        EventKind::AgentWaiting => "Agent 等待确认",
+        EventKind::AgentWaitOver => "Agent 等待结束",
         EventKind::AgentOutput => "Agent 输出",
         EventKind::CompletionReported => "报告完工",
         EventKind::Prompted => "发送消息",
@@ -588,7 +593,11 @@ translations! {
             "接受时会运行在当前提交上尚未通过的校验"
         }
         "the checks are running; accept once they are done" => "校验正在运行；请等它们结束后再接受",
+        "the checks are waiting for their turn; accept once they are done" => {
+            "校验还在排队；请等它们结束后再接受"
+        }
         "checking" => "校验中",
+        "queued to be checked" => "排队校验",
         "checks passed" => "校验已通过",
         "checks failed" => "校验未通过",
         "checks interrupted" => "校验被中断",
@@ -624,6 +633,17 @@ translations! {
          answer it (`f` on the board), then accept the item again (`d`)" => {
             "收尾 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新接受工作项（`d`）"
         }
+        "{} waits for you: {}" => "等你确认：{}（{}）",
+        "{} waits for you" => "等你确认：{}",
+        "{} goes on once its {} has an answer; {} takes you there" => {
+            "{} 在等人回答它的{}；按 {} 跳过去，回答后会自动继续"
+        }
+        "the Developer Agent {} is Waiting for Approval" => "实现 Agent {} 正在等待你确认",
+        "the Reviewer {} is Waiting for Approval" => "审核者 {} 正在等待你确认",
+        "the Finalizer {} is Waiting for Approval" => "收尾 Agent {} 正在等待你确认",
+        "the Developer Agent {} is not waiting any more" => "实现 Agent {} 不再等待",
+        "the Reviewer {} is not waiting any more" => "审核者 {} 不再等待",
+        "the Finalizer {} is not waiting any more" => "收尾 Agent {} 不再等待",
         "{} waits for you in {}: f, then {}" => "{} 在 {} 等你确认：先按 f，再按 {}",
         "starting a Reviewer was interrupted" => "启动审核者时被中断",
         "returning it for Rework was interrupted" => "退回返工时被中断",
@@ -824,6 +844,7 @@ translations! {
         "due {} overdue" => "截止 {} 已超期",
         "merge queue · next" => "排队合并 · 下一项",
         "merge queue · {} ahead" => "排队合并 · 前面 {} 项",
+        "check queue · {} ahead" => "排队校验 · 前面 {} 项",
         "starts after {}" => "排队启动 · 等 {}",
         "once {} is merged" => "等 {} 合并",
         "start queue · next" => "排队启动 · 下一项",
@@ -1734,6 +1755,9 @@ translations! {
         }
         "the DoD checks of {} are running; accept it once they are done" => {
             "{} 的完成定义校验正在运行；请等它们结束后再接受"
+        }
+        "the DoD checks of {} are waiting for their turn; accept it once they are done" => {
+            "{} 的完成定义校验还在排队；请等它们结束后再接受"
         }
         "the agent of {} is in the Herdr session {}; go on there" => {
             "{} 的 Agent 在 Herdr 会话 {} 里；请到那里操作"

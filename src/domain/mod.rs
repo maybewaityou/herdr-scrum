@@ -2,6 +2,7 @@ pub mod absence;
 pub mod acceptance;
 pub mod agent_message;
 pub mod agent_sync;
+pub mod agent_wait;
 pub mod assignment;
 pub mod auto_review;
 pub mod base_branch;
@@ -40,9 +41,10 @@ pub mod verdict;
 pub use absence::{AWAY, Absence, Away, AwayPayload};
 pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
-    AGENT_CHECKING, AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, ItemChecks,
-    agent_settles_in, agent_sync_transition, waits_for_checks,
+    AGENT_CHECKING, AGENT_GONE, AGENT_QUEUED, AGENT_WORKING, AgentStatus, AgentSyncDecision,
+    ItemChecks, agent_settles_in, agent_sync_transition, is_waiting, waits_for_checks,
 };
+pub use agent_wait::{AgentRole, AgentWait, WaitsInHistory};
 pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
 pub use base_branch::{MachineCommits, NotFollowed, ReceivedBase, SentBase, not_followed};
@@ -57,7 +59,7 @@ pub use event::{EventKind, ItemEvent};
 pub use failure::Failure;
 pub use finalize::{ChosenAgent, FinalizeState, ItemFinalize};
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
-pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem};
+pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem, ShownItem};
 pub use joined_board::JoinedBoard;
 pub use machine::{HubLink, HubStop, Machine, Presence, machine_name};
 pub use machine_choice::{MachineRule, MachineRules, QueueChoice};

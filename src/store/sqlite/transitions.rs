@@ -105,7 +105,7 @@ pub(super) fn apply_transition(
     tx.execute(
         "UPDATE item
          SET status = ?1, blocked_by = ?2, completed_at = ?3, updated_at = ?4,
-             awaiting_agent_work = 0
+             awaiting_agent_work = 0, agent_waiting_since = NULL
          WHERE id = ?5",
         params![to.as_str(), blocked_by, completed_at, now, item.id],
     )?;
