@@ -966,6 +966,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   do. `boards leave` only looks at the board that you leave. `hub disconnect --force` still
   disconnects in any case, and its warning about an agent that may still be at work now names the
   board as well.
+- A reason why a Base Branch did not follow becomes one line only at line breaks and the
+  whitespace around them, so a `git -C` command in it keeps a path with two spaces in a row.
+  The reason that a joined machine shows for its own branch in `hub status` is on one line
+  too, also in `--json`. Leaving out temporary directory names (`tmp_objdir-scrum-*`) gives
+  the same result when done more than once.
 - On Linux, a change that was not committed yet could be left out when an item went on from
   earlier work, on another machine for example: the file was as long as before and was written in
   the same second in which Git had last noted it. The next agent then went on without that
