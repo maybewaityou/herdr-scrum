@@ -9,7 +9,8 @@ pub use sqlite::{
     NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere, OpenRework, ProgressElsewhere,
     REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt, ReceivedRework, RecordedAgent, RecordedReport,
     ReorderTarget, RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter,
-    StartAt, Starting, Store, StoreError, TakeOver, Told, Unmerged, UnusedTab, WentOn, WorkGoesOn,
+    StartAt, Starting, Store, StoreError, TakeOver, Tester, Told, Unmerged, UnusedTab, WentOn,
+    WorkGoesOn,
 };
 #[cfg(test)]
 pub use sqlite::{

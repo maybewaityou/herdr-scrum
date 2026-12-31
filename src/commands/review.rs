@@ -4,6 +4,7 @@ use crate::cli::{
     ReviewCancelArgs, ReviewCommand, ReviewFinishArgs, ReviewShowArgs, ReviewStartArgs,
     ReviewVerdictArg,
 };
+use crate::commands::agent_test;
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::follow_up::print_recorded;
 use crate::commands::sync::print_notices;
@@ -20,11 +21,12 @@ use crate::service::{
     CancelledReview, ReviewOptions, Undelivered, announce, cancel_review, refresh_item_badges,
     request_review,
 };
-use crate::store::{EntryVerdicts, Store, TakeOver};
+use crate::store::{EntryVerdicts, Store, TakeOver, Tester};
 
 pub fn run(args: crate::cli::ItemReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
         ReviewCommand::Start(args) => start(args, ctx),
+        ReviewCommand::Test(args) => agent_test::run(args, Tester::Reviewer, ctx),
         ReviewCommand::Finish(args) => finish(args, ctx),
         ReviewCommand::Cancel(args) => cancel(args, ctx),
         ReviewCommand::Show(args) => show(args, ctx),

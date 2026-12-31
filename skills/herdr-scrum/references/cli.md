@@ -83,6 +83,7 @@ Consequences for agents:
 | `item check <key> [--json]` | Run the Definition of Done checks of an In Progress or Review item in this terminal, once before you report; it may first wait for [its turn](#check-queue); exits with an error if one fails or the run has no result |
 | `item take-in <key>` | Try again at once to bring what [another machine has finished](#reports-from-other-machines) into Review; it also happens by itself |
 | `item review start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: spawn an independent reviewer for a Review item |
+| `item review test <key> --token T -- COMMAND...` | **Reviewer-only**: run a test for the review, so that the board knows that the reviewer [waits for it](#reviewer-tests) |
 | `item review finish <key> --verdict approved\|rejected --token T [--note TEXT] [--criteria-json JSON] [--dod-json JSON] [--follow-up TEXT ...] [--json]` | **Reviewer-only**: record the verdict, with one per acceptance criterion and Definition of Done entry; an approval can leave [follow-ups](#follow-ups) |
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round, or keep an item in Review that is about to be [accepted automatically](#automatic-acceptance) or waits in the [merge queue](#merge-queue) after that |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
@@ -867,6 +868,9 @@ has an answer, has stopped or has exited:
   working)`, with `waiting` set to the role in `--json`. The events are `agent_waiting` and
   `agent_wait_over`.
 - Backups and `export --format json` have the status itself, which is `review`.
+- `item archive` warns that the item was `blocked`. `item refine --json` has the item in
+  `item` as `item show --json` does, with `status` `blocked` and `waiting`, and so do the
+  `reused` items of `plan --json`.
 
 ## Sprint commands
 
@@ -1010,7 +1014,7 @@ in one SQLite transaction.
 
 - Applying with `--json` returns
   `{ "mode": "new|append", "sprint": ..., "items": [...], "reused": [...],
-  "requirements_path": ... }`.
+  "requirements_path": ... }`. Its new and reused items are printed as `item show --json` does.
 
 ## Other commands
 
@@ -1359,10 +1363,11 @@ a human starts, with `auto` on or off. `doctor` lists the boards.
 `item review start <key>` only accepts an item in `Review`. It starts an
 independent reviewer agent in its own pane (never the implementing agent) and
 sends it a brief with the acceptance criteria, the checkout, and a one-time
-`--token`. The brief tells the reviewer to stay read-only and end with exactly
-one call:
+`--token`. The brief tells the reviewer to stay read-only, to run its tests with the first of
+these commands, and to end with exactly one call of the others:
 
 ```bash
+herdr-scrum --board <slug> item review test <key> --token <token> -- cargo test   # each test
 herdr-scrum --board <slug> item review finish <key> --verdict approved --note "..." --criteria-json '[...]' --token <token>
 herdr-scrum --board <slug> item review finish <key> --verdict rejected --note "..." --criteria-json '[...]' --token <token>
 ```
@@ -1415,6 +1420,11 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   `sync` / TUI reload after a short grace period. `item review cancel` clears
   it explicitly. After an approval that is about to be accepted automatically, it leaves
   the item to the human; it fails if the finalizer has already started.
+- <a id="reviewer-tests"></a>A reviewer that has ended its turn until its tests are through has
+  not stopped, if it runs them with `item review test <key> --token T -- COMMAND...`:
+  `auto_review.step` stays `reviewing` and the item is not the human's turn. The command and what
+  counts are the same as for [the tests of a finalizer](#finalizer-tests). It fails without
+  running anything if the review is over or has another token.
 - While a review is pending, `item rework`, `item review start` and, with a finalizer,
   `item move <key> done` fail. The exception is one that Automatic Review has given up
   on (`auto_review.stop_cause` is `no_verdict`): these commands cancel it and go on.
