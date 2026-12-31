@@ -5,7 +5,8 @@ use crate::cli::StandupArgs;
 use crate::commands::context::{Ctx, look_up_board};
 use crate::herdr::Herdr;
 use crate::service::{
-    agent_statuses, attach_sprint_goal, build_standup_report, render_standup_markdown,
+    agent_statuses, attach_sprint_goal, build_standup_report, machines_elsewhere,
+    render_standup_markdown,
 };
 use crate::store::{ItemFilter, SprintFilter};
 
@@ -30,10 +31,17 @@ pub fn run(args: StandupArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     // Without Herdr, the report has no states of agents.
     let agents = Herdr::new().agents().map(|list| list.agents);
     let agent_status = agent_statuses(&store, &board, &agents.unwrap_or_default())?;
+    let machines = machines_elsewhere(&store, board.id)?;
 
-    let mut report = build_standup_report(&items, &events, &agent_status, now, cutoff);
+    let mut report = build_standup_report(&items, &events, &agent_status, &machines, now, cutoff);
     let sprint = store.current_sprint(board.id)?;
-    attach_sprint_goal(&mut report, sprint.as_ref(), &items, &agent_status);
+    attach_sprint_goal(
+        &mut report,
+        sprint.as_ref(),
+        &items,
+        &agent_status,
+        &machines,
+    );
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
