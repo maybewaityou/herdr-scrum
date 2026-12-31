@@ -1,7 +1,7 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::Message;
 use super::machine_choice::{Lack, QueueChoice};
+use super::{Message, Value, event_note};
 
 /// What has become of an item in the Start Queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,8 +41,33 @@ pub struct Destination {
     pub is_away: bool,
 }
 
+/// Work that an item depends on, and that is not in the Base Branch from which its agent would
+/// begin: the branch of the other item has commits that are not merged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnmergedWork {
+    /// The key of the other item.
+    pub item: String,
+    pub branch: String,
+    /// The one of the item that depends on it.
+    pub base_branch: String,
+}
+
+impl UnmergedWork {
+    /// What has to happen, to go into a list of what an item waits for.
+    fn merge(&self) -> Message {
+        Message::new(
+            "the merge of {} ({}) into {}",
+            [
+                self.branch.clone(),
+                self.item.clone(),
+                self.base_branch.clone(),
+            ],
+        )
+    }
+}
+
 /// A Ready item in the Start Queue: a human wants it started, and that happens once its
-/// dependencies are Done and In Progress has room for it (ADR 0004).
+/// dependencies are Done and merged, and In Progress has room for it (ADR 0004).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct QueuedStart {
     #[serde(skip)]
@@ -68,6 +93,9 @@ pub struct QueuedStart {
     pub due_at: Option<String>,
     /// The items that have to be Done first.
     pub waits_for: Vec<String>,
+    /// Those that are Done, but that a human still has to merge.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_for_merge: Vec<UnmergedWork>,
     /// How many items are before it that wait for nothing but room either, see
     /// [`count_ahead`](super::machine_choice::count_ahead).
     pub ahead: u32,
@@ -104,9 +132,33 @@ impl QueuedStart {
         self.is_open() && self.starting_since.is_some()
     }
 
-    /// Whether the item has to wait for others to be Done.
+    /// Whether the item has to wait for others to be Done, or to be merged after that.
     pub fn has_open_dependencies(&self) -> bool {
-        !self.waits_for.is_empty()
+        !self.waits_for.is_empty() || !self.waits_for_merge.is_empty()
+    }
+
+    /// The items that are Done and still have to be merged, by their keys.
+    pub fn unmerged_items(&self) -> String {
+        let items = self.waits_for_merge.iter().map(|work| work.item.as_str());
+        items.collect::<Vec<_>>().join(", ")
+    }
+
+    /// What the history says about an item that is queued and waits for others.
+    pub fn dependencies_note(&self) -> Option<Message> {
+        if !self.waits_for.is_empty() {
+            let keys = self.waits_for.join(", ");
+            return Some(Message::new(event_note::WAITS_FOR_ITEMS, [keys]));
+        }
+        let base = self.waits_for_merge.first()?.base_branch.clone();
+        let items = self.unmerged_items();
+        Some(Message::new(event_note::WAITS_FOR_MERGE, [items, base]))
+    }
+
+    /// What the human can do about the item called `key` if they have merged what it waits for in
+    /// a way that Git cannot tell. `None` if it does not wait for that.
+    pub fn if_merged_unseen(&self, key: &str) -> Option<Message> {
+        let waits = self.is_open() && !self.is_starting() && !self.waits_for_merge.is_empty();
+        waits.then(|| Message::new(MERGED_UNSEEN, [key.to_string()]))
     }
 
     /// The other Machine that it is for.
@@ -269,14 +321,23 @@ impl QueuedStart {
         })
     }
 
+    /// The items that have to be Done, and then the merges.
+    fn dependencies(&self) -> Value {
+        let items = self.waits_for.iter().map(Message::verbatim);
+        let merges = self.waits_for_merge.iter().map(UnmergedWork::merge);
+        Value::joined(items.chain(merges).collect(), ", ")
+    }
+
     fn waiting(&self, says: &Waits) -> Message {
-        let (items, ahead) = (self.waits_for.join(", "), self.ahead.to_string());
+        let ahead = self.ahead.to_string();
         if let Some(machine) = self.awaits_work_from.clone() {
             return Message::new(says.for_work, [machine]);
         }
         if let Some(choice) = &self.choice {
             return match (&choice.now, choice.waits_for) {
-                _ if self.has_open_dependencies() => Message::new(says.for_items, [items]),
+                _ if self.has_open_dependencies() => {
+                    Message::parts(says.for_items, vec![self.dependencies()])
+                }
                 (Some(machine), _) => Message::new(says.next_on, [machine.clone()]),
                 (None, Some(Lack::Room)) if self.ahead > 0 => {
                     Message::new(says.for_room_anywhere_behind, [ahead])
@@ -289,7 +350,7 @@ impl QueuedStart {
         }
         let Some(machine) = self.machine().map(str::to_string) else {
             return if self.has_open_dependencies() {
-                Message::new(says.for_items, [items])
+                Message::parts(says.for_items, vec![self.dependencies()])
             } else if self.ahead == 0 {
                 Message::new(says.for_room, [])
             } else {
@@ -297,7 +358,10 @@ impl QueuedStart {
             };
         };
         if self.has_open_dependencies() {
-            Message::new(says.there_for_items, [machine, items])
+            Message::parts(
+                says.there_for_items,
+                vec![machine.into(), self.dependencies()],
+            )
         } else if self.waits_until_back() {
             Message::new(says.until_back, [machine])
         } else if self.waits_until_online() {
@@ -309,6 +373,10 @@ impl QueuedStart {
         }
     }
 }
+
+/// Git compares commits. After a squash or a cherry-pick, those of the branch are nowhere else.
+const MERGED_UNSEEN: &str = "after a squash or a cherry-pick, Git cannot tell that it is merged: \
+                             `herdr-scrum item start {}` starts the item anyway";
 
 /// How to say what an item waits for: other items, or room, which can have others before it.
 /// `there` is for one that has a [`Destination`], whose name comes first.
@@ -350,6 +418,7 @@ mod tests {
             starting_since: None,
             due_at: None,
             waits_for: vec!["S-1".to_string(), "S-2".to_string()],
+            waits_for_merge: Vec::new(),
             ahead: 2,
             destination: None,
             choice: None,
@@ -408,6 +477,7 @@ mod tests {
             starting_since: None,
             due_at: None,
             waits_for: vec!["S-20".to_string()],
+            waits_for_merge: Vec::new(),
             ahead: 1,
             destination: Some(Destination {
                 machine: "mini".to_string(),
@@ -469,6 +539,91 @@ mod tests {
         );
     }
 
+    #[test]
+    fn it_says_which_branch_has_to_be_merged_and_where() {
+        let unmerged = |item: &str| UnmergedWork {
+            item: item.to_string(),
+            branch: format!("scrum/demo/{}", item.to_lowercase()),
+            base_branch: "main".to_string(),
+        };
+        let mut queued = QueuedStart {
+            id: 1,
+            item_id: 1,
+            state: StartState::Queued,
+            agent: "claude".to_string(),
+            agent_args: None,
+            herdr_socket: String::new(),
+            queued_at: String::new(),
+            starting_since: None,
+            due_at: None,
+            waits_for: vec!["S-3".to_string()],
+            waits_for_merge: vec![unmerged("S-1")],
+            ahead: 0,
+            destination: None,
+            choice: None,
+            awaits_work_from: None,
+        };
+        let merge = "the merge of scrum/demo/s-1 (S-1) into main";
+        assert_eq!(
+            queued.outlook().to_string(),
+            format!("waits for S-3, {merge}")
+        );
+        let note = |queued: &QueuedStart| queued.dependencies_note().map(|note| note.to_string());
+        assert_eq!(note(&queued).as_deref(), Some("waits for S-3"));
+
+        queued.waits_for.clear();
+        assert!(queued.has_open_dependencies() && !queued.waits_for_room());
+        assert_eq!(
+            [queued.standing(), queued.already(), queued.outlook()].map(|says| says.to_string()),
+            [
+                format!("queued to start · waits for {merge}"),
+                format!("already queued · waits for {merge}"),
+                format!("waits for {merge}"),
+            ]
+        );
+        assert_eq!(
+            queued
+                .if_merged_unseen("S-2")
+                .expect("a way out")
+                .to_string(),
+            "after a squash or a cherry-pick, Git cannot tell that it is merged: \
+             `herdr-scrum item start S-2` starts the item anyway"
+        );
+        let json = serde_json::to_value(&queued).expect("json");
+        assert_eq!(
+            json["waits_for_merge"],
+            serde_json::json!([
+                { "item": "S-1", "branch": "scrum/demo/s-1", "base_branch": "main" }
+            ])
+        );
+
+        queued.choice = Some(QueueChoice::default());
+        assert_eq!(queued.outlook().to_string(), format!("waits for {merge}"));
+        queued.choice = None;
+        queued.destination = Some(Destination {
+            machine: "mini".to_string(),
+            waits_until_online: true,
+            is_away: false,
+        });
+        queued.waits_for_merge.push(unmerged("S-4"));
+        assert_eq!(
+            queued.standing().to_string(),
+            format!(
+                "queued to start on mini · waits for {merge}, the merge of scrum/demo/s-4 (S-4) \
+                 into main"
+            )
+        );
+        assert_eq!(
+            note(&queued).as_deref(),
+            Some("waits until S-1, S-4 is merged into main")
+        );
+
+        queued.starting_since = Some(String::new());
+        assert_eq!(queued.if_merged_unseen("S-2"), None);
+        queued.waits_for_merge.clear();
+        assert_eq!(note(&queued), None);
+    }
+
     /// Programs that read it know nothing of Machines on most boards.
     #[test]
     fn only_an_item_for_another_machine_names_one_in_json() {
@@ -483,6 +638,7 @@ mod tests {
             starting_since: None,
             due_at: None,
             waits_for: Vec::new(),
+            waits_for_merge: Vec::new(),
             ahead: 0,
             destination: None,
             choice: None,
@@ -521,6 +677,7 @@ mod tests {
             starting_since: None,
             due_at: None,
             waits_for: vec!["S-20".to_string()],
+            waits_for_merge: Vec::new(),
             ahead: 0,
             destination: None,
             choice: Some(QueueChoice {

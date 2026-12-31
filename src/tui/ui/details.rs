@@ -82,6 +82,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(text) = queued_start_text(view, item.id) {
             lines.extend(field("start", &text, plain));
         }
+        if let Some(text) = unseen_merge_text(view, item) {
+            lines.extend(field("", &text, plain));
+        }
         if let Some((text, waits)) = arrived_report_text(view, item.id) {
             lines.extend(field("report", &text, if waits { warning } else { plain }));
         }
@@ -367,6 +370,9 @@ pub(super) fn draw_item_detail(
     if let Some(text) = queued_start_text(view, item.id) {
         detail_section(&mut lines, "Start Queue");
         lines.extend(section_text(&text, Style::default(), text_width));
+        if let Some(text) = unseen_merge_text(view, item) {
+            lines.extend(section_text(&text, Style::default(), text_width));
+        }
     }
     if let Some((text, waits)) = arrived_report_text(view, item.id) {
         detail_section(&mut lines, "Completion Report");
@@ -609,6 +615,12 @@ fn queued_start_text(view: &BoardView, item_id: i64) -> Option<String> {
         translate(&queued.standing()),
         queued.agent
     ))
+}
+
+/// What to do if an item in the Start Queue waits for a merge that Git cannot see.
+fn unseen_merge_text(view: &BoardView, item: &Item) -> Option<String> {
+    let queued = view.queued_starts.get(&item.id)?;
+    queued.if_merged_unseen(&item.key).as_ref().map(translate)
 }
 
 /// That the queue chooses the Machine of the item, which has none then.
@@ -1460,6 +1472,7 @@ mod tests {
         let mut view = sample_view();
         view.selected_col = 1; // Ready column, where the sample item lives
         let here = queued_start(1, &["S-2"], 0);
+        let unmerged = queued_behind(&["S-2"], queued_start(1, &[], 0));
         let there = |is_online, waits_for: &[&str], ahead| {
             queued_on("mini", is_online, queued_start(1, waits_for, ahead))
         };
@@ -1484,6 +1497,16 @@ mod tests {
                 there(true, &[], 2),
                 Locale::Zh,
                 "排队等待在 mini 上启动 · 等那里有空位，前面 2 项 · codex",
+            ),
+            (
+                unmerged.clone(),
+                Locale::En,
+                "queued to start · waits for the merge of scrum/demo/s-2 (S-2) into main · codex",
+            ),
+            (
+                unmerged,
+                Locale::Zh,
+                "排队等待启动 · 等 scrum/demo/s-2（S-2）合并进 main · codex",
             ),
         ] {
             view.queued_starts.insert(1, queued);

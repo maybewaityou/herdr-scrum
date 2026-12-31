@@ -839,6 +839,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On a board without `[finalize] agent`, a queued item no longer starts while the branch of an
+  item that it depends on is Done but not merged. It started without that work, and nothing said
+  so. Now it stays in the Start Queue, and `item show`, the details and the dialog say which branch
+  has to be merged where, such as `queued to start · waits for the merge of scrum/demo/s-1 (S-1)
+  into main`; the card says `once S-1 is merged`. It starts by itself with the next sync after the
+  merge, also for another Machine. In `--json`, `queued_start` has `waits_for_merge` during that
+  time. After a squash or a cherry-pick, which Git cannot tell from a missing merge, `item start
+  KEY` starts the item. A plain `item start` never waits for a merge, and now reminds you once if
+  one is missing. Where a Finalizer merges, nothing changes.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of

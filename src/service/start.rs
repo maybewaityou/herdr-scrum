@@ -36,6 +36,7 @@ use super::rework::{
     review_brief_section,
 };
 use super::steps::{Round, steps_instructions};
+use super::unmerged;
 use super::worktree::{
     CREATION_LIMIT, base_branch_for_start, commit_for_start, configured_or_current_branch,
     hold_worktrees, item_worktree_path, local_branch_exists, started_base_branch,
@@ -474,8 +475,16 @@ fn launch(
     let goes_on = earlier_work
         .as_ref()
         .map(|earlier| earlier.message(&item.key));
+    let reminder = match (occasion, base_branch.as_deref()) {
+        // The queue has seen to it, and where a Finalizer merges, whatever is Done is in there.
+        (Occasion::ByHand, Some(base)) if !options.finalizer => {
+            unmerged::reminder(store, board, item, repo, base)?
+        }
+        _ => None,
+    };
     let warning = join_warnings([
         warning,
+        reminder.map(|reminder| reminder.to_string()),
         earlier_work.as_ref().and_then(|earlier| {
             let other = earlier.other()?;
             Some(format!(
@@ -759,7 +768,7 @@ fn find_earlier_work(
     Ok(find().unwrap_or_default())
 }
 
-fn join_warnings<const N: usize>(warnings: [Option<String>; N]) -> Option<String> {
+pub(super) fn join_warnings<const N: usize>(warnings: [Option<String>; N]) -> Option<String> {
     let warnings: Vec<String> = warnings.into_iter().flatten().collect();
     (!warnings.is_empty()).then(|| warnings.join("; "))
 }

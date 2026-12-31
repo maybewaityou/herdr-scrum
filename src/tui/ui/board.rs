@@ -873,8 +873,11 @@ fn start_label(queued: &QueuedStart) -> String {
     if !queued.is_open() || queued.is_starting() {
         return translate(&queued.standing());
     }
-    if queued.has_open_dependencies() {
+    if !queued.waits_for.is_empty() {
         return fill("starts after {}", &[queued.waits_for.join(", ")]);
+    }
+    if queued.has_open_dependencies() {
+        return fill("once {} is merged", &[queued.unmerged_items()]);
     }
     if let Some(machine) = queued.machine() {
         return match queued.ahead {
@@ -1878,6 +1881,16 @@ pub(super) mod tests {
                 "排队启动 · 等 S-2, S-3",
             ),
             (
+                queued_behind(&["S-2"], queued_start(1, &[], 1)),
+                "once S-2 is merged",
+                "等 S-2 合并",
+            ),
+            (
+                queued_behind(&["S-2"], queued_start(1, &["S-3"], 1)),
+                "starts after S-3",
+                "排队启动 · 等 S-3",
+            ),
+            (
                 queued_start(1, &[], 1),
                 "start queue · 1 ahead",
                 "排队启动 · 前面 1 项",
@@ -2033,6 +2046,7 @@ pub(super) mod tests {
             for queued in [
                 queued_start(1, &["S-2"], 0),
                 queued_start(1, &["S-1234"], 0),
+                queued_behind(&["S-1234"], queued_start(1, &[], 0)),
                 queued_start(1, &[], 0),
                 queued_start(1, &[], 12),
                 starting(1),

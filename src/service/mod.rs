@@ -76,6 +76,7 @@ pub mod start_queue;
 mod steps;
 pub mod sync;
 pub mod take_back;
+mod unmerged;
 mod unsaved;
 pub(crate) mod warnings;
 pub mod watch;
