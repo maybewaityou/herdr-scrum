@@ -466,6 +466,47 @@ fn a_reason_of_several_lines_is_shown_on_one_line() {
     assert_eq!(base["machines"][1]["not_followed"]["reason"], one_line);
 }
 
+/// A Git error on the joined machine is shown on one line in its `hub status`, also in `--json`.
+#[test]
+fn a_local_error_of_several_lines_is_shown_on_one_line() {
+    let behind = Behind::new();
+    let real = real_git();
+    let script = format!(
+        "#!/bin/sh\n\
+         case \" $* \" in\n\
+           *\" for-each-ref \"*)\n\
+             printf 'fatal: first line\\nerror: second line\\n' >&2\n\
+             exit 128\n\
+             ;;\n\
+         esac\n\
+         exec '{real}' \"$@\"\n"
+    );
+    write_script(behind.mini().path("bin/git"), &script);
+
+    let shown = behind.mini().ok(&["hub", "status"]);
+    let line = shown
+        .lines()
+        .find(|line| line.contains("WARNING the base branch:"))
+        .unwrap_or_else(|| panic!("no warning in {shown}"));
+    assert!(
+        line.contains("failed: fatal: first line error: second line"),
+        "{shown}"
+    );
+    assert!(
+        !shown
+            .lines()
+            .any(|line| line.trim_start().starts_with("error: second line")),
+        "{shown}"
+    );
+    let base = base_here(behind.mini());
+    let problem = base["problem"].as_str().expect("a problem");
+    assert!(
+        problem.contains("failed: fatal: first line error: second line"),
+        "{problem}"
+    );
+    assert!(!problem.contains('\n'), "{problem}");
+}
+
 /// The path of Git, for a script that stands in for it.
 fn real_git() -> String {
     let real = with_git("sh").args(["-c", "command -v git"]).output();

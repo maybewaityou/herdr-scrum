@@ -531,8 +531,10 @@ why. Then it keeps the old hint, main on mini: 1 commit behind; what it lacks ha
 the branch stays as it is, and `herdr-scrum hub status` on mini says why, and you ask there. The
 list of `M` on the board shows `main does not follow` and the same reason and advice in its
 language. An older main machine ignores the reason and shows what it did before. The reason is on
-one line, also in `--json` and in the list of `M`. A temporary directory that changes from one
-attempt to the next (`tmp_objdir-scrum-*`) is left out, so the same failure is sent to the main
+one line, also in `--json` and in the list of `M`: line breaks and the whitespace around them
+become one space, while other whitespace stays as it is, so a `git -C` command in the reason
+keeps a path with two spaces in a row. A temporary directory that changes from one attempt to
+the next (`tmp_objdir-scrum-*`) is left out once, so the same failure is sent to the main
 machine only once.
 
 The joined machine itself shows the reason too:
@@ -542,6 +544,9 @@ The joined machine itself shows the reason too:
     demo  on mac, as of 14:02
           main is 1 commit behind and stays as it is: /Users/me/demo has uncommitted changes; what has arrived is at hub/main
 ```
+
+The reason is on one line here too, also in `--json`, even when Git returns an error with several
+lines.
 
 - Which branch it is depends on the settings of the main machine. Without a `base_branch`, it
   is the one that the main checkout is on, so set one if you switch branches there.

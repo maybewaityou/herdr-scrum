@@ -294,7 +294,7 @@ git update-index --no-assume-unchanged config.local
           main on mini: 1 commit behind; the checkout has uncommitted changes: /Users/me/demo has uncommitted changes; commit, stash or undo them on mini
 ```
 
-`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。原因只有一行,`--json` 和按 `M` 出现的列表里也一样。每次尝试都可能不同的临时目录(`tmp_objdir-scrum-*`)不会写进原因,所以同一个故障只会发给主机一次。
+`hub status --json` 有 `behind`,以及 `not_followed` 里的 `branch`、`code`、`reason` 和 `advice`;分支已经跟上、或者对方是旧版本、没有说明原因时,`not_followed` 是 `null`。这时仍显示原来的提示 main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why,需要到那台机器上查看。看板上按 `M` 出现的列表会显示 `main 没有跟上`,并用看板的语言显示同样的原因和做法。旧版本的主机会忽略这个原因,显示的内容和以前一样。原因只有一行,`--json` 和按 `M` 出现的列表里也一样:换行和它前后的空白变成一个空格,其他空白保持原样,所以原因里的 `git -C` 命令中,含连续两个空格的路径不会被改动。每次尝试都可能不同的临时目录(`tmp_objdir-scrum-*`)只会去掉一次,所以同一个故障只会发给主机一次。
 
 加入看板的机器自己也显示原因:
 
@@ -303,6 +303,8 @@ git update-index --no-assume-unchanged config.local
     demo  on mac, as of 14:02
           main is 1 commit behind and stays as it is: /Users/me/demo has uncommitted changes; what has arrived is at hub/main
 ```
+
+这里的原因也只有一行,`--json` 里也一样,即使 Git 返回的错误有好几行。
 
 - 是哪个分支,由主机的设置决定。没有设置 `base_branch` 时,就是主检出当前所在的分支;如果你会在主检出里切换分支,最好设置它。
 - 提交只从主机送往其他机器。你在其他机器的这个分支上做的提交,会留在那里。
