@@ -219,13 +219,35 @@ impl Theme {
             _ => Self::dark(),
         }
     }
+
+    /// The same with the colours that the terminal can show. `variable` gives what is set in the
+    /// environment.
+    fn for_terminal(
+        name: &str,
+        background: impl FnOnce() -> Option<Rgb>,
+        variable: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let mut theme = Self::choose(name, background);
+        theme.has_shades &= shows_all_colors(variable);
+        theme
+    }
 }
 
-/// Whether a terminal that sets these variables is known to show any RGB colour as it is, and not
-/// as the nearest one of a few. `COLORTERM` does not come along through `ssh`.
-fn shows_all_colors(colorterm: &str, term: &str) -> bool {
+/// Whether the terminal is known to show any RGB colour as it is, and not as the nearest one of a
+/// few, or not at all. `COLORTERM` does not come along through `ssh`.
+///
+/// In GNU Screen, both variables tell of the terminal around it: `COLORTERM` is still set, and
+/// `TERM` is `screen.xterm-ghostty`, for example. But Screen 4.0 takes the numbers of an RGB colour
+/// for something else, and Screen 5 only knows them if its user has asked for that. In tmux, `TERM`
+/// can begin with `screen` as well, but tmux finds the nearest colour itself where it has to.
+fn shows_all_colors(variable: impl Fn(&str) -> Option<String>) -> bool {
+    let [colorterm, term] = ["COLORTERM", "TERM"].map(|it| variable(it).unwrap_or_default());
+    let is_set = |name| variable(name).is_some_and(|value| !value.is_empty());
+    if is_set("STY") || (term.starts_with("screen") && !is_set("TMUX")) {
+        return false;
+    }
     let known = ["direct", "kitty", "ghostty", "alacritty", "wezterm", "foot"];
-    matches!(colorterm, "truecolor" | "24bit") || known.iter().any(|name| term.contains(name))
+    matches!(&*colorterm, "truecolor" | "24bit") || known.iter().any(|name| term.contains(name))
 }
 
 /// The relative luminance of WCAG 2, from 0 to 1.
@@ -251,10 +273,9 @@ static THEME: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
 /// Select the TUI palette once, before the first draw. `background` asks the
 /// terminal for its colour, which takes time, and is only called if it matters.
 pub fn set_theme(name: &str, background: impl FnOnce() -> Option<Rgb>) {
-    let mut theme = Theme::choose(name, background);
-    let [colorterm, term] = ["COLORTERM", "TERM"].map(|it| std::env::var(it).unwrap_or_default());
-    theme.has_shades &= shows_all_colors(&colorterm, &term);
-    let _ = THEME.set(theme);
+    let _ = THEME.set(Theme::for_terminal(name, background, |it| {
+        std::env::var(it).ok()
+    }));
 }
 
 fn theme() -> Theme {
@@ -285,17 +306,65 @@ pub(super) fn in_every_theme(mut check: impl FnMut(&str)) {
     TEST_THEME.set(None);
 }
 
-/// The same for a terminal that shows too few colours to mix any.
+/// The variables of a terminal that a test pretends to be in, with their values.
+#[cfg(test)]
+type Variables = &'static [(&'static str, &'static str)];
+
+/// Terminals that show too few colours to mix any.
+#[cfg(test)]
+const WITHOUT_SHADES: [(&str, Variables); 3] = [
+    ("few colours", &[("TERM", "xterm-256color")]),
+    (
+        "Screen",
+        &[
+            ("COLORTERM", "truecolor"),
+            ("TERM", "screen.xterm-256color"),
+            ("STY", "4711.ttys001.mac"),
+        ],
+    ),
+    // Through `ssh`.
+    ("Screen elsewhere", &[("TERM", "screen.xterm-ghostty")]),
+];
+
+#[cfg(test)]
+fn variable(variables: Variables) -> impl Fn(&str) -> Option<String> {
+    move |name| {
+        let (_, value) = variables.iter().find(|(it, _)| *it == name)?;
+        Some((*value).to_string())
+    }
+}
+
+/// Run `check` with each theme as it is in each terminal that shows too few colours to mix any.
 #[cfg(test)]
 pub(super) fn without_shades(mut check: impl FnMut(&str)) {
-    in_every_theme(|name| {
-        let theme = Theme {
-            has_shades: false,
-            ..theme()
-        };
-        TEST_THEME.set(Some(theme));
-        check(&format!("{name} without shades"));
-    });
+    for (terminal, variables) in WITHOUT_SHADES {
+        for name in ["dark", "light", "mono"] {
+            let background = || panic!("nobody has to ask the terminal");
+            let theme = Theme::for_terminal(name, background, variable(variables));
+            TEST_THEME.set(Some(theme));
+            check(&format!("{name} without shades, {terminal}"));
+        }
+    }
+    TEST_THEME.set(None);
+}
+
+/// Which of its 16 colours GNU Screen 4.0, which macOS has, shows for one of 256.
+#[cfg(test)]
+pub(super) fn in_16_colors(index: u8) -> u8 {
+    match index {
+        ..16 => index,
+        16 | 236 => 0,
+        94 | 124 => 1,
+        25 => 4,
+        23 => 6,
+        247 | 248 => 7,
+        102 | 240 | 242 | 243 => 8,
+        210 | 215 => 9,
+        75 => 12,
+        80 => 14,
+        231 | 252 => 15,
+        _ => panic!("try out what it does with {index}"),
+    }
 }
 
 pub(super) fn text() -> Style {
@@ -440,9 +509,9 @@ mod tests {
     use ratatui::style::{Color, Modifier};
 
     use super::{
-        TEST_THEME, Theme, accent, bar_color, bar_rest, green, hint_text, in_every_theme, is_light,
-        landed_bg, muted_border, muted_text, on_accent, priority_color, red, selection_bg,
-        shows_all_colors, status_color, without_shades, yellow,
+        TEST_THEME, Theme, Variables, accent, bar_color, bar_rest, green, hint_text, in_16_colors,
+        in_every_theme, is_light, landed_bg, muted_border, muted_text, on_accent, priority_color,
+        red, selection_bg, shows_all_colors, status_color, variable, without_shades, yellow,
     };
     use crate::domain::{Completion, ItemEvent, Status, Steps};
     use crate::tui::app::{
@@ -674,26 +743,6 @@ mod tests {
         TEST_THEME.set(None);
     }
 
-    /// Which of its 16 colours GNU Screen 4.0, which macOS has, shows for one of 256.
-    fn in_16_colors(color: Color) -> u8 {
-        let Color::Indexed(index) = color else {
-            panic!("it does not show {color} at all");
-        };
-        match index {
-            16 | 236 => 0,
-            94 | 124 => 1,
-            25 => 4,
-            23 => 6,
-            247 | 248 => 7,
-            102 | 240 | 242 | 243 => 8,
-            210 | 215 => 9,
-            75 => 12,
-            80 => 14,
-            231 | 252 => 15,
-            _ => panic!("try out what it does with {index}"),
-        }
-    }
-
     /// Without shades it has two steps, and the bar has only colours that such a terminal knows.
     #[test]
     fn the_light_shows_on_every_card_and_leaves_the_bar_readable() {
@@ -720,7 +769,11 @@ mod tests {
                         continue;
                     }
                     if !has_shades {
-                        assert_ne!(in_16_colors(still), in_16_colors(middle), "{what}");
+                        let few = [still, middle].map(|color| match color {
+                            Color::Indexed(index) => in_16_colors(index),
+                            _ => panic!("Screen does not show {color}"),
+                        });
+                        assert_ne!(few[0], few[1], "{what}");
                     }
                     let backgrounds = match (selected, theme.starts_with("dark")) {
                         (true, _) => vec![selection_bg()],
@@ -750,18 +803,42 @@ mod tests {
 
     #[test]
     fn a_terminal_says_whether_it_shows_all_colours() {
-        for (colorterm, term) in [
-            ("truecolor", "xterm-256color"),
-            ("24bit", "screen"),
+        const TRUECOLOR: (&str, &str) = ("COLORTERM", "truecolor");
+        const STY: (&str, &str) = ("STY", "4711.ttys001.mac");
+        const TMUX: (&str, &str) = ("TMUX", "/tmp/tmux-501/default,4711,0");
+        let all: [Variables; 8] = [
+            &[TRUECOLOR, ("TERM", "xterm-256color")],
+            &[("COLORTERM", "24bit"), ("TERM", "xterm")],
+            // An empty one is as good as none.
+            &[TRUECOLOR, ("TERM", "xterm-256color"), ("STY", "")],
             // Through `ssh`.
-            ("", "xterm-ghostty"),
-            ("", "xterm-kitty"),
-            ("", "tmux-direct"),
-        ] {
-            assert!(shows_all_colors(colorterm, term), "{colorterm}, {term}");
+            &[("TERM", "xterm-ghostty")],
+            &[("TERM", "xterm-kitty")],
+            &[("TERM", "tmux-direct")],
+            &[TRUECOLOR, ("TERM", "tmux-256color"), TMUX],
+            &[TRUECOLOR, ("TERM", "screen-256color"), TMUX],
+        ];
+        for variables in all {
+            assert!(shows_all_colors(variable(variables)), "{variables:?}");
         }
-        for (colorterm, term) in [("", "xterm-256color"), ("", "screen"), ("yes", "")] {
-            assert!(!shows_all_colors(colorterm, term), "{colorterm}, {term}");
+        let few: [Variables; 11] = [
+            &[],
+            &[("TERM", "xterm-256color")],
+            &[("COLORTERM", "yes"), ("TERM", "xterm")],
+            &[TRUECOLOR, ("TERM", "screen.xterm-256color"), STY],
+            &[TRUECOLOR, ("TERM", "screen"), STY],
+            // `term` in `.screenrc` can be anything.
+            &[TRUECOLOR, ("TERM", "xterm-256color"), STY],
+            &[("TERM", "screen.xterm-ghostty"), STY],
+            // From there through `ssh`, which can be set up to pass on `COLORTERM`.
+            &[("TERM", "screen.xterm-kitty")],
+            &[TRUECOLOR, ("TERM", "screen-256color")],
+            // One of the two is in the other, so Screen gets all of it either way.
+            &[TRUECOLOR, ("TERM", "tmux-256color"), STY, TMUX],
+            &[TRUECOLOR, ("TERM", "screen.tmux-256color"), STY, TMUX],
+        ];
+        for variables in few {
+            assert!(!shows_all_colors(variable(variables)), "{variables:?}");
         }
     }
 

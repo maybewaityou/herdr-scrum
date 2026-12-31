@@ -17,7 +17,8 @@ use super::test_support::{
     prepared_ahead, queued_finalize, queued_start, sample_view, show_joined, waits,
 };
 use super::theme::{
-    bar_color, bar_rest, in_every_theme, landed_bg, priority_color, selection_bg, without_shades,
+    bar_color, bar_rest, in_16_colors, in_every_theme, landed_bg, priority_color, selection_bg,
+    without_shades,
 };
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
@@ -548,8 +549,8 @@ fn it_shows_on_a_selected_marked_expanded_landed_and_narrow_card_in_every_theme(
     without_shades(check);
 }
 
-/// What arrives at a terminal that does not say that it shows all colours. GNU Screen 4.0, for one,
-/// leaves out a colour that is given as RGB, so that the light would look like the bar.
+/// What arrives at a terminal that is not known to show all colours. GNU Screen 4.0, for one, does
+/// not understand a colour that is given as RGB, so that the light would look like the bar.
 #[test]
 fn without_shades_the_terminal_gets_colours_of_its_palette() {
     without_shades(|name| {
@@ -582,10 +583,14 @@ fn without_shades_the_terminal_gets_colours_of_its_palette() {
                     }
                     before = screen;
                 }
-                // Of 20 cells, the last three are for a step that nobody has begun.
+                // Of 20 cells, the last three are for a step that nobody has begun. The others
+                // still change where Screen has made 16 colours of them.
                 for (cell, seen) in seen.iter().enumerate() {
+                    let index = |color: &String| color.strip_prefix("38;5;")?.parse().ok();
+                    let few = seen.iter().map(|it| index(it).expect("of the palette"));
+                    let few: BTreeSet<u8> = few.map(in_16_colors).collect();
                     let is_lit = cell < 17;
-                    assert_eq!(seen.len() > 1, is_lit, "{what}, cell {cell}: {seen:?}");
+                    assert_eq!(few.len() > 1, is_lit, "{what}, cell {cell}: {seen:?}");
                 }
             }
         }

@@ -155,9 +155,9 @@ While somebody is at work on an item, a short light moves over the [bar](#cards)
 left to right in about two seconds and then again. It goes over what is done and the step that is
 being done, or over the whole bar if nobody has said how many steps there are. Nothing but the
 colours changes. On a dark background the light is brighter than the bar, and on a light one it is
-darker. With the theme `mono`, and in a terminal that does not say with `COLORTERM` or `TERM` that
-it shows all colours, it only has two steps, and the bar uses colours of the terminal's palette, so
-that the light can be seen with 256 or 16 colours too, as in GNU Screen.
+darker. With the theme `mono`, in GNU Screen, and in a terminal that does not say with `COLORTERM`
+or `TERM` that it shows all colours, it only has two steps, and the bar uses colours of the
+terminal's palette, so that the light can be seen with 256 or 16 colours too.
 
 The light goes by what the card says. It moves while the agent is `working`, and while the checks,
 the review or the merge are under way or being started. It does not move

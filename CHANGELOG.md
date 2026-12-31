@@ -14,8 +14,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   during the checks, the review and the merge. It does not move in a queue, while the item waits
   for you, when the agent has stopped or its machine is offline, or on the board of another machine
   that is not updated any more. Only the colours change, and the board is drawn ten times a second
-  only while such a bar is on the screen. In a terminal that does not say that it shows all
-  colours, the bars have colours of its palette, so that the light can be seen in GNU Screen too.
+  only while such a bar is on the screen. In GNU Screen, and in a terminal that does not say
+  that it shows all colours, the bars have colours of its palette, so that the light can be seen
+  there too.
   `[ui] animations = false` turns it off as well.
 - When an item goes to another column, its card glides there on a flat curve in about half a
   second and is highlighted for a second, whoever has moved it: you, an agent, Automatic Review,
