@@ -251,8 +251,17 @@ an item that [waits to be merged](review-and-merge.md#one-merge-at-a-time) it co
 when it was accepted.
 While an agent waits for you, it says for how long. It goes on by itself.
 
+A card in Done shows how long the item took in all, such as `5pt·P1·1h8m`: from its first
+time In Progress until it was completed, the same cycle time as `report cycle`. It has two
+units, the larger one and the next (`1h8m`, `2d3h`), or `45m` under an hour and `<1m` under
+a minute. It never changes and does not count as waiting for anything. An item that was
+never In Progress has none, and neither does one in Cancelled or Archived. A card of the
+[board of another machine](machines.md#open-a-board-on-another-machine) shows it as well.
+
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
-time is left out, and then the points. If the priority does not fit next to the difficulty
+time is left out, and then the points. A Done card tries those forms with its two-unit time
+first, then with the one-unit time, such as `5·P1·1h`, and only then leaves the time out
+and shortens the points in the same order. If the priority does not fit next to the difficulty
 mark, the difficulty mark gives way to it first; if the priority has no room without the
 mark either, the mark stays. The key is never cut, and `✓`, `⛓` and `◎` keep their order.
 `diff: +1310 -366` becomes `diff: +1310-366`, then
@@ -541,6 +550,11 @@ except that an async review or finalize round changing state refreshes it once i
 of the description, the Completion Report and the notes of the Reviewer and the Finalizer,
 and align long lines when they wrap. So do the standup, the Sprint Review, the
 Retrospective and the planner.
+
+For a Done item that went through In Progress, the panel and the popup add a `cycle time`
+line: the total, then the start and end in local time, such as
+`cycle time: 1h8m · 2026-12-30 09:12 → 2026-12-30 10:20`. Cancelled and archived items have
+none, nor does an item that was never In Progress.
 
 ## Forms
 

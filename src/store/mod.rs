@@ -2,11 +2,11 @@ pub mod migrations;
 pub mod sqlite;
 
 pub use sqlite::{
-    AgentStateUpdate, AgentSyncChange, ArrivedProgress, DueProgress, EntryVerdicts, FirstStep,
-    FocusedDispatch, HandOver, Handling, IncomingReport, ItemDependency, ItemEdit, ItemElsewhere,
-    ItemFilter, ItemHere, ItemTiming, KnownProgress, LastRework, NewAgentLink, NewFinalize,
-    NewJoin, NewMerge, NewQueuedStart, NewReport, NewReview, NewRework, NewStarts, NextStep,
-    NotThere, OpenRework, ProgressElsewhere, REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt,
+    AgentStateUpdate, AgentSyncChange, ArrivedProgress, CycleTime, DueProgress, EntryVerdicts,
+    FirstStep, FocusedDispatch, HandOver, Handling, IncomingReport, ItemDependency, ItemEdit,
+    ItemElsewhere, ItemFilter, ItemHere, ItemTiming, KnownProgress, LastRework, NewAgentLink,
+    NewFinalize, NewJoin, NewMerge, NewQueuedStart, NewReport, NewReview, NewRework, NewStarts,
+    NextStep, NotThere, OpenRework, ProgressElsewhere, REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt,
     ReceivedRework, RecordedAgent, RecordedReport, ReorderTarget, RestorePayload, ReusedItem,
     SprintCloseSummary, SprintEdit, SprintFilter, StartAt, Starting, Store, StoreError, TakeOver,
     Told, Unmerged, UnusedTab, WentOn, WorkGoesOn,

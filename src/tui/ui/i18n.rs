@@ -83,6 +83,44 @@ pub(super) fn lasted_label(lasted: Lasted) -> String {
     }
 }
 
+/// How long a Done item took, such as `45m`, `1h8m` or `2d3h`; under a minute is `<1m`.
+/// With `short`, only the largest unit, as in `1h`, for a narrow card. The Chinese has no
+/// blank before the unit, as in `3点`.
+pub(super) fn cycle_label(minutes: i64, short: bool) -> String {
+    let minutes = minutes.max(0);
+    let zh = locale() == Locale::Zh;
+    if minutes < 1 {
+        return if zh { "<1分钟" } else { "<1m" }.to_string();
+    }
+    let (count, unit, rest) = if minutes < 60 {
+        (minutes, if zh { "分钟" } else { "m" }, None)
+    } else if minutes < 1440 {
+        let rest = minutes % 60;
+        let unit = if zh { "分钟" } else { "m" };
+        (
+            minutes / 60,
+            if zh { "小时" } else { "h" },
+            Some((rest, unit)),
+        )
+    } else {
+        let rest = (minutes % 1440) / 60;
+        let unit = if zh { "小时" } else { "h" };
+        (
+            minutes / 1440,
+            if zh { "天" } else { "d" },
+            Some((rest, unit)),
+        )
+    };
+    let mut label = format!("{count}{unit}");
+    if !short
+        && let Some((rest, unit)) = rest
+        && rest > 0
+    {
+        label.push_str(&format!("{rest}{unit}"));
+    }
+    label
+}
+
 /// A status in the history, where the English is that of the CLI.
 pub(super) fn history_status(status: Status) -> &'static str {
     match locale() {
@@ -936,6 +974,7 @@ translations! {
         "created" => "创建",
         "updated" => "更新",
         "completed" => "完成时间",
+        "cycle time" => "周期时间",
         // What the program writes into the history
         "agent working" => "Agent 正在工作",
         "agent blocked" => "Agent 等待确认",
@@ -1760,6 +1799,7 @@ translations! {
         "finalizes: {}" => "收尾：{}",
         "start queue: {}" => "启动队列：{}",
         "check rounds: {}" => "校验：{}",
+        "cycle times: {}" => "周期时间：{}",
         "your turn: {}" => "轮到你：{}",
         "boards: {}" => "看板：{}",
         "completion reports: {}" => "完工报告：{}",

@@ -8,6 +8,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Cards in Done show how long the item took in all, such as `5pt·P1·1h8m`: from its first
+  time In Progress until it was completed, the same cycle time as `report cycle`, in two
+  units (`45m`, `1h8m`, `2d3h`, `<1m` under a minute). It is fixed and shown on the board of
+  another machine too. A narrow column first shortens it to one unit (`1h`) and then leaves
+  it out before the points. Cancelled and archived items have none, nor does an item that
+  was never In Progress. The details add a `cycle time` line with the total and the start
+  and end times.
 - A column of the board can be expanded with `z`, or by a double click on its title or where
   it has no card: the board then shows only it and its two neighbours, which keep the width
   of a column, while it takes the rest, and the line above the columns names the hidden
