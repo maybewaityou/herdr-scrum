@@ -186,6 +186,7 @@ impl Screen {
         }
     }
 
+    /// A card has the kind before the title, so only a short title is on one line as a whole.
     #[track_caller]
     pub fn wait_to_see(&self, text: &str) {
         self.wait_until(text, |shown| shown.contains(text));

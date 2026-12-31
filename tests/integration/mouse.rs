@@ -65,7 +65,7 @@ fn a_key_after_many_events_of_the_mouse_does_not_wait_for_another_key() {
 #[test]
 fn the_rest_of_a_scroll_does_not_go_to_the_next_board() {
     let mut board = quiet_board();
-    for title in ["a new page", "another page"] {
+    for title in ["new page", "page two"] {
         board.scrum_in("web", &["item", "new", title, "--json"]);
     }
     board.send("o");
@@ -83,7 +83,7 @@ fn the_rest_of_a_scroll_does_not_go_to_the_next_board() {
     board.wait_to_see("Overlays");
     slow.off();
     board.send("\x1b");
-    board.wait_to_see("another page");
+    board.wait_to_see("page two");
     let shown = board.shown();
     assert!(shown.contains("▸ S-1"), "{shown}");
 }
@@ -128,7 +128,7 @@ fn two_clicks_on_a_long_text_open_the_editor_and_the_form_goes_on() {
 #[test]
 fn two_clicks_on_another_board_go_there() {
     let mut board = quiet_board();
-    board.scrum_in("web", &["item", "new", "a new page", "--json"]);
+    board.scrum_in("web", &["item", "new", "new page", "--json"]);
     board.send("o");
     board.wait_to_see("▸ project");
     let (web, project) = (click(&board, "  web"), click(&board, "▸ project"));
@@ -136,10 +136,10 @@ fn two_clicks_on_another_board_go_there() {
     for (once, selected) in [(&web, "▸ web"), (&project, "▸ project")] {
         board.send(once);
         board.wait_to_see(selected);
-        assert!(!board.shown().contains("a new page"), "{selected}");
+        assert!(!board.shown().contains("new page"), "{selected}");
     }
     board.send(&web.repeat(2));
-    board.wait_to_see("a new page");
+    board.wait_to_see("new page");
 
     // The process has gone along, as it does with Enter.
     board.wait_to_see("S-1");

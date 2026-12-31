@@ -11,7 +11,7 @@ use crate::screen::{Screen, Switch};
 fn two_boards() -> Screen {
     let board = Screen::open("");
     board.wait_to_see("first");
-    board.scrum_in("web", &["item", "new", "a new page", "--json"]);
+    board.scrum_in("web", &["item", "new", "new page", "--json"]);
     board
 }
 
@@ -44,13 +44,13 @@ fn a_start_goes_on_while_the_human_is_on_another_board() {
     switch(&mut board, "web");
     let shown = board.shown();
     assert!(
-        shown.contains("a new page") && !shown.contains("first"),
+        shown.contains("new page") && !shown.contains("first"),
         "{shown}"
     );
     board.wait_to_see("project: starting S-1");
     // S-1 of this board does not start, so its details open as usual.
     board.send("\r");
-    board.wait_to_see("a new page");
+    board.wait_to_see("new page");
     board.send("\x1b");
 
     slow.off();
@@ -67,7 +67,7 @@ fn a_start_goes_on_while_the_human_is_on_another_board() {
     board.wait_to_see("In Progress (1)");
     let shown = board.shown();
     assert!(
-        shown.contains("first") && !shown.contains("a new page"),
+        shown.contains("first") && !shown.contains("new page"),
         "{shown}"
     );
     assert!(!shown.contains("a result waits"), "{shown}");
@@ -131,7 +131,7 @@ fn a_window_says_that_its_board_is_deleted_and_goes_on_with_another() {
     let shown = board.shown();
     assert!(!shown.contains("Backlog"), "{shown}");
 
-    let new = board.scrum_in("web", &["item", "new", "a new page", "--json"]);
+    let new = board.scrum_in("web", &["item", "new", "new page", "--json"]);
     assert_eq!((&new["key"], &new["board_id"]), (&"S-1".into(), &1.into()));
     board.wait_to_see("o/⏎ Other boards");
     // These would mark the new item and archive it.
@@ -139,10 +139,10 @@ fn a_window_says_that_its_board_is_deleted_and_goes_on_with_another() {
     board.send("o");
     board.wait_to_see("▸ web");
     let shown = board.shown();
-    assert!(!shown.contains("a new page"), "{shown}");
+    assert!(!shown.contains("new page"), "{shown}");
     board.send("\r");
     board.wait_to_see("switched to web");
-    board.wait_to_see("a new page");
+    board.wait_to_see("new page");
     let item = board.scrum_in("web", &["item", "show", "S-1", "--json"]);
     assert_eq!(item["item"]["archived_at"], json!(null));
 
@@ -164,14 +164,14 @@ fn a_new_board_of_the_same_repository_is_not_taken_for_the_deleted_one() {
     };
     let before = identity(&board);
     board.scrum(&["boards", "delete", "project", "--yes", "--json"]);
-    board.scrum(&["item", "new", "a second one", "--json"]);
+    board.scrum(&["item", "new", "second", "--json"]);
     assert_eq!(identity(&board), before);
 
     board.wait_to_see("project has been deleted");
     let shown = board.shown();
-    assert!(!shown.contains("a second one"), "{shown}");
+    assert!(!shown.contains("second"), "{shown}");
     switch(&mut board, "project");
-    board.wait_to_see("a second one");
+    board.wait_to_see("second");
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn boards_prints_how_every_board_stands() {
     let db = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
     let asked = "UPDATE item_event SET by_human = 0 WHERE kind = 'blocked'";
     assert_eq!(db.execute(asked, []).expect("update"), 1);
-    run("web", &["item", "new", "a new page", "--json"]);
+    run("web", &["item", "new", "new page", "--json"]);
 
     let boards = run("web", &["boards", "--json"]);
     let numbers = |board: usize| {

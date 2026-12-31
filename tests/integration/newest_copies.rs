@@ -100,7 +100,7 @@ fn a_command_does_not_wait_when_the_newest_copy_is_here() {
 
     // While the board is open, the live connection gets every copy at once.
     let mut board = open_board(mini);
-    board.wait_to_see("first on mac");
+    board.wait_to_see("first on");
     let is_silent = || {
         let before = questions(hub);
         let [_, says] = texts(mini.run(list));
