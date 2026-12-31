@@ -5,6 +5,22 @@ use ratatui::style::{Color, Modifier, Style};
 use crate::domain::Status;
 use crate::tui::input::Rgb;
 
+/// The colours of a progress bar in a terminal that shows no shades between two of them. The light
+/// has two steps there, one in its middle and one on both sides of that. The middle differs from the
+/// bar also where only 16 colours are left of 256, as in GNU Screen 4.0.
+#[derive(Debug, Clone, Copy)]
+struct PlainBar {
+    /// What is done, by priority.
+    done: [Color; 5],
+    done_beside: Color,
+    done_middle: Color,
+    rest: Color,
+    selected_rest: Color,
+    rest_beside: Color,
+    /// By priority, as that colour shines through.
+    rest_middle: [Color; 5],
+}
+
 // The default is Tokyo Night, in the variant that suits the background of the
 // terminal; `mono` keeps the layout but uses only terminal-default colours.
 #[derive(Debug, Clone, Copy)]
@@ -18,8 +34,10 @@ struct Theme {
     landed_bg: Color,
     /// What stands out most from the background: where the light on a progress bar is brightest.
     glow: Color,
-    /// Whether the terminal can show any shade between two colours.
+    /// Whether the terminal can show any shade between two colours. If not, progress bars have the
+    /// colours in `plain_bar`.
     has_shades: bool,
+    plain_bar: PlainBar,
     hint_key: Color,
     hint_text: Color,
     /// Text that matters less than the rest but still has to be readable.
@@ -53,6 +71,15 @@ impl Theme {
             landed_bg: Color::Rgb(0x1b, 0x35, 0x32),
             glow: Color::Rgb(0xff, 0xff, 0xff),
             has_shades: true,
+            plain_bar: PlainBar {
+                done: [210, 215, 75, 80, 248].map(Color::Indexed),
+                done_beside: Color::Indexed(252),
+                done_middle: Color::Indexed(231),
+                rest: Color::Indexed(102),
+                selected_rest: Color::Indexed(102),
+                rest_beside: Color::Indexed(247),
+                rest_middle: [210, 215, 75, 80, 248].map(Color::Indexed),
+            },
             hint_key: Color::Rgb(0x7d, 0xcf, 0xff),
             hint_text: Color::Rgb(0xc0, 0xca, 0xf5),
             muted_text: Color::Rgb(0x9a, 0xa5, 0xce),
@@ -90,6 +117,16 @@ impl Theme {
             landed_bg: Color::Rgb(0xcf, 0xe6, 0xd3),
             glow: Color::Rgb(0x00, 0x00, 0x00),
             has_shades: true,
+            plain_bar: PlainBar {
+                done: [124, 94, 25, 23, 240].map(Color::Indexed),
+                done_beside: Color::Indexed(236),
+                done_middle: Color::Indexed(16),
+                rest: Color::Indexed(243),
+                selected_rest: Color::Indexed(242),
+                rest_beside: Color::Indexed(240),
+                // The gray of P5 would be hard to tell from that of the rest.
+                rest_middle: [124, 94, 25, 23, 236].map(Color::Indexed),
+            },
             hint_key: Color::Rgb(0x00, 0x54, 0x6e),
             hint_text: Color::Rgb(0x34, 0x3b, 0x58),
             muted_text,
@@ -121,6 +158,13 @@ impl Theme {
     }
 
     fn mono() -> Self {
+        let priorities = [
+            Color::LightRed,
+            Color::LightYellow,
+            Color::LightBlue,
+            Color::Cyan,
+            Color::Gray,
+        ];
         Self {
             text: Color::Reset,
             accent: Color::White,
@@ -130,6 +174,15 @@ impl Theme {
             landed_bg: Color::Reset,
             glow: Color::White,
             has_shades: false,
+            plain_bar: PlainBar {
+                done: priorities,
+                done_beside: Color::Gray,
+                done_middle: Color::White,
+                rest: Color::DarkGray,
+                selected_rest: Color::Black,
+                rest_beside: Color::Gray,
+                rest_middle: priorities,
+            },
             hint_key: Color::White,
             hint_text: Color::Gray,
             muted_text: Color::Gray,
@@ -150,13 +203,7 @@ impl Theme {
                 Color::LightBlue,
                 Color::LightMagenta,
             ],
-            priorities: [
-                Color::LightRed,
-                Color::LightYellow,
-                Color::LightBlue,
-                Color::Cyan,
-                Color::Gray,
-            ],
+            priorities,
         }
     }
 
@@ -293,37 +340,52 @@ pub(super) fn muted_border() -> Color {
 
 /// For the part of a progress bar that is not done, on a card that is selected or not.
 pub(super) fn bar_rest(selected: bool) -> Color {
-    if selected {
-        theme().selected_border
-    } else {
-        theme().muted_border
+    let theme = theme();
+    match (theme.has_shades, selected) {
+        (true, false) => theme.muted_border,
+        (true, true) => theme.selected_border,
+        (false, false) => theme.plain_bar.rest,
+        (false, true) => theme.plain_bar.selected_rest,
     }
 }
 
-/// For a cell of a progress bar with the light on it, which is as bright as `light` there, from 0
-/// to 1. What is done has the colour of the `priority`, and the light makes it stand out more from
-/// the background. On the rest, that colour shines through. Where the terminal has no shades, the
-/// light has two steps.
-pub(super) fn lit_bar(is_done: bool, selected: bool, priority: Color, light: f64) -> Color {
+/// For a cell of a progress bar, with the light on it as bright as `light`, from 0 to 1. What is
+/// done has the colour of the `priority`, and the light makes it stand out more from the
+/// background. On the rest, that colour shines through.
+pub(super) fn bar_color(is_done: bool, selected: bool, priority: u8, light: f64) -> Color {
     let theme = theme();
-    let (from, between, to, most) = if is_done {
-        (priority, theme.hint_text, theme.glow, 0.75)
-    } else {
-        (bar_rest(selected), theme.muted_text, priority, 0.8)
-    };
-    match (from, to) {
-        (Color::Rgb(r, g, b), Color::Rgb(to_r, to_g, to_b)) if theme.has_shades => {
-            let part = light * most;
-            let mix = |from: u8, to: u8| {
-                let (from, to) = (f64::from(from), f64::from(to));
-                (from + (to - from) * part).round() as u8
-            };
-            Color::Rgb(mix(r, to_r), mix(g, to_g), mix(b, to_b))
-        }
-        _ if light > 0.6 => to,
-        _ if light > 0.2 => between,
-        _ => from,
+    let index = priority_index(priority);
+    if theme.has_shades {
+        let color = theme.priorities[index];
+        return if is_done {
+            mixed(color, theme.glow, light * 0.75)
+        } else {
+            mixed(bar_rest(selected), color, light * 0.8)
+        };
     }
+    let bar = theme.plain_bar;
+    let [still, beside, middle] = if is_done {
+        [bar.done[index], bar.done_beside, bar.done_middle]
+    } else {
+        [bar_rest(selected), bar.rest_beside, bar.rest_middle[index]]
+    };
+    match light {
+        0.6.. => middle,
+        0.2.. => beside,
+        _ => still,
+    }
+}
+
+/// `from` with a `part` of `to` in it, from 0 to 1. What the terminal decides cannot be mixed.
+fn mixed(from: Color, to: Color, part: f64) -> Color {
+    let (Color::Rgb(r, g, b), Color::Rgb(to_r, to_g, to_b)) = (from, to) else {
+        return from;
+    };
+    let mix = |from: u8, to: u8| {
+        let (from, to) = (f64::from(from), f64::from(to));
+        (from + (to - from) * part).round() as u8
+    };
+    Color::Rgb(mix(r, to_r), mix(g, to_g), mix(b, to_b))
 }
 
 pub(super) fn red() -> Color {
@@ -352,7 +414,11 @@ pub(super) fn machine_colors() -> [Color; 6] {
 
 /// For the priority of an item, from 1 to 5. A Machine Priority has no colour.
 pub(super) fn priority_color(priority: u8) -> Color {
-    theme().priorities[usize::from(priority.clamp(1, 5)) - 1]
+    theme().priorities[priority_index(priority)]
+}
+
+fn priority_index(priority: u8) -> usize {
+    usize::from(priority.clamp(1, 5)) - 1
 }
 
 pub(super) fn status_color(status: Status) -> Color {
@@ -374,8 +440,8 @@ mod tests {
     use ratatui::style::{Color, Modifier};
 
     use super::{
-        TEST_THEME, Theme, accent, bar_rest, green, hint_text, in_every_theme, is_light, landed_bg,
-        lit_bar, muted_border, muted_text, on_accent, priority_color, red, selection_bg,
+        TEST_THEME, Theme, accent, bar_color, bar_rest, green, hint_text, in_every_theme, is_light,
+        landed_bg, muted_border, muted_text, on_accent, priority_color, red, selection_bg,
         shows_all_colors, status_color, without_shades, yellow,
     };
     use crate::domain::{Completion, ItemEvent, Status, Steps};
@@ -395,11 +461,22 @@ mod tests {
     /// and on lighter ones dark text has more contrast.
     const DAY: Color = Color::Rgb(0xe1, 0xe2, 0xe7);
 
+    /// What `color` looks like. Of the 256 colours, terminals agree on all but the first 16.
+    fn rgb(color: Color) -> [u8; 3] {
+        let level = |step: u8| if step == 0 { 0 } else { 55 + 40 * step };
+        match color {
+            Color::Rgb(red, green, blue) => [red, green, blue],
+            Color::Indexed(index @ 16..=231) => {
+                let step = index - 16;
+                [step / 36, step / 6 % 6, step % 6].map(level)
+            }
+            Color::Indexed(index @ 232..) => [8 + 10 * (index - 232); 3],
+            _ => panic!("the terminal decides what {color} looks like"),
+        }
+    }
+
     fn luminance(color: Color) -> f64 {
-        let Color::Rgb(red, green, blue) = color else {
-            panic!("the terminal decides what {color} looks like");
-        };
-        super::luminance((red, green, blue))
+        super::luminance(rgb(color).into())
     }
 
     /// The contrast ratio of WCAG 2, from 1 to 21.
@@ -461,6 +538,8 @@ mod tests {
             landed_bg,
             glow,
             has_shades: _,
+            // `the_light_shows_on_every_card_and_leaves_the_bar_readable` checks these.
+            plain_bar: _,
             hint_key,
             hint_text,
             muted_text,
@@ -577,11 +656,11 @@ mod tests {
     #[test]
     fn the_light_mixes_the_colours_of_the_bar() {
         // In the dark theme, S-1 with P2 is orange, and the rest of its bar is grey.
-        let colors = |is_done, light| lit_bar(is_done, false, priority_color(2), light);
+        let colors = |is_done, light| bar_color(is_done, false, 2, light);
         in_every_theme(|theme| {
             assert_eq!(colors(true, 0.0), priority_color(2), "{theme}");
             assert_eq!(colors(false, 0.0), bar_rest(false), "{theme}");
-            let selected = lit_bar(false, true, priority_color(2), 0.0);
+            let selected = bar_color(false, true, 2, 0.0);
             assert_eq!(selected, bar_rest(true), "{theme}");
         });
         // Three quarters of the way to white, and four fifths of that to orange.
@@ -595,29 +674,53 @@ mod tests {
         TEST_THEME.set(None);
     }
 
-    /// Without shades it has two steps, of colours that the theme has anyway.
+    /// Which of its 16 colours GNU Screen 4.0, which macOS has, shows for one of 256.
+    fn in_16_colors(color: Color) -> u8 {
+        let Color::Indexed(index) = color else {
+            panic!("it does not show {color} at all");
+        };
+        match index {
+            16 | 236 => 0,
+            94 | 124 => 1,
+            25 => 4,
+            23 => 6,
+            247 | 248 => 7,
+            102 | 240 | 242 | 243 => 8,
+            210 | 215 => 9,
+            75 => 12,
+            80 => 14,
+            231 | 252 => 15,
+            _ => panic!("try out what it does with {index}"),
+        }
+    }
+
+    /// Without shades it has two steps, and the bar has only colours that such a terminal knows.
     #[test]
     fn the_light_shows_on_every_card_and_leaves_the_bar_readable() {
         let check = |theme: &str| {
-            for priority in (1..=5).map(priority_color) {
+            let has_shades = !theme.contains("without") && theme != "mono";
+            for priority in 1..=5 {
                 for (is_done, selected) in
                     [(true, false), (true, true), (false, false), (false, true)]
                 {
-                    let light = |light| lit_bar(is_done, selected, priority, light);
+                    let light = |light| bar_color(is_done, selected, priority, light);
                     let mut colors: Vec<Color> =
                         (0..=20).map(|it| light(f64::from(it) / 20.0)).collect();
                     colors.dedup();
-                    let what = format!("{theme}, {priority}, {is_done}, {selected}: {colors:?}");
+                    let what = format!("{theme}, P{priority}, {is_done}, {selected}: {colors:?}");
                     assert!(colors.len() > 1, "{what}");
-                    if theme.contains("without") || theme == "mono" {
+                    let is_rgb = |color: &Color| matches!(color, Color::Rgb(..));
+                    assert!(colors.iter().all(|it| is_rgb(it) == has_shades), "{what}");
+                    let (still, middle) = (light(0.0), light(1.0));
+                    if !has_shades {
                         assert!(colors.len() <= 3, "{what}");
+                        assert_ne!(still, middle, "{what}");
                     }
                     if theme.starts_with("mono") {
-                        assert!(
-                            !colors.iter().any(|it| matches!(it, Color::Rgb(..))),
-                            "{what}"
-                        );
                         continue;
+                    }
+                    if !has_shades {
+                        assert_ne!(in_16_colors(still), in_16_colors(middle), "{what}");
                     }
                     let backgrounds = match (selected, theme.starts_with("dark")) {
                         (true, _) => vec![selection_bg()],
@@ -630,8 +733,14 @@ mod tests {
                             assert!(contrast >= 3.0, "{what}: {color}, {contrast:.2}");
                         }
                     }
-                    let most = contrast(light(1.0), light(0.0));
+                    let most = colors.iter().map(|it| contrast(*it, still));
+                    let most = most.fold(1.0, f64::max);
                     assert!(most >= 1.3, "{what}: {most:.2}");
+                    // Its middle has another hue if it is not that much brighter or darker.
+                    let [one, other] = [still, middle].map(rgb);
+                    let apart = (0..3).map(|it| one[it].abs_diff(other[it])).max();
+                    let is_clear = contrast(middle, still) >= 1.3 || apart >= Some(0x40);
+                    assert!(is_clear, "{what}");
                 }
             }
         };
@@ -921,6 +1030,8 @@ mod tests {
             landed_bg,
             glow,
             has_shades: _,
+            // `the_light_shows_on_every_card_and_leaves_the_bar_readable` checks these.
+            plain_bar: _,
             hint_key,
             hint_text,
             muted_text,

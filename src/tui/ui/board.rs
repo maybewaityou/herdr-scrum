@@ -19,8 +19,8 @@ use super::joined::{copy_is_current, joined_label, joined_problem};
 use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
 use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, WAITS, agent_mark, difficulty_mark};
 use super::theme::{
-    accent, bar_rest, dimmed, gray, green, lit_bar, muted_border, muted_text, on_accent,
-    priority_color, red, yellow,
+    accent, bar_color, dimmed, gray, green, muted_border, muted_text, on_accent, priority_color,
+    red, yellow,
 };
 use super::wrap::{clamped_hanging, clamped_parts, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
@@ -918,7 +918,10 @@ fn card_bar(
     let number = Span::styled(number, style.fg(gray()));
     if cells >= LEAST_CELLS {
         let full = bar.full_cells(cells);
-        let priority = priority_color(item.priority);
+        let color = |is_done, light| {
+            let color = bar_color(is_done, selected, item.priority, light);
+            style.fg(color)
+        };
         let lit = is_lit.then(|| bar.light_end(cells));
         let mut spans = vec![Span::styled(CARD_INDENT, style)];
         if let Some(end) = lit {
@@ -926,13 +929,11 @@ fn card_bar(
             spans.extend((0..cells).map(|cell| {
                 let is_done = cell < full;
                 let light = light_at(cell, phase, end);
-                let color = lit_bar(is_done, selected, priority, light);
-                Span::styled(if is_done { "━" } else { "─" }, style.fg(color))
+                Span::styled(if is_done { "━" } else { "─" }, color(is_done, light))
             }));
         } else {
-            let rest = style.fg(bar_rest(selected));
-            spans.push(Span::styled("━".repeat(full), style.fg(priority)));
-            spans.push(Span::styled("─".repeat(cells - full), rest));
+            spans.push(Span::styled("━".repeat(full), color(true, 0.0)));
+            spans.push(Span::styled("─".repeat(cells - full), color(false, 0.0)));
         }
         spans.push(Span::styled(" ".repeat(taken.min(1)), style));
         spans.push(number);
@@ -1913,7 +1914,7 @@ pub(super) mod tests {
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
-    use crate::tui::ui::theme::in_every_theme;
+    use crate::tui::ui::theme::{bar_rest, in_every_theme};
     use crate::tui::ui::{StatusText, draw, in_chinese};
 
     #[test]

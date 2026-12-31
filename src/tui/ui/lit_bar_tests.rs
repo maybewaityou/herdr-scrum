@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use ratatui::buffer::Buffer;
+use ratatui::backend::{Backend, CrosstermBackend};
+use ratatui::buffer::{Buffer, Cell};
+use ratatui::crossterm::style::force_color_output;
 use ratatui::layout::Rect;
 
 use super::board::light_at;
@@ -15,7 +17,7 @@ use super::test_support::{
     prepared_ahead, queued_finalize, queued_start, sample_view, show_joined, waits,
 };
 use super::theme::{
-    bar_rest, in_every_theme, landed_bg, lit_bar, priority_color, selection_bg, without_shades,
+    bar_color, bar_rest, in_every_theme, landed_bg, priority_color, selection_bg, without_shades,
 };
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
@@ -52,6 +54,21 @@ fn with_agent(status: Status, agent: &str) -> BoardView {
     let mut view = board(status);
     view.agent_status.insert(1, agent.to_string());
     view
+}
+
+/// The text colours that a terminal gets for `cells`, such as `38;5;215` for one of its palette.
+fn colors_sent(cells: Vec<(u16, u16, &Cell)>) -> BTreeSet<String> {
+    // Otherwise `NO_COLOR` decides, if whoever runs the tests has set it.
+    force_color_output(true);
+    let mut output = Vec::new();
+    let written = CrosstermBackend::new(&mut output).draw(cells.into_iter());
+    written.expect("written");
+    let output = String::from_utf8(output).expect("text");
+    let codes = output.split("\x1b[").filter_map(|it| it.split_once('m'));
+    let codes = codes.filter(|(code, _)| code.starts_with("38;"));
+    codes
+        .map(|(code, _)| code.split(';').take(3).collect::<Vec<_>>().join(";"))
+        .collect()
 }
 
 /// The agent of S-1 works in In Progress.
@@ -427,7 +444,7 @@ fn the_light_comes_from_the_left_and_ends_with_the_step_that_is_being_done() {
                 .map(|cell| light_at(cell, frame as f64 / 20.0, end))
                 .collect();
             for (cell, at) in places.iter().enumerate() {
-                let color = lit_bar(cell < done, false, priority_color(2), lights[cell]);
+                let color = bar_color(cell < done, false, 2, lights[cell]);
                 assert_eq!(screen[*at].fg, color, "frame {frame}, cell {cell}");
             }
             let max = (0..cells).max_by(|a, b| lights[*a].total_cmp(&lights[*b]));
@@ -529,6 +546,50 @@ fn it_shows_on_a_selected_marked_expanded_landed_and_narrow_card_in_every_theme(
     };
     in_every_theme(check);
     without_shades(check);
+}
+
+/// What arrives at a terminal that does not say that it shows all colours. GNU Screen 4.0, for one,
+/// leaves out a colour that is given as RGB, so that the light would look like the bar.
+#[test]
+fn without_shades_the_terminal_gets_colours_of_its_palette() {
+    without_shades(|name| {
+        for priority in 1..=5 {
+            for is_selected in [false, true] {
+                let what = format!("{name}, P{priority}, {is_selected}");
+                let mut view = working();
+                view.items[0].priority = priority;
+                view.selected_col = if is_selected { 2 } else { 0 };
+                let mut before = drawn(&view, SCREEN);
+                let places = bar(&before);
+                // The bar of a card that nobody works on looks the same.
+                let cells = |screen: &Buffer| -> Vec<Cell> {
+                    let places = bar(screen).into_iter();
+                    places.map(|at| screen[at].clone()).collect()
+                };
+                view.agent_status.clear();
+                assert_eq!(cells(&drawn(&view, SCREEN)), cells(&before), "{what}");
+                view.agent_status.insert(1, "working".to_string());
+
+                let mut seen = vec![BTreeSet::new(); places.len()];
+                for ms in (100..=ROUND).step_by(100) {
+                    view.now = at(ms);
+                    let screen = drawn(&view, SCREEN);
+                    let sent = colors_sent(before.diff(&screen));
+                    let is_of_palette = |color: &String| color.starts_with("38;5;");
+                    assert!(sent.iter().all(is_of_palette), "{what}, {ms} ms: {sent:?}");
+                    for (seen, at) in seen.iter_mut().zip(&places) {
+                        seen.extend(colors_sent(vec![(at.0, at.1, &screen[*at])]));
+                    }
+                    before = screen;
+                }
+                // Of 20 cells, the last three are for a step that nobody has begun.
+                for (cell, seen) in seen.iter().enumerate() {
+                    let is_lit = cell < 17;
+                    assert_eq!(seen.len() > 1, is_lit, "{what}, cell {cell}: {seen:?}");
+                }
+            }
+        }
+    });
 }
 
 #[test]
