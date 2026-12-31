@@ -512,7 +512,10 @@ or `null` when the branch followed or the other machine is an older version that
 why. Then it keeps the old hint, main on mini: 1 commit behind; what it lacks has arrived, but
 the branch stays as it is, and `herdr-scrum hub status` on mini says why, and you ask there. The
 list of `M` on the board shows `main does not follow` and the same reason and advice in its
-language. An older main machine ignores the reason and shows what it did before.
+language. An older main machine ignores the reason and shows what it did before. The reason is on
+one line, also in `--json` and in the list of `M`. A temporary directory that changes from one
+attempt to the next (`tmp_objdir-scrum-*`) is left out, so the same failure is sent to the main
+machine only once.
 
 The joined machine itself shows the reason too:
 
