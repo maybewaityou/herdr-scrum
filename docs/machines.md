@@ -268,9 +268,10 @@ boards are shared.
 - After `boards rename`, run `boards share` again to give the hub the new name.
 
 **What a copy contains.** Everything about this board: its items with their texts and
-history, comments, reports, reviews and sprints, and the paths of its repository and
-worktrees. It has nothing of your other boards, no files of the repository, and none of the
-tokens with which reviewers and finalizers answer. The copy is signed, so that a machine
+history, comments, reports, reviews and sprints, the paths of its repository and
+worktrees, and [how its agents are](#open-a-board-on-another-machine). It has nothing of
+your other boards, no files of the repository, and none of the tokens with which
+reviewers and finalizers answer. The copy is signed, so that a machine
 notices if somebody has changed it, but it is not encrypted: whoever runs the hub can read
 it. The same goes for the commits of the [Base Branch](#the-base-branch-on-every-machine),
 which the hub gets once another machine has joined the board.
@@ -282,7 +283,8 @@ connection](facilitator-and-notifications.md#live-connection) sends a change wit
 with at least two seconds between two copies. If one took long, the next one begins no earlier
 than four times that long after it began, so that copies never fill a slow connection. Without the
 live connection, the background timer sends changes once a minute. The board and the commands never
-wait for that.
+wait for that. However often an agent stops and goes on, that alone sends a copy every ten seconds
+at most.
 
 As long as somebody looks and nothing has changed, this computer confirms about every two seconds
 that the last copy is still the newest. That is one short request for each board, and less often if
@@ -372,6 +374,14 @@ machine to do it. Commands that only read, such as `item list`, `item show`, `st
 the agent of an item that this computer received, and [ask the other
 machine](#go-to-an-agent-on-another-machine) for that of any other item. The Herdr ids recorded in
 a copy belong to the main machine, and are never used here.
+
+**How the agents are.** An agent that works on the main machine looks the same as there: the card,
+the details and `standup` say `working`, `checking`, `queued`, `idle` or that it waits for you, and
+[the light](board.md#the-light-on-a-progress-bar) moves over the progress bar while it works or its
+checks run. The main machine writes that down for the copy, so it can be ten seconds late, or more
+[without the live connection](#share-a-board). An agent that has exited has no state any more, nor
+do those of a Herdr session that does not run. If the main machine has an older version, there are
+only the states of the agents on other machines.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
 notifications, reminders and backups are up to the main machine alone. The only agents there are
@@ -531,8 +541,10 @@ why. Then it keeps the old hint, main on mini: 1 commit behind; what it lacks ha
 the branch stays as it is, and `herdr-scrum hub status` on mini says why, and you ask there. The
 list of `M` on the board shows `main does not follow` and the same reason and advice in its
 language. An older main machine ignores the reason and shows what it did before. The reason is on
-one line, also in `--json` and in the list of `M`. A temporary directory that changes from one
-attempt to the next (`tmp_objdir-scrum-*`) is left out, so the same failure is sent to the main
+one line, also in `--json` and in the list of `M`: line breaks and the whitespace around them
+become one space, while other whitespace stays as it is, so a `git -C` command in the reason
+keeps a path with two spaces in a row. A temporary directory that changes from one attempt to
+the next (`tmp_objdir-scrum-*`) is left out once, so the same failure is sent to the main
 machine only once.
 
 The joined machine itself shows the reason too:
@@ -542,6 +554,9 @@ The joined machine itself shows the reason too:
     demo  on mac, as of 14:02
           main is 1 commit behind and stays as it is: /Users/me/demo has uncommitted changes; what has arrived is at hub/main
 ```
+
+The reason is on one line here too, also in `--json`, even when Git returns an error with several
+lines.
 
 - Which branch it is depends on the settings of the main machine. Without a `base_branch`, it
   is the one that the main checkout is on, so set one if you switch branches there.
@@ -1015,9 +1030,18 @@ report that never comes. So are `boards leave` and `hub disconnect` on that mach
 list the items, and what to run for them. For `hub revoke`, only those at the machine that you
 remove count.
 
+An item that was taken back can still have its old agent at work on the other machine, because
+Herdr did not answer there when it was to be stopped. `boards leave` and `hub disconnect` try that
+once more, and go on when it has worked. If one agent cannot be stopped, they are refused, and say
+which item it is and why. The connection, the board and all items stay as they are then, but the
+agents that could be stopped have ended. Run the command again once Herdr answers. If Herdr answers
+but cannot close the pane of the agent, close it yourself first. For `boards leave`, only the items
+of that board count.
+
 If the main machine or the hub is gone for good, nobody can take the items back. Then run
 `herdr-scrum hub disconnect --force` on the other machine: it stops the agents of these items and
-keeps their branches.
+keeps their branches. It disconnects even if an agent cannot be stopped, and lists those that may
+still be at work. Nobody stops them after that, so close their panes yourself.
 
 ## Take a machine with you
 

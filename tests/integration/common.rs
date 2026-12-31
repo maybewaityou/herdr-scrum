@@ -23,12 +23,14 @@ use serde_json::Value;
 mod test_script;
 #[path = "../../src/test_signals.rs"]
 mod test_signals;
-pub use test_script::{while_test_runs, write_script};
+pub use test_script::{for_at_most, while_test_runs, write_script};
 pub use test_signals::restore_default_handlers;
 
 const FAKE_HERDR: &str = r#"#!/bin/sh
 log="${FAKE_HERDR_LOG:-/dev/null}"
 state="${log}.state"
+# The process of the test, so that a wait ends when the test is killed.
+test_pid="${FAKE_HERDR_TEST_PID:-$PPID}"
 mkdir -p "$state"
 [ -n "${FAKE_BY_HAND:-}" ] || echo "$*" >> "$log"
 
@@ -408,7 +410,7 @@ case "$1" in
             exit 1
           fi
         fi
-        while [ "$2" = prompt ] && [ -f "$state/prompt_slow" ]; do sleep 0.05; done
+        while [ "$2" = prompt ] && [ -f "$state/prompt_slow" ] && kill -0 "$test_pid" 2>/dev/null; do sleep 0.05; done
         if [ "$2" = prompt ] && [ -f "$state/prompt_broken" ]; then
           echo '{"error":{"code":"agent_prompt_failed","message":"the pane is gone"}}' >&2
           exit 1
@@ -417,7 +419,7 @@ case "$1" in
           echo '{"error":{"code":"agent_blocked","message":"agent is waiting for input"}}' >&2
           exit 1
         fi
-        while [ "$2" = start ] && [ -f "$state/agents_slow" ]; do sleep 0.05; done
+        while [ "$2" = start ] && [ -f "$state/agents_slow" ] && kill -0 "$test_pid" 2>/dev/null; do sleep 0.05; done
         pane=$(flag_value --pane "$@")
         printf '{"id":"cli:agent","result":{"agent":{"agent":"claude","name":"%s","pane_id":"%s","agent_status":"idle"}}}\n' "$3" "$pane"
         ;;
@@ -613,6 +615,8 @@ pub fn with_git(program: impl AsRef<OsStr>) -> Command {
     command.envs(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].map(|file| (file, "/dev/null")));
     command.envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "Test")));
     command.envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|name| (name, "t@example.com")));
+    // The stand-ins for Herdr end their waits with the process of the test.
+    command.env("FAKE_HERDR_TEST_PID", process::id().to_string());
     restore_default_handlers(&mut command);
     command
 }

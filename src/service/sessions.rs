@@ -22,7 +22,7 @@ use crate::herdr::Herdr;
 use crate::store::{Store, StoreError};
 
 /// Whether nothing listens on `socket`, as far as this process can see.
-fn is_closed(socket: &str) -> bool {
+pub(super) fn is_closed(socket: &str) -> bool {
     UnixStream::connect(socket).err().is_some_and(|error| {
         matches!(
             error.kind(),

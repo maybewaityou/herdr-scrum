@@ -32,7 +32,7 @@ A coding agent that does the work of an item in the Sprint Backlog, as one of th
 _Avoid_: Worker, coding bot
 
 **Reviewer**:
-An agent, never the item's own **Developer Agent**, that judges an item in Review against its acceptance criteria and the Definition of Done.
+An agent, never the item's own **Developer Agent**, that judges an item in Review against its acceptance criteria and the Definition of Done. While it only waits for a test that it runs, it has not stopped.
 _Avoid_: Review agent, checker
 
 **Finalizer**:

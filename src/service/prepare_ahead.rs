@@ -165,12 +165,31 @@ fn void_because(
     let Some(before) = before.filter(ItemFinalize::is_pending) else {
         return Ok(Some(not_what_was_tested(repo, base, &tip, ahead)?));
     };
+    // Its Finalizer has stopped or waits for the human: it gave up its place without merging
+    // the item. When the Base Branch does not have what it tested, that is the reason.
+    let gave_up = store.finalizer_gave_up(before.id)?;
+    let is_merged = || finalize::branch_is_merged(repo, &ahead.built_on, &tip);
     if tested_commit(store, repo, &before)?.as_ref() != Some(&ahead.built_on) {
-        return Ok(Some(moved_on(&ahead.after)));
+        let why = if gave_up && !is_merged()? {
+            not_merged(ahead)
+        } else {
+            moved_on(&ahead.after)
+        };
+        return Ok(Some(why));
     }
     let own_ahead = store.used_ahead(before.id)?;
     let built_on = own_ahead.as_ref().map(|it| it.built_on.as_str());
-    Ok((!covers(repo, &ahead.built_on, &tip, built_on)?).then(|| moved_on(base)))
+    if covers(repo, &ahead.built_on, &tip, built_on)? {
+        return Ok(None);
+    }
+    // Only when the Base Branch really got other commits does it say that; otherwise the
+    // item before was not merged.
+    let why = if gave_up && !is_merged()? {
+        not_merged(ahead)
+    } else {
+        moved_on(base)
+    };
+    Ok(Some(why))
 }
 
 /// The branch of an item that waits to be merged, and its Base Branch.
@@ -182,6 +201,10 @@ fn branches_of_queued(round: &ItemFinalize) -> Option<(&str, &str)> {
 
 fn moved_on(name: &str) -> String {
     Message::new(AHEAD_MOVED_ON, [name.to_string()]).to_string()
+}
+
+fn not_merged(ahead: &MergeAhead) -> String {
+    Message::new(AHEAD_NOT_MERGED, [ahead.after.clone()]).to_string()
 }
 
 /// Why the Base Branch, which is at `tip`, did not become what the item was tested on top of.

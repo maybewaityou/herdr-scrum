@@ -12,6 +12,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 use crate::store::migrations;
 
+mod agent_tests;
 mod agents;
 mod auto_review;
 mod base_branches;
@@ -27,7 +28,6 @@ mod error;
 mod events;
 mod facilitator;
 mod finalize;
-mod finalizer_tests;
 mod finished_elsewhere;
 mod focus_requests;
 mod follow_ups;
@@ -57,6 +57,7 @@ mod saved_progress;
 mod sent_progress;
 mod sessions;
 mod shared_boards;
+mod shown_agents;
 mod sprint_close;
 mod sprint_plan;
 mod sprints;
@@ -72,6 +73,7 @@ mod waiting;
 #[cfg(test)]
 mod test_support;
 
+pub use self::agent_tests::Tester;
 pub use self::agents::{AgentStateUpdate, AgentSyncChange, RecordedAgent};
 pub use self::auto_review::{FirstStep, NextStep, TakeOver, Unmerged};
 pub use self::completion::{IncomingReport, NewReport, RecordedReport};
@@ -123,6 +125,8 @@ pub struct Store {
     conn: Connection,
     path: Option<PathBuf>,
     copies: copy::Remembered,
+    /// See [`Self::is_copy`].
+    is_copy: bool,
 }
 
 fn parse_rfc3339(value: &str) -> Option<Timestamp> {
@@ -223,6 +227,7 @@ impl Store {
             conn,
             path: Some(path),
             copies: copy::Remembered::default(),
+            is_copy: false,
         }))
     }
 
@@ -244,7 +249,14 @@ impl Store {
             conn,
             path,
             copies: copy::Remembered::default(),
+            is_copy: false,
         })
+    }
+
+    /// Whether this is a copy of the board of another Machine. That one has written down what only
+    /// its Herdr and its processes know, and those of this computer say nothing about the board.
+    pub fn is_copy(&self) -> bool {
+        self.is_copy
     }
 
     /// Open a write transaction that takes the write lock up front.

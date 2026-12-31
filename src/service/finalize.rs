@@ -13,6 +13,7 @@ use crate::domain::{
 };
 use crate::herdr::{Herdr, WRITE_TIMEOUT, WorktreeEntry};
 use crate::process;
+use crate::service::agent_tests::brief_rule;
 use crate::service::auto_review::{self, tab::Alive};
 use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
@@ -29,7 +30,7 @@ use crate::service::start::{
 };
 use crate::service::workspaces::{OwnWorkspace, is_opened_for, own_workspace};
 use crate::service::worktree::{hold_worktrees, started_base_branch};
-use crate::store::{BuiltOn, NewFinalize, NewMerge, Store, StoreError};
+use crate::store::{BuiltOn, NewFinalize, NewMerge, Store, StoreError, Tester};
 
 /// How long the worktree of a merged item waits for one that somebody else creates.
 ///
@@ -1427,29 +1428,11 @@ Reviewer has seen. If the tests only pass with a change to the code, record the 
     };
 
     let key = &item.key;
-    let test = format!(
+    let test_command = format!(
         "{scrum} --board {} item finalize test {key} --token {token} --",
         board.slug
     );
-    // An agent can end its turn until a command in the background has ended.
-    let how_to_test = if language.is_chinese() {
-        format!(
-            "每条测试或构建命令都这样运行，放在后台也一样：\n  \
-{test} <命令>\n  \
-这样看板知道你在等它，等它时结束这一轮也不算停下。否则看板会当成你停下了：告诉人，并开始合并下一项。\
-它的输出和退出码就是那条命令的。管道等 shell 语法写成 `sh -c '...'`。\
-自己不会结束的命令（例如开发服务器）不要这样运行。"
-        )
-    } else {
-        format!(
-            "Run each test or build command like this, also in the background:\n  \
-{test} <command>\n  \
-The board then knows that you wait for it, even if you end your turn meanwhile. Otherwise it \
-takes you for stopped, tells the human and starts to merge the next item. Output and exit code \
-are those of the command. Write shell syntax such as a pipe as `sh -c '...'`. Do not run \
-anything like this that does not end by itself, such as a server."
-        )
-    };
+    let how_to_test = brief_rule(Tester::Finalizer, &test_command, language);
     let fail = format!("{scrum} --board {} item finalize fail {key}", board.slug);
     // The plain command comes last: it is the one for everything else.
     // An agent that gets the item back works where its branch is checked out.

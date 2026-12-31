@@ -9,7 +9,7 @@ use crate::cli::{
 };
 use crate::commands::context::{Ctx, look_up_board, look_up_own_board, resolve_board};
 use crate::commands::item::{Listed, Starts, warn_left_open};
-use crate::domain::{Message, ScrumEvent, Status};
+use crate::domain::{Message, ScrumEvent, ShownItem, Status};
 use crate::herdr::Herdr;
 use crate::service::flow::EndedSprint;
 use crate::service::sprint_events::{DocumentOutcome, event_sprint, write_document};
@@ -125,7 +125,8 @@ fn review(args: SprintReviewArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     if args.json {
         let mut payload = serde_json::to_value(&review)?;
-        payload["created_feedback"] = serde_json::to_value(&created)?;
+        payload["created_feedback"] =
+            serde_json::to_value(created.iter().map(ShownItem).collect::<Vec<_>>())?;
         payload["path"] =
             serde_json::json!(written.as_ref().map(|path| path.display().to_string()));
         println!("{}", serde_json::to_string_pretty(&payload)?);

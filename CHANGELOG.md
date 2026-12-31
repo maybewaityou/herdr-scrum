@@ -608,7 +608,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   machine sends at most one message in ten seconds because of them. If one of the two machines has
   an older version, the item looks as before. The database moves to schema v64.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
-  in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`△`) and hard (`▲`)
+  in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`◐`) and hard (`▲`)
   items, and the details, the form and the preview of a sprint plan have the word next to the
   mark. `item list --difficulty` filters by it, and the planner, `item refine` and the skill
   judge it. The database moves to schema v51.
@@ -968,6 +968,31 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The board of another machine says how the agents are that work on its main machine, as that one
+  does: `working`, `checking`, `queued`, `idle` or waiting for you, on the card, in the details and
+  in `standup`. The light on the progress bar moves for them as well. Until now, only the agents
+  on other machines had a state there. Nothing is left of an agent that has exited or was unlinked,
+  or of one whose Herdr does not run. An agent that stops and goes on all the time sends a copy
+  every ten seconds at most. Checks that wait for their turn on the main machine are shown there
+  as waiting, with their place in the queue, and no longer as `checking`. This needs the new
+  version on both computers. The database moves to schema v68.
+- `boards leave` and `hub disconnect` no longer leave an old agent at work on an item that was
+  taken back while Herdr did not answer on that computer. They try once more to stop it first, and
+  go on if that works. If one agent cannot be stopped, they leave the connection, the board and all
+  items as they are, and say which item it is, why its agent could not be stopped and what you can
+  do. `boards leave` only looks at the board that you leave. `hub disconnect --force` still
+  disconnects in any case, and its warning about an agent that may still be at work now names the
+  board as well.
+- With `[finalize] prepare_ahead = true`, when the Finalizer of the first item stopped without
+  a result or waited for you, the history of the next item said `main has new commits` even
+  though the first item was simply not merged. It now says which item was not merged, as in
+  `S-1 was not merged`. `main has new commits` is only written when the Base Branch really got
+  other commits than the first item brought.
+- A reason why a Base Branch did not follow becomes one line only at line breaks and the
+  whitespace around them, so a `git -C` command in it keeps a path with two spaces in a row.
+  The reason that a joined machine shows for its own branch in `hub status` is on one line
+  too, also in `--json`. Leaving out temporary directory names (`tmp_objdir-scrum-*`) gives
+  the same result when done more than once.
 - On Linux, a change that was not committed yet could be left out when an item went on from
   earlier work, on another machine for example: the file was as long as before and was written in
   the same second in which Git had last noted it. The next agent then went on without that
@@ -1018,6 +1043,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `waiting`), the messages of `item move`, `item rework`, `item start`, taking back and
   other Machines, and the confirmations before archiving or returning to the Product
   Backlog. Before, some of them still said Review.
+- The warning of `item archive` now says `blocked` for an item that waits in Review, as the
+  board shows it, instead of `review`. `item refine --json` and the `reused` items of `plan
+  --json` print the item as `item show --json` does, with `status` `blocked` and the waiting
+  agent in `waiting`.
 - A backup written while an agent was Waiting for Approval in Review no longer leaves an
   open blocked period after restore. `report impediments` showed one that never ended,
   because the history had the beginning of the wait without its end. Restore now ends a
@@ -1083,6 +1112,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Approval or has exited still gives up its place at once. What a test leaves running, such as a
   server, does not count, nor does a test after an hour. The database moves to schema v63. If
   your agent may only run certain commands, allow it this one.
+- The same goes for a Reviewer: Automatic Review stopped without a verdict and it became your
+  turn, although the Reviewer only waited for its tests. Its brief now has it run each test with
+  the new `item review test KEY --token T -- COMMAND`, and the review goes on with the same rules
+  as a merge. The database moves to schema v67. If your Reviewer may only run certain commands,
+  allow it this one.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of

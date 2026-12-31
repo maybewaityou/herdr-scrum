@@ -628,6 +628,54 @@ fn a_reason_of_more_than_one_line_is_shown_on_one_line() {
 }
 
 #[test]
+fn a_reason_keeps_the_whitespace_within_a_line() {
+    let command = "git -C '/code/shop  two' reset -q --pathspec-from-file=/tmp/note";
+    let known = NotFollowed {
+        branch: "main".to_string(),
+        code: not_followed::HALF_WRITTEN.to_string(),
+        reason: format!("an attempt to follow failed\n{command}\n\terror: last line"),
+    };
+    let text = not_followed_text(&known, "mini");
+    assert_eq!(
+        text.what.to_string(),
+        format!(
+            "some files could not be put back after a failed update: an attempt to follow \
+             failed {command} error: last line"
+        )
+    );
+    assert_eq!(one_line_reason("a\t  b  c"), "a\t  b  c");
+
+    let reason = Reason::HalfWritten {
+        checkout: PathBuf::from("/code/shop  two"),
+        files: vec!["third".into()],
+        note: PathBuf::from("/code/shop/.git/note"),
+    };
+    let not_followed = not_followed_of("main", reason.code(), reason.to_string());
+    let command = "git -C '/code/shop  two' reset -q --pathspec-from-file='/code/shop/.git/note'";
+    assert!(
+        not_followed.reason.contains(command),
+        "{}",
+        not_followed.reason
+    );
+    let shown = not_followed_text(&not_followed, "mini");
+    assert!(shown.what.to_string().contains(command), "{}", shown.what);
+}
+
+#[test]
+fn a_reason_put_on_one_line_twice_stays_as_it_is() {
+    let reason = "error: external filter failed\n\
+                  fatal: /code/demo/.git/objects/tmp_objdir-scrum-Ab12Cd/files/third: smudge \
+                  filter failed";
+    let once = one_line_reason(reason);
+    assert_eq!(
+        once,
+        "error: external filter failed fatal: \
+         /code/demo/.git/objects/tmp_objdir-scrum-*/files/third: smudge filter failed"
+    );
+    assert_eq!(one_line_reason(&once), once);
+}
+
+#[test]
 fn a_reason_that_differs_only_in_a_temporary_directory_is_said_once() {
     let (mut machines, [mut mini]) = Machines::with(["mini"]);
     let failure = |temporary: &str| {

@@ -24,7 +24,7 @@ const HERDR: &str = r#"#!/bin/sh
 home=$(dirname "$0")/..
 export FAKE_HERDR_LOG="$home/herdr.log"
 if [ "$1 $2" = "agent focus" ]; then
-  while [ -f "$home/slow" ]; do sleep 0.02; done
+  while [ -f "$home/slow" ] && @TEST_RUNS@; do sleep 0.02; done
   # Between that process and this one there may be a shell.
   if [ -f "$home/kill" ]; then
     echo "$*" >> "$FAKE_HERDR_LOG"
@@ -59,7 +59,11 @@ fn at_work(machines: &Machines) {
 
 fn has_own_herdr(home: &Home) {
     fs::rename(home.path("bin/herdr"), home.path("bin/other-herdr")).expect("rename");
-    write_script(home.path("bin/herdr"), HERDR);
+    let test_runs = while_test_runs(&home.path(""));
+    write_script(
+        home.path("bin/herdr"),
+        HERDR.replace("@TEST_RUNS@", &test_runs),
+    );
 }
 
 /// Wait until the copy of the board that this computer gets has both agents.

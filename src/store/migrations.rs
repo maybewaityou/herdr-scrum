@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 66;
+pub const SCHEMA_VERSION: i64 = 68;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -397,6 +397,24 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 66)?;
     }
 
+    if version < 67 {
+        widen_check(
+            conn,
+            "finalizer_test",
+            "finalize_id INTEGER NOT NULL REFERENCES item_finalize(id)",
+            "finalize_id INTEGER REFERENCES item_finalize(id)",
+        )?;
+        add_columns(conn, SCHEMA_V67_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V67)?;
+        conn.pragma_update(None, "user_version", 67)?;
+    }
+
+    if version < 68 {
+        add_columns(conn, SCHEMA_V68_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V68)?;
+        conn.pragma_update(None, "user_version", 68)?;
+    }
+
     Ok(())
 }
 
@@ -674,7 +692,8 @@ DROP TABLE stranded;
 COMMIT;
 "#;
 
-/// Replace a CHECK constraint by rebuilding `table` (SQLite cannot alter one).
+/// Replace a CHECK constraint by rebuilding `table` (SQLite cannot alter one). It does the same
+/// for any other constraint that is only to allow more, such as `NOT NULL`.
 ///
 /// Follows SQLite's documented rebuild procedure: with foreign keys off, create
 /// a copy of the table from its current definition with the constraint
@@ -1855,3 +1874,51 @@ UPDATE item_review AS r SET agent_kind = (
   ORDER BY e.id DESC LIMIT 1
 ) WHERE r.agent_kind IS NULL;
 ";
+
+/// v67 (M18) records the tests that a Reviewer runs with `item review test` in the table of those
+/// of a Finalizer, see v63. A test belongs to one review round or to one merge.
+///
+/// The table has kept its name, so a test that an older version runs during the update can still
+/// say that it has ended.
+const SCHEMA_V67_COLUMNS: &[(&str, &str, &str)] = &[(
+    "finalizer_test",
+    "review_id",
+    "INTEGER REFERENCES item_review(id) CHECK((review_id IS NULL) <> (finalize_id IS NULL))",
+)];
+
+const SCHEMA_V67: &str = "
+CREATE INDEX IF NOT EXISTS idx_finalizer_test_review ON finalizer_test(review_id);
+";
+
+/// v68 (M18) has the copies of a board say how the agents on its Main Machine are.
+///
+/// `seen_agent` is how each one was when a sync last looked, by the session that it is in.
+/// `shown_agent` is what the copies say, since `at`, when `last_event` was the last one in the
+/// history of the item. In both, `link` is the event that has linked the item to the agent, and
+/// what they say only counts for that link. `status` is in the words of Herdr, or `gone`.
+///
+/// `item_check.shown_ahead` is what the copies say about the place of a round in the Check Queue,
+/// and `shown_ahead_at` since when. It only counts while the round waits.
+///
+/// It is about agents and processes that are there now, so it is not backed up or restored. The
+/// copies have all of it but `seen_agent`, which changes more often than they are to be sent.
+const SCHEMA_V68_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_check", "shown_ahead", "INTEGER"),
+    ("item_check", "shown_ahead_at", "TEXT"),
+];
+
+const SCHEMA_V68: &str = r#"
+CREATE TABLE IF NOT EXISTS seen_agent (
+  item_id INTEGER PRIMARY KEY REFERENCES item(id),
+  link INTEGER,
+  herdr_socket TEXT NOT NULL,
+  status TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shown_agent (
+  item_id INTEGER PRIMARY KEY REFERENCES item(id),
+  link INTEGER,
+  status TEXT NOT NULL,
+  at TEXT NOT NULL,
+  last_event INTEGER NOT NULL
+);
+"#;

@@ -42,6 +42,8 @@ fn without_verdict(config: &str) -> Board {
     );
     board.age("item_review", "requested_at", 60);
     board.age("auto_review", "opened_at", 60);
+    // It could be about to go on after them.
+    board.age("item_check", "finished_at", 60);
     board.ok(&["sync"]);
     assert_eq!(board.step(), "stopped");
     assert_eq!(board.review()["state"], "pending");
@@ -515,7 +517,11 @@ fn a_human_goes_on_without_the_verdict_of_a_reviewer_that_stopped() {
 /// The Definition of Done may take minutes, and nothing is merged or moved yet.
 #[test]
 fn a_verdict_does_not_count_while_the_human_accepts_the_item() {
-    let check = "echo test >> ../ran; while test -f ../hold; do sleep 0.02; done";
+    let tests = std::process::id();
+    let check = format!(
+        "echo test >> ../ran; while test -f ../hold && kill -0 {tests} 2>/dev/null; \
+         do sleep 0.02; done"
+    );
     let dod = format!("[dod]\nitems = [{{ text = \"tests pass\", check = \"{check}\" }}]\n");
     let board = without_verdict(&format!("{AUTO}{dod}"));
     assert_eq!(board.ran(), "test");

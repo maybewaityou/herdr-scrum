@@ -102,11 +102,14 @@ items = [{ text = "tests pass", check = "echo nope; exit 1" }]
 #[test]
 fn checks_that_are_running() {
     // They end by themselves, should the test fail before it lets them.
-    let checks = r#"
+    let tests = std::process::id();
+    let checks = format!(
+        r#"
 [dod]
-items = [{ text = "slow", check = "for i in $(seq 600); do test -f go && exit; sleep 0.05; done" }]
-"#;
-    let board = board(checks);
+items = [{{ text = "slow", check = "for i in $(seq 600); do test -f go && exit; kill -0 {tests} 2>/dev/null || exit 1; sleep 0.05; done" }}]
+"#
+    );
+    let board = board(&checks);
     to_review(&board);
     let running = board
         .command(&["item", "check", "S-1"])

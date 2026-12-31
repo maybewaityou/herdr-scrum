@@ -31,7 +31,7 @@ caller=$(ps -o ppid= -p $PPID)
 echo $caller $PPID $$ > "$home/processes"
 echo "$4" >> "$home/asked"
 [ -f "$home/kill-before" ] && kill -9 $caller
-while [ -f "$home/slow" ]; do sleep 0.02; done
+while [ -f "$home/slow" ] && @TEST_RUNS@; do sleep 0.02; done
 if [ -f "$home/answer" ]; then
   cat "$home/answer" >&2
   exit 1
@@ -70,7 +70,11 @@ impl Pair {
         mini.ok(&["hub", "connect", invited.trim()]);
         hub.join("demo", "mini");
         fs::rename(mini.path("bin/herdr"), mini.path("bin/other-herdr")).expect("rename");
-        write_script(mini.path("bin/herdr"), HERDR);
+        let test_runs = crate::common::while_test_runs(&mini.path(""));
+        write_script(
+            mini.path("bin/herdr"),
+            HERDR.replace("@TEST_RUNS@", &test_runs),
+        );
         for home in [&mac, &mini] {
             home.ok(&["watch", "install"]);
             home.ok(&["item", "new", "work"]);

@@ -16,8 +16,9 @@ use crate::domain::{
 use crate::herdr::client::HerdrError;
 use crate::herdr::{Agent, Herdr};
 use crate::process;
-use crate::store::{NewAgentLink, NewReview, NewRework, Store, StoreError};
+use crate::store::{NewAgentLink, NewReview, NewRework, Store, StoreError, Tester};
 
+use super::agent_tests::brief_rule;
 use super::badges::{clear_item_badges, refresh_item_badges_in_mode, refresh_workspace_summary};
 use super::board_pane::{close_tab, close_workspace};
 use super::boot::{Boot, close_waiting, is_waiting};
@@ -1310,6 +1311,11 @@ fn build_review_prompt(
              acceptance criteria and on trying the change out, and note what you ran."
         }
     };
+    let scrum = own_command();
+    let key = &item.key;
+    let test_command =
+        format!("{scrum} --board {board_slug} item review test {key} --token {token} --");
+    let how_to_test = brief_rule(Tester::Reviewer, &test_command, language);
     let reworks = review_brief_section(&record.reworks, language);
     let finalizer_merges = options.finalizer && branch.is_some();
     let bar = rejection_bar(
@@ -1360,7 +1366,6 @@ fn build_review_prompt(
              to step in."
         }
     };
-    let scrum = own_command();
     let inspect = match (language.is_chinese(), branch, base_branch) {
         (true, Some(branch), Some(base)) => format!(
             "`git log --oneline {base}..{branch}` 和 `git diff {base}...{branch}`（`{base}` 是它的基础分支）"
@@ -1423,8 +1428,9 @@ fn build_review_prompt(
 - 只做审核。不要修改代码、提交、推送，也不要移动工作项。\n\
 - 对照每条验收标准检查实现。\n\
 - {run_tests}\n\
+- {how_to_test}\n\
 - {diff_hint}\n\
-- 绝不要打印或分享 token；只在下面的 finish/cancel 命令中使用它。\n\n\
+- 绝不要打印或分享 token；只在这里给出的命令中使用它。\n\n\
 {bar}\n\n\
 用下面的命令记录恰好一条结论（token 证明你是审核者）：\n\
   {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\"{verdicts} --token {token}\n\
@@ -1434,7 +1440,6 @@ fn build_review_prompt(
 如果无法完成审核，运行：\n\
   {scrum} --board {board_slug} item review cancel {key}\n\n\
 你的最终消息必须总结结论和证据。",
-            key = item.key,
             title = item.title,
             kind = item.kind,
             priority = item.priority,
@@ -1463,8 +1468,9 @@ Rules:\n\
 - Review only. Do not modify code, commit, push, or move the item.\n\
 - Check the implementation against every acceptance criterion.\n\
 - {run_tests}\n\
+- {how_to_test}\n\
 - {diff_hint}\n\
-- Never print or share the token; use it only in the finish/cancel commands below.\n\n\
+- Never print or share the token; use it only in the commands given here.\n\n\
 {bar}\n\n\
 Record exactly one verdict with this command (the token proves you are the reviewer):\n\
   {scrum} --board {board_slug} item review finish {key} --verdict approved --note \"...\"{verdicts} --token {token}\n\
@@ -1474,7 +1480,6 @@ Record exactly one verdict with this command (the token proves you are the revie
 If you cannot complete the review, run:\n\
   {scrum} --board {board_slug} item review cancel {key}\n\n\
 Your final message must summarize the verdict and the evidence.",
-            key = item.key,
             title = item.title,
             kind = item.kind,
             priority = item.priority,
