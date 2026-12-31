@@ -849,6 +849,13 @@ pub fn fake_planner(dir: &Path, reply: &str) -> String {
 /// many times as long as it usually does.
 pub const PATIENCE: Duration = Duration::from_secs(60);
 
+/// Have `hub run` wait an hour for its own next step, so that what a test means to see has
+/// to come from the Hub's events, not from the next minute, however busy the computer is.
+/// Only a debug build reads this.
+pub fn without_own_steps(command: &mut Command) {
+    command.env("HERDR_SCRUM_TEST_MINUTE_MS", "3600000");
+}
+
 /// Ask again and again until `done` says yes.
 ///
 /// The longer it takes, the longer is the pause: a fifth of the time so far. So what happens

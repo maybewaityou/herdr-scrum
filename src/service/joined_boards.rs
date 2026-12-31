@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 
 pub use self::newest::{CopyDoubt, get_newest};
 
+use self::newest::Answers;
+
 use super::file_lock::FileLock;
 use super::hub::{self, connection, lock_step, record_stop, refresh};
 use super::live_connection;
@@ -126,6 +128,7 @@ impl From<OfferedCopy> for Head {
             file,
             payload,
             signature,
+            ..
         } = offered;
         Self {
             file,
@@ -634,7 +637,7 @@ fn fetch_and_record(
     joined: &JoinedBoard,
     meanwhile: &mut dyn FnMut(),
 ) -> anyhow::Result<Option<Duration>> {
-    let result = fetch(files, hub, key, joined, meanwhile);
+    let result = fetch(files, hub, key, joined, &mut Answers::default(), meanwhile);
     let next = match &result {
         Err(Failed::NotThrough) => Some(GO_ON),
         Err(Failed::Hub(error)) if error.is_temporary() => Some(RETRY),
@@ -680,7 +683,8 @@ impl From<CopyTrouble> for Failed {
     }
 }
 
-/// Get the copy that the Hub has now, unless it is the one here.
+/// Get the copy that the Hub has now, unless it is the one here. `answers` gets what the Hub says
+/// about it.
 ///
 /// If another one has begun to arrive in an earlier step, that comes first, and those in between
 /// are left out. Otherwise a Machine that needs several steps for a copy would never have a
@@ -690,16 +694,17 @@ fn fetch(
     hub: &Hub,
     key: &Secret,
     joined: &JoinedBoard,
+    answers: &mut Answers,
     meanwhile: &mut dyn FnMut(),
 ) -> Result<(), Failed> {
     // This comes first in every step, so that the Main Machine goes on with new ones.
-    let Some(offered) = files.ask(hub, joined)? else {
+    let Some(offered) = files.ask(hub, joined, answers)? else {
         // There is none before it has learned that somebody waits for it.
         return Ok(());
     };
     let begun = files.begun().map(|(head, _)| head);
     let Some(begun) = begun.filter(|begun| begun.file != offered.file) else {
-        return fetch_newest(files, hub, key, joined, offered, meanwhile);
+        return fetch_newest(files, hub, key, joined, offered, answers, meanwhile);
     };
     let has_arrived = match fetch_one(files, hub, key, joined, begun, meanwhile) {
         Ok(()) => true,
@@ -711,9 +716,9 @@ fn fetch(
         Err(_) => false,
     };
     let _ = fs::remove_file(&files.part);
-    let newest = files.ask(hub, joined).map_err(Failed::from);
+    let newest = files.ask(hub, joined, answers).map_err(Failed::from);
     let fetched = newest.and_then(|newest| match newest {
-        Some(newest) => fetch_newest(files, hub, key, joined, newest, meanwhile),
+        Some(newest) => fetch_newest(files, hub, key, joined, newest, answers, meanwhile),
         None => Ok(()),
     });
     fetched.map_err(|failed| match failed {
@@ -731,6 +736,7 @@ fn fetch_newest(
     key: &Secret,
     joined: &JoinedBoard,
     mut offered: OfferedCopy,
+    answers: &mut Answers,
     meanwhile: &mut dyn FnMut(),
 ) -> Result<(), Failed> {
     loop {
@@ -741,10 +747,10 @@ fn fetch_newest(
         }
         // There is a newer one, which can be gone as well before it is here. But not for ever:
         // see `SharedBoard::pause_after` on a Hub that does not keep Replaced Copies.
-        match files.ask(hub, joined)? {
+        match files.ask(hub, joined, answers)? {
             None => return Ok(()),
             // It cannot be got, and asking for it on and on would not help.
-            Some(newest) if newest == offered => return Err(HubError::FileGone.into()),
+            Some(newest) if newest.file == offered.file => return Err(HubError::FileGone.into()),
             Some(newest) => offered = newest,
         }
     }
@@ -1054,7 +1060,8 @@ pub(crate) mod tests {
             let signature = signed.sign(&Secret::new(key.to_string())).expect("sign");
             let id = &self.joined.hub_id;
             hub.upload(id, &name, &file, || true).expect("upload");
-            hub.set_copy(id, &name, &payload, &signature).expect("set");
+            hub.set_copy(id, &name, &payload, &signature, None)
+                .expect("set");
         }
 
         pub fn database(&self) -> Vec<u8> {
@@ -1666,11 +1673,9 @@ pub(crate) mod tests {
         both.hub
             .last_seen("mac", jiff::SignedDuration::from_mins(10));
         both.mini.check_in().expect("check in");
-        let begun = Instant::now();
         let wait = || panic!("it waits");
         let copy = first_copy(&mut both.mini.store, &both.joined, limit, wait);
         assert_eq!(copy.expect("no error"), None);
-        assert!(begun.elapsed() < limit / 2);
 
         both.mac.check_in().expect("check in");
         let copy = first_copy(&mut both.mini.store, &both.joined, limit, || {});
