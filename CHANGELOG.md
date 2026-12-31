@@ -984,6 +984,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- What the board does in the background is now done to the end, also if the Herdr tab closes in
+  which it has begun. Herdr then ends everything that belongs to the tab, and that included the
+  board's own work: a checkout in which an item was prepared ahead was deleted only in part, and
+  gigabytes stayed. The same could happen to what a board or a command in a tab had begun for
+  other machines: a Rework, which was then up to you, a message to an agent, the saved progress
+  of an item, a Base Branch that follows, or the removal of what a finished item has left.
+- Checkouts that were not deleted to the end (`*-ahead-<number>.removed`) are deleted by the next
+  sync, also those that an earlier version has left.
 - The board of another machine says how the agents are that work on its main machine, as that one
   does: `working`, `checking`, `queued`, `idle` or waiting for you, on the card, in the details and
   in `standup`. The light on the progress bar moves for them as well. Until now, only the agents

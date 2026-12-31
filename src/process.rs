@@ -123,25 +123,42 @@ pub fn status(command: &mut Command) -> io::Result<ExitStatus> {
     spawn(command)?.wait()
 }
 
-/// Have this program run with `args`, in a process of its own that may outlive this one.
-/// Nobody waits for it, or sees what it prints.
+/// Have this program run with `args`, in a process of its own that may outlive this one, see
+/// [`start_detached`]. Nobody waits for it, or sees what it prints.
 pub fn begin_apart(args: &[&str]) -> io::Result<()> {
     start_detached(Command::new(std::env::current_exe()?).args(args))
 }
 
 /// Start `command` without any input or output, and leave it alone: it goes on when this
-/// process ends or gets a signal from its terminal.
+/// process ends, and also when Herdr closes the pane that this one runs in.
+///
+/// To close a pane, Herdr ends every process in the session of its terminal, whatever their
+/// process groups are: with SIGHUP, and a moment later with SIGTERM and SIGKILL. An agent may end
+/// a command together with all that has come from it. So this gets a session of its own, and is
+/// not a child of this process.
 pub fn start_detached(command: &mut Command) -> io::Result<()> {
-    let mut child = spawn(
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0),
-    )?;
-    // Until somebody has asked how it has ended, the system keeps it in its list.
-    std::thread::spawn(move || child.wait());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: this function may be called between fork and exec.
+    unsafe { command.pre_exec(go_apart) };
+    // This is the one in between, see there. It has ended by now.
+    spawn(command)?.wait()?;
     Ok(())
+}
+
+/// Go on in a child of this process, in a session of its own. This process ends, so that the
+/// system takes over the child.
+fn go_apart() -> io::Result<()> {
+    // SAFETY: only what may be called between fork and exec is called from here on, and in a
+    // process that somebody has just forked, no other thread holds anything that it needs.
+    match unsafe { libc::fork() } {
+        -1 => Err(io::Error::last_os_error()),
+        0 => Ok(rustix::process::setsid().map(|_| ())?),
+        // SAFETY: this may be called at any time, and runs nothing of this program.
+        _ => unsafe { libc::_exit(0) },
+    }
 }
 
 /// The processes that only work for this one: nobody else gets what they find out.
@@ -626,7 +643,7 @@ mod tests {
         // Its output would have to go somewhere, and it cannot wait for any input.
         let test_runs = crate::test_script::while_test_runs(dir.path());
         let script = format!(
-            "echo out; cat; echo $$ >new; mv new pid; \
+            "echo out; cat; echo $PPID >parent; echo $$ >new; mv new pid; \
              until [ -e go ]; do {test_runs} || break; sleep 0.01; done"
         );
         let started = Instant::now();
@@ -639,10 +656,20 @@ mod tests {
             assert!(started.elapsed() < LONG, "it did not start");
             std::thread::sleep(Duration::from_millis(5));
         };
-        // A signal from the terminal goes to the group of this process.
-        assert_eq!(rustix::process::getpgid(Some(pid)).expect("its group"), pid);
+        // Herdr ends a session, a terminal sends its signals to a group, and others go from a
+        // process to what it has started.
+        assert_eq!(rustix::process::getsid(Some(pid)).expect("a session"), pid);
+        assert_eq!(rustix::process::getpgid(Some(pid)).expect("a group"), pid);
+        let parent = pid_in(&dir.path().join("parent")).expect("its parent");
+        assert_ne!(parent, getpid());
         std::fs::write(dir.path().join("go"), "").expect("let it end");
         assert_gone(pid);
+    }
+
+    #[test]
+    fn whoever_starts_a_detached_process_hears_that_there_is_no_such_program() {
+        let error = start_detached(&mut Command::new("/no/such/program")).expect_err("none");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
     /// The unit tests as well: they run next to each other in one process.

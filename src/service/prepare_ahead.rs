@@ -12,11 +12,8 @@
 //! The item stays in the Merge Queue meanwhile. What becomes of the Finalizer over there only
 //! counts once it is the turn of the item, see [`take_over`].
 
-use std::fs;
 use std::io::Write;
-use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,6 +32,7 @@ use super::merge_queue::{self, go_on_from_tab};
 use super::prepare::prepare;
 use super::queue::is_gone;
 use super::refusal::Refusal;
+use super::removed_checkouts::set_aside;
 use super::sessions::has_ended;
 use super::start::{close_start_target, create_side_tab, item_label};
 use super::worktree::{CREATION_LIMIT, hold_worktrees};
@@ -48,7 +46,6 @@ use crate::domain::{
     AheadState, Assignment, Board, Item, ItemFinalize, MergeAhead, Message, short_commit,
 };
 use crate::herdr::Herdr;
-use crate::process;
 use crate::store::{
     AheadAgent, NewFinalize, NewMergeAhead, REVIEW_SETTLE_GRACE_SECS, Store, StoreError,
 };
@@ -311,11 +308,7 @@ fn is_closed(herdr: &Herdr, tab: &str) -> bool {
     }
 }
 
-/// What the directory of a checkout is called until its files are deleted.
-const REMOVED: &str = "removed";
-
-/// Take a checkout away. Its files go in the background: a build leaves gigabytes behind, and
-/// the board on the screen would stand still.
+/// Take a checkout away. Its files stay under another name until `removed_checkouts` deletes them.
 fn remove_checkout(repo: &Path, checkout: &Path) -> anyhow::Result<()> {
     // Git knows it by its real path, which nobody can tell any more once it is gone.
     let real = checkout
@@ -325,47 +318,14 @@ fn remove_checkout(repo: &Path, checkout: &Path) -> anyhow::Result<()> {
     let real = real.map(|(parent, name)| parent.join(name));
     let checkout = real.as_deref().unwrap_or(checkout);
     if checkout.is_dir() {
-        let mut removed = checkout.as_os_str().to_owned();
-        removed.push(format!(".{REMOVED}"));
-        fs::rename(checkout, &removed)
+        set_aside(checkout)
             .with_context(|| format!("move {} out of the way", checkout.display()))?;
     }
     let path = checkout.to_string_lossy();
     if worktree_registered(repo, &path)? {
         git(repo, &["worktree", "remove", "--force", &path])?;
     }
-    let left = left_to_delete(checkout);
-    if left.is_empty() {
-        return Ok(());
-    }
-    let mut delete = Command::new("rm");
-    delete.args(["-rf", "--"]).args(left);
-    delete.stdin(Stdio::null());
-    delete.stdout(Stdio::null()).stderr(Stdio::null());
-    // It goes on when the tab or the command that this runs in ends.
-    delete.process_group(0);
-    if let Ok(mut child) = process::spawn(&mut delete) {
-        thread::spawn(move || child.wait());
-    }
     Ok(())
-}
-
-/// The files of `checkout`, and of others next to it that somebody could not delete to the end.
-fn left_to_delete(checkout: &Path) -> Vec<PathBuf> {
-    let is_left = |path: &PathBuf| {
-        let name = path.file_name().map(|name| name.to_string_lossy());
-        let name = name.unwrap_or_default();
-        let ahead = name
-            .strip_suffix(REMOVED)
-            .and_then(|name| name.strip_suffix('.'))
-            .and_then(|name| name.rsplit_once("-ahead-"));
-        ahead.is_some_and(|(_, id)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-    };
-    let siblings = checkout
-        .parent()
-        .and_then(|parent| fs::read_dir(parent).ok());
-    let siblings = siblings.into_iter().flatten().flatten();
-    siblings.map(|entry| entry.path()).filter(is_left).collect()
 }
 
 /// Have the next item of the Merge Queue prepared while another one is being tested, if the

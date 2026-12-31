@@ -651,6 +651,10 @@ pub enum FinalizeCommand {
     /// Start the finalizer that prepares the next item ahead; run by the tab opened for it
     #[command(hide = true)]
     Prepare(FinalizePrepareArgs),
+    /// Delete the files of checkouts in which items were prepared ahead, and that nobody needs any
+    /// more; this computer does it by itself
+    #[command(hide = true)]
+    CleanUp,
 }
 
 #[derive(Debug, Args)]
