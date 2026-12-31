@@ -190,6 +190,7 @@ fn standup_item(text: &str, end: &str) -> StandupItem {
         points: Some(3),
         agent: some("甲"),
         agent_status: some("working"),
+        machine: None,
         note: Some(Block {
             by: Some(BlockedBy::Human),
             hours: Some(5),

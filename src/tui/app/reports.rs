@@ -13,7 +13,9 @@ use crate::service::increment::{
     SprintReview, add_feedback, build_sprint_review, render_sprint_review_markdown, review_doc_path,
 };
 use crate::service::sprint_events::{DocumentOutcome, write_document};
-use crate::service::{attach_sprint_goal, build_standup_report, render_standup_markdown};
+use crate::service::{
+    attach_sprint_goal, build_standup_report, machines_elsewhere, render_standup_markdown,
+};
 use crate::store::{ItemFilter, SprintFilter, StoreError};
 use crate::tui::ui::{StatusText, status_text};
 
@@ -113,11 +115,13 @@ impl App {
             },
         )?;
         let events = self.store.events_for_board(self.board.id)?;
+        let machines = machines_elsewhere(&self.store, self.board.id)?;
         let now = Timestamp::now();
         let mut report = build_standup_report(
             &items,
             &events,
             &self.view.agent_status,
+            &machines,
             now,
             now.checked_sub(SignedDuration::from_hours(24))
                 .expect("24 hours before now is in range"),
@@ -128,6 +132,7 @@ impl App {
             sprint.as_ref(),
             &items,
             &self.view.agent_status,
+            &machines,
         );
         Ok(StandupView {
             report,
@@ -747,6 +752,33 @@ mod tests {
             "blocked by human for 0h: need API key"
         );
         assert!(!app.view.status_is_error);
+    }
+
+    #[test]
+    fn t_names_the_machine_of_an_item_that_another_machine_works_on() {
+        let mut app = test_app();
+        let sprint = app.store.start_sprint(app.board.id, "s1", 7, None).unwrap();
+        let dispatched = crate::store::dispatched_to_mini(&mut app.store, &app.board);
+        let item = app
+            .store
+            .set_item_sprint(app.board.id, &dispatched.key, Some(sprint.id))
+            .unwrap();
+        app.store
+            .set_goal_item(app.board.id, &item.key, true)
+            .unwrap();
+
+        app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);
+
+        let standup = app.view.standup.as_ref().expect("standup open");
+        assert_eq!(standup.report.today[0].key, item.key);
+        assert_eq!(standup.report.today[0].machine.as_deref(), Some("mini"));
+        let goal = standup.report.sprint_goal.as_ref().expect("sprint goal");
+        assert_eq!(goal.open[0].machine.as_deref(), Some("mini"));
+        let markdown = crate::service::render_standup_markdown(&standup.report);
+        assert!(
+            markdown.contains(&format!("**{}** ready — In Progress (on mini)", item.key)),
+            "{markdown}"
+        );
     }
 
     #[test]

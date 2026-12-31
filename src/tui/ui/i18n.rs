@@ -915,6 +915,7 @@ translations! {
         "Today" => "今天",
         "Blockers" => "阻塞",
         "none" => "无",
+        "{} (on {})" => "{}（在 {} 上）",
         "blocked by human" => "由人提出的阻塞",
         "blocked by agent" => "由 Agent 提出的阻塞",
         "{} for {}" => "{}，已持续 {}",

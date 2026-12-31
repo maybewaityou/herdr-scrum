@@ -143,7 +143,8 @@ pub use running_build::test_support::install as install_plugin;
 pub use scope::{ScopeChange, ScopeSkip, apply_scope_change, scope_change};
 pub use skills::detect_workflow;
 pub use standup::{
-    StandupItem, StandupReport, attach_sprint_goal, build_standup_report, render_standup_markdown,
+    StandupItem, StandupReport, attach_sprint_goal, build_standup_report, machines_elsewhere,
+    render_standup_markdown,
 };
 pub use start::{
     ReviewOptions, StartOptions, StartOutcome, StartUpdate, request_review, start_item,

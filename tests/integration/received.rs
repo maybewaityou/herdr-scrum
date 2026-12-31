@@ -639,6 +639,11 @@ fn the_main_machine_hears_how_an_agent_is_that_was_started_here() {
     assert_eq!(on_mac()["status"], "in_progress");
     let standup = mac.ok(&["standup"]);
     assert!(standup.contains("scrum-demo-s-1:working"), "{standup}");
+    assert!(standup.contains("In Progress (on mini)"), "{standup}");
+    let report: serde_json::Value =
+        serde_json::from_str(&mac.ok(&["standup", "--json"])).expect("json");
+    assert_eq!(report["today"][0]["key"], "S-1", "{report}");
+    assert_eq!(report["today"][0]["machine"], "mini", "{report}");
 
     mini.agents_are("blocked");
     let shown = on_mac();
