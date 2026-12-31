@@ -546,8 +546,8 @@ machine](#start-on-another-machine).
   their branches; it is for when the main machine or the hub is gone for good.
 - `boards leave` and `hub disconnect` on the other machine first stop agents that are still at work
   on items that were taken back. If Herdr does not answer or cannot close a pane, they fail with
-  `the agents of these items could not be stopped`, name each item with the reason, and change
-  nothing: run them again once Herdr answers. `--force` disconnects all the same and prints a
+  `the agents of these items could not be stopped` and name each item with the reason. The
+  connection, the board and all items are as before then: run them again once Herdr answers. `--force` disconnects all the same and prints a
   warning for each agent that may still be at work; report these to the user.
 - Backups, `restore` and `item transfer` keep the assignment. Only a copy (`--copy`) is not
   assigned to a machine that does not take it, because of `assign` or `max_difficulty`; the output

@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::auto_review::Progress;
 use super::badges::refresh_workspace_summary;
 use super::live_connection;
-use super::messages::stop::{NotStopped, stop_taken_back};
+use super::messages::stop::{NotStopped, let_go_together};
 use super::queue;
 use super::saved_progress;
 use super::start::worktree_branch;
@@ -274,14 +274,14 @@ pub(super) fn guard_nothing_here(
 }
 
 /// Stop the agents that are still at work on items that were taken back from this computer, on all
-/// boards or only on `board`. Refused while that does not work, because nobody would try it again
-/// after what the caller is about to do.
+/// boards or only on `board`. Refused while that does not work for one of them, because nobody would
+/// try it again after what the caller is about to do. All items are as before then.
 pub(super) fn guard_agents_stopped(
     store: &mut Store,
     refused: &str,
     board: Option<&JoinedBoard>,
 ) -> anyhow::Result<()> {
-    let left = stop_taken_back(store, board.map(|board| board.board_id))?;
+    let left = let_go_together(store, board.map(|board| board.board_id))?;
     if left.is_empty() {
         return Ok(());
     }

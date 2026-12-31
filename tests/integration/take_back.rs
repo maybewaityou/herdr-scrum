@@ -375,8 +375,12 @@ fn a_forced_end_names_the_agents_that_may_still_be_at_work() {
     let warning = "warning: the agent of S-1 on board demo may still be at work; close its pane \
                    yourself: look for the agent: failed to run herdr";
     assert!(says.contains(warning), "{says}");
-    let ended = mini.ok(&["hub", "disconnect"]);
-    assert_eq!(ended, "this computer is not connected to a hub\n");
+    // Herdr still does not answer, but there is no connection any more that could be kept.
+    let again = without_herdr(mini, &["hub", "disconnect"]);
+    assert!(again.status.success(), "{again:?}");
+    let says = String::from_utf8_lossy(&again.stdout);
+    assert_eq!(says, "this computer is not connected to a hub\n");
+    assert_eq!(local_item(mini).0, "in_progress");
 }
 
 #[test]

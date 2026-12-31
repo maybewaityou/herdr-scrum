@@ -278,7 +278,10 @@ pub fn tell_what_is_taken_back(
 /// stopped: nobody would try it again.
 pub fn disconnect(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
     guard_no_items(store)?;
-    guard_agents_stopped(store, CANNOT_DISCONNECT, None)?;
+    // Without a connection there is nothing to refuse. `disconnect_anyway` may have left an agent.
+    if store.hub()?.is_some() {
+        guard_agents_stopped(store, CANNOT_DISCONNECT, None)?;
+    }
     end_connection(store)
 }
 

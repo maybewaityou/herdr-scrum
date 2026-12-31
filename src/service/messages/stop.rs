@@ -52,49 +52,67 @@ pub struct NotStopped {
     pub why: String,
 }
 
+impl NotStopped {
+    fn new(store: &Store, item: Item, error: &anyhow::Error) -> Result<Self, StoreError> {
+        let board = match store.joined_board(item.board_id)? {
+            Some(joined) => Some(joined.slug),
+            None => store.board_by_id(item.board_id)?.map(|board| board.slug),
+        };
+        Ok(Self {
+            board: board.unwrap_or_default(),
+            key: item.key,
+            why: format!("{error:#}"),
+        })
+    }
+}
+
 /// Stop the agents of the items that were taken back, and put these back into Ready. Their
 /// worktrees, their branches and all commits stay as they are.
 ///
 /// Each call to Herdr is short, and there is only one if nobody has taken anything back lately.
 pub(in crate::service) fn let_go(store: &mut Store) -> Result<Vec<NotStopped>, StoreError> {
-    let to_let_go = store.items_to_let_go()?.len();
-    let not_stopped = stop_taken_back(store, None)?;
-    if not_stopped.len() < to_let_go {
+    let mut not_stopped = Vec::new();
+    let mut has_let_go = false;
+    for item in store.items_to_let_go()? {
+        match stop_agent(store, &item) {
+            Ok(()) => {
+                store.let_go_of_taken_back(&[item.id])?;
+                has_let_go = true;
+            }
+            Err(error) => not_stopped.push(NotStopped::new(store, item, &error)?),
+        }
+    }
+    if has_let_go {
         // The item may have been dispatched again, which waits for this.
         live_connection::wake(store);
     }
     Ok(not_stopped)
 }
 
-/// The same on all boards, or only on the one with the id `board`, for somebody who is about to
-/// end the connection: this does not hurry what waits for it.
-pub(in crate::service) fn stop_taken_back(
+/// The same for somebody who is about to end the connection, on all boards or only on the one
+/// with the id `board`. As long as one agent is left, that does not happen, so no item changes:
+/// not even those whose agents have stopped. The next step lets go of these.
+///
+/// This does not hurry what waits for it: nothing new is to start here any more.
+pub(in crate::service) fn let_go_together(
     store: &mut Store,
     board: Option<i64>,
 ) -> Result<Vec<NotStopped>, StoreError> {
+    let mut stopped = Vec::new();
     let mut not_stopped = Vec::new();
     for item in store.items_to_let_go()? {
         if board.is_some_and(|board| board != item.board_id) {
             continue;
         }
         match stop_agent(store, &item) {
-            Ok(()) => store.let_go_of_taken_back(item.id)?,
-            Err(error) => not_stopped.push(NotStopped {
-                board: slug_of(store, &item)?,
-                key: item.key,
-                why: format!("{error:#}"),
-            }),
+            Ok(()) => stopped.push(item.id),
+            Err(error) => not_stopped.push(NotStopped::new(store, item, &error)?),
         }
     }
-    Ok(not_stopped)
-}
-
-fn slug_of(store: &Store, item: &Item) -> Result<String, StoreError> {
-    if let Some(joined) = store.joined_board(item.board_id)? {
-        return Ok(joined.slug);
+    if not_stopped.is_empty() {
+        store.let_go_of_taken_back(&stopped)?;
     }
-    let own = store.board_by_id(item.board_id)?;
-    Ok(own.map(|board| board.slug).unwrap_or_default())
+    Ok(not_stopped)
 }
 
 /// Close the pane of the agent that works on an item. Whatever else is open in the workspace of
@@ -199,9 +217,13 @@ case "$(cat "$here/state")" in
   busy) echo '{"error":{"code":"busy","message":"try again"}}' >&2; exit 1 ;;
   ended) echo '{"error":{"code":"server_not_running","message":"no server"}}' >&2; exit 1 ;;
 esac
+case "$(cat "$here/state") $*" in
+  "stuck pane close w1:p3") echo '{"error":{"code":"busy","message":"try again"}}' >&2; exit 1 ;;
+esac
 case "$1 $2" in
   "agent list") echo '{"result":{"agents":[
-    {"name":"scrum-demo-s-1","pane_id":"w1:p1"},{"name":"of the user","pane_id":"w1:p2"}]}}' ;;
+    {"name":"scrum-demo-s-1","pane_id":"w1:p1"},{"name":"of the user","pane_id":"w1:p2"},
+    {"name":"scrum-demo-s-2","pane_id":"w1:p3"}]}}' ;;
   *) echo '{"result":{}}' ;;
 esac
 "#;
@@ -471,7 +493,12 @@ esac
         }
         assert!(!pair.has_let_go());
         disconnect_anyway(&mut pair.mini.store).expect("disconnect");
-        assert!(pair.mini.store.hub().expect("hub").is_none());
+        // There is nothing left to refuse, although the agent is still there.
+        for _ in 0..2 {
+            let again = disconnect(&mut pair.mini.store);
+            assert!(again.expect("not connected").is_none());
+        }
+        assert_eq!(pair.mini.store.items_to_let_go().expect("list").len(), 1);
     }
 
     type End = fn(&mut Store) -> anyhow::Result<()>;
@@ -521,6 +548,60 @@ esac
             let item = pair.mini.store.get_item(board, "S-1").expect("look up");
             assert_eq!(item.expect("the item").status, Status::Ready);
             assert!(pair.mini.store.joined_boards().expect("list").is_empty());
+        }
+    }
+
+    #[test]
+    fn no_item_changes_as_long_as_one_agent_cannot_be_stopped() {
+        for (end, refused) in WAYS_OUT {
+            let mut pair = Pair::new();
+            let board = pair.there().board_id;
+            let own = pair.mini.store.board_by_id(board).expect("look up");
+            add_item(&mut pair.mini.store, &own.expect("a board"), "more work");
+            let second = TestDispatch {
+                id: "0b0e5c1a-0000-4000-8000-000000000002".to_string(),
+                key: "S-2".to_string(),
+                ..pair.dispatch.clone()
+            };
+            let database = Connection::open(pair.mini.dir.path().join("scrum.db"));
+            let database = database.expect("open");
+            received(&database, &second);
+            let link = "UPDATE item SET agent_name = 'scrum-demo-s-2', pane_id = 'w1:p3'
+                        WHERE key = 'S-2'";
+            database.execute(link, []).expect("link");
+            for dispatch in [&pair.dispatch, &second] {
+                pair.mini.store.end_received(&dispatch.id).expect("end");
+            }
+            let all = |store: &Store| {
+                ["S-1", "S-2"].map(|key| {
+                    let item = store.get_item(board, key).expect("look up");
+                    let item = item.expect("the item");
+                    let events = store.events_for_item(item.id).expect("events");
+                    format!("{item:?} {events:?}")
+                })
+            };
+            let before = all(&pair.mini.store);
+
+            pair.herdr("stuck");
+            let why = error(end(&mut pair.mini.store));
+            assert!(
+                why.contains(refused)
+                    && why.contains("demo: S-2: close its pane: ")
+                    && !why.contains("S-1"),
+                "{why}"
+            );
+            assert_eq!(all(&pair.mini.store), before);
+            assert_eq!(pair.hub.joined("demo"), ["mini"]);
+            let panes = |pair: &Pair| pair.closed().into_iter().map(|(_, pane)| pane);
+            assert!(panes(&pair).eq(["w1:p1", "w1:p3"]));
+
+            pair.herdr("runs");
+            end(&mut pair.mini.store).expect("nobody is at work");
+            for key in ["S-1", "S-2"] {
+                let item = pair.mini.store.get_item(board, key).expect("look up");
+                let item = item.expect("the item");
+                assert_eq!((item.status, item.linked_to()), (Status::Ready, None));
+            }
         }
     }
 
