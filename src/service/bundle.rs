@@ -468,7 +468,8 @@ const PREFIX: &str = "tmp_objdir-scrum-";
 const OLD_ENOUGH: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// `text` with the random part of the names of the temporary directories that [`directory_in`]
-/// makes. A Git error can name one, and it is different from one attempt to the next.
+/// makes. A Git error can name one, and it is different from one attempt to the next. Putting
+/// text through this twice gives the same as once.
 pub(super) fn without_temporary_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -477,10 +478,15 @@ pub(super) fn without_temporary_paths(text: &str) -> String {
         out.push_str(PREFIX);
         out.push('*');
         rest = &rest[at + PREFIX.len()..];
-        let end = rest
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .unwrap_or(rest.len());
-        rest = &rest[end..];
+        if let Some(named) = rest.strip_prefix('*') {
+            // The `*` of an earlier call.
+            rest = named;
+        } else {
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(rest.len());
+            rest = &rest[end..];
+        }
     }
     out.push_str(rest);
     out
@@ -1476,6 +1482,26 @@ pub(super) mod tests {
         let machines = Machines::new();
         let error = receive(&machines.files, None, &machines.first, MAIN).expect_err("none");
         assert!(matches!(error, BundleError::Failed(_)), "{error}");
+    }
+
+    #[test]
+    fn temporary_directory_names_are_left_out_once() {
+        let text = "fatal: /code/demo/.git/objects/tmp_objdir-scrum-Ab12Cd/files/third: smudge \
+                    filter failed";
+        let once = without_temporary_paths(text);
+        assert_eq!(
+            once,
+            "fatal: /code/demo/.git/objects/tmp_objdir-scrum-*/files/third: smudge filter failed"
+        );
+        assert_eq!(without_temporary_paths(&once), once);
+        assert_eq!(
+            without_temporary_paths("tmp_objdir-scrum-Ab12Cd"),
+            "tmp_objdir-scrum-*"
+        );
+        assert_eq!(
+            without_temporary_paths("tmp_objdir-scrum-*"),
+            "tmp_objdir-scrum-*"
+        );
     }
 
     #[test]
