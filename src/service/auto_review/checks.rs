@@ -370,7 +370,7 @@ fn why_no_result(store: &Store, board: &Board, key: &str) -> anyhow::Result<Stri
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
-    let status = item.status.label();
+    let status = item.column().label();
     Ok(match item.status {
         Status::Review if store.current_check(item.id)?.is_some() => format!(
             "it was reported meanwhile on another commit or with uncommitted changes, and \

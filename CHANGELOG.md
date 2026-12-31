@@ -891,6 +891,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An item in Review whose agent is Waiting for Approval now shows as Blocked wherever its
+  status is printed, as on the board: in the unfinished items and feedback of `sprint
+  review`, the action items of `retro write`, the JSON of `export` (with the agent in
+  `waiting`), the messages of `item move`, `item rework`, `item start`, taking back and
+  other Machines, and the confirmations before archiving or returning to the Product
+  Backlog. Before, some of them still said Review.
+- A backup written while an agent was Waiting for Approval in Review no longer leaves an
+  open blocked period after restore. `report impediments` showed one that never ended,
+  because the history had the beginning of the wait without its end. Restore now ends a
+  wait that the backup left open, and backups from older versions still restore.
 - A reason why a Base Branch did not follow is shown on one line in `hub status`, its
   `--json` and the list of `M` on the board, even when a Git error has several lines.
   Temporary directory names that change from one attempt to the next are left out of the

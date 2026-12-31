@@ -290,7 +290,7 @@ impl Handling<'_> {
             return Err(StoreError::ItemArchived(item.key));
         }
         if item.status != Status::Ready {
-            return Err(StoreError::ItemNotReady(item.status));
+            return Err(StoreError::ItemNotReady(item.column()));
         }
         if let Some(agent) = item.linked_to() {
             let agent = agent.to_string();

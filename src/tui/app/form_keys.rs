@@ -209,7 +209,7 @@ impl App {
                             to: item.status,
                         });
                         let mut message =
-                            status_text!("{} -> {}", item.key, ui::status_label(item.status));
+                            status_text!("{} -> {}", item.key, ui::status_label(item.column()));
                         for warning in &outcome.warnings {
                             message.push(StatusText::from(warning));
                         }

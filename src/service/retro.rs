@@ -783,16 +783,14 @@ fn item_line(item: &Item, words: Wording) -> String {
 
 /// An action item that the board tracks.
 pub fn action_line(action: &Item, words: Wording) -> String {
-    let mark = if action.status == Status::Done {
-        "x"
-    } else {
-        " "
-    };
+    // As on the board: an item in Review is in Blocked while one of its agents waits.
+    let status = action.column();
+    let mark = if status == Status::Done { "x" } else { " " };
     format!(
         "- [{mark}] {} {} — {}",
         action.key,
         action.title,
-        words.say(action.status.label(), &[])
+        words.say(status.label(), &[])
     )
 }
 
@@ -886,7 +884,8 @@ pub fn render_retro_markdown(retro: &Retro, notes: &RetroNotes) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::NewRework;
+    use crate::domain::AgentStatus;
+    use crate::store::{AgentStateUpdate, NewRework};
 
     struct Fixture {
         dir: tempfile::TempDir,
@@ -1215,5 +1214,88 @@ mod tests {
         );
         std::fs::write(&path, empty.replace("· s1", "· s/1")).unwrap();
         assert_eq!(notes_in_document(&fixture.board, &retro), None);
+    }
+
+    /// The status shown is the column of the board: Blocked while an agent waits in Review.
+    #[test]
+    fn the_status_of_an_action_item_follows_its_column() {
+        let mut fixture = closed_sprint();
+        let own = add_action(
+            &mut fixture.store,
+            &fixture.board,
+            &fixture.sprint,
+            NewAction {
+                text: "Pair up".to_string(),
+                acceptance: None,
+                priority: ACTION_PRIORITY,
+                points: None,
+            },
+        )
+        .expect("own action");
+        let mut earlier = action("Earlier improvement");
+        earlier.kind = ItemKind::Improvement;
+        earlier.external_ref = Some(format!("{RETRO_REF_PREFIX}s0"));
+        let earlier = fixture
+            .store
+            .create_item(fixture.board.id, &earlier, None)
+            .expect("earlier action");
+        let board = &fixture.board;
+        let prepare = |store: &mut Store, item: &Item, pane: &str| {
+            store.move_item(board.id, &item.key, Status::Ready).unwrap();
+            store
+                .start_item_link(
+                    board.id,
+                    &item.key,
+                    "w9",
+                    pane,
+                    None,
+                    &format!("agent-{pane}"),
+                )
+                .expect("start link");
+            store
+                .move_item(board.id, &item.key, Status::Review)
+                .unwrap();
+        };
+        prepare(&mut fixture.store, &own, "w9:p1");
+        prepare(&mut fixture.store, &earlier, "w9:p2");
+        let live = ["w9:p1", "w9:p2"].map(|pane| AgentStateUpdate {
+            pane_id: Some(pane.to_string()),
+            agent_name: None,
+            status: AgentStatus::Blocked,
+        });
+        fixture
+            .store
+            .apply_agent_states(board.id, &live)
+            .expect("sync");
+        for item in [&own, &earlier] {
+            let waiting = fixture
+                .store
+                .get_item(board.id, &item.key)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (waiting.status, waiting.column()),
+                (Status::Review, Status::Blocked)
+            );
+        }
+
+        let retro = build_retro(&fixture.store, board, &fixture.sprint).expect("retro");
+        let document = render_retro_markdown(&retro, &RetroNotes::default());
+        let own_line = format!("- [ ] {} {} — Blocked", own.key, own.title);
+        assert!(document.contains(&own_line), "{document}");
+        assert!(
+            !document.contains(&format!("{} {} — Review", own.key, own.title)),
+            "{document}"
+        );
+        let earlier_line = format!(
+            "- [ ] {} {} — Blocked (from s0)",
+            earlier.key, earlier.title
+        );
+        let data = render_data(&retro, Wording::ENGLISH);
+        assert!(data.contains(&earlier_line), "{data}");
+        assert!(
+            !data.contains(&format!("{} {} — Review", earlier.key, earlier.title)),
+            "{data}"
+        );
     }
 }
