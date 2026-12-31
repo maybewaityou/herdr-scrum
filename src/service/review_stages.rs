@@ -225,6 +225,7 @@ mod tests {
                 worktree_path: None,
                 source_checkout: None,
                 auto_review: None,
+                ahead: None,
             };
             self.store.start_finalize(finalize).expect("merge");
         }

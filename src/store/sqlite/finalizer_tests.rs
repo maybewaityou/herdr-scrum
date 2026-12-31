@@ -13,6 +13,7 @@ use super::checks::item_checks;
 use super::error::StoreError;
 use super::finalize::merge_of;
 use super::items::query_item;
+use super::merge_ahead::ahead_with_token;
 use super::{Store, now_rfc3339, parse_rfc3339};
 use crate::domain::{ItemChecks, ItemFinalize};
 
@@ -73,10 +74,14 @@ impl Store {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        let finalize = merge_of(&tx, &item, token)?;
+        // One that prepares the item ahead goes on with the same round when its turn comes.
+        let round = match ahead_with_token(&tx, item.id, token)? {
+            Some(ahead) => ahead.finalize_id,
+            None => merge_of(&tx, &item, token)?.id,
+        };
         tx.execute(
             "INSERT INTO finalizer_test (finalize_id) VALUES (?1)",
-            [finalize.id],
+            [round],
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;

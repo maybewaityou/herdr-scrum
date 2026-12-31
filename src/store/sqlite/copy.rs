@@ -14,10 +14,10 @@ use crate::domain::{HubLink, SharedBoard};
 use crate::store::migrations::{SCHEMA_VERSION, schema_version};
 
 /// How the copies themselves get to the Hub, and from it, how often this computer has tried to
-/// take in a Completion Report, how far the work on an item has come elsewhere, and which tests
-/// a Finalizer runs. With that in it, a copy would differ from the one before although the board
-/// does not, and be sent because of that.
-const LEFT_OUT: [&str; 8] = [
+/// take in a Completion Report, how far the work on an item has come elsewhere, which tests a
+/// Finalizer runs, and what is Prepared Ahead. With that in it, a copy would differ from the one
+/// before although the board does not, and be sent because of that.
+const LEFT_OUT: [&str; 9] = [
     "shared_board",
     "joined_board",
     "hand_over",
@@ -26,6 +26,7 @@ const LEFT_OUT: [&str; 8] = [
     "sent_progress",
     "progress_message",
     "finalizer_test",
+    "merge_ahead",
 ];
 
 /// A board as it was at one moment.

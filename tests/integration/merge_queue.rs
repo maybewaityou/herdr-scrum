@@ -12,9 +12,9 @@ use crate::auto_review::{Board, succeeded};
 use crate::common::{end_session, git, list_agents};
 use crate::unread_output::nobody;
 
-const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
-const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
-const ACCEPT: &str = "[review]\nauto_done = true\n";
+pub const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
+pub const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+pub const ACCEPT: &str = "[review]\nauto_done = true\n";
 
 /// A board with items in Review, each of which has a commit in a Worktree of its own.
 pub struct Queue {
@@ -24,7 +24,7 @@ pub struct Queue {
 
 impl Queue {
     /// `config` is about more than merging, which every one of them does.
-    fn new(items: usize, config: &str) -> Self {
+    pub fn new(items: usize, config: &str) -> Self {
         let board = Board::with_an_item(&format!("{config}{FINALIZE}{WORKTREE}"));
         let queue = Self { board, items };
         let mut listed = String::new();
@@ -90,18 +90,18 @@ impl Queue {
         git(&checkout, &["rev-parse", "HEAD"])
     }
 
-    fn report(&self, at: usize) -> String {
+    pub fn report(&self, at: usize) -> String {
         let key = format!("S-{at}");
         let report = ["item", "move", &key, "review", "--summary", "it works"];
         self.board.ok(&report)
     }
 
-    fn accept(&self, at: usize) -> String {
+    pub fn accept(&self, at: usize) -> String {
         self.board.ok(&["item", "move", &format!("S-{at}"), "done"])
     }
 
     /// Have a Reviewer approve an item, which is then accepted without a human.
-    fn approve(&self, at: usize) -> String {
+    pub fn approve(&self, at: usize) -> String {
         let key = format!("S-{at}");
         self.board.ok(&["item", "review", "start", &key]);
         let token = self.token(&format!("review-demo-s-{at}"));
@@ -118,7 +118,7 @@ impl Queue {
     }
 
     /// What the Finalizer of an item reports.
-    fn result(&self, at: usize, outcome: &str) -> Command {
+    pub fn result(&self, at: usize, outcome: &str) -> Command {
         let token = self.token(&format!("finalize-demo-s-{at}"));
         let key = format!("S-{at}");
         let result = [
@@ -139,14 +139,14 @@ impl Queue {
         shown["current"].clone()
     }
 
-    fn show(&self, at: usize) -> Value {
+    pub fn show(&self, at: usize) -> Value {
         let shown = self
             .board
             .ok(&["item", "show", &format!("S-{at}"), "--json"]);
         serde_json::from_str(&shown).expect("valid json")
     }
 
-    fn status(&self, at: usize) -> String {
+    pub fn status(&self, at: usize) -> String {
         let shown = self.show(at);
         shown["item"]["status"]
             .as_str()
@@ -169,7 +169,7 @@ impl Queue {
     }
 
     /// Which Finalizers were started so far.
-    fn finalizers(&self) -> Vec<String> {
+    pub fn finalizers(&self) -> Vec<String> {
         let log = fs::read_to_string(&self.board.log).expect("log");
         let started = log
             .lines()
@@ -222,7 +222,7 @@ impl Queue {
     }
 }
 
-fn developer_pane(at: usize) -> String {
+pub fn developer_pane(at: usize) -> String {
     format!("w1:p{at}0")
 }
 

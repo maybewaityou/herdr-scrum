@@ -8,8 +8,8 @@ use serde::Serialize;
 
 use crate::config::{AgentLanguage, Config, FinalizeSettings};
 use crate::domain::{
-    Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, ShownItem, Status,
-    short_commit,
+    Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, MergeAhead, ShownItem,
+    Status, short_commit,
 };
 use crate::herdr::{Herdr, WRITE_TIMEOUT, WorktreeEntry};
 use crate::process;
@@ -27,7 +27,7 @@ use crate::service::start::{
     unique_agent_name, worktree_branch,
 };
 use crate::service::worktree::{hold_worktrees, started_base_branch};
-use crate::store::{NewFinalize, NewMerge, Store, StoreError};
+use crate::store::{BuiltOn, NewFinalize, NewMerge, Store, StoreError};
 
 /// How long the worktree of a merged item waits for one that somebody else creates.
 ///
@@ -210,7 +210,7 @@ pub fn request_finalize(
     };
     store.guard_unattended(item)?;
     if options.dry_run {
-        let plan = Plan::new(store, &herdr, board, item, &target, options)?;
+        let plan = Plan::new(store, &herdr, board, item, &target, options, None)?;
         let outcome = plan.outcome(board, item, target, options);
         return Ok(Some(Merge::Started(Box::new(outcome))));
     }
@@ -264,7 +264,7 @@ pub(super) fn start_queued(
 }
 
 /// [`finalize_target`], for an item in Review.
-fn target_to_merge(
+pub(super) fn target_to_merge(
     herdr: &Herdr,
     board: &Board,
     item: &Item,
@@ -282,21 +282,23 @@ fn target_to_merge(
 }
 
 /// What a Finalizer is called and told.
-struct Plan {
-    agent: String,
-    token: String,
-    tab_label: String,
-    prompt: String,
+pub(super) struct Plan {
+    pub agent: String,
+    pub token: String,
+    pub tab_label: String,
+    pub prompt: String,
 }
 
 impl Plan {
-    fn new(
+    /// `ahead` is what the Finalizer is to prepare, if it is not the turn of the item yet.
+    pub(super) fn new(
         store: &Store,
         herdr: &Herdr,
         board: &Board,
         item: &Item,
         target: &FinalizeTarget,
         options: &FinalizeOptions,
+        ahead: Option<&MergeAhead>,
     ) -> anyhow::Result<Self> {
         let token = agent_token();
         let agent = unique_agent_name(&agent_name_base("finalize", board, item), herdr)?;
@@ -304,11 +306,16 @@ impl Plan {
             Some(id) => store.current_auto_review(item.id)?.filter(|it| it.id == id),
             None => None,
         };
-        let checked = checked_commit(store, item, target, &options.dod)?;
+        let checked = match ahead {
+            // It has never been tested together with the item before it.
+            Some(_) => None,
+            None => checked_commit(store, item, target, &options.dod)?,
+        };
         let prompt = build_finalize_prompt(
             board,
             item,
             target,
+            ahead,
             checked.as_deref(),
             &token,
             approved.as_ref(),
@@ -318,7 +325,10 @@ impl Plan {
         Ok(Self {
             agent,
             token,
-            tab_label: format!("{} · finalize", item_label(item)),
+            tab_label: match ahead {
+                Some(_) => format!("{} · prepare ahead", item_label(item)),
+                None => format!("{} · finalize", item_label(item)),
+            },
             prompt,
         })
     }
@@ -382,7 +392,7 @@ fn start_finalizer(
     let worktree_path = target.worktree_path();
     let cwd = worktree_path.as_deref().map(Path::new);
     let cwd = cwd.unwrap_or(&target.source);
-    let planned = Plan::new(store, herdr, board, item, &target, options).and_then(|plan| {
+    let planned = Plan::new(store, herdr, board, item, &target, options, None).and_then(|plan| {
         let spawn = create_side_tab(store, herdr, board, item, cwd, &plan.tab_label)?;
         Ok((plan, spawn))
     });
@@ -405,6 +415,7 @@ fn start_finalizer(
         worktree_path: worktree_path.as_deref(),
         source_checkout: Some(source.as_str()),
         auto_review: options.auto_review,
+        ahead: None,
     });
     if let Err(error) = pending {
         let error = match error {
@@ -525,29 +536,76 @@ pub fn finish_finalize(
         return Err(outside_review(item).into());
     }
 
+    let ahead = store.used_ahead(finalize.id)?;
+    let reviewed = finalize.reviewed_commit.as_deref();
+    let merged = match merge_round(
+        store,
+        board,
+        &finalize,
+        ahead.as_ref(),
+        reviewed,
+        merge_args,
+    ) {
+        Ok(merged) => merged,
+        Err(MergeError::Retry(error)) => return Err(error),
+        Err(MergeError::Refused(error)) => {
+            let reason = format!("{error:#}");
+            let _ = store.fail_finalize(board.id, &item.key, token, Some(&reason));
+            return Err(error);
+        }
+    };
+    complete(store, board, item, &finalize, merged, note)
+}
+
+/// Merge the tested work of a `round` into its Base Branch. `None` if there is nothing to merge.
+/// `ahead` is where it was tested if it was Prepared Ahead, and `reviewed` the commit that a
+/// Reviewer has approved if no human has accepted the item.
+pub(super) fn merge_round(
+    store: &Store,
+    board: &Board,
+    round: &ItemFinalize,
+    ahead: Option<&MergeAhead>,
+    reviewed: Option<&str>,
+    merge_args: &[String],
+) -> Result<Option<Merged>, MergeError> {
+    let (Some(head), Some(base)) = (round.head_ref.as_deref(), round.base_ref.as_deref()) else {
+        return Ok(None);
+    };
+    let repo = round
+        .source_checkout
+        .as_deref()
+        .or(board.repo_root.as_deref())
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            // Nothing that the finalizer could do about it, but it did nothing wrong either.
+            MergeError::Retry(anyhow!("no source checkout recorded for this finalize"))
+        })?;
+    let built_on = store.was_built_on(round.item_id);
+    merge_into_base(&Merging {
+        repo: &repo,
+        checkout: round.worktree_path.as_deref().map(Path::new),
+        head,
+        base,
+        ahead,
+        reviewed,
+        built_on: &built_on.map_err(anyhow::Error::from)?,
+        merge_args,
+    })
+    .map(Some)
+}
+
+/// What is left to do for an item once its work is `merged`, see [`finish_finalize`].
+pub(super) fn complete(
+    store: &mut Store,
+    board: &Board,
+    item: &Item,
+    finalize: &ItemFinalize,
+    merged: Option<Merged>,
+    note: Option<&str>,
+) -> anyhow::Result<FinalizeFinish> {
     let elsewhere = store.other_session_of_item(item.id)?;
     let finalizer_is_here = store.other_session_of_finalize(finalize.id)?.is_none();
-
-    let mut merge = None;
-    if let (Some(head), Some(base)) = (finalize.head_ref.as_deref(), finalize.base_ref.as_deref()) {
-        let source = finalize
-            .source_checkout
-            .as_deref()
-            .map(PathBuf::from)
-            .or_else(|| board.repo_root.as_deref().map(PathBuf::from))
-            .ok_or_else(|| anyhow!("no source checkout recorded for this finalize"))?;
-        let checkout = finalize.worktree_path.as_deref().map(Path::new);
-        let reviewed = finalize.reviewed_commit.as_deref();
-        match merge_into_base(&source, checkout, head, base, reviewed, merge_args) {
-            Ok(merged) => merge = Some((source, head, merged)),
-            Err(MergeError::Retry(error)) => return Err(error),
-            Err(MergeError::Refused(error)) => {
-                let reason = format!("{error:#}");
-                let _ = store.fail_finalize(board.id, &item.key, token, Some(&reason));
-                return Err(error);
-            }
-        }
-    }
+    let token = &finalize.token;
 
     let herdr = Herdr::new();
     let mut warnings = Vec::new();
@@ -562,13 +620,14 @@ pub fn finish_finalize(
     };
 
     // The commit also anchors the Increment in the Sprint Review.
-    let commit = merge.as_ref().map(|(_, _, merged)| merged.commit.as_str());
+    let commit = merged.as_ref().map(|merged| merged.commit.as_str());
     let outcome = store
         .finish_finalize(board.id, &item.key, token, note, commit)
         .context("complete finalize")?;
     tell_its_machine(store, &outcome.item);
-    if let Some((repo, branch, merged)) = &merge {
-        if let Err(error) = delete_branch(repo, branch, &merged.tested) {
+    if let Some(Merged { repo, tip, .. }) = &merged {
+        let branch = branch.unwrap_or_default();
+        if let Err(error) = delete_branch(repo, branch, tip) {
             warnings.push(format!("branch {branch} was not deleted: {error:#}"));
         }
         earlier_work::forget(repo, &item.key);
@@ -582,7 +641,7 @@ pub fn finish_finalize(
             &herdr,
             board,
             item,
-            finalizer_is_here.then_some(&finalize),
+            finalizer_is_here.then_some(finalize),
             worktree_workspace.as_deref(),
             &mut warnings,
         );
@@ -597,7 +656,7 @@ pub fn finish_finalize(
 
 /// Why an item's work did not reach its Base Branch, which has not moved then.
 #[derive(Debug)]
-enum MergeError {
+pub(super) enum MergeError {
     /// The finalizer can put it right and finish again: the round goes on.
     Retry(anyhow::Error),
     /// Only a human can put it right: the round has failed.
@@ -612,11 +671,28 @@ impl From<anyhow::Error> for MergeError {
 
 /// An item's work in its Base Branch.
 #[derive(Debug)]
-struct Merged {
-    /// The tip of the Base Branch, which contains `tested`.
-    commit: String,
-    /// The tip of the item's branch that was tested and merged.
-    tested: String,
+pub(super) struct Merged {
+    repo: PathBuf,
+    /// The tip of the Base Branch, which contains the work that was tested.
+    pub commit: String,
+    /// The tip of the item's branch, which `commit` contains.
+    tip: String,
+}
+
+/// What is to be merged, and all that says whether it may be.
+struct Merging<'a> {
+    repo: &'a Path,
+    /// The checkout of the item, which is on `head`.
+    checkout: Option<&'a Path>,
+    head: &'a str,
+    base: &'a str,
+    /// Where it was tested instead, if it was Prepared Ahead.
+    ahead: Option<&'a MergeAhead>,
+    /// What a Reviewer has approved, if no human has accepted the item.
+    reviewed: Option<&'a str>,
+    /// What it was ever tested on top of, and that others had not merged at the time.
+    built_on: &'a [BuiltOn],
+    merge_args: &'a [String],
 }
 
 /// Merge `head` into `base`.
@@ -626,75 +702,158 @@ struct Merged {
 /// `base` gets has to be exactly that, so nothing happens if it has moved on since,
 /// and it only moves once everything else is settled.
 ///
+/// What was Prepared Ahead was tested in a checkout of its own, and `head` does not have the
+/// merge. It goes from there to `base`, so that `head` never gets a commit of another item.
+///
 /// If no human accepted the item, `reviewed` is what a Reviewer approved, and
 /// `head` may not have any other work.
-fn merge_into_base(
-    repo: &Path,
-    checkout: Option<&Path>,
-    head: &str,
-    base: &str,
-    reviewed: Option<&str>,
-    merge_args: &[String],
-) -> Result<Merged, MergeError> {
+fn merge_into_base(merging: &Merging<'_>) -> Result<Merged, MergeError> {
+    let &Merging {
+        repo, head, base, ..
+    } = merging;
     let tip = |branch: &str| {
         rev_parse(repo, &format!("refs/heads/{branch}"))
             .ok_or_else(|| anyhow!("branch {branch} does not exist in {}", repo.display()))
     };
+    let merged = |commit: String, tip: String| Merged {
+        repo: repo.to_path_buf(),
+        commit,
+        tip,
+    };
     let _turn = take_turn(repo)?;
     let old = tip(base)?;
-    let tested = tip(head)?;
-    if branch_is_merged(repo, &tested, &old)? {
+    let own = tip(head)?;
+    if branch_is_merged(repo, &own, &old)? {
         // An earlier round got this far, or a human merged it.
-        return Ok(Merged {
-            commit: old,
-            tested,
-        });
+        return Ok(merged(old, own));
     }
-    let checkout = checkout
+    let checkout = merging
+        .checkout
         .filter(|checkout| checkout.is_dir())
         .ok_or_else(|| anyhow!("the worktree of {head} is gone, so it cannot be merged"))?;
-    let place = checkout.display();
-    let untested = || {
+    let (place, tested) = match merging.ahead {
+        Some(ahead) => {
+            let place = Path::new(&ahead.checkout);
+            let tested = rev_parse(place, "HEAD").ok_or_else(|| {
+                let place = place.display();
+                anyhow!("{place} is gone, where {head} was tested, so it cannot be merged")
+            })?;
+            (place, tested)
+        }
+        None => (checkout, own.clone()),
+    };
+    let untested = |branch: &str, what: &str| {
+        let place = place.display();
         MergeError::Retry(anyhow!(
-            "{base} has commits that {head} was not tested with; nothing was changed. \
-             Run `git merge {base}` and the tests again in {place}, then retry finish"
+            "{branch} has commits that {what} was not tested with; nothing was changed. \
+             Run `git merge {branch}` and the tests again in {place}, then retry finish"
         ))
     };
-    if !branch_is_merged(repo, &old, &tested)? {
-        return Err(untested());
+    if merging.ahead.is_some() && !branch_is_merged(repo, &own, &tested)? {
+        return Err(untested(head, "the merge"));
     }
-    if rev_parse(checkout, "HEAD").as_ref() != Some(&tested) {
+    let built_on = merging.ahead.map(|ahead| ahead.built_on.as_str());
+    if !covers(repo, &tested, &old, built_on)? {
+        return Err(untested(base, head));
+    }
+    if rev_parse(checkout, "HEAD").as_ref() != Some(&own) {
+        let checkout = checkout.display();
         return Err(MergeError::Retry(anyhow!(
-            "{place} is not on {head}, so the tests did not cover that branch; nothing was \
+            "{checkout} is not on {head}, so the tests did not cover that branch; nothing was \
              changed. Check it out there, run the tests again, then retry finish"
         )));
     }
-    if let Some(reviewed) = reviewed {
+    guard_foreign(repo, head, &tested, &old, merging.built_on)?;
+    if let Some(reviewed) = merging.reviewed {
         guard_reviewed(repo, head, &tested, reviewed, &old)?;
     }
-    let changes = changes(checkout)?;
-    if !changes.is_empty() {
-        return Err(MergeError::Refused(anyhow!(
-            "{place} contains modified or untracked files, which would be lost with it; \
-             commit or remove them, then accept the item again:\n{}",
-            changes.trim_end()
-        )));
+    for checkout in [Some(checkout), merging.ahead.map(|_| place)] {
+        let Some(checkout) = checkout else { continue };
+        let changes = changes(checkout)?;
+        if !changes.is_empty() {
+            return Err(MergeError::Refused(anyhow!(
+                "{} contains modified or untracked files, which would be lost with it; \
+                 commit or remove them, then accept the item again:\n{}",
+                checkout.display(),
+                changes.trim_end()
+            )));
+        }
     }
 
-    let merged = merge_in_checkout(checkout, &old, head, &tested, merge_args)?;
-    match advance(repo, base, &old, &merged) {
-        Ok(()) => Ok(Merged {
-            commit: merged,
-            tested,
-        }),
-        Err(_) if tip(base)? != old => Err(untested()),
+    let is_ahead = merging.ahead.is_some();
+    let commit = merge_in_checkout(place, &old, head, &tested, is_ahead, merging.merge_args)?;
+    match advance(repo, base, &old, &commit) {
+        Ok(()) => Ok(merged(commit, own)),
+        Err(_) if tip(base)? != old => Err(untested(base, head)),
         Err(error) => Err(MergeError::Refused(error)),
     }
 }
 
+/// Whether `tested` has all that the Base Branch has at `old`.
+///
+/// What was Prepared Ahead on top of `built_on` may lack the last commit of the Base Branch: the
+/// one that has merged the item before it, and that changes no file.
+pub(super) fn covers(
+    repo: &Path,
+    tested: &str,
+    old: &str,
+    built_on: Option<&str>,
+) -> anyhow::Result<bool> {
+    if branch_is_merged(repo, old, tested)? {
+        return Ok(true);
+    }
+    let Some(built_on) = built_on else {
+        return Ok(false);
+    };
+    Ok(branch_is_merged(repo, built_on, tested)? && has_become(repo, old, built_on)?)
+}
+
+/// Whether the Base Branch, which is at `base`, has got `built_on` and nothing else.
+pub(super) fn has_become(repo: &Path, base: &str, built_on: &str) -> anyhow::Result<bool> {
+    Ok(branch_is_merged(repo, built_on, base)? && have_same_files(repo, base, built_on)?)
+}
+
+fn have_same_files(repo: &Path, one: &str, other: &str) -> anyhow::Result<bool> {
+    let [one, other] = [one, other].map(|commit| format!("{commit}^{{tree}}"));
+    let trees = git(repo, &["rev-parse", &one, &other])?;
+    let trees = String::from_utf8_lossy(&trees);
+    let mut trees = trees.lines();
+    Ok(trees.next() == trees.next())
+}
+
+/// Refuse what has commits of another item that never got into the Base Branch, which is at
+/// `old`: the item was once tested on top of them, and nobody has accepted them with it. That
+/// happens in a checkout of its own, so this should find nothing.
+fn guard_foreign(
+    repo: &Path,
+    head: &str,
+    tested: &str,
+    old: &str,
+    built_on: &[BuiltOn],
+) -> anyhow::Result<()> {
+    for other in built_on {
+        let commit = &other.commit;
+        // Git may have cleaned it up since, and then nothing contains it.
+        if rev_parse(repo, commit).is_none()
+            || !branch_is_merged(repo, commit, tested)?
+            || branch_is_merged(repo, commit, old)?
+            || branch_is_merged(repo, commit, &other.started_from).unwrap_or(false)
+        {
+            continue;
+        }
+        return Err(anyhow!(
+            "{head} has commit {} of {}, which is not merged; nothing was changed. Take it out \
+             of the branch, then accept the item again",
+            short_commit(commit),
+            other.key
+        ));
+    }
+    Ok(())
+}
+
 /// Refuse work that nobody has looked at: `tested` may only add merges to what
 /// is in `reviewed` or already in the Base Branch, which is at `old`.
-fn guard_reviewed(
+pub(super) fn guard_reviewed(
     repo: &Path,
     head: &str,
     tested: &str,
@@ -741,56 +900,65 @@ pub(super) fn take_turn(repo: &Path) -> anyhow::Result<File> {
         .with_context(|| format!("lock {}", directory.display()))
 }
 
-/// Create the commit that merges `head` into `old`, without moving a branch.
+/// Create the commit that merges `head` into `old`, without moving a branch. `head` was `tested`,
+/// or was merged into that if it `is_ahead`.
 ///
-/// `head` already contains `old`, so this cannot conflict; it only gives the
-/// history the shape `merge_args` asks for. It takes a detached HEAD, but only
-/// until this returns: everything else finds the checkout by its branch.
+/// `tested` already contains `old`, or something with the same files, so this cannot
+/// conflict; it only gives the history the shape `merge_args` asks for. It takes a detached
+/// HEAD, but only until this returns: everything else finds the checkout by its branch.
 fn merge_in_checkout(
     checkout: &Path,
     old: &str,
     head: &str,
     tested: &str,
+    is_ahead: bool,
     merge_args: &[String],
 ) -> anyhow::Result<String> {
     git_once_unlocked(checkout, &["checkout", "--quiet", "--detach", old])?;
     // Without this the message would say "into HEAD".
     let mut merge = vec!["-c", "merge.suppressDest=HEAD", "merge"];
     merge.extend(merge_args.iter().map(String::as_str));
-    merge.push(head);
+    // The history names the branch, also if something else has to be merged.
+    let message = format!("Merge branch '{head}'");
+    if is_ahead && !merge_args.iter().any(|arg| is_message(arg)) {
+        merge.extend(["-m", &message]);
+    }
+    merge.push(if is_ahead { tested } else { head });
     let outcome = git_once_unlocked(checkout, &merge);
     let merged = rev_parse(checkout, "HEAD");
     // Fails when there is no merge left to abort, which is the usual case.
     let _ = git(checkout, &["merge", "--abort"]);
-    // Someone may have `head` checked out elsewhere as well.
-    let back = [
-        "checkout",
-        "--quiet",
-        "--ignore-other-worktrees",
-        head,
-        "--",
-    ];
-    git_once_unlocked(checkout, &back)?;
+    let back: &[&str] = if is_ahead {
+        &["checkout", "--quiet", "--detach", tested]
+    } else {
+        // Someone may have `head` checked out elsewhere as well.
+        &[
+            "checkout",
+            "--quiet",
+            "--ignore-other-worktrees",
+            head,
+            "--",
+        ]
+    };
+    git_once_unlocked(checkout, back)?;
     outcome.with_context(|| format!("merge {head} after its tests"))?;
 
     let merged = merged.ok_or_else(|| anyhow!("no merge commit in {}", checkout.display()))?;
-    let trees = git(
-        checkout,
-        &[
-            "rev-parse",
-            &format!("{merged}^{{tree}}"),
-            &format!("{tested}^{{tree}}"),
-        ],
-    )?;
-    let trees = String::from_utf8_lossy(&trees);
-    let mut trees = trees.lines();
-    if !branch_is_merged(checkout, tested, &merged)? || trees.next() != trees.next() {
+    if !branch_is_merged(checkout, tested, &merged)? || !have_same_files(checkout, tested, &merged)?
+    {
         return Err(anyhow!(
             "`git merge {}` did not merge {head} as it was tested; check [finalize] merge_args",
             merge_args.join(" ")
         ));
     }
     Ok(merged)
+}
+
+/// Whether an argument of `git merge` says what the message of the commit is.
+fn is_message(arg: &str) -> bool {
+    ["-m", "-F", "--message", "--file"]
+        .iter()
+        .any(|option| arg.starts_with(option))
 }
 
 /// Move `base` from `old` to its descendant `new`, or leave everything alone.
@@ -1000,6 +1168,58 @@ fn close_implementation_surfaces(
     }
 }
 
+/// What to merge and to test for an item that is Prepared Ahead, and what comes of it. `others`
+/// are the checkouts to leave alone.
+fn how_to_prepare_ahead(
+    ahead: &MergeAhead,
+    branch: &str,
+    base: &str,
+    others: [&str; 2],
+    language: &AgentLanguage,
+) -> String {
+    let (checkout, first, commit) = (&ahead.checkout, &ahead.after, &ahead.built_on);
+    let [own, source] = others;
+    let path = shell_quote(checkout);
+    let message = shell_quote(&format!("Merge {first} into {branch}"));
+    if language.is_chinese() {
+        format!(
+            "前一项 {first} 正在合并到 `{base}`，接下来就轮到这一项。你来提前准备它，轮到它时就只剩最后的合并。\n\
+该工作项的改动在分支 `{branch}` 上，要合并到的基础分支是 `{base}`。{checkout} 是专门为此准备的检出目录：\
+它在该分支的最新提交上，但不在任何分支上（detached HEAD）。先在这个目录里合入 `{base}` 加上 {first} 之后的内容，\
+也就是提交 {commit}，再在这个目录里运行测试：\n\
+  git -C {path} merge -m {message} {commit}\n\
+即使显示 Already up to date 也要测试。只在这个目录里操作：不要改动 {own} 和 {source}，\
+也不要检出、移动 `{branch}` 或 `{base}`，或者在它们上面提交：{first} 合并以前，它的提交不能进入这个工作项的分支。\n\
+测试通过后运行 finish 命令。如果 {first} 还在合并，它只记录这一项已经准备好：{first} 合并后，这一项会自动合并，不再测试。\
+如果 {first} 那时已经合并，它就把这一项合并到 `{base}`。\n\
+如果 {first} 最后没有合并，或者 `{base}` 有了别的提交，你准备的结果就作废：你的标签页会被关闭，这一项之后照常合并。\
+这不算这一项失败，你什么都不用做。你记录的失败也只在 {first} 合并以后才算数。\n\
+如果 finish 要求重试，说明什么都没有改动：按它的提示处理，再运行 finish。其他错误都已记录，到此为止即可。"
+        )
+    } else {
+        format!(
+            "The item before this one, {first}, is being merged into `{base}` right now, and this one \
+is next. You prepare it ahead, so that only the last merge is left when its turn comes.\n\
+The item's work is on branch `{branch}`, and its Base Branch is `{base}`. {checkout} is a checkout \
+made for this: it is at the last commit of that branch, but on no branch (detached HEAD). Bring in \
+there what `{base}` will be with {first}, which is commit {commit}, then run the tests there:\n\
+  git -C {path} merge -m {message} {commit}\n\
+Test even if it says Already up to date. Work only in that checkout: leave {own} and {source} \
+alone, and do not check out, move or commit to `{branch}` or `{base}`. As long as {first} is not \
+merged, its commits must not get onto the branch of this item.\n\
+Once your tests have passed, run the finish command. If {first} is still being merged, that only \
+records that this item is ready: it is merged by itself right after {first}, without another test. \
+If {first} is merged by then, the command merges this item into `{base}`.\n\
+If {first} is not merged after all, or `{base}` gets other commits, what you have prepared does not \
+count: your tab is closed, and this item is merged in the ordinary way later. That is no failure of \
+this item, and you do not have to do anything. A failure that you record only counts once {first} is \
+merged, too.\n\
+If finish asks you to retry, nothing has changed: do what it says, then run finish again. Any other \
+error is already recorded, so stop there."
+        )
+    }
+}
+
 /// How an agent should call this very build: by name when a shell would find
 /// it under that name, by its quoted path otherwise.
 ///
@@ -1034,6 +1254,7 @@ fn build_finalize_prompt(
     board: &Board,
     item: &Item,
     target: &FinalizeTarget,
+    ahead: Option<&MergeAhead>,
     checked: Option<&str>,
     token: &str,
     approved: Option<&AutoReview>,
@@ -1052,8 +1273,13 @@ fn build_finalize_prompt(
         target.branch.as_deref(),
         target.base_ref.as_deref(),
         target.worktree_path().as_deref(),
+        ahead,
     ) {
-        (Some(branch), Some(base), Some(worktree)) => {
+        (Some(branch), Some(base), Some(worktree), Some(ahead)) => {
+            let source = target.source.display().to_string();
+            how_to_prepare_ahead(ahead, branch, base, [worktree, &source], language)
+        }
+        (Some(branch), Some(base), Some(worktree), None) => {
             let source = target.source.display();
             let path = shell_quote(worktree);
             // Its HEAD tells whether anything is new, also what somebody committed on the
@@ -1188,6 +1414,26 @@ anything like this that does not end by itself, such as a server."
     };
     let fail = format!("{scrum} --board {} item finalize fail {key}", board.slug);
     // The plain command comes last: it is the one for everything else.
+    // An agent that gets the item back works where its branch is checked out.
+    let where_it_is = match (language.is_chinese(), ahead) {
+        (true, None) => "，以及合并提交还在分支上还是已经撤销。\
+之后它会在同一个检出目录里工作，所以先结束或撤销没有完成的合并，并把这个命令作为最后一步"
+            .to_string(),
+        (true, Some(ahead)) => format!(
+            "，以及这是和 {} 合在一起后才出现的：它的分支上没有你的合并，也看不到你的检出目录。\
+把这个命令作为最后一步",
+            ahead.after
+        ),
+        (false, None) => ", and whether the merge is still on the branch or undone. It goes on in \
+the same checkout, so conclude or undo an unfinished merge first, and make this command your last \
+step"
+            .to_string(),
+        (false, Some(ahead)) => format!(
+            ", and that it happened together with {}: your merge is not on its branch, and it does \
+not see your checkout. Make this command your last step",
+            ahead.after
+        ),
+    };
     let on_failure = match (
         language.is_chinese(),
         approved.is_some() && returns_unmerged,
@@ -1204,8 +1450,7 @@ anything like this that does not end by itself, such as a server."
             "如果必须修改这个工作项的代码才能合并，加上 `--needs-rework` 记录失败：\
 它和基础分支合在一起后测试不通过，或者冲突的解决方式不明确。\
 工作项会自动退回给它的 Agent 返工，然后重新审核和合并。\
-`--note` 就是那个 Agent 看到的原因：写清哪些测试失败或哪里冲突、你认为的原因，以及合并提交还在分支上还是已经撤销。\
-之后它会在同一个检出目录里工作，所以先结束或撤销没有完成的合并，并把这个命令作为最后一步：\n  \
+`--note` 就是那个 Agent 看到的原因：写清哪些测试失败或哪里冲突、你认为的原因{where_it_is}：\n  \
 {fail} --needs-rework --note \"...\" --token {token}\n\n\
 其他失败（例如环境或权限问题，或者只有基础分支时测试也不通过）改这个工作项解决不了，由人处理。\
 让工作项留在 Review 并记录原因：\n  \
@@ -1216,9 +1461,7 @@ anything like this that does not end by itself, such as a server."
 `--needs-rework`: the tests fail on it together with the Base Branch, or it is not obvious how to \
 resolve a conflict. The item then goes back to its agent for Rework by itself, and is reviewed and \
 merged again. That agent gets your `--note` as the reason: say which tests fail or what conflicts, \
-what you think the cause is, and whether the merge is still on the branch or undone. It goes on in \
-the same checkout, so conclude or undo an unfinished merge first, and make this command your last \
-step:\n  \
+what you think the cause is{where_it_is}:\n  \
 {fail} --needs-rework --note \"...\" --token {token}\n\n\
 Any other failure is for a human, because no change to this item would help: a problem with the \
 environment or permissions, for example, or tests that also fail on the Base Branch alone. Leave \
@@ -1342,7 +1585,7 @@ pub fn branch_is_merged(repo: &Path, head: &str, base: &str) -> anyhow::Result<b
     ))
 }
 
-fn worktree_registered(repo: &Path, path: &str) -> anyhow::Result<bool> {
+pub(super) fn worktree_registered(repo: &Path, path: &str) -> anyhow::Result<bool> {
     let target = Path::new(path);
     Ok(git_worktree_paths(repo)?
         .iter()
@@ -1409,6 +1652,7 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::AheadState;
 
     /// A repository on `main`, and a worktree with one commit for each branch.
     fn repository(branches: &[&str]) -> (tempfile::TempDir, PathBuf) {
@@ -1435,24 +1679,31 @@ mod tests {
     }
 
     fn finish(repo: &Path, branch: &str) -> Result<Merged, MergeError> {
-        let checkout = repo.with_file_name(branch);
-        merge_into_base(
+        merge(repo, branch, None, None, &[])
+    }
+
+    fn merge(
+        repo: &Path,
+        branch: &str,
+        ahead: Option<&MergeAhead>,
+        reviewed: Option<&str>,
+        built_on: &[BuiltOn],
+    ) -> Result<Merged, MergeError> {
+        merge_into_base(&Merging {
             repo,
-            Some(&checkout),
-            branch,
-            "main",
-            None,
-            &["--no-ff".to_string()],
-        )
+            checkout: Some(&repo.with_file_name(branch)),
+            head: branch,
+            base: "main",
+            ahead,
+            reviewed,
+            built_on,
+            merge_args: &["--no-ff".to_string()],
+        })
     }
 
     #[test]
     fn only_reviewed_work_is_merged_when_no_human_accepted_it() {
-        let finish = |repo: &Path, reviewed: &str| {
-            let checkout = repo.with_file_name("one");
-            let args = ["--no-ff".to_string()];
-            merge_into_base(repo, Some(&checkout), "one", "main", Some(reviewed), &args)
-        };
+        let finish = |repo: &Path, reviewed: &str| merge(repo, "one", None, Some(reviewed), &[]);
         let refused = |result: Result<Merged, MergeError>| match result {
             Err(MergeError::Refused(error)) => error.to_string(),
             other => panic!("{other:?}"),
@@ -1569,11 +1820,113 @@ mod tests {
         assert!(repo.join("one").exists());
     }
 
+    /// An agent that got only half of it could touch the branch of the item.
+    #[test]
+    fn a_finalizer_that_prepares_is_told_the_same_in_both_languages() {
+        let ahead = MergeAhead {
+            id: 7,
+            item_id: 2,
+            finalize_id: 2,
+            after_id: 1,
+            after: "S-1".to_string(),
+            started_from: "abc123".to_string(),
+            built_on: "def456".to_string(),
+            checkout: "/tmp/it's-ahead-7".to_string(),
+            state: AheadState::Starting,
+            started_at: String::new(),
+            briefed_at: None,
+            agent: None,
+            pane_id: None,
+            workspace_id: None,
+            tab_id: None,
+            token: None,
+            note: None,
+            needs_rework: false,
+            start_tab_id: None,
+        };
+        let step = format!(
+            "\ngit -C {} merge -m 'Merge S-1 into s-2' def456\n",
+            shell_quote(&ahead.checkout)
+        );
+        for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+            let others = ["/work/s-2", "/work/repo"];
+            let brief = how_to_prepare_ahead(&ahead, "s-2", "main", others, &language);
+            assert!(brief.contains(&step), "{brief}");
+            for part in ["`s-2`", "`main`", "/work/s-2", "/work/repo", "finish"] {
+                assert!(brief.contains(part), "{part}: {brief}");
+            }
+        }
+    }
+
+    /// However they have got there: nobody has accepted them.
+    #[test]
+    fn commits_of_an_item_that_is_not_merged_are_refused() {
+        let (dir, repo) = repository(&["one", "two"]);
+        let tip = |branch: &str| rev_parse(&repo, branch).expect("a commit");
+        let mut built_on = [BuiltOn {
+            key: "S-1".to_string(),
+            commit: tip("one"),
+            started_from: tip("two"),
+        }];
+        run(&dir.path().join("two"), &["merge", "-q", "one"]);
+        let before = tip("main");
+        let refused = merge(&repo, "two", None, None, &built_on);
+        let Err(MergeError::Refused(error)) = refused else {
+            panic!("{refused:?}")
+        };
+        assert!(error.to_string().contains("of S-1, which is not merged"));
+        assert_eq!(tip("main"), before);
+
+        // It was started from there, and that is what was accepted.
+        built_on[0].started_from = tip("two");
+        merge(&repo, "two", None, None, &built_on).expect("merged");
+    }
+
+    #[test]
+    fn commits_of_an_item_that_is_merged_by_now_are_none_of_its_own() {
+        let (dir, repo) = repository(&["one", "two"]);
+        let tip = |branch: &str| rev_parse(&repo, branch).expect("a commit");
+        let built_on = [BuiltOn {
+            key: "S-1".to_string(),
+            commit: tip("one"),
+            started_from: tip("two"),
+        }];
+        finish(&repo, "one").expect("merged");
+        run(&dir.path().join("two"), &["merge", "-q", "main"]);
+        merge(&repo, "two", None, None, &built_on).expect("merged");
+        assert!(repo.join("one").exists() && repo.join("two").exists());
+    }
+
+    /// The merge commit of the item before it is new, but none of its files.
+    #[test]
+    fn what_was_tested_covers_a_merge_that_changes_no_file() {
+        let (dir, repo) = repository(&["one", "two"]);
+        let tip = |branch: &str| rev_parse(&repo, branch).expect("a commit");
+        let first = tip("one");
+        let two = dir.path().join("two");
+        run(&two, &["merge", "-q", "one"]);
+        let tested = tip("two");
+        let covers = |built_on: Option<&str>| {
+            super::covers(&repo, &tested, &tip("main"), built_on).expect("an answer")
+        };
+        assert!(covers(None), "the Base Branch has not moved");
+
+        finish(&repo, "one").expect("merged");
+        assert!(covers(Some(&first)));
+        assert!(!covers(None) && !covers(Some(&tip("two~1"))), "not known");
+        run(&repo, &["commit", "-q", "--allow-empty", "-m", "nothing"]);
+        assert!(covers(Some(&first)));
+        std::fs::write(repo.join("other"), "").expect("write");
+        run(&repo, &["add", "."]);
+        run(&repo, &["commit", "-q", "-m", "other"]);
+        assert!(!covers(Some(&first)), "a file that was not there");
+    }
+
     #[test]
     fn only_a_merged_branch_that_nobody_uses_is_deleted() {
         let (dir, repo) = repository(&["one"]);
         let checkout = dir.path().join("one");
-        let tested = finish(&repo, "one").expect("merged").tested;
+        let tested = finish(&repo, "one").expect("merged").tip;
 
         let error = delete_branch(&repo, "one", &tested).expect_err("in use");
         assert!(error.to_string().contains("checked out in"), "{error}");

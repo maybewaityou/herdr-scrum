@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 63;
+pub const SCHEMA_VERSION: i64 = 64;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -373,6 +373,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 63 {
         conn.execute_batch(SCHEMA_V63)?;
         conn.pragma_update(None, "user_version", 63)?;
+    }
+
+    if version < 64 {
+        conn.execute_batch(SCHEMA_V64)?;
+        conn.pragma_update(None, "user_version", 64)?;
     }
 
     Ok(())
@@ -1746,4 +1751,44 @@ CREATE TABLE IF NOT EXISTS finalizer_test (
 );
 
 CREATE INDEX IF NOT EXISTS idx_finalizer_test_round ON finalizer_test(finalize_id);
+"#;
+
+/// v64 (M17) records the items that are Prepared Ahead: the round `finalize_id` waits in the Merge
+/// Queue, and is merged and tested on top of the one that is being merged, `after_id`.
+///
+/// `started_from` is the commit of the item, and `built_on` that of the item before it, which the
+/// Base Branch does not have yet. Both are together in `checkout` only, on no branch. A round is
+/// not prepared on the same `built_on` twice, and nothing with one of them is merged before the
+/// Base Branch has it. `is_removed` says that nothing is left of it, neither the checkout nor a tab.
+///
+/// It is about checkouts and agents of one computer. So a backup and a copy for other Machines
+/// leave it out.
+const SCHEMA_V64: &str = r#"
+CREATE TABLE IF NOT EXISTS merge_ahead (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  finalize_id INTEGER NOT NULL REFERENCES item_finalize(id),
+  after_id INTEGER NOT NULL REFERENCES item_finalize(id),
+  started_from TEXT NOT NULL,
+  built_on TEXT NOT NULL,
+  checkout TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('starting','preparing','ready','failed','used','void')),
+  started_at TEXT NOT NULL,
+  briefed_at TEXT,
+  agent TEXT,
+  pane_id TEXT,
+  workspace_id TEXT,
+  tab_id TEXT,
+  herdr_socket TEXT,
+  token TEXT,
+  start_tab_id TEXT,
+  note TEXT,
+  needs_rework INTEGER NOT NULL DEFAULT 0,
+  is_removed INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_merge_ahead_open
+  ON merge_ahead(finalize_id) WHERE state IN ('starting','preparing','ready','failed');
+CREATE INDEX IF NOT EXISTS idx_merge_ahead_item ON merge_ahead(item_id);
+CREATE INDEX IF NOT EXISTS idx_merge_ahead_after ON merge_ahead(after_id);
 "#;

@@ -120,6 +120,16 @@ pub enum EventKind {
     AutoReworkRequested,
     /// The item was accepted and waits in the Merge Queue until it is merged.
     FinalizeQueued,
+    /// While the item before it is still being merged, a Finalizer began to merge and test the
+    /// queued item on top of that one; the note says which it is.
+    PreparingAhead,
+    /// The tests have passed there, and the item only waits for the one before it.
+    PreparedAhead,
+    /// The Finalizer could not prepare it; the note says why. That only counts once the item
+    /// before it is merged, and then a `FinalizeFailed` follows.
+    PrepareAheadFailed,
+    /// What was prepared does not count; the note says why.
+    PreparedAheadVoid,
     FinalizeRequested,
     /// The Finalizer ended its turn without a result; the note names it.
     FinalizeStopped,
@@ -201,6 +211,10 @@ impl EventKind {
         EventKind::ReworkRequested,
         EventKind::AutoReworkRequested,
         EventKind::FinalizeQueued,
+        EventKind::PreparingAhead,
+        EventKind::PreparedAhead,
+        EventKind::PrepareAheadFailed,
+        EventKind::PreparedAheadVoid,
         EventKind::FinalizeRequested,
         EventKind::FinalizeStopped,
         EventKind::FinalizeCancelled,
@@ -270,6 +284,10 @@ impl EventKind {
             EventKind::ReworkRequested => "rework_requested",
             EventKind::AutoReworkRequested => "auto_rework_requested",
             EventKind::FinalizeQueued => "finalize_queued",
+            EventKind::PreparingAhead => "preparing_ahead",
+            EventKind::PreparedAhead => "prepared_ahead",
+            EventKind::PrepareAheadFailed => "prepare_ahead_failed",
+            EventKind::PreparedAheadVoid => "prepared_ahead_void",
             EventKind::FinalizeRequested => "finalize_requested",
             EventKind::FinalizeStopped => "finalize_stopped",
             EventKind::FinalizeCancelled => "finalize_cancelled",

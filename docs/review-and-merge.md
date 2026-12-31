@@ -356,6 +356,7 @@ never decides that itself; it only performs the tests, merge and cleanup that fo
 [finalize]
 # agent = "claude"   # unset: Done is immediate; set: test/merge/cleanup before Done
 # merge_args = ["--no-ff"]  # default; for the `git merge` into the Base Branch
+# prepare_ahead = true      # default false; see "Prepare the next merge ahead"
 ```
 
 `merge_args` cannot influence how conflicts are resolved, because the agent does
@@ -407,6 +408,41 @@ because another one was faster.
 - Boards do not wait for each other, and items without a branch to merge, in `shared` and
   `per-item` mode, do not queue. With several Herdr sessions, see [where an item is
   merged](working-with-agents.md#several-herdr-sessions).
+
+### Prepare the next merge ahead
+
+In a crowd, nearly all the time of a merge goes into building and testing. With this setting
+the next item uses the time in which it would only wait:
+
+```toml
+[finalize]
+prepare_ahead = true  # default: false; a board can have its own value
+```
+
+As soon as the tests of one merge run, a second finalizer merges the next item with the
+commit of the first one and tests the result. If the first item is merged, and the Base
+Branch has nothing else that is new, the next item is merged right after it, without a
+build or a test. Items are still merged one at a time and in the same order, and only one
+item is prepared ahead.
+
+- The card, the details and `item show` say how far it is: `preparing ahead`, and then
+  `prepared ahead · waits until S-1 is merged`. In `--json` the round stays `queued`, and
+  `prepared_ahead` has the `state` (`starting`, `preparing`, `ready` or `failed`), the `agent`,
+  and in `after` the item that is merged first.
+- The first item may fail, be cancelled or be returned, or the Base Branch may get other
+  commits. Then what was prepared does not count, and the next item is merged as without this
+  setting. The history says why (`prepared_ahead_void`).
+- Commits of the first item never get onto the branch of the next one: it is prepared in a
+  checkout of its own, next to its worktree, with `-ahead-` in the name. The branch and the
+  worktree stay as you accepted them. The checkout is removed when it is not needed any more.
+- A conflict or a failed test in the preparation counts only once the first item is merged,
+  because it may be the fault of that one. You are not told before, and neither if the
+  finalizer stops or asks something: that is up to you when it is the turn of the item.
+- What `auto_done` accepted is still [checked again](#automatic-acceptance) when its turn
+  comes. An item that you return, move or take out of the queue is no longer prepared.
+- The price is a second build and test run at the same time, a new checkout that is built from
+  scratch, and the tokens of a finalizer whose work may not count. The checkout is [prepared
+  like a worktree](working-with-agents.md#prepare-a-worktree).
 
 ### The item's branch
 

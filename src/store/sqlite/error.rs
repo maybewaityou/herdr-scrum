@@ -177,6 +177,10 @@ pub enum StoreError {
     #[error("item {0} is not in the merge queue any more")]
     LeftMergeQueue(String),
 
+    /// The Finalizer that prepares it ahead has come to a result in this moment.
+    #[error("what was prepared ahead for {0} has changed")]
+    PreparedOtherwise(String),
+
     /// The CLI and the board each add how to take it out of the queue.
     #[error("{key} is already in the start queue ({standing})")]
     WaitsToBeStarted { key: String, standing: Message },

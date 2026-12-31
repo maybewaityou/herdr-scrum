@@ -676,11 +676,16 @@ fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>
     let cancelled = |finalize: &&ItemFinalize| finalize.state == FinalizeState::Cancelled;
     let finalize = view.finalize(item_id).filter(|it| !cancelled(it))?;
     let mut outcome = translate(&finalize.standing());
-    // It has none before its turn, or if that did not come to anything.
-    if !finalize.agent.is_empty() {
-        outcome.push_str(&format!(" · {}", finalize.agent));
+    // It has none before its turn unless it is Prepared Ahead, or if that did not come to
+    // anything.
+    let prepared = finalize.waits_prepared();
+    let agent = prepared.and_then(|prepared| prepared.agent.as_ref());
+    let agent = agent.unwrap_or(&finalize.agent);
+    if !agent.is_empty() {
+        outcome.push_str(&format!(" · {agent}"));
     }
-    Some((outcome, finalize.note.as_deref()))
+    let note = prepared.map_or(&finalize.note, |prepared| &prepared.note);
+    Some((outcome, note.as_deref()))
 }
 
 /// An outcome and its note as the text of one field.
@@ -863,9 +868,10 @@ mod tests {
     use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        AgentRole, Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion,
-        DodCheckResult, DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message,
-        ReviewStages, ReviewState, StageState, Status, Steps, StopCause, Waiting,
+        AgentRole, AheadState, Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState,
+        Completion, DodCheckResult, DodItem, DodStatus, Enforce, EventKind, FinalizeState,
+        ItemEvent, Message, ReviewStages, ReviewState, StageState, Status, Steps, StopCause,
+        Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -1512,6 +1518,43 @@ mod tests {
                 assert!(!squeeze(shown).contains(&nobody), "{shown}");
             }
         }
+    }
+
+    #[test]
+    fn how_far_an_item_is_prepared_ahead_is_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        for (state, locale, text) in [
+            (
+                AheadState::Preparing,
+                Locale::En,
+                "preparing ahead · S-9 is merged first · finalize-s-1",
+            ),
+            (
+                AheadState::Ready,
+                Locale::En,
+                "prepared ahead · waits until S-9 is merged",
+            ),
+            (AheadState::Preparing, Locale::Zh, "提前准备 · 先合并 S-9"),
+            (AheadState::Ready, Locale::Zh, "已提前准备好 · 等 S-9 合并"),
+            (AheadState::Failed, Locale::Zh, "S-9 合并后才算数"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            view.finalizes.insert(1, prepared_ahead(1, state));
+            view.item_detail = None;
+            let rows = panel(&view).concat();
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 90);
+            let squeeze = |text: &str| text.replace(' ', "");
+            for shown in [&rows, &overlay] {
+                assert!(squeeze(shown).contains(&squeeze(text)), "{text}: {shown}");
+            }
+        }
+        TEST_LOCALE.set(None);
     }
 
     #[test]

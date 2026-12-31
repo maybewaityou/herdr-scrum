@@ -24,6 +24,20 @@ pub const QUEUED: &str = "{} ahead";
 pub const UNQUEUED: &str = "taken out of the Merge Queue";
 pub const UNQUEUED_BY_HUMAN: &str = "a human went on with it before its turn";
 pub const UNQUEUED_BY_SETTINGS: &str = "it is not accepted automatically any more";
+/// The Finalizer, the item that is merged first, and the commit of that.
+pub const PREPARES_AHEAD: &str = "{} tests it on top of {}, at {}";
+/// The item that is merged first.
+pub const PREPARED_AHEAD: &str = "its tests have passed on top of {}";
+/// Why what was prepared ahead does not count. The values are the item that was to be merged
+/// first, or the branch that has changed.
+pub const AHEAD_NOT_MERGED: &str = "{} was not merged";
+pub const AHEAD_MOVED_ON: &str = "{} has new commits";
+pub const AHEAD_NOT_THE_SAME: &str = "{} is not what it was tested with";
+pub const AHEAD_NOT_QUEUED: &str = "it does not wait to be merged any more";
+pub const AHEAD_AGENT_GONE: &str = "its finalizer is gone";
+pub const AHEAD_INTERRUPTED: &str = "starting its finalizer was interrupted";
+pub const AHEAD_TOO_SLOW: &str = "its finalizer had not started when its turn came";
+pub const AHEAD_CHECKOUT_GONE: &str = "its checkout is gone";
 pub const WAITS_FOR_ITEMS: &str = "waits for {}";
 /// The items that are Done, and the Base Branch that lacks their work.
 pub const WAITS_FOR_MERGE: &str = "waits until {} is merged into {}";
@@ -212,6 +226,18 @@ impl EventKind {
                 NOT_UNDERSTOOD,
             ],
             Self::FinalizeQueued => vec![QUEUED],
+            Self::PreparingAhead => vec![PREPARES_AHEAD],
+            Self::PreparedAhead => vec![PREPARED_AHEAD],
+            Self::PreparedAheadVoid => vec![
+                AHEAD_NOT_QUEUED,
+                AHEAD_AGENT_GONE,
+                AHEAD_INTERRUPTED,
+                AHEAD_TOO_SLOW,
+                AHEAD_CHECKOUT_GONE,
+                AHEAD_NOT_MERGED,
+                AHEAD_MOVED_ON,
+                AHEAD_NOT_THE_SAME,
+            ],
             Self::FinalizeStopped => vec![ItemFinalize::STOPPED],
             Self::FinalizeCancelled => vec![
                 Assignment::Finalize.waiting(),
