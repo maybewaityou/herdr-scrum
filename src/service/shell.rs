@@ -190,7 +190,7 @@ mod tests {
     use super::*;
 
     use crate::process::{assert_gone, pid_in, with_enough_time};
-    use crate::test_script::write_script;
+    use crate::test_script::{for_at_most, write_script};
 
     /// More than any test command needs, and only the limit of a wait for something that has
     /// to happen: a busy machine can take long, and a program that does nothing fails instead
@@ -212,8 +212,9 @@ mod tests {
     fn a_timeout_ends_everything_the_command_started() {
         let (child, dir) = with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
+            let slow = for_at_most(60, dir.path());
             let command = format!(
-                "echo begun; sleep 60 & echo $! >child; sleep 60; touch '{}'",
+                "echo begun; {slow} & echo $! >child; {slow}; touch '{}'",
                 dir.path().join("finished").display()
             );
             let run = run(&command, dir.path(), limit, &mut io::sink()).expect("run");
@@ -284,7 +285,8 @@ mod tests {
         assert_eq!(run("echo fine", LONG).output, "fine");
         assert_eq!(run("exit 1", LONG).output, note);
         assert_eq!(run("echo no; exit 1", LONG).output, format!("no\n{note}"));
-        assert_eq!(run("sleep 60", Duration::from_millis(100)).output, note);
+        let hung = for_at_most(60, dir.path());
+        assert_eq!(run(&hung, Duration::from_millis(100)).output, note);
         let missing = run("no-such-command", LONG);
         assert_eq!(missing.status.and_then(|status| status.code()), Some(127));
         assert!(

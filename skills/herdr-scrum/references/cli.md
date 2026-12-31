@@ -545,6 +545,11 @@ machine](#start-on-another-machine).
   as well while items are at another machine. They name the items and the commands that take them
   back. `hub disconnect --force` on the other machine stops the agents of these items and keeps
   their branches; it is for when the main machine or the hub is gone for good.
+- `boards leave` and `hub disconnect` on the other machine first stop agents that are still at work
+  on items that were taken back. If Herdr does not answer or cannot close a pane, they fail with
+  `the agents of these items could not be stopped` and name each item with the reason. The
+  connection, the board and all items are as before then: run them again once Herdr answers. `--force` disconnects all the same and prints a
+  warning for each agent that may still be at work; report these to the user.
 - Backups, `restore` and `item transfer` keep the assignment. Only a copy (`--copy`) is not
   assigned to a machine that does not take it, because of `assign` or `max_difficulty`; the output
   has a warning then.
@@ -1220,7 +1225,8 @@ item's agent is doing now, such as `working` or `blocked`, or `checking` if it h
 its turn until the checks of the item are through, or `queued` while these wait for
 [their turn](#check-queue). It is `null`, and the
 Markdown has only the agent's name, if Herdr does not list that agent or the item
-belongs to another Herdr session. `machine` is the name of the Machine that works on
+belongs to another Herdr session. For a board of another Machine it is what that one
+has written down, up to ten seconds ago or more. `machine` is the name of the Machine that works on
 the item when that is another one, and `null` when it is worked on here; the
 Markdown and the board's standup say `(on NAME)` after the status, as the daily
 standup digest does. `--since` accepts `24h`, `7d`, `90m`, or an RFC3339

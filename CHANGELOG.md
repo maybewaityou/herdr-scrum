@@ -969,6 +969,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The board of another machine says how the agents are that work on its main machine, as that one
+  does: `working`, `checking`, `queued`, `idle` or waiting for you, on the card, in the details and
+  in `standup`. The light on the progress bar moves for them as well. Until now, only the agents
+  on other machines had a state there. Nothing is left of an agent that has exited or was unlinked,
+  or of one whose Herdr does not run. An agent that stops and goes on all the time sends a copy
+  every ten seconds at most. Checks that wait for their turn on the main machine are shown there
+  as waiting, with their place in the queue, and no longer as `checking`. This needs the new
+  version on both computers. The database moves to schema v68.
+- `boards leave` and `hub disconnect` no longer leave an old agent at work on an item that was
+  taken back while Herdr did not answer on that computer. They try once more to stop it first, and
+  go on if that works. If one agent cannot be stopped, they leave the connection, the board and all
+  items as they are, and say which item it is, why its agent could not be stopped and what you can
+  do. `boards leave` only looks at the board that you leave. `hub disconnect --force` still
+  disconnects in any case, and its warning about an agent that may still be at work now names the
+  board as well.
 - With `[finalize] prepare_ahead = true`, when the Finalizer of the first item stopped without
   a result or waited for you, the history of the next item said `main has new commits` even
   though the first item was simply not merged. It now says which item was not merged, as in

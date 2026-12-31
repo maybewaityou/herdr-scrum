@@ -451,7 +451,7 @@ pub(super) mod tests {
     use crate::process::{assert_gone, pid_in, with_enough_time};
     use crate::service::bundle::command;
     use crate::service::bundle::tests::{commit, git, identify, path};
-    use crate::test_script::write_script;
+    use crate::test_script::{while_test_runs, write_script};
 
     /// More than any machine needs. It is only the limit of a wait for something that has to
     /// happen: a busy machine can take long, and a program that does nothing fails instead of
@@ -653,7 +653,11 @@ pub(super) mod tests {
         with_enough_time(|limit| {
             let repository = Repository::new();
             let dir = repository.dir.path();
-            let script = format!("#!/bin/sh\necho $$ >'{}/pid'\nexec sleep 600\n", path(dir));
+            let test_runs = while_test_runs(dir);
+            let script = format!(
+                "#!/bin/sh\necho $$ >'{}/pid'\nwhile {test_runs}; do sleep 0.05; done\n",
+                path(dir)
+            );
             let _git = use_git(dir, &script, limit);
 
             let started = Instant::now();
@@ -673,10 +677,12 @@ pub(super) mod tests {
             let repository = Repository::new();
             let dir = repository.dir.path();
             // `sleep` keeps the input of Git open, also after the one of the script has ended.
+            let test_runs = while_test_runs(dir);
             let script = format!(
                 "#!/bin/sh\ncd '{}'\nexec 3<&0\n\
-                 {{ head -n 3 <&3; echo $$ >pid; exec sleep 600; }} | git \"$@\" >/dev/null &\n\
-                 until [ -e repo/.git/HEAD.lock ]; do sleep 0.01; done\n\
+                 {{ head -n 3 <&3; echo $$ >pid; while {test_runs}; do sleep 0.05; done; }} \
+                 | git \"$@\" >/dev/null &\n\
+                 until [ -e repo/.git/HEAD.lock ]; do {test_runs} || break; sleep 0.01; done\n\
                  touch has-locks\nwait\n",
                 path(dir)
             );
@@ -710,8 +716,9 @@ pub(super) mod tests {
                  : > repo/.git/HEAD.lock\n\
                  touch has-locks\n\
                  echo 'prepare: ok'\n\
-                 while :; do sleep 0.01; done\n",
-                path(dir)
+                 while {test_runs}; do sleep 0.01; done\n",
+                path(dir),
+                test_runs = while_test_runs(dir),
             );
             let _git = use_git(dir, &script, limit);
 
@@ -736,8 +743,9 @@ pub(super) mod tests {
             let repository = Repository::new();
             let dir = repository.dir.path();
             let script = format!(
-                "#!/bin/sh\ntrap '' TERM\necho $$ >'{}/pid'\nexec sleep 600\n",
-                path(dir)
+                "#!/bin/sh\ntrap '' TERM\necho $$ >'{}/pid'\nwhile {test_runs}; do sleep 0.05; done\n",
+                path(dir),
+                test_runs = while_test_runs(dir),
             );
             let _git = use_git(dir, &script, limit);
 
@@ -763,8 +771,9 @@ pub(super) mod tests {
                  printf '%s\\n' \"$new\" > repo/.git/refs/heads/main.lock\n\
                  : > repo/.git/HEAD.lock\n\
                  touch has-locks\n\
-                 echo 'prepare: ok'\nwhile :; do sleep 0.01; done\n",
-                path(dir)
+                 echo 'prepare: ok'\nwhile {test_runs}; do sleep 0.01; done\n",
+                path(dir),
+                test_runs = while_test_runs(dir),
             );
             let _git = use_git(dir, &script, limit);
 
@@ -799,8 +808,9 @@ pub(super) mod tests {
                  mkdir -p repo/.git/refs/heads\n\
                  printf '%s\\n' \"$new\" > repo/.git/refs/heads/side.lock\n\
                  touch has-locks\n\
-                 echo 'prepare: ok'\nwhile :; do sleep 0.01; done\n",
-                path(dir)
+                 echo 'prepare: ok'\nwhile {test_runs}; do sleep 0.01; done\n",
+                path(dir),
+                test_runs = while_test_runs(dir),
             );
             let _git = use_git(dir, &script, limit);
 
@@ -834,8 +844,9 @@ pub(super) mod tests {
                  mkdir -p repo/.git/reftable\n\
                  : > repo/.git/reftable/tables.list.lock\n\
                  touch has-locks\n\
-                 echo 'prepare: ok'\nwhile :; do sleep 0.01; done\n",
-                path(dir)
+                 echo 'prepare: ok'\nwhile {test_runs}; do sleep 0.01; done\n",
+                path(dir),
+                test_runs = while_test_runs(dir),
             );
             let _git = use_git(dir, &script, limit);
 
@@ -866,8 +877,9 @@ pub(super) mod tests {
                 "#!/bin/sh\ntrap '' TERM\ncd '{}'\necho $$ >pid\n\
                  ( sleep 0.05; mkdir -p repo/.git/reftable; \
                    : > repo/.git/reftable/tables.list.lock; touch has-other ) &\n\
-                 exec sleep 600\n",
-                path(dir)
+                 while {test_runs}; do sleep 0.05; done\n",
+                path(dir),
+                test_runs = while_test_runs(dir),
             );
             let _git = use_git(dir, &script, limit);
 
@@ -897,8 +909,9 @@ pub(super) mod tests {
                  ( sleep 0.05; mkdir -p repo/.git/refs/heads; \
                    printf '%s\\n' '{new}' > repo/.git/refs/heads/main.lock; \
                    : > repo/.git/HEAD.lock; touch has-other ) &\n\
-                 exec sleep 600\n",
-                path(dir)
+                 while {test_runs}; do sleep 0.05; done\n",
+                path(dir),
+                test_runs = while_test_runs(dir),
             );
             let _git = use_git(dir, &script, limit);
 

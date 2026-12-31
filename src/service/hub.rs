@@ -21,13 +21,13 @@ use super::finished_elsewhere;
 use super::joined_boards::{self, JoinedStatus, fetch_copies, forget_copies};
 use super::live_connection::{self, LiveStatus};
 use super::messages::base::send_base_branches;
-use super::messages::stop::{end_unshared, give_up_all};
+use super::messages::stop::{end_all, end_unshared, give_up_all};
 use super::messages::{Exchange, Handler, Handlers, announce_shared};
 use super::notify::{notification_title, notify};
 use super::rework_elsewhere;
 use super::shared_boards::hand_over_copies;
 use super::steps_back;
-use super::take_back::{guard_nothing_elsewhere, guard_nothing_here};
+use super::take_back::{guard_agents_stopped, guard_nothing_elsewhere, guard_nothing_here};
 use crate::config::Config;
 use crate::domain::dispatch::STOP;
 use crate::domain::{HubLink, HubStop, Machine, MessageStatus, SharedBoard};
@@ -234,9 +234,10 @@ const CANNOT_DISCONNECT: &str = "this computer cannot disconnect yet";
 
 /// The items of other Machines that this computer does not work on any more, although nobody
 /// has taken them back: their Main Machine or the Hub is gone for good. This stops their agents
-/// and keeps their branches. Returns those that could not be stopped.
+/// and keeps their branches, also of those that were taken back but are still at work. Returns
+/// those that could not be stopped.
 ///
-/// Refused where [`disconnect`] would still be refused after that.
+/// Refused where [`disconnect_anyway`] would still be refused after that.
 pub fn give_up_items(store: &mut Store) -> anyhow::Result<Vec<NotStopped>> {
     guard_nothing_elsewhere(store, CANNOT_DISCONNECT, |_| true)?;
     Ok(give_up_all(store)?)
@@ -273,15 +274,34 @@ pub fn tell_what_is_taken_back(
 /// goes on listing this Machine until the first one revokes it.
 ///
 /// Refused while an item is at another Machine, or came from there: nobody could tell the other
-/// one what becomes of it.
+/// one what becomes of it. Also refused while the agent of an item that was taken back cannot be
+/// stopped: nobody would try it again.
 pub fn disconnect(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
-    let link = store.hub()?;
-    guard_nothing_elsewhere(store, CANNOT_DISCONNECT, |_| true)?;
-    if is_revoked(link.as_ref()) {
-        // It is not told anything any more.
-        give_up_all(store)?;
+    guard_no_items(store)?;
+    // Without a connection there is nothing to refuse. `disconnect_anyway` may have left an agent.
+    if store.hub()?.is_some() {
+        guard_agents_stopped(store, CANNOT_DISCONNECT, None)?;
     }
-    guard_nothing_here(store, CANNOT_DISCONNECT, None)?;
+    end_connection(store)
+}
+
+/// The same after [`give_up_items`], whether or not that could stop all agents.
+pub fn disconnect_anyway(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
+    guard_no_items(store)?;
+    end_connection(store)
+}
+
+fn guard_no_items(store: &mut Store) -> anyhow::Result<()> {
+    guard_nothing_elsewhere(store, CANNOT_DISCONNECT, |_| true)?;
+    if is_revoked(store.hub()?.as_ref()) {
+        // It is not told anything any more.
+        end_all(store)?;
+    }
+    guard_nothing_here(store, CANNOT_DISCONNECT, None)
+}
+
+fn end_connection(store: &mut Store) -> anyhow::Result<Option<HubLink>> {
+    let link = store.hub()?;
     if let Some(path) = credentials_path(store) {
         Credentials::remove(&path).with_context(|| format!("remove {}", path.display()))?;
     }

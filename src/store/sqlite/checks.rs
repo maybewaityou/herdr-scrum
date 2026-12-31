@@ -378,7 +378,7 @@ impl Store {
     /// Review ends that, like for a review round. So does the way back from In Progress
     /// and, unless the round is still open, that to Review.
     pub fn current_check(&self, item_id: i64) -> Result<Option<CheckRound>, StoreError> {
-        Ok(self
+        let mut round = self
             .conn
             .query_row(
                 &format!(
@@ -389,13 +389,30 @@ impl Store {
                 [item_id],
                 map_check,
             )
-            .optional()?)
+            .optional()?;
+        self.note_shown_places(&mut round)?;
+        Ok(round)
+    }
+
+    /// Note in `rounds` how many runs were before each one when the Main Machine made this copy.
+    /// On that Machine itself, the Check Queue says how many there are.
+    fn note_shown_places<'a>(
+        &self,
+        rounds: impl IntoIterator<Item = &'a mut CheckRound>,
+    ) -> Result<(), StoreError> {
+        if self.is_copy {
+            for round in rounds {
+                round.ahead = self.shown_place(round)?;
+            }
+        }
+        Ok(())
     }
 
     /// [`Store::current_check`] of every item on a board, by item id, whichever
     /// Herdr session its agent runs in.
     pub fn current_checks(&self, board_id: i64) -> Result<HashMap<i64, CheckRound>, StoreError> {
-        let rounds = self.checks_where(board_id, None, "c.superseded_at IS NULL")?;
+        let mut rounds = self.checks_where(board_id, None, "c.superseded_at IS NULL")?;
+        self.note_shown_places(rounds.iter_mut().map(|(_, round)| round))?;
         Ok(rounds
             .into_iter()
             .map(|(_, round)| (round.item_id, round))
