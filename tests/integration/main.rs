@@ -44,6 +44,7 @@ mod joined_boards;
 mod leaving;
 mod live_board;
 mod live_connection;
+mod lost_terminal;
 mod machine_choice;
 mod machines;
 mod merge_queue;
