@@ -357,7 +357,9 @@ mod tests {
             store.move_item(board, "S-1", status).expect("move");
             if status == Status::InProgress {
                 let steps = Steps { done: 1, total: 3 };
-                store.report_steps(board, "S-1", steps).expect("report");
+                store
+                    .report_steps(board, "S-1", steps, None)
+                    .expect("report");
             }
         }
         arrive(&mut store, board, 2, |start| {

@@ -7,6 +7,7 @@ use std::process::Output;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::auto_review::{Board, PANE, succeeded};
 use crate::common::{
     fake_herdr, git_init, list_agent, review_token_from_log, scrum_with_fake, write_config,
 };
@@ -187,6 +188,48 @@ fn steps_that_cannot_be_are_refused_and_change_nothing() {
     demo.ok(&["item", "unblock", "S-1"]);
     demo.ok(&["item", "move", "S-1", "review"]);
     refused(&["S-1", "3/5"], "S-1 is Review; steps can only be reported");
+}
+
+/// It had to ask before it could run the command, so the board shows it as blocked.
+#[test]
+fn an_agent_that_got_the_approval_for_it_is_not_refused() {
+    const REFUSED: &str = "S-1 is Blocked; steps can only be reported while an item is In Progress";
+    let board = Board::new("");
+    let report = |pane: &str, steps: &str| {
+        let mut command = board.command(&["item", "steps", "S-1", steps]);
+        let command = command.env("HERDR_PANE_ID", pane);
+        command.output().expect("item steps")
+    };
+    list_agent(&board.log, "dev", PANE, "blocked");
+    board.ok(&["sync"]);
+    let blocked = board.show();
+    assert_eq!(blocked["item"]["blocked_by"], "agent");
+
+    let error = board.fails(&["item", "steps", "S-1", "2/5"]);
+    assert!(error.contains(REFUSED), "a human: {error}");
+    let output = report("w1:p9", "2/5");
+    assert!(!output.status.success(), "another agent: {output:?}");
+    assert_eq!(board.show(), blocked);
+
+    fs::write(&board.log, "").expect("forget the calls so far");
+    succeeded(report(PANE, "2/5"));
+    let shown = board.show();
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["item"]["blocked_by"], Value::Null);
+    assert_eq!(shown["steps"], json!({ "done": 2, "total": 5 }));
+    let calls = fs::read_to_string(&board.log).expect("the log");
+    let badge = format!("pane report-metadata {PANE} ");
+    let is_current = |call: &str| call.contains(&badge) && call.contains("status=in_progress");
+    assert!(calls.lines().any(is_current), "the badge follows: {calls}");
+
+    // What somebody has declared is not over because the agent goes on.
+    board.ok(&["item", "block", "S-1", "--reason", "which key?"]);
+    let blocked = board.show();
+    let output = report(PANE, "3/5");
+    assert!(!output.status.success(), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains(REFUSED), "declared: {error}");
+    assert_eq!(board.show(), blocked);
 }
 
 #[test]

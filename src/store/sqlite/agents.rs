@@ -189,6 +189,35 @@ pub(super) fn is_own_agent(item: &Item, caller_pane: Option<&str>) -> bool {
     caller_pane.is_some() && caller_pane == item.pane_id.as_deref()
 }
 
+/// Whether a request that comes from `caller_pane` shows that the item is no longer Waiting for
+/// Approval: its own agent has got as far as running the command. See [`end_approval_wait`].
+pub(super) fn has_got_approval(item: &Item, caller_pane: Option<&str>) -> bool {
+    is_waiting_for_approval(item) && is_own_agent(item, caller_pane)
+}
+
+fn is_waiting_for_approval(item: &Item) -> bool {
+    item.status == Status::Blocked && item.blocked_by == Some(BlockedBy::Agent)
+}
+
+/// Record that an item is no longer Waiting for Approval, if it is, and have `item` say so too.
+///
+/// An agent may need approval to run a command of the board, and a sync meanwhile
+/// blocks the item for that. By the time the command runs the approval is over,
+/// but no sync may have seen that yet: whoever carries out the command records it first.
+pub(super) fn end_approval_wait(
+    tx: &rusqlite::Transaction<'_>,
+    item: &mut Item,
+) -> Result<(), StoreError> {
+    if !is_waiting_for_approval(item) {
+        return Ok(());
+    }
+    let (to, kind) = (Status::InProgress, EventKind::AgentSync);
+    apply_transition(tx, item, to, None, kind, Some(AGENT_WORKING))?;
+    item.status = to;
+    item.blocked_by = None;
+    Ok(())
+}
+
 pub(super) fn clear_link(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<(), StoreError> {
     tx.execute(
         "UPDATE item
@@ -598,20 +627,8 @@ impl Store {
         let tx = self.write_tx()?;
         let mut item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        // An agent may need approval to run `item block`, and a sync meanwhile
-        // blocks the item for that. By the time the command runs the approval
-        // is over: record that first, so the reason starts its own block.
-        if item.status == Status::Blocked && item.blocked_by == Some(BlockedBy::Agent) {
-            apply_transition(
-                &tx,
-                &item,
-                Status::InProgress,
-                None,
-                EventKind::AgentSync,
-                Some(AGENT_WORKING),
-            )?;
-            item.status = Status::InProgress;
-        }
+        // The reason starts a block of its own.
+        end_approval_wait(&tx, &mut item)?;
         ensure_transition(item.status, Status::Blocked)?;
         let event_id = apply_transition(
             &tx,
