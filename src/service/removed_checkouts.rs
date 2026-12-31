@@ -71,8 +71,9 @@ pub fn delete(store: &Store) -> anyhow::Result<Vec<(PathBuf, bool)>> {
     }
 }
 
-/// The directories to delete next to all checkouts that there ever were. That includes those of
-/// boards that are deleted by now.
+/// The directories to delete next to all checkouts that the database knows of, also of those that
+/// are gone. With a board, its checkouts are deleted from there. What is left of them is only found
+/// if another board has had a checkout in the same place.
 fn left_to_delete(store: &Store) -> Vec<PathBuf> {
     let checkouts = store.ahead_checkouts().unwrap_or_default();
     let places: BTreeSet<&Path> = { checkouts.iter() }

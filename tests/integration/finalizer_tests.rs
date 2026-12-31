@@ -6,18 +6,9 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::auto_review::{Board, succeeded};
+use crate::auto_review::{Board, slow, succeeded};
 use crate::common::{for_at_most, is_running, write_config};
 use crate::merge_queue::Queue;
-
-/// It goes on while `hold` exists, and leaves a line in `ran` when it begins and ends.
-fn slow() -> String {
-    let tests = std::process::id();
-    format!(
-        "echo begin >> ../ran; while test -f ../hold && kill -0 {tests} 2>/dev/null; \
-         do sleep 0.02; done; echo end >> ../ran"
-    )
-}
 
 /// Two accepted items. The Finalizer of S-1 had its brief a while ago, and S-2 waits.
 struct Merging {

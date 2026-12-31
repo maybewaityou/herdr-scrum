@@ -886,10 +886,12 @@ has an answer, has stopped or has exited:
 - `sync` reports `Review -> Blocked (reviewer blocked)` and `Blocked -> Review (reviewer
   working)`, with `waiting` set to the role in `--json`. The events are `agent_waiting` and
   `agent_wait_over`.
-- Backups and `export --format json` have the status itself, which is `review`.
-- `item archive` warns that the item was `blocked`. `item refine --json` has the item in
+- `export --format json` says `blocked` too, with `blocked_by` and `waiting`. Only a `backup` has
+  the status itself, which is `review`, and no `waiting`.
+- `item archive` warns that the item was `blocked`. `item refine --apply --json` has the item in
   `item` as `item show --json` does, with `status` `blocked` and `waiting`, and so do the
-  `reused` items of `plan --json`.
+  `reused` items of `plan --json`. Without `--apply`, `item refine --json` only prints `key`,
+  `applied` (`false`) and `refinement`.
 
 ## Sprint commands
 

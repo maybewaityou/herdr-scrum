@@ -9,13 +9,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::auto_review::{AUTO, Board, PANE, succeeded};
+use crate::auto_review::{AUTO, Board, PANE, slow, succeeded};
 use crate::common::{list_agents, write_config};
 use crate::notifications::everybody_syncs;
-
-/// It goes on while `hold` exists, and leaves a line in `ran` when it begins and ends.
-const SLOW: &str = "echo begin >> ../ran; while test -f ../hold; do sleep 0.02; done; \
-                    echo end >> ../ran";
 
 /// S-1 in Automatic Review. Its Reviewer had its brief a while ago.
 struct Reviewing {
@@ -65,7 +61,7 @@ impl Reviewing {
     /// The Reviewer has started a test that goes on until [`Self::let_it_end`].
     fn slow_test(&self) -> Child {
         self.hold();
-        let mut test = self.test(&["sh", "-c", SLOW]);
+        let mut test = self.test(&["sh", "-c", &slow()]);
         let test = test.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         let test = test.expect("start the test");
         self.board.wait_until_ran("begin");
@@ -239,7 +235,8 @@ fn a_test_that_does_not_end_does_not_keep_the_review_waiting_forever() {
 /// `item check` is a test as well, whoever has started it.
 #[test]
 fn a_reviewer_that_waits_for_the_checks_of_its_item_has_not_stopped() {
-    let dod = format!("[dod]\nitems = [{{ text = \"tests pass\", check = \"{SLOW}\" }}]\n");
+    let slow = slow();
+    let dod = format!("[dod]\nitems = [{{ text = \"tests pass\", check = \"{slow}\" }}]\n");
     let reviewing = Reviewing::new(&dod);
     let board = &reviewing.board;
     fs::remove_file(board.temp.path().join("ran")).expect("the checks of the report");
@@ -309,7 +306,8 @@ fn only_the_reviewer_at_work_can_run_a_test() {
         assert_eq!(reviewing.board.ran(), "");
     };
     let token = reviewing.token();
-    let command = ["sh", "-c", SLOW];
+    let slow = slow();
+    let command = ["sh", "-c", &slow];
     refused(reviewing.run_test("review", "another", &command), "token");
     let merge = reviewing.run_test("finalize", &token, &command);
     refused(merge, "no pending finalize");
