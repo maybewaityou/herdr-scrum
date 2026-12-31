@@ -283,6 +283,7 @@ const CHANGES: &[&str] = &[
     "item take-in S-1",
     "item finalize start S-1",
     "item finalize start S-1 --dry-run",
+    "item finalize test S-1 --token 0 -- true",
     "item finalize finish S-1 --token 0",
     "item finalize fail S-1 --token 0",
     "item finalize cancel S-1",
