@@ -16,6 +16,13 @@ fail() { # CODE MESSAGE
   printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$2" >&2
   exit 1
 }
+# Herdr answers one after the other. Without that, two could close the same tab, or get the same
+# id for a new one. The lock goes with this process, however that ends.
+wait_for_turn() {
+  exec 9> "$state/turn"
+  perl -e 'open(my $turn, ">&=", 9) or die $!; flock($turn, 2) or die $!' || fail no_turn "cannot lock $state/turn"
+}
+end_turn() { exec 9>&-; }
 done_with() { # KIND WHAT
   printf '{"id":"cli:%s:%s","result":{"type":"ok"}}\n' "$1" "$2"
   exit 0
@@ -205,7 +212,7 @@ worktree_json() { # PATH BRANCH PRUNABLE
     "$1" "$branch" "$workspace" "$is_worktree" "$detached" "$3"
 }
 worktrees_json() {
-  { git -C "$repository" worktree list --porcelain; echo; } | {
+  printf '%s\n\n' "$listed" | {
     path=""
     while read -r what value; do
       case "$what" in
@@ -248,6 +255,8 @@ open_worktree() { # PATH BRANCH ARGUMENTS
   exit 0
 }
 
+# What an agent does may take long, and has nothing to do with all this.
+[ "$1" = agent ] || wait_for_turn
 case "$1 $2" in
   "workspace list")
     list=$(for one in $(numbers_in "$open"); do workspace_json "$one"; echo; done | joined)
@@ -343,12 +352,14 @@ case "$1 $2" in
     ;;
   "worktree list")
     look_up_repository "$@"
+    listed=$(git -C "$repository" worktree list --porcelain 2>&1) || fail worktree_list_failed "$listed"
     printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_key":"%s","repo_name":"repo","repo_root":"%s"%s},"worktrees":[%s]}}\n' \
       "$repository/.git" "$repository" "${parent:+,\"source_workspace_id\":\"w$parent\"}" "$(worktrees_json | joined)"
     exit 0
     ;;
   "worktree create")
     look_up_repository "$@"
+    end_turn
     # While one is being created, Git may fail to create or to read another one, and here it
     # always does.
     mkdir "$state/creating" 2>/dev/null || fail worktree_failed "fatal: failed to read .git/worktrees/other/commondir: Undefined error: 0"
@@ -362,6 +373,7 @@ case "$1 $2" in
       git -C "$repository" worktree add --quiet -b "$on" "$path" "${base:-HEAD}" >&2 || exit 1
     fi
     rmdir "$state/creating"
+    wait_for_turn
     open_worktree "$(cd "$path" && pwd -P)" "$on" "$@"
     ;;
   "worktree open")

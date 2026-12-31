@@ -4,12 +4,13 @@
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use serde_json::Value;
 
 use crate::auto_review::{Board, succeeded};
 use crate::common::{
-    add_pane, by_hand, finalize_token_from_log, git, list_agents, open_workspace,
+    add_pane, by_hand, command_by_hand, finalize_token_from_log, git, list_agents, open_workspace,
     review_token_from_log, track_workspaces,
 };
 use crate::reports_from_machines::{Machines, database, ran, run_last_tab, run_tab, status};
@@ -236,6 +237,47 @@ fn counted(log: &str) -> (usize, usize) {
 }
 
 const OWN: &str = "[S-1] retry uploads";
+
+/// Several syncs at once are normal, and the real Herdr answers one after the other. If the fake
+/// did not, tests that have nothing to do with it would fail now and then.
+#[test]
+fn the_fake_herdr_can_be_used_by_several_processes_at_once() {
+    let desk = Desk::new("worktree", 1);
+    desk.open(&desk.0.project, "mine");
+    desk.open_tab("w1", &desk.0.project);
+    let project = desk.0.project.to_str().expect("UTF-8");
+    let tokens: Vec<_> = (0..5).map(|at| format!("token_{at}=x")).collect();
+    let create = ["tab", "create", "--workspace", "w1", "--cwd", project];
+    let mut calls = Vec::new();
+    for token in &tokens {
+        let report = ["pane", "report-metadata", "w1:p1", "--token", token];
+        for args in [&report[..], &["tab", "close", "w1:t2"], &create] {
+            let mut command = command_by_hand(&desk.0.herdr, &desk.0.log, args);
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+            calls.push((
+                args[1].to_string(),
+                command.spawn().expect("run fake herdr"),
+            ));
+        }
+    }
+    let mut worked = Vec::new();
+    for (what, mut call) in calls {
+        if call.wait().expect("wait").success() {
+            worked.push(what);
+        }
+    }
+
+    let times = |what: &str| worked.iter().filter(|it| *it == what).count();
+    let all = ["report-metadata", "close", "create"].map(times);
+    assert_eq!(all, [5, 1, 5]);
+    // The tab that was closed is not one of these, and each of the new ones has its own number.
+    assert_eq!(desk.tabs("w1"), ["1", "3", "4", "5", "6", "7"]);
+    let panes = desk.herdr(&["pane", "list"]);
+    let panes = panes["panes"].as_array().expect("panes");
+    let first = panes.iter().find(|pane| pane["pane_id"] == "w1:p1");
+    let reported = first.expect("a pane")["tokens"].as_object();
+    assert_eq!(reported.expect("tokens").len(), 5);
+}
 
 #[test]
 fn an_item_has_one_workspace_from_its_start_until_it_is_merged() {

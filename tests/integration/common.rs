@@ -47,7 +47,7 @@ flag_value() {
 }
 
 # The panes that `add_pane` or the plugin opened. $state/panes holds a file with
-# the tokens of each, and $state/tabs a directory for each tab: "focused" names
+# the tokens of each, perhaps after a comma, and $state/tabs a directory for each tab: "focused" names
 # its pane with the focus, "zoomed" exists while that pane fills it. $state/focus
 # is the pane with Herdr's own focus, $state/screen the tab that the user sees.
 # $state/homes names the tab in which the plugin opened a pane.
@@ -92,7 +92,8 @@ pane_json() {
   status=$(cat "$state/pane_status" 2>/dev/null || echo unknown)
   in_tab="${tab%%:*}/tabs/${tab##*:t}"
   cwd=$(sed -n 2p "$state/workspaces/${in_tab#w}" 2>/dev/null)
-  printf '{"pane_id":"%s","tab_id":"%s","workspace_id":"%s","label":"Scrum","focused":%s,"agent_status":"%s","tokens":{%s}%s}' "$1" "$tab" "${tab%%:*}" "$focused" "$status" "$(cat "$state/panes/$1")" "${cwd:+,\"cwd\":\"$cwd\"}"
+  tokens=$(cat "$state/panes/$1")
+  printf '{"pane_id":"%s","tab_id":"%s","workspace_id":"%s","label":"Scrum","focused":%s,"agent_status":"%s","tokens":{%s}%s}' "$1" "$tab" "${tab%%:*}" "$focused" "$status" "${tokens#,}" "${cwd:+,\"cwd\":\"$cwd\"}"
 }
 layout_json() { # TAB
   ids=""
@@ -265,8 +266,8 @@ case "$1" in
       report-metadata)
         if [ -f "$state/panes/$3" ]; then
           token=$(flag_value --token "$@")
-          [ -s "$state/panes/$3" ] && printf ',' >> "$state/panes/$3"
-          printf '"%s":"%s"' "${token%%=*}" "${token#*=}" >> "$state/panes/$3"
+          # In one go: several processes may report for the same pane at the same time.
+          printf ',"%s":"%s"' "${token%%=*}" "${token#*=}" >> "$state/panes/$3"
         fi
         echo '{"id":"cli:pane:report-metadata","result":{"type":"ok"}}'
         ;;
@@ -461,11 +462,17 @@ pub fn track_workspaces(log: &Path) {
     fs::create_dir_all(state.join("workspaces")).expect("fake herdr state dir");
 }
 
-/// What the user does in the fake herdr. Its log does not have it. Returns the `result`.
-pub fn by_hand(herdr: &Path, log: &Path, args: &[&str]) -> Value {
+/// The same as [`by_hand`], for somebody who wants to do something else at the same time.
+pub fn command_by_hand(herdr: &Path, log: &Path, args: &[&str]) -> Command {
     let mut command = with_git(herdr);
     command.args(args).env("FAKE_HERDR_LOG", log);
-    let output = command.env("FAKE_BY_HAND", "1").output();
+    command.env("FAKE_BY_HAND", "1");
+    command
+}
+
+/// What the user does in the fake herdr. Its log does not have it. Returns the `result`.
+pub fn by_hand(herdr: &Path, log: &Path, args: &[&str]) -> Value {
+    let output = command_by_hand(herdr, log, args).output();
     let output = output.expect("run fake herdr");
     assert!(output.status.success(), "{args:?}: {output:?}");
     let answer: Value = serde_json::from_slice(&output.stdout).expect("json");
