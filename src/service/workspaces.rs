@@ -10,7 +10,7 @@
 //! it any more.
 
 use std::fs::{File, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
@@ -28,7 +28,7 @@ use crate::store::{Store, StoreError};
 /// How long to wait for others that open a workspace. Each does no more than a few short calls.
 pub(super) const OPENING_LIMIT: Duration = Duration::from_secs(60);
 
-/// What the tab of a plain shell is called that keeps the workspace of an item open.
+/// What the tab of a plain shell is called that keeps a workspace open.
 const SHELL_TAB: &str = "shell";
 
 /// How many lines of a pane to look at.
@@ -397,7 +397,8 @@ impl<'a> OpenWorkspaces<'a> {
     /// gone already, so that the caller can forget it. Otherwise it is worth another try later.
     ///
     /// Herdr closes a workspace with its last tab. That of the worktree of an item stays open
-    /// for as long as `goes_on` says that there is more to come, with a plain shell in it.
+    /// for as long as `goes_on` says that there is more to come, with a plain shell in it. So
+    /// does one that worktrees are grouped with, whose last tab Herdr would refuse to close.
     pub fn close_tab(
         &mut self,
         store: &Store,
@@ -415,19 +416,19 @@ impl<'a> OpenWorkspaces<'a> {
                 && it.tab_count == Some(1)
                 && it.active_tab_id.as_deref() == Some(tab)
         });
-        if let Some(last) = last {
-            // Herdr would refuse.
+        let stays_open_in = last.and_then(|last| {
             if has_group(last, open) {
-                return false;
+                return checkout_of(last);
             }
-            if let Some(checkout) = worktree_to_keep_open(store, last)
-                && goes_on()
-            {
-                let shell = herdr.tab_create(&last.workspace_id, &checkout, SHELL_TAB);
-                if shell.is_err() {
-                    return false;
-                }
-            }
+            worktree_to_keep_open(store, last).filter(|_| goes_on())
+        });
+        if let Some(checkout) = stays_open_in
+            && let Some(last) = last
+            && herdr
+                .tab_create(&last.workspace_id, &checkout, SHELL_TAB)
+                .is_err()
+        {
+            return false;
         }
         let is_gone = match close_tab(herdr, tab) {
             Ok(()) => true,
@@ -448,14 +449,17 @@ fn has_group(workspace: &Workspace, open: &[Workspace]) -> bool {
         && others.any(|it| it.is_linked_worktree && it.repo_key == checkout.repo_key)
 }
 
-/// The checkout of a workspace that is that of a worktree and of nothing else.
-fn worktree_to_keep_open(store: &Store, workspace: &Workspace) -> Option<std::path::PathBuf> {
-    let worktree = workspace.worktree.as_ref()?;
-    let checkout = Path::new(worktree.checkout_path.as_deref()?);
-    let is_wanted = worktree.is_linked_worktree
-        && checkout.is_dir()
+/// The directory of the repository or worktree that a workspace belongs to for good.
+fn checkout_of(workspace: &Workspace) -> Option<PathBuf> {
+    let checkout = workspace.worktree.as_ref()?.checkout_path.as_ref()?;
+    Some(PathBuf::from(checkout)).filter(|checkout| checkout.is_dir())
+}
+
+/// The same for the workspace of a worktree that is not used for anything else.
+fn worktree_to_keep_open(store: &Store, workspace: &Workspace) -> Option<PathBuf> {
+    let is_wanted = workspace.worktree.as_ref()?.is_linked_worktree
         && !is_shared(store, workspace).unwrap_or(true);
-    is_wanted.then(|| checkout.to_path_buf())
+    checkout_of(workspace).filter(|_| is_wanted)
 }
 
 /// Close the workspace that the board has opened for the repository if nobody needs it: no
@@ -511,7 +515,7 @@ pub(super) fn close_unused(
         .cwd
         .as_deref()
         .is_some_and(|cwd| is_same_directory(Path::new(cwd), repo));
-    if !is_untouched_root(tab)
+    if !is_plain(tab)
         || !is_where_it_was
         || !herdr.pane_process(&pane.pane_id)?.is_idle()
         || has_run_a_command(&herdr.pane_read(&pane.pane_id, LINES)?)
@@ -523,10 +527,11 @@ pub(super) fn close_unused(
     Ok(true)
 }
 
-/// Whether this is the tab that its workspace came with, and nobody has ever used it for
-/// anything: that would have given it a name.
-fn is_untouched_root(tab: &TabInfo) -> bool {
-    is_root(tab) && tab.label.as_deref() == Some("1")
+/// Whether this is the tab that its workspace came with, before anybody has used it for anything,
+/// which would have given it a name, or the one that has taken its place.
+fn is_plain(tab: &TabInfo) -> bool {
+    let label = tab.label.as_deref();
+    (is_root(tab) && label == Some("1")) || label == Some(SHELL_TAB)
 }
 
 /// Herdr numbers the tabs of a workspace in the order in which they are opened.

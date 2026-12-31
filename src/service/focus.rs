@@ -764,6 +764,7 @@ case "$1 $2" in
       {workspaces}) echo '{{"result":{{}}}}' ;;
       *) echo '{{"error":{{"code":"workspace_not_found","message":"workspace $3 not found"}}}}' >&2; exit 1 ;;
     esac ;;
+  "workspace list") echo '{{"result":{{"workspaces":[]}}}}' ;;
   "worktree list") cat '{worktrees_path}' ;;
   "worktree open") echo '{{"result":{{}}}}' ;;
   *) echo '{{"error":{{"code":"unexpected","message":"unexpected $*"}}}}' >&2; exit 1 ;;
@@ -846,7 +847,8 @@ esac
         // Then the worktree, which is opened again.
         let branch = start_of(&key).branch;
         let worktrees = format!(
-            r#"{{"result":{{"type":"worktree_list","worktrees":[
+            r#"{{"result":{{"type":"worktree_list",
+                "source":{{"source_workspace_id":"w1"}},"worktrees":[
                 {{"path":"/tmp/wt","branch":"{branch}","open_workspace_id":null,
                   "is_linked_worktree":true,"is_prunable":false}}]}}}}"#
         );

@@ -291,10 +291,10 @@ fn an_item_whose_new_agent_could_not_start_can_be_accepted_and_merged() {
     assert_eq!(item.status(), "review");
     fs::remove_file(broken).expect("repair agents");
 
-    item.accept_and_merge();
+    assert_eq!(item.accept_and_merge(), "w8");
     let output = item.finish();
 
-    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.status.signal(), Some(9), "{output:?}");
     assert_eq!(item.status(), "done");
     assert_eq!(item.finalize()["state"], "completed");
     assert!(!item.branch_exists());
@@ -886,16 +886,16 @@ fn a_file_that_git_does_not_show_keeps_the_item_in_review_as_well() {
 }
 
 #[test]
-fn a_finalizer_outside_the_worktree_workspace_survives_finish() {
+fn the_worktree_workspace_opens_again_after_the_human_has_closed_it() {
     let item = WorktreeItem::in_review();
-    // The human closed the item's workspace before accepting it.
     close_surface(&item.herdr, &item.log, "workspace", "w8");
     let workspace = item.accept_and_merge();
-    assert_eq!(workspace, "w9", "falls back to the shared workspace");
+    assert_eq!(workspace, "w8");
+    assert!(!item.herdr_calls().contains("workspace create"));
 
     let output = item.finish();
 
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.status.signal(), Some(9), "not killed: {output:?}");
     assert_eq!(item.status(), "done");
     assert!(!item.worktree_exists());
 }

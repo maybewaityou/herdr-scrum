@@ -29,10 +29,7 @@ impl Machines {
         let machines = Self::new(1, config);
         machines.agent_is("idle");
         machines.mini.configure("enabled = true");
-        let checkout = machines.mini.path("herdr.log.state/checkouts/1");
-        let worktree = machines.worktree(1);
-        let known = format!("{}\n{}\nw1\nS-1\n", text(&worktree), branch(1));
-        fs::write(checkout, known).expect("write");
+        machines.mini.has_workspace_in(&machines.worktree(1));
         machines
     }
 

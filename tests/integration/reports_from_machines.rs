@@ -185,7 +185,7 @@ pub fn keep_herdr_log(home: &Home) {
         bin.join("fake-herdr").display()
     );
     write_script(bin.join("herdr"), &script);
-    fs::create_dir_all(home.path("herdr.log.state/checkouts")).expect("dir");
+    track_workspaces(&home.path("herdr.log"));
 }
 
 /// The commit on the branch of an item.

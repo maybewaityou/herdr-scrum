@@ -3574,7 +3574,7 @@ mod tests {
             let script = r#"#!/bin/sh
 echo "$*" >> "${0%/*}/calls"
 case "$1 $2" in
-  "worktree list") echo '{"result":{"worktrees":[]}}' ;;
+  "worktree list") echo '{"result":{"source":{"source_workspace_id":"w1"},"worktrees":[]}}' ;;
   "worktree create")
     new="${0%/*}/worktree"
     case "$7" in

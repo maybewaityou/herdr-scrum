@@ -11,7 +11,8 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, herdr_scrum, path_with_git, wait_until, write_config, write_script,
+    fake_herdr, herdr_scrum, open_workspace, path_with_git, track_workspaces, wait_until,
+    write_config, write_script,
 };
 
 /// Stands in for `launchctl` and `systemctl`: remembers whether the timer (`loaded`) and
@@ -72,6 +73,14 @@ impl Home {
 
     pub fn path(&self, name: &str) -> PathBuf {
         self.temp.path().join(name)
+    }
+
+    /// The fake `herdr` opens and closes workspaces like the real one, and the user has one open
+    /// in `directory`. Returns its id.
+    pub fn has_workspace_in(&self, directory: &Path) -> String {
+        let log = self.path("herdr.log");
+        track_workspaces(&log);
+        open_workspace(&self.path("bin/herdr"), &log, directory, "by hand")
     }
 
     /// The notifier is on PATH, but only on that of the user.
