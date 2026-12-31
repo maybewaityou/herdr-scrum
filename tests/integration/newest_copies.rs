@@ -80,10 +80,54 @@ fn a_command_shows_what_has_just_changed_on_the_main_machine() {
     is_shown(&|name| problem(&["sprint", "edit", "--name", name], &["boards"], name));
 }
 
+/// Only what the main machine has said after a command began counts for it. This does not measure
+/// how long a command takes: that would also say how busy the computer is.
 #[test]
-fn a_command_does_not_wait_when_the_newest_copy_is_here() {
+fn a_command_calls_a_copy_up_to_date_once_the_main_machine_has_confirmed_it() {
+    let (machines, _live) = Machines::joined();
+    let Machines { hub, mini, .. } = &machines;
+    let copies = hub.copies("demo").len();
+    // Within three seconds, unless the main machine is busy with something else for as long. The
+    // second command has no use for what the first one has heard.
+    let mut confirmed = 0;
+    for _ in 0..10 {
+        let begun = Instant::now();
+        let [_, says] = texts(mini.run(&["item", "list"]));
+        if says.contains(", up to date: ") {
+            let last = hub.times("boards.confirmCopy").pop();
+            assert!(last.is_some_and(|last| last > begun), "{says}");
+            confirmed += 1;
+        }
+        if confirmed == 2 {
+            break;
+        }
+    }
+    assert_eq!(confirmed, 2);
+    assert_eq!(hub.copies("demo").len(), copies, "nothing has changed");
+}
+
+#[test]
+fn a_main_machine_that_is_busy_is_not_said_to_have_no_live_connection() {
+    let (machines, _live) = Machines::joined();
+    let Machines { hub, mini, .. } = &machines;
+    // It is in the middle of its step, and goes on listening to the hub.
+    hub.hold("boards.list");
+    wait_until("a step", || hub.holds("boards.list"));
+    // By now, nobody knows of anything that was said before.
+    let [shown, says] = texts(mini.run(&["item", "list"]));
+    assert!(shown.contains("first on mac"), "{shown}");
+    let note = "note: this is board demo of mac only as of ";
+    let warning = "\nwarning: there may be newer changes: mac has not said in time whether ";
+    assert!(says.starts_with(note) && says.contains(warning), "{says}");
+    assert!(!says.contains("live connection"), "{says}");
+    hub.stop_holding("boards.list");
+}
+
+#[test]
+fn a_command_does_not_wait_when_the_newest_copy_of_an_old_main_machine_is_here() {
     let (machines, _live) = Machines::joined();
     let Machines { hub, mac, mini } = &machines;
+    hub.forget_times_of_copies();
     let list = &["item", "list"][..];
     // The first one may have to wait until it is clear that nothing has changed.
     mini.ok(list);
