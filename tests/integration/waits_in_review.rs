@@ -176,6 +176,48 @@ fn every_command_says_that_an_agent_waits_in_review() {
     }
 }
 
+/// The warning of `item archive` names the column, as the board shows it.
+#[test]
+fn archiving_an_item_in_review_warns_with_its_column() {
+    for (waiting, expected) in [(false, "review"), (true, "blocked")] {
+        let reviewed = Reviewed::by("developer");
+        if waiting {
+            reviewed.agent_is("blocked");
+        }
+        let output = reviewed.board.run(&["item", "archive", "S-1"]);
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr,
+            format!("warning: S-1 was {expected}; archiving removes it from sprint stats\n")
+        );
+    }
+}
+
+/// `item refine --json` prints the item as `item show --json` does, with the column as status.
+#[test]
+fn refine_json_shows_the_column_of_an_item_that_waits() {
+    let reviewed = Reviewed::by("developer");
+    reviewed.agent_is("blocked");
+    let file = reviewed.board.temp.path().join("refine.json");
+    fs::write(&file, r#"{"points":3}"#).expect("write refinement");
+    let refined = reviewed.json(&[
+        "item",
+        "refine",
+        "S-1",
+        "--from",
+        file.to_str().expect("path"),
+        "--apply",
+    ]);
+    assert_eq!(refined["applied"], true, "{refined}");
+    let shown = reviewed.board.show()["item"].clone();
+    assert_eq!(refined["item"]["status"], shown["status"], "{refined}");
+    assert_eq!(refined["item"]["status"], "blocked", "{refined}");
+    assert_eq!(refined["item"]["blocked_by"], "agent", "{refined}");
+    assert_eq!(refined["item"]["waiting"]["role"], "developer", "{refined}");
+    assert_eq!(refined["item"]["waiting"], shown["waiting"], "{refined}");
+}
+
 /// The agent had an answer before anybody has seen it at work again.
 #[test]
 fn a_result_counts_while_the_item_is_in_blocked() {

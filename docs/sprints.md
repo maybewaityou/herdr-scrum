@@ -206,7 +206,8 @@ a `dor_bypassed` event.
 `item refine KEY` asks the sprint planner's headless backend (read-only) to
 complete the acceptance criteria, estimate the points, judge the
 [difficulty](commands.md#difficulty) and, when the item is too large, propose a split. It shows the proposal and asks before writing
-(`--apply` writes without asking; `--json` prints it for review). The question is on
+(`--apply` writes without asking; `--json` prints it for review, and after `--apply` its
+`item` is what `item show --json` prints). The question is on
 stderr, so you can still answer it with `| tee proposal.txt`; without a
 terminal nothing is asked or written. Accepted acceptance criteria, points and difficulty
 replace the item's, a suggested description only fills a missing one, and split

@@ -407,7 +407,9 @@ remain, but it is hidden from lists, the board, standup and exports. Archiving
 also releases any managed Herdr tab/badges and clears the link, so an agent
 does not keep running unnoticed. Archiving an in-flight item (Ready, In
 Progress, Blocked or Review) prints a warning, because it leaves sprint
-accounting. `item unarchive` makes it visible again.
+accounting. The warning names the
+[column](working-with-agents.md#when-an-agent-waits-for-you-in-review) the item is in, so
+an item that waits in Review is called Blocked. `item unarchive` makes it visible again.
 Archived items are still returned by `item show`, included in `backup`, and
 excluded from `item list --ready`. Boards archive the same way: an archived
 board is skipped by repository auto-resolution (use `--board <slug>` or

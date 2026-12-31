@@ -867,6 +867,8 @@ has an answer, has stopped or has exited:
   working)`, with `waiting` set to the role in `--json`. The events are `agent_waiting` and
   `agent_wait_over`.
 - Backups and `export --format json` have the status itself, which is `review`.
+- `item archive` warns that the item was `blocked`, and `item refine --json` has the item in
+  `item` as `item show --json` does, with `status` `blocked` and `waiting`.
 
 ## Sprint commands
 
