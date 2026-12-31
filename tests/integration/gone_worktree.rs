@@ -136,13 +136,27 @@ fn is_refusal(said: &str) -> bool {
 }
 
 /// The warning after the directory of a worktree was deleted and it was created again.
+///
+/// Git reports resolved paths, so on systems where the temporary directory has a symbolic
+/// link in its path, the warning may name another spelling of `path`.
 fn assert_recreated_warning(said: &str, key: &str, path: &Path) {
-    let expected = format!(
-        "{key}: the directory of its worktree {} was deleted; the worktree was created again at \
-         the same place, and uncommitted changes that were in it are gone",
-        path.display()
-    );
-    assert!(said.contains(&expected), "{said}");
+    let prefix = format!("{key}: the directory of its worktree ");
+    let suffix = " was deleted; the worktree was created again at the same place, and \
+                  uncommitted changes that were in it are gone";
+    let at = said
+        .find(&prefix)
+        .unwrap_or_else(|| panic!("no warning in: {said}"));
+    let rest = &said[at + prefix.len()..];
+    let (shown, _) = rest
+        .split_once(suffix)
+        .unwrap_or_else(|| panic!("incomplete warning: {said}"));
+    let shown = Path::new(shown);
+    let same = shown == path
+        || match (std::fs::canonicalize(shown), std::fs::canonicalize(path)) {
+            (Ok(shown), Ok(path)) => shown == path,
+            _ => false,
+        };
+    assert!(same, "{shown:?} is not {}: {said}", path.display());
 }
 
 /// The command between the backticks that `said` gives.
@@ -431,12 +445,22 @@ fn a_deleted_worktree_is_created_again_on_restart() {
     assert_eq!(git(&item.checkout, &["rev-parse", "HEAD"]), item.commit);
     assert!(!item.checkout.join("draft").exists());
     let log = fs::read_to_string(&board.log).expect("log");
-    let open = format!(
-        "worktree open --cwd {} --path {}",
-        board.project.display(),
-        item.checkout.display()
+    let open = log
+        .lines()
+        .find(|line| line.starts_with("worktree open "))
+        .unwrap_or_else(|| panic!("no worktree open in: {log}"));
+    let project = canonical(&board.project);
+    assert!(
+        open.contains(&format!(" --cwd {} ", project.display())),
+        "{log}"
     );
-    assert!(log.contains(&open), "{log}");
+    let path = item.checkout.display().to_string();
+    let resolved = canonical(&item.checkout).display().to_string();
+    assert!(
+        open.contains(&format!(" --path {path} "))
+            || open.contains(&format!(" --path {resolved} ")),
+        "{log}"
+    );
 }
 
 #[test]
@@ -484,7 +508,10 @@ fn a_deleted_worktree_is_created_again_for_a_reviewer() {
 fn a_locked_deleted_worktree_is_not_cleared() {
     let item = Item::started("block", "");
     let board = &item.board;
-    let path = item.checkout.to_str().expect("UTF-8").to_string();
+    let path = canonical(&item.checkout)
+        .to_str()
+        .expect("UTF-8")
+        .to_string();
     item.lose_worktree(Lost::Deleted);
     git(
         &board.project,
@@ -529,7 +556,7 @@ fn only_the_registration_of_the_deleted_worktree_is_cleared() {
     let item = Item::started("block", "");
     let board = &item.board;
     // Another worktree on record, whose directory is gone as well, stays on record.
-    let other = board.temp.path().join("other-worktree");
+    let other = canonical(board.temp.path()).join("other-worktree");
     let other_text = other.to_str().expect("UTF-8");
     git(
         &board.project,
@@ -575,7 +602,10 @@ fn a_worktree_on_another_branch_is_left_as_it_is() {
             "{kind}: {error}"
         );
         let command = command_in(&error);
-        let quoted = moved.display().to_string().replace('\'', r"'\''");
+        let quoted = canonical(&moved)
+            .display()
+            .to_string()
+            .replace('\'', r"'\''");
         assert_eq!(
             command,
             format!("git -C '{quoted}' switch 'scrum/demo/s-1'"),

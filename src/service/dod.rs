@@ -680,7 +680,7 @@ mod tests {
         // The command has to work in a shell.
         let odd = temp.path().join("it's odd");
         std::fs::rename(&repo, &odd).expect("rename");
-        let repo = odd;
+        let repo = std::fs::canonicalize(&odd).expect("canonical");
         let (_, board, item) = work_item();
         let board = Board {
             repo_root: Some(repo.display().to_string()),
@@ -767,7 +767,11 @@ mod tests {
             .expect("a checkout");
 
         // The directory is there, but another branch or a detached HEAD is checked out.
-        let elsewhere = temp.path().join("wt 'odd'").join("scrum-demo-s-1");
+        let elsewhere = repo
+            .parent()
+            .expect("parent")
+            .join("wt 'odd'")
+            .join("scrum-demo-s-1");
         std::fs::create_dir_all(elsewhere.parent().expect("parent")).expect("mkdir");
         let elsewhere_text = elsewhere.display().to_string();
         git_ok(&repo, &["worktree", "move", &path, &elsewhere_text]);

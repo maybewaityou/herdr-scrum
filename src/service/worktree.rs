@@ -763,10 +763,13 @@ locked
     #[test]
     fn recreating_one_deleted_worktree_leaves_the_others_on_record() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let repo = dir.path().join("repo");
+        // Git reports resolved paths; start from the resolved directory on systems where
+        // the temporary directory has a symbolic link in its path.
+        let root = std::fs::canonicalize(dir.path()).expect("canonical");
+        let repo = root.join("repo");
         repository(&repo);
-        let mine = dir.path().join("scrum-demo-s-1");
-        let other = dir.path().join("other");
+        let mine = root.join("scrum-demo-s-1");
+        let other = root.join("other");
         git(
             &repo,
             &["worktree", "add", "-q", "-b", "scrum/demo/s-1", path(&mine)],
@@ -787,8 +790,8 @@ locked
         };
         assert_eq!(listed, mine);
         assert_eq!(locked, None);
-        let warning =
-            recreate_deleted_worktree(&repo, "scrum/demo/s-1", &mine, "S-1", locked).expect("back");
+        let warning = recreate_deleted_worktree(&repo, "scrum/demo/s-1", &listed, "S-1", locked)
+            .expect("back");
         let warning = warning.to_string();
         assert!(
             warning.contains("S-1: the directory of its worktree"),
@@ -813,9 +816,10 @@ locked
     #[test]
     fn a_locked_deleted_worktree_stays_and_says_why() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let repo = dir.path().join("repo");
+        let root = std::fs::canonicalize(dir.path()).expect("canonical");
+        let repo = root.join("repo");
         repository(&repo);
-        let worktree = dir.path().join("scrum-demo-s-1");
+        let worktree = root.join("scrum-demo-s-1");
         git(
             &repo,
             &[
@@ -832,12 +836,16 @@ locked
             &repo,
             &["worktree", "lock", "--reason", "on usb", path(&worktree)],
         );
-        let BranchCheckout::Deleted { locked, .. } = branch_checkout(&repo, "scrum/demo/s-1")
+        let BranchCheckout::Deleted {
+            path: listed,
+            locked,
+        } = branch_checkout(&repo, "scrum/demo/s-1")
         else {
             panic!("its worktree is on record");
         };
+        assert_eq!(listed, worktree);
         assert_eq!(locked.as_deref(), Some("on usb"));
-        let error = recreate_deleted_worktree(&repo, "scrum/demo/s-1", &worktree, "S-1", locked)
+        let error = recreate_deleted_worktree(&repo, "scrum/demo/s-1", &listed, "S-1", locked)
             .expect_err("locked");
         let Refusal::WorktreeLocked {
             path: locked_path,
@@ -861,16 +869,18 @@ locked
 
         // Without a reason the message says so in its own words.
         git(&repo, &["worktree", "unlock", path(&worktree)]);
-        recreate_deleted_worktree(&repo, "scrum/demo/s-1", &worktree, "S-1", None)
-            .expect("unlocked");
+        recreate_deleted_worktree(&repo, "scrum/demo/s-1", &listed, "S-1", None).expect("unlocked");
         std::fs::remove_dir_all(&worktree).expect("delete again");
         git(&repo, &["worktree", "lock", path(&worktree)]);
-        let BranchCheckout::Deleted { locked, .. } = branch_checkout(&repo, "scrum/demo/s-1")
+        let BranchCheckout::Deleted {
+            path: listed,
+            locked,
+        } = branch_checkout(&repo, "scrum/demo/s-1")
         else {
             panic!("its worktree is on record");
         };
         assert_eq!(locked.as_deref(), Some(""));
-        let error = recreate_deleted_worktree(&repo, "scrum/demo/s-1", &worktree, "S-1", locked)
+        let error = recreate_deleted_worktree(&repo, "scrum/demo/s-1", &listed, "S-1", locked)
             .expect_err("locked");
         assert!(
             error
