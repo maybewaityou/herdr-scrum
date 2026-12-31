@@ -14,10 +14,12 @@ use super::saved_progress::report_replaces_progress;
 use super::sent_progress::progress_is_reported;
 use super::transitions::move_in_tx;
 use super::turns::{mark_known, mark_own};
+use super::waiting::developer_waits;
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::ReceivedStep;
 use crate::domain::{
-    Completion, DodCheckResult, EventKind, FollowUpSource, Item, NewMessage, Status, event_note,
+    AgentStatus, Completion, DodCheckResult, EventKind, FollowUpSource, Item, NewMessage, Status,
+    event_note,
 };
 
 /// What a Completion Report says. A summary alone is one as well.
@@ -89,6 +91,9 @@ fn record_report(
     if item.status != Status::Review {
         let (board_id, kind) = (item.board_id, EventKind::Moved);
         move_in_tx(tx, board_id, &item.key, Status::Review, kind)?;
+    } else if by_agent {
+        // It may have needed approval for this, and got as far as running the command.
+        developer_waits(tx, item, false, AgentStatus::Working.as_str(), None)?;
     }
     // Whoever accepted it did not know of this report.
     if leave_queue(tx, item.id, event_note::REPORTED_AGAIN)? {

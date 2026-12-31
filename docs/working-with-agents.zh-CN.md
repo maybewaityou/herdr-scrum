@@ -204,7 +204,7 @@ Agent 在[另一台机器上](machines.zh-CN.md#给那里的-agent-发消息)工
 
 ## 跳到工作项的 Agent
 
-`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里、在[另一台机器](machines.zh-CN.md#查看那里的工作)上。在[已加入的看板](machines.zh-CN.md#在另一台机器上打开看板)上,派发到这台电脑的工作项会跳到这里的 Agent;其他工作项会说明它的 Agent 在哪台机器上,不使用副本里的 Herdr 编号。
+`item focus`(TUI 中按 `f`)跳到正在处理工作项的地方:合并进行中时是收尾 Agent,审核进行中时是审核 Agent,否则是实现 Agent;有 Agent [启动时要你确认](#agent-启动时要你确认)时,先跳到它那里;其次是[在 Review 里等你](#agent-在-review-里等你)的 Agent。该 Agent 不在运行时,依次跳到它所在的标签页和工作区;工作区也已关闭但 worktree 还在时,重新打开 worktree。没有地方可跳时会说明原因,例如工作项还没有启动,worktree 已在合并后删除,或 Agent 在[另一个 Herdr 会话](#多个-herdr-会话)里、在[另一台机器](machines.zh-CN.md#查看那里的工作)上。在[已加入的看板](machines.zh-CN.md#在另一台机器上打开看板)上,派发到这台电脑的工作项会跳到这里的 Agent;其他工作项会说明它的 Agent 在哪台机器上,不使用副本里的 Herdr 编号。
 
 ## 工作项怎样跟随 Agent
 
@@ -217,6 +217,16 @@ Agent 在后台启动 [`item check`](review-and-merge.zh-CN.md#item-check),结�
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
 
 工作项的 Agent 也可能在[另一台机器](machines.zh-CN.md#agent-在另一台机器上工作时)上。这时由那台机器说明它的状态,主机上的 `sync` 不会改动这个工作项。
+
+### Agent 在 Review 里等你
+
+Review 里的工作项可能有还在工作的实现 Agent、审核者和收尾 Agent。其中任何一个停下来等你(Waiting for Approval)时,工作项就出现在 Blocked 列,和 In Progress 的一样。卡片写明是哪种 Agent 在等、按哪个键跳过去,例如 `⚠ 等你确认：审核者（f）`。有几个同时在等时,写等得最久的那个。
+
+你回答以后,工作项回到 Review,从原来的地方接着做:校验、审核、你的接受和它在[合并队列](review-and-merge.zh-CN.md#一次只合并一项)里的位置都和之前一样。Agent 停下或退出时也这样;工作项还在 Blocked 时,Agent 直接交出结果也照样算数。Review 里能做的操作这期间都能做,例如取消审核或合并。
+
+`u` 和 `item unblock` 在这里只说明 Agent 在哪里,因为只有回答才能让它继续。你或 Agent 写明原因阻塞工作项是另一回事:工作项会离开 Review,一直是 Blocked,直到有人解除。
+
+`item list --status blocked`、`item show` 和 `standup` 都把这样的工作项算作受阻,`item list --status review` 里没有它。加 `--json` 时,`waiting` 写明是哪个 Agent。
 
 ## Agent 做到了第几步
 

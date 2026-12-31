@@ -697,7 +697,10 @@ fn work_that_takes_minutes_does_not_hold_up_other_items() {
     let [other, another] = others;
     let mut expected = vec![first, other, another];
     assert_eq!(pair.effects(), expected);
-    assert!(took < Duration::from_secs(30), "{took:?}");
+    // The work of S-1 sleeps for five minutes. A step that waited for it would not end in
+    // 120 seconds. A busy computer may take a while for these two steps, but not that long:
+    // this limit only keeps a step that waits for the work from holding up the test.
+    assert!(took < Duration::from_secs(120), "{took:?}");
 
     let mut work = slow.begun.lock().unwrap().remove("S-1").expect("a process");
     assert!(

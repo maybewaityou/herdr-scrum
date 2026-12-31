@@ -276,6 +276,10 @@ than four times that long after it began, so that copies never fill a slow conne
 live connection, the background timer sends changes once a minute. The board and the commands never
 wait for that.
 
+As long as somebody looks and nothing has changed, this computer confirms about every two seconds
+that the last copy is still the newest. That is one short request for each board, and less often if
+many are open at once.
+
 **For a machine with a slow connection.** The hub keeps a copy for 5 minutes after there is a
 newer one. So the machine can finish the one that it is getting, and then goes on with the newest,
 without those in between. A hub from before that deletes the older copy at once. For the sake of
@@ -371,10 +375,10 @@ background timer, a change takes a minute or two. If this computer runs neither,
 `not updated`. In both cases the status line says what to run.
 
 **How new it is for commands.** The board need not be open: a command that reads the board, and
-`boards`, ask the hub first. If nobody has looked from this computer in the last two and a half
-minutes, the main machine only makes a new copy now, and the command waits for that, for 3 seconds
-at most. After that, commands do not wait. On the standard error they say whether you see the
-latest:
+`boards`, ask the hub first. Then they wait until the main machine has looked at its board after
+that, and has sent a new copy or confirmed the last one. It does so about every two seconds, so
+each command takes about that much longer, and 3 seconds at most. On the standard error they say
+whether you see the latest, which has every change from before the command:
 
 ```text
 note: this is board demo of mac, up to date: nothing has changed there since 14:02 (3m ago); it can only be changed there
@@ -387,10 +391,14 @@ note: this is board demo of mac only as of 14:02 (3m ago); it can only be change
 warning: there may be newer changes: mac has been offline for 5m
 ```
 
-Nobody waits for a main machine that is offline or a hub that is out of reach. If the network is
-slow, a command takes 3 seconds longer at most. A change that was made in the last few seconds may
-still be missing. On a main machine without a live connection it takes up to a minute, and the
-warning says so. Commands on your own boards never ask the hub.
+Nobody waits for a main machine that is offline or a hub that is out of reach. A main machine that
+is busy may take longer than 3 seconds; run the command again then. One without a live connection
+only looks once a minute, and the warning says so. Commands on your own boards never ask the hub.
+
+If the main machine or the hub is from before copies were confirmed, a command takes a copy for the
+newest once 3 seconds have passed without another one, and does not wait if somebody has looked
+from this computer in the last two and a half minutes. That can be wrong while the main machine is
+busy, so [update](updating.md) both.
 
 **When nothing new arrives.** The board goes on showing the last copy, and says from when it
 is. If the main machine is offline, or the hub is out of reach, it catches up by itself later. A
@@ -473,12 +481,15 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
   attempt removes it when no process uses it any more, without waiting for `git gc`. Other
   directories stay.
 
-**If Git gets stuck** while the branch is locked for this, it is stopped after 10 seconds, and
-nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a minute later.
-The files are put back only if the branch is still where it was. If it has got the new commits
-after all, the new files stay, also if you have already committed something on top of them. If the
-branch is anywhere else, they stay as well, and the reason says where it is and which commit the
-files are from.
+**If Git gets stuck** while the branch is locked for this, it is given up after 10 seconds.
+`hub follow` and `hub status` say so, and it is tried again a minute later. Git is then told to
+end. A Git that still holds the lock on the branch gets up to 60 more seconds to remove its
+locks, because a busy computer may not get to that at once, and is killed only after that. If it
+has to be killed then, its lock on the branch is removed when it still holds the new commit. So
+nothing stays locked. The files are put back only if the branch is still where it was. If it has
+got the new commits after all, the new files stay, also if you have already committed something
+on top of them. If the branch is anywhere else, they stay as well, and the reason says where it
+is and which commit the files are from.
 
 An attempt can also take long because it waits for a merge in the same repository, or because
 Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub status` names its

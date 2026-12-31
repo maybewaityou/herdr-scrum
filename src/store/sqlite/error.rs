@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use crate::domain::{
-    AutoReview, DomainError, MAX_SPRINT_DAYS, Message, SprintState, Status, TransitionError,
+    AgentRole, AutoReview, DomainError, MAX_SPRINT_DAYS, Message, SprintState, Status,
+    TransitionError,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -232,6 +233,13 @@ pub enum StoreError {
 
     #[error("item must be Blocked before unblocking (currently {0})")]
     ItemNotBlocked(Status),
+
+    /// The item is in the Blocked column, but its status is Review.
+    #[error(
+        "{key} goes on by itself once its {} has an answer; `item focus {key}` takes you there",
+        .role.label()
+    )]
+    AgentWaits { key: String, role: AgentRole },
 
     #[error("{key} is {}; steps can only be reported while an item is In Progress", .status.label())]
     StepsOutsideInProgress { key: String, status: Status },

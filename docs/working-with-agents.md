@@ -442,7 +442,8 @@ Both event kinds appear in the TUI details overlay and `item show --json`.
 the Finalizer while a merge is under way, to the Reviewer during a review, and
 otherwise to the Developer Agent. An agent that
 [has a question at its start](#when-an-agent-asks-something-at-its-start) comes
-before all of them. If the agent is not running, it goes to the tab the agent was
+before all of them, and then one that [waits for you in
+Review](#when-an-agent-waits-for-you-in-review). If the agent is not running, it goes to the tab the agent was
 in, then to its workspace. If the workspace is closed as well but the item's
 worktree still exists, the worktree is opened again. When there is nowhere to go,
 the message says why: the item has not been started, for example, its worktree
@@ -485,6 +486,26 @@ Approval at that moment, the item becomes Blocked and the command says so.
 The agent of an item can also be on [another
 machine](machines.md#while-an-agent-works-on-another-machine). That machine then says how it is,
 and `sync` on the main machine leaves the item alone.
+
+### When an agent waits for you in Review
+
+An item in Review can have a Developer Agent that is still at work, a Reviewer and a
+finalizer. As soon as one of them is Waiting for Approval, the item is in Blocked, like one
+in progress. The card says which of them it is and which key leads there, such as `⚠ Reviewer
+waits for you: f`. If several wait, it names the one that has waited for the longest.
+
+Once you have answered, the item is back in Review and goes on from there: its checks, the
+review, your acceptance and its place in the [merge
+queue](review-and-merge.md#one-merge-at-a-time) are as they were. It is the same if the agent
+stops or exits, and if it hands in its result while the item is in Blocked. What Review
+allows works all the time, such as cancelling the review or the merge.
+
+`u` and `item unblock` do nothing here except to say where the agent is, because only an
+answer helps it. If you or an agent block the item with a reason, that is something else: it
+leaves Review and stays Blocked until somebody takes that back.
+
+`item list --status blocked`, `item show` and `standup` have such an item among the blocked
+ones, and `item list --status review` lacks it. With `--json`, `waiting` names the agent.
 
 ## How far an agent is
 

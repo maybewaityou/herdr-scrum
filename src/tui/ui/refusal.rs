@@ -189,6 +189,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::FollowUpNotFound(_)
         | StoreError::FollowUpFiled { .. }
         | StoreError::ItemNotBlocked(_)
+        | StoreError::AgentWaits { .. }
         | StoreError::StepsOutsideInProgress { .. }
         | StoreError::ItemNotPlannable(_)
         | StoreError::NoItemsToMove

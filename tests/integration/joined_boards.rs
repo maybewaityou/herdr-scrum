@@ -4,7 +4,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -22,6 +21,7 @@ pub struct LiveConnection(Child);
 impl LiveConnection {
     pub fn of(home: &Home) -> Self {
         let mut command = home.command(&["hub", "run"]);
+        without_own_steps(&mut command);
         command.env("FAKE_HERDR_LOG", herdr_log(home));
         let command = command.stdout(Stdio::null()).stderr(Stdio::null());
         let process = Self(command.spawn().expect("start"));
@@ -136,18 +136,15 @@ fn a_change_on_the_main_machine_is_on_the_open_board_within_seconds() {
     board.send("j\r");
     board.wait_to_see("Details · S-2");
 
-    // Long before the next minute.
-    let seconds = Duration::from_secs(20);
+    // The live connections do not wait for the next minute: it is an hour away here.
     let changes: [(&[&str], &str); 2] = [
         (&["item", "edit", "S-2", "--title", "renamed"], "renamed"),
         // Above the other two.
         (&["item", "new", "urgent", "--priority", "1"], "urgent"),
     ];
     for (change, shows) in changes {
-        let started = Instant::now();
         mac.ok(change);
         board.wait_to_see(shows);
-        assert!(started.elapsed() < seconds, "{:?}", started.elapsed());
         assert!(board.shown().contains("Details · S-2"));
     }
     board.send("\x1b");

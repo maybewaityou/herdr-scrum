@@ -10,7 +10,7 @@ use super::start::{item_label, worktree_branch};
 use crate::config::session_name;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
-    Board, FinalizeState, Item, ItemFinalize, ItemReview, JoinedBoard, Message, Status,
+    AgentRole, Board, FinalizeState, Item, ItemFinalize, ItemReview, JoinedBoard, Message, Status,
 };
 use crate::herdr::client::HerdrError;
 use crate::herdr::{Herdr, WorktreeEntry};
@@ -203,10 +203,14 @@ struct Seat {
 }
 
 impl Seat {
-    /// The Finalizer or Reviewer while its round is under way, otherwise the
-    /// Developer Agent. Only that one can be on another Machine.
+    /// The one that is Waiting for Approval, if the item is in Review. Otherwise the Finalizer or
+    /// Reviewer while its round is under way, or else the Developer Agent. Only that one can be
+    /// on another Machine.
     fn of(store: &Store, item: &Item) -> Result<Self, FocusError> {
+        let waiting = item.agent_wait().map(|wait| wait.role);
+        let is_wanted = |role| waiting.is_none_or(|waiting| waiting == role);
         let finalize = store.current_finalize(item.id)?;
+        let finalize = finalize.filter(|_| is_wanted(AgentRole::Finalizer));
         if let Some(finalize) = finalize.filter(ItemFinalize::is_pending) {
             return Ok(Self {
                 agent: Some(finalize.agent),
@@ -216,6 +220,7 @@ impl Seat {
             });
         }
         let review = store.current_review(item.id)?;
+        let review = review.filter(|_| is_wanted(AgentRole::Reviewer));
         if let Some(review) = review.filter(ItemReview::is_pending) {
             return Ok(Self {
                 agent: Some(review.reviewer_agent),
@@ -301,10 +306,11 @@ fn focus_on_copy(
     copy: &CopyHere<'_>,
 ) -> Result<Focused, FocusError> {
     let main_machine = copy.joined.main_machine.clone();
-    if let Some(finalize) = store
-        .current_finalize(item.id)?
-        .filter(ItemFinalize::is_pending)
-    {
+    let waiting = item.agent_wait().map(|wait| wait.role);
+    let is_wanted = |role| waiting.is_none_or(|waiting| waiting == role);
+    let finalize = store.current_finalize(item.id)?;
+    let finalize = finalize.filter(|_| is_wanted(AgentRole::Finalizer));
+    if let Some(finalize) = finalize.filter(ItemFinalize::is_pending) {
         return Err(Nowhere::AtMachine {
             key: item.key.clone(),
             machine: main_machine,
@@ -312,10 +318,9 @@ fn focus_on_copy(
         }
         .into());
     }
-    if let Some(review) = store
-        .current_review(item.id)?
-        .filter(ItemReview::is_pending)
-    {
+    let review = store.current_review(item.id)?;
+    let review = review.filter(|_| is_wanted(AgentRole::Reviewer));
+    if let Some(review) = review.filter(ItemReview::is_pending) {
         return Err(Nowhere::AtMachine {
             key: item.key.clone(),
             machine: main_machine,
