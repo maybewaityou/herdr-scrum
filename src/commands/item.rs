@@ -582,7 +582,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let (blocked_by, blocks) = store.dependencies_for_item(board.id, &args.key)?;
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
-    let check_round = check_queue::current_check(&store, item.id)?;
+    let (check_round, acceptance_ahead) = check_queue::current_check(&store, config, item.id)?;
     let auto_review = auto_review::current(&store, config, &board)?.remove(&item.id);
     let finalize = store.current_finalize(item.id)?;
     let queue = chosen_queue(&store, &board, config)?.into_iter();
@@ -618,6 +618,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "criteria": acceptance.criteria().collect::<Vec<_>>(),
             "dod": dod,
             "check_round": check_round,
+            "acceptance_ahead": acceptance_ahead,
             "auto_review": auto_review,
             "automatic_acceptance": automatic_acceptance(&events),
             "finalize": finalize,
@@ -775,7 +776,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         );
     }
 
-    if let Some(round) = &check_round {
+    if let Some(ahead) = acceptance_ahead {
+        println!("  dod checks:  queued to be checked ({ahead} ahead)");
+    } else if let Some(round) = &check_round {
         let state = round.label().trim_start_matches("checks ");
         println!("  dod checks:  {state}{}", in_brackets(round.detail()));
     }
@@ -1064,7 +1067,7 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                     print_recorded(&item.key, &store.follow_ups_of_item(item.id)?);
                 }
             } else {
-                println!("{} moved to {}", item.key, item.status.label());
+                println!("{} moved to {}", item.key, item.column().label());
             }
         }
     }
@@ -1281,7 +1284,7 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);
     } else {
-        let (status, agent) = (outcome.item.status.label(), &outcome.agent);
+        let (status, agent) = (outcome.item.column().label(), &outcome.agent);
         match (&outcome.started, &outcome.machine) {
             (_, Some(machine)) => {
                 println!("{key} is {status} again; {machine} gets the reason and goes on with it");

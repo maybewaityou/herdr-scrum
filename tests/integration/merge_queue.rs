@@ -17,8 +17,8 @@ const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n
 const ACCEPT: &str = "[review]\nauto_done = true\n";
 
 /// A board with items in Review, each of which has a commit in a Worktree of its own.
-struct Queue {
-    board: Board,
+pub struct Queue {
+    pub board: Board,
     items: usize,
 }
 
@@ -67,7 +67,7 @@ impl Queue {
     }
 
     /// Accepted by a human one after the other.
-    fn accepted(items: usize, config: &str) -> Self {
+    pub fn accepted(items: usize, config: &str) -> Self {
         let queue = Self::new(items, config);
         for at in 1..=items {
             queue.accept(at);
@@ -78,11 +78,11 @@ impl Queue {
         queue
     }
 
-    fn checkout(&self, at: usize) -> PathBuf {
+    pub fn checkout(&self, at: usize) -> PathBuf {
         self.board.temp.path().join(format!("wt-{at}"))
     }
 
-    fn commit(&self, at: usize, file: &str) -> String {
+    pub fn commit(&self, at: usize, file: &str) -> String {
         let checkout = self.checkout(at);
         fs::write(checkout.join(file), "").expect("write");
         git(&checkout, &["add", "."]);
@@ -111,7 +111,7 @@ impl Queue {
     }
 
     /// The token in the last brief of an agent.
-    fn token(&self, agent: &str) -> String {
+    pub fn token(&self, agent: &str) -> String {
         let brief = self.board.prompts(agent).pop().expect("a brief");
         let (_, token) = brief.rsplit_once(" --token ").expect("token");
         token.split_whitespace().next().expect("token").to_string()
@@ -128,12 +128,12 @@ impl Queue {
     }
 
     /// The Finalizer brings the item up to date, as it is told to, and is done with it.
-    fn finish(&self, at: usize) -> String {
+    pub fn finish(&self, at: usize) -> String {
         git(&self.checkout(at), &["merge", "--quiet", "main"]);
         succeeded(self.result(at, "finish").output().expect("finish"))
     }
 
-    fn round(&self, at: usize) -> Value {
+    pub fn round(&self, at: usize) -> Value {
         let show = ["item", "finalize", "show", &format!("S-{at}"), "--json"];
         let shown: Value = serde_json::from_str(&self.board.ok(&show)).expect("valid json");
         shown["current"].clone()
@@ -155,12 +155,12 @@ impl Queue {
     }
 
     /// How the merge of each item stands.
-    fn states(&self) -> Vec<String> {
+    pub fn states(&self) -> Vec<String> {
         let state = |at| self.round(at)["state"].as_str().unwrap_or("-").to_string();
         (1..=self.items).map(state).collect()
     }
 
-    fn events(&self, at: usize, kind: &str) -> Vec<String> {
+    pub fn events(&self, at: usize, kind: &str) -> Vec<String> {
         let shown = self.show(at);
         let events = shown["events"].as_array().expect("events").iter();
         let events = events.filter(|event| event["kind"] == kind);
@@ -180,7 +180,7 @@ impl Queue {
     }
 
     /// The items whose turn a tab was opened for.
-    fn turns(&self) -> Vec<String> {
+    pub fn turns(&self) -> Vec<String> {
         let commands = self.board.tab_commands();
         let turns = commands.iter().filter_map(|command| {
             let (_, turn) = command.split_once(" item finalize continue ")?;
@@ -190,7 +190,7 @@ impl Queue {
     }
 
     /// What Herdr lists: the Developer Agents, and these Finalizers.
-    fn agents(&self, finalizers: &[(usize, &str)]) {
+    pub fn agents(&self, finalizers: &[(usize, &str)]) {
         let mut agents: Vec<(String, String, &str)> = (1..=self.items)
             .map(|at| (format!("dev-{at}"), developer_pane(at), "idle"))
             .collect();
@@ -209,7 +209,7 @@ impl Queue {
     }
 
     /// Every process that may find out about something does so at the same time.
-    fn everybody_syncs(&self) {
+    pub fn everybody_syncs(&self) {
         let start = |args: &[&str]| {
             let mut command = self.board.command(args);
             command.stdout(Stdio::null()).spawn().expect("start a sync")

@@ -701,6 +701,13 @@ impl TestHub {
         state.seen(machine.expect("a machine"), at);
     }
 
+    /// When the Hub last heard from this machine, as it wrote it down.
+    pub fn last_seen_at(&self, name: &str) -> Option<Timestamp> {
+        let state = self.state();
+        let machine = state.machines.iter().find(|other| other.name == name);
+        machine.expect("a machine").last_seen_at
+    }
+
     /// Act as if this machine had just called so many times.
     pub fn has_called(&self, name: &str, times: usize) {
         let mut state = self.state();

@@ -321,7 +321,9 @@ such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-boar
   board you are on. The shortcut in the repository of the new board now brings this pane,
   and in that of the old one it opens another. If two panes show the same board, it takes
   the one in your tab, if there is one.
-- Each board keeps its filter, marks, selection and drafts until you quit.
+- Each board keeps its filter, marks, selection and drafts until you quit. An open form keeps
+  what you typed after the board ends too: the next time the form opens, it goes on from there,
+  until you submit or discard it.
 - A start, merge or message that is under way goes on. The status line says so, such as
   `api: starting S-1`, and then `api: a result waits`. You read the result on the board
   that it belongs to, once you are back there. If you quit before it is done, that is the
@@ -582,8 +584,17 @@ may have arrived without being in the item's history. The planner is stopped, be
 would read its answer.
 
 When its terminal is gone, the board quits by itself within seconds, in the same way: after
-you close the window, SSH loses the connection or the pane disappears. An open editor is told
-to end, and what it has written to the file of an item is saved or [kept](#your-editor) as
-usual. An editor that goes on, for example in a window of its own, keeps its file, and the
-next edit of the item goes on from there. The text of a form that is open in the editor stays
-in `herdr-scrum-text-….md` in the directory for temporary files.
+you close the window, SSH loses the connection or the pane disappears. A SIGTERM, for example
+from `kill`, ends it the same way: it restores the terminal, tidies up as after `q`, and stops
+what belongs to it. An open editor is told to end, and what it has written to the file of an
+item is saved or [kept](#your-editor) as usual. An editor that goes on, for example in a
+window of its own, keeps its file, and the next edit of the item goes on from there. The text
+of a form that is open in the editor stays in `herdr-scrum-text-….md` in the directory for
+temporary files. What you typed into a built-in form is kept in a draft under `unsaved/` and
+is there again the next time that form opens; submitting the form or discarding it with `Esc`
+removes the draft. The same happens when you quit with `q` or `Ctrl-C`.
+
+When the board is stopped with a SIGTSTP, such as `kill -TSTP PID`, it gives
+the terminal back before it stops: the shell gets a normal terminal with the first screen, not
+the board's alternate screen. With `fg`, or a SIGCONT, it takes the terminal again in raw mode
+and draws the board again, also when the window has changed its size in between.

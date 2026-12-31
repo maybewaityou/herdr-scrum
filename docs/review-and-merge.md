@@ -182,9 +182,17 @@ Whoever comes when that many are going on waits for their turn, first come, firs
   check. Each computer goes by its own setting, also for the items that [another
   machine](machines.md#start-an-item-on-another-machine) has given to it. `doctor` shows the limit.
 - While an item waits, its card says `check queue · 2 ahead`, and the details and `item show` say
-  `queued to be checked · 2 ahead`. The number includes the checks that are running. The item stays
-  in its column, and an agent that waits for its checks [has not
+  `queued to be checked · 2 ahead`. The number includes the checks that are running. This also
+  holds while an item waits to be accepted and still has checks to run: `item show` says the same
+  under `dod checks`, and `item show --json` has the number in `acceptance_ahead`, `null` when it
+  does not wait, while `check_round.ahead` is only about a Check Round. The item stays in its
+  column, and an agent that waits for its checks [has not
   stopped](working-with-agents.md#how-an-item-follows-its-agent).
+- With `max_running` greater than 1, a run that waits for a checkout directory that another run
+  uses does not take a place while it waits, so runs in other directories can go on before it.
+  Items that share a checkout (`shared` and `per-item` mode) still take turns on it, and the
+  order is otherwise first come, first served. In `worktree` mode each item has a checkout of
+  its own, so nothing changes there.
 - The time in the queue does not count towards `timeout_secs`.
 - If you press Ctrl-C, or the process that waits or checks is killed, the next one moves up at once.
   Whoever starts again is at the end of the queue, so give an agent's tool a timeout that is long
@@ -388,6 +396,7 @@ because another one was faster.
   result](#when-a-finalizer-stops-without-a-result), [waits for an
   approval](working-with-agents.md#when-an-agent-waits-for-you-in-review) or is gone. It
   can go on later all the same; `finish` then checks for new commits as always.
+  A finalizer that only [waits for its tests](#finalizer-tests) keeps the place.
 - To take an item out of the queue, press `d` on it, then `c` and `y`, or run `item finalize
   cancel`. It stays in Review, and the merge that is under way goes on. `item review cancel`
   does the same for an item that `auto_done` accepted. It does not take back what you
@@ -433,6 +442,26 @@ once](facilitator-and-notifications.md#notifications). It makes no difference wh
   later changes nothing.
 
 A finalizer that has just got its brief is given 20 seconds to begin.
+
+<a id="finalizer-tests"></a>A finalizer that starts its tests in the background and ends its
+turn until they are through has not stopped. The card still says `finalizing`, it is not your
+turn, and the next item does not begin. For the board to know that, the brief has the finalizer
+run each test like this:
+
+```bash
+herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
+```
+
+The command prints and returns what the test does.
+
+- Once the test has ended, the finalizer has a minute to go on. If it is still at rest then, it
+  has stopped. A test whose process was killed, or that ended with the computer, counts as
+  ended.
+- A finalizer that waits for an approval or is gone gives up its place at once, even if a test
+  still runs. A question that it only writes in its tab is noticed when the test has ended.
+- Only what runs like this counts, and an [`item check`](#item-check) of the item. A server that
+  the finalizer or a test leaves running does not keep the queue waiting. A test that takes
+  longer than an hour does not either: you are told as above, and the test itself goes on.
 
 ## Automatic Review
 

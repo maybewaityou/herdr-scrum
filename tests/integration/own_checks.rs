@@ -4,13 +4,13 @@
 use std::fs;
 use std::io::Read;
 use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::agent_event::hook_args;
 use crate::auto_review::{AUTO, Board, CHECKS, PANE, succeeded};
-use crate::common::{list_agent, list_agents, wait_until};
+use crate::common::{list_agent, list_agents, output_within, wait_until};
 
 const REFUSED: &str = "only In Progress and Review items can be checked";
 
@@ -500,6 +500,10 @@ fn the_event_hook_comes_back_after_the_checks() {
         });
         let mut hook = board.command(&args);
         hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+        // The hook's own wait is what the stored time says. With an hour's grace and a check
+        // that ended 3598 seconds ago there are only seconds left, while a program that waited
+        // the whole grace from now would take an hour.
+        hook.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "3600000");
         hook.stdout(Stdio::piped());
         hook
     };
@@ -512,6 +516,7 @@ fn the_event_hook_comes_back_after_the_checks() {
     let before = calls();
     let mut waiting = hook(&slow.board).spawn().expect("start the hook");
     wait_until("the hook reads the agents", || calls() > before);
+    // The hook must still be waiting; a busy machine only keeps it waiting longer.
     std::thread::sleep(Duration::from_millis(500));
     let ended = waiting.try_wait().expect("ask for its end");
     assert!(ended.is_none(), "it did not wait: {ended:?}");
@@ -520,11 +525,12 @@ fn the_event_hook_comes_back_after_the_checks() {
     assert_eq!(state(&slow.board), in_progress());
 
     succeeded(slow.end());
-    slow.board.age("item_check", "finished_at", 58);
-    let started = Instant::now();
-    let said = succeeded(hook(&slow.board).output().expect("run the hook"));
+    slow.board.age("item_check", "finished_at", 3598);
+    let said = succeeded(output_within(
+        hook(&slow.board),
+        "the hook after the checks",
+    ));
     assert!(said.contains("S-1: In Progress -> Review"), "{said}");
-    assert!(started.elapsed() < Duration::from_secs(30), "in full");
     assert_eq!(state(&slow.board), in_review_for_the_human());
 }
 

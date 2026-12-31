@@ -3,13 +3,16 @@
 //! and the others wait for their turn.
 //!
 //! Each run takes a number, and until it is over it has a lock on a file with that number in its
-//! name. Its turn has come once fewer runs than the limit are before it. The system releases the
-//! lock with the process, however that ends, so one that was killed is in nobody's way. The
-//! database cannot tell who is there: after a restart of the computer, it would go on for ever.
+//! name. The file names the checkout directory the run uses. Its turn has come once fewer runs
+//! than the limit are before it. With a limit of more than one, a run that would wait for a
+//! checkout directory that another run ahead of it uses does not take a place while it waits, so
+//! runs for other directories can go on. The system releases the lock with the process, however
+//! that ends, so one that was killed is in nobody's way. The database cannot tell who is there:
+//! after a restart of the computer, it would go on for ever.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -69,8 +72,10 @@ pub struct Turn {
     _place: Option<Place>,
 }
 
-/// Wait until it is the turn of `runner`. Whoever needs the checkout for itself as well has to
-/// ask for that afterwards: another run may wait for the checkout while it is its turn.
+/// Wait until it is the turn of `runner`. `checkout` is the directory the checks run in, if they
+/// need one: with a limit of more than one, a run that waits for one that another run ahead of it
+/// uses takes no place meanwhile. Whoever needs the lock on the checkout for itself as well has
+/// to ask for that afterwards.
 ///
 /// `say` hears how many runs are before this one, at first and whenever that has changed.
 /// `None` as soon as `is_wanted` says that nobody waits for the result any more.
@@ -78,13 +83,14 @@ pub(super) fn take_turn(
     store: &Store,
     config: &Config,
     runner: Runner,
+    checkout: Option<&Path>,
     is_wanted: &mut dyn FnMut() -> bool,
     say: &mut dyn FnMut(u32),
 ) -> anyhow::Result<Option<Turn>> {
     let (Some(limit), Some(directory)) = (config.max_running_checks(), directory(store)) else {
         return Ok(Some(Turn::default()));
     };
-    wait(&directory, limit, runner, is_wanted, say)
+    wait(&directory, limit, runner, checkout, is_wanted, say)
         .with_context(|| format!("wait in the check queue in {}", directory.display()))
 }
 
@@ -97,22 +103,23 @@ fn wait(
     directory: &Path,
     limit: u32,
     runner: Runner,
+    checkout: Option<&Path>,
     is_wanted: &mut dyn FnMut() -> bool,
     say: &mut dyn FnMut(u32),
 ) -> io::Result<Option<Turn>> {
-    let place = Place::take(directory, runner)?;
+    let place = Place::take(directory, runner, checkout)?;
     let mut said = None;
     loop {
-        let ahead = place.ahead()?;
-        if ahead < limit {
+        let standing = place.standing(limit)?;
+        if !standing.blocked && standing.ahead < limit {
             let turn = Turn {
                 _place: Some(place),
             };
             return Ok(Some(turn));
         }
-        if said != Some(ahead) {
-            say(ahead);
-            said = Some(ahead);
+        if said != Some(standing.ahead) {
+            say(standing.ahead);
+            said = Some(standing.ahead);
         }
         if !is_wanted() {
             return Ok(None);
@@ -121,16 +128,25 @@ fn wait(
     }
 }
 
+/// Where one run stands in the Check Queue at a moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Standing {
+    /// How many runs come before it that are not themselves waiting for the checkout of one
+    /// before them.
+    ahead: u32,
+    /// Whether an earlier run uses the same checkout directory.
+    blocked: bool,
+}
+
 #[derive(Debug)]
 struct Place {
     path: PathBuf,
-    number: u64,
     _lock: FileLock,
 }
 
 impl Place {
     /// The one behind all others.
-    fn take(directory: &Path, runner: Runner) -> io::Result<Self> {
+    fn take(directory: &Path, runner: Runner, checkout: Option<&Path>) -> io::Result<Self> {
         fs::create_dir_all(directory)?;
         let numbers = File::create(directory.join(NUMBERS))?;
         // Until the end, so that nobody else gets the same number, and so that nobody sees a
@@ -154,24 +170,31 @@ impl Place {
         let number = last + 1;
         let path = directory.join(runner.file_name(number));
         // Locked before it has its name: without a lock, it would look as if its process was gone.
-        let new = NamedTempFile::with_prefix_in("new-", directory)?;
+        let mut new = NamedTempFile::with_prefix_in("new-", directory)?;
+        if let Some(checkout) = checkout {
+            new.as_file_mut()
+                .write_all(checkout.to_string_lossy().as_bytes())?;
+        }
         let lock = FileLock::try_exclusive(new.as_file().try_clone()?)?;
         new.persist_noclobber(&path).map_err(|error| error.error)?;
-        Ok(Self {
-            path,
-            number,
-            _lock: lock,
-        })
+        Ok(Self { path, _lock: lock })
     }
 
-    /// How many runs that came before this one are not over yet.
-    fn ahead(&self) -> io::Result<u32> {
+    /// Where this run stands at this moment, with the limit of the computer.
+    fn standing(&self, limit: u32) -> io::Result<Standing> {
         let directory = self.path.parent().unwrap_or(Path::new("."));
-        let mut ahead = 0;
-        for (number, _, path) in files(directory)? {
-            ahead += u32::from(number < self.number && is_held(&path)?);
-        }
-        Ok(ahead)
+        let entries = live(directory)?;
+        let standings = standings(&entries, limit);
+        let found = entries
+            .iter()
+            .zip(standings)
+            .find(|(entry, _)| entry.path == self.path)
+            .map(|(_, standing)| standing);
+        // Its own file is gone only if somebody else took it for one of a dead process.
+        Ok(found.unwrap_or(Standing {
+            ahead: 0,
+            blocked: false,
+        }))
     }
 }
 
@@ -181,23 +204,91 @@ impl Drop for Place {
     }
 }
 
-/// The files of all runs, also of those whose process is gone, in no particular order.
-fn files(directory: &Path) -> io::Result<Vec<(u64, Runner, PathBuf)>> {
+/// One run that is there: its number, who it is, and the checkout directory it uses.
+#[derive(Debug)]
+struct Entry {
+    number: u64,
+    runner: Runner,
+    path: PathBuf,
+    checkout: Option<PathBuf>,
+}
+
+/// The runs whose process is still there, in the order in which they came.
+fn live(directory: &Path) -> io::Result<Vec<Entry>> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         // Nobody has ever waited here.
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    let mut files = Vec::new();
+    let mut live = Vec::new();
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
-        if let Some((number, runner)) = name.to_str().and_then(Runner::parse) {
-            files.push((number, runner, entry.path()));
+        let Some((number, runner)) = name.to_str().and_then(Runner::parse) else {
+            continue;
+        };
+        let path = entry.path();
+        if !is_held(&path)? {
+            continue;
         }
+        let content = match fs::read(&path) {
+            Ok(content) => content,
+            // It has just ended.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let checkout = String::from_utf8_lossy(&content);
+        let checkout = (!checkout.is_empty()).then(|| PathBuf::from(checkout.as_ref()));
+        live.push(Entry {
+            number,
+            runner,
+            path,
+            checkout,
+        });
     }
-    Ok(files)
+    live.sort_by_key(|entry| entry.number);
+    Ok(live)
+}
+
+/// Where each run stands, in the order in which they came.
+///
+/// With a limit of one, every run that came first is ahead, as it always was. With more, a run
+/// waits for its checkout without taking a place if an earlier run uses the same one, and a run
+/// of another directory may go on before it.
+fn standings(entries: &[Entry], limit: u32) -> Vec<Standing> {
+    if limit <= 1 {
+        return entries
+            .iter()
+            .enumerate()
+            .map(|(index, _)| Standing {
+                ahead: u32::try_from(index).unwrap_or(u32::MAX),
+                blocked: false,
+            })
+            .collect();
+    }
+    let mut standings = Vec::with_capacity(entries.len());
+    let mut claimed: HashSet<&Path> = HashSet::new();
+    let mut ahead = 0u32;
+    let mut going = 0u32;
+    for entry in entries {
+        let blocked = entry
+            .checkout
+            .as_deref()
+            .is_some_and(|checkout| claimed.contains(checkout));
+        standings.push(Standing { ahead, blocked });
+        if blocked {
+            continue;
+        }
+        if going < limit {
+            going += 1;
+            if let Some(checkout) = entry.checkout.as_deref() {
+                claimed.insert(checkout);
+            }
+        }
+        ahead += 1;
+    }
+    standings
 }
 
 /// Whether the process that has made the file exists.
@@ -216,38 +307,41 @@ fn is_held(path: &Path) -> io::Result<bool> {
 
 /// Who is in the Check Queue at one moment, and how many runs are before each.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct CheckQueue(HashMap<Runner, u32>);
+pub struct CheckQueue(HashMap<Runner, Standing>);
 
 impl CheckQueue {
-    pub fn read(store: &Store) -> io::Result<Self> {
+    pub fn read(store: &Store, config: &Config) -> io::Result<Self> {
         let Some(directory) = directory(store) else {
             return Ok(Self::default());
         };
-        let mut files = files(&directory)?;
-        files.sort_by_key(|(number, ..)| *number);
-        let mut ahead = HashMap::new();
-        for (_, runner, path) in files {
-            if is_held(&path)? {
-                ahead.insert(runner, u32::try_from(ahead.len()).unwrap_or(u32::MAX));
-            }
-        }
-        Ok(Self(ahead))
+        let entries = live(&directory)?;
+        let limit = config.max_running_checks().unwrap_or(1);
+        let standings = standings(&entries, limit);
+        let places = entries
+            .into_iter()
+            .zip(standings)
+            .map(|(entry, standing)| (entry.runner, standing))
+            .collect();
+        Ok(Self(places))
     }
 
     /// How many runs are before the one that accepts the item `item_id`, while that waits for
-    /// its turn. Nothing but the limit tells whether it does.
+    /// its turn or for the checkout directory of another run.
     pub fn before_acceptance(&self, config: &Config, item_id: i64) -> Option<u32> {
-        let ahead = *self.0.get(&Runner::Acceptance(item_id))?;
+        let standing = *self.0.get(&Runner::Acceptance(item_id))?;
         let limit = config.max_running_checks()?;
-        (ahead >= limit).then_some(ahead)
+        (standing.blocked || standing.ahead >= limit).then_some(standing.ahead)
     }
 
-    /// Note in `rounds` how many runs are before each one that waits for its turn. Returns
-    /// whether that was something else before.
+    /// Note in `rounds` how many runs are before each one that waits for its turn or its
+    /// checkout directory. Returns whether that was something else before.
     pub fn note_in<'a>(&self, rounds: impl IntoIterator<Item = &'a mut CheckRound>) -> bool {
         let mut has_changed = false;
         for round in rounds {
-            let ahead = self.0.get(&Runner::Round(round.id)).copied();
+            let ahead = self
+                .0
+                .get(&Runner::Round(round.id))
+                .map(|standing| standing.ahead);
             // With nobody before it, it is just about to begin.
             let ahead = ahead.filter(|ahead| round.state == CheckState::Pending && *ahead > 0);
             has_changed |= round.ahead != ahead;
@@ -257,13 +351,18 @@ impl CheckQueue {
     }
 }
 
-/// [`Store::current_check`] with its place in the Check Queue.
-pub fn current_check(store: &Store, item_id: i64) -> anyhow::Result<Option<CheckRound>> {
+/// [`Store::current_check`] with its place in the Check Queue, and how many runs are before an
+/// acceptance of the item that waits there.
+pub fn current_check(
+    store: &Store,
+    config: &Config,
+    item_id: i64,
+) -> anyhow::Result<(Option<CheckRound>, Option<u32>)> {
     let mut round = store.current_check(item_id)?;
-    if round.is_some() {
-        CheckQueue::read(store)?.note_in(&mut round);
-    }
-    Ok(round)
+    let queue = CheckQueue::read(store, config)?;
+    queue.note_in(&mut round);
+    let acceptance = queue.before_acceptance(config, item_id);
+    Ok((round, acceptance))
 }
 
 #[cfg(test)]
@@ -274,11 +373,20 @@ mod tests {
     use crate::service::moves::tests::new_item;
 
     fn take(directory: &Path, round: i64) -> Place {
-        Place::take(directory, Runner::Round(round)).expect("a place")
+        Place::take(directory, Runner::Round(round), None).expect("a place")
     }
 
     fn ahead(place: &Place) -> u32 {
-        place.ahead().expect("ahead")
+        place.standing(2).expect("standing").ahead
+    }
+
+    fn entry(number: u64, runner: Runner, checkout: Option<&str>) -> Entry {
+        Entry {
+            number,
+            runner,
+            path: PathBuf::from(format!("{number}-place")),
+            checkout: checkout.map(PathBuf::from),
+        }
     }
 
     #[test]
@@ -296,7 +404,7 @@ mod tests {
         drop(first);
         assert_eq!([&third, &fourth].map(ahead), [0, 1]);
         drop((third, fourth));
-        assert_eq!(files(&directory).expect("files"), []);
+        assert!(live(&directory).expect("live").is_empty());
     }
 
     #[test]
@@ -308,9 +416,10 @@ mod tests {
         for name in &left {
             fs::write(directory.join(name), "").expect("write");
         }
-        assert_eq!(files(directory).expect("files").len(), 1);
+        assert_eq!(live(directory).expect("live").len(), 0);
         let place = take(directory, 2);
         assert_eq!(ahead(&place), 0);
+        assert!(place.path.ends_with("1-round-2"));
         for name in &left {
             assert!(!directory.join(name).exists(), "{name}");
         }
@@ -324,7 +433,7 @@ mod tests {
         let begin = |round, is_wanted: &mut dyn FnMut() -> bool| {
             let mut said = Vec::new();
             let runner = Runner::Round(round);
-            let turn = wait(directory, 2, runner, is_wanted, &mut |ahead| {
+            let turn = wait(directory, 2, runner, None, is_wanted, &mut |ahead| {
                 said.push(ahead);
             });
             (turn.expect("wait"), said)
@@ -342,7 +451,7 @@ mod tests {
         });
         assert!(third.is_none());
         assert_eq!(said, [2], "only when it changes");
-        assert_eq!(files(directory).expect("files").len(), 2);
+        assert_eq!(live(directory).expect("live").len(), 2);
 
         // It does not matter which of the two ends first.
         let mut second = second;
@@ -372,7 +481,8 @@ mod tests {
         let (store, _board, round) = store_with_a_round(temp.path());
         let queue = directory(&store).expect("a directory");
         let ahead_of = |round: &CheckRound| {
-            let current = current_check(&store, round.item_id).expect("query");
+            let (current, _) =
+                current_check(&store, &Config::default(), round.item_id).expect("query");
             current.expect("a round").ahead
         };
         assert_eq!(ahead_of(&round), None, "nobody has ever waited");
@@ -392,7 +502,7 @@ mod tests {
         let (store, _board, mut round) = store_with_a_round(temp.path());
         let queue = directory(&store).expect("a directory");
         let mut look = || {
-            let queue = CheckQueue::read(&store).expect("read");
+            let queue = CheckQueue::read(&store, &Config::default()).expect("read");
             (queue.note_in([&mut round]), round.ahead)
         };
         assert_eq!(look(), (false, None));
@@ -414,10 +524,10 @@ mod tests {
         let (store, ..) = store_with_a_round(temp.path());
         let queue = directory(&store).expect("a directory");
         let _others = [take(&queue, 100), take(&queue, 200)];
-        let _place = Place::take(&queue, Runner::Acceptance(5)).expect("a place");
+        let _place = Place::take(&queue, Runner::Acceptance(5), None).expect("a place");
         let before = |limit: &str| {
             let config = toml::from_str(limit).expect("config");
-            let queue = CheckQueue::read(&store).expect("read");
+            let queue = CheckQueue::read(&store, &config).expect("read");
             assert_eq!(queue.before_acceptance(&config, 100), None, "a round");
             queue.before_acceptance(&config, 5)
         };
@@ -428,6 +538,112 @@ mod tests {
     }
 
     #[test]
+    fn a_run_waiting_for_a_shared_checkout_takes_no_place() {
+        let entries = [
+            entry(1, Runner::Round(1), Some("/repo")),
+            entry(2, Runner::Round(2), Some("/repo")),
+            entry(3, Runner::Round(3), Some("/other")),
+        ];
+        assert_eq!(
+            standings(&entries, 2),
+            [
+                Standing {
+                    ahead: 0,
+                    blocked: false
+                },
+                Standing {
+                    ahead: 1,
+                    blocked: true
+                },
+                Standing {
+                    ahead: 1,
+                    blocked: false
+                },
+            ]
+        );
+        // The third one may go on: only the first one is before it.
+        assert!(!standings(&entries, 2)[2].blocked);
+    }
+
+    #[test]
+    fn the_order_stays_first_come_first_served_otherwise() {
+        let entries = [
+            entry(1, Runner::Round(1), Some("/repo")),
+            entry(2, Runner::Round(2), Some("/repo")),
+            entry(3, Runner::Round(3), Some("/repo")),
+            entry(4, Runner::Round(4), Some("/other")),
+            entry(5, Runner::Round(5), Some("/third")),
+        ];
+        let got: Vec<(u32, bool)> = standings(&entries, 2)
+            .iter()
+            .map(|it| (it.ahead, it.blocked))
+            .collect();
+        assert_eq!(
+            got,
+            [(0, false), (1, true), (1, true), (1, false), (2, false)]
+        );
+        // When the first one ends, the second of the shared checkout goes first.
+        let got: Vec<(u32, bool)> = standings(&entries[1..], 2)
+            .iter()
+            .map(|it| (it.ahead, it.blocked))
+            .collect();
+        assert_eq!(got, [(0, false), (1, true), (1, false), (2, false)]);
+
+        // Different directories, or a limit of one, are as they were.
+        let apart = [
+            entry(1, Runner::Round(1), Some("/one")),
+            entry(2, Runner::Round(2), Some("/two")),
+            entry(3, Runner::Round(3), Some("/three")),
+        ];
+        for limit in [2, 1] {
+            let got: Vec<(u32, bool)> = standings(&apart, limit)
+                .iter()
+                .map(|it| (it.ahead, it.blocked))
+                .collect();
+            assert_eq!(got, [(0, false), (1, false), (2, false)], "{limit}");
+        }
+        let got: Vec<(u32, bool)> = standings(&entries[..3], 1)
+            .iter()
+            .map(|it| (it.ahead, it.blocked))
+            .collect();
+        assert_eq!(got, [(0, false), (1, false), (2, false)]);
+    }
+
+    #[test]
+    fn waiting_for_another_run_in_the_same_checkout_stay_in_the_queue() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let directory = temp.path().join("queue");
+        let shared = temp.path().join("repo");
+        let other = temp.path().join("other");
+        fs::create_dir_all(&shared).expect("dir");
+        fs::create_dir_all(&other).expect("dir");
+        let first = Place::take(&directory, Runner::Round(1), Some(&shared)).expect("a place");
+        let second = Place::take(&directory, Runner::Round(2), Some(&shared)).expect("a place");
+        assert_eq!(
+            first.standing(2).expect("standing"),
+            Standing {
+                ahead: 0,
+                blocked: false
+            }
+        );
+        assert_eq!(
+            second.standing(2).expect("standing"),
+            Standing {
+                ahead: 1,
+                blocked: true
+            }
+        );
+        let third = Place::take(&directory, Runner::Round(3), Some(&other)).expect("a place");
+        assert_eq!(
+            third.standing(2).expect("standing"),
+            Standing {
+                ahead: 1,
+                blocked: false
+            }
+        );
+    }
+
+    #[test]
     fn without_a_limit_nobody_takes_a_number() {
         let temp = tempfile::tempdir().expect("tempdir");
         let (store, ..) = store_with_a_round(temp.path());
@@ -435,7 +651,7 @@ mod tests {
             let config = toml::from_str(config).expect("config");
             let mut is_wanted = || panic!("it does not wait");
             let runner = Runner::Round(1);
-            take_turn(&store, &config, runner, &mut is_wanted, &mut |_| {})
+            take_turn(&store, &config, runner, None, &mut is_wanted, &mut |_| {})
         };
         let _turn = take_turn("").expect("wait").expect("its turn");
         assert!(!directory(&store).expect("a directory").exists());

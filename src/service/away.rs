@@ -164,7 +164,7 @@ impl SendAway {
         values.push(if dispatch.is_starting() {
             Message::new("no agent has started yet", []).into()
         } else {
-            Message::new(there.item.status.label(), []).into()
+            Message::new(there.item.column().label(), []).into()
         });
         match saved_progress::standing(progress, Some(dispatch), &local) {
             Some(saved) => {

@@ -370,7 +370,7 @@ fn why_no_result(store: &Store, board: &Board, key: &str) -> anyhow::Result<Stri
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
-    let status = item.status.label();
+    let status = item.column().label();
     Ok(match item.status {
         Status::Review if store.current_check(item.id)?.is_some() => format!(
             "it was reported meanwhile on another commit or with uncommitted changes, and \
@@ -478,9 +478,17 @@ fn check_in_turn(
     let turn = if runs_any {
         let mut is_wanted = || store.check_is_pending(round.id).unwrap_or(true);
         let runner = Runner::Round(round.id);
-        check_queue::take_turn(store, config, runner, &mut is_wanted, &mut |ahead| {
-            say_ahead(ahead, out);
-        })?
+        let checkout = checks.dir.as_path();
+        check_queue::take_turn(
+            store,
+            config,
+            runner,
+            Some(checkout),
+            &mut is_wanted,
+            &mut |ahead| {
+                say_ahead(ahead, out);
+            },
+        )?
     } else {
         Some(Turn::default())
     };

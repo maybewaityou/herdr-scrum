@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::{Context, bail};
 
 use super::backup::{automatic_backups, back_up_now};
-use super::unsaved::{HeldText, hold_texts};
+use super::unsaved::{HeldText, delete_form_drafts, hold_texts};
 use crate::config::{BackupConfig, unsaved_dir};
 use crate::domain::Board;
 use crate::store::{Store, StoreError};
@@ -82,6 +82,9 @@ pub fn delete_board(
             Ok(()) => deleted_texts.extend(written),
             Err(error) => problems.push(format!("{error:#}")),
         }
+    }
+    if let Err(error) = delete_form_drafts(&unsaved_dir(), board) {
+        problems.push(format!("{error:#}"));
     }
     let mut deleted_backups = Vec::new();
     if backups == Backups::Delete {

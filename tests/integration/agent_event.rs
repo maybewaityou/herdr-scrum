@@ -4,14 +4,13 @@
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, herdr_scrum, list_agent, list_agents, scrum_json, scrum_json_with_fake, wait_until,
-    write_config, write_script,
+    fake_herdr, herdr_scrum, list_agent, list_agents, output_within, scrum_json,
+    scrum_json_with_fake, wait_until, write_config, write_script,
 };
 
 const AGENT: &str = "dev";
@@ -508,14 +507,15 @@ fn a_slow_hook_does_not_bring_back_an_outdated_status() {
 #[test]
 fn an_agent_that_stops_soon_after_a_change_reaches_review_later() {
     let board = Board::new();
-    board.age_item(18);
-    let started = Instant::now();
-    board.agent_changes_to("idle");
+    // With an hour's grace and a change 3598 seconds ago there are only seconds left to
+    // wait, while a program that waited the whole grace from now would take an hour.
+    board.age_item(3598);
+    list_agent(&board.log, AGENT, PANE, "idle");
+    let mut hook = board.hook(PANE);
+    hook.env("HERDR_SCRUM_TEST_SETTLE_GRACE_MS", "3600000");
+    let said = stdout(output_within(hook, "the hook after the settle grace"));
+    assert!(said.contains("In Progress -> Review"), "{said}");
     assert_eq!(board.status(), "review");
-    assert!(
-        started.elapsed() < Duration::from_secs(20),
-        "it waited in full"
-    );
 }
 
 /// The hook is first to see almost every change, but `--notify` and `--json`

@@ -103,7 +103,8 @@ max_running = 1
 已经有这么多份在运行时,后来的先排队,先来后到:
 
 - 整台电脑只有一个队列,所有看板的校验都在里面:Agent 或你运行的 `item check`、自动审核运行的,以及接受工作项时还要补做的。每台电脑用自己的设置,[别的机器](machines.zh-CN.md#在另一台机器上启动工作项)交给它的工作项也一样。`doctor` 会显示上限。
-- 排队时卡片显示「排队校验 · 前面 2 项」,详情也写在排队校验、前面几项,`item show` 写 `queued to be checked · 2 ahead`。正在运行的也算在前面。工作项留在原来的列,等校验的 Agent [不算停下](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。
+- 排队时卡片显示「排队校验 · 前面 2 项」,详情也写在排队校验、前面几项,`item show` 写 `queued to be checked · 2 ahead`。正在运行的也算在前面。接受工作项时还要补做校验而在队列里等,也是这样:`item show` 在 `dod checks` 下面同样写明,`item show --json` 把前面的份数写在 `acceptance_ahead`(不在等时为 `null`),`check_round.ahead` 只管校验轮次。工作项留在原来的列,等校验的 Agent [不算停下](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。
+- `max_running` 大于 1 时,等同一个检出目录的校验不占名额,等待期间别的目录里的校验可以先进来。共用一个检出的工作项(`shared` 和 `per-item` 模式)仍然依次使用它,其他情况下还是先来后到。`worktree` 模式里每个工作项有自己的检出,所以没有变化。
 - 排队的时间不算进 `timeout_secs`。
 - 按 Ctrl-C,或者排队、校验的进程被杀时,后面的马上接上。重新开始的排到最后,所以给 Agent 工具设的超时要把排队的时间也算进去。
 - 在当前提交上已经全部通过的,不用排队。
@@ -205,7 +206,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 同一个看板一次只合并一项。这期间接受的其他工作项进入合并队列,按接受的先后排队,轮到时自动开始;是你接受的还是由 [`auto_done`](#自动接受automatic-acceptance) 接受的,没有区别。这样每一项都在前面各项的基础上合并和测试,不会因为别的工作项先合并完而重来。
 
 - 详情、`item show` 和 `item finalize show` 显示「排队等待合并 · 前面 2 项」或「排队等待合并 · 下一项」(命令行里是 `queued to be merged · 2 ahead` 和 `· next`)。卡片上地方小,显示「排队合并 · 前面 2 项」。`--json` 里这一轮的 `state` 是 `queued`,`ahead` 是前面还有几项。工作项留在 Review,但不算[轮到你](board.zh-CN.md#轮到你),也不发通知。
-- 前一项合并完成、失败或被取消后,轮到下一项。正在合并的一项停下来等你时也让出位置:收尾 Agent [没有结果就停下](#收尾-agent-没有结果就停下)、[停在审批上](working-with-agents.zh-CN.md#agent-在-review-里等你),或者已经不在。它之后仍然可以继续,`finish` 会照常检查基础分支有没有新提交。
+- 前一项合并完成、失败或被取消后,轮到下一项。正在合并的一项停下来等你时也让出位置:收尾 Agent [没有结果就停下](#收尾-agent-没有结果就停下)、[停在审批上](working-with-agents.zh-CN.md#agent-在-review-里等你),或者已经不在。它之后仍然可以继续,`finish` 会照常检查基础分支有没有新提交。收尾 Agent 只是在[等自己的测试](#finalizer-tests)时,保留位置。
 - 要取消排队,在工作项上按 `d`,再按 `c` 和 `y`,或者运行 `item finalize cancel`。它留在 Review,正在进行的合并不受影响。由 `auto_done` 接受的工作项也可以用 `item review cancel` 取消排队;你自己接受的,这个命令不会撤销,只会报错并提示改用 `item finalize cancel`。工作项被退回、移走、归档、重新请人审核,或者它的 Agent 再次报告完工时,也会离开队列。
 - 你接受的工作项,轮到时是什么样就合并什么。`auto_done` 接受的会先[再检查一次](#自动接受automatic-acceptance)。
 - 收尾 Agent 启动失败时,工作项留在 Review,历史里写明原因,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),后面的一项接着开始。
@@ -224,6 +225,18 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 - 不等它,直接重新接受、退回或重新请人审核,不必先运行 `item finalize cancel`。原来那次合并随即取消,迟到的结果不再起作用。
 
 刚拿到任务简报的收尾 Agent 有 20 秒的时间开始工作。
+
+<a id="finalizer-tests"></a>收尾 Agent 在后台启动测试,结束这一轮、等测试跑完,不算停下。卡片仍然显示 `finalizing`,不算轮到你,下一项也不会开始。为了让看板知道这一点,任务简报要求收尾 Agent 这样运行每一条测试:
+
+```bash
+herdr-scrum --board demo item finalize test S-1 --token ... -- cargo test
+```
+
+这个命令的输出和退出码就是测试的输出和退出码。
+
+- 测试结束后,收尾 Agent 有一分钟接着做;到那时仍然停着,才算停下。测试的进程被杀,或者随电脑重启而中断,也算测试结束。
+- 收尾 Agent 停在审批上或者已经不在时,即使测试还在运行,也马上让出位置。它只是在标签页里写了一个问题时,要等测试结束才会发现。
+- 只有这样运行的测试,以及这个工作项的 [`item check`](#item-check) 才算。收尾 Agent 或测试留在后台的服务器不会让队列等下去。一条测试超过一小时也不再算:看板像上面说的那样通知你,测试本身继续运行。
 
 ## 自动审核(Automatic Review)
 
