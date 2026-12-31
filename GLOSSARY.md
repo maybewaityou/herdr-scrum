@@ -36,7 +36,7 @@ An agent, never the item's own **Developer Agent**, that judges an item in Revie
 _Avoid_: Review agent, checker
 
 **Finalizer**:
-The agent that tests an accepted item's work together with its **Base Branch** and, if that passes, has it merged there. If not, it says whether the item has to change. It does not test a commit again that has passed the Definition of Done checks and already contains the **Base Branch**.
+The agent that tests an accepted item's work together with its **Base Branch** and, if that passes, has it merged there. If not, it says whether the item has to change. It does not test a commit again that has passed the Definition of Done checks and already contains the **Base Branch**. While it only waits for a test that it runs, it has not stopped, and its item keeps its place before the **Merge Queue**.
 _Avoid_: Merge agent
 
 ### Delivery

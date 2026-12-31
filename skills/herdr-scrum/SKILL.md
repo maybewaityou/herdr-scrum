@@ -816,15 +816,23 @@ Work only in the item's worktree: merge the Base Branch into the item's branch
 commit that has passed every check and `HEAD` is still that commit after the merge, do
 not test it again: run `finish` right away. Do not check out,
 merge into or move the Base Branch, and leave the main checkout alone; `finish`
-does that part. Then record the outcome with the command from your brief, because
+does that part. Then record the outcome. Copy the commands from your brief, because
 another `herdr-scrum` on the machine may be an older build:
 
 ```bash
+herdr-scrum --board <board> item finalize test S-12 --token <token> -- cargo test
 herdr-scrum --board <board> item finalize finish S-12 \
   --note "tests pass together with main" --token <token>
 herdr-scrum --board <board> item finalize fail S-12 \
   --note "no permission to write to the worktree" --token <token>
 ```
+
+Run every test and build command with `item finalize test`, in the foreground or in the
+background. It has the output and the exit code of the command. The board then knows that you
+wait for it, even if you end your turn until it is through. Without it, the board takes you
+for stopped, tells the human and starts to merge the next item. After the test has ended you
+have a minute to go on. Do not run anything like this that does not end by itself, such as a
+development server, and write shell syntax as `-- sh -c '...'`.
 
 If your brief also has a command with `--needs-rework`, use that one when the item cannot
 be merged without a change to its code: the tests fail on it together with the Base
@@ -848,7 +856,8 @@ example uncommitted changes in the worktree or files in the main checkout that
 would be overwritten. Do not work around it; the item stays in Review for the
 human.
 
-Do not end your turn without `finish` or `fail`, except to ask the human a question.
+Do not end your turn without `finish` or `fail`, except to ask the human a question or while
+an `item finalize test` runs.
 The board then tells them that you need them. After the answer go on as before: both
 commands still work with the same token. If one of them says that there is no pending
 finalize or that the token does not match, the human went on without you. Then there is
@@ -910,6 +919,7 @@ machine-readable view.
 | Return for Rework | `item rework S-12 "reason" --json` |
 | Record a review verdict | `item review finish S-12 --verdict approved --token ...` |
 | Inspect finalize | `item finalize show S-12 --json` |
+| Test a merge (finalizer) | `item finalize test S-12 --token ... -- cargo test` |
 | Record a finalize | `item finalize finish S-12 --token ...` |
 | Standup | `standup --json` |
 | Read the Increment | `sprint review --print --json` |

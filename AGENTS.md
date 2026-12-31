@@ -33,7 +33,7 @@ The tests take about 7 minutes of processor time, and several agents share the m
 2. Commit, then `git merge main`.
 3. For an item of the board, run `herdr-scrum item check KEY`, which records the result for that commit, so that nobody repeats it. Otherwise run the three commands.
 
-A Finalizer whose merge of `main` brings new commits runs only this, on the merged commit:
+A Finalizer whose merge of `main` brings new commits runs only this, on the merged commit, each command in the way that its brief says, so that the board knows that it waits for them:
 
 ```bash
 cargo fmt --all -- --check
