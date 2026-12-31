@@ -320,7 +320,8 @@ mod tests {
             let contrast = contrast(color, NIGHT);
             assert!(contrast >= 4.5, "{name}: {contrast:.2}");
         }
-        for color in theme.machines {
+        // On a card, which can be selected.
+        for color in theme.machines.into_iter().chain([theme.accent]) {
             for background in [NIGHT, theme.selection_bg] {
                 let contrast = contrast(color, background);
                 assert!(contrast >= 4.5, "{color} on {background}: {contrast:.2}");

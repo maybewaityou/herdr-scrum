@@ -54,7 +54,7 @@ pub(super) fn draw_new_item_modal(
         ),
         form_row(
             "Kind",
-            format!("{} ▾", tr(form.kind.as_str())),
+            format!("{} ▾", tr(form.kind.label())),
             form.field == NewItemField::Kind,
         ),
         form_row(
@@ -733,6 +733,7 @@ pub(super) fn draw_sprint_edit_form(
 
 #[cfg(test)]
 mod tests {
+    use crate::domain::ItemKind;
     use crate::domain::machine_choice::Lack;
     use crate::service::Recipient;
     use ratatui::Terminal;
@@ -1104,10 +1105,7 @@ mod tests {
         view.dropdown = Some(Dropdown {
             target: DropdownTarget::NewItem(NewItemField::Kind),
             title: "Kind",
-            options: ["story", "task", "bug", "spike", "improvement"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
+            options: ItemKind::ALL.map(|kind| kind.label().to_string()).into(),
             selected: 1,
             current: 1,
         });

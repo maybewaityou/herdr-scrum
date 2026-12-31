@@ -12,16 +12,19 @@ pub enum ItemKind {
     #[default]
     Task,
     Bug,
+    /// A change to what the work itself needs: tools, CI, builds, deployment.
+    Infra,
     Spike,
     /// A retrospective action item: an improvement to how the team works.
     Improvement,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 5] = [
+    pub const ALL: [ItemKind; 6] = [
         ItemKind::Story,
         ItemKind::Task,
         ItemKind::Bug,
+        ItemKind::Infra,
         ItemKind::Spike,
         ItemKind::Improvement,
     ];
@@ -31,8 +34,21 @@ impl ItemKind {
             ItemKind::Story => "story",
             ItemKind::Task => "task",
             ItemKind::Bug => "bug",
+            ItemKind::Infra => "infra",
             ItemKind::Spike => "spike",
             ItemKind::Improvement => "improvement",
+        }
+    }
+
+    /// What the board calls it. The database, JSON and the commands have [`Self::as_str`].
+    pub fn label(self) -> &'static str {
+        match self {
+            ItemKind::Story => "feature",
+            ItemKind::Task => "task",
+            ItemKind::Bug => "fix",
+            ItemKind::Infra => "infra",
+            ItemKind::Spike => "spike",
+            ItemKind::Improvement => "improve",
         }
     }
 }
@@ -46,11 +62,13 @@ impl std::fmt::Display for ItemKind {
 impl FromStr for ItemKind {
     type Err = ParseStatusError;
 
+    /// Also takes `feature` and `fix`, which is how people call a story and a bug.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "story" => Ok(ItemKind::Story),
+            "story" | "feature" => Ok(ItemKind::Story),
             "task" => Ok(ItemKind::Task),
-            "bug" => Ok(ItemKind::Bug),
+            "bug" | "fix" => Ok(ItemKind::Bug),
+            "infra" => Ok(ItemKind::Infra),
             "spike" => Ok(ItemKind::Spike),
             "improvement" => Ok(ItemKind::Improvement),
             other => Err(ParseStatusError(other.to_string())),

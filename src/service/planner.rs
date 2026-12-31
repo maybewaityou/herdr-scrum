@@ -171,7 +171,7 @@ Today: {today}
 Talk with the user to turn rough requirements into exactly one sprint plan.
 - Ask short, focused clarifying questions when scope, priorities or acceptance criteria are unclear.
 - Prefer 3-10 deliverable work items; each item must be something a coding agent can finish.
-- Use kind story/task/bug/spike/improvement, priority 1 (highest) to 5 (lowest), and Fibonacci story points.
+- Use kind story/task/bug/infra/spike/improvement, priority 1 (highest) to 5 (lowest), and Fibonacci story points. A story is a new feature, a bug is a fix, and infra is a change to tools, CI, builds or deployment.
 - Do not invent unrelated work, and do not write code.
 
 ## Difficulty
@@ -309,7 +309,7 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
   "items": [
     {{
       "title": "short imperative title",
-      "kind": "story|task|bug|spike|improvement",
+      "kind": "story|task|bug|infra|spike|improvement",
       "priority": 1,
       "points": 3,
       "difficulty": "easy|medium|hard",
@@ -1212,6 +1212,18 @@ mod tests {
         assert_eq!(item.priority, 3);
         assert_eq!(item.points, None);
         assert!(item.labels.is_empty());
+    }
+
+    #[test]
+    fn a_plan_can_call_a_kind_as_the_board_does() {
+        for (text, kind) in [
+            ("infra", ItemKind::Infra),
+            ("feature", ItemKind::Story),
+            ("Fix", ItemKind::Bug),
+        ] {
+            let plan = format!(r#"{{"items":[{{"title":"t","kind":"{text}"}}]}}"#);
+            assert_eq!(parse_plan(&plan, 14).expect("plan").items[0].kind, kind);
+        }
     }
 
     #[test]

@@ -18,7 +18,7 @@ use super::machines::{
     MACHINE_MARK, chosen_on_card, machine_color, machine_on_card, offline_machines,
 };
 use super::theme::{accent, dimmed, gray, green, muted_border, muted_text, on_accent, red, yellow};
-use super::wrap::{clamped, hanging, wrapped};
+use super::wrap::{clamped_parts, hanging, wrapped};
 use super::{
     difficulty_mark, fit_count, fit_line, pending_label, points_label, selection_style, step_label,
 };
@@ -488,7 +488,19 @@ fn card_lines(
 
     let mut lines = vec![card_heading(view, item, selected, style, width)];
     let indent = Span::styled(CARD_INDENT, style);
-    lines.extend(clamped(indent, &item.title, style, width, TITLE_ROWS));
+    // One colour for all kinds: with more of them, those of the states would not stand out.
+    // What is over does not need it.
+    let is_over = matches!(
+        view.columns()[column],
+        BoardColumn::Status(Status::Done | Status::Cancelled) | BoardColumn::Archived
+    );
+    let kind_style = if is_over { style } else { style.fg(accent()) };
+    let kind = Span::styled(tr(item.kind.label()), kind_style);
+    // A narrow column leaves it out rather than cut it.
+    let kind = Some(kind).filter(|kind| indent.width() + kind.width() <= width);
+    let title = Span::styled(item.title.as_str(), style);
+    let title = kind.into_iter().chain([title]);
+    lines.extend(clamped_parts(indent, title, width, TITLE_ROWS));
     let indent = if width < INDENTED_STATES_WIDTH {
         CARD_GUTTER
     } else {
@@ -987,8 +999,8 @@ pub(super) mod tests {
 
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, Message, ReviewState,
-        Sprint, SprintState, Status, StopCause, Waiting,
+        Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, ItemKind, Message,
+        ReviewState, Sprint, SprintState, Status, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -2076,7 +2088,7 @@ pub(super) mod tests {
             card(&view),
             [
                 "  S-5 ◎  5pt · P1",
-                "    登录支持短信验证码",
+                "    task 登录支持短信验证码",
                 "    ▣ mini",
                 "    ⚠ no report",
                 "    ● working",
@@ -2219,18 +2231,19 @@ pub(super) mod tests {
 
     #[test]
     fn a_card_has_its_title_below_the_key_and_a_line_for_its_agent() {
-        let view = two_cards();
+        let mut view = two_cards();
+        view.items[0].kind = ItemKind::Story;
         for (width, rows) in [
             (
                 80,
                 [
                     "  S-5 ◎ P1",
-                    "    Sync as",
-                    "    soon a…",
+                    "    feature",
+                    "    Sync a…",
                     "  ● working",
                     "  S-45 5·P1",
-                    "    重排卡",
-                    "    片：标…",
+                    "    task 重",
+                    "    排卡片…",
                     "  ● blocked",
                 ],
             ),
@@ -2238,12 +2251,12 @@ pub(super) mod tests {
                 120,
                 [
                     "  S-5 ◎  5pt · P1",
-                    "    Sync as soon",
-                    "    as an agent c…",
+                    "    feature Sync",
+                    "    as soon as an…",
                     "    ● working",
                     "  S-45  5pt · P1",
-                    "    重排卡片：标题",
-                    "    缩进、最多两…",
+                    "    task 重排卡",
+                    "    片：标题缩进…",
                     "    ● blocked",
                 ],
             ),
@@ -2251,12 +2264,12 @@ pub(super) mod tests {
                 200,
                 [
                     "  S-5 ◎  5pt · P1",
-                    "    Sync as soon as an agent",
-                    "    changes its status",
+                    "    feature Sync as soon as an",
+                    "    agent changes its status",
                     "    ● working",
                     "  S-45  5pt · P1",
-                    "    重排卡片：标题缩进、最多两",
-                    "    行，不重复 Agent 名",
+                    "    task 重排卡片：标题缩进、最",
+                    "    多两行，不重复 Agent 名",
                     "    ● blocked",
                 ],
             ),
@@ -2284,6 +2297,133 @@ pub(super) mod tests {
         }
         view.items[0].title = "Short".to_string();
         assert_eq!(column_rows(&view, 120, 2).len(), 5);
+    }
+
+    /// The kinds as the board has them in English and in Chinese.
+    const KINDS: [(ItemKind, [&str; 2]); 6] = [
+        (ItemKind::Story, ["feature", "功能"]),
+        (ItemKind::Bug, ["fix", "修复"]),
+        (ItemKind::Infra, ["infra", "基建"]),
+        (ItemKind::Task, ["task", "任务"]),
+        (ItemKind::Spike, ["spike", "调研"]),
+        (ItemKind::Improvement, ["improve", "改进"]),
+    ];
+
+    /// The first card of [`two_cards`] in each of all columns, in the order of the columns.
+    fn card_in_every_column() -> BoardView {
+        let mut view = two_cards();
+        (view.show_cancelled, view.show_archived) = (true, true);
+        let template = view.items[0].clone();
+        view.items = Status::ALL
+            .map(|status| Item {
+                status,
+                ..template.clone()
+            })
+            .into();
+        view.items.push(Item {
+            archived_at: Some("2026-01-01T00:00:00Z".to_string()),
+            ..template
+        });
+        view
+    }
+
+    #[test]
+    fn a_card_has_its_kind_before_the_title_in_every_column() {
+        assert_eq!(KINDS.len(), ItemKind::ALL.len());
+        let mut view = card_in_every_column();
+        assert_eq!(view.columns().len(), Status::ALL.len() + 1);
+        for (kind, names) in KINDS {
+            view.items.iter_mut().for_each(|item| item.kind = kind);
+            for (locale, name) in [Locale::En, Locale::Zh].into_iter().zip(names) {
+                TEST_LOCALE.set(Some(locale));
+                for (index, column) in view.columns().into_iter().enumerate() {
+                    let items = view.items_in_column(index);
+                    assert_eq!(items.len(), 1, "{}", column.label());
+                    let title = &card_lines(&view, index, 0, items[0], 60)[1];
+                    let expected = format!("    {name} {}", TITLES[0]);
+                    assert_eq!(title.to_string(), expected, "{}", column.label());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_never_cuts_its_kind_and_counts_it_among_the_lines_of_the_title() {
+        let mut view = two_cards();
+        view.agent_status.clear();
+        for title in [
+            TITLES[0],
+            TITLES[1],
+            "Short",
+            "a/very/long/path/without/a/blank",
+        ] {
+            for (kind, names) in KINDS {
+                (view.items[0].kind, view.items[0].title) = (kind, title.to_string());
+                for (locale, name) in [Locale::En, Locale::Zh].into_iter().zip(names) {
+                    TEST_LOCALE.set(Some(locale));
+                    for width in 8..=60 {
+                        let card = card_lines(&view, 2, 0, &view.items[0], width);
+                        let rows: Vec<String> = card.iter().map(Line::to_string).collect();
+                        let case = format!("{name}, {width} wide: {rows:?}");
+                        assert!((2..=1 + TITLE_ROWS).contains(&rows.len()), "{case}");
+                        let first = rows[1].strip_prefix(CARD_INDENT).expect("the indent");
+                        let has_room = CARD_INDENT.len() + Span::raw(name).width() <= width.into();
+                        let after = first.strip_prefix(name);
+                        assert_eq!(after.is_some(), has_room, "{case}");
+                        // The title begins behind a blank, or on the next line.
+                        let text = after.unwrap_or(first);
+                        assert_eq!(
+                            text.starts_with(' '),
+                            has_room && !text.is_empty(),
+                            "{case}"
+                        );
+                        let text = [text, &rows[2..].concat()].concat().replace(' ', "");
+                        let title = title.replace(' ', "");
+                        assert!(title.starts_with(text.trim_end_matches('…')), "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_kind_has_one_colour_and_looks_like_the_title_once_the_item_is_over() {
+        // The styles of the kind and of the title.
+        let styles = |view: &BoardView, column: usize| {
+            let item = view.items_in_column(column)[0];
+            let line = &card_lines(view, column, 0, item, 60)[1];
+            let last = line.spans.last().expect("the title");
+            assert!(last.content.ends_with(TITLES[0]), "{line}");
+            let is_kind = |span: &&Span| span.content.contains(item.kind.label());
+            let kind = line.spans.iter().find(is_kind).expect("the kind");
+            (kind.style, last.style)
+        };
+        let mut view = card_in_every_column();
+        in_every_theme(|theme| {
+            for kind in ItemKind::ALL {
+                view.items.iter_mut().for_each(|item| item.kind = kind);
+                for (column, label) in view.columns().into_iter().enumerate() {
+                    let label = label.label();
+                    let case = format!("{theme}, {kind} in {label}");
+                    for selected in [false, true] {
+                        view.selected_col = if selected {
+                            column
+                        } else {
+                            usize::from(column == 0)
+                        };
+                        let (kind, title) = styles(&view, column);
+                        if ["Done", "Cancelled", "Archived"].contains(&label) {
+                            assert_eq!(kind, title, "{case}");
+                        } else {
+                            assert_eq!(kind, title.fg(accent()), "{case}");
+                            assert_ne!(kind, title, "{case}");
+                        }
+                        let is_dim = !selected && ["Cancelled", "Archived"].contains(&label);
+                        assert_eq!(title == dimmed(), is_dim, "{case}");
+                    }
+                }
+            }
+        });
     }
 
     #[test]
@@ -2567,7 +2707,7 @@ pub(super) mod tests {
             card(&view),
             [
                 "  S-5 ◎  5pt · P1",
-                "    Sync as soon as an agent changes its status",
+                "    task Sync as soon as an agent changes its status",
                 "    ⚠ codex waits for you in demo: f, then v",
                 "    ⚠ no report",
                 "    ⚠ not ready",

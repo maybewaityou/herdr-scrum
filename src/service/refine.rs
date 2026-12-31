@@ -122,7 +122,7 @@ Reply with ONLY this JSON object. No markdown fences, no prose:
   "points": 3,
   "difficulty": "easy|medium|hard",
   "split": [
-    { "title": "short imperative title", "kind": "story|task|bug|spike", "points": 2,
+    { "title": "short imperative title", "kind": "story|task|bug|infra|spike", "points": 2,
       "difficulty": "easy|medium|hard", "acceptance": "- criterion one\n- criterion two", "description": "..." }
   ],
   "notes": "one or two sentences on risks or open questions"

@@ -239,6 +239,7 @@ pub struct ItemNewArgs {
     /// Item title
     pub title: String,
 
+    /// What kind of work it is; `feature` is the same as `story`, and `fix` as `bug`
     #[arg(long, value_enum, default_value_t = KindArg::Task)]
     pub kind: KindArg,
 
@@ -326,7 +327,7 @@ pub struct ItemListArgs {
     #[arg(long)]
     pub include_archived: bool,
 
-    /// Only this kind
+    /// Only this kind; `feature` is the same as `story`, and `fix` as `bug`
     #[arg(long, value_enum)]
     pub kind: Option<KindArg>,
 
@@ -855,6 +856,7 @@ pub struct ItemEditArgs {
     #[arg(long)]
     pub title: Option<String>,
 
+    /// What kind of work it is; `feature` is the same as `story`, and `fix` as `bug`
     #[arg(long, value_enum)]
     pub kind: Option<KindArg>,
 
@@ -1891,9 +1893,12 @@ pub struct BoardsRenameArgs {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum KindArg {
+    #[value(alias = "feature")]
     Story,
     Task,
+    #[value(alias = "fix")]
     Bug,
+    Infra,
     Spike,
     Improvement,
 }
@@ -1904,6 +1909,7 @@ impl From<KindArg> for ItemKind {
             KindArg::Story => ItemKind::Story,
             KindArg::Task => ItemKind::Task,
             KindArg::Bug => ItemKind::Bug,
+            KindArg::Infra => ItemKind::Infra,
             KindArg::Spike => ItemKind::Spike,
             KindArg::Improvement => ItemKind::Improvement,
         }

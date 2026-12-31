@@ -808,7 +808,7 @@ fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<
             continue;
         }
         let keys: Vec<String> = match group_by {
-            SwimlaneGroup::Kind => vec![tr(item.kind.as_str()).to_string()],
+            SwimlaneGroup::Kind => vec![tr(item.kind.label()).to_string()],
             SwimlaneGroup::Label => {
                 if item.labels.is_empty() {
                     vec![tr("unlabeled").to_string()]
