@@ -1220,7 +1220,10 @@ mod tests {
         assert!(app.view.steps.is_empty());
 
         let steps = Steps { done: 2, total: 5 };
-        let item = app.store.report_steps(board, "S-1", steps).expect("report");
+        let item = app
+            .store
+            .report_steps(board, "S-1", steps, None)
+            .expect("report");
         app.reload();
         assert_eq!(app.view.steps, [(item.id, steps)].into());
         app.store
