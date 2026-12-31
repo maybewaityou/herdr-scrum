@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
 use crate::common::{
-    git, git_run, list_agent, list_agents, track_workspaces, wait_until, with_git, write_config,
+    by_hand, git, git_run, list_agent, list_agents, track_workspaces, wait_until, with_git,
+    write_config,
 };
 use crate::dispatches::{database, item};
 use crate::joined_boards::Machines;
@@ -298,6 +299,37 @@ fn a_computer_that_starts_nothing_itself_works_for_others() {
     assert!(said.contains(" works on S-1"), "{said}");
     mini.step();
     assert_eq!(mini.answers(), ["started 1"]);
+}
+
+/// The tab that starts the agent is not in the worktree yet, and its workspace is the only one.
+#[test]
+fn a_dispatched_item_has_one_workspace_and_the_repository_none_that_nobody_uses() {
+    for is_open in [true, false] {
+        let mini = Mini::new("");
+        if !is_open {
+            let close = ["workspace", "close", "w1"];
+            by_hand(&mini.home().path("bin/herdr"), &mini.log, &close);
+        }
+        mini.send(&mini.start(1, "S-1"));
+        mini.step();
+        mini.run_tab();
+        for _ in 0..2 {
+            mini.step();
+        }
+        assert_eq!(mini.answers(), ["started 1"]);
+
+        assert_eq!(mini.calls("worktree create ").len(), 1);
+        assert_eq!(mini.calls("worktree open "), [""; 0]);
+        let opened = usize::from(!is_open);
+        assert_eq!(mini.calls("workspace create ").len(), opened);
+        assert_eq!(mini.calls("workspace close "), [""; 0]);
+        assert_eq!(mini.own("S-1", "workspace_id"), "w2");
+        let list = ["workspace", "list"];
+        let open = by_hand(&mini.home().path("bin/herdr"), &mini.log, &list);
+        let open = open["workspaces"].as_array().expect("a list").iter();
+        let is_linked = open.map(|it| it["worktree"]["is_linked_worktree"].clone());
+        assert_eq!(is_linked.collect::<Vec<_>>(), [false, true]);
+    }
 }
 
 /// `mini` has a board `demo` of its own, so this one is `demo-2` there.
