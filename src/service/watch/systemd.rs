@@ -30,7 +30,9 @@ pub(super) fn timer() -> String {
     )
 }
 
-/// `KillMode=process` lets a notifier outlive the run that called it.
+/// `KillMode=process` lets a notifier outlive the run that called it, and also what
+/// [`start_detached`](crate::process::start_detached) starts. That has a session of its own, but
+/// systemd goes by the unit that a process comes from.
 pub(super) fn service(job: &Job) -> String {
     let env: String = job
         .env

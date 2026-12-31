@@ -2,15 +2,19 @@
 //! of it. Most of this is about the opposite: that the item before it is not merged after all,
 //! and that nothing of it gets anywhere with the next one.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::Output;
+use std::process::{Child, Output, Stdio};
+use std::time::{Duration, SystemTime};
 
 use rusqlite::Connection;
+use rustix::process::{Pid, Signal, getsid, kill_process, setsid};
 use serde_json::Value;
 
 use crate::auto_review::succeeded;
-use crate::common::{git, list_agents};
+use crate::common::{git, list_agents, wait_until, while_test_runs, with_git, write_script};
 use crate::merge_queue::{ACCEPT, FINALIZE, Queue, WORKTREE, developer_pane};
 
 const AHEAD: &str = "[boards.demo.finalize]\nprepare_ahead = true\n";
@@ -822,4 +826,160 @@ fn an_item_does_not_wait_for_one_whose_finalizer_has_stopped() {
     ahead.assert_untouched(2, &second);
     ahead.finish(2);
     assert_eq!(ahead.files("main"), ["work-2"]);
+}
+
+/// Stand-ins for `rm`, which only do something else with the files of a checkout.
+impl Ahead {
+    fn path(&self, name: &str) -> PathBuf {
+        self.queue.board.temp.path().join(name)
+    }
+
+    /// Deleting takes until the test calls [`Self::let_rm_go_on`]. Once it has begun, there is a
+    /// file `rm-has-begun`.
+    fn hold_rm(&self) {
+        let dir = self.path("");
+        let body = format!(
+            r#"#!/bin/sh
+cd '{dir}'
+case "$*" in *.removed)
+  touch rm-has-begun
+  while [ ! -e rm-may-go-on ] && {test_runs}; do sleep 0.02; done ;;
+esac
+exec /bin/rm "$@"
+"#,
+            dir = dir.display(),
+            test_runs = while_test_runs(&dir),
+        );
+        self.replace_rm(&body);
+    }
+
+    fn replace_rm(&self, body: &str) -> PathBuf {
+        let bin = self.queue.board.bin();
+        fs::create_dir_all(&bin).expect("create");
+        write_script(bin.join("rm"), body);
+        bin.join("rm")
+    }
+
+    fn let_rm_go_on(&self) {
+        fs::write(self.path("rm-may-go-on"), "").expect("let it go on");
+    }
+
+    /// What the process prints that deletes what is left, to stdout and to stderr.
+    fn clean_up(&self) -> (String, String) {
+        let output = self.queue.board.run(&["item", "finalize", "clean-up"]);
+        assert!(output.status.success(), "{output:?}");
+        let [out, err] = [output.stdout, output.stderr].map(String::from_utf8);
+        (out.expect("UTF-8"), err.expect("UTF-8"))
+    }
+
+    /// The files of a checkout that somebody could not delete to the end.
+    fn leave(&self, name: &str) -> PathBuf {
+        let left = self.path(name);
+        fs::create_dir_all(left.join("target/debug")).expect("create");
+        fs::write(left.join("target/debug/built"), "").expect("write");
+        left
+    }
+}
+
+/// To close a tab, Herdr ends every process in the session of its shell like this, only not as
+/// fast.
+fn close_like_herdr(shell: Child) {
+    let session = Pid::from_child(&shell);
+    let mut ps = with_git("ps");
+    let list = succeeded(ps.args(["-A", "-o", "pid="]).output().expect("run ps"));
+    let all = list.lines().filter_map(|pid| pid.trim().parse().ok());
+    let its_own: Vec<Pid> = all
+        .filter_map(Pid::from_raw)
+        .filter(|pid| getsid(Some(*pid)) == Ok(session))
+        .collect();
+    assert!(its_own.contains(&session), "{its_own:?}");
+    for signal in [Signal::HUP, Signal::TERM, Signal::KILL] {
+        for pid in &its_own {
+            // It may have ended by now.
+            let _ = kill_process(*pid, signal);
+        }
+    }
+    // This closes the input of the shell.
+    let ended = shell.wait_with_output().expect("wait");
+    assert!(!ended.status.success(), "{ended:?}");
+}
+
+#[test]
+fn a_checkout_is_deleted_also_if_the_tab_closes_in_which_that_has_begun() {
+    let ahead = Ahead::preparing(2, "");
+    let removed = PathBuf::from(format!("{}.removed", ahead.place(2).display()));
+    ahead.hold_rm();
+
+    // Its shell reads the next command from here, and stays until Herdr closes the tab.
+    let mut shell = ahead.queue.board.shell("sh");
+    shell
+        .env("HERDR_PLUGIN_STATE_DIR", ahead.path("state"))
+        .env("HERDR_PLUGIN_CONFIG_DIR", ahead.path("config"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null());
+    // SAFETY: `setsid` may be called between fork and exec.
+    unsafe { shell.pre_exec(|| Ok(setsid().map(|_| ())?)) };
+    let shell = shell.spawn().expect("open the tab");
+    let mut keys = shell.stdin.as_ref().expect("its input");
+    let program = env!("CARGO_BIN_EXE_herdr-scrum");
+    writeln!(keys, "'{program}' item finalize cancel S-1").expect("run the command");
+    wait_until("it is being deleted", || {
+        ahead.path("rm-has-begun").exists()
+    });
+    close_like_herdr(shell);
+
+    assert!(removed.is_dir());
+    ahead.let_rm_go_on();
+    wait_until("nothing is left", || !removed.exists());
+}
+
+#[test]
+fn a_sync_has_what_is_left_of_checkouts_deleted_without_waiting_for_that() {
+    let ahead = Ahead::preparing(2, "");
+    let in_use = ahead.place(2);
+    let left = ["wt-2-ahead-7.removed", "wt-9-ahead-12.removed"].map(|name| ahead.leave(name));
+    // Nobody has named these like that to have them deleted.
+    let others = ["wt-2-ahead-8", "wt-2-ahead-x.removed", "mine.removed"];
+    let others = others.map(|name| ahead.leave(name));
+    ahead.hold_rm();
+
+    ahead.queue.board.ok(&["sync"]);
+    wait_until("it is being deleted", || {
+        ahead.path("rm-has-begun").exists()
+    });
+    // One process is enough for all of them.
+    ahead.queue.board.ok(&["sync"]);
+    assert_eq!(ahead.clean_up(), ("".to_string(), "".to_string()));
+    assert!(left.iter().all(|left| left.is_dir()));
+
+    ahead.let_rm_go_on();
+    wait_until("nothing is left", || left.iter().all(|left| !left.exists()));
+    assert!(others.iter().all(|other| other.join("target").is_dir()));
+    assert_eq!(ahead.state(2), "preparing");
+    assert!(in_use.join(".git").exists());
+}
+
+#[test]
+fn what_cannot_be_deleted_is_left_alone_for_an_hour() {
+    let ahead = Ahead::preparing(2, "");
+    let left = ahead.leave("wt-2-ahead-7.removed");
+    let rm = ahead.replace_rm("#!/bin/sh\nexit 1\n");
+    let path = left.canonicalize().expect("its real path");
+    let path = path.display();
+    let failed = format!("{path}: some of it cannot be deleted\n");
+    assert_eq!(ahead.clean_up(), ("".to_string(), failed));
+
+    fs::remove_file(&rm).expect("delete the stand-in");
+    assert_eq!(ahead.clean_up(), ("".to_string(), "".to_string()));
+    assert!(left.join("target/debug/built").exists());
+
+    let mark = File::options()
+        .write(true)
+        .open(left.join(".herdr-scrum-not-deleted"));
+    let an_hour_ago = SystemTime::now() - Duration::from_secs(60 * 60 + 1);
+    let mark = mark.expect("a mark").set_modified(an_hour_ago);
+    mark.expect("make it older");
+    let deleted = format!("{path}: deleted\n");
+    assert_eq!(ahead.clean_up(), (deleted, "".to_string()));
+    assert!(!left.exists());
 }

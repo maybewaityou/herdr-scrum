@@ -959,6 +959,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- What the board does in the background is now done to the end, also if the Herdr tab closes in
+  which it has begun. Herdr then ends everything that belongs to the tab, and that included the
+  board's own work: a checkout in which an item was prepared ahead was deleted only in part, and
+  gigabytes stayed. The same could happen to what a board or a command in a tab had begun for
+  other machines: a Rework, which was then up to you, a message to an agent, the saved progress
+  of an item, a Base Branch that follows, or the removal of what a finished item has left.
+- Checkouts that were not deleted to the end (`*-ahead-<number>.removed`) are deleted by the next
+  sync, also those that an earlier version has left.
 - A reason why a Base Branch did not follow becomes one line only at line breaks and the
   whitespace around them, so a `git -C` command in it keeps a path with two spaces in a row.
   The reason that a joined machine shows for its own branch in `hub status` is on one line

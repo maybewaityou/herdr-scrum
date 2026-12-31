@@ -141,7 +141,7 @@ impl Record {
         &self.path
     }
 
-    /// Run the Git that writes the files. It goes on if this process is killed, so the next
+    /// Run the Git that writes the files. It goes on if only this process is killed, so the next
     /// attempt has to know about it.
     pub fn run_writer(&self, command: &mut Command) -> anyhow::Result<()> {
         // With a process group of its own, it can be ended with all that it has started.

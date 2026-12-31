@@ -241,7 +241,7 @@ prepare_ahead = true  # 默认 false;每个看板可以有自己的值
 
 - 卡片、详情和 `item show` 写明进度:先是「提前准备」,准备好以后是「已提前准备好 · 等 S-1 合并」(命令行里是 `preparing ahead` 和 `prepared ahead · waits until S-1 is merged`)。`--json` 里这一轮的 `state` 仍然是 `queued`,`prepared_ahead` 里有进度 `state`(`starting`、`preparing`、`ready` 或 `failed`)、排在它前面的工作项 `after` 和 `agent`。
 - 前一项失败、被取消或退回,或者基础分支有了别的提交时,准备的结果作废,下一项照常合并,和没有这个设置时一样。历史里写明原因(`prepared_ahead_void`)。
-- 前一项的提交不会进入下一项的分支:准备在单独的检出目录里进行,它在工作项的 worktree 旁边,名字里有 `-ahead-`。工作项的分支和 worktree 一直是你接受时的样子。这个检出目录不再需要时会被删除。
+- 前一项的提交不会进入下一项的分支:准备在单独的检出目录里进行,它在工作项的 worktree 旁边,名字里有 `-ahead-`。工作项的分支和 worktree 一直是你接受时的样子。这个检出目录不再需要时会被删除:文件在后台删,删完之前名字以 `.removed` 结尾,启动删除的标签页关闭了也会删完。没删完的(例如中途重启了电脑),下一次同步接着删。删不掉的(例如是别的用户写的),每小时再试一次。
 - 准备时出现的冲突或测试失败,只在前一项合并成功以后才算数,因为问题可能出在前一项。在那以前不会通知你;收尾 Agent 停下或者有问题要问时也一样,轮到这一项时才需要你处理。
 - `auto_done` 接受的工作项,轮到时照样[再检查一次](#自动接受automatic-acceptance)。你退回、移走或取消排队的工作项,会停止准备。
 - 代价是同时有两份编译和测试,新的检出目录要从头编译,而且收尾 Agent 用掉的 token 可能白费。这个检出目录和 worktree 一样[准备](working-with-agents.zh-CN.md#准备-worktree)。

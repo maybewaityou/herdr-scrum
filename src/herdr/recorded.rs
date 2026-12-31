@@ -12,7 +12,7 @@ use super::client::{Herdr, HerdrError, WRITE_TIMEOUT, error_message};
 use crate::process::Running;
 
 /// What the shell does that calls Herdr: it takes down that it is about to, everything that
-/// Herdr says, and that it has ended. It goes on if this process is killed.
+/// Herdr says, and that it has ended. It goes on if only this process is killed.
 const SCRIPT: &str = r#"
 printf 'called %s\n' "$1" && {
   shift

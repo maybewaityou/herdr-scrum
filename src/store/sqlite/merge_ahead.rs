@@ -304,6 +304,14 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Where items of all boards were ever prepared, whether something is left there or not.
+    pub fn ahead_checkouts(&self) -> Result<Vec<String>, StoreError> {
+        let query = "SELECT DISTINCT checkout FROM merge_ahead";
+        let mut stmt = self.conn.prepare_cached(query)?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The other Herdr session that its tabs are in, if they are not in this one.
     pub fn other_session_of_ahead(&self, id: i64) -> Result<Option<String>, StoreError> {
         let query = format!(
@@ -687,6 +695,9 @@ mod tests {
         assert_eq!(left(&queue), [id]);
         queue.store.ahead_is_removed(id).unwrap();
         assert_eq!(left(&queue), [0; 0]);
+        // Its files may still be there.
+        let checkout = queue.ahead(id).checkout;
+        assert_eq!(queue.store.ahead_checkouts().unwrap(), [checkout]);
         let built_on = BuiltOn {
             key: "S-1".to_string(),
             commit: "built-on".to_string(),

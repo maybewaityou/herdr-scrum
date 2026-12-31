@@ -20,6 +20,7 @@ use super::notify::{Undelivered, announce};
 use super::prepare_ahead::{self, Taken, take_over};
 use super::queue::{self, is_awaited, is_gone};
 use super::refusal::{Refusal, is_cancelled_merge};
+use super::removed_checkouts;
 use super::sessions::has_ended;
 use super::start::{create_side_tab, item_label};
 use crate::config::Config;
@@ -65,6 +66,8 @@ fn try_advance(
         let warning = super::warnings::merge_queue_failed(&format!("{error:#}"));
         progress.warnings.push(warning);
     }
+    // Also what is left from before, if somebody did not get to the end with it.
+    removed_checkouts::begin(store);
     let queue = store.merge_queue(board.id)?;
     if queue.is_empty() {
         return Ok(());

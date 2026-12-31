@@ -471,7 +471,11 @@ item is prepared ahead.
   setting. The history says why (`prepared_ahead_void`).
 - Commits of the first item never get onto the branch of the next one: it is prepared in a
   checkout of its own, next to its worktree, with `-ahead-` in the name. The branch and the
-  worktree stay as you accepted them. The checkout is removed when it is not needed any more.
+  worktree stay as you accepted them. The checkout is removed when it is not needed any more:
+  its name ends in `.removed` until all files are deleted, in the background and also if the tab
+  closes in which that has begun. If something is left, for example after a restart of the
+  computer, the next sync goes on with it. What cannot be deleted, because another user has
+  written it for example, is tried again once an hour.
 - A conflict or a failed test in the preparation counts only once the first item is merged,
   because it may be the fault of that one. You are not told before, and neither if the
   finalizer stops or asks something: that is up to you when it is the turn of the item.

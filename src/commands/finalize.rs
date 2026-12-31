@@ -20,7 +20,7 @@ use crate::service::auto_review::fail_merge;
 use crate::service::{
     FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, close_workspace,
     finish_finalize, merge_queue, prepare_ahead, queue, refresh_item_badges,
-    refresh_workspace_summary, request_merge,
+    refresh_workspace_summary, removed_checkouts, request_merge,
 };
 use crate::store::{Store, Tester};
 
@@ -34,6 +34,7 @@ pub fn run(args: crate::cli::ItemFinalizeArgs, ctx: Ctx<'_>) -> anyhow::Result<(
         FinalizeCommand::Show(args) => show(args, ctx),
         FinalizeCommand::Continue(args) => go_on(args, ctx),
         FinalizeCommand::Prepare(args) => prepare(args, ctx),
+        FinalizeCommand::CleanUp => clean_up(),
     }
 }
 
@@ -152,6 +153,18 @@ fn prepare(args: FinalizePrepareArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let out = &mut output::stdout();
     leave_worktree(&board);
     prepare_ahead::run(&mut store, &board, ctx.config, &args.key, args.id, out)
+}
+
+/// Nobody waits for this or reads it, unless a human wants to know why something is still there.
+fn clean_up() -> anyhow::Result<()> {
+    let store = Store::open_default().context("open scrum database")?;
+    for (path, is_gone) in removed_checkouts::delete(&store)? {
+        match is_gone {
+            true => println!("{}: deleted", path.display()),
+            false => eprintln!("{}: some of it cannot be deleted", path.display()),
+        }
+    }
+    Ok(())
 }
 
 /// This may run in the worktree that is about to be removed.
