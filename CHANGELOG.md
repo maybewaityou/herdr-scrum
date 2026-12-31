@@ -913,6 +913,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In `worktree` mode, and for items that another machine works on, every item now has one
+  workspace in Herdr on a computer, from its start to its merge, grouped with that of the
+  repository. Its agent, the arrival of its commits, the checks, the Reviewer and the Finalizer are
+  tabs in it. Until now each step could open a workspace and close it again, and the tabs of several
+  items came together in `<board name> · scrum`. When a step has ended and nothing else is open
+  there, a tab named `shell` keeps the workspace open for the next one.
+- If you have a workspace open in the repository, items with a worktree no longer open another one
+  for it. If you have several, they use the one in which you run the command or have the board open,
+  and otherwise the oldest. If there is none, also because the repository is open only in a later
+  tab of a workspace that began somewhere else, the board opens `<board name> · scrum` once, and the
+  next sync closes it when no worktree is open any more, unless you use it. Before, Herdr opened one
+  with the name of the repository as well, and that stayed.
+- The shared workspace of a board is always opened in the repository. The Finalizer or the checks
+  could open it in the worktree of an item, and the tabs of other items then came in there. A
+  shared workspace that an older version has left in a worktree is not used any more, even if the
+  worktree is gone by now: the board opens another one in the repository. Close the old one when
+  nothing in it is running.
+- Cancelling an item in `worktree` mode closes its workspace. The worktree stays, and so does a
+  workspace in which you have opened a tab of your own.
 - `item show` and `item show --json` now say how many runs come first while an item waits in
   the Check Queue to be accepted, also when it has no pending Check Round: `dod checks: queued
   to be checked (2 ahead)` and `acceptance_ahead` (`null` when it does not wait), as the card

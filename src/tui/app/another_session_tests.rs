@@ -310,8 +310,10 @@ fn the_focus_goes_to_the_worktree_of_an_item_whose_session_has_ended() {
     let (socket, _) = Session::WorkUntilItEnded.open(dir.path());
     let log = dir.path().join("log");
     let worktree = r#"{"path":"/wt","branch":"scrum/demo/s-1","is_linked_worktree":true}"#;
+    let source = r#"{"source_workspace_id":"w1"}"#;
     let herdr = format!(
-        "echo \"$*\" >> '{}'; echo '{{\"result\":{{\"worktrees\":[{worktree}]}}}}'",
+        "echo \"$*\" >> '{}'
+         echo '{{\"result\":{{\"source\":{source},\"worktrees\":[{worktree}]}}}}'",
         log.display()
     );
     herdr_running(dir.path(), &herdr);

@@ -374,10 +374,12 @@ item's branch has to be merged for real.
 is enabled. The TUI `d` confirmation runs the same background flow; cards show
 `merge queue` / `finalizing` / `finalize failed` / `⚠ needs you`.
 
-A finalizer prefers a tab in the item's own dedicated workspace (per-item/worktree mode)
-and falls back to the board's shared workspace when that workspace is shared or already
-closed. A `worktree` item's workspace closes as soon as the item is Done, and a
-finalizer in it closes too; what it reported stays in the item's event history.
+The Reviewer, the checks and the Finalizer of an item with a worktree run in tabs of [the item's
+own workspace](working-with-agents.md#one-workspace-per-item), which opens again if you have
+closed it. In `per-item` mode, the checks and the Finalizer are in the workspace of the agent,
+or in the board's shared one if that is closed. A `worktree` item's workspace closes as soon as
+the item is Done, and a finalizer in it closes too; what it reported stays in the item's event
+history.
 
 ### One merge at a time
 

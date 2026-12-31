@@ -25,9 +25,7 @@ impl Mac {
         fs::write(repo.join("code"), "as it was\n").expect("write");
         git(&repo, &["add", "code"]);
         git(&repo, &["commit", "--quiet", "-m", "code"]);
-        // `herdr` creates its worktrees there.
-        let checkouts = machines.mac.path("herdr.log.state/checkouts");
-        fs::create_dir_all(checkouts).expect("a directory");
+        machines.mac.has_workspace_in(&repo);
         Self { machines, repo }
     }
 
