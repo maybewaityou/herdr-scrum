@@ -577,7 +577,7 @@ fn card_bar(
     lines.find(|line| !number.content.is_empty() && line.width() <= width)
 }
 
-/// How much an item in Review changes, such as `+131 -36`, behind `indent`.
+/// How much an item in Review changes, such as `diff: +131 -36`, behind `indent`.
 fn card_changes(
     view: &BoardView,
     item: &Item,
@@ -592,11 +592,20 @@ fn card_changes(
         _ => format!("{}k", (lines + 500) / 1000),
     });
     let exact = lines.map(|lines| lines.to_string());
-    // As in the heading, a narrow column gets a shorter form, never a part of a number.
-    let forms = [(&exact, " "), (&exact, ""), (&rounded, "")];
-    let mut forms = forms.into_iter().map(|([added, removed], between)| {
+    let label = tr("diff: ");
+    // As in the heading, a narrow column gets a shorter form, never a part of a number. It
+    // loses what the numbers are before any of their digits.
+    let forms = [
+        (label, &exact, " "),
+        (label, &exact, ""),
+        ("", &exact, " "),
+        ("", &exact, ""),
+        ("", &rounded, ""),
+    ];
+    let mut forms = forms.into_iter().map(|(label, [added, removed], between)| {
         Line::from(vec![
             indent.clone(),
+            Span::styled(label, style.fg(gray())),
             Span::styled(format!("+{added}"), style.fg(green())),
             Span::styled(between, style),
             Span::styled(format!("-{removed}"), style.fg(red())),
@@ -2218,17 +2227,25 @@ pub(super) mod tests {
             .insert(1, check_round(CheckState::Passed, "2026-12-26T00:00:00Z"));
         assert_eq!(
             states(&view),
-            ["    ● working", "    +131 -36", "    checks passed"]
+            ["    ● working", "    diff: +131 -36", "    checks passed"]
         );
-        in_every_theme(|theme| {
-            let lines = card_lines(&view, 4, 0, &view.items[0], 60);
-            let line = lines.iter().find(|line| line.to_string().contains('+'));
-            let spans = line.expect("the changes").spans.iter();
-            let colors = spans.map(|span| (span.content.trim(), span.style.fg));
-            let colors: Vec<_> = colors.filter(|(text, _)| !text.is_empty()).collect();
-            let expected = [("+131", Some(green())), ("-36", Some(red()))];
-            assert_eq!(colors, expected, "{theme}");
-        });
+        for (locale, label) in [(Locale::En, "diff:"), (Locale::Zh, "改动：")] {
+            TEST_LOCALE.set(Some(locale));
+            in_every_theme(|theme| {
+                let lines = card_lines(&view, 4, 0, &view.items[0], 60);
+                let line = lines.iter().find(|line| line.to_string().contains('+'));
+                let spans = line.expect("the changes").spans.iter();
+                let colors = spans.map(|span| (span.content.trim(), span.style.fg));
+                let colors: Vec<_> = colors.filter(|(text, _)| !text.is_empty()).collect();
+                let expected = [
+                    (label, Some(gray())),
+                    ("+131", Some(green())),
+                    ("-36", Some(red())),
+                ];
+                assert_eq!(colors, expected, "{theme}");
+            });
+        }
+        TEST_LOCALE.set(None);
         // Nothing is known about it, for example because it has no branch.
         view.changes.clear();
         assert!(!is_shown(&view));
@@ -2236,24 +2253,72 @@ pub(super) mod tests {
 
     #[test]
     fn the_changes_on_a_card_get_shorter_but_never_cut_a_number() {
+        /// Each form with the narrowest column that has it, for every width down to 8.
+        type Forms = &'static [(u16, &'static str)];
+
         let mut view = sample_view();
         view.items[0].status = Status::Review;
-        for (lines, width, shown) in [
-            ((0, 0), 11, Some("  +0 -0")),
-            ((131, 36), 14, Some("    +131 -36")),
-            ((131, 36), 11, Some("  +131 -36")),
-            ((1310, 366), 14, Some("    +1310 -366")),
-            ((1310, 366), 11, Some("  +1310-366")),
-            ((1310, 1366), 11, Some("  +1k-1k")),
-            ((12_500, 999), 11, Some("  +13k-999")),
-            ((12_500, 999), 8, None),
-        ] {
-            view.changes.insert(1, changes(lines.0, lines.1));
-            let card = card_lines(&view, 4, 0, &view.items[0], width);
-            let mut card = card.iter().map(Line::to_string);
-            let line = card.find(|line| line.contains('+'));
-            assert_eq!(line.as_deref(), shown, "{lines:?} in {width}");
+        let forms: [((u64, u64), Forms); 4] = [
+            (
+                (0, 0),
+                &[
+                    (15, "    diff: +0 -0"),
+                    (14, "    diff: +0-0"),
+                    // From here on the line begins further to the left.
+                    (13, "  diff: +0 -0"),
+                    (12, "  diff: +0-0"),
+                    (8, "  +0 -0"),
+                ],
+            ),
+            (
+                (131, 36),
+                &[
+                    (18, "    diff: +131 -36"),
+                    (17, "    diff: +131-36"),
+                    (14, "    +131 -36"),
+                    (10, "  +131 -36"),
+                    (9, "  +131-36"),
+                ],
+            ),
+            (
+                (1310, 366),
+                &[
+                    (20, "    diff: +1310 -366"),
+                    (19, "    diff: +1310-366"),
+                    (14, "    +1310 -366"),
+                    (12, "  +1310 -366"),
+                    (11, "  +1310-366"),
+                    (9, "  +1k-366"),
+                ],
+            ),
+            (
+                (12_500, 1366),
+                &[
+                    (22, "    diff: +12500 -1366"),
+                    (21, "    diff: +12500-1366"),
+                    (16, "    +12500 -1366"),
+                    (15, "    +12500-1366"),
+                    (14, "    +13k-1k"),
+                    (13, "  +12500-1366"),
+                    (9, "  +13k-1k"),
+                ],
+            ),
+        ];
+        for (locale, label) in [(Locale::En, "diff: "), (Locale::Zh, "改动：")] {
+            TEST_LOCALE.set(Some(locale));
+            for ((added, removed), forms) in forms {
+                view.changes.insert(1, changes(added, removed));
+                for width in 8..=40 {
+                    let form = forms.iter().find(|(narrowest, _)| width >= *narrowest);
+                    let expected = form.map(|(_, text)| text.replace("diff: ", label));
+                    let card = card_lines(&view, 4, 0, &view.items[0], width);
+                    let mut card = card.iter().map(Line::to_string);
+                    let line = card.find(|line| line.contains('+'));
+                    assert_eq!(line, expected, "+{added} -{removed} in {width}");
+                }
+            }
         }
+        TEST_LOCALE.set(None);
     }
 
     #[test]
@@ -3302,7 +3367,7 @@ pub(super) mod tests {
                 "    ⚠ not ready",
                 "    ● working",
                 &format!("    {}{} 1/3", "━".repeat(17), "─".repeat(35)),
-                "    +131 -36",
+                "    diff: +131 -36",
                 "    agent rejected",
                 "    finalize failed",
                 "    due 2020-01-15 overdue",
