@@ -57,22 +57,40 @@ pub fn resolve_board_of<'a>(
     Ok((board, Cow::Borrowed(ctx.config)))
 }
 
+/// Where [`look_up_board_of`] has found an item.
+pub struct Place<'a> {
+    pub store: Store,
+    pub board: Board,
+    /// The settings that count for the item, as far as this computer knows them.
+    pub config: Cow<'a, Config>,
+    /// Whether this is the copy of a board of another Machine, which has settings of its own.
+    pub is_copy: bool,
+}
+
 /// Like [`look_up_board`], for a command about the item `key`. If that was dispatched to this
 /// computer, whoever works on it gets what they change with [`resolve_board_of`]. For everybody
 /// else, the copy says more: where the item is on the board, and what came before.
-pub fn look_up_board_of<'a>(
-    ctx: Ctx<'a>,
-    key: &str,
-) -> anyhow::Result<(Store, Board, Cow<'a, Config>)> {
+pub fn look_up_board_of<'a>(ctx: Ctx<'a>, key: &str) -> anyhow::Result<Place<'a>> {
     let (store, board) = look_up_place(ctx)?;
     if let Some(item) = store.get_item(board.id, key)?
         && let Some(config) = received::config_of(&store, ctx.config, &board, key)?
         && received::is_worked_on_by_caller(&board, &item)
     {
-        return Ok((store, board, Cow::Owned(config)));
+        return Ok(Place {
+            store,
+            board,
+            config: Cow::Owned(config),
+            is_copy: false,
+        });
     }
+    let is_copy = store.joined_board(board.id)?.is_some();
     let (store, board) = shown_at(store, board)?;
-    Ok((store, board, Cow::Borrowed(ctx.config)))
+    Ok(Place {
+        store,
+        board,
+        config: Cow::Borrowed(ctx.config),
+        is_copy,
+    })
 }
 
 /// The board for a command that only reads, and the store to read it from. It looks

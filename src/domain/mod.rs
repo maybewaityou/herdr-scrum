@@ -67,7 +67,7 @@ pub use machine_message::{
 };
 pub use message::{Message, Value, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};
-pub use progress::{ProgressBar, ReviewStages, StageState};
+pub use progress::{ProgressBar, ReviewProgress, ReviewStages, StageState};
 pub use prompt::{NOT_DELIVERED, NotDeliveredPayload, PROMPT, PromptPayload, Undeliverable};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
 pub use rework::{Rework, ReworkBy, automatic_reworks, reworks_since_acceptance};

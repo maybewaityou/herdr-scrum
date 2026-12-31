@@ -899,6 +899,7 @@ machine-readable view.
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
 | Finish | `item move S-12 review --summary "..." --json` (`--follow-up "..."` for what is left for later) |
 | What agents left for later | `follow-up list --json` |
+| How far is an item in Review? | `item show S-12 --json` → `stages` |
 | Run the DoD checks, once before you finish | `item check S-12 --json` |
 | Is a report from another machine waiting, and why? | `item show S-12 --json` → `arrived_report` |
 | Request a review | `item review start S-12 --json` |
