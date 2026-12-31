@@ -23,7 +23,7 @@ use super::{Store, now_rfc3339};
 use crate::config::socket_path;
 use crate::domain::{
     AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, BlockedBy, Board, CheckRound,
-    CheckState, EventKind, Item, ItemChecks, ItemFinalize, ItemReview, Status, agent_settles_in,
+    EventKind, Item, ItemChecks, ItemFinalize, ItemReview, Status, agent_settles_in,
     agent_sync_transition, ensure_transition, waits_for_checks,
 };
 
@@ -838,15 +838,15 @@ impl Store {
     }
 
     /// The items of a board whose agents have ended their turn to wait for the checks, each with
-    /// the round that is running according to the database. `updates` are the agents as Herdr
-    /// lists them now.
+    /// the round that is under way according to the database: it runs or waits for its turn.
+    /// `updates` are the agents as Herdr lists them now.
     pub fn agents_waiting_for_checks(
         &self,
         board_id: i64,
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<(i64, CheckRound)>, StoreError> {
         let mut rounds = self.current_checks(board_id)?;
-        rounds.retain(|_, round| round.state == CheckState::Running);
+        rounds.retain(|_, round| round.is_under_way());
         if rounds.is_empty() {
             return Ok(Vec::new());
         }
@@ -888,7 +888,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{AgentStatus, BlockedBy, ReviewVerdict, ReworkBy, Status};
+    use crate::domain::{AgentStatus, BlockedBy, CheckState, ReviewVerdict, ReworkBy, Status};
     use crate::store::sqlite::error::StoreError;
     use crate::store::sqlite::test_support::*;
     use crate::store::{EntryVerdicts, FirstStep, NewRework};
@@ -1521,6 +1521,36 @@ mod tests {
             let item = store.get_item(board.id, &item.key).expect("look up");
             assert_eq!(item.expect("S-1").status, Status::Review);
         }
+    }
+
+    /// As long as it takes: whether their process still exists is for the sync to find out.
+    #[test]
+    fn an_agent_whose_checks_wait_for_their_turn_has_not_stopped() {
+        let (mut store, board, item, running) = checking();
+        store.finish_check(&running, &[]).expect("finish");
+        let queued = store.request_check_by_hand(board.id, &item.key, Some("w9:p1"));
+        let queued = queued.expect("request");
+        assert_eq!(queued.state, CheckState::Pending);
+        let long_ago = "UPDATE item_check SET opened_at = '2020-01-01T00:00:00Z',
+                                              requested_at = '2020-01-01T00:00:00Z'";
+        store.conn.execute(long_ago, []).expect("age");
+        for status in ["idle", "done"] {
+            assert_eq!(sees(&mut store, &board, status), []);
+            let update = AgentStateUpdate {
+                pane_id: Some("w9:p1".to_string()),
+                agent_name: None,
+                status: AgentStatus::parse(status),
+            };
+            let waiting = store.agents_waiting_for_checks(board.id, &[update]);
+            let waiting = waiting.expect("read").into_iter();
+            let waiting: Vec<_> = waiting.map(|(_, round)| (round.id, round.state)).collect();
+            assert_eq!(waiting, [(queued.id, CheckState::Pending)]);
+        }
+
+        // A round that nobody has taken on does not excuse anybody.
+        let given_back = "UPDATE item_check SET opened_at = NULL WHERE state = 'pending'";
+        store.conn.execute(given_back, []).expect("give back");
+        assert_eq!(sees(&mut store, &board, "done").len(), 1);
     }
 
     #[test]

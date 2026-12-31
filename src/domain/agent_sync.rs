@@ -79,6 +79,9 @@ pub const AGENT_SETTLE_GRACE_SECS: i64 = 20;
 /// while that only waits for the checks of its item, see [`waits_for_checks`].
 pub const AGENT_CHECKING: &str = "checking";
 
+/// The same while these checks wait for their turn in the Check Queue.
+pub const AGENT_QUEUED: &str = "queued";
+
 /// How long an agent has to go on after the checks of its item have ended. Some are told at
 /// once that a command has ended, others look every now and then.
 pub const CHECKS_GRACE_SECS: i64 = 60;
@@ -93,7 +96,7 @@ pub enum ItemChecks {
     /// There were none since the item came to In Progress.
     #[default]
     None,
-    /// A process runs them now.
+    /// A process runs them now, or waits for its turn to do so.
     Running,
     /// They have ended at this time, with or without a result.
     Ended(Timestamp),

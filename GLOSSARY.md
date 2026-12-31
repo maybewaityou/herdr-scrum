@@ -107,6 +107,10 @@ _Avoid_: Autostart, scheduler, backlog of starts
 One run of the commands in the Definition of Done for an item, started by its **Developer Agent** before the **Completion Report**, by **Automatic Review** or by the human. Its results count for the commit that was checked, and what has passed there does not run again.
 _Avoid_: CI run, build, test run
 
+**Check Queue**:
+The runs of checks on one computer, of all its boards, in the order in which they came, once the human has set how many may go on at a time. It has the **Check Rounds** and the acceptances that still have something to check. An item in it stays in its column, is not **Your Turn**, and its agent has not stopped. In Chinese it is 校验队列.
+_Avoid_: CI queue, job queue, pending checks
+
 **Rework**:
 The return of an item from Review to In Progress, with the reasons it was not accepted or could not be merged, for a **Developer Agent** to address. An item that is at another **Machine** goes back there, and the **Dispatch** goes on. If that Machine is **Away**, the item goes on at another one.
 _Avoid_: Changes requested, retry, reopen

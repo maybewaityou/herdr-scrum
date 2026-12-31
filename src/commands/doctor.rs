@@ -233,7 +233,13 @@ fn report_dod(config: &config::Config) {
             .iter()
             .filter(|item| item.check().is_some())
             .count();
-        let problems = dod.problems();
+        let mut problems = dod.problems();
+        if name != "dod" && dod.max_running.is_some() {
+            problems.push(
+                "max_running has no effect here: it is about all boards, so set it under [dod]"
+                    .to_string(),
+            );
+        }
         if problems.is_empty() {
             println!(
                 "[{name}]: OK ({} item(s), {checks} with checks, enforce = {})",
@@ -243,6 +249,10 @@ fn report_dod(config: &config::Config) {
         } else {
             println!("[{name}]: WARNING {}", problems.join("; "));
         }
+    }
+    if let Some(max) = config.max_running_checks() {
+        let runs = if max == 1 { "run" } else { "runs" };
+        println!("check queue: at most {max} {runs} of checks at a time on this computer");
     }
 }
 

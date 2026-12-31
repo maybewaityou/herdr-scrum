@@ -236,7 +236,8 @@ seconds, without it a minute or two.
   means nothing. Once the other machine says that the agent has exited, the item goes to Review
   without a Completion Report.
 - While the agent waits for the checks of its item, the board of the main machine says that it is
-  `working`: only the other machine knows about these checks.
+  `working`: only the other machine knows about these checks, and whether they are
+  [queued](review-and-merge.md#check-queue) there.
 - While the other machine is offline, the item stays as it is. As soon as the machine is back, the
   item catches up with what has happened there. A message that comes late does not undo a later one.
 
@@ -653,7 +654,8 @@ without `--queue`, items without a machine start on this computer.
 - Several items start at the same time, each in its own tab. One whose setup is slow or fails does
   not hold up the others, and the WIP limit there does not either.
 - The Definition of Done, the time limit of its checks, the language and the setup command come
-  from the main machine. Only `[agent_args]` and a custom brief are those of the computer itself.
+  from the main machine. Only `[agent_args]`, a custom brief and [how many items it checks at a
+  time](review-and-merge.md#check-queue) are those of the computer itself.
 - If the setup has to be another one there, put it into the
   [configuration](configuration.md) of that computer, under the name of the board. It then
   replaces that of the main machine. A setup for all boards there does not:

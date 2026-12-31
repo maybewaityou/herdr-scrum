@@ -30,6 +30,7 @@
 | `[review]` `auto_done` | 自动接受 | [自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance) |
 | `[finalize]` `agent`、`merge_args` | 接受之后的测试、合并和清理 | [接受与合并](review-and-merge.zh-CN.md#接受与合并) |
 | `[dod]` `items`、`enforce`、`timeout_secs` | 每个 Done 工作项必须满足什么 | [完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done) |
+| `[dod]` `max_running` | 这台电脑最多同时校验几个工作项,所有看板合在一起算(默认不限制) | [校验队列](review-and-merge.zh-CN.md#校验队列check-queue) |
 | `[dor]` `require_acceptance`、`require_points`、`require_description`、`require_dependencies_done`、`max_points`、`enforce` | 每个 Ready 工作项必须具备什么 | [就绪定义](sprints.zh-CN.md#就绪定义definition-of-ready与-backlog-细化) |
 | `[sprint]` `auto_close`、`forecast_sprints` | 冲刺怎样结束,以及预测 | [时间盒、范围与流动](sprints.zh-CN.md#时间盒范围与流动) |
 | `[sprint_planner]` `skills` | 规划器采用的工作流 | [需求工作流技能](sprints.zh-CN.md#需求工作流技能) |
@@ -65,7 +66,7 @@ agent = "codex"
 agent = ""           # 这个看板接受后直接 Done,不启动收尾 Agent
 ```
 
-- `worktree`、`review`、`finalize` 和 `facilitator` 按字段合并:看板没写的字段沿用全局设置。`dod` 和 `dor` 则整节替换全局设置。
+- `worktree`、`review`、`finalize` 和 `facilitator` 按字段合并:看板没写的字段沿用全局设置。`dod` 和 `dor` 则整节替换全局设置。只有 `[dod] max_running` 不受影响,因为它管的是这台电脑:看板不能有自己的上限。
 - 空字符串表示回到默认值,而不是沿用全局值:`finalize` 里写 `agent = ""` 会关闭门禁,`worktree` 里写 `setup = ""` 会关闭 setup,`base_branch = ""` 表示启动工作项时主检出所在的分支。
 - `base_branch` 原来在 `[finalize]` 里,旧写法在全局和看板里都仍然有效。两节都写时以 `[worktree]` 为准;看板的设置始终优先于全局设置。
 - 覆盖的 slug 不对应任何看板时,`doctor` 会给出警告。

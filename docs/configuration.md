@@ -46,6 +46,7 @@ of the computer that you are looking at.
 | `[review]` `auto_done` | acceptance without you | [Automatic Acceptance](review-and-merge.md#automatic-acceptance) |
 | `[finalize]` `agent`, `merge_args` | tests, merge and cleanup of accepted items | [Accept and merge](review-and-merge.md#accept-and-merge) |
 | `[dod]` `items`, `enforce`, `timeout_secs` | what every Done item has to meet | [Definition of Done](review-and-merge.md#definition-of-done) |
+| `[dod]` `max_running` | how many items this computer checks at the same time, of all boards together (default: no limit) | [Check Queue](review-and-merge.md#check-queue) |
 | `[dor]` `require_acceptance`, `require_points`, `require_description`, `require_dependencies_done`, `max_points`, `enforce` | what every Ready item has to have | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |
 | `[sprint]` `auto_close`, `forecast_sprints` | the end of a sprint, and the forecast | [Timebox, scope and flow](sprints.md#timebox-scope-and-flow) |
 | `[sprint_planner]` `skills` | the workflow that the planner follows | [Requirements workflow skills](sprints.md#requirements-workflow-skills) |
@@ -85,7 +86,8 @@ agent = ""           # this board accepts into Done without a finalizer
 
 - `worktree`, `review`, `finalize` and `facilitator` are merged field by field:
   whatever the board does not set comes from the global section. `dod` and `dor`
-  replace the global section as a whole.
+  replace the global section as a whole. Only `[dod] max_running` stays as it is, because it is
+  about the computer: a board cannot have its own.
 - An empty string goes back to the default instead of the global value:
   `agent = ""` under `finalize` turns the gate off, `setup = ""` under `worktree`
   turns the setup off, and `base_branch = ""` means the main checkout's current

@@ -15,6 +15,7 @@ use crate::config::{Config, ConfigError, UiConfig, WorkspaceMode, unsaved_dir};
 use crate::domain::{Board, Item, Message, QueuedStart, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review::{self, Progress};
+use crate::service::check_queue::CheckQueue;
 use crate::service::moves;
 use crate::service::queue;
 use crate::service::retro::RetroDraft;
@@ -366,9 +367,27 @@ impl App {
         if reloads {
             self.reload();
         }
+        let has_moved = !reloads && self.follow_check_queue();
         let waited = self.waiting_reports.len();
         self.show_waiting_reports();
-        reloads || self.waiting_reports.len() != waited
+        reloads || has_moved || self.waiting_reports.len() != waited
+    }
+
+    /// Take over where the runs of this board are in the Check Queue now, and return whether
+    /// that has changed. The database does not tell when a run before them was killed.
+    fn follow_check_queue(&mut self) -> bool {
+        // A copy of another Machine's board does not say, and here nobody runs its checks.
+        let Ok(queue) = CheckQueue::read(&self.store) else {
+            return false;
+        };
+        let ahead = self.view.items.iter().filter_map(|item| {
+            let ahead = queue.before_acceptance(&self.config, item.id)?;
+            Some((item.id, ahead))
+        });
+        let ahead = ahead.collect();
+        let has_moved = self.view.acceptances_ahead != ahead;
+        self.view.acceptances_ahead = ahead;
+        queue.note_in(self.view.checks.values_mut()) || has_moved
     }
 
     /// True when another connection has written since the last reload began.
@@ -828,6 +847,7 @@ impl App {
         if let Err(error) = self.load_items() {
             problems.push(status_text!("items: {}", error));
         }
+        self.follow_check_queue();
         if let Err(error) = self.refresh_boards() {
             problems.push(status_text!("boards: {}", error));
         }

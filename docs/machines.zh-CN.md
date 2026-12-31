@@ -141,7 +141,7 @@ Agent [在另一台机器上](#让-agent-在另一台机器上工作)的工作�
 - 工作项按同样的规则[跟随 Agent](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。卡片、详情、`standup` 和[轮到你的数量](board.zh-CN.md#轮到你)都以此为准。
 - 那里的 Agent 需要你时,通知会写明在哪台机器上:`S-12 needs you: its agent on mini is Waiting for Approval`;它运行了 `item block` 时是 `S-12 needs you: blocked (on mini) · which key?`。[Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) 的提醒也一样,每日站会里写作 `S-12 (blocked, on mini)`。要到那台机器的 Herdr 里答复它。在主机上就能处理的事(例如合并失败)不写机器;[收回](#收回工作项)以后的工作项也不再写。
 - 只以那台机器说的为准。主机的 Herdr 里没有这个 Agent,不说明任何问题。那台机器说 Agent 已经退出时,工作项才会进入 Review,并标明没有完工报告。
-- 那里的 Agent 在等工作项的校验时,主机的看板上写`工作中`:只有那台机器知道校验在运行。
+- 那里的 Agent 在等工作项的校验时,主机的看板上写`工作中`:只有那台机器知道校验在运行,还是在那里[排队](review-and-merge.zh-CN.md#校验队列check-queue)。
 - 那台机器离线时,工作项保持原样。它一恢复,工作项就会跟上那里发生的事。迟到的消息不会推翻更晚的消息。
 
 ## 共享看板
@@ -381,7 +381,7 @@ herdr-scrum item start S-20 S-21 --queue --anywhere       # 不管怎样设置,�
 
 - 它总有自己的 worktree,不管那里的 `workspace_mode` 是什么,并从主机指定的提交开始。那个克隆的 `main` 分支[比较旧](#每台机器上的基础分支)也没关系。Agent 最后合并的是 `hub/main`,也就是从主机来的内容。
 - 几个工作项会同时启动,各有自己的标签页。其中一个 setup 很慢或者失败,不会耽误其他几个;那里的 WIP 上限也不会。
-- 完成定义(DoD)、校验的时限、语言和 setup 命令都来自主机。只有 `[agent_args]` 和自定义的任务简报用那台电脑自己的。
+- 完成定义(DoD)、校验的时限、语言和 setup 命令都来自主机。只有 `[agent_args]`、自定义的任务简报和[最多同时校验几个工作项](review-and-merge.zh-CN.md#校验队列check-queue)用那台电脑自己的。
 - 如果 setup 在那里要用别的命令,把它写进那台电脑的[配置](configuration.zh-CN.md),放在这块看板的名称下面。这时用它,不用主机的。那里为所有看板写的 setup 不起这个作用:
 
   ```toml
