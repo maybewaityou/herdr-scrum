@@ -1597,18 +1597,30 @@ joined board leave it out.
 
 On the main machine, `base_branch` in `shared_boards` has `branch`, `commit` (where it is
 there), `problem` (a text or `null`: why there is no branch to send) and `machines`, each with
-`machine`, `behind` (how many commits it lacks), `has_arrived` (whether it has them all, wherever
-its branch is) and `state`:
+`machine`, `behind` (how many commits of the branch here it lacks, or `null` when that cannot be
+told), `has_arrived` (whether it has them all, wherever its branch is), `state`, and
+`not_followed` (`null`, or why its branch did not follow):
 
 - `up_to_date` or `behind`;
-- `own_commits`: it has commits that are not here, and `behind` is `null`;
+- `own_commits`: it has commits that are not here; `behind` is a number when its `has` named an
+  older commit that is here, and `null` for an older Machine that does not say why;
 - `rewritten`: it has commits that the branch here does not contain any more.
+
+`not_followed` has `branch`, `code`, `reason` (what the Machine said, which may name paths and
+files there) and `advice` (what to do there, in English). The codes are `not_arrived`,
+`no_branch`, `unfinished`, `own_commits`, `rewritten`, `uncommitted_changes`,
+`untracked_files`, `half_written`, `write_failed`, `git_too_old`, `busy` and `failed`; a newer
+Machine may send another one, and its `reason` is then the text to show. `hub status` prints the
+same for each Machine, and `M` on the board shows it in the board's language. An older Machine
+sends no `not_followed` and gets the old text, which points to `hub status` on that Machine.
 
 On the other machine, `base_branch` in `joined_boards` has `branch`, `commit` (where it is on
 the main machine), `state`, `behind`, `reason` (why the branch stays as it is, or `null`) and
 `problem` (what went wrong the last time, or which process has been at it for more than 3 minutes,
 or `null`). `state` can be `not_arrived` as well: the
-commits are not here yet, and `behind` is `null`.
+commits are not here yet, and `behind` is `null`. That Machine sends `has` whenever these
+commits or the reason change, and the main machine keeps only the newest one and shows it as
+above.
 
 ### `watch`
 
