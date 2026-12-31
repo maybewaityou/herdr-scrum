@@ -1243,6 +1243,9 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   `commit`, `tab_id`, `note` and `ahead`: how many other runs come first while it waits in
   the [Check Queue](#check-queue), `null` if it does not. It belongs to the work In Progress or to one Review visit;
   only a round that still runs is taken along to Review.
+- `item show --json` → `acceptance_ahead` is how many other runs come first while the item
+  waits in the [Check Queue](#check-queue) to be accepted, `null` if it does not. `item show`
+  says `queued to be checked (2 ahead)` under `dod checks` meanwhile.
 - `dod.checked_commit` is the commit of the last results, `null` if the checkout had
   uncommitted changes. `dod.entries[].check_failure` has `command`, `exit_code`
   (`null` after a timeout) and `output`, the end of what the check printed.
@@ -1288,7 +1291,12 @@ come, first served and across all boards. The others wait: `item check`, Automat
   stderr, and `item move` always on stderr. Just let the command wait: a run that is stopped
   loses its place, and the next one starts at the end of the queue.
 - Meanwhile `item show` says `queued to be checked`, and `check_round` has the `state` `pending`
-  with the number in `ahead`. The item stays in its column and is not Your Turn.
+  with the number in `ahead`. An acceptance that waits for its checks has no such pending round
+  and puts the number in `acceptance_ahead`. The item stays in its column and is not Your Turn.
+- With a limit greater than 1, a run that waits for a checkout directory that another run uses
+  does not take a place, so runs in other directories can go on before it; the order is
+  otherwise still first come, first served. In `worktree` mode each item has its own checkout,
+  so nothing changes there.
 - The time in the queue does not count towards `timeout_secs`. Checks that have all passed on
   the commit do not wait.
 - The setting counts only in the global `[dod]` of the computer that runs the checks, never under

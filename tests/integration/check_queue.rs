@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::auto_review::{AUTO, Board, PANE, succeeded};
-use crate::common::{git_init, list_agent, wait_until};
+use crate::common::{git, git_init, list_agent, wait_until};
 use crate::screen::Screen;
 
 /// A check that goes on while `hold-NAME` exists next to the repository NAME.
@@ -64,13 +64,21 @@ impl Boards {
     }
 
     fn show(&self, name: &str) -> Value {
-        let shown = self.ok(name, &["item", "show", "S-1", "--json"]);
+        self.show_key(name, "S-1")
+    }
+
+    fn show_key(&self, name: &str, key: &str) -> Value {
+        let shown = self.ok(name, &["item", "show", key, "--json"]);
         serde_json::from_str(&shown).expect("JSON")
     }
 
     /// The state of the round of S-1, and how many runs are before it in the queue.
     fn round(&self, name: &str) -> (String, Option<u64>) {
-        let round = self.show(name)["check_round"].clone();
+        self.round_of(name, "S-1")
+    }
+
+    fn round_of(&self, name: &str, key: &str) -> (String, Option<u64>) {
+        let round = self.show_key(name, key)["check_round"].clone();
         let state = round["state"].as_str().unwrap_or_default().to_string();
         (state, round["ahead"].as_u64())
     }
@@ -466,7 +474,14 @@ fn accepting_waits_until_it_may_run_what_has_not_passed() {
     let mut said = String::new();
     std::io::BufRead::read_line(&mut stderr, &mut said).expect("read");
     assert_eq!(said, "waiting for other checks on this computer: 1 ahead\n");
-    assert_eq!(demo.show()["item"]["status"], "review");
+    let shown = demo.show();
+    assert_eq!(shown["item"]["status"], "review");
+    assert_eq!(shown["acceptance_ahead"], 1);
+    let text = demo.ok(&["item", "show", "S-1"]);
+    assert!(
+        text.contains("  dod checks:  queued to be checked (1 ahead)\n"),
+        "{text}"
+    );
     boards.wait_until_ran("+a");
     boards.let_go("a");
     succeeded(other.end());
@@ -500,6 +515,13 @@ fn an_automatic_acceptance_waits_for_its_turn_before_it_takes_the_checkout() {
         let read = std::io::BufRead::read_line(&mut stdout, &mut said);
         assert!(read.expect("read") > 0, "{said}");
     }
+    let shown = demo.show();
+    assert_eq!(shown["acceptance_ahead"], 1);
+    let text = demo.ok(&["item", "show", "S-1"]);
+    assert!(
+        text.contains("  dod checks:  queued to be checked (1 ahead)\n"),
+        "{text}"
+    );
     boards.let_go("a");
     succeeded(other.end());
     std::io::Read::read_to_string(&mut stdout, &mut said).expect("read");
@@ -539,6 +561,100 @@ fn the_card_and_the_details_say_how_many_runs_come_first() {
     boards.let_go("demo");
     succeeded(third.end());
     screen.wait_to_see("checks passed");
+}
+
+#[test]
+fn the_card_and_item_show_say_how_many_runs_are_before_an_acceptance() {
+    let config = format!("{}\n[ui]\nrefresh_secs = 300\n", dod(ONE));
+    let boards = Boards::new(&config, &["a"]);
+    let demo = &boards.demo;
+    demo.report();
+    let other = boards.check("a");
+    boards.wait_until_ran("+a");
+    let accept = boards.start(demo.command(&["item", "move", "S-1", "done"]));
+    wait_until("the acceptance waits", || {
+        demo.show()["acceptance_ahead"] == 1
+    });
+    let text = demo.ok(&["item", "show", "S-1"]);
+    assert!(
+        text.contains("  dod checks:  queued to be checked (1 ahead)\n"),
+        "{text}"
+    );
+    let mut command = demo.command(&["board"]);
+    command.env_remove("NO_COLOR");
+    let screen = Screen::show(command, demo.temp.path());
+    screen.wait_to_see("retry");
+    screen.wait_until("the card says how many come first", |shown| {
+        shown.contains("check queue ·") && shown.contains("1 ahead")
+    });
+    boards.let_go("a");
+    succeeded(other.end());
+    succeeded(accept.end());
+    boards.wait_until_ran("+a -a +demo -demo");
+}
+
+#[test]
+fn a_run_that_waits_for_a_shared_checkout_takes_no_place() {
+    let boards = Boards::new(&dod("max_running = 2"), &["a"]);
+    let demo = &boards.demo;
+    demo.ok(&["item", "new", "second"]);
+    demo.ok(&["item", "move", "S-2", "ready"]);
+    demo.ok(&["item", "move", "S-2", "in-progress"]);
+    // S-1 runs in the checkout that S-2 of the same board uses.
+    let first = boards.check("demo");
+    boards.wait_until_ran("+demo");
+    let second = boards.start(boards.command("demo", &["item", "check", "S-2"]));
+    wait_until("S-2 waits for the shared checkout", || {
+        boards.round_of("demo", "S-2") == ("pending".to_string(), Some(1))
+    });
+    // The other board has a checkout of its own, so it may go on before S-2.
+    let other = boards.check("a");
+    boards.wait_until_ran("+demo +a");
+    // S-2 still waits for the checkout.
+    assert_eq!(
+        boards.round_of("demo", "S-2"),
+        ("pending".to_string(), Some(1))
+    );
+    boards.let_go("demo");
+    boards.wait_until_ran("+demo +a -demo +demo -demo");
+    succeeded(second.end());
+    boards.let_go("a");
+    boards.wait_until_ran("+demo +a -demo +demo -demo -a");
+    succeeded(other.end());
+    succeeded(first.end());
+}
+
+#[test]
+fn in_worktree_mode_each_item_has_its_own_checkout() {
+    let config = format!(
+        "[boards.demo]\nworkspace_mode = \"worktree\"\n{}",
+        dod("max_running = 2")
+    );
+    let boards = Boards::new(&config, &[]);
+    let demo = &boards.demo;
+    demo.ok(&["item", "new", "second"]);
+    demo.ok(&["item", "move", "S-2", "ready"]);
+    demo.ok(&["item", "move", "S-2", "in-progress"]);
+    for (place, branch) in [("one", "scrum/demo/s-1"), ("two", "scrum/demo/s-2")] {
+        let dir = demo.temp.path().join(place);
+        git(&demo.project, &["branch", branch]);
+        git(
+            &demo.project,
+            &["worktree", "add", dir.to_str().expect("path"), branch],
+        );
+    }
+    boards.hold("one");
+    let first = boards.start(boards.command("demo", &["item", "check", "S-1"]));
+    boards.wait_until_ran("+one");
+    boards.hold("two");
+    let second = boards.start(boards.command("demo", &["item", "check", "S-2"]));
+    boards.wait_until_ran("+one +two");
+    assert_eq!(boards.round_of("demo", "S-1"), running());
+    assert_eq!(boards.round_of("demo", "S-2"), running());
+    boards.let_go("one");
+    boards.let_go("two");
+    succeeded(first.end());
+    succeeded(second.end());
 }
 
 #[test]

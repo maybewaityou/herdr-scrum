@@ -873,6 +873,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `item show` and `item show --json` now say how many runs come first while an item waits in
+  the Check Queue to be accepted, also when it has no pending Check Round: `dod checks: queued
+  to be checked (2 ahead)` and `acceptance_ahead` (`null` when it does not wait), as the card
+  and the details already showed.
+- With `[dod] max_running` of 2 or more, a run that waits for a checkout directory that
+  another run uses no longer takes a place in the Check Queue: runs in other directories can
+  go on before it, items that share a checkout still take turns on it, and the order is
+  otherwise first come, first served. `worktree` mode, a limit of 1 and no limit work as
+  before.
 - An agent that runs `item check` and had to get approval for it no longer leaves the badges
   of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
   found nothing to change and left the badges as they were; the command now refreshes them

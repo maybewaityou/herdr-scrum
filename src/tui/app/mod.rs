@@ -379,7 +379,7 @@ impl App {
     /// that has changed. The database does not tell when a run before them was killed.
     fn follow_check_queue(&mut self) -> bool {
         // A copy of another Machine's board does not say, and here nobody runs its checks.
-        let Ok(queue) = CheckQueue::read(&self.store) else {
+        let Ok(queue) = CheckQueue::read(&self.store, &self.config) else {
             return false;
         };
         let ahead = self.view.items.iter().filter_map(|item| {
