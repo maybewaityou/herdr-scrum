@@ -1178,7 +1178,7 @@ mod tests {
                 .in_one_transaction(|handling| handling.set_received_step(&dispatch.id, over))
                 .expect("stop");
         };
-        let ends: [&dyn Fn(&mut Store, &TestDispatch); 2] = [&another, &stopped];
+        let ends: [fn(&mut Store, &TestDispatch); 2] = [another, stopped];
         for end in ends {
             let (mut store, board, dispatch) = mini();
             sync(&mut store, &board, Some("working"));

@@ -1561,8 +1561,8 @@ impl State {
         if message.kind == "agent"
             && let Err(problem) = self.check_agent(&message)
         {
-            eprintln!("{problem}: {}", message.payload);
-            return refused(400, "NOT_AS_IN_THE_PROTOCOL");
+            let about = json!({ "problem": problem });
+            return Err(Refusal(400, "NOT_AS_IN_THE_PROTOCOL", about));
         }
         self.put_message(message);
         Ok(Value::Null)
