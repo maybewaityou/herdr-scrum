@@ -655,6 +655,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `q` now does the same as `Esc` wherever you are not typing: each press steps back one
+  layer, and only the outermost layer quits the board. On the board it clears the marks, the
+  filter, an expanded column or a closed sprint chosen from the sprint history (back to
+  Current work) before it quits. In an overlay without a text input it closes, in a selector
+  it cancels, and in a confirmation it answers no and never yes. Where you type — a form, the
+  filter, the planner, the feedback of the Sprint Review or a list with a search box — `q` is
+  still the letter q and `Esc` closes, asking first when there is unsaved text. `[keys] quit`
+  moves the rule to another key, and `Ctrl-C` still quits at once. The footer names what the
+  quit key will do next, in English and Chinese, and no longer shows `Esc` and `q` as two
+  hints for the same thing.
 - On a narrow card, such as at 80 columns with a three-digit key, the difficulty mark now
   gives way to the priority when both do not fit on the first line. Where the priority fits
   next to the mark, or where not even the mark's space is enough for the priority, the card

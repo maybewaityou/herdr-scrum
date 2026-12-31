@@ -19,7 +19,7 @@
 即使没有人读完输出(例如 `herdr-scrum doctor | head -1`),命令也会照常做完,退出码只表示工作有没有做成。如果输出因为别的原因写不出去(例如磁盘已满),命令同样会做完,但随后会报错。
 
 ```bash
-# 看板(按 ? 查看完整键位参考 · q 退出 · hjkl 导航 ·
+# 看板(按 ? 查看完整键位参考 · q 逐层后退 / 退出 · hjkl 导航 ·
 #       y 轮到你 · o 所有看板 · n 新建 · s 启动 · f 跳转 · D 查看改动 · m 移动 · d 完成 · / 过滤 · r 重载)
 herdr-scrum board
 herdr-scrum --board demo board

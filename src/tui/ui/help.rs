@@ -43,9 +43,6 @@ fn hints(view: &BoardView) -> Vec<Hint> {
         let actions = batch_actions(&marked, view.sprint.as_ref());
         hints.extend(actions.into_iter().filter_map(bound));
     }
-    if let Some(description) = esc_clears(view) {
-        hints.push(("Esc".to_string(), description));
-    }
     if let Some(item) = view.selected_item() {
         let mut own = item_actions(item, view.read_only());
         if view.joined.is_some() {
@@ -81,21 +78,28 @@ fn hints(view: &BoardView) -> Vec<Hint> {
     hints
 }
 
-/// What `Esc` clears before it quits: one thing at a time, in this order.
-fn esc_clears(view: &BoardView) -> Option<&'static str> {
-    let marks = !view.marked.is_empty();
-    let filter = !view.filter.is_empty();
-    let columns = view.expanded_column().is_some();
-    match (marks, filter, columns) {
-        (true, true, true) => Some("Clear marks, filter, columns"),
-        (true, true, false) => Some("Clear marks, filter"),
-        (true, false, true) => Some("Clear marks, columns"),
-        (true, false, false) => Some("Clear"),
-        (false, true, true) => Some("Clear filter, columns"),
-        (false, true, false) => Some("Clear filter"),
-        (false, false, true) => Some("Restore columns"),
-        (false, false, false) => None,
+/// What the quit key does now: step back one layer, or quit at the outermost.
+fn leave_description(view: &BoardView) -> &'static str {
+    if !view.marked.is_empty() {
+        "Clear marks"
+    } else if !view.filter.is_empty() {
+        "Clear filter"
+    } else if view.expanded_column().is_some() {
+        "Restore columns"
+    } else if view.viewing_closed_sprint() {
+        "Back to current work"
+    } else {
+        "Quit"
     }
+}
+
+/// The hint for the quit key, which is always there: it names what the key does this time.
+fn leave_hint(view: &BoardView) -> Option<Hint> {
+    let key = view
+        .keymap
+        .key(KeyAction::Quit)
+        .unwrap_or_else(|| "Esc".to_string());
+    Some((key, leave_description(view)))
 }
 
 fn batch_actions(marked: &[&Item], active: Option<&Sprint>) -> Vec<(KeyAction, &'static str)> {
@@ -196,10 +200,7 @@ fn footer_line(view: &BoardView, width: u16) -> Line<'static> {
         return fitted_line(clear.into_iter().collect(), &[end], width);
     }
     let help = hint(view, KeyAction::Help, "Help");
-    let last: Vec<Hint> = help
-        .into_iter()
-        .chain(hint(view, KeyAction::Quit, "Quit"))
-        .collect();
+    let last: Vec<Hint> = help.into_iter().chain(leave_hint(view)).collect();
     fitted_line(hints(view), &last, width)
 }
 
@@ -382,11 +383,11 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                 ),
                 ("Ctrl-Z", &[], "undo the last single-item move"),
                 (
-                    "Esc",
-                    &[],
-                    "clear marks, filter, expanded column, then quit",
+                    "Esc / {}",
+                    &[Quit],
+                    "clear marks, filter, columns, closed sprint; then quit",
                 ),
-                ("{}  Ctrl-C", &[Quit], "quit"),
+                ("Ctrl-C", &[], "quit at once"),
             ],
         ),
     ]
@@ -416,7 +417,7 @@ const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
                     &[
                         ("↑ / ↓  k / j", &[], "scroll or choose"),
                         ("PgUp / PgDn", &[], "scroll"),
-                        ("Esc / q", &[], "close"),
+                        ("Esc / {}", &[Quit], "close; where you write it is a letter"),
                     ],
                 ),
                 (
@@ -517,9 +518,9 @@ const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
                 (
                     "Lists",
                     &[
-                        ("↑ / ↓  k / j", &[], "choose"),
-                        ("Enter / Space", &[], "select"),
-                        ("Esc", &[], "cancel"),
+                        ("↑ / ↓ k / j", &[], "choose"),
+                        ("Enter/Space", &[], "select"),
+                        ("Esc / {}", &[Quit], "cancel"),
                     ],
                 ),
                 (
@@ -536,7 +537,7 @@ const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
                     "Questions",
                     &[
                         ("y", &[], "yes"),
-                        ("n / Esc", &[], "no"),
+                        ("n / {} / Esc", &[Quit], "no"),
                         ("g", &[], "change goal outcome"),
                         ("k", &[], "keep the document"),
                         ("s", &[], "skip to Retrospective"),
@@ -556,7 +557,7 @@ const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
                     "Planner preview",
                     &[
                         ("y / Enter", &[], "create sprint"),
-                        ("n / Esc / q", &[], "close"),
+                        ("n / {} / Esc", &[Quit], "close"),
                     ],
                 ),
             ],
@@ -614,14 +615,32 @@ fn board_text(keymap: &Keymap, (_, actions, text): HelpEntry) -> String {
 /// The key of a board action that an overlay takes as well. Its own keys come first there.
 pub(super) fn overlay_key(keymap: &Keymap, action: KeyAction) -> Option<String> {
     let key = keymap.key(action)?;
-    (!["j", "k", "q"].contains(&key.as_str())).then_some(key)
+    let character = keymap.get(action);
+    let scrolls = matches!(character, 'j' | 'k');
+    let quits = keymap.quit_key() == Some(character);
+    (!scrolls && !quits).then_some(key)
 }
 
 fn overlay_keys(keymap: &Keymap, (keys, actions, _): HelpEntry) -> String {
-    let Some(action) = actions.first() else {
+    if actions.is_empty() {
         return tr(keys).to_string();
-    };
-    overlay_key(keymap, *action).unwrap_or_else(|| tr("no key").to_string())
+    }
+    let mut actions = actions.iter();
+    let keys = keys.split(' ').map(|part| {
+        if part == "{}" {
+            let key = actions.next().and_then(|action| {
+                if *action == KeyAction::Quit {
+                    keymap.key(*action)
+                } else {
+                    overlay_key(keymap, *action)
+                }
+            });
+            key.unwrap_or_else(|| tr("no key").to_string())
+        } else {
+            tr(part).to_string()
+        }
+    });
+    keys.collect::<Vec<_>>().join(" ")
 }
 
 /// `entries` behind each other in lines of at most `width` columns. One that does not fit
@@ -763,8 +782,8 @@ pub(super) fn draw_help(frame: &mut Frame, view: &BoardView, area: Rect) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{AgentRole, Completion, Status};
-    use crate::tui::app::{BoardView, Keymap};
+    use crate::domain::{AgentRole, Completion, Sprint, SprintState, Status};
+    use crate::tui::app::{BoardView, Keymap, SprintView};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::marks::{MACHINE, Mark};
@@ -914,20 +933,19 @@ mod tests {
         view.marked.insert("S-2".to_string());
         assert_eq!(
             footer(&view, 80),
-            "s Start  • m Move  • A Archive  • Esc Clear  • D Changes  • ? Help  • q Quit"
+            "s Start  • m Move  • A Archive  • D Changes  • ? Help  • q Clear marks"
         );
 
         // Not all of them can start now.
         view.marked.insert("S-1".to_string());
         let line = footer(&view, 200);
-        assert!(
-            line.starts_with("m Move  • A Archive  • Esc Clear  • "),
-            "{line}"
-        );
+        assert!(line.starts_with("m Move  • A Archive  • "), "{line}");
+        assert!(line.ends_with("? Help  • q Clear marks"), "{line}");
+        assert!(!line.contains("Esc Clear"), "{line}");
         assert!(!line.contains("Start"), "{line}");
 
         view.items[1].archived_at = Some("2026-12-20T00:00:00Z".to_string());
-        assert!(footer(&view, 200).starts_with("A Restore  • Esc Clear  • "));
+        assert!(footer(&view, 200).starts_with("A Restore  • "));
     }
 
     #[test]
@@ -951,9 +969,9 @@ mod tests {
 
     #[test]
     fn a_filter_brings_the_key_that_clears_it() {
-        for (locale, clear_filter, clear_both) in [
-            (Locale::En, "Esc Clear filter", "Esc Clear marks, filter"),
-            (Locale::Zh, "Esc 清除过滤", "Esc 先清除标记，再清除过滤"),
+        for (locale, clear_filter, clear_marks) in [
+            (Locale::En, "q Clear filter", "q Clear marks"),
+            (Locale::Zh, "q 清除筛选", "q 清除标记"),
         ] {
             TEST_LOCALE.set(Some(locale));
             for status in Status::BOARD {
@@ -961,36 +979,32 @@ mod tests {
                 view.filter = "render".to_string();
                 assert!(view.selected_item().is_some());
                 let line = footer(&view, 80);
-                assert!(line.starts_with(&format!("{clear_filter}  • ")), "{line}");
+                assert!(line.ends_with(clear_filter), "{line}");
+                assert!(!line.contains("Esc Clear"), "{line}");
 
                 view.marked.insert("S-1".to_string());
                 let line = footer(&view, 80);
-                assert!(line.contains(&format!("  • {clear_both}  • ")), "{line}");
+                assert!(line.ends_with(clear_marks), "{line}");
                 view.marked.clear();
 
                 // It is most needed when nothing matches.
                 view.filter = "nomatch".to_string();
                 let line = footer(&view, 80);
-                assert!(line.starts_with(&format!("{clear_filter}  • ")), "{line}");
+                assert!(line.ends_with(clear_filter), "{line}");
             }
         }
     }
 
     #[test]
     fn an_expanded_column_brings_the_key_that_restores_it() {
-        for (locale, restore, with_filter, all) in [
+        for (locale, restore, clear_filter, clear_marks) in [
             (
                 Locale::En,
-                "Esc Restore columns",
-                "Esc Clear filter, columns",
-                "Esc Clear marks, filter, columns",
+                "q Restore columns",
+                "q Clear filter",
+                "q Clear marks",
             ),
-            (
-                Locale::Zh,
-                "Esc 恢复全部列",
-                "Esc 先清除过滤，再恢复全部列",
-                "Esc 先清除标记，再清除过滤，再恢复全部列",
-            ),
+            (Locale::Zh, "q 恢复列宽", "q 清除筛选", "q 清除标记"),
         ] {
             TEST_LOCALE.set(Some(locale));
             let mut view = view_of(Status::Review);
@@ -1002,15 +1016,15 @@ mod tests {
                 "{line}"
             );
             let line = footer(&view, 80);
-            assert!(line.starts_with(&format!("{restore}  • ")), "{line}");
+            assert!(line.ends_with(restore), "{line}");
 
             view.filter = "render".to_string();
             let line = footer(&view, 80);
-            assert!(line.starts_with(&format!("{with_filter}  • ")), "{line}");
+            assert!(line.ends_with(clear_filter), "{line}");
 
             view.marked.insert("S-1".to_string());
             let line = footer(&view, 300);
-            assert!(line.contains(&format!("  • {all}  • ")), "{line}");
+            assert!(line.ends_with(clear_marks), "{line}");
         }
     }
 
@@ -1035,6 +1049,65 @@ mod tests {
         assert!(line.contains("⏎ Full details  • Z Details  • "), "{line}");
         view.keymap = Keymap::from_config(&[("quit".to_string(), "Q".to_string())].into());
         assert!(footer(&view, 1).ends_with("Q Quit"));
+    }
+
+    #[test]
+    fn the_footer_names_what_the_quit_key_does_now() {
+        for (locale, clear_marks, clear_filter, restore, history, quit, history_x, quit_x) in [
+            (
+                Locale::En,
+                "q Clear marks",
+                "q Clear filter",
+                "q Restore columns",
+                "q Back to current work",
+                "q Quit",
+                "x Back to current work",
+                "x Quit",
+            ),
+            (
+                Locale::Zh,
+                "q 清除标记",
+                "q 清除筛选",
+                "q 恢复列宽",
+                "q 回到当前工作",
+                "q 退出",
+                "x 回到当前工作",
+                "x 退出",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = view_of(Status::Review);
+            assert!(footer(&view, 200).ends_with(quit));
+
+            view.select_column(4);
+            view.toggle_expand();
+            assert!(footer(&view, 200).ends_with(restore));
+            assert!(!footer(&view, 200).contains("Esc Restore"));
+
+            view.filter = "render".to_string();
+            assert!(footer(&view, 200).ends_with(clear_filter));
+
+            view.marked.insert("S-1".to_string());
+            assert!(footer(&view, 200).ends_with(clear_marks));
+            assert!(!footer(&view, 200).contains("Esc Clear"));
+
+            view.marked.clear();
+            view.filter.clear();
+            view.collapse_columns();
+            let sprint = Sprint {
+                state: SprintState::Closed,
+                ..burndown_sprint()
+            };
+            view.sprints.push(sprint.clone());
+            view.sprint_view = SprintView::Sprint(sprint.id);
+            assert!(footer(&view, 200).ends_with(history));
+
+            let keys = [("quit".to_string(), "x".to_string())];
+            view.keymap = Keymap::from_config(&keys.into());
+            assert!(footer(&view, 200).ends_with(history_x));
+            view.sprint_view = SprintView::CurrentWork;
+            assert!(footer(&view, 200).ends_with(quit_x));
+        }
     }
 
     #[test]
@@ -1213,7 +1286,7 @@ mod tests {
             .flat_map(|(_, overlays)| *overlays)
             .flat_map(|(_, entries)| *entries)
         {
-            assert_eq!(*keys == "{}", actions.len() == 1, "{keys}");
+            assert_eq!(keys.matches("{}").count(), actions.len(), "{keys}");
         }
 
         view.keymap = bound(&[("mark", "x"), ("filter", " "), ("start", "e")]);
@@ -1343,7 +1416,7 @@ mod tests {
             assert!(!scrolls);
             let cells = screen_cells(160, 45, |frame| draw(frame, &view));
             let footer = cells[44].concat();
-            assert_eq!(footer.trim_end(), format!("?/Esc {}", tr("Close")));
+            assert_eq!(footer.trim_end(), format!("?/q/Esc {}", tr("Close")));
 
             // One column scrolls, down to its last line.
             for (width, height) in [(80, 24), (100, 45), (115, 45)] {
@@ -1478,7 +1551,7 @@ mod tests {
     fn while_a_filter_is_typed_the_footer_has_the_keys_for_that() {
         for (locale, clear, end) in [
             (Locale::En, "Ctrl-U Clear filter", "⏎/Esc End input"),
-            (Locale::Zh, "Ctrl-U 清除过滤", "⏎/Esc 结束输入"),
+            (Locale::Zh, "Ctrl-U 清除筛选", "⏎/Esc 结束输入"),
         ] {
             TEST_LOCALE.set(Some(locale));
             for status in Status::BOARD {

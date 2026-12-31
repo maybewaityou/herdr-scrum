@@ -75,6 +75,11 @@ impl App {
     }
 
     pub(super) fn key_boards(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        if code == KeyCode::Esc || quit {
+            self.view.board_list = None;
+            return;
+        }
         match code {
             KeyCode::Up | KeyCode::Char('k') => self.select_board(-1),
             KeyCode::Down | KeyCode::Char('j') => self.select_board(1),
@@ -89,7 +94,6 @@ impl App {
                         .error(status_text!("switch to {}: {}", board.label, why));
                 }
             }
-            KeyCode::Esc | KeyCode::Char('q') => self.view.board_list = None,
             KeyCode::Char(character)
                 if self.view.keymap.action_for(character) == Some(KeyAction::Boards) =>
             {
@@ -207,16 +211,14 @@ impl App {
             KeyCode::Char(character) => self.view.keymap.action_for(character),
             _ => None,
         };
-        match code {
-            KeyCode::Esc | KeyCode::Char('q') => self.should_quit = true,
-            _ if action == Some(KeyAction::Quit) => self.should_quit = true,
-            _ if code == KeyCode::Enter || action == Some(KeyAction::Boards) => {
-                self.open_boards();
-                if self.view.boards.is_empty() {
-                    self.view.board_list = None;
-                }
+        let quit = self.view.keymap.is_quit(code);
+        if code == KeyCode::Esc || quit {
+            self.should_quit = true;
+        } else if code == KeyCode::Enter || action == Some(KeyAction::Boards) {
+            self.open_boards();
+            if self.view.boards.is_empty() {
+                self.view.board_list = None;
             }
-            _ => {}
         }
     }
 
@@ -933,7 +935,13 @@ mod tests {
 
     #[test]
     fn a_deleted_board_can_be_left_or_the_window_closed() {
-        for (keys, quits) in [("\n", false), ("\x1b", true), ("q", true), ("x", true)] {
+        for (keys, quits, active) in [
+            ("\n", false, Some(Modal::Boards)),
+            ("\x1b", true, Some(Modal::Deleted)),
+            ("x", true, Some(Modal::Deleted)),
+            // q is no longer the quit key; it does nothing here.
+            ("q", false, Some(Modal::Deleted)),
+        ] {
             let dir = tempfile::tempdir().expect("tempdir");
             let (mut app, mut other, api) = two_boards(dir.path());
             let bound = [("quit".to_string(), "x".to_string())];
@@ -941,8 +949,7 @@ mod tests {
             delete(&mut other, &api);
             tick(&mut app);
             press(&mut app, keys);
-            let list = (!quits).then_some(Modal::Boards);
-            assert_eq!(app.view.active_modal(), list.or(Some(Modal::Deleted)));
+            assert_eq!(app.view.active_modal(), active, "{keys:?}");
             assert_eq!(app.should_quit, quits, "{keys:?}");
         }
 

@@ -502,7 +502,7 @@ mod tests {
         view.event_prompt = Some(prompt);
         let contents = screen(&view, 60, 24);
         assert!(contents.contains("wrote docs/review/s1.md"), "{contents}");
-        assert!(contents.contains("y/⏎ Retrospective  • n/Esc Later"));
+        assert!(contents.contains("y/⏎ Retrospective  • n/q/Esc Later"));
     }
 
     #[test]

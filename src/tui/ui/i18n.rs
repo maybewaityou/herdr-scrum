@@ -352,13 +352,15 @@ translations! {
         "Accept" => "接受",
         "Archive" => "归档",
         "Restore" => "恢复",
-        "Restore columns" => "恢复全部列",
+        "Restore columns" => "恢复列宽",
+        "Back to current work" => "回到当前工作",
         "Expand" => "展开",
         "To sprint" => "加入冲刺",
         "To backlog" => "移回 Backlog",
         "Dependencies" => "依赖",
         "Clear" => "清除标记",
-        "Clear filter" => "清除过滤",
+        "Clear marks" => "清除标记",
+        "Clear filter" => "清除筛选",
         "Clear marks, filter" => "先清除标记，再清除过滤",
         "Clear marks, columns" => "先清除标记，再恢复全部列",
         "Clear filter, columns" => "先清除过滤，再恢复全部列",
@@ -370,6 +372,7 @@ translations! {
         "Select" => "确定",
         "Close" => "关闭",
         "Cancel" => "取消",
+        "No" => "否",
         "Discard" => "放弃",
         "Press again to discard what you entered" => "再按一次放弃已输入的内容",
         "Back" => "返回",
@@ -782,6 +785,11 @@ translations! {
         "clear marks, filter, expanded column, then quit" => {
             "清除标记、过滤，再恢复全部列，最后退出"
         }
+        "clear marks, filter, columns, closed sprint; then quit" => {
+            "清除标记、过滤、列、已关闭冲刺，最后退出"
+        }
+        "quit at once" => "立即退出",
+        "close; where you write it is a letter" => "关闭；输入文字时就是字母",
         "quit" => "退出",
         "scroll" => "滚动",
         "refresh" => "刷新",

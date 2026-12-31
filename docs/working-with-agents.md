@@ -115,7 +115,7 @@ waits for, and confirming it queues those. Nothing is ever started that you have
   as they are. `item start --queue` refuses all the items instead, and names those.
 - To take an item out of the queue, press `s` on it, then `c` and `y`, or run `item unqueue
   S-2`. That also works while its agent is being started. With marks, `s` is about the marked
-  items, so clear them with `Esc` first. An item leaves the queue by itself when it leaves
+  items, so clear them with `Esc` or `q` first. An item leaves the queue by itself when it leaves
   Ready or is archived. A plain `item start` starts it without waiting.
 - If the start fails, for example because `setup` fails or the agent [asks
   something](#when-an-agent-asks-something-at-its-start), it is not tried again. The item
@@ -334,8 +334,8 @@ Homebrew. So there, and in the plugin's hooks, they use the `PATH` of your shell
 
 - herdr-scrum starts `$SHELL` once as a login and interactive shell, when the first
   setup or check needs it, and takes over its `PATH` and nothing else. zsh, bash and
-  fish work. After a change to your startup files, quit the board with `q` and open it
-  again.
+  fish work. After a change to your startup files, quit the board with `q` or `Ctrl-C` and
+  open it again.
 - That shell has no terminal, so what your startup files print is not shown, and a
   question in them gets no answer. It is stopped with all it started once its `PATH` is
   known, or after 10 seconds.
