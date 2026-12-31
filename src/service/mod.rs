@@ -87,7 +87,7 @@ pub use arrived_reports::{
 };
 pub use assign::{
     EditedItem, assign_items, assignable_machines, copy_item, guard_new_item, guard_plan_machines,
-    too_hard_by_now, update_item,
+    plan_warnings, too_hard_by_now, update_item,
 };
 pub use backup::{auto_backup, automatic_backups, build_backup};
 pub use badges::{
