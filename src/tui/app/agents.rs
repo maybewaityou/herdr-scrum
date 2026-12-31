@@ -14,6 +14,7 @@ use super::view::PromptPreview;
 use super::{App, KeyAction, Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{EventKind, Item, Message, QueuedStart, Status, short_commit};
 use crate::herdr::Herdr;
+use crate::service::quota;
 use crate::service::{
     DispatchOutcome, LeftOpen, MoveOptions, MoveOutcome, PassedOn, PreparationStep,
     PromptNotRecorded, PromptOutcome, Prompted, QueuedAgent, ReviewOptions, StartOptions,
@@ -460,6 +461,7 @@ impl App {
         self.view.start_form = Some(StartForm {
             item_keys: keys,
             agent_kind: agent.kind,
+            fallback: None,
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Start,
@@ -578,10 +580,11 @@ impl App {
         }
 
         let config = self.config.clone();
-        let agent_kind = config.review_for(&self.board.slug).agent;
+        let settings = config.review_for(&self.board.slug);
         self.view.start_form = Some(StartForm {
             item_keys: vec![key],
-            agent_kind,
+            fallback: quota::fallback_of(&settings).map(str::to_string),
+            agent_kind: settings.agent,
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Review,
@@ -888,8 +891,15 @@ impl App {
 
         self.mark_starting(&keys, SpawnKind::Review);
         let board = self.board.clone();
+        let config = self.config.clone();
+        let is_chosen = form.fallback.is_none();
         let mut report = self.worker_report(SpawnKind::Review);
         std::thread::spawn(move || {
+            // Only here: looking up a quota takes seconds.
+            let options = match is_chosen {
+                true => options,
+                false => ReviewOptions::for_next(&config, &board),
+            };
             for item in &items {
                 let store = Store::open_default().map_err(anyhow::Error::from);
                 let result =
@@ -2084,6 +2094,7 @@ mod tests {
         app.view.start_form = Some(StartForm {
             item_keys: vec!["S-1".to_string()],
             agent_kind: "claude".to_string(),
+            fallback: None,
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Start,

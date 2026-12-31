@@ -277,6 +277,7 @@ fn the_main_machine_shows_its_own_agent() {
         key: "S-1",
         reviewer_agent: "reviewer",
         agent_kind: "claude",
+        instead_of: None,
         reviewer_pane: None,
         reviewer_workspace: None,
         reviewer_tab: None,

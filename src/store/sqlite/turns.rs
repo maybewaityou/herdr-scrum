@@ -42,7 +42,7 @@ fn nobody_at_work() -> String {
                          WHERE a.item_id = i.id AND a.superseded_at IS NULL
                            AND (a.step = 'accepting'
                                 OR (?3 AND a.step IN ('checking', 'asking', 'reviewing',
-                                                      'returning'))))"
+                                                      'checking_quota', 'returning'))))"
     )
 }
 

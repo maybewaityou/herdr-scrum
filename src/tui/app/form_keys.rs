@@ -278,6 +278,7 @@ impl App {
                     DropdownTarget::AgentKind => {
                         if let Some(form) = &mut self.view.start_form {
                             form.agent_kind = choice;
+                            form.fallback = None;
                         }
                     }
                 }

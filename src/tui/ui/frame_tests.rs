@@ -136,6 +136,8 @@ fn board(text: &str) -> BoardView {
     let note = Some(text.repeat(2));
     let review = ItemReview {
         reviewer_agent: text.to_string(),
+        agent_kind: None,
+        instead_of: None,
         note: note.clone(),
         ..finished_review(ReviewState::Approved)
     };

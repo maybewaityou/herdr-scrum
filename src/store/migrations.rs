@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 63;
+pub const SCHEMA_VERSION: i64 = 66;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -373,6 +373,18 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 63 {
         conn.execute_batch(SCHEMA_V63)?;
         conn.pragma_update(None, "user_version", 63)?;
+    }
+
+    if version < 66 {
+        widen_check(
+            conn,
+            "auto_review",
+            "CHECK(step IN ('checking','asking','reviewing','returning','accepting','approved','stopped'))",
+            "CHECK(step IN ('checking','asking','reviewing','checking_quota','returning','accepting','approved','stopped'))",
+        )?;
+        add_columns(conn, SCHEMA_V66_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V66)?;
+        conn.pragma_update(None, "user_version", 66)?;
     }
 
     Ok(())
@@ -1747,3 +1759,25 @@ CREATE TABLE IF NOT EXISTS finalizer_test (
 
 CREATE INDEX IF NOT EXISTS idx_finalizer_test_round ON finalizer_test(finalize_id);
 "#;
+
+/// v66 (M17) lets a fallback review while the configured Reviewer is short of its quota.
+///
+/// `item_review.agent_kind` is the kind of the Reviewer, which only the history had so far.
+/// `instead_of_json` is why it is the fallback, as a `Shortage`. That has the numbers of one
+/// window of the quota and nothing about the account. The step `checking_quota` of an Automatic
+/// Review is for a Reviewer that has stopped without a verdict, maybe because of its quota.
+///
+/// Like the rest of a review round, all of it is not backed up or restored. The history is, and
+/// it says who has reviewed and why. A copy for other Machines has the columns.
+const SCHEMA_V66_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_review", "agent_kind", "TEXT"),
+    ("item_review", "instead_of_json", "TEXT"),
+];
+
+const SCHEMA_V66: &str = "
+UPDATE item_review AS r SET agent_kind = (
+  SELECT json_extract(e.payload_json, '$.agent_kind') FROM item_event e
+  WHERE e.item_id = r.item_id AND e.kind = 'review_requested' AND e.at = r.requested_at
+  ORDER BY e.id DESC LIMIT 1
+) WHERE r.agent_kind IS NULL;
+";

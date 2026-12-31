@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::process::Command;
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use crate::process::output_within;
 use crate::service::git_version::is_older;
 use crate::service::hub::{self, PROTOCOL};
 use crate::service::missing_repo;
+use crate::service::quota;
 use crate::service::watch::{BackgroundTimer, TimerStatus, has_watcher};
 use crate::store::Store;
 use crate::tui::app::Keymap;
@@ -56,6 +58,7 @@ pub fn run() -> anyhow::Result<()> {
             report_dod(config);
             report_dor(&config.dor);
             report_automatic_review(config);
+            report_fallback(config);
             report_facilitator(config);
             report_unknown_boards(config);
         }
@@ -291,6 +294,55 @@ fn report_automatic_review(config: &config::Config) {
         }
         if !settings.is_empty() {
             println!("[{name}]: OK ({})", settings.join(", "));
+        }
+    }
+}
+
+/// Who reviews next where a fallback is set. Each kind of agent is asked for its quota once.
+fn report_fallback(config: &config::Config) {
+    let mut sections: Vec<_> = config
+        .boards
+        .iter()
+        .filter(|(_, board)| board.review.agent.is_some() || board.review.fallback_agent.is_some())
+        .map(|(slug, _)| (format!("boards.{slug}.review"), slug.as_str()))
+        .collect();
+    sections.sort();
+    // As in `report_automatic_review`.
+    sections.insert(0, ("review".to_string(), ""));
+
+    let mut known = HashMap::new();
+    for (name, slug) in sections {
+        let settings = config.review_for(slug);
+        let Some(fallback) = &settings.fallback_agent else {
+            continue;
+        };
+        let agent = &settings.agent;
+        if fallback == agent {
+            println!("[{name}]: WARNING fallback_agent has no effect: it is {agent}, like agent");
+            continue;
+        }
+        let quota = known
+            .entry(agent.clone())
+            .or_insert_with(|| quota::read(agent));
+        match quota {
+            None => println!(
+                "[{name}]: WARNING fallback_agent = \"{fallback}\" has no effect: the quota of \
+                 {agent} cannot be looked up, only that of codex"
+            ),
+            Some(Err(why)) => println!(
+                "[{name}]: WARNING the next Reviewer is {agent}, whatever is left of its quota, \
+                 and not the fallback {fallback}: {why}"
+            ),
+            Some(Ok(quota)) => match quota.shortage(agent) {
+                Some(shortage) => println!(
+                    "[{name}]: the next Reviewer is the fallback {fallback}, because {}",
+                    shortage.message()
+                ),
+                None => println!(
+                    "[{name}]: OK (the next Reviewer is {agent}, which has enough of its quota \
+                     left; the fallback is {fallback})"
+                ),
+            },
         }
     }
 }

@@ -140,6 +140,8 @@ pub(super) fn finished_review(state: ReviewState) -> ItemReview {
         id: 1,
         item_id: 1,
         reviewer_agent: "reviewer".to_string(),
+        agent_kind: None,
+        instead_of: None,
         reviewer_pane: None,
         reviewer_workspace: None,
         reviewer_tab: None,

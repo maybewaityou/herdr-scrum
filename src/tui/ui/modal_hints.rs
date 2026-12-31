@@ -501,6 +501,8 @@ pub(super) mod tests {
                     item_key: key(),
                     round: Round::Review(ItemReview {
                         reviewer_agent: "甲".to_string(),
+                        agent_kind: None,
+                        instead_of: None,
                         ..finished_review(ReviewState::Pending)
                     }),
                     confirms: false,
@@ -600,6 +602,7 @@ pub(super) mod tests {
                 view.start_form = Some(StartForm {
                     item_keys: vec![key()],
                     agent_kind: "claude".to_string(),
+                    fallback: None,
                     dry_run: false,
                     field: StartField::Agent,
                     mode: StartMode::Start,

@@ -39,6 +39,8 @@
 # Which agent reviews, and whether checks, reviews and Rework go on without you.
 #[review]
 #agent = "codex"
+# Who reviews while Codex has less than 10% of its 5-hour or weekly quota left.
+#fallback_agent = "pi"
 #auto = true
 
 # The agent that tests and merges what you accept. Without one, it is Done at once.

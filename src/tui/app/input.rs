@@ -515,6 +515,7 @@ mod tests {
                 app.view.start_form = Some(StartForm {
                     item_keys: vec!["S-1".to_string()],
                     agent_kind: "claude".to_string(),
+                    fallback: None,
                     dry_run: false,
                     field: StartField::Start,
                     mode: StartMode::Start,

@@ -662,12 +662,16 @@ fn changes_text(view: &BoardView, item: &Item) -> Option<String> {
     })
 }
 
-/// How the review of an item stands and who does it, and the Reviewer's note.
+/// How the review of an item stands, who does it and why it is the fallback, and the Reviewer's
+/// note.
 fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
     let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
     let review = view.review(item_id).filter(|review| !cancelled(review))?;
     let state = tr(review.state.label());
-    let verdict = format!("{state} · {}", review.reviewer_agent);
+    let mut verdict = format!("{state} · {}", review.reviewer());
+    if let Some(shortage) = &review.instead_of {
+        verdict = format!("{verdict} · {}", translate(&shortage.message()));
+    }
     Some((verdict, review.note.as_deref()))
 }
 
@@ -715,7 +719,7 @@ fn detail_section(lines: &mut Vec<Line<'static>>, title: &'static str) {
 }
 
 /// Show stored RFC 3339 timestamps in the reader's local time zone.
-fn format_timestamp(value: &str) -> String {
+pub(super) fn format_timestamp(value: &str) -> String {
     value
         .parse::<Timestamp>()
         .map(|at| {

@@ -279,11 +279,16 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
         .split(inner);
     frame.render_widget(Paragraph::new(plan), chunks[0]);
 
-    let agent_value = if form.field == StartField::Agent {
-        format!("{} ▾", form.agent_kind)
-    } else {
-        form.agent_kind.clone()
+    let mut agent_value = match &form.fallback {
+        Some(fallback) => fill(
+            "{} ({} if its quota is short)",
+            &[&form.agent_kind, fallback],
+        ),
+        None => form.agent_kind.clone(),
     };
+    if form.field == StartField::Agent {
+        agent_value.push_str(" ▾");
+    }
     let rows = vec![
         form_row("Agent", agent_value, form.field == StartField::Agent),
         form_row(
@@ -789,6 +794,7 @@ mod tests {
         view.start_form = Some(StartForm {
             item_keys: vec!["S-1".to_string()],
             agent_kind: "claude".to_string(),
+            fallback: None,
             dry_run: true,
             field: StartField::DryRun,
             mode: StartMode::Start,
@@ -810,6 +816,7 @@ mod tests {
             view.start_form = Some(StartForm {
                 item_keys: plan.iter().map(|planned| planned.key.clone()).collect(),
                 agent_kind: "claude".to_string(),
+                fallback: None,
                 dry_run: false,
                 field: StartField::Start,
                 mode: StartMode::Start,
@@ -1176,6 +1183,7 @@ mod tests {
         view.start_form = Some(StartForm {
             item_keys: vec!["S-1".to_string()],
             agent_kind: "claude".to_string(),
+            fallback: None,
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Start,

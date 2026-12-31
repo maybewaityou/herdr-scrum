@@ -1051,6 +1051,7 @@ mod tests {
                 key: &item.key,
                 reviewer_agent: "review-s-1",
                 agent_kind: "claude",
+                instead_of: None,
                 reviewer_pane: None,
                 reviewer_workspace: None,
                 reviewer_tab: None,

@@ -149,6 +149,7 @@ fn a_card_names_the_reviewer_next_to_the_agent_that_did_the_work() {
         key: "S-1",
         reviewer_agent: "review-s-1",
         agent_kind: "pi",
+        instead_of: None,
         reviewer_pane: Some("w9:p9"),
         reviewer_workspace: None,
         reviewer_tab: None,

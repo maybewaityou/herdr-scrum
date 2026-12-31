@@ -5,13 +5,15 @@
 use super::auto_review::values_in;
 use super::{
     AgentRole, Assignment, AutoReview, CheckRound, Difficulty, EventKind, ItemFinalize, Message,
-    QueuedStart, StopCause, Undeliverable, Value, agent_sync,
+    QueuedStart, Shortage, StopCause, Undeliverable, Value, agent_sync,
 };
 
 pub const VERDICT: &str = "reviewer {}";
 pub const VERDICT_WITH_NOTE: &str = "reviewer {}: {}";
 pub const REVIEWER_EXITED: &str = "reviewer {} exited without a verdict";
 pub const REVIEW_CANCELLED: &str = "review cancelled";
+/// Why a Reviewer is cancelled for the fallback: the kind of its agent.
+pub const QUOTA_USED_UP: &str = "{} had used up its quota before a verdict";
 pub const REPORTED_AGAIN: &str = "the item was reported again";
 pub const TAKEN_OVER: &str = "a human went on without its verdict";
 pub const APPROVED: &str = "reviewer {} approved it";
@@ -153,7 +155,13 @@ impl EventKind {
             Self::AgentWaiting => AgentRole::ALL.map(AgentRole::waiting).to_vec(),
             Self::AgentWaitOver => AgentRole::ALL.map(AgentRole::wait_over).to_vec(),
             Self::ReviewApproved | Self::ReviewRejected => vec![VERDICT_WITH_NOTE, VERDICT],
+            Self::ReviewRequested => {
+                let mut notes = Shortage::FALLBACK.to_vec();
+                notes.push(VERDICT);
+                notes
+            }
             Self::ReviewCancelled => vec![
+                QUOTA_USED_UP,
                 Assignment::Review.waiting(),
                 REVIEW_CANCELLED,
                 REPORTED_AGAIN,

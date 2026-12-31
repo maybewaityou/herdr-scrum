@@ -1,10 +1,11 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, EventKind, ItemEvent, ItemFinalize, Message, Status, Value,
-    Wording,
+    AGENT_CHECKING, AGENT_QUEUED, EventKind, ItemEvent, ItemFinalize, Message, Shortage, Status,
+    Value, Wording,
 };
 use crate::tui::app::Lasted;
+use crate::tui::ui::details::format_timestamp;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -30,8 +31,10 @@ pub fn translate(message: &Message) -> String {
     let mut parts = tr(message.template).split("{}");
     let mut output = parts.next().unwrap_or_default().to_string();
     let mut values = message.values.iter();
+    let has_time = Shortage::says(message.template);
     for part in parts {
         match values.next() {
+            Some(Value::Text(text)) if has_time => output.push_str(&format_timestamp(text)),
             Some(Value::Text(text)) => output.push_str(text),
             Some(Value::Message(message)) => output.push_str(&translate(message)),
             Some(Value::Joined {
@@ -604,6 +607,7 @@ translations! {
         "the next sync starts them" => "由下一次同步启动",
         "Automatic Review" => "自动审核",
         "starting a Reviewer" => "正在启动审核者",
+        "checking the quota" => "正在查额度",
         "returning for Rework" => "正在退回返工",
         "accepting" => "正在接受",
         "needs you" => "需要你处理",
@@ -924,6 +928,28 @@ translations! {
         "agent exited without a Completion Report" => "Agent 没有报告完工就退出了",
         "reviewer {}" => "审核者 {}",
         "reviewer {}: {}" => "审核者 {}：{}",
+        "reviewer {} is {}, because {} has used {}% of its 5-hour quota, which is renewed at {}" => {
+            "审核者 {} 用的是 {}，因为 {} 的 5 小时额度已用 {}%，{} 恢复"
+        }
+        "reviewer {} is {}, because {} has used {}% of its weekly quota, which is renewed at {}" => {
+            "审核者 {} 用的是 {}，因为 {} 的每周额度已用 {}%，{} 恢复"
+        }
+        "reviewer {} is {}, because {} has used {}% of its quota, which is renewed at {}" => {
+            "审核者 {} 用的是 {}，因为 {} 的额度已用 {}%，{} 恢复"
+        }
+        "reviewer {} is {}, because {} has too little of its quota left" => {
+            "审核者 {} 用的是 {}，因为 {} 剩下的额度不够"
+        }
+        "{} has used {}% of its 5-hour quota, which is renewed at {}" => {
+            "{} 的 5 小时额度已用 {}%，{} 恢复"
+        }
+        "{} has used {}% of its weekly quota, which is renewed at {}" => {
+            "{} 的每周额度已用 {}%，{} 恢复"
+        }
+        "{} has used {}% of its quota, which is renewed at {}" => "{} 的额度已用 {}%，{} 恢复",
+        "{} has too little of its quota left" => "{} 剩下的额度不够",
+        "{} ({} if its quota is short)" => "{}（额度不够时用 {}）",
+        "{} had used up its quota before a verdict" => "{} 还没有给出结论，额度就用完了",
         "reviewer {} exited without a verdict" => "审核者 {} 没有给出结论就退出了",
         "the item was reported again" => "工作项又报告了完工",
         "{} ahead" => "前面 {} 项",

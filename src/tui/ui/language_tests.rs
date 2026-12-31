@@ -258,6 +258,8 @@ fn review(state: ReviewState) -> ItemReview {
     };
     ItemReview {
         reviewer_agent: "乙".to_string(),
+        agent_kind: None,
+        instead_of: None,
         note: text("缺少测试"),
         criteria: vec![
             verdict("会重试", true, None),
