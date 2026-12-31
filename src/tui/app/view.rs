@@ -1524,7 +1524,8 @@ impl BoardView {
     }
 
     /// Change the items or what their order depends on. Each column keeps its place: the
-    /// same item stays selected, and the same card stays the first on the screen.
+    /// same item stays selected, also when it is in another column now, and the same card
+    /// stays the first on the screen.
     fn keep_places(&mut self, change: impl FnOnce(&mut Self)) {
         let ids = |items: Vec<&Item>| -> Vec<i64> { items.iter().map(|item| item.id).collect() };
         let before = self.columns().into_iter().enumerate();
@@ -1538,9 +1539,24 @@ impl BoardView {
         change(self);
         self.places = self.find_places();
 
-        for (index, (column, shown, all)) in before.into_iter().enumerate() {
-            let shown_now = ids(self.items_in_column(index));
-            if index == self.selected_col {
+        let shown_now: Vec<Vec<i64>> = (0..before.len())
+            .map(|index| ids(self.items_in_column(index)))
+            .collect();
+        // The selection stays on the same item, which may be in another column now.
+        let followed = selected.and_then(|selected| {
+            shown_now.iter().enumerate().find_map(|(index, shown)| {
+                let row = shown.iter().position(|id| *id == selected)?;
+                Some((index, row))
+            })
+        });
+        if let Some((column, row)) = followed {
+            self.selected_col = column;
+            self.selected_row = row;
+        }
+        for ((index, (column, shown, all)), shown_now) in
+            before.into_iter().enumerate().zip(shown_now)
+        {
+            if index == self.selected_col && followed.is_none() {
                 let row = shown_now.iter().position(|id| Some(*id) == selected);
                 self.selected_row =
                     row.unwrap_or_else(|| moved_row(&shown, self.selected_row, &shown_now));
@@ -1991,6 +2007,18 @@ mod tests {
         view.refresh_items(items);
     }
 
+    /// Refresh with the same items, except for these, which are cancelled and no longer
+    /// in the view.
+    fn leave(view: &mut BoardView, ids: &[i64]) {
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if ids.contains(&item.id) {
+                item.status = Status::Cancelled;
+            }
+        }
+        view.refresh_items(items);
+    }
+
     #[test]
     fn a_column_remembers_its_selected_item() {
         let mut view = two_columns();
@@ -2025,10 +2053,10 @@ mod tests {
             view.select_column(READY);
             assert_eq!(selected_id(&view), Some(near), "{left:?}");
 
-            // The same without going to another column.
+            // The same without going to another column, when the item leaves the view.
             let mut view = two_columns();
             view.selected_row = 5;
-            finish(&mut view, &left);
+            leave(&mut view, &left);
             assert_eq!(selected_id(&view), Some(near), "{left:?}");
         }
 
@@ -2037,6 +2065,57 @@ mod tests {
         finish(&mut view, &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
         view.select_column(READY);
         assert_eq!((selected_id(&view), view.selected_row), (None, 0));
+    }
+
+    #[test]
+    fn the_selection_follows_its_item_into_another_column_and_expands_it() {
+        let mut view = two_columns();
+        view.select(READY, 5);
+        assert_eq!(selected_id(&view), Some(6));
+        // In Progress is expanded; Review is hidden.
+        view.toggle_expand_column(2);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::InProgress))
+        );
+        assert_eq!(view.selected_col, READY);
+
+        // Another process changes the status of the selected item, which stays selected.
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if item.id == 6 {
+                item.status = Status::InProgress;
+            }
+        }
+        view.refresh_items(items);
+        assert_eq!(selected_id(&view), Some(6));
+        assert_eq!(view.selected_col, 2);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::InProgress))
+        );
+
+        // Now into Review, which is hidden while In Progress is expanded.
+        let mut items = view.items.clone();
+        for item in &mut items {
+            if item.id == 6 {
+                item.status = Status::Review;
+            }
+        }
+        view.refresh_items(items);
+        assert_eq!(selected_id(&view), Some(6));
+        assert_eq!(view.selected_col, REVIEW);
+        let review = view.items_in_column(REVIEW);
+        assert_eq!(review.get(view.selected_row).map(|item| item.id), Some(6));
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+        assert!(
+            view.visible_columns()
+                .iter()
+                .any(|(index, _)| *index == REVIEW)
+        );
     }
 
     #[test]

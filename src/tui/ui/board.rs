@@ -450,11 +450,11 @@ fn status_line(view: &BoardView, width: usize) -> Line<'static> {
     };
     let before: Vec<_> = before.into_iter().filter_map(clean).collect();
     let after: Vec<_> = after.into_iter().filter_map(clean).collect();
-    // What the last action came to stays; the hidden columns take the room behind it,
-    // before what is less urgent.
+    // Everything else keeps its room, so what is chosen here fits the line whole and
+    // no ellipsis can cut the number of a hidden column.
+    let others: Vec<_> = before.iter().chain(&after).cloned().collect();
     let between = Span::raw("  ·  ").width();
-    let taken = parts_width(&before) + if before.is_empty() { 0 } else { between };
-    let room = width.saturating_sub(taken);
+    let room = width.saturating_sub(parts_width(&others) + between);
     let hidden = hidden_columns_label(view, room);
     let hidden = hidden.map(|text| (text, Style::default().fg(gray())));
 
@@ -2039,6 +2039,59 @@ pub(super) mod tests {
         );
         let [_, status] = header(&view, 80);
         assert!(status.contains("hidden: Blocked 1"), "{status}");
+    }
+
+    #[test]
+    fn a_hidden_column_line_that_just_fits_keeps_the_whole_blocked_number() {
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            // 84 columns wide, one item in every column, Done expanded with Cancelled
+            // shown: the line with the last action's result nearly fills the header.
+            let mut view = board_with(&[
+                (Status::Backlog, 1),
+                (Status::Ready, 1),
+                (Status::InProgress, 1),
+                (Status::Blocked, 1),
+                (Status::Review, 1),
+                (Status::Done, 1),
+            ]);
+            view.select_column(5);
+            view.toggle_expand();
+            view.toggle_cancelled();
+            view.info(StatusText::verbatim("cancelled column shown"));
+            for width in [80, 84] {
+                let [_, status] = header(&view, width);
+                assert!(!status.contains('…'), "{locale:?} {width}: {status}");
+                let blocked = tr("Blocked");
+                assert!(
+                    status.contains(&format!("{blocked} 1")),
+                    "{locale:?} {width}: {status}"
+                );
+            }
+        }
+        // 80 columns wide, ten items in Backlog, a marked Review card, Done expanded,
+        // Cancelled shown; after the marks are cleared the same holds.
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = board_with(&[
+            (Status::Backlog, 10),
+            (Status::Ready, 1),
+            (Status::InProgress, 0),
+            (Status::Blocked, 1),
+            (Status::Review, 1),
+            (Status::Done, 2),
+        ]);
+        view.select_column(5);
+        view.toggle_expand();
+        view.toggle_cancelled();
+        view.marked.insert("S-13".to_string());
+        let [_, status] = header(&view, 80);
+        assert!(status.contains("Blocked 1"), "{status}");
+        assert!(!status.contains('…'), "{status}");
+        view.marked.clear();
+        view.info(StatusText::verbatim("selection cleared"));
+        let [_, status] = header(&view, 80);
+        assert!(status.contains("Blocked 1"), "{status}");
+        assert!(!status.contains('…'), "{status}");
     }
 
     #[test]

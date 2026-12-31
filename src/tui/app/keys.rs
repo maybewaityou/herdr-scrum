@@ -555,6 +555,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use crate::domain::Status;
+    use crate::store::Store;
     use crate::tui::app::App;
     use crate::tui::app::BoardColumn;
     use crate::tui::app::keymap::Keymap;
@@ -1212,6 +1213,61 @@ mod tests {
         }
         app.reload();
         app
+    }
+
+    #[test]
+    fn an_item_that_another_process_moves_keeps_selected_and_expands_its_column() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("scrum.db");
+        let mut app = test_app();
+        app.store = Store::open(&path).expect("store");
+        app.board = app
+            .store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        let board = app.board.id;
+        let item = app
+            .store
+            .create_item(board, &sample_new_item("moved elsewhere"), None)
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress] {
+            app.store.move_item(board, &item.key, status).expect("move");
+        }
+        app.reload();
+        app.select_item(&item.key);
+        press(&mut app, &[KeyCode::Char('z')]);
+        assert_eq!(app.view.selected_col, 2);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::InProgress))
+        );
+        assert!(
+            app.view
+                .hidden_columns()
+                .iter()
+                .any(|(index, _)| *index == 4)
+        );
+
+        // Another process moves the selected item to Review. No worker of this window
+        // has told the board where to look.
+        let mut other = Store::open(&path).expect("another store");
+        other
+            .move_item(board, &item.key, Status::Review)
+            .expect("move");
+        assert_eq!(app.pending_select, None);
+        app.reload();
+        assert_eq!(selected_key(&app), Some(item.key.as_str()));
+        assert_eq!(app.view.selected_col, 4);
+        assert_eq!(
+            app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+        assert!(
+            app.view
+                .visible_columns()
+                .iter()
+                .any(|(index, _)| *index == 4)
+        );
     }
 
     #[test]
