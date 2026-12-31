@@ -11,6 +11,7 @@ jiff = "1.1"
 clap = { version = "4.6.10", features = ["derive"] }
 # Without `use-dev-tty`, crossterm reads on and on once the terminal is gone, and never returns.
 crossterm = { version = "0.29.0", features = ["use-dev-tty"] }
+libc = "0.2.191"
 miniz_oxide = "0.9.1"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 ring = "0.17.14"
@@ -28,7 +29,6 @@ toml = "1.2.3"
 ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
 
 [dev-dependencies]
-libc = "0.2.191"
 rustix = { version = "1.1.6", features = ["pty"] }
 
 # The tests draw thousands of screens, which takes most of their time without this. Only

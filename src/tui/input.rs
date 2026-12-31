@@ -53,7 +53,12 @@ pub struct Input {
 
 impl Input {
     /// The next event, if there is one within `timeout`.
+    ///
+    /// This is also where the board stops in the background: nothing is half drawn now.
     pub fn next(&mut self, timeout: Duration) -> io::Result<Option<(Event, Came)>> {
+        if terminal::stop_if_asked() {
+            return Ok(None);
+        }
         self.wait_until(Instant::now())?;
         if self.ready.is_empty() {
             self.wait_until(Instant::now() + timeout)?;

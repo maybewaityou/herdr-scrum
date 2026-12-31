@@ -3,6 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ExitStatus};
@@ -10,7 +11,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::fs::OFlags;
 use rustix::process::{Pid, Signal, kill_process, setsid};
+use rustix::pty::ptsname;
 use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
 
 use crate::common::*;
@@ -179,6 +182,41 @@ impl Board {
         kill_process(Pid::from_child(&self.process), signal).expect("send the signal");
     }
 
+    /// Type a line that has the shell of the board write `answer`.
+    #[track_caller]
+    fn type_in_shell(&mut self, line: &str, answer: &str) {
+        self.output.clear();
+        self.press(line);
+        self.read_until(answer, |board| {
+            String::from_utf8_lossy(&board.output).contains(answer)
+        });
+    }
+
+    /// Have the board give its terminal back.
+    #[track_caller]
+    fn suspend(&mut self) {
+        self.output.clear();
+        self.signal(Signal::TSTP);
+        self.read_until("back on the first screen", |board| {
+            String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
+        });
+    }
+
+    /// It is on its screen and does what a key asks for.
+    #[track_caller]
+    fn assert_in_use(&mut self) {
+        self.output.clear();
+        self.press("?");
+        self.read_until("in the help", |board| {
+            String::from_utf8_lossy(&board.output).contains("Navigate")
+        });
+        self.press("q");
+        self.read_until("out of the help", |board| {
+            let frame = shown(&String::from_utf8_lossy(&board.output));
+            frame.contains("▸ S-1") && !frame.contains("Navigate")
+        });
+    }
+
     /// Wait for the end of the board while its terminal is there.
     #[track_caller]
     fn read_to_the_end(&mut self) -> ExitStatus {
@@ -232,6 +270,26 @@ impl Board {
             .clone()
     }
 
+    /// Leave no room in the terminal, so that the board cannot write before somebody reads.
+    fn fill_terminal(&mut self) {
+        let name = ptsname(self.user(), Vec::new()).expect("its name");
+        let flags = OFlags::NOCTTY | OFlags::NONBLOCK;
+        let mut terminal = File::options()
+            .write(true)
+            .custom_flags(flags.bits().cast_signed())
+            .open(name.to_str().expect("utf-8"))
+            .expect("open the terminal");
+        // Linux makes some room again a moment later.
+        let mut is_full = false;
+        while !is_full {
+            is_full = true;
+            while terminal.write(&[b'\r'; 64]).is_ok() {
+                is_full = false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// The size of the terminal, which changes what the board draws.
     fn resize(&mut self, rows: u16, cols: u16) {
         let size = Winsize {
@@ -250,8 +308,10 @@ impl Board {
 }
 
 impl Drop for Board {
-    /// A test that failed leaves it open.
+    /// A test that failed leaves it open. On macOS, a killed process waits until somebody has read
+    /// what it wrote to its terminal, or until that is gone.
     fn drop(&mut self) {
+        self.user = None;
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
@@ -512,17 +572,13 @@ fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
     });
     board.resize(24, 70);
 
-    let mut type_in_shell = |line: &str, answer: &str| {
-        board.output.clear();
-        board.press(line);
-        board.read_until(answer, |board| {
-            String::from_utf8_lossy(&board.output).contains(answer)
-        });
-    };
     // The shell only answers once it has the terminal.
-    type_in_shell("echo in program $((1 + 1))\n", "in program 2");
+    board.type_in_shell("echo in program $((1 + 1))\n", "in program 2");
+    // There, the board stops again as soon as it wants the terminal.
+    board.type_in_shell("bg; echo behind it $((2 + 2))\n", "behind it 4");
+    board.type_in_shell("echo still in program $((3 + 2))\n", "still in program 5");
     // From then on, the shell reads nothing before the board ends.
-    type_in_shell("echo on to $((2 + 1)); fg\n", "on to 3");
+    board.type_in_shell("echo on to $((2 + 1)); fg\n", "on to 3");
     board.wait_to_see("▸ S-1");
     assert_eq!(board.status(), "ready", "suspending did not undo the move");
     let frame = shown(&String::from_utf8_lossy(&board.output));
@@ -552,19 +608,23 @@ fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
 fn a_suspended_board_gives_the_terminal_back_and_draws_again() {
     for start in [Start::First, Start::Untold] {
         let mut board = Board::open(start, "", "");
-        board.output.clear();
-        board.signal(Signal::TSTP);
-        board.read_until("back on the first screen", |board| {
-            String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
-        });
+        board.suspend();
         let modes = board.modes();
         assert!(
             modes.contains(LocalModes::ICANON | LocalModes::ECHO),
             "{start:?}: {modes:?}"
         );
 
-        board.resize(24, 70);
         board.output.clear();
+        board.resize(24, 70);
+        // For longer than a board in use would need to draw again.
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_millis(600) {
+            board.read();
+        }
+        let output = String::from_utf8_lossy(&board.output);
+        assert_eq!(output, "", "{start:?}: it waits for the SIGCONT");
+
         board.signal(Signal::CONT);
         board.wait_to_see("▸ S-1");
         let modes = board.modes();
@@ -583,17 +643,114 @@ fn a_suspended_board_gives_the_terminal_back_and_draws_again() {
             );
         }
 
-        board.output.clear();
-        board.press("?");
-        board.read_until("in the help", |board| {
-            String::from_utf8_lossy(&board.output).contains("Navigate")
-        });
-        board.press("q");
-        board.wait_to_see("▸ S-1");
+        board.assert_in_use();
         board.press("q");
         let status = board.read_to_the_end();
         assert!(status.success(), "{start:?}: {status}");
     }
+}
+
+/// A script does not wait for anything between the two signals. In some rounds the second one
+/// comes later, so that it finds the board at any point on its way.
+#[test]
+fn a_board_goes_on_after_both_signals_from_a_script() {
+    for start in [Start::First, Start::Untold] {
+        let mut board = Board::open(start, "", "");
+        let pid = board.process.id().to_string();
+        for round in 0..60 {
+            if round % 2 == 0 {
+                let mut script = with_git("sh");
+                script.args(["-c", "kill -TSTP \"$1\"; kill -CONT \"$1\"", "sh", &pid]);
+                assert!(script.status().expect("run it").success());
+            } else {
+                board.signal(Signal::TSTP);
+                std::thread::sleep(Duration::from_millis(round * 5));
+                board.signal(Signal::CONT);
+            }
+            board.assert_in_use();
+            let modes = board.modes();
+            assert!(!modes.contains(LocalModes::ICANON), "{start:?}, {round}");
+        }
+    }
+}
+
+/// It takes as long to give the terminal back as nobody reads what the board writes.
+#[test]
+fn a_board_goes_on_after_a_sigcont_that_comes_before_it_has_stopped() {
+    for start in [Start::First, Start::Untold] {
+        let mut board = Board::open(start, "", "");
+        board.fill_terminal();
+        board.output.clear();
+        board.signal(Signal::TSTP);
+        // It writes after that, for which there is no room.
+        wait_until("the modes from before", || {
+            board.modes().contains(LocalModes::ICANON)
+        });
+        board.signal(Signal::CONT);
+
+        board.read_until("back on the first screen", |board| {
+            String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
+        });
+        board.wait_to_see("▸ S-1");
+        assert!(!board.modes().contains(LocalModes::ICANON), "{start:?}");
+        board.press("q");
+        let status = board.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+    }
+}
+
+#[test]
+fn a_suspended_board_without_a_shell_ends_with_its_terminal() {
+    for start in [Start::First, Start::Untold] {
+        let mut board = Board::open(start, "", "");
+        board.suspend();
+        let status = board.lose_terminal();
+        assert!(status.success(), "{start:?}: {status}");
+
+        let mut board = board.reopen(start);
+        board.suspend();
+        board.signal(Signal::TERM);
+        let status = board.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+    }
+}
+
+/// Many editors send SIGTSTP to all that runs in their terminal, for the shell from which the
+/// board was started. In a pane of its own there is none, and nothing stops.
+#[test]
+fn an_editor_that_wants_to_stop_does_not_leave_a_stopped_board_behind() {
+    for start in [Start::First, Start::Untold] {
+        let editor = "kill -TSTP 0; echo $$ > \"$DIR/pid\"";
+        let mut board = Board::open(start, editor, "");
+        board.press("e");
+        board.wait_for_pid();
+        board.output.clear();
+        board.wait_to_see("▸ S-1");
+        board.assert_in_use();
+
+        // From then on, it has the time to give the terminal back again.
+        board.suspend();
+        assert!(board.modes().contains(LocalModes::ICANON), "{start:?}");
+        board.signal(Signal::CONT);
+        board.wait_to_see("▸ S-1");
+        board.assert_in_use();
+    }
+}
+
+/// With a shell, both stop and leave the terminal to it, until it has them go on.
+#[test]
+fn an_editor_stops_together_with_a_board_from_a_shell() {
+    let editor = "echo $$ > \"$DIR/editing\"; kill -TSTP 0; echo $$ > \"$DIR/edited\"";
+    let mut board = Board::open(Start::InShell, editor, "");
+    let [editing, edited] = ["editing", "edited"].map(|name| board.path(name));
+    board.press("e");
+    board.read_until("in the editor", |_| editing.exists());
+    board.type_in_shell("echo in program $((1 + 1))\n", "in program 2");
+    assert!(!edited.exists(), "the editor has stopped");
+    board.type_in_shell("echo on to $((2 + 1)); fg\n", "on to 3");
+    board.wait_to_see("▸ S-1");
+    assert!(edited.exists());
+    board.assert_in_use();
 }
 
 #[test]

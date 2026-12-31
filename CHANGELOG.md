@@ -999,7 +999,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   restoring the terminal. When the board is stopped with SIGTSTP, it gives the terminal back to
   the shell first, and when it comes back with `fg` (SIGCONT) it enters raw mode and its screen
   again, redraws and uses the current terminal size; before, keys needed Enter and the screen
-  stayed as it was.
+  stayed as it was. A SIGCONT that comes before it has stopped, as from a script that sends both
+  signals one right after the other, is not lost either: the board then goes on without stopping.
+  In a pane without a shell, where the system stops no process, the board waits for the SIGCONT by
+  itself, and ends when the pane is closed.
 - An item in Review whose agent is Waiting for Approval now shows as Blocked wherever its
   status is printed, as on the board: in the unfinished items and feedback of `sprint
   review`, the action items of `retro write`, the JSON of `export` (with the agent in

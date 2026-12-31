@@ -511,7 +511,7 @@ pub fn run_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
             .arg("sh")
             .arg(path),
     )
-    .and_then(|mut running| wait_for_editor(&mut running))
+    .and_then(|mut running| terminal::with_usual_sigtstp(|| wait_for_editor(&mut running)))
     .with_context(|| format!("run editor: {editor}"))?;
     if status.success() {
         Ok(())

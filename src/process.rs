@@ -16,6 +16,8 @@ use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, getpgrp, getpid, kill_process_group, waitid,
 };
 
+use crate::terminal;
+
 /// Like [`Command::spawn`], but only one process is started at a time.
 ///
 /// macOS cannot create a pipe that other processes do not inherit: the standard library
@@ -33,7 +35,17 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
         crate::test_signals::restore_default_handlers(command);
         STARTED.set(STARTED.get() + 1);
     }
+    if terminal::holds_sigtstp() {
+        free_of_our_mask(command);
+    }
     command.spawn()
+}
+
+/// A process inherits the signals that the thread blocks which starts it. The board holds
+/// SIGTSTP back for itself only: what it starts, and what that starts, has to stop as usual.
+fn free_of_our_mask(command: &mut Command) -> &mut Command {
+    // SAFETY: this function may be called between fork and exec.
+    unsafe { command.pre_exec(terminal::release_sigtstp) }
 }
 
 #[cfg(test)]
@@ -429,6 +441,26 @@ mod tests {
         output_within(&mut sh(script), LONG)
             .expect("run")
             .expect("ends in time")
+    }
+
+    /// The board blocks the signal in all of its threads, see [`terminal::watch`]. Its children
+    /// would never stop.
+    #[test]
+    fn a_child_does_not_block_the_signal_that_the_board_holds() {
+        let caught = |command: &mut Command| {
+            let script = "trap 'echo caught' TSTP; kill -TSTP $$; echo end";
+            let output = output(command.args(["-c", script])).expect("run it");
+            String::from_utf8(output.stdout).expect("utf-8")
+        };
+        // The mask belongs to this thread only.
+        std::thread::spawn(move || {
+            terminal::hold_sigtstp().expect("block it");
+            assert_eq!(caught(&mut Command::new("sh")), "end\n", "it is inherited");
+            let mut freed = Command::new("sh");
+            assert_eq!(caught(free_of_our_mask(&mut freed)), "caught\nend\n");
+        })
+        .join()
+        .expect("no panic");
     }
 
     #[test]

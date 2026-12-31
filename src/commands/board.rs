@@ -60,6 +60,9 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     {
         eprintln!("backup: {error}");
     }
+    let (enter, leave) = screen_sequences(mouse)?;
+    // Before the board starts any thread.
+    terminal::watch(enter, leave).context("failed to watch the terminal")?;
     let mut app = App::new(store, board, config.clone());
     app.view.columns = ui.columns();
     app.view.show_details = ui.details;
@@ -71,13 +74,10 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ));
     }
 
-    let (enter, leave) = screen_sequences(mouse)?;
-    terminal::watch(enter, leave).context("failed to watch the terminal")?;
     process::have_helpers_end_with_us();
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = screen();
     enter_screen(&mut stdout, mouse).context("failed to enter alternate screen")?;
-    terminal::screen_on();
     restore_terminal_on_panic();
     let mut input = Input::default();
     ui::set_theme(config.ui.theme(), || {
@@ -150,7 +150,6 @@ fn screen_sequences(mouse: bool) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
 fn restore_terminal_on_panic() {
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        terminal::screen_off();
         let _ = disable_raw_mode();
         let _ = leave_screen(&mut screen());
         original_hook(info);
@@ -369,7 +368,6 @@ fn suspend_terminal(
     input: &mut Input,
 ) -> anyhow::Result<()> {
     input.hand_over();
-    terminal::screen_off();
     disable_raw_mode().context("failed to disable raw mode")?;
     leave_screen(terminal.backend_mut()).context("failed to leave alternate screen")?;
     terminal.show_cursor().context("failed to show cursor")?;
@@ -382,7 +380,6 @@ fn resume_terminal(
 ) -> anyhow::Result<()> {
     enable_raw_mode().context("failed to enable raw mode")?;
     enter_screen(terminal.backend_mut(), mouse).context("failed to enter alternate screen")?;
-    terminal::screen_on();
     terminal.clear().context("failed to clear terminal")?;
     Ok(())
 }
