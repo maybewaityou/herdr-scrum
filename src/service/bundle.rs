@@ -11,6 +11,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, anyhow};
 use ring::digest;
@@ -461,6 +462,11 @@ const IN_USE: &str = "scrum-in-use";
 /// The beginning of the name of a temporary directory of this program.
 const PREFIX: &str = "tmp_objdir-scrum-";
 
+/// How old a temporary directory without a lock that a process holds has to be before it is
+/// removed. A process of this program has a moment between making the directory and locking it,
+/// and an older version of it had no lock at all.
+const OLD_ENOUGH: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// A temporary directory next to the `objects`, with a lock that says that a process uses it.
 /// If the process is killed, the lock goes away and the next attempt to follow can remove the
 /// directory, also if `git gc` has not done so yet.
@@ -506,7 +512,8 @@ pub(super) fn directory_in(objects: &Path) -> anyhow::Result<Temporary> {
 }
 
 /// Remove the temporary directories in `objects` that no process uses any more. Those that are
-/// still in use, and everything that this program did not make, stay.
+/// still in use, those that are too new to tell, and everything that this program did not make,
+/// stay.
 pub(super) fn remove_unused_directories(objects: &Path) {
     let entries = fs::read_dir(objects).into_iter().flatten().flatten();
     for entry in entries {
@@ -532,8 +539,22 @@ pub(super) fn remove_unused_directories(objects: &Path) {
             Some(Err(TryLockError::WouldBlock)) | Some(Err(TryLockError::Error(_))) => continue,
             None => None,
         };
+        if !is_old(&path) {
+            continue;
+        }
         let _ = fs::remove_dir_all(&path);
     }
+}
+
+/// Whether `path` has not been changed for at least [`OLD_ENOUGH`].
+fn is_old(path: &Path) -> bool {
+    let modified = path.metadata().and_then(|found| found.modified());
+    let Ok(modified) = modified else {
+        return false;
+    };
+    SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|age| age >= OLD_ENOUGH)
 }
 
 /// Whether the commit is here, with everything that it consists of and its whole history.

@@ -895,6 +895,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   from following until somebody removed it by hand. Git now gets the time it needs to remove
   its locks after it was told to end, before it is killed; if it still has to be killed, its
   lock on the branch is removed.
+- If `git update-ref` still has to be killed while it updates a Base Branch, the `HEAD.lock` it
+  left and, in a repository that uses reftable references, `reftable/tables.list.lock` are
+  removed as well. They also kept the checkout and the branch locked until somebody removed
+  them by hand. A lock that was there before Git started stays.
 - An agent that runs `item check` in the background and ends its turn until the checks are
   through no longer counts as stopped. The item went to Review as having no Completion Report
   and became your turn, and the Start Queue started another item in its place, until the agent
@@ -937,8 +941,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   your own.
 - The next attempt to follow removes temporary directories `tmp_objdir-scrum-*` in `.git/objects`
   that killed attempts have left and that no process uses any more, instead of waiting for
-  `git gc` and losing the space of large Git LFS files. Directories in use and everything else
-  stay.
+  `git gc` and losing the space of large Git LFS files. A directory without a lock is removed
+  only once it is a day old, so one that an older version is still using or a process has just
+  made before locking it stays. Directories in use and everything else stay.
 - Once the branch has followed, the notes `scrum-half-written-*` and `scrum-interrupted-*` in the
   Git directories of its checkouts for other commits are removed. One for the commit that the
   branch is at stays while its files still differ.
