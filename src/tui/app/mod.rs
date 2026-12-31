@@ -938,6 +938,13 @@ impl App {
             Ok(dependencies) => self.view.dependencies = dependencies,
             Err(error) => problems.push(status_text!("dependencies: {}", error)),
         }
+        match self.store.blocked_reasons(self.board.id) {
+            Ok(reasons) => self.view.blocked_reasons = reasons,
+            Err(error) => problems.push(status_text!("blocked reasons: {}", error)),
+        }
+        // What the cards of an expanded column show comes from all that is read above, so
+        // that drawing reads nothing more.
+        self.view.refresh_card_more();
 
         // Events are cached per item and loaded on demand for the selection
         // (see `ensure_selected_events`); the full board history, including
@@ -958,7 +965,7 @@ mod tests {
 
     use crossterm::event::{KeyCode, KeyModifiers};
 
-    use crate::domain::{Completion, Status, Steps};
+    use crate::domain::{Completion, NewItem, Status, Steps};
     use crate::herdr::client::TEST_READ_TIMEOUT;
     use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
@@ -1265,6 +1272,96 @@ mod tests {
             .expect("move");
         app.reload();
         assert!(app.view.steps.is_empty());
+    }
+
+    #[test]
+    fn drawing_an_expanded_card_reads_the_view_and_not_the_database() {
+        let mut app = test_app();
+        let item = detail_test_item(&mut app);
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            app.store
+                .move_item(app.board.id, &item.key, status)
+                .unwrap();
+        }
+        app.store
+            .report_completion(app.board.id, &item.key, "first report", None)
+            .unwrap();
+        app.reload();
+        assert_eq!(
+            app.view
+                .card_more
+                .get(&item.id)
+                .and_then(|more| more.report.as_deref()),
+            Some("first report")
+        );
+        app.select_item(&item.key);
+        app.view.expand_column(4);
+        let first = shown(&app);
+        assert!(first.contains("first report"), "{first}");
+
+        // Another process reports again; drawing before the reload still shows what the
+        // board read, and queries nothing.
+        app.store
+            .report_completion(app.board.id, &item.key, "second report", None)
+            .unwrap();
+        let stale = shown(&app);
+        assert!(
+            stale.contains("first report") && !stale.contains("second report"),
+            "{stale}"
+        );
+        app.reload();
+        let fresh = shown(&app);
+        assert!(
+            fresh.contains("second report") && !fresh.contains("first report"),
+            "{fresh}"
+        );
+    }
+
+    #[test]
+    fn a_reload_reads_the_reason_of_a_blocked_item_and_what_cards_show() {
+        let mut app = test_app();
+        let board = app.board.id;
+        let item = app
+            .store
+            .create_item(
+                board,
+                &NewItem {
+                    description: Some("## Why\n\nwaiting **here**".to_string()),
+                    labels: vec!["ui".to_string()],
+                    ..sample_new_item("blocked one")
+                },
+                None,
+            )
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress] {
+            app.store.move_item(board, &item.key, status).unwrap();
+        }
+        app.store
+            .block_item(board, &item.key, Some("waiting for the API key"), None)
+            .unwrap();
+        app.reload();
+        assert_eq!(
+            app.view
+                .blocked_reasons
+                .get(&item.id)
+                .and_then(|event| event.note.as_deref()),
+            Some("waiting for the API key")
+        );
+        let more = &app.view.card_more[&item.id];
+        assert_eq!(more.description.as_deref(), Some("Why"));
+        assert_eq!(more.labels.as_deref(), Some("ui"));
+        assert_eq!(
+            more.blocked.as_ref().map(|reason| reason.note.as_str()),
+            Some("waiting for the API key")
+        );
+
+        // Unblocked, there is no reason any more.
+        app.store
+            .unblock_item(board, &item.key, None, None)
+            .unwrap();
+        app.reload();
+        assert!(!app.view.blocked_reasons.contains_key(&item.id));
+        assert!(app.view.card_more[&item.id].blocked.is_none());
     }
 
     #[test]

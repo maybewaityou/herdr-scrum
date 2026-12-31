@@ -260,6 +260,26 @@ mark either, the mark stays. The key is never cut, and `✓`, `⛓` and `◎` ke
 than four cells, only its number is left. A kind that does not fit into one line is left out. In
 its title a narrow column shortens the status and keeps the number of items: `In Pr… (12)`.
 
+### Cards in an expanded column
+
+The cards of the expanded column show more, in at most three lines beyond what every card
+shows. A card in a neighbour column looks as it does when no column is expanded. The title is
+never cut, and what a narrow column shortens or leaves out is written in full.
+
+| Column | What a card shows in addition |
+|---|---|
+| Backlog, Ready, Cancelled, Archived | the beginning of the description, the labels, the unfinished items it waits for |
+| In Progress | the step that is being done, such as `step 3 of 5` after the agent reported `2/5`, and how many acceptance criteria are met, such as `acceptance: 2/3` |
+| Blocked | why it is blocked, in at most three lines |
+| Review | the beginning of the Completion Report and of the Reviewer's note |
+| Done | the beginning of the Completion Report and when it was completed |
+
+A row without anything to say takes no room, and nothing that the card already says is
+repeated. The description, the Completion Report and the Reviewer's note are Markdown: the
+card shows the first paragraph that has something in it, without the marks of headings, lists
+and code, on one line that ends in `…` when it does not fit. A blocked reason wraps onto at
+most three lines and ends in `…` when it is longer. The details have all of it.
+
 ### Cancelled and archived items
 
 Cancelled items are hidden by default so the board keeps its six-column
