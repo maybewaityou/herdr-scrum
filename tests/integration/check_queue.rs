@@ -14,15 +14,20 @@ use crate::common::{PATIENCE, git, git_init, list_agent, wait_until};
 use crate::screen::Screen;
 
 /// A check that goes on while `hold-NAME` exists next to the repository NAME.
-const CHECK: &str = r#"
-items = [{ text = "tests pass", check = """
+fn check() -> String {
+    let tests = std::process::id();
+    format!(
+        r#"
+items = [{{ text = "tests pass", check = """
 name=$(basename "$PWD"); echo "begin $name" >> ../ran
-while test -f "../hold-$name"; do sleep 0.02; done; echo "end $name" >> ../ran""" }]
-"#;
+while test -f "../hold-$name" && kill -0 {tests} 2>/dev/null; do sleep 0.02; done; echo "end $name" >> ../ran""" }}]
+"#
+    )
+}
 
-/// `[dod]` with [`CHECK`] and `more`, for all boards.
+/// `[dod]` with [`check`] and `more`, for all boards.
 fn dod(more: &str) -> String {
-    format!("[dod]\n{more}{CHECK}")
+    format!("[dod]\n{more}{}", check())
 }
 
 const ONE: &str = "max_running = 1";
@@ -210,8 +215,9 @@ fn runs_of_all_boards_take_turns_in_the_order_in_which_they_came() {
 fn as_many_run_at_the_same_time_as_the_setting_says() {
     // The setting of a board is about nothing.
     let config = format!(
-        "{}\n[boards.a.dod]\nmax_running = 9{CHECK}",
-        dod("max_running = 2")
+        "{}\n[boards.a.dod]\nmax_running = 9{}",
+        dod("max_running = 2"),
+        check()
     );
     let boards = Boards::new(&config, &["a", "b"]);
     let _first = boards.check("demo");
@@ -295,7 +301,7 @@ fn an_item_that_is_moved_away_leaves_the_queue() {
 /// The limit of a check begins with the check.
 #[test]
 fn the_time_in_the_queue_does_not_count() {
-    let board = format!("[boards.a.dod]\ntimeout_secs = 3{CHECK}");
+    let board = format!("[boards.a.dod]\ntimeout_secs = 3{}", check());
     let boards = Boards::new(&format!("{}{board}", dod(ONE)), &["a"]);
     let first = boards.check("demo");
     boards.wait_until_ran("+demo");
@@ -675,7 +681,7 @@ fn in_worktree_mode_each_item_has_its_own_checkout() {
 
 #[test]
 fn doctor_names_the_limit_and_warns_of_one_that_has_no_effect() {
-    let config = format!("{}\n[boards.a.dod]\nmax_running = 2{CHECK}", dod(ONE));
+    let config = format!("{}\n[boards.a.dod]\nmax_running = 2{}", dod(ONE), check());
     let boards = Boards::new(&config, &["a"]);
     let said = boards.ok("demo", &["doctor"]);
     let limit = "check queue: at most 1 run of checks at a time on this computer\n";

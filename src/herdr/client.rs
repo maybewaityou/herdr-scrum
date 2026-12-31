@@ -764,7 +764,7 @@ impl HerdrError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_script::write_script;
+    use crate::test_script::{for_at_most, write_script};
     use std::path::Path;
 
     fn script(dir: &Path, body: &str) -> String {
@@ -776,8 +776,10 @@ mod tests {
     #[test]
     fn run_output_times_out_a_hung_command() {
         let temp = tempfile::tempdir().expect("tempdir");
+        let slow = for_at_most(60, temp.path());
+        let hung = format!("#!/bin/sh\n{slow}\n");
         let herdr = Herdr {
-            bin: script(temp.path(), "#!/bin/sh\nexec sleep 60\n"),
+            bin: script(temp.path(), &hung),
             ..Herdr::new()
         };
 

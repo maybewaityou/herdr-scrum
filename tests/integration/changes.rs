@@ -36,10 +36,12 @@ fn a_card_follows_the_branch_of_its_item_and_a_slow_git_holds_nothing_up() {
     let (slow, counting) = (path("slow"), path("counting"));
     let real = path_with_git(&std::env::var("PATH").expect("PATH"));
     let script = format!(
-        "#!/bin/sh\ncase \" $* \" in *' --numstat '*)\n  while [ -e '{}' ]; do\n    \
+        "#!/bin/sh\ncase \" $* \" in *' --numstat '*)\n  \
+         while [ -e '{}' ] && {test_runs}; do\n    \
          echo >> '{}'; sleep 0.1\n  done;;\nesac\nPATH='{real}' exec git \"$@\"\n",
         slow.display(),
-        counting.display()
+        counting.display(),
+        test_runs = while_test_runs(root.path()),
     );
     write_script(bin.join("git"), script);
 

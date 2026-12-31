@@ -118,6 +118,7 @@ impl User {
             .env("HERDR_PLUGIN_CONFIG_DIR", self.path("config"))
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
+            .env("FAKE_HERDR_TEST_PID", std::process::id().to_string())
             .env_remove("HERDR_PLUGIN_ID")
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
             .env_remove("HERDR_PANE_ID");
@@ -162,11 +163,13 @@ fn stderr(output: &Output) -> String {
 /// behind, all of which it could do if it had the terminal of the board.
 #[test]
 fn a_board_in_herdr_runs_setup_and_checks_with_the_path_of_the_shell() {
-    let user = User::new(
+    let tests = std::process::id();
+    let startup = format!(
         "echo NOISE; echo NOISE >&2; echo NOISE >/dev/tty\n\
          read -r key; read -r key </dev/tty\n\
-         sleep 300 & echo $! >~/left",
+         while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & echo $! >~/left"
     );
+    let user = User::new(&startup);
     let (mut keys, terminal) = open_terminal();
     let mut screen = keys.try_clone().expect("clone the terminal");
     let command = in_terminal(user.scrum(&["board"]), &terminal);
@@ -369,7 +372,9 @@ fn without_a_temporary_directory_a_check_fails_with_the_reason() {
 /// Quitting the board ends herdr-scrum while it waits for the shell.
 #[test]
 fn a_shell_does_not_outlive_the_board() {
-    let user = User::new("sleep 300");
+    let tests = std::process::id();
+    let startup = format!("while kill -0 {tests} 2>/dev/null; do sleep 0.05; done; exit 1");
+    let user = User::new(&startup);
     let start = user.scrum(&["item", "start", "S-1"]);
     let mut start = from_herdr(start).spawn().expect("run herdr-scrum");
     wait_until("the shell is asked", || user.times_asked() == 1);

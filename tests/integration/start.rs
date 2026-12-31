@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git, git_init, git_run, herdr_scrum, is_running, scrum, scrum_json,
-    scrum_json_with_fake, scrum_with_fake, wait_until, write_config, write_script,
+    fake_herdr, for_at_most, git, git_init, git_run, herdr_scrum, is_running, scrum, scrum_json,
+    scrum_json_with_fake, scrum_with_fake, wait_until, while_test_runs, write_config, write_script,
 };
 
 #[test]
@@ -923,17 +923,19 @@ fn a_slow_agent_does_not_hold_up_the_others() {
 other='{other}'
 if [ "$1 $2 $3" = "agent start scrum-demo-project-s-1" ]; then
   tries=0
-  until [ -e "$other" ]; do
+  while [ ! -e "$other" ] && {test_runs}; do
     tries=$((tries + 1))
     [ $tries -lt 600 ] || {{ echo "S-2 waits for S-1" >&2; exit 1; }}
     sleep 0.1
   done
+  {test_runs} || exit 1
 fi
 '{herdr}' "$@" || exit
 if [ "$1 $2 $3" = "agent start scrum-demo-project-s-2" ]; then touch "$other"; fi
 "#,
         other = temp.path().join("s-2-is-ready").display(),
         herdr = herdr.display(),
+        test_runs = while_test_runs(temp.path()),
     );
     write_script(&slow_herdr, script);
 
@@ -1196,7 +1198,7 @@ impl PreparedBoard {
         self.temp.path().join("herdr.log.state/wt-checkout")
     }
 
-    /// The files in which the processes of [`TWO_PROCESSES`] have left their ids.
+    /// The files in which the processes of [`two_processes`] have left their ids.
     fn pid_files(&self) -> [PathBuf; 2] {
         ["shell", "child"].map(|name| self.worktree().join(name))
     }
@@ -1215,7 +1217,10 @@ impl PreparedBoard {
 }
 
 /// A setup that goes on for longer than any test, in its shell and in a child of that.
-const TWO_PROCESSES: &str = "echo $$ >shell; sleep 300 & echo $! >child; sleep 300; true";
+fn two_processes(dir: &Path) -> String {
+    let slow = for_at_most(300, dir);
+    format!("echo $$ >shell; {slow} & echo $! >child; {slow}; true")
+}
 
 /// The setup sees the log of the fake herdr, so it can tell that the worktree
 /// is open and the agent has not started.
@@ -1287,10 +1292,15 @@ fn a_failed_setup_starts_no_agent_and_the_next_start_tries_again() {
 fn a_setup_that_takes_too_long_is_stopped() {
     // On a busy machine the setup can take longer than a second to begin.
     let stopped_after = |limit: u64| {
-        let board = PreparedBoard::new(&format!(
-            "[worktree]\nsetup = \"echo resolving; {TWO_PROCESSES}\"\n\
-             setup_timeout_secs = {limit}\n"
-        ));
+        let board = PreparedBoard::new("");
+        let setup = format!("echo resolving; {}", two_processes(board.temp.path()));
+        write_config(
+            &board.config,
+            &format!(
+                "workspace_mode = \"worktree\"\n[worktree]\nsetup = \"{setup}\"\n\
+                 setup_timeout_secs = {limit}\n"
+            ),
+        );
         let stderr = board.failed_start();
         let why = format!("timed out after {limit}s");
         assert!(stderr.contains(&why), "{stderr}");
@@ -1308,7 +1318,12 @@ fn a_setup_that_takes_too_long_is_stopped() {
 /// went on, the next start would run a second one in the same worktree.
 #[test]
 fn a_setup_does_not_outlive_the_start() {
-    let board = PreparedBoard::new(&format!("[worktree]\nsetup = \"{TWO_PROCESSES}\"\n"));
+    let board = PreparedBoard::new("");
+    let setup = two_processes(board.temp.path());
+    write_config(
+        &board.config,
+        &format!("workspace_mode = \"worktree\"\n[worktree]\nsetup = \"{setup}\"\n"),
+    );
     let mut start = herdr_scrum()
         .args(["item", "start", "S-1"])
         .current_dir(&board.project)
