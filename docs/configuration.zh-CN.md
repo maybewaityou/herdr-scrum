@@ -26,6 +26,7 @@
 | `[worktree]` `base_branch` | 工作项从哪个分支开始、合并回哪里 | [基础分支](working-with-agents.zh-CN.md#基础分支) |
 | `[worktree]` `setup`、`setup_timeout_secs` | 怎样准备 worktree | [准备 worktree](working-with-agents.zh-CN.md#准备-worktree) |
 | `[review]` `agent` | 默认的审核者 | [Agent 审核](review-and-merge.zh-CN.md#agent-审核) |
+| `[review]` `fallback_agent` | Codex 额度不够时由谁审核 | [Codex 额度不够时](review-and-merge.zh-CN.md#fallback) |
 | `[review]` `auto`、`max_rework` | 自动校验、审核和返工 | [自动审核](review-and-merge.zh-CN.md#自动审核automatic-review) |
 | `[review]` `auto_done` | 自动接受 | [自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance) |
 | `[finalize]` `agent`、`merge_args` | 接受之后的测试、合并和清理 | [接受与合并](review-and-merge.zh-CN.md#接受与合并) |

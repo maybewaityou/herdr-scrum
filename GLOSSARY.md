@@ -87,6 +87,10 @@ _Avoid_: Step (**Steps** are what a **Developer Agent** says), phase, gate
 A suggestion or limitation that a **Reviewer** or **Developer Agent** leaves on an item because it is worth handling later, but does not stand in the way of accepting the item. The human puts it into the Product Backlog as an item of its own or dismisses it. No work waits for that, so it is never **Your Turn**. In Chinese it is 遗留事项.
 _Avoid_: Suggestion, known issue, TODO
 
+**Fallback Reviewer**:
+The **Reviewer** of the kind that the settings name for the time in which the configured one is short of its quota: it has used 90% of it or more, or cannot work any more. The quota is looked up for every review, so nobody switches back. In Chinese it is 兜底审核者.
+_Avoid_: Backup agent, secondary reviewer, failover
+
 **Automatic Review**:
 The unattended cycle that checks an item in Review, has a **Reviewer** judge it and returns it for **Rework** a limited number of times. After an **Automatic Acceptance** it also returns an item that cannot be merged without a change. Acceptance is left to the human, unless the **Board** has **Automatic Acceptance**.
 _Avoid_: Autopilot, auto-accept

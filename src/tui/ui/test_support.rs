@@ -14,8 +14,8 @@ use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AgentRole, AgentWait, AutoReview, AutoReviewStep, Board, CheckRound, CheckState, Destination,
     EntryVerdict, FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink, Item,
-    ItemFinalize, ItemReview, JoinedBoard, NewItem, QueueChoice, QueuedStart, ReviewState, Sprint,
-    SprintProgress, SprintState, StartState, Status, UnmergedWork,
+    ItemFinalize, ItemReview, JoinedBoard, NewItem, QueueChoice, QueuedStart, ReviewState,
+    Shortage, Sprint, SprintProgress, SprintState, StartState, Status, UnmergedWork,
 };
 use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
@@ -159,6 +159,18 @@ pub(super) fn finished_review(state: ReviewState) -> ItemReview {
 }
 
 /// A review that found the first of two criteria met and the second one not.
+/// Codex has used 93% of a window of its quota that is this long. Without the length, nothing is
+/// known about its windows.
+pub(super) fn shortage(minutes: Option<u32>) -> Shortage {
+    Shortage {
+        agent_kind: "codex".to_string(),
+        used_up: false,
+        used_percent: minutes.map(|_| 93),
+        window_minutes: minutes,
+        resets_at: minutes.map(|_| "2026-12-31T13:52:50Z".to_string()),
+    }
+}
+
 pub(super) fn judged_review() -> ItemReview {
     let verdict = |text: &str, met: bool, note: Option<&str>| EntryVerdict {
         text: text.to_string(),

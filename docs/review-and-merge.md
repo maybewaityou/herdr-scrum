@@ -224,10 +224,37 @@ can still override it per review.
 ```toml
 [review]
 agent = "codex"     # default reviewer; falls back to default_agent_kind, then claude
+# fallback_agent = "pi"  # who reviews while Codex is short of its quota; default: nobody
 auto = false        # true: check, review and return reported items without you (Automatic Review)
 max_rework = 2      # how often in a row Automatic Review may return an item
 auto_done = false   # true: accept what a Reviewer approves without you (Automatic Acceptance)
 ```
+
+### <a id="fallback"></a>When Codex is short of its quota
+
+With `fallback_agent` set, the quota of Codex is looked up each time a Reviewer starts. If
+90% or more of its 5-hour or its weekly quota is used, or it cannot work any more, the
+fallback reviews this time. Once the quota is renewed, the next review is by Codex again;
+you change nothing. A board can have its own `fallback_agent` under
+`[boards.<slug>.review]`; `""` turns it off there.
+
+- If the quota runs out during an [automatic review](#automatic-review), that round is
+  cancelled, and the fallback reviews the same commit at once. You are not notified, and it
+  does not count as a Rework. This happens once: if the fallback gives no verdict either,
+  the item needs you.
+- A review that goes on is never handed back to Codex because its quota is renewed.
+- If you choose an agent yourself, with `--agent` or in the form, that one reviews, whatever
+  is left. `--agent-arg` counts as a choice too, because arguments are for one kind of agent.
+- Looking it up uses nothing of the quota and takes about 3 seconds, 20 at most, in the tab
+  that starts the Reviewer. The board and other reviews do not wait. If it cannot be looked
+  up, because Codex is not installed, not logged in, too old or too slow, Codex reviews.
+- `item show`, `item review show`, the details and the history say which kind of agent
+  reviews, and for the fallback why and when the quota is renewed. `herdr-scrum doctor` says
+  who would review now.
+- Only the numbers of the window that is short are recorded, and nothing about your account.
+
+Only Codex can tell its quota so far. With another `agent`, `fallback_agent` has no effect,
+which `doctor` points out.
 
 ### What a Reviewer rejects
 
@@ -465,7 +492,8 @@ starts this:
 1. The checks of the Definition of Done run in a Herdr tab next to the item's work,
    where you can watch them. Without any, or with `enforce = "off"`, this step is
    skipped.
-2. A Reviewer (`[review] agent`) judges the item, as after `item review start`. If a
+2. A Reviewer (`[review] agent`, or the [fallback](#fallback)) judges the item, as after
+   `item review start`. If a
    check failed, `enforce = "warn"` leaves it to the Reviewer, whose brief has the
    results; with `block` the item goes straight back.
 3. If the Reviewer approves, the item waits in Review for you, with what is worth handling
@@ -484,8 +512,8 @@ you`, `item show` and the top of the details say why, and with
 - The agent reported again without a new commit since the Rework. The same work is not
   judged twice. Outside of `worktree` mode agents are not told to commit, so there
   uncommitted changes count as new work.
-- The Reviewer exited or stopped without a verdict. No other one is started, and it
-  does not count as a Rework. If it only had a question, answer it: its verdict still
+- The Reviewer exited or stopped without a verdict. No other one is started, unless its
+  [quota is used up](#fallback), and it does not count as a Rework. If it only had a question, answer it: its verdict still
   counts. Or go on without it: return the item, accept it or ask for another review.
   That cancels the old review, and a verdict that comes later changes nothing.
 - The checks were interrupted, no Reviewer could be started, or the item could not be
@@ -508,7 +536,8 @@ Good to know:
 - An item whose checks are running or [queued](#check-queue) cannot be accepted, except with
   `--force` in the CLI.
   If their tab is closed before the end, the card says `checks interrupted`.
-- After an `item review start` of your own, a rejection waits for you.
+- After an `item review start` of your own, a rejection waits for you, and so does a
+  Reviewer that stops, also when its quota is used up.
 - With `auto_done` on as well, an approved item does not wait for you either, see
   [Automatic Acceptance](#automatic-acceptance).
 

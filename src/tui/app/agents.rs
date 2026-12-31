@@ -2089,6 +2089,30 @@ mod tests {
     }
 
     #[test]
+    fn a_review_form_has_the_fallback_until_an_agent_is_chosen() {
+        let mut app = app_with_ready_items();
+        for status in [Status::InProgress, Status::Review] {
+            let moved = app.store.move_item(app.board.id, "S-1", status);
+            moved.expect("move");
+        }
+        load_all_items(&mut app);
+        let config = "[review]\nagent = \"codex\"\nfallback_agent = \"pi\"\n";
+        app.config = toml::from_str(config).expect("config");
+        app.select_item("S-1");
+        app.open_review_form();
+        let form = app.view.start_form.as_ref().expect("form");
+        assert_eq!(form.agent_kind, "codex");
+        assert_eq!(form.fallback.as_deref(), Some("pi"));
+
+        // Whoever picks an agent means it, even if it is the same.
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        let form = app.view.start_form.as_ref().expect("form");
+        assert_eq!(form.agent_kind, "codex");
+        assert_eq!(form.fallback, None);
+    }
+
+    #[test]
     fn start_form_picks_the_agent_from_a_dropdown() {
         let mut app = test_app();
         app.view.start_form = Some(StartForm {

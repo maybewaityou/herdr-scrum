@@ -885,6 +885,16 @@ fn items_in_review(screens: &mut Screens) {
             });
         }
     }
+    for minutes in [Some(300), Some(10_080), Some(60), None] {
+        in_review(format!("a fallback for {minutes:?}"), &|view| {
+            let round = ItemReview {
+                agent_kind: text("pi"),
+                instead_of: Some(shortage(minutes)),
+                ..review(ReviewState::Pending)
+            };
+            view.reviews.insert(1, round);
+        });
+    }
     for note in AutoReview::NOTES.iter().copied().map(filled) {
         for cause in [StopCause::Failed, StopCause::ReworkLimit] {
             in_review(format!("auto review {cause:?}: {note}"), &|view| {
@@ -1036,6 +1046,10 @@ fn forms(screens: &mut Screens) {
             form.item_keys = (1..=count).map(|id| format!("S-{id}")).collect();
         });
     }
+    screens.overlay(Modal::StartForm, "a review with a fallback", |view| {
+        let form = view.start_form.as_mut().unwrap();
+        (form.mode, form.fallback) = (StartMode::Review, text("pi"));
+    });
     // What Enter does depends on the field.
     for field in [NewItemField::Kind, NewItemField::Create] {
         screens.overlay(Modal::NewItem, &format!("{field:?}"), |view| {
