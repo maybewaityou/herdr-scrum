@@ -7,12 +7,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::i18n::{fill, tr};
-use super::machines::{MACHINE_MARK, machine_color};
+use super::machines::machine_color;
+use super::marks::{GOAL, MACHINE, difficulty_label};
 use super::theme::{accent, green, muted_text, priority_color, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
 use super::{
-    centered_rect, clear_popup, difficulty_label, discard_question, keep_in_range, max_scroll,
-    points_label,
+    centered_rect, clear_popup, discard_question, keep_in_range, max_scroll, points_label,
 };
 use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
 
@@ -165,7 +165,7 @@ pub(super) fn draw_planner_preview(
         let blank = blanks(&number);
         let machine = item.machine.as_ref().map(|name| {
             let style = Style::default().fg(machine_color(view, name));
-            Span::styled(format!("  {MACHINE_MARK}{name}"), style)
+            Span::styled(format!("  {}{name}", MACHINE.symbol), style)
         });
         let machine = machine.unwrap_or_default();
         let item = Line::from(vec![
@@ -183,7 +183,7 @@ pub(super) fn draw_planner_preview(
             ),
             Span::styled(reuse, Style::default().fg(yellow())),
             Span::styled(
-                if item.goal_item { "◎ " } else { "" },
+                if item.goal_item { GOAL.symbol } else { "" },
                 Style::default().fg(accent()),
             ),
             Span::raw(item.title.as_str()),
@@ -314,7 +314,8 @@ mod tests {
                 r#"{"items":[{"title":"One","priority":1,"points":3,"difficulty":"hard"},
                     {"title":"Two","priority":1,"points":3},
                     {"title":"Three","priority":1,"points":3,"difficulty":"none",
-                     "existing_key":"S-1"}]}"#,
+                     "existing_key":"S-1"},
+                    {"title":"Four","priority":1,"points":3,"difficulty":"medium"}]}"#,
                 14,
             )
             .expect("plan"),
@@ -326,6 +327,7 @@ mod tests {
             "P1 3pt  ▲ hard  One",
             "P1 3pt  Two",
             "P1 3pt  no difficulty  reuse S-1  Three",
+            "P1 3pt  △ medium  Four",
         ] {
             assert!(screen.contains(text), "{text} in {screen}");
         }
