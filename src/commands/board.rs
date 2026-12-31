@@ -3,6 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Context;
+use crossterm::cursor::Show;
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
     KeyEventKind,
@@ -69,11 +70,13 @@ pub fn run(args: BoardArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ));
     }
 
-    terminal::watch().context("failed to watch the terminal")?;
+    let (enter, leave) = screen_sequences(mouse)?;
+    terminal::watch(enter, leave).context("failed to watch the terminal")?;
     process::have_helpers_end_with_us();
     enable_raw_mode().context("failed to enable raw mode")?;
     let mut stdout = screen();
     enter_screen(&mut stdout, mouse).context("failed to enter alternate screen")?;
+    terminal::screen_on();
     restore_terminal_on_panic();
     let mut input = Input::default();
     ui::set_theme(config.ui.theme(), || {
@@ -126,9 +129,21 @@ fn leave_screen(terminal: &mut impl Write) -> std::io::Result<()> {
     )
 }
 
+/// The sequences that enter the screen and leave it, also to be written while the board is
+/// stopping for a SIGTSTP.
+fn screen_sequences(mouse: bool) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
+    let mut enter = Vec::new();
+    enter_screen(&mut enter, mouse).context("failed to enter alternate screen")?;
+    let mut leave = Vec::new();
+    leave_screen(&mut leave).context("failed to leave alternate screen")?;
+    execute!(&mut leave, Show).context("failed to show cursor")?;
+    Ok((enter, leave))
+}
+
 fn restore_terminal_on_panic() {
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        terminal::screen_off();
         let _ = disable_raw_mode();
         let _ = leave_screen(&mut screen());
         original_hook(info);
@@ -167,6 +182,12 @@ fn run_loop(
     // Where the mouse is means something only on what was drawn last.
     let mut screen = Rect::default();
     while !terminal::is_gone() {
+        if terminal::take_resumed() {
+            // The terminal may have changed size while the board was in the background.
+            input.resumed();
+            terminal.resize(terminal.size()?.into())?;
+            changed = true;
+        }
         // First, because the results are about boards as well.
         changed |= app.notice_deleted_boards();
         // Fold in any background start results before drawing: the form was
@@ -307,6 +328,7 @@ fn suspend_terminal(
     input: &mut Input,
 ) -> anyhow::Result<()> {
     input.hand_over();
+    terminal::screen_off();
     disable_raw_mode().context("failed to disable raw mode")?;
     leave_screen(terminal.backend_mut()).context("failed to leave alternate screen")?;
     terminal.show_cursor().context("failed to show cursor")?;
@@ -319,6 +341,7 @@ fn resume_terminal(
 ) -> anyhow::Result<()> {
     enable_raw_mode().context("failed to enable raw mode")?;
     enter_screen(terminal.backend_mut(), mouse).context("failed to enter alternate screen")?;
+    terminal::screen_on();
     terminal.clear().context("failed to clear terminal")?;
     Ok(())
 }

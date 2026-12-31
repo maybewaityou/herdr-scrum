@@ -541,8 +541,15 @@ may have arrived without being in the item's history. The planner is stopped, be
 would read its answer.
 
 When its terminal is gone, the board quits by itself within seconds, in the same way: after
-you close the window, SSH loses the connection or the pane disappears. An open editor is told
-to end, and what it has written to the file of an item is saved or [kept](#your-editor) as
-usual. An editor that goes on, for example in a window of its own, keeps its file, and the
-next edit of the item goes on from there. The text of a form that is open in the editor stays
-in `herdr-scrum-text-….md` in the directory for temporary files.
+you close the window, SSH loses the connection or the pane disappears. A SIGTERM, for example
+from `kill`, ends it the same way: it restores the terminal, tidies up as after `q`, and stops
+what belongs to it. An open editor is told to end, and what it has written to the file of an
+item is saved or [kept](#your-editor) as usual. An editor that goes on, for example in a
+window of its own, keeps its file, and the next edit of the item goes on from there. The text
+of a form that is open in the editor stays in `herdr-scrum-text-….md` in the directory for
+temporary files.
+
+When the board is stopped with a SIGTSTP, for example by `kill -TSTP PID`, it gives the
+terminal back before it stops: the shell gets a normal terminal with the first screen, not the
+board's alternate screen. With `fg`, or a SIGCONT, it takes the terminal again in raw mode and
+draws the board again, also when the window has changed its size in between.
