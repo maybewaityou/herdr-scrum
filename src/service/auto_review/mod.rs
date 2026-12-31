@@ -1238,7 +1238,15 @@ impl<'a> Conductor<'a> {
             let mut is_wanted = || store.is_accepting(review.id).unwrap_or(true);
             let runner = Runner::Acceptance(item.id);
             let mut say = |ahead| checks::say_ahead(ahead, out);
-            match check_queue::take_turn(store, self.config, runner, &mut is_wanted, &mut say) {
+            let checkout = dir.as_deref();
+            match check_queue::take_turn(
+                store,
+                self.config,
+                runner,
+                checkout,
+                &mut is_wanted,
+                &mut say,
+            ) {
                 Ok(turn) => turn,
                 Err(error) => {
                     let why = format!("{error:#}");

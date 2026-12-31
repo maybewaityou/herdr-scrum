@@ -182,9 +182,17 @@ Whoever comes when that many are going on waits for their turn, first come, firs
   check. Each computer goes by its own setting, also for the items that [another
   machine](machines.md#start-an-item-on-another-machine) has given to it. `doctor` shows the limit.
 - While an item waits, its card says `check queue · 2 ahead`, and the details and `item show` say
-  `queued to be checked · 2 ahead`. The number includes the checks that are running. The item stays
-  in its column, and an agent that waits for its checks [has not
+  `queued to be checked · 2 ahead`. The number includes the checks that are running. This also
+  holds while an item waits to be accepted and still has checks to run: `item show` says the same
+  under `dod checks`, and `item show --json` has the number in `acceptance_ahead`, `null` when it
+  does not wait, while `check_round.ahead` is only about a Check Round. The item stays in its
+  column, and an agent that waits for its checks [has not
   stopped](working-with-agents.md#how-an-item-follows-its-agent).
+- With `max_running` greater than 1, a run that waits for a checkout directory that another run
+  uses does not take a place while it waits, so runs in other directories can go on before it.
+  Items that share a checkout (`shared` and `per-item` mode) still take turns on it, and the
+  order is otherwise first come, first served. In `worktree` mode each item has a checkout of
+  its own, so nothing changes there.
 - The time in the queue does not count towards `timeout_secs`.
 - If you press Ctrl-C, or the process that waits or checks is killed, the next one moves up at once.
   Whoever starts again is at the end of the queue, so give an agent's tool a timeout that is long
