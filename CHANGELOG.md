@@ -1074,6 +1074,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Approval or has exited still gives up its place at once. What a test leaves running, such as a
   server, does not count, nor does a test after an hour. The database moves to schema v63. If
   your agent may only run certain commands, allow it this one.
+- The same goes for a Reviewer: Automatic Review stopped without a verdict and it became your
+  turn, although the Reviewer only waited for its tests. Its brief now has it run each test with
+  the new `item review test KEY --token T -- COMMAND`, and the review goes on with the same rules
+  as a merge. The database moves to schema v67. If your Reviewer may only run certain commands,
+  allow it this one.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of

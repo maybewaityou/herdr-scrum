@@ -6,6 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::Serialize;
 
+use super::agent_tests::AgentTests;
 use super::agents::{
     AgentStateUpdate, Agents, clear_link, in_session, round_on_this_server, round_server,
     this_server,
@@ -13,7 +14,6 @@ use super::agents::{
 use super::auto_review::{Unmerged, accepted_by, end_for_human, forget_acceptance, return_next};
 use super::error::StoreError;
 use super::events::events_of;
-use super::finalizer_tests::FinalizerTests;
 use super::items::query_item;
 use super::merge_ahead::use_ahead;
 use super::merge_queue::{drop_from_queue, guard_not_queued, leave_queue, queued_finalize};
@@ -764,12 +764,12 @@ impl Store {
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
         let mut stopped = Vec::new();
         let now = Timestamp::now();
-        let tests = FinalizerTests::load(&self.conn, board_id, now)?;
+        let tests = AgentTests::load(&self.conn, board_id, now)?;
         for (key, finalize) in self.pending_finalizes(board_id, Agents::Here(live))? {
             let Some(agent) = live.iter().find(|agent| agent.is_finalizer_of(&finalize)) else {
                 continue;
             };
-            let tests = tests.of(&finalize);
+            let tests = tests.of_merge(&finalize);
             if finalize.has_stopped() {
                 // Its turn may be over again before anybody has seen it at work.
                 let waits = agent.status.is_at_rest() && tests == ItemChecks::Running;
@@ -842,14 +842,14 @@ impl Store {
         // One that is still being started normally gets its brief long before the limit.
         let grace = SignedDuration::from_secs(REVIEW_SETTLE_GRACE_SECS);
         let now = Timestamp::now();
-        let tests = FinalizerTests::load(&self.conn, board_id, now)?;
+        let tests = AgentTests::load(&self.conn, board_id, now)?;
         let longest = self
             .pending_finalizes(board_id, Agents::Here(live))?
             .iter()
             .filter(|(_, finalize)| !finalize.has_stopped() && rests(finalize))
             .filter_map(|(_, finalize)| {
                 let settles = settles_in(finalize).map(|wait| wait.min(grace));
-                settles.max(tests.of(finalize).excuse_for(now))
+                settles.max(tests.of_merge(finalize).excuse_for(now))
             })
             .max();
         Ok(longest)
