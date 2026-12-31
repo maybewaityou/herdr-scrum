@@ -183,6 +183,7 @@ pub(super) fn look_after(store: &mut Store, exchange: &mut Exchange<'_>) -> anyh
                 send_without_file(store, &open, why)?;
                 is_new = true;
             } else {
+                // Written when the Hub refused the message, with the Hub's own words; kept as it is.
                 fail(store, &open, &Message::verbatim(why))?;
             }
         } else if open.lacks_commits && open.is_second_attempt {

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::agents::{
     AgentStateUpdate, AgentSyncChange, Agents, find_agent_update, follow_agent, linked_items,
 };
+use super::checks::item_checks;
 use super::error::StoreError;
 use super::items::query_item;
 use super::messages::{Handling, send_written_at};
@@ -151,6 +152,7 @@ impl Store {
         if told.is_empty() {
             return Ok(false);
         }
+        let checks = item_checks(&self.conn, board_id)?;
         let now = Timestamp::now();
         let mut news = Vec::new();
         for item in linked_items(&self.conn, board_id, agents)? {
@@ -158,7 +160,8 @@ impl Store {
                 continue;
             };
             let agent = find_agent_update(&item, agents.listed()).map(|update| &update.status);
-            let status = ToldStatus::of(&item, agent, now);
+            let checks = checks.get(&item.id).copied().unwrap_or_default();
+            let status = ToldStatus::of(&item, agent, checks, now);
             if let Some(status) = status.filter(|status| Some(*status) != *before) {
                 news.push((item, status));
             }
@@ -500,6 +503,32 @@ mod tests {
         assert!(sync(&mut store, &board, Some("idle")));
         assert_eq!(told(&store, &dispatch), [status("idle")]);
         assert_eq!(item(&store, &board, &dispatch.key).status, Status::Review);
+    }
+
+    /// `mac` does not know that its checks run, so it hears that the agent is at work.
+    #[test]
+    fn an_agent_that_waits_for_its_checks_has_not_stopped() {
+        let (mut store, board, dispatch) = mini();
+        assert!(sync(&mut store, &board, Some("working")));
+        let pane = Some(test_dispatch::PANE);
+        let round = store.request_check_by_hand(board.id, &dispatch.key, pane);
+        let round = round.expect("request");
+        assert!(store.begin_check(round.id).expect("begin"));
+        assert!(!sync(&mut store, &board, Some("done")));
+        assert!(sync(&mut store, &board, Some("blocked")));
+        // Nobody has seen it work in between.
+        assert!(sync(&mut store, &board, Some("idle")));
+        let mut expected = ["working", "blocked", "working"].map(status).to_vec();
+        assert_eq!(told(&store, &dispatch), expected);
+
+        settle(&store);
+        store.finish_check(&round, &[]).expect("finish");
+        assert!(!sync(&mut store, &board, Some("idle")));
+        let ended = "UPDATE item_check SET finished_at = '2026-12-01T00:00:00Z'";
+        store.conn.execute(ended, []).expect("age");
+        assert!(sync(&mut store, &board, Some("idle")));
+        expected.push(status("idle"));
+        assert_eq!(told(&store, &dispatch), expected);
     }
 
     #[test]
