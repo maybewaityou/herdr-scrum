@@ -393,10 +393,22 @@ Unset fields render as `(none)`. The built-in template is used when neither fiel
 
 The steps before the report are to commit the work and, if the Definition of Done has an
 entry with a `check`, to get by with one full run of the checks per item: the agent runs
-only the tests of its changes while it works, merges the [Base Branch](#base-branch) if a
-[Finalizer](review-and-merge.md#accept-and-merge) is set, so that the final merge seldom needs
-another test, and then runs [`item check`](review-and-merge.md#item-check) once. A Rework
+only the tests of its changes while it works, commits, merges the [Base Branch](#base-branch)
+once if a [Finalizer](review-and-merge.md#accept-and-merge) is set, runs [`item
+check`](review-and-merge.md#item-check) once, and reports as soon as that has passed. A Rework
 message has the same steps.
+
+<a id="merge-once"></a>The Base Branch often has new commits again by the time the checks have
+passed. The agent does not merge and check a second time because of them: that would repeat all
+checks, and the Finalizer merges the newest Base Branch and tests the result anyway. The price is
+that a conflict with these commits only shows when the item is merged. The Finalizer resolves it
+if it is obvious how; if not, the item [goes back to its agent](review-and-merge.md#unmerged).
+
+- After a failed check, the agent fixes it, commits and checks again, without another merge. It
+  merges once more in two cases only: the cause is already fixed on the Base Branch, or the item
+  says that it waits for what another item brings.
+- After a [failed merge](review-and-merge.md#unmerged), the agent merges the Base Branch first and
+  then solves the problem. This takes the place of the merge before the checks.
 
 Agent briefs call `herdr-scrum` by name if that leads to the running build, and by its
 full path otherwise.
