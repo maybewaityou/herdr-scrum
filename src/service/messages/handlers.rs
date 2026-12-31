@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::away::away;
 use super::base::{self, BASE};
 use super::commits::HAS;
+use super::focus;
 use super::not_started::{not_started, start_not_understood};
 use super::progress::progress;
 use super::report::report;
@@ -17,11 +18,13 @@ use crate::domain::dispatch::{
     NOT_STARTED, PROGRESS, REWORK, START, START_WITH_CONTINUE, STARTED, STOP,
 };
 use crate::domain::{
-    AWAY, Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT, REPORT,
+    AWAY, FOCUS, FOCUSED, Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_FOCUSED, NOT_UNDERSTOOD,
+    Outcome, PROMPT, REPORT,
 };
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
 use crate::service::finished_elsewhere;
+use crate::service::focus_requests;
 use crate::service::leaving;
 use crate::service::progress_back;
 use crate::service::received;
@@ -48,6 +51,9 @@ impl Handler for Handlers {
             NOT_UNDERSTOOD,
             PROMPT,
             NOT_DELIVERED,
+            FOCUS,
+            FOCUSED,
+            NOT_FOCUSED,
         ];
         match format {
             MESSAGE_FORMAT => known.contains(&kind) || agents::is_known(kind),
@@ -72,6 +78,17 @@ impl Handler for Handlers {
         // The last one comes after its Dispatch has ended.
         if message.kind == PROGRESS {
             return progress(message, handling);
+        }
+        // These are about a human who waits, whatever has become of the Dispatch.
+        match message.kind.as_str() {
+            FOCUS => return focus::asked(message, handling),
+            FOCUSED | NOT_FOCUSED => return focus::answered(message, handling),
+            NOT_UNDERSTOOD => {
+                if let Some(outcome) = focus::not_understood(message, handling)? {
+                    return Ok(outcome);
+                }
+            }
+            _ => {}
         }
         if !handling.is_current(message)? {
             return Ok(earlier_dispatch());
@@ -115,6 +132,8 @@ impl Handler for Handlers {
     }
 
     fn begin_work(&self, store: &mut Store, config: &Config) {
+        // Somebody waits for this.
+        focus_requests::begin(store);
         begin_to_follow(store);
         // The next step tries again.
         let _ = let_go(store);

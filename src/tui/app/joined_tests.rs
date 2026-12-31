@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use super::test_support::*;
 use super::view::{Modal, SprintView};
@@ -271,7 +271,11 @@ const REFUSED: [&str; 2] = ["main machine mac", "主机 mac 上"];
 /// what it does here, and is pressed by this. So is every other key, in every overlay.
 #[test]
 fn no_key_changes_the_board_of_another_machine() {
-    let busy = Busy::new();
+    let mut busy = Busy::new();
+    // Focus would send a request to the Main Machine, which this computer writes down.
+    let hours = SignedDuration::from_hours(3);
+    busy.both.hub.last_seen("mac", hours);
+    busy.both.mini.check_in().expect("check in");
     let mut app = open_here(&busy.both, Config::default());
     assert_eq!(titles(&app), ["later", "next", "now", "over", "read"]);
     let files = busy.files();
@@ -639,10 +643,10 @@ fn the_list_of_boards_has_the_numbers_of_the_copy_and_goes_there_and_back() {
     assert_eq!(started.status, Status::InProgress);
 }
 
-/// The ids of the Main Machine's Herdr may exist here too. Focus says where the agent is
-/// instead of going to them.
+/// The ids of the Main Machine's Herdr may exist here too. Focus asks that machine instead of
+/// going to them.
 #[test]
-fn f_on_a_copy_says_which_machine_the_agent_is_on() {
+fn f_on_a_copy_asks_the_machine_that_the_agent_is_on() {
     let mut both = Joining::new();
     let board = both.demo.id;
     let item = both
@@ -669,14 +673,9 @@ fn f_on_a_copy_says_which_machine_the_agent_is_on() {
     let mut app = open_here(&both, Config::default());
     app.select_item(&key);
     press(&mut app, KeyCode::Char('f'));
-    assert!(app.view.status_is_error, "{}", app.view.status);
-    assert!(
-        said(&app).contains(&format!(
-            "the agent of {key} is on mac; run `herdr agent focus mac-dev` there"
-        )),
-        "{}",
-        said(&app)
-    );
+    let asking = format!("asking mac to show the agent of {key}…");
+    assert_eq!(app.view.status.to_string(), asking);
+    assert!(!app.view.status_is_error);
     let calls = fs::read_to_string(&log).unwrap_or_default();
     assert!(!calls.contains("focus"), "{calls}");
 }

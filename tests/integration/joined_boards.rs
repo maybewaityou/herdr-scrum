@@ -590,7 +590,7 @@ fn a_copy_leaves_out_what_is_saved_of_an_item_at_another_machine() {
 }
 
 /// The ids that the Main Machine's Herdr recorded also exist on this computer, with an agent
-/// of the same name. Focus says where the agent is instead of going to them.
+/// of the same name. Focus has the other one show the agent instead of going to them.
 #[test]
 fn focus_on_the_copy_never_uses_the_ids_of_the_main_machine() {
     let (machines, _live) = Machines::joined();
@@ -629,15 +629,17 @@ fn focus_on_the_copy_never_uses_the_ids_of_the_main_machine() {
         "agent": "claude", "name": agent, "pane_id": pane, "agent_status": "working",
     }]}});
     fs::write(state.join("agents.json"), agents.to_string()).expect("agents");
+    list_agent(&log, &agent, &pane, "working");
     let output = mini
         .command(&["item", "focus", "S-1"])
         .env("FAKE_HERDR_LOG", &mini_log)
         .output()
         .expect("focus");
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let says = String::from_utf8(output.stderr).expect("utf-8");
-    let expected = format!("the agent of S-1 is on mac; run `herdr agent focus {agent}` there");
-    assert!(says.contains(&expected), "{says}");
+    let says = succeeded(output);
+    let expected = "mac shows the agent of S-1 now; select that machine in the sidebar of Herdr\n";
+    assert_eq!(says, expected);
+    let calls = fs::read_to_string(&log).expect("the calls on mac");
+    assert!(calls.contains(&format!("agent focus {agent}\n")), "{calls}");
     let calls = fs::read_to_string(&mini_log).unwrap_or_default();
     for kind in ["agent focus", "tab focus", "workspace focus"] {
         assert!(!calls.contains(kind), "{kind} in {calls}");
