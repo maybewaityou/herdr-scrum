@@ -2,6 +2,7 @@
 
 use std::fs::{File, TryLockError};
 use std::io::{self, Seek, Write};
+use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,12 @@ impl FileLock {
     pub(super) fn shared(file: File) -> io::Result<Self> {
         file.lock_shared()?;
         Ok(Self(file))
+    }
+
+    /// The input of a child process that is to keep the lock for as long as it runs, also if this
+    /// process is killed. It has to end before this is dropped.
+    pub(super) fn for_child(&self) -> io::Result<Stdio> {
+        Ok(self.0.try_clone()?.into())
     }
 
     /// Put `text` into the file in place of what is there, for whoever finds it locked.

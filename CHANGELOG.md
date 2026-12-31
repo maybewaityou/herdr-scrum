@@ -843,6 +843,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An agent that runs `item check` in the background and ends its turn until the checks are
+  through no longer counts as stopped. The item went to Review as having no Completion Report
+  and became your turn, and the Start Queue started another item in its place, until the agent
+  went on some minutes later. Now it stays In Progress, and the card, the details and `standup`
+  say `checking`. Once the checks have ended, or their process was killed, the agent has a minute
+  to go on. An agent that exits meanwhile is still noticed at once, and one that is Waiting for
+  Approval is still Blocked. A machine that works on an item for another one does not report such
+  an agent as stopped either; the main machine needs no update for that.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of
@@ -863,6 +871,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `hub status` says when a process has been at the Base Branch for more than 3 minutes, and how to
   end it: until then, nothing new follows. `hub follow` does so at once in that case. It said
   `nothing new` after waiting for a minute.
+- If `hub follow` is killed while it writes new files, or the computer goes off, the next attempt
+  puts back what was written and then follows. Until now these files were taken for changes of
+  yours, and the branch did not follow any more. Files that you have changed since then stay as they
+  are, and the reason names them. Nothing old is written if you have moved the branch in the
+  meantime, and locks that a killed Git has left are removed.
 - With Git 2.30, the Base Branch stays as it is while a locked worktree that is on it is not
   there, for example because its drive is not connected. That needed Git 2.31.
 - Several commands or tabs at the same moment no longer take one that has just begun for one
@@ -878,6 +891,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Definition of Ready and Definition of Done, Automatic Review, notifications, the Merge
   Queue, the Start Queue and handing an item back to its agent. Paths, commands and
   errors from elsewhere stay as they are; the CLI and `--json` keep their English text.
+- The board's own warnings when an agent starts, when an item is dispatched to another
+  machine or when work from another machine is taken in are in Chinese with
+  `[ui] locale = "zh"` too: falling back from worktree mode, files not copied during
+  preparation, other work kept on this computer, a branch that was rewritten, the Hub
+  not having the Dispatch yet, nothing listening for the answer or the Hub, and failures
+  in `sync` and `review finish`. Text quoted from Git, Herdr, the Hub or the system stays
+  as it is; the CLI and `--json` keep their English text.
 - The wheel no longer leaves the column. Fingers on a trackpad never move quite straight, and
   what went sideways changed the column, like `h` and `l`. The wheel now scrolls the column
   under the pointer instead of the current one, or the Details panel, and stops at the ends;
