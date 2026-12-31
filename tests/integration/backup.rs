@@ -596,6 +596,30 @@ fn backup_round_trips_the_base_branch() {
     assert_eq!(restored["item"]["base_branch"], "main");
 }
 
+#[test]
+fn backup_round_trips_every_kind() {
+    const KINDS: [&str; 6] = ["story", "task", "bug", "infra", "spike", "improvement"];
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    let project = temp.path().join("demo");
+    fs::create_dir(&project).expect("project");
+    let run = |args: &[&str]| scrum_json(&state, &config, &project, &[args, &["--json"]].concat());
+    for kind in KINDS {
+        run(&["item", "new", kind, "--kind", kind]);
+    }
+
+    run(&["backup", "--out", "backup.json"]);
+    let restore = ["restore", "--from", "backup.json", "--as-slug", "restored"];
+    run(&[&restore[..], &["--repo-root", "elsewhere"]].concat());
+
+    let restored = run(&["--board", "restored", "item", "list"]);
+    let restored = restored.as_array().expect("items");
+    assert_eq!(restored.len(), KINDS.len());
+    for item in restored {
+        assert_eq!(item["kind"], item["title"]);
+    }
+}
+
 /// Put a database of the first version into the state directory.
 fn old_database(state: &Path) -> PathBuf {
     fs::create_dir_all(state).expect("state dir");

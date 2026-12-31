@@ -87,6 +87,7 @@ Claude Code 和 Codex 需要在插件状态目录下保存少量状态,以记住
 - `--mode new`(默认)创建新冲刺;`--mode append` 把计划追加到活跃冲刺,不会新建冲刺。
 - 设置 `"existing_key": "S-3"` 可把已有的 Backlog 工作项拉进冲刺,而不是重复创建。未知 key 会中止整个计划;Done 与 Cancelled 项不可复用。
 - 设置 `"machine": "mini"` 可把工作项分配给一台[机器](commands.zh-CN.md#机器),复用的工作项也可以。不写时,新工作项没有机器,复用的保持原来的分配。
+- `"kind"` 是 `--kind` 接受的[类型](commands.zh-CN.md#类型)之一,不写就是 `task`。
 - `"difficulty"` 是 `easy`、`medium` 或 `hard`,见[难度](commands.zh-CN.md#难度)。复用的工作项不写时保持原来的难度,写 `"none"` 则清除。
 - `--dry-run` 只校验并打印预览,包括哪些项会被复用。
 - 不带 `--dry-run` 时,先写需求文档,再在同一个 SQLite 事务中创建冲刺和全部工作项。new 模式会拒绝已有活跃冲刺;append 模式要求存在活跃冲刺。
@@ -189,4 +190,4 @@ tag = true             # 关闭冲刺时给 base 分支打 tag
 
 TUI 中按 `T` 可以做同样的事:`d` 在后台起草,`e` 在编辑器中打开笔记,`Tab` 和 `Space` 选择行动项,`w` 写入。草稿必须先经过编辑器,`w` 才会写入。文档已存在时,由你选择覆盖还是保留。退出看板之前,尚未写入的笔记可以再按 `T` 恢复。
 
-回顾行动项是可跟踪的工作,而不是文档里的勾选框。`retro add-action [--sprint NAME] "..."` 会在 Product Backlog 中创建一个 `improvement` 类型的工作项(默认优先级 2,`external_ref = retro:<sprint>`);`retro actions` 列出未完成的行动项(`--all` 包含已完成的)。`retro write` 会先列出往期回顾中仍未完成的行动项,并在 *Action items* 中列出本冲刺的行动项。冲刺规划器能看到未完成的改进项,并建议至少纳入一项到新冲刺。`improvement` 也可用于 `item new --kind`。
+回顾行动项是可跟踪的工作,而不是文档里的勾选框。`retro add-action [--sprint NAME] "..."` 会在 Product Backlog 中创建一个 `improvement` 类型的工作项(默认优先级 2,`external_ref = retro:<sprint>`);`retro actions` 列出未完成的行动项(`--all` 包含已完成的)。`retro write` 会先列出往期回顾中仍未完成的行动项,并在 *Action items* 中列出本冲刺的行动项。冲刺规划器能看到未完成的改进项,并建议至少纳入一项到新冲刺。`improvement` 也是 `item new --kind` 可以用的[类型](commands.zh-CN.md#类型)。

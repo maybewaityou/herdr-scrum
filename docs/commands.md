@@ -42,6 +42,7 @@ herdr-scrum --board demo board
 herdr-scrum item new "Fix login timeout" --points 3
 herdr-scrum item new "Make the sync safe to repeat" --points 5 --difficulty hard
 herdr-scrum item new "Write spike notes" --kind spike --sprint backlog
+herdr-scrum item new "Cache the build in CI" --kind infra
 herdr-scrum item list
 herdr-scrum item list --status review --json
 herdr-scrum item show S-1
@@ -264,6 +265,27 @@ herdr-scrum doctor
 
 `item new` joins the active sprint by default (`--sprint auto`); use `--sprint backlog`
 to keep an item in the product backlog.
+
+### Kind
+
+`--kind` says what kind of work an item is, with `item new`, `item edit` and `item list`. The
+board has names of its own for some of them:
+
+| `--kind` | On the board | What it is |
+|---|---|---|
+| `story` or `feature` | feature | something that users can do or see afterwards, and could not before |
+| `bug` or `fix` | fix | something that does not work as it should |
+| `infra` | infra | a change to what the work itself needs: tools, CI, builds, deployment |
+| `task` | task | work that is none of the others; the default |
+| `spike` | spike | an investigation, whose result is an answer |
+| `improvement` | improve | a change to how the team works, such as an [action item](sprints.md#retrospective) of a retrospective |
+
+- `feature` and `fix` are other words for `story` and `bug`, also in a
+  [plan](sprints.md#plan-a-sprint-from-a-file). They are stored as `story` and `bug`, which is
+  what `item list`, `item show`, the exports and `--json` say.
+- A [card](board.md#cards) has the kind before its title, and the [swimlanes](reports.md#swimlanes)
+  can group by it.
+- It has no effect on points, velocity or the order of the items.
 
 ### Difficulty
 

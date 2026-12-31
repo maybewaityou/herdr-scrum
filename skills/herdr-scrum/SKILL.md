@@ -232,7 +232,10 @@ herdr-scrum item new "Fix login timeout" \
   --label auth --json
 ```
 
-- `--kind`: `story`, `task` (default), `bug`, `spike`.
+- `--kind`: `story` (something new for users; also `feature`), `bug` (something that does not
+  work; also `fix`), `infra` (tools, CI, builds, deployment), `task` (default, none of the
+  others), `spike` (an investigation) or `improvement` (how the team works). The board shows
+  it on the card, as `feature`, `fix`, `infra`, `task`, `spike` or `improve`.
 - `--priority`: 1 (highest) to 5 (lowest).
 - `--difficulty`: `easy`, `medium` or `hard`, see [below](#judge-the-difficulty).
 - `--desc` / `--accept` also accept `--description` / `--acceptance`. Both can

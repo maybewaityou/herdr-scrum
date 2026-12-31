@@ -136,6 +136,8 @@ file instead of a chat:
   Cancelled items cannot be reused.
 - Set `"machine": "mini"` to assign an item to a [machine](commands.md#machines), also one
   that is reused. Without it, a new item has no machine and a reused one keeps its own.
+- `"kind"` is one of the [kinds](commands.md#kind) that `--kind` takes, and `task` if you leave
+  it out.
 - `"difficulty"` is `easy`, `medium` or `hard`, see [Difficulty](commands.md#difficulty). A
   reused item keeps its own without it, and has none any more with `"none"`.
 - `--dry-run` validates and prints the preview without writing anything,
@@ -344,4 +346,4 @@ Product Backlog (priority 2 by default, `external_ref = retro:<sprint>`);
 `retro write` lists open actions from earlier retrospectives first and the
 sprint's own actions under *Action items*. The sprint planner sees open
 improvements and recommends pulling at least one into the next sprint.
-`improvement` is also a regular kind for `item new --kind`.
+`improvement` is also a regular [kind](commands.md#kind) for `item new --kind`.

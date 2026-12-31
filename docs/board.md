@@ -111,8 +111,8 @@ A card shows what you need to scan the board; the details have the rest:
 
 ```
 S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
-  Sync as soon as     title, on at most two lines
-  an agent change…
+  feature Sync as     kind and title, on at most two lines
+  soon as an agen…
   ▣ mini              machine that the item is assigned to
   ⚠ needs you         what needs you comes first
   ✳ claude · working  its agent and what that is doing
@@ -128,6 +128,11 @@ overlay.
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items, `◎` for one
 that serves the Sprint Goal, and `▽` for an easy and `▲` for a hard one. A card says nothing
 about a medium [difficulty](commands.md#difficulty) or about none; the details name each.
+
+Before the title stands the [kind](commands.md#kind) of the item: `feature`, `fix`, `infra`,
+`task`, `spike` or `improve`. All kinds have the same colour, which is not that of the title. In
+Done, Cancelled and Archived the kind looks like the title. The details, the forms, the preview
+of a sprint plan and the swimlanes use the same names.
 
 The priority has a colour, the warmer the more urgent: red for `P1`, orange for `P2`, blue for
 `P3`, cyan for `P4` and grey for `P5`. The points and the time next to it are always grey, and
@@ -202,8 +207,8 @@ It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
 time is left out, and then the points. Changes of thousands of lines become `+1310-366` and then
-`+1k-366`. Where a bar would have fewer than four cells, only its number is left. In its title a
-narrow column shortens the status and
+`+1k-366`. Where a bar would have fewer than four cells, only its number is left. A kind that
+does not fit into one line is left out. In its title a narrow column shortens the status and
 keeps the number of items: `In Pr… (12)`.
 
 ### Cancelled and archived items
