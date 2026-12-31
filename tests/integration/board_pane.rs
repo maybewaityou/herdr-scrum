@@ -53,7 +53,9 @@ impl Desk {
     }
 
     fn herdr(&self, args: &[&str]) -> Value {
-        let output = Command::new(&self.herdr)
+        let mut command = Command::new(&self.herdr);
+        restore_default_handlers(&mut command);
+        let output = command
             .args(args)
             .env("FAKE_HERDR_LOG", &self.log)
             .output()

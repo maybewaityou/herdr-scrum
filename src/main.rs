@@ -19,6 +19,8 @@ mod test_dispatch;
 mod test_hub;
 #[cfg(test)]
 mod test_script;
+#[cfg(test)]
+mod test_signals;
 mod tui;
 
 use clap::Parser;
