@@ -909,6 +909,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   nothing in it is running.
 - Cancelling an item in `worktree` mode closes its workspace. The worktree stays, and so does a
   workspace in which you have opened a tab of your own.
+- `item show` and `item show --json` now say how many runs come first while an item waits in
+  the Check Queue to be accepted, also when it has no pending Check Round: `dod checks: queued
+  to be checked (2 ahead)` and `acceptance_ahead` (`null` when it does not wait), as the card
+  and the details already showed.
+- With `[dod] max_running` of 2 or more, a run that waits for a checkout directory that
+  another run uses no longer takes a place in the Check Queue: runs in other directories can
+  go on before it, items that share a checkout still take turns on it, and the order is
+  otherwise first come, first served. `worktree` mode, a limit of 1 and no limit work as
+  before.
 - Ending the board with `kill PID` (SIGTERM) now restores the terminal and tidies up like `q`:
   helpers and the pane are let go, and an open editor is told to end, so what it wrote is saved
   or kept. What you typed into a built-in form is kept as a draft under `unsaved/` and restored

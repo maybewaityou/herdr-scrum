@@ -740,8 +740,14 @@ fn dod_gate(
                 let _turn = if options.accepting.is_none() && !checks.all_passed() {
                     let runner = Runner::Acceptance(item.id);
                     let mut say = |ahead| options.say_ahead.into_iter().for_each(|say| say(ahead));
-                    let turn =
-                        check_queue::take_turn(store, config, runner, &mut wanted, &mut say)?;
+                    let turn = check_queue::take_turn(
+                        store,
+                        config,
+                        runner,
+                        Some(&dir),
+                        &mut wanted,
+                        &mut say,
+                    )?;
                     // It may hold something else by now.
                     checks = Checks::plan(store, dod, item, dir)?;
                     turn
