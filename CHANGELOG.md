@@ -586,6 +586,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- On a narrow card, such as at 80 columns with a three-digit key, the difficulty mark now
+  gives way to the priority when both do not fit on the first line. Where the priority fits
+  next to the mark, or where not even the mark's space is enough for the priority, the card
+  looks as before. The key is never cut, and `✓`, `⛓` and `◎` keep their order.
+- A card in Review says right below what needs you what it does or waits for now, such as
+  `merge queue · 2 ahead`, `check queue · 2 ahead`, `finalizing`, `reviewing` or `checking`,
+  before the bar and the rest of the card, so it stays visible when a column cuts the card
+  off. Completed stages such as `checks passed` stay at the end. A card in the Merge Queue no
+  longer repeats that its agent is `idle`, nor does a Review card in the Check Queue repeat
+  that it is `queued`. In a narrow column `merge queue · 2 ahead` becomes `merge · 2 ahead`
+  and then `merge +2`, and `check queue · 2 ahead` becomes `check · 2 ahead` and then
+  `check +2`, without cutting the number. Both queues have the same readable colour.
 - An item goes to Blocked for as long as one of its agents waits for an approval or an answer,
   also from Review: its Developer Agent, its Reviewer or its Finalizer, here or on another
   machine. The card says which one waits and which key leads there, and once you have answered,
@@ -887,6 +899,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the shell first, and when it comes back with `fg` (SIGCONT) it enters raw mode and its screen
   again, redraws and uses the current terminal size; before, keys needed Enter and the screen
   stayed as it was.
+- A reason why a Base Branch did not follow is shown on one line in `hub status`, its
+  `--json` and the list of `M` on the board, even when a Git error has several lines.
+  Temporary directory names that change from one attempt to the next are left out of the
+  reason, so the same failure sends `has` again only when it changes.
+- Automatic Review now warns that uncommitted changes are gone when it creates a deleted
+  worktree again before starting a Reviewer, also on a board without Definition of Done
+  check commands.
+- On a board that another machine shares, `f` and `item focus` now jump to the agent of an item
+  that this computer received; if its agent has exited, they try its tab, workspace and worktree
+  as on the main machine. For an item worked on by the main machine or a third machine, including
+  one in review or merge, they say on which machine the agent is instead of using the Herdr ids
+  recorded in the copy, which may mean another pane, tab or workspace here.
 - The board quits by itself when its terminal is gone, for example because the window was closed
   or SSH lost the connection. If the system did not tell it with a signal, it stayed and kept a
   processor core busy until somebody killed it. If the system did, it died at once, without

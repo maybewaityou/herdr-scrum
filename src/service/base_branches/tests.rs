@@ -585,6 +585,102 @@ fn a_code_that_is_not_known_is_shown_as_its_reason() {
 }
 
 #[test]
+fn a_reason_of_more_than_one_line_is_shown_on_one_line() {
+    let known = NotFollowed {
+        branch: "main".to_string(),
+        code: not_followed::WRITE_FAILED.to_string(),
+        reason: "error: external filter failed\n\
+                 fatal: /code/demo/.git/objects/tmp_objdir-scrum-Ab12Cd/files/third: smudge \
+                 filter failed\n"
+            .to_string(),
+    };
+    let text = not_followed_text(&known, "mini");
+    assert_eq!(
+        text.what.to_string(),
+        "writing files failed: error: external filter failed fatal: \
+         /code/demo/.git/objects/tmp_objdir-scrum-*/files/third: smudge filter failed"
+    );
+    assert!(!text.what.to_string().contains('\n'));
+
+    let unknown = NotFollowed {
+        branch: "main".to_string(),
+        code: "from_the_future".to_string(),
+        reason: "first line\nsecond line\r\nthird line".to_string(),
+    };
+    assert_eq!(
+        not_followed_text(&unknown, "mini").what.to_string(),
+        "first line second line third line"
+    );
+
+    let place = Place {
+        state: PlaceState::Behind(1),
+        has_arrived: true,
+        behind: Some(1),
+        not_followed: Some(known),
+    };
+    let report = not_followed_report(&place, "mini", "main").expect("a report");
+    let report = report.to_string();
+    assert!(!report.contains('\n'), "{report}");
+    assert!(
+        report.contains("tmp_objdir-scrum-*/files/third"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_reason_that_differs_only_in_a_temporary_directory_is_said_once() {
+    let (mut machines, [mut mini]) = Machines::with(["mini"]);
+    let failure = |temporary: &str| {
+        let reason = format!(
+            "git read-tree -m -u failed: error: external filter failed\n\
+             fatal: {temporary}/files/third: smudge filter failed"
+        );
+        let error = anyhow::Error::new(WriteFailed(reason));
+        not_followed_of_error("main", &error)
+    };
+    let first = failure("/code/demo/.git/objects/tmp_objdir-scrum-Ab12Cd");
+    let second = failure("/code/demo/.git/objects/tmp_objdir-scrum-Zy98Xw");
+    assert_eq!(first.code, not_followed::WRITE_FAILED);
+    assert_eq!(first, second);
+    assert_eq!(
+        first.reason,
+        "git read-tree -m -u failed: error: external filter failed fatal: \
+         /code/demo/.git/objects/tmp_objdir-scrum-*/files/third: smudge filter failed"
+    );
+
+    let board = mini
+        .computer
+        .store
+        .joined_boards()
+        .expect("joined")
+        .remove(0);
+    let mut base = mini
+        .computer
+        .store
+        .received_base(&board.hub_id)
+        .expect("read")
+        .expect("a base");
+    let before = machines.has_messages("mini").len();
+    {
+        let store = &mut mini.computer.store;
+        tell_what_is_here(store, &board, &mut base, Some(&first)).expect("tell");
+    }
+    mini.step();
+    machines.step();
+    let after_first = machines.has_messages("mini").len();
+    assert_eq!(after_first, before + 1);
+
+    // Only the temporary directory is another one: nothing is sent again.
+    {
+        let store = &mut mini.computer.store;
+        tell_what_is_here(store, &board, &mut base, Some(&second)).expect("tell");
+    }
+    mini.step();
+    machines.step();
+    assert_eq!(machines.has_messages("mini").len(), after_first);
+}
+
+#[test]
 fn a_rewritten_history_moves_no_branch_of_another_machine() {
     let (mut machines, [mut mini]) = Machines::with(["mini"]);
     let kept = machines.head();

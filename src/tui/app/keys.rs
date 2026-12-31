@@ -21,8 +21,10 @@ impl App {
 
     fn run_key_action(&mut self, action: KeyAction) {
         let is_refused = match action {
-            // The one looks for the worktree, the other for the pane.
-            KeyAction::Diff | KeyAction::Focus => self.guard_work_is_here(),
+            // The changes are on the other Machine; focus says where its agent is.
+            KeyAction::Diff => self.guard_work_is_here(),
+            // On a Board Copy, `service::focus` jumps here only to what this computer has.
+            KeyAction::Focus => false,
             action => !action.only_shows() && self.guard_on_main_machine(),
         };
         if is_refused {

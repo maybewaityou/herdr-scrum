@@ -412,6 +412,47 @@ fn an_old_machine_that_does_not_say_why_keeps_the_old_hint() {
     assert_eq!(base["machines"][1]["behind"], 1);
 }
 
+/// A reason with several lines is shown on one line in `hub status` and `--json`.
+#[test]
+fn a_reason_of_several_lines_is_shown_on_one_line() {
+    let machines = Machines::new();
+    let live = machines.live();
+    machines.join();
+    machines.wait_for_all();
+    drop(live);
+    let Machines { hub, mac, mini, .. } = &machines;
+    let old = head(mac);
+    commit(mac, "one");
+    let new = head(mac);
+    let reason = "error: external filter failed\nfatal: smudge filter failed\n\terror: last line";
+    let payload = json!({
+        "format": 1,
+        "commits": [old, new],
+        "dispatch": null,
+        "not_followed": {
+            "branch": "main",
+            "code": "write_failed",
+            "reason": reason,
+        },
+    });
+    let id = "6f1f7c1e-0000-4000-8000-00000000b002";
+    let message = signed(hub, mini, ("mini", "mac"), id, "has", &payload, None);
+    hub.put_message(message);
+    mac.ok(&["watch", "run"]);
+    wait_until("the reason is there", || {
+        base_elsewhere(mac)["machines"][1]["not_followed"]["code"] == "write_failed"
+    });
+    let one_line = "error: external filter failed fatal: smudge filter failed error: last line";
+    let shown = mac.ok(&["hub", "status"]);
+    let line = format!(
+        "main on mini: 1 commit behind; writing files failed: {one_line}; check disk space or \
+         Git LFS on mini; it tries again by itself\n"
+    );
+    assert!(shown.contains(&format!("          {line}")), "{shown}");
+    let base = base_elsewhere(mac);
+    assert_eq!(base["machines"][1]["not_followed"]["reason"], one_line);
+}
+
 /// The path of Git, for a script that stands in for it.
 fn real_git() -> String {
     let real = with_git("sh").args(["-c", "command -v git"]).output();
