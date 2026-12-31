@@ -217,6 +217,10 @@ _Avoid_: Ignored change, local override, invisible file
 The state of a **Machine** that the **Hub** has not heard from for two and a half minutes. It says nothing about the agents there, which may be at work. In Chinese it is 离线.
 _Avoid_: Gone, dead, down
 
+**Focus Request**:
+What one **Machine** asks another through the **Hub** when a human wants to see an agent that is there: that Herdr moves its focus to it. The **Main Machine** passes on what is for a third one. It has an effect for 30 seconds only, moves the focus once at most, and changes neither the item nor its history. In Chinese it is 跳转请求.
+_Avoid_: Remote focus, jump command, ping
+
 **Live Connection**:
 A process that keeps a **Machine** connected to the **Hub**, so that what happens elsewhere arrives within seconds. The operating system keeps it running, next to the **Background Timer**, which does the same once a minute without it. In Chinese it is 实时连接.
 _Avoid_: Daemon, listener, socket, sync process

@@ -36,6 +36,7 @@ mod facilitator;
 mod finalize;
 mod finalizer_tests;
 mod focus;
+mod focus_elsewhere;
 mod follow_ups;
 mod gone_worktree;
 mod hub;

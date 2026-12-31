@@ -28,6 +28,8 @@ mod finish_steps;
 pub mod finished_elsewhere;
 pub mod flow;
 pub mod focus;
+pub mod focus_elsewhere;
+pub mod focus_requests;
 pub mod follow;
 mod follow_up;
 pub mod git_version;
@@ -115,7 +117,7 @@ pub use dispatch::{
 pub use dod::work_commits;
 pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
-pub use focus::{FocusError, focus_item};
+pub use focus::{CopyHere, FocusError, focus_item};
 pub use follow_up::file_follow_up;
 pub use machine_choice::{chosen_queue, settling_since};
 pub use messages::prompts::{PassedOn, deliver_prompts};

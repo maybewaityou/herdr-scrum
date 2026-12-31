@@ -17,6 +17,9 @@ mod away;
 pub(super) mod base;
 pub(super) mod commits;
 pub(super) mod files;
+mod focus;
+#[cfg(test)]
+mod focus_tests;
 mod handlers;
 mod not_started;
 mod progress;
@@ -44,10 +47,12 @@ use super::notify::{Undelivered, announce, notification_title, notify};
 use crate::config::Config;
 use crate::domain::dispatch::{PROGRESS, START};
 use crate::domain::{
-    Failure, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Outcome, Outgoing, Topic,
+    ANSWER_MAY_TAKE, Failure, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Outcome,
+    Outgoing, Topic, is_about_focus,
 };
 use crate::hub::{
-    Credentials, Hub, HubError, MESSAGES_AT_ONCE, Received, SignatureError, Signed, is_sha256,
+    Credentials, Hub, HubError, MESSAGES_AT_ONCE, Received, SignatureError, Signed, Withdrawn,
+    is_sha256,
 };
 use crate::store::{Handling, Store, StoreError};
 
@@ -233,6 +238,7 @@ impl<'a> Exchange<'a> {
     /// Everything that needs no file, or whose file is there.
     fn pass_on(&mut self, store: &mut Store) -> anyhow::Result<Left> {
         let mut left = Left::default();
+        self.end_late_focus_requests(store, &mut left)?;
         self.send_all(store, &mut left)?;
         self.take_in(store, &mut left)?;
         self.handle_all(store, &mut left)?;
@@ -240,7 +246,36 @@ impl<'a> Exchange<'a> {
         // The answers.
         left.upload = None;
         self.send_all(store, &mut left)?;
+        // Some of them may be new requests.
+        self.end_late_focus_requests(store, &mut left)?;
         Ok(left)
+    }
+
+    /// Take back the Focus Requests for which it is too late, so that a Machine that has been
+    /// Offline does not get a pile of them. For any other, the next step has to come in time.
+    fn end_late_focus_requests(&self, store: &mut Store, left: &mut Left) -> anyhow::Result<()> {
+        for asked in store.open_focus_requests()? {
+            let late = store.hub_time()?.duration_since(asked.expires_at);
+            if late.is_negative() {
+                left.try_again_in(late.unsigned_abs());
+                continue;
+            }
+            if !store.stop_asking_for_focus(&asked.id)? {
+                continue;
+            }
+            let hub = self.hub.within(LIMIT).without_retries();
+            match hub.withdraw_message(&asked.id) {
+                Ok(withdrawn) => {
+                    let is_withdrawn = withdrawn != Withdrawn::No;
+                    store.focus_request_is_withdrawn(&asked.id, is_withdrawn)?;
+                }
+                Err(error) if error.stop().is_some() => return Err(error.into()),
+                Err(_) if late < ANSWER_MAY_TAKE => left.try_again_in(SOON),
+                // Nobody waits any more, and whoever gets it sees that it is too late.
+                Err(_) => store.focus_request_is_withdrawn(&asked.id, false)?,
+            }
+        }
+        Ok(())
     }
 
     fn send_all(&mut self, store: &mut Store, left: &mut Left) -> anyhow::Result<()> {
@@ -250,6 +285,11 @@ impl<'a> Exchange<'a> {
                 continue;
             }
             let is_due = left.is_due(message.problem.as_ref());
+            // Nothing else waits for one of these, whatever is wrong with it.
+            let is_alone = is_about_focus(&message.kind);
+            if is_alone && !is_due {
+                continue;
+            }
             if let Some(file) = &message.file {
                 let is_uploaded = self.uploaded.contains(file);
                 if !is_due || !is_uploaded {
@@ -266,12 +306,19 @@ impl<'a> Exchange<'a> {
                 Ok(()) => store.message_is_sent(&message.id)?,
                 Err(error) if is_about_the_message(&error) => {
                     self.refused(store, &message, &error)?;
+                    if is_alone {
+                        // Whoever has asked for it may have to hear that.
+                        left.try_again_in(SOON);
+                    }
                 }
                 Err(error) => {
                     if let (HubError::FileIncomplete, Some(file)) = (&error, &message.file) {
                         self.uploaded.remove(file);
                     }
                     left.try_again_in(not_sent(store, &message, error)?);
+                    if is_alone {
+                        continue;
+                    }
                     // What was written after it waits as well, so the order stays the same.
                     break;
                 }
@@ -315,6 +362,13 @@ impl<'a> Exchange<'a> {
         message: &Outgoing,
         error: &HubError,
     ) -> anyhow::Result<()> {
+        if is_about_focus(&message.kind) {
+            let why = match error {
+                HubError::NotJoined => "it has left the board, or that is not shared any more",
+                error => &error.to_string(),
+            };
+            return Ok(store.focus_message_is_refused(&message.id, why)?);
+        }
         let to = name_of(store, &message.to)?;
         let what = describe(&message.kind, message.key.as_deref());
         let text = match error {

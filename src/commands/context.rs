@@ -67,6 +67,34 @@ pub struct Place<'a> {
     pub is_copy: bool,
 }
 
+/// Where `item focus` looks: the board itself, or the Board Copy of another Machine's board,
+/// with what this computer has of the Joined Board.
+pub struct FocusPlace {
+    pub store: Store,
+    pub board: Board,
+    /// When `store` is a Board Copy: the database of this computer and the Joined Board.
+    pub local: Option<(Store, JoinedBoard)>,
+}
+
+/// Like [`look_up_board`], for `item focus`, which also needs what this computer received when
+/// it shows a Board Copy.
+pub fn look_up_focus_board(ctx: Ctx<'_>) -> anyhow::Result<FocusPlace> {
+    let (mut store, own) = look_up_place(ctx)?;
+    let Some(joined) = store.joined_board(own.id)? else {
+        return Ok(FocusPlace {
+            store,
+            board: own,
+            local: None,
+        });
+    };
+    let (copy, board) = read_copy(&mut store, &joined)?;
+    Ok(FocusPlace {
+        store: copy,
+        board,
+        local: Some((store, joined)),
+    })
+}
+
 /// Like [`look_up_board`], for a command about the item `key`. If that was dispatched to this
 /// computer, whoever works on it gets what they change with [`resolve_board_of`]. For everybody
 /// else, the copy says more: where the item is on the board, and what came before.
