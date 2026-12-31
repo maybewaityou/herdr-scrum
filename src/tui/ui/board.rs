@@ -24,8 +24,9 @@ use super::wrap::{clamped_parts, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize, ProgressBar,
-    QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState, Status,
+    AGENT_CHECKING, AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize,
+    ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState,
+    Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -740,6 +741,7 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     // Its name is in the details: it repeats the board and the key.
     let status = view.agent_status.get(&item.id).map(String::as_str);
     let color = match status.map(AgentStatus::parse) {
+        _ if waits_for_checks(view, item) => check_color(CheckState::Running),
         Some(AgentStatus::Working) => green(),
         Some(AgentStatus::Blocked) => yellow(),
         Some(AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_)) | None => gray(),
@@ -764,6 +766,12 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
         (None, None) => {}
     }
     states
+}
+
+/// Whether the agent of an item has ended its turn only until the checks are through.
+fn waits_for_checks(view: &BoardView, item: &Item) -> bool {
+    let status = view.agent_status.get(&item.id);
+    status.is_some_and(|status| status == AGENT_CHECKING)
 }
 
 /// What a card says at its end, in the same form: the checks, the review, the merge and the
@@ -840,7 +848,9 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     if view.marks_sprint(item) {
         states.push(("", tr("this sprint").to_string(), accent()));
     }
-    if let Some(round) = view.checks.get(&item.id) {
+    // Its agent waits for them, and the line about that says so already.
+    let round = view.checks.get(&item.id);
+    if let Some(round) = round.filter(|_| !waits_for_checks(view, item)) {
         let text = tr(round.state.label()).to_string();
         states.push(("", text, check_color(round.state)));
     }
@@ -3140,6 +3150,29 @@ pub(super) mod tests {
         let changed: Vec<_> = changed.filter(|(before, after)| before != after).collect();
         // One digit on each card.
         assert_eq!(changed, vec![("2".to_string(), "3".to_string()); 2]);
+    }
+
+    #[test]
+    fn a_card_says_once_that_its_agent_waits_for_the_checks() {
+        let mut view = two_cards();
+        view.agent_kinds.developers.insert(1, "claude".to_string());
+        let asked = (view.now - jiff::SignedDuration::from_mins(3)).to_string();
+        view.checks
+            .insert(1, check_round(CheckState::Running, &asked));
+        let says = |view: &BoardView| {
+            let states = card(view).split_off(1);
+            let text = states.join("\n");
+            (text.matches("checking").count(), text)
+        };
+        let (count, text) = says(&view);
+        assert!(count == 1 && text.contains("claude · working"), "{text}");
+
+        view.agent_status.insert(1, AGENT_CHECKING.to_string());
+        let (count, text) = says(&view);
+        assert!(count == 1 && text.contains("claude · checking"), "{text}");
+        view.agent_kinds.developers.clear();
+        let (count, text) = says(&view);
+        assert!(count == 1 && text.contains("● checking"), "{text}");
     }
 
     #[test]

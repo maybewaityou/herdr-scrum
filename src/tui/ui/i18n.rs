@@ -1,6 +1,8 @@
 //! TUI translations, chosen once before the first draw.
 
-use crate::domain::{EventKind, ItemEvent, ItemFinalize, Message, Status, Value, Wording};
+use crate::domain::{
+    AGENT_CHECKING, EventKind, ItemEvent, ItemFinalize, Message, Status, Value, Wording,
+};
 use crate::tui::app::Lasted;
 
 /// Localized label for a status, for use in TUI messages.
@@ -48,7 +50,7 @@ pub fn translate(message: &Message) -> String {
 /// For the reports that the service writes: the TUI shows them in its own language.
 pub(super) const WORDING: Wording = Wording::new(translate);
 
-/// The state of an agent, as Herdr names it.
+/// The state of an agent, as Herdr names it, or that it waits for the checks of its item.
 pub(super) fn agent_status_label(status: &str) -> &str {
     if locale() == Locale::En {
         return status;
@@ -59,6 +61,7 @@ pub(super) fn agent_status_label(status: &str) -> &str {
         "done" => "已停下",
         "idle" => "空闲",
         "unknown" => "未知",
+        AGENT_CHECKING => tr(AGENT_CHECKING),
         _ => status,
     }
 }

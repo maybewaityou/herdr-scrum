@@ -2,7 +2,7 @@
 //!
 //! The rest of the code starts every process through this module; [`spawn`] says why.
 
-use std::io::{self, PipeReader, PipeWriter, Read};
+use std::io::{self, PipeReader, PipeWriter, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{
     Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
@@ -25,8 +25,17 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, wa
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     let _alone = nothing_starts();
     #[cfg(test)]
-    leave_out_own_git_settings(command);
+    {
+        leave_out_own_git_settings(command);
+        STARTED.set(STARTED.get() + 1);
+    }
     command.spawn()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many processes this thread has started, or tried to.
+    pub static STARTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A pipe that no process gets by mistake, see [`spawn`].
@@ -71,6 +80,26 @@ pub fn output(command: &mut Command) -> io::Result<Output> {
             .stderr(Stdio::piped()),
     )?
     .wait_with_output()
+}
+
+/// Like [`output`], but `command` gets this `input`.
+pub fn output_for(command: &mut Command, input: &[u8]) -> io::Result<Output> {
+    let mut child = spawn(
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )?;
+    let stdin = child.stdin.take();
+    std::thread::scope(|scope| {
+        // While its output is read: a process that fills a pipe stops until somebody reads it,
+        // and then does not read its input either.
+        scope.spawn(move || {
+            // It may end before it has read all of it. Its output says what came of it.
+            let _ = stdin.map(|mut stdin| stdin.write_all(input));
+        });
+        child.wait_with_output()
+    })
 }
 
 /// Run `command` to its end, like [`Command::status`].
@@ -176,18 +205,28 @@ impl Running {
     /// Tell it and all that it has started to end. Unlike [`Self::kill_group`], this lets them
     /// tidy up first, and does not wait. It has to have a process group of its own.
     pub fn end_group(&self) {
-        let group = Pid::from_child(&self.child);
-        // One that was stopped only hears of the first signal once it goes on.
-        for signal in [Signal::TERM, Signal::CONT] {
-            let _ = kill_process_group(group, signal);
-        }
+        end_group(Pid::from_child(&self.child));
     }
 
     /// Kill it with all that it has started. It has to have a process group of its own.
     pub fn kill_group(&mut self) {
-        let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
+        kill_group(Pid::from_child(&self.child));
         let _ = self.wait();
     }
+}
+
+/// Tell all processes of a group to end, without waiting for that. Whoever calls this knows that
+/// the `group` is still there: once it is gone, others can get its number.
+pub fn end_group(group: Pid) {
+    // One that was stopped only hears of the first signal once it goes on.
+    for signal in [Signal::TERM, Signal::CONT] {
+        let _ = kill_process_group(group, signal);
+    }
+}
+
+/// The same for a group that does not want to end.
+pub fn kill_group(group: Pid) {
+    let _ = kill_process_group(group, Signal::KILL);
 }
 
 /// Run `command` without any input. `None` if it did not end within `limit`; it is killed
@@ -281,7 +320,6 @@ pub fn assert_gone(pid: Pid) {
 mod tests {
     use super::*;
 
-    use std::io::Write;
     use std::os::unix::process::ExitStatusExt;
     use std::path::Path;
     use std::time::Instant;
@@ -345,6 +383,19 @@ mod tests {
 
         let status = status(&mut sh("exit 3")).expect("run");
         assert_eq!(status.code(), Some(3));
+    }
+
+    /// Both are more than fits into a pipe.
+    #[test]
+    fn a_command_reads_its_input_while_it_answers() {
+        let input = b"a line\n".repeat(100_000);
+        let answer = output_for(&mut sh("cat"), &input).expect("run");
+        assert!(answer.status.success());
+        assert!(answer.stdout == input, "{} bytes", answer.stdout.len());
+
+        let answer = output_for(&mut sh("echo done; exit 3"), &input).expect("run");
+        assert_eq!(answer.status.code(), Some(3), "it needs none of it");
+        assert_eq!(answer.stdout, b"done\n");
     }
 
     #[test]

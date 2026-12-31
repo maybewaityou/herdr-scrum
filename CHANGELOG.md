@@ -547,7 +547,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   reviewing agent, such as `π pi · reviewing`. The details name the kind as well.
 - A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
   on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
-  them in the background, and only again once the branch or its Base Branch has moved.
+  them in the background, and only again once the branch or its Base Branch has moved. To find that
+  out, a refresh starts Git twice, however many items are in Review.
 - Cards in In Progress and Review have a bar that says how far the item is, such as
   `━━━━━━━──── 3/5`, in the colour of its priority. In Progress it has the steps that the agent
   reports, and is empty and without a number as long as there are none. In Review it has the stages
@@ -845,6 +846,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An agent that runs `item check` in the background and ends its turn until the checks are
+  through no longer counts as stopped. The item went to Review as having no Completion Report
+  and became your turn, and the Start Queue started another item in its place, until the agent
+  went on some minutes later. Now it stays In Progress, and the card, the details and `standup`
+  say `checking`. Once the checks have ended, or their process was killed, the agent has a minute
+  to go on. An agent that exits meanwhile is still noticed at once, and one that is Waiting for
+  Approval is still Blocked. A machine that works on an item for another one does not report such
+  an agent as stopped either; the main machine needs no update for that.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of
@@ -865,6 +874,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `hub status` says when a process has been at the Base Branch for more than 3 minutes, and how to
   end it: until then, nothing new follows. `hub follow` does so at once in that case. It said
   `nothing new` after waiting for a minute.
+- If `hub follow` is killed while it writes new files, or the computer goes off, the next attempt
+  puts back what was written and then follows. Until now these files were taken for changes of
+  yours, and the branch did not follow any more. Files that you have changed since then stay as they
+  are, and the reason names them. Nothing old is written if you have moved the branch in the
+  meantime, and locks that a killed Git has left are removed.
 - With Git 2.30, the Base Branch stays as it is while a locked worktree that is on it is not
   there, for example because its drive is not connected. That needed Git 2.31.
 - Several commands or tabs at the same moment no longer take one that has just begun for one

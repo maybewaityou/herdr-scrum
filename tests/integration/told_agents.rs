@@ -2,6 +2,8 @@
 //! Machine shows it. Each of the two computers has a directory of its own, and a stand-in for
 //! the hub is between them. `received` has the same with an agent that was started by a message.
 
+use std::fs;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -9,6 +11,7 @@ use serde_json::Value;
 use crate::common::{list_agents, wait_until};
 use crate::dispatches::{database, has_handled_all, item};
 use crate::joined_boards::{LiveConnection, Machines};
+use crate::reports_from_machines;
 use crate::test_dispatch::{AGENT, PANE, dispatched, received};
 use crate::test_hub::Message;
 use crate::watch::Home;
@@ -259,4 +262,57 @@ fn messages_in_any_order_and_twice_lead_to_the_latest_state() {
     wait_until_all_is_handled(&machines);
     assert_eq!(status(mac), "in_progress");
     assert_eq!(events(mac), before + 1);
+}
+
+/// The checks run at `mini`, and `mac` has no way to know that.
+#[test]
+fn an_agent_that_waits_for_its_checks_there_has_not_stopped() {
+    let machines = reports_from_machines::Machines::new(1, "");
+    let (mac, mini) = (&machines.mac, &machines.mini);
+    fs::write(mini.path("hold"), "").expect("hold the check");
+    let slow = r#"[{ "text": "tests pass",
+                    "check": "touch \"$HOME/begun\"; while test -f \"$HOME/hold\"; do sleep 0.02; done" }]"#;
+    let set = "UPDATE received_dispatch
+               SET payload = json_set(payload, '$.definition_of_done', json(?1))";
+    let set = database(mini).execute(set, [slow]);
+    assert_eq!(set.expect("the checks"), 1);
+    // A sync at `mini` sees the agent like this, and `mac` hears of it.
+    let agent_is = |status: &str| {
+        age(mini);
+        list_agents(&mini.path("herdr.log"), &[(AGENT, PANE, status)]);
+        mini.ok(&["sync"]);
+        machines.pass_on();
+    };
+    let both = || [mini, mac].map(status);
+    let told = || {
+        let messages = machines.hub.messages().into_iter();
+        let agent = messages.filter(|message| message.kind == "agent");
+        let status = |message: Message| {
+            let payload: Value = serde_json::from_str(&message.payload).expect("json");
+            payload["status"].as_str().expect("a status").to_string()
+        };
+        agent.map(status).collect::<Vec<_>>()
+    };
+    agent_is("working");
+
+    let mut check = mini.command(&["item", "check", "S-1"]);
+    let check = check.current_dir(machines.worktree(1));
+    let check = check.env("HERDR_PANE_ID", PANE).stdout(Stdio::null());
+    let mut check = check.spawn().expect("item check");
+    wait_until("the check runs", || mini.path("begun").exists());
+    agent_is("done");
+    assert_eq!(both(), ["in_progress", "in_progress"]);
+    assert_eq!(told(), ["working"]);
+    let standup = mac.ok(&["standup"]);
+    assert!(standup.contains(&format!("{AGENT}:working")), "{standup}");
+
+    fs::remove_file(mini.path("hold")).expect("let it end");
+    assert!(check.wait().expect("wait").success());
+    agent_is("idle");
+    assert_eq!(both(), ["in_progress", "in_progress"]);
+    let ended = "UPDATE item_check SET finished_at = '2026-12-01T00:00:00Z'";
+    database(mini).execute(ended, []).expect("age");
+    agent_is("idle");
+    assert_eq!(both(), ["review", "review"]);
+    assert_eq!(told(), ["working", "idle"]);
 }

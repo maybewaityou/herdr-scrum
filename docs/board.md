@@ -164,7 +164,8 @@ machine it is the agent that you dispatched it with. The board has no record of 
 linked with `item link` or started by an older version, so it only knows what Herdr says
 as long as the pane is there. After the name comes what the agent is doing, if that is known. The
 colour stands for that as well: green for `working`, yellow for `blocked`, which waits for you,
-and grey for the rest. While a review goes on, a line such as `π pi · reviewing` names the agent
+and for `checking`, which [waits for the
+checks](working-with-agents.md#how-an-item-follows-its-agent), and grey for the rest. While a review goes on, a line such as `π pi · reviewing` names the agent
 that reviews, which can be of another kind. In a narrow column the name and the status each have
 a line of their own.
 

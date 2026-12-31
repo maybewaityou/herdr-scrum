@@ -29,6 +29,7 @@ pub mod focus;
 pub mod follow;
 mod follow_up;
 mod held_branch;
+mod held_index;
 pub mod hub;
 mod incoming;
 pub mod increment;
@@ -76,6 +77,7 @@ pub mod start_queue;
 mod steps;
 pub mod sync;
 pub mod take_back;
+pub mod tips;
 mod unsaved;
 pub(crate) mod warnings;
 pub mod watch;
@@ -101,7 +103,7 @@ pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_rou
 pub use cleanup::cleanup_finished_rounds;
 pub use config_file::edit_config_interactive;
 pub use delete_board::{Backups, delete_board, guard_unused};
-pub use diff::{Changes, count_changes, is_elsewhere, show_diff};
+pub use diff::{Changes, Counted, count_changes, is_elsewhere, show_diff};
 pub use dispatch::queued::{GivenUp, dispatch_queued, look_around, preview_dispatches};
 pub use dispatch::{
     DispatchOptions, DispatchOutcome, dispatch_planned, first_elsewhere, plan_starts,
@@ -159,6 +161,7 @@ pub use sync::{
     AgentChanges, AgentKinds, AgentSync, agent_kinds, agent_statuses, boards_of_agent,
     refresh_changed_badges, sync_agents,
 };
+pub use tips::Tips;
 pub use unsaved::{
     EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, retro_text,
     run_editor, unsaved_items,
