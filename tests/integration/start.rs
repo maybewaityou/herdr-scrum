@@ -798,9 +798,10 @@ fn m7_start_uses_a_configured_prompt_template() {
     );
     let brief = outcome["prompt"].as_str().expect("prompt");
     assert!(
-        brief.starts_with("BRIEF S-1: custom brief [{nope}]\nReporting:\n"),
+        brief.starts_with("BRIEF S-1: custom brief [{nope}]\nSteps:\n"),
         "{brief}"
     );
+    assert!(brief.contains("\n\nReporting:\n"), "{brief}");
 }
 
 #[test]

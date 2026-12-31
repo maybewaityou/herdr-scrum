@@ -32,6 +32,7 @@ pub mod sprint;
 pub mod start_queue;
 pub mod state_machine;
 pub mod status;
+pub mod steps;
 pub mod turn;
 pub mod verdict;
 
@@ -76,5 +77,6 @@ pub use sprint::{
 pub use start_queue::{Destination, QueuedStart, StartState};
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;
+pub use steps::Steps;
 pub use turn::{Automation, TurnEvent};
 pub use verdict::{EntryVerdict, complete_verdicts, same_text};

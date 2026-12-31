@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 55;
+pub const SCHEMA_VERSION: i64 = 56;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -322,6 +322,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         add_columns(conn, SCHEMA_V55_COLUMNS)?;
         conn.execute_batch(SCHEMA_V55)?;
         conn.pragma_update(None, "user_version", 55)?;
+    }
+
+    if version < 56 {
+        conn.execute_batch(SCHEMA_V56)?;
+        conn.pragma_update(None, "user_version", 56)?;
     }
 
     Ok(())
@@ -1557,5 +1562,20 @@ CREATE TABLE IF NOT EXISTS said_away (
   at TEXT NOT NULL,
   is_not_understood INTEGER NOT NULL DEFAULT 0,
   is_told INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
+/// v56 (M17) records the Steps that the Developer Agent of an item has last reported, see
+/// [`crate::domain::Steps`]. An item without a row has reported none in this round of work.
+///
+/// They say how far an agent is at the moment, and a restored item has no agent. So a backup
+/// leaves them out, and a restored board begins without any. A copy for other Machines has them,
+/// because the board there shows them as well.
+const SCHEMA_V56: &str = r#"
+CREATE TABLE IF NOT EXISTS item_steps (
+  item_id INTEGER PRIMARY KEY REFERENCES item(id),
+  done INTEGER NOT NULL,
+  total INTEGER NOT NULL,
+  CHECK(total BETWEEN 1 AND 99 AND done BETWEEN 0 AND total)
 );
 "#;

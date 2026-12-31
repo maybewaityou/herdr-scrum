@@ -233,6 +233,9 @@ pub enum StoreError {
     #[error("item must be Blocked before unblocking (currently {0})")]
     ItemNotBlocked(Status),
 
+    #[error("{key} is {}; steps can only be reported while an item is In Progress", .status.label())]
+    StepsOutsideInProgress { key: String, status: Status },
+
     #[error("cannot move a {0} item between sprints and backlog")]
     ItemNotPlannable(Status),
 

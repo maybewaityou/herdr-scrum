@@ -523,6 +523,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   at most, and otherwise says what was not handed over, how much of it is saved, and what
   disconnecting comes to. `hub back` without a name says that it is back. Update the main machine
   first: an older version does not know the message. The database moves to schema v55.
+- Agents say how far they have come. Their brief asks them to divide the work into 3 to 8 steps
+  and to report after each with the new command `item steps KEY 2/5`. The details, `item show` and
+  the JSON of `item show` and `item list` have the last report. Each round of work begins without
+  any steps, and they are not part of the history. A custom brief gets the request appended, or in
+  the place of `{steps_instructions}`. Agents that work for the board of another machine are not
+  asked. The database moves to schema v56.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The

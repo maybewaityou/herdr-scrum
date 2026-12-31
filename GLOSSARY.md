@@ -65,6 +65,10 @@ _Avoid_: Bootstrap, provisioning, init
 A **Developer Agent**'s statement that its work on an item is finished, with a summary of what it did.
 _Avoid_: Final summary, handoff
 
+**Steps**:
+What the **Developer Agent** itself says about how many steps its work on an item is divided into, and how many of them are done, such as 2/5. They are neither points nor an **Acceptance Criterion**, and prove nothing. Each round of work begins without any. In Chinese it is 步骤.
+_Avoid_: Progress (**Saved Progress** is something else), percentage, tasks
+
 **Follow-up**:
 A suggestion or limitation that a **Reviewer** or **Developer Agent** leaves on an item because it is worth handling later, but does not stand in the way of accepting the item. The human puts it into the Product Backlog as an item of its own or dismisses it. No work waits for that, so it is never **Your Turn**. In Chinese it is 遗留事项.
 _Avoid_: Suggestion, known issue, TODO

@@ -373,9 +373,10 @@ fn current(args: SprintCurrentArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     if args.json {
         let starts = Starts::of(&store, &board, ctx.config)?;
+        let steps = store.steps(board.id)?;
         let payload = serde_json::json!({
             "sprint": sprint,
-            "items": Listed::all(&items, &starts),
+            "items": Listed::all(&items, &starts, &steps),
             "last_sprint": last_sprint,
             "next_sprint": next_sprint,
         });
