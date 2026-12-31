@@ -14,8 +14,8 @@ use crate::cli::{
     ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
-    Ctx, Place, as_of, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board,
-    resolve_board, resolve_board_of,
+    Ctx, Place, as_of, board_named, guard_own, look_up_board, look_up_board_of,
+    look_up_focus_board, resolve_board, resolve_board_of,
 };
 use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::hub::presence_text;
@@ -40,8 +40,8 @@ use crate::service::refine;
 use crate::service::saved_progress;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
-    EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn,
-    Undelivered, announce, arrived_reports, block_item, chosen_queue, copy_item,
+    CopyHere, EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome,
+    TakenIn, Undelivered, announce, arrived_reports, block_item, chosen_queue, copy_item,
     edit_item_interactive, focus_item, guard_new_item, move_many, move_one, planner_cwd,
     refresh_item_badges, refresh_workspace_summary, release_items, report_completion, report_steps,
     review_progress, rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now,
@@ -1414,8 +1414,18 @@ pub(super) fn read_text_file(path: &str) -> anyhow::Result<String> {
 }
 
 fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (store, board) = look_up_own_board(ctx)?;
-    let focused = focus_item(&store, &Herdr::new(), &board, &args.key)?;
+    let place = look_up_focus_board(ctx)?;
+    let copy = place
+        .local
+        .as_ref()
+        .map(|(local, joined)| CopyHere { local, joined });
+    let focused = focus_item(
+        &place.store,
+        &Herdr::new(),
+        &place.board,
+        &args.key,
+        copy.as_ref(),
+    )?;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&focused)?);

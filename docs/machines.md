@@ -358,7 +358,9 @@ read-only · main machine mac offline 5m · as of 14:02
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
 and charts. Each key and command that would change something is refused and says on which
 machine to do it. Commands that only read, such as `item list`, `item show`, `standup` and
-`report`, get the newest copy and read that.
+`report`, get the newest copy and read that. `f` and `item focus` follow an item that this
+computer received to its agent here; for every other item, they say on which machine its agent
+is. The Herdr ids recorded in a copy belong to the main machine, and are never used here.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
 notifications, reminders and backups are up to the main machine alone. The only agents there are
@@ -893,9 +895,10 @@ middle of it. Look there before you send it again, because the agent may have it
 
 ### Look at the work there
 
-- **The agent.** `item focus` and `f` cannot take you to another computer. They say which one
-  it is, and the command that shows the agent there, such as `herdr agent focus
-  scrum-demo-s-12`.
+- **The agent.** On the main machine, `item focus` and `f` cannot take you to another computer.
+  They say which one it is, and the command that shows the agent there, such as `herdr agent
+  focus scrum-demo-s-12`. On a joined board, they jump to the agent of an item that this computer
+  received, and say on which machine the agent of any other item is.
 - **The changes.** The commits come to the main machine with the [Completion
   Report](review-and-merge.md#completion-report). From then on `D` [shows
   them](review-and-merge.md#looking-at-the-changes) as for any other item. Until then it says on

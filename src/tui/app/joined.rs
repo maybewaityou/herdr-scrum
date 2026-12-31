@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use super::App;
 use super::view::{JoinedView, Modal};
 use crate::domain::{Board, JoinedBoard};
+use crate::service::CopyHere;
 use crate::service::joined_boards::{
     self, CopyOnHand, CopyStamp, CopyTrouble, CopyWatch, OpenedCopy, main_machine_link,
 };
@@ -82,6 +83,15 @@ impl App {
     /// Whether this is the board of another Machine.
     pub fn is_joined(&self) -> bool {
         self.joined.is_some()
+    }
+
+    /// The Board Copy on the screen, with what this computer has of the Joined Board.
+    pub(super) fn copy_here(&self) -> Option<CopyHere<'_>> {
+        let joined = self.joined.as_deref()?;
+        Some(CopyHere {
+            local: &joined.local,
+            joined: &joined.joined,
+        })
     }
 
     /// This computer has another board in place of the one that the human goes back to.
