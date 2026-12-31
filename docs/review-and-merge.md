@@ -108,6 +108,7 @@ items = [
 ]
 enforce = "warn"     # off | warn (default) | block
 # timeout_secs = 600 # per check
+# max_running = 1    # how many items this computer checks at a time, see Check Queue
 
 # A board can replace the global DoD:
 [boards.my-repo.dod]
@@ -163,6 +164,36 @@ enforce = "block"
 
 The TUI refuses batch Done while DoD checks are enabled, so checks always run
 in the background for one item at a time.
+
+### Check Queue
+
+The checks of several items can run at the same time. If that is too much for your computer,
+set how many may:
+
+```toml
+[dod]
+max_running = 1
+```
+
+Whoever comes when that many are going on waits for their turn, first come, first served:
+
+- The queue is for the whole computer. The checks of all boards are in it, whether an agent or you
+  run `item check`, Automatic Review runs them, or an item is accepted that still has something to
+  check. Each computer goes by its own setting, also for the items that [another
+  machine](machines.md#start-an-item-on-another-machine) has given to it. `doctor` shows the limit.
+- While an item waits, its card says `check queue · 2 ahead`, and the details and `item show` say
+  `queued to be checked · 2 ahead`. The number includes the checks that are running. The item stays
+  in its column, and an agent that waits for its checks [has not
+  stopped](working-with-agents.md#how-an-item-follows-its-agent).
+- The time in the queue does not count towards `timeout_secs`.
+- If you press Ctrl-C, or the process that waits or checks is killed, the next one moves up at once.
+  Whoever starts again is at the end of the queue, so give an agent's tool a timeout that is long
+  enough for the queue as well.
+- Checks that have all passed on the commit already do not wait.
+- What a Finalizer tests by itself does not wait, nor does anything else that is run without
+  `herdr-scrum`, such as the check commands that an agent runs itself in `shared` and `per-item`
+  mode.
+- A changed limit is for the checks that are started from then on.
 
 ### Checks of another machine
 
@@ -453,7 +484,8 @@ Good to know:
   which the event hook, the TUI and `sync` all do, then takes the next step.
 - A tab closes once it is done. One with failed checks, or in which something else went
   wrong, stays open until the item leaves Review or is reported again.
-- An item whose checks are running cannot be accepted, except with `--force` in the CLI.
+- An item whose checks are running or [queued](#check-queue) cannot be accepted, except with
+  `--force` in the CLI.
   If their tab is closed before the end, the card says `checks interrupted`.
 - After an `item review start` of your own, a rejection waits for you.
 - With `auto_done` on as well, an approved item does not wait for you either, see
@@ -467,6 +499,8 @@ in Review in your own terminal, also with `auto` off, and exits with an error if
   not passed on that commit run. If all have, a Reviewer follows at once.
 - The results are for a commit. If the checkout has uncommitted changes, new files
   included, the command says that they will not count after the report.
+- With a limit, it may first wait in the [Check Queue](#check-queue). It then says how many are
+  ahead.
 - If the agent reports while the command still runs, Automatic Review waits for that run
   instead of starting another one. Should it be stopped before the end, the checks run
   again in a tab. A report of another commit gets a run of its own, after the current one.
@@ -475,6 +509,8 @@ in Review in your own terminal, also with `auto` off, and exits with an error if
   and says why and what to do next.
 - In Review nothing follows from the result, unless Automatic Review was still waiting for
   the checks: then it goes on with yours.
+- If the item is Blocked only because its agent had to get your approval for this command, the
+  checks go through and the item is In Progress again. The badges follow at once.
 
 ## Automatic Acceptance
 

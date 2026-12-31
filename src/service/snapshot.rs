@@ -16,10 +16,10 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, anyhow, bail};
 use jiff::Timestamp;
-use tempfile::TempDir;
 
 use super::bundle::{
-    Packed, command, directory_in, finished, git, line_of, objects_of, pack, without_hooks,
+    Packed, Temporary, command, directory_in, finished, git, line_of, objects_of, pack,
+    without_hooks,
 };
 use crate::process;
 
@@ -58,7 +58,7 @@ pub(super) enum NoChanges {
 
 /// A repository of its own that has all objects of another one, and forgets what is added to it.
 pub(super) struct Snapshot {
-    own: TempDir,
+    own: Temporary,
 }
 
 impl Snapshot {
@@ -277,6 +277,7 @@ mod tests {
     use crate::service::bundle::tests::{commit, everything_in, identify};
     use crate::service::bundle::{Bundle, Keep, take_out};
     use crate::test_script::write_script;
+    use tempfile::TempDir;
 
     const TIP: &str = "scrum/demo/s-1";
 

@@ -9,6 +9,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use super::dispatch_progress::dispatch_is_sent;
 use super::error::StoreError;
 use super::hub::machine_name;
+use super::rework_elsewhere::TO_BEGIN;
 use super::sent_progress::progress_is_sent;
 use super::{Store, now_rfc3339, parse_rfc3339, rfc3339};
 use crate::domain::dispatch::PROGRESS;
@@ -375,19 +376,22 @@ impl Store {
     }
 
     /// The files that a message needs, by their SHA-256: one that is to be sent, or one that
-    /// has arrived in the last days, because what is left to do may need it. Of those that say how
+    /// has arrived in the last days, because what is left to do may need it. A Rework can wait
+    /// longer than that for commits, if its Main Machine is Offline. Of those that say how
     /// far the work on an item has come, only the last one is needed, and only until its commits
     /// are taken out: there can be a new one every few minutes.
     pub fn files_of_messages(&self) -> Result<HashSet<String>, StoreError> {
         let since = rfc3339(Timestamp::now() - FILES_KEPT_FOR);
-        let mut stmt = self.conn.prepare_cached(
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT file FROM outgoing_message WHERE NOT refused AND file IS NOT NULL
              UNION
              SELECT file FROM incoming_message
              WHERE file IS NOT NULL AND (state = 'waiting' OR (at >= ?1 AND kind <> ?2))
              UNION
-             SELECT file FROM saved_progress WHERE file IS NOT NULL",
-        )?;
+             SELECT rework_file FROM received_dispatch WHERE rework_file IS NOT NULL AND {TO_BEGIN}
+             UNION
+             SELECT file FROM saved_progress WHERE file IS NOT NULL"
+        ))?;
         let files = stmt.query_map([since.as_str(), PROGRESS], |row| row.get(0))?;
         Ok(files.collect::<rusqlite::Result<_>>()?)
     }

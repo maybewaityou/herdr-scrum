@@ -41,8 +41,8 @@ pub mod verdict;
 pub use absence::{AWAY, Absence, Away, AwayPayload};
 pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
-    AGENT_CHECKING, AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, ItemChecks,
-    agent_settles_in, agent_sync_transition, is_waiting, waits_for_checks,
+    AGENT_CHECKING, AGENT_GONE, AGENT_QUEUED, AGENT_WORKING, AgentStatus, AgentSyncDecision,
+    ItemChecks, agent_settles_in, agent_sync_transition, is_waiting, waits_for_checks,
 };
 pub use agent_wait::{AgentRole, AgentWait, WaitsInHistory};
 pub use assignment::{Assignment, Waiting};

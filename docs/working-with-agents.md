@@ -468,7 +468,8 @@ agent is closed; the next sync or TUI refresh notices that.
 
 An agent that starts [`item check`](review-and-merge.md#item-check) in the background and ends
 its turn until the checks are through has not stopped. The item stays In Progress, and the card,
-the details and `standup` say `checking` instead of what Herdr reports. Once the checks have
+the details and `standup` say `checking` instead of what Herdr reports, or `queued` while the
+checks wait in the [Check Queue](review-and-merge.md#check-queue). Once the checks have
 ended, the agent has a minute to go on; if it is still at rest then, the item goes to Review as
 above. It does not matter whether the agent or you have started the checks. If their process was
 killed, or the computer restarted, that counts as their end. An agent that exits while they run

@@ -3,7 +3,7 @@
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
@@ -141,12 +141,8 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             let text = with_note(outcome);
             lines.extend(field("finalize", &text, plain));
         }
-        if let Some(round) = view.checks.get(&item.id) {
-            lines.extend(field(
-                "checks",
-                &check_text(round),
-                Style::default().fg(check_color(round.state)),
-            ));
+        if let Some((checks, color)) = checks_text(view, item.id) {
+            lines.extend(field("checks", &checks, Style::default().fg(color)));
         }
         if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
             lines.extend(field("DoD", &dod.summary(), plain));
@@ -429,15 +425,15 @@ pub(super) fn draw_item_detail(
         lines.extend(section_text(&follow_ups, Style::default(), text_width));
     }
 
-    let round = view.checks.get(&item.id);
+    let checks = checks_text(view, item.id);
     let dod = view.dod.get(&item.id).filter(|dod| !dod.is_empty());
-    if round.is_some() || dod.is_some() {
+    if checks.is_some() || dod.is_some() {
         detail_section(&mut lines, "Definition of Done");
     }
-    if let Some(round) = round {
+    if let Some((checks, color)) = checks {
         lines.push(Line::from(Span::styled(
-            format!("  {}", check_text(round)),
-            Style::default().fg(check_color(round.state)),
+            format!("  {checks}"),
+            Style::default().fg(color),
         )));
     }
     if let Some(dod) = dod {
@@ -549,12 +545,22 @@ fn push_dod_entries(lines: &mut Vec<Line<'static>>, dod: &DodStatus, count: usiz
     }
 }
 
+/// How the checks of an item stand, and the colour for that. `None` if there are none.
+fn checks_text(view: &BoardView, item_id: i64) -> Option<(String, Color)> {
+    if let Some(ahead) = view.acceptances_ahead.get(&item_id) {
+        let detail = ("{} ahead", ahead.to_string());
+        return Some((with_detail("queued to be checked", Some(detail)), gray()));
+    }
+    let round = view.checks.get(&item_id)?;
+    Some((check_text(round), check_color(round)))
+}
+
 fn check_text(round: &CheckRound) -> String {
     let detail = round.detail().map(|(template, value)| {
         let note = EventKind::DodCheckInterrupted.read_note(&value);
         (template, note.map_or(value, |note| translate(&note)))
     });
-    with_detail(round.state.label(), detail)
+    with_detail(round.label(), detail)
 }
 
 /// Why a text could not be saved and where it is. The status line often has no room for
@@ -2095,6 +2101,7 @@ mod tests {
                 commit: Some("0123456789".to_string()),
                 note: None,
                 finished_at: None,
+                ahead: None,
             },
         );
         // The round, the heading, the entry, the command and ten lines.

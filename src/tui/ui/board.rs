@@ -24,9 +24,9 @@ use super::wrap::{clamped_parts, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AGENT_CHECKING, AgentStatus, CheckState, Completion, FinalizeState, Item, ItemFinalize,
-    ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress, SprintState,
-    Status,
+    AGENT_CHECKING, AgentStatus, CheckRound, CheckState, Completion, FinalizeState, Item,
+    ItemFinalize, ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress,
+    SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -760,7 +760,7 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     // Its name is in the details: it repeats the board and the key.
     let status = view.agent_status.get(&item.id).map(String::as_str);
     let color = match status.map(AgentStatus::parse) {
-        _ if waits_for_checks(view, item) => check_color(CheckState::Running),
+        _ if waits_for_checks(view, item) => yellow(),
         Some(AgentStatus::Working) => green(),
         Some(AgentStatus::Blocked) => yellow(),
         Some(AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_)) | None => gray(),
@@ -869,9 +869,12 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     }
     // Its agent waits for them, and the line about that says so already.
     let round = view.checks.get(&item.id);
-    if let Some(round) = round.filter(|_| !waits_for_checks(view, item)) {
-        let text = tr(round.state.label()).to_string();
-        states.push(("", text, check_color(round.state)));
+    if let Some(ahead) = view.checks_ahead(item.id) {
+        let text = fill("check queue · {} ahead", &[ahead.to_string()]);
+        states.push(("", text, gray()));
+    } else if let Some(round) = round.filter(|_| !waits_for_checks(view, item)) {
+        let text = tr(round.label()).to_string();
+        states.push(("", text, check_color(round)));
     }
     let auto_review = view.auto_review(item);
     if let Some(review) = auto_review.filter(|review| review.needs_process()) {
@@ -1129,8 +1132,10 @@ pub(super) fn draw_columns(frame: &mut Frame, view: &BoardView, areas: &[Rect]) 
     }
 }
 
-pub(super) fn check_color(state: CheckState) -> Color {
-    match state {
+pub(super) fn check_color(round: &CheckRound) -> Color {
+    match round.state {
+        // As in the other queues.
+        CheckState::Pending if round.ahead.is_some() => gray(),
         CheckState::Pending | CheckState::Running | CheckState::Cancelled => yellow(),
         CheckState::Passed => green(),
         CheckState::Failed => red(),
@@ -1178,16 +1183,16 @@ pub(super) mod tests {
 
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        AgentRole, Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize, ItemKind,
-        Message, ReviewStages, ReviewState, Sprint, SprintState, StageState, Status, Steps,
-        StopCause, Waiting,
+        AGENT_QUEUED, AgentRole, Assignment, AutoReviewStep, Difficulty, HubLink, ItemFinalize,
+        ItemKind, Message, ReviewStages, ReviewState, Sprint, SprintState, StageState, Status,
+        Steps, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
-    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, in_chinese};
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
     use crate::tui::ui::test_support::*;
     use crate::tui::ui::theme::in_every_theme;
-    use crate::tui::ui::{StatusText, draw};
+    use crate::tui::ui::{StatusText, draw, in_chinese};
 
     #[test]
     fn renders_empty_board_without_panicking() {
@@ -3262,6 +3267,33 @@ pub(super) mod tests {
         view.agent_kinds.developers.clear();
         let (count, text) = says(&view);
         assert!(count == 1 && text.contains("● checking"), "{text}");
+    }
+
+    #[test]
+    fn a_card_says_how_many_runs_come_before_its_checks() {
+        let mut view = two_cards();
+        view.agent_kinds.developers.insert(1, "claude".to_string());
+        view.agent_status.insert(1, AGENT_QUEUED.to_string());
+        let mut round = check_round(CheckState::Pending, &view.now.to_string());
+        round.ahead = Some(2);
+        assert_eq!(check_color(&round), gray());
+        view.checks.insert(1, round);
+        let text = card(&view).join("\n");
+        assert!(text.contains("claude · queued"), "{text}");
+        assert!(text.contains("check queue · 2 ahead"), "{text}");
+        assert!(!text.contains("checking"), "{text}");
+        let chinese = in_chinese(|| card(&view).join("\n"));
+        assert!(chinese.contains("claude · 排队中"), "{chinese}");
+        assert!(chinese.contains("排队校验 · 前面 2 项"), "{chinese}");
+
+        // Whoever accepts it waits as well. What an earlier run has found says nothing new.
+        view.agent_status.clear();
+        view.checks
+            .insert(1, check_round(CheckState::Failed, &view.now.to_string()));
+        view.acceptances_ahead.insert(1, 3);
+        let text = card(&view).join("\n");
+        assert!(text.contains("check queue · 3 ahead"), "{text}");
+        assert!(!text.contains("checks failed"), "{text}");
     }
 
     #[test]

@@ -563,6 +563,7 @@ mod tests {
                 }],
                 enforce: Enforce::Warn,
                 timeout_secs: Some(10),
+                max_running: None,
             },
             ..Config::default()
         };

@@ -550,6 +550,9 @@ pub struct BoardView {
     /// Latest check round per item id, open or finished. Only items in Review
     /// have one.
     pub checks: HashMap<i64, CheckRound>,
+    /// How many runs of checks come before the one that accepts an item, per item id, while
+    /// that waits for its turn in the Check Queue.
+    pub acceptances_ahead: HashMap<i64, u32>,
     /// Automatic Review per item id. Only items in Review have one; see
     /// [`Self::auto_review`].
     pub auto_reviews: HashMap<i64, AutoReview>,
@@ -1025,6 +1028,25 @@ impl BoardView {
         let checks =
             checks.filter(|round| matches!(round.state, CheckState::Pending | CheckState::Running));
         checks.map(|round| &round.requested_at)
+    }
+
+    /// How many runs of checks come before that of an item, if that waits for its turn.
+    pub fn checks_ahead(&self, item_id: i64) -> Option<u32> {
+        let round = self.checks.get(&item_id).and_then(|round| round.ahead);
+        round.or_else(|| self.acceptances_ahead.get(&item_id).copied())
+    }
+
+    /// What the human has to know about the checks of an item before they accept it, if these
+    /// run or wait for their turn.
+    pub fn open_checks(&self, item_id: i64) -> Option<&'static str> {
+        let round = self.checks.get(&item_id)?;
+        if round.ahead.is_some() {
+            Some("the checks are waiting for their turn; accept once they are done")
+        } else if round.state == CheckState::Running {
+            Some("the checks are running; accept once they are done")
+        } else {
+            None
+        }
     }
 
     /// Since when one of the agents of an item is Waiting for Approval in Review.

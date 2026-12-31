@@ -315,6 +315,7 @@ mod tests {
             undo: false,
             skip_herdr: true,
             accepting: None,
+            say_ahead: None,
         };
         let config = limits("in_progress = 1\nreview = 0\nmachines.air = 2");
         let here = "In Progress has 3 item(s); the WIP limit is 1";

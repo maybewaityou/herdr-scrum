@@ -449,7 +449,8 @@ mod tests {
         start.check_timeout_secs = 77;
         let settings = "[worktree]\nsetup = \"of all boards\"\nsetup_timeout_secs = 9\n\
                         [agent_args]\nclaude = [\"--yes\"]\n\
-                        [dod]\nitems = [{ text = \"here\" }]\nenforce = \"block\"\n";
+                        [dod]\nitems = [{ text = \"here\" }]\nenforce = \"block\"\n\
+                        max_running = 3\n";
         let of = |more: &str, start: &StartPayload| {
             let config: Config = toml::from_str(&format!("{settings}{more}")).expect("settings");
             config_for(&clones.store, &config, &clones.board, start).expect("read")
@@ -463,6 +464,11 @@ mod tests {
         assert_eq!(of_mac.agent_language.as_deref(), Some("zh"));
         assert_eq!(of_mac.dod_for(slug).items, start.definition_of_done);
         assert_eq!(of_mac.dod_for(slug).timeout_secs, Some(77));
+        assert_eq!(
+            of_mac.max_running_checks(),
+            Some(3),
+            "that of this computer"
+        );
         assert_eq!(of_mac.agent_args["claude"], ["--yes"]);
 
         for name in ["demo", "demo-2"] {

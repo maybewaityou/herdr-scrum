@@ -162,6 +162,7 @@ fn board(text: &str) -> BoardView {
         commit: None,
         note: some(text),
         finished_at: None,
+        ahead: None,
     };
     view.checks.insert(id, checks);
     view.dod.insert(id, dod(text));

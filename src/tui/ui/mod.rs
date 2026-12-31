@@ -13,7 +13,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState};
 
-use crate::domain::{CheckState, ReviewState};
+use crate::domain::ReviewState;
 use crate::service::PreparationStep;
 use crate::tui::app::{BoardView, Modal, PendingOperation, Target};
 
@@ -286,9 +286,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                     completion: item.and_then(|item| view.completions.get(&item.id)),
                     acceptance: item.map(|item| view.acceptance(item)).unwrap_or_default(),
                     dod: item.and_then(|item| view.dod.get(&item.id)),
-                    checks_running: item
-                        .and_then(|item| view.checks.get(&item.id))
-                        .is_some_and(|round| round.state == CheckState::Running),
+                    open_checks: item.and_then(|item| view.open_checks(item.id)),
                     uncheckable: view.done_uncheckable.as_deref(),
                 };
                 return draw_done_modal(frame, key, &evidence, &view.done_scroll, area);

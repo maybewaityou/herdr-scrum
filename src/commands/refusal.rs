@@ -129,6 +129,9 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         Refusal::ChecksRunning { .. } => "; wait for them or stop them there, \
              or pass --force to accept without them (recorded)"
             .to_string(),
+        Refusal::ChecksQueued { .. } => "; wait for them, \
+             or pass --force to accept without them (recorded)"
+            .to_string(),
         Refusal::BulkDone => "; move Review items one at a time, \
              or pass --force to skip the merge/cleanup gate"
             .to_string(),
