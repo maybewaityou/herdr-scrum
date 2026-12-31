@@ -14,7 +14,7 @@ use std::time::Duration;
 use jiff::SignedDuration;
 use serde_json::{Value, json};
 
-use crate::common::write_script;
+use crate::common::{PATIENCE, write_script};
 use crate::test_hub::{Fault, TestHub, code, contents};
 use crate::watch::Home;
 
@@ -309,7 +309,8 @@ fn a_hub_on_another_computer_is_reached_through_the_proxy_of_the_shell() {
         .output()
         .expect("run herdr-scrum");
     assert!(!output.status.success(), "{output:?}");
-    let name = asked_for.recv_timeout(Duration::from_secs(5));
+    // PATIENCE only keeps a proxy thread that never gets this far from hanging the test.
+    let name = asked_for.recv_timeout(PATIENCE);
     assert_eq!(name.as_deref(), Ok(&b"hub.example.com"[..]), "{output:?}");
 }
 

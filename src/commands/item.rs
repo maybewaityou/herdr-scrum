@@ -1064,7 +1064,7 @@ fn move_item(args: ItemMoveArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                     print_recorded(&item.key, &store.follow_ups_of_item(item.id)?);
                 }
             } else {
-                println!("{} moved to {}", item.key, item.status.label());
+                println!("{} moved to {}", item.key, item.column().label());
             }
         }
     }
@@ -1281,7 +1281,7 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);
     } else {
-        let (status, agent) = (outcome.item.status.label(), &outcome.agent);
+        let (status, agent) = (outcome.item.column().label(), &outcome.agent);
         match (&outcome.started, &outcome.machine) {
             (_, Some(machine)) => {
                 println!("{key} is {status} again; {machine} gets the reason and goes on with it");

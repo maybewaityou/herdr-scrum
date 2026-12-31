@@ -352,7 +352,7 @@ fn queue_in_tx(
             .filter(|item| item.archived_at.is_none())
             .ok_or_else(|| StoreError::ItemNotFound(key.clone()))?;
         if item.status != Status::Ready {
-            return Err(StoreError::ItemNotReady(item.status));
+            return Err(StoreError::ItemNotReady(item.column()));
         }
         guard_not_queued(tx, &item)?;
         guard_not_dispatched(tx, &item)?;

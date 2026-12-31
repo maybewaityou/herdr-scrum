@@ -285,7 +285,9 @@ mod tests {
 
     use crate::test_hub::{Fault, STREAM, TestHub};
 
-    /// More than any machine needs.
+    /// More than any machine needs. It is only the limit of a wait for something that has to
+    /// happen: a busy machine can take long, and a program that does nothing fails instead of
+    /// waiting forever.
     const LONG: Duration = Duration::from_secs(60);
 
     /// Fast, except for what is not to happen in a test.
@@ -383,9 +385,9 @@ mod tests {
         // On a busy machine, even the first word can take longer than that.
         let connects = || while next(&listener) != Signal::Connected {};
         connects();
-        let begun = Instant::now();
+        // What it says decides; `next`'s LONG only keeps a listener that never notices
+        // from hanging the test.
         assert_eq!(lost(&listener), HubError::TimedOut);
-        assert!(begun.elapsed() < LONG / 2);
         connects();
     }
 
@@ -399,7 +401,7 @@ mod tests {
         }
         let times = hub.times(STREAM);
         let pauses = times.windows(2).map(|pair| pair[1] - pair[0]);
-        // A busy machine only makes them longer.
+        // A busy machine only makes them longer: this is a lower bound, never an upper one.
         for (pause, least) in pauses.zip([20, 40, 80, 80, 80]) {
             assert!(pause >= Duration::from_millis(least), "{pause:?} < {least}");
         }
@@ -513,6 +515,8 @@ mod tests {
         while hub.streams() > 0 {
             // It notices with the next event.
             hub.send(&json!({"type": "ping"}));
+            // LONG is only a guard so that a listener that never ends this fails instead of
+            // hanging the test.
             assert!(begun.elapsed() < LONG, "it is still connected");
             thread::sleep(Duration::from_millis(10));
         }

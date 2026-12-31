@@ -4,6 +4,7 @@ use std::sync::mpsc::TryRecvError;
 
 use jiff::ZonedDateTime;
 
+use super::drafts::{self, FormDraft};
 use super::view::{ChatRole, PlannerPreview, PlannerView, SprintView};
 use super::{App, PlannerResult, PlannerTurn};
 use crate::service::{
@@ -112,6 +113,9 @@ impl App {
     pub(super) fn open_planner(&mut self) {
         self.view.planner_open = true;
         self.view.planner.scroll_back.set(0);
+        if let Some(FormDraft::Planner { text }) = self.saved_draft(drafts::planner_key()) {
+            self.view.planner.input = text;
+        }
         self.view
             .info(status_text!("sprint planner: describe requirements"));
     }
@@ -122,6 +126,7 @@ impl App {
         self.view.planner_open = false;
         self.view.planner.input.clear();
         self.view.planner_preview = None;
+        self.discard_draft(drafts::planner_key());
         self.view
             .info(status_text!("sprint planner closed · G to reopen"));
     }
@@ -131,6 +136,7 @@ impl App {
     pub(super) fn clear_planner(&mut self) {
         self.view.planner = PlannerView::default();
         self.view.planner_preview = None;
+        self.discard_draft(drafts::planner_key());
         self.view.planner.note(
             ChatRole::Info,
             status_text!("conversation cleared · new session"),
@@ -146,6 +152,7 @@ impl App {
             return;
         }
         self.view.planner.input.clear();
+        self.discard_draft(drafts::planner_key());
         self.view.planner.say(ChatRole::User, text.clone());
         self.view.planner.busy = true;
         self.spawn_planner_turn(text, PlannerTurn::Chat);

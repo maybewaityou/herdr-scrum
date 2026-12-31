@@ -841,6 +841,9 @@ pub fn fake_planner(dir: &Path, reply: &str) -> String {
 
 /// How long a test waits for something that has to happen. On a busy machine it can take
 /// many times as long as it usually does.
+///
+/// It only keeps a test that waits for something that never comes from hanging; what has to
+/// happen is judged by the order of events or by what the program says, not by how long it took.
 pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Have `hub run` wait an hour for its own next step, so that what a test means to see has
@@ -848,6 +851,27 @@ pub const PATIENCE: Duration = Duration::from_secs(60);
 /// Only a debug build reads this.
 pub fn without_own_steps(command: &mut Command) {
     command.env("HERDR_SCRUM_TEST_MINUTE_MS", "3600000");
+}
+
+/// Run a command that has to end and return its output, failing instead of waiting forever if
+/// it does not. `PATIENCE` only keeps a broken program from hanging the test; the test itself
+/// judges by what the command prints and changes. The output has to be piped.
+#[track_caller]
+pub fn output_within(mut command: Command, what: &str) -> Output {
+    command.stdin(Stdio::null());
+    let mut child = command.spawn().expect("start the command");
+    let begun = Instant::now();
+    loop {
+        if child.try_wait().expect("ask for its end").is_some() {
+            return child.wait_with_output().expect("its output");
+        }
+        if begun.elapsed() >= PATIENCE {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{what} did not end within {PATIENCE:?}");
+        }
+        sleep(Duration::from_millis(5));
+    }
 }
 
 /// Ask again and again until `done` says yes.

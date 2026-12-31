@@ -15,7 +15,9 @@ use crate::service::saved_progress;
 use crate::store::{Handling, StoreError};
 use crate::test_hub::Fault;
 
-/// More than any machine needs.
+/// More than any machine needs. It is only the limit of a wait for something that has to
+/// happen: a busy machine can take long, and a program that does nothing fails instead of
+/// waiting forever.
 const LONG: Duration = Duration::from_secs(60);
 
 /// It waits for what is going to happen, and does the next step at once.
@@ -64,12 +66,14 @@ fn only(left: &Left) -> &NotReady {
     item
 }
 
-/// Whether the work is said to be saved as of now.
-fn is_new(saved: Saved) -> bool {
+/// Whether the work is said to be saved as of this step that began at `not_before`. The
+/// program stores seconds, so a time up to a second before that still counts; a busy machine
+/// only makes the program's time later.
+fn is_new(saved: Saved, not_before: Timestamp) -> bool {
     let Saved::AsOf(at) = saved else {
         return false;
     };
-    Timestamp::now().duration_since(at).abs() < SignedDuration::from_mins(1)
+    at >= not_before - SignedDuration::from_secs(1)
 }
 
 /// Act as if everything that `mini` has told until now was sent an hour ago.
@@ -161,6 +165,7 @@ fn a_main_machine_that_is_offline_gets_the_newest_state_and_goes_on_later() {
     pair.hub.last_seen("mac", SignedDuration::from_mins(12));
 
     // It does not wait until the time is up.
+    let begun = Timestamp::now();
     let (left, said) = leave_with(&mut pair, PATIENT);
     let item = only(&left);
     assert!(
@@ -168,7 +173,7 @@ fn a_main_machine_that_is_offline_gets_the_newest_state_and_goes_on_later() {
         "{item:?}"
     );
     assert_eq!(item.told, Told::Sent);
-    assert!(is_new(item.saved), "{item:?}");
+    assert!(is_new(item.saved, begun), "{item:?}");
     assert_eq!((left.untold, said), (Vec::new(), Vec::new()));
     assert_eq!(payload(&pair)["last"], false);
 
@@ -194,6 +199,7 @@ fn a_hub_that_does_not_answer_is_not_waited_for_for_long() {
         hub: Duration::from_millis(50),
         ..PATIENT
     };
+    let begun = Timestamp::now();
     let (left, _) = leave_with(&mut pair, pace);
     let item = only(&left);
     let Why::NoHub(problem) = &item.why else {
@@ -221,11 +227,14 @@ fn a_hub_that_does_not_answer_is_not_waited_for_for_long() {
     // All of it was written down, and goes to the hub with the next step.
     pair.hub.fail(None);
     pair.mini.check_in().expect("send");
-    assert!(is_new(Saved::AsOf(
-        pair.mini.store.items_here().expect("list")[0]
-            .sent_as_of
-            .expect("sent")
-    )));
+    assert!(is_new(
+        Saved::AsOf(
+            pair.mini.store.items_here().expect("list")[0]
+                .sent_as_of
+                .expect("sent")
+        ),
+        begun
+    ));
     // What was said last counts, and the item stays where it is.
     hub::check_in(&mut pair.mac.store, &config_of_mac()).expect("receive");
     assert!(!is_away(&pair));
@@ -255,8 +264,9 @@ fn when_the_time_is_up_it_says_how_much_is_saved() {
         "HEAD~1",
     ]);
     pair.write("one", "2");
+    let begun = Timestamp::now();
     let (left, _) = leave_with(&mut pair, HASTY);
-    assert!(is_new(only(&left).saved), "{left:?}");
+    assert!(is_new(only(&left).saved, begun), "{left:?}");
     assert_eq!(payload(&pair)["commit"], commit);
     assert_eq!(payload(&pair)["changes_left_out"], true);
     let [problem] = &left.problems[..] else {
@@ -289,18 +299,14 @@ fn a_main_machine_that_has_just_gone_is_not_said_to_know_of_it() {
     for ahead in [0, 60, -60] {
         let mut pair = pair();
         pair.hub.set_clock_ahead(SignedDuration::from_mins(ahead));
-        let seen = |ago: i64| {
-            pair.hub.last_seen("mac", SignedDuration::from_secs(ago));
-            Timestamp::now() + SignedDuration::from_mins(ahead) - SignedDuration::from_secs(ago)
-        };
-        let gone_at = seen(90);
+        pair.hub.last_seen("mac", SignedDuration::from_secs(90));
+        let gone_at = pair.hub.last_seen_at("mac").expect("a time");
         let (left, _) = leave_with(&mut pair, HASTY);
         let item = only(&left);
         let Why::NotHeardOf(since) = item.why else {
             panic!("{ahead}: {item:?}");
         };
-        let off = since.duration_since(gone_at).abs();
-        assert!(off < SignedDuration::from_secs(1), "{ahead}: {off:#}");
+        assert_eq!(since, gone_at, "{ahead}");
         assert_eq!(
             (&item.told, item.why.as_str()),
             (&Told::Sent, "main_machine_offline")

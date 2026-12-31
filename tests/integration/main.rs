@@ -34,6 +34,7 @@ mod ended_session;
 mod excluded_machines;
 mod facilitator;
 mod finalize;
+mod finalizer_tests;
 mod focus;
 mod focus_elsewhere;
 mod follow_ups;

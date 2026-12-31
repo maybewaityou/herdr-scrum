@@ -194,7 +194,7 @@ fn guard_ready(item: &Item) -> Result<(), Refusal> {
         return Err(Refusal::StartArchived { key });
     }
     if item.status != Status::Ready {
-        let status = item.status;
+        let status = item.column();
         return Err(Refusal::StartOutsideReady { key, status });
     }
     Ok(())

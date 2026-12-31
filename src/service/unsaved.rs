@@ -4,7 +4,7 @@
 //! the text is saved. Until then the next edit of the same thing goes on from the file,
 //! also if herdr-scrum itself was gone before the editor was.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, TryLockError};
 use std::io::ErrorKind;
@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::command_path::{CommandPath, command_path};
 use super::file_lock::FileLock;
@@ -54,6 +55,69 @@ fn place(root: &Path, board: &Board, name: &str) -> (PathBuf, PathBuf) {
     let dir = root.join(format!("{}-{name}", file_stem(&board.slug, &['-', '_'])));
     let file = dir.join(format!("{name}.md"));
     (dir, file)
+}
+
+/// Where the input of the board's built-in forms is kept until it is submitted or
+/// discarded. One file per board, with the drafts by the name of their form.
+fn form_drafts_file(root: &Path, board: &Board) -> PathBuf {
+    let slug = file_stem(&board.slug, &['-', '_']);
+    root.join(format!("{slug}-draft.json"))
+}
+
+fn read_form_drafts(root: &Path, board: &Board) -> BTreeMap<String, Value> {
+    let path = form_drafts_file(root, board);
+    let text = fs::read_to_string(path).ok();
+    text.and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_form_drafts(
+    root: &Path,
+    board: &Board,
+    drafts: &BTreeMap<String, Value>,
+) -> anyhow::Result<()> {
+    let path = form_drafts_file(root, board);
+    if drafts.is_empty() {
+        return match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error).with_context(|| format!("delete {}", path.display())),
+        };
+    }
+    fs::create_dir_all(root).with_context(|| format!("create {}", root.display()))?;
+    let text = serde_json::to_string_pretty(drafts)?;
+    replace(&path, &text)
+}
+
+/// The draft of the form called `name` on this board, if there is one.
+pub fn load_form_draft(root: &Path, board: &Board, name: &str) -> Option<Value> {
+    read_form_drafts(root, board).remove(name)
+}
+
+/// Keep the draft of the form called `name` on this board, in place of an earlier one.
+pub fn save_form_draft(root: &Path, board: &Board, name: &str, draft: Value) -> anyhow::Result<()> {
+    let mut drafts = read_form_drafts(root, board);
+    drafts.insert(name.to_string(), draft);
+    write_form_drafts(root, board, &drafts)
+}
+
+/// The form called `name` was submitted or discarded, so its draft is gone.
+pub fn remove_form_draft(root: &Path, board: &Board, name: &str) -> anyhow::Result<()> {
+    let mut drafts = read_form_drafts(root, board);
+    if drafts.remove(name).is_some() {
+        write_form_drafts(root, board, &drafts)?;
+    }
+    Ok(())
+}
+
+/// The board is gone, and so are the drafts of its forms.
+pub fn delete_form_drafts(root: &Path, board: &Board) -> anyhow::Result<()> {
+    let path = form_drafts_file(root, board);
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("delete {}", path.display())),
+    }
 }
 
 /// A text that waits to be edited further.

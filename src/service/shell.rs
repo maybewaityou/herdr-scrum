@@ -192,7 +192,10 @@ mod tests {
     use crate::process::{assert_gone, pid_in, with_enough_time};
     use crate::test_script::write_script;
 
-    const LONG: Duration = Duration::from_secs(30);
+    /// More than any test command needs, and only the limit of a wait for something that has
+    /// to happen: a busy machine can take long, and a program that does nothing fails instead
+    /// of waiting forever.
+    const LONG: Duration = Duration::from_secs(120);
 
     #[test]
     fn a_command_gives_its_exit_code_and_both_streams_in_order() {
@@ -207,20 +210,22 @@ mod tests {
 
     #[test]
     fn a_timeout_ends_everything_the_command_started() {
-        let command = "echo begun; sleep 60 & echo $! >child; sleep 60; true";
-        let child = with_enough_time(|limit| {
+        let (child, dir) = with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
-            let started = Instant::now();
-            let run = run(command, dir.path(), limit, &mut io::sink()).expect("run");
+            let command = format!(
+                "echo begun; sleep 60 & echo $! >child; sleep 60; touch '{}'",
+                dir.path().join("finished").display()
+            );
+            let run = run(&command, dir.path(), limit, &mut io::sink()).expect("run");
 
             assert!(run.status.is_none());
-            assert!(started.elapsed() < limit + LONG, "it waited");
             let child = pid_in(&dir.path().join("child"))?;
             assert_eq!(run.output, "begun");
-            Some(child)
+            Some((child, dir))
         });
 
         assert_gone(child);
+        assert!(!dir.path().join("finished").exists(), "it was waited for");
     }
 
     #[test]
@@ -231,6 +236,7 @@ mod tests {
         assert!(run.status.is_some_and(|status| status.success()));
         assert_eq!(run.output, "started");
 
+        // LONG only keeps a process that was killed before it gets there from hanging the test.
         let deadline = Instant::now() + LONG;
         while !dir.path().join("late").exists() {
             assert!(Instant::now() < deadline, "it was killed");

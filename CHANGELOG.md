@@ -891,6 +891,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Ending the board with `kill PID` (SIGTERM) now restores the terminal and tidies up like `q`:
+  helpers and the pane are let go, and an open editor is told to end, so what it wrote is saved
+  or kept. What you typed into a built-in form is kept as a draft under `unsaved/` and restored
+  when the form opens again, also when the board ends with `q`, `Ctrl-C` or a lost terminal;
+  submitting or discarding the form removes it. Before, the signal killed it at once, without
+  restoring the terminal. When the board is stopped with SIGTSTP, it gives the terminal back to
+  the shell first, and when it comes back with `fg` (SIGCONT) it enters raw mode and its screen
+  again, redraws and uses the current terminal size; before, keys needed Enter and the screen
+  stayed as it was.
+- An item in Review whose agent is Waiting for Approval now shows as Blocked wherever its
+  status is printed, as on the board: in the unfinished items and feedback of `sprint
+  review`, the action items of `retro write`, the JSON of `export` (with the agent in
+  `waiting`), the messages of `item move`, `item rework`, `item start`, taking back and
+  other Machines, and the confirmations before archiving or returning to the Product
+  Backlog. Before, some of them still said Review.
+- A backup written while an agent was Waiting for Approval in Review no longer leaves an
+  open blocked period after restore. `report impediments` showed one that never ended,
+  because the history had the beginning of the wait without its end. Restore now ends a
+  wait that the backup left open, and backups from older versions still restore.
 - A reason why a Base Branch did not follow is shown on one line in `hub status`, its
   `--json` and the list of `M` on the board, even when a Git error has several lines.
   Temporary directory names that change from one attempt to the next are left out of the
@@ -931,6 +950,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   from following until somebody removed it by hand. Git now gets the time it needs to remove
   its locks after it was told to end, before it is killed; if it still has to be killed, its
   lock on the branch is removed.
+- If `git update-ref` still has to be killed while it updates a Base Branch, the `HEAD.lock` it
+  left and, in a repository that uses reftable references, `reftable/tables.list.lock` are
+  removed as well when Git confirmed that this update holds them. They also kept the checkout
+  and the branch locked until somebody removed them by hand. Locks of another process stay.
 - An agent that runs `item check` in the background and ends its turn until the checks are
   through no longer counts as stopped. The item went to Review as having no Completion Report
   and became your turn, and the Start Queue started another item in its place, until the agent
@@ -939,6 +962,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   to go on. An agent that exits meanwhile is still noticed at once, and one that is Waiting for
   Approval is still Blocked. A machine that works on an item for another one does not report such
   an agent as stopped either; the main machine needs no update for that.
+- A Finalizer that runs its tests in the background and ends its turn until they are through no
+  longer counts as stopped. It became your turn, and the merge queue went on with the next item,
+  so that one of the two had to be merged and tested again. Now the merge keeps its place while
+  the tests run, and the Finalizer has a minute to go on once they have ended or were killed. For
+  that, its brief has it run each test with the new `item finalize test KEY --token T --
+  COMMAND`; a running `item check` of the item counts as well. A Finalizer that is Waiting for
+  Approval or has exited still gives up its place at once. What a test leaves running, such as a
+  server, does not count, nor does a test after an hour. The database moves to schema v63. If
+  your agent may only run certain commands, allow it this one.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of
@@ -973,8 +1005,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   your own.
 - The next attempt to follow removes temporary directories `tmp_objdir-scrum-*` in `.git/objects`
   that killed attempts have left and that no process uses any more, instead of waiting for
-  `git gc` and losing the space of large Git LFS files. Directories in use and everything else
-  stay.
+  `git gc` and losing the space of large Git LFS files. A directory without a lock is removed
+  only once it is a day old, so one that an older version is still using or a process has just
+  made before locking it stays. Directories in use and everything else stay.
 - Once the branch has followed, the notes `scrum-half-written-*` and `scrum-interrupted-*` in the
   Git directories of its checkouts for other commits are removed. One for the commit that the
   branch is at stays while its files still differ.
