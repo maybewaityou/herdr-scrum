@@ -115,6 +115,7 @@ fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     overlay.hub = view.hub.clone();
     overlay.events = view.events.clone();
     overlay.agent_status = view.agent_status.clone();
+    overlay.agent_kinds = view.agent_kinds.clone();
     overlay.reviews = view.reviews.clone();
     overlay.finalizes = view.finalizes.clone();
     overlay.checks = view.checks.clone();

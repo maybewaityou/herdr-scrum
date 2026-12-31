@@ -391,6 +391,19 @@ fn difficulty_mark(difficulty: Option<Difficulty>) -> Option<&'static str> {
     }
 }
 
+/// What stands before the name of an agent of this `kind`. It is one cell wide in every font,
+/// unlike the logos, and none of the other marks of a card.
+fn agent_mark(kind: &str) -> &'static str {
+    match kind {
+        "claude" => "✳ ",
+        "codex" => "⬡ ",
+        "pi" => "π ",
+        "omp" => "Ω ",
+        "gemini" | "agy" => "✦ ",
+        _ => "◇ ",
+    }
+}
+
 /// Such as `▲ hard`, for where there is room to say what the mark of a card means.
 fn difficulty_label(difficulty: Difficulty) -> String {
     let name = tr(difficulty.as_str());

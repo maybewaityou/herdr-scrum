@@ -6,9 +6,10 @@ pub use sqlite::{
     HandOver, Handling, IncomingReport, ItemDependency, ItemEdit, ItemElsewhere, ItemFilter,
     ItemHere, ItemTiming, KnownProgress, NewAgentLink, NewFinalize, NewJoin, NewMerge,
     NewQueuedStart, NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere, OpenRework,
-    ProgressElsewhere, REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt, ReceivedRework, RecordedReport,
-    ReorderTarget, RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter,
-    StartAt, Starting, Store, StoreError, TakeOver, Told, Unmerged, WentOn, WorkGoesOn,
+    ProgressElsewhere, REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt, ReceivedRework, RecordedAgent,
+    RecordedReport, ReorderTarget, RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit,
+    SprintFilter, StartAt, Starting, Store, StoreError, TakeOver, Told, Unmerged, WentOn,
+    WorkGoesOn,
 };
 #[cfg(test)]
 pub use sqlite::{

@@ -1108,6 +1108,7 @@ mod tests {
                 board_id: board.id,
                 key: &item.key,
                 reviewer_agent: "review-s-1",
+                agent_kind: "claude",
                 reviewer_pane: None,
                 reviewer_workspace: None,
                 reviewer_tab: None,
@@ -1366,6 +1367,7 @@ mod tests {
                     tab_id: None,
                     pane_id: "w12:p2",
                     agent_name: "scrum-s-1-2",
+                    kind: "codex",
                 };
                 let before = store.get_item(board.id, &item.key).unwrap().unwrap();
                 let late = store.rework_item(board.id, &item.key, rework, Some(agent));
@@ -1546,6 +1548,7 @@ mod tests {
             board_id: board.id,
             key: &item.key,
             reviewer_agent: "review-s-1",
+            agent_kind: "claude",
             reviewer_pane: None,
             reviewer_workspace: None,
             reviewer_tab: None,

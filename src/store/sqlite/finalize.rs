@@ -1029,6 +1029,7 @@ mod tests {
                 board_id: board.id,
                 key: &item.key,
                 reviewer_agent: "review-s-1",
+                agent_kind: "claude",
                 reviewer_pane: None,
                 reviewer_workspace: None,
                 reviewer_tab: None,

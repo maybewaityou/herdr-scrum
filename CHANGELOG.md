@@ -533,6 +533,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
   database moves to schema v51.
+- Cards in In Progress, Blocked and Review name the kind of agent that works on the item, with a
+  mark of its own, and what it is doing, such as `✳ claude · working`. The colour stands for the
+  status. The kind is recorded when the agent is started, so it stays after the pane is closed
+  and is there on other machines that show the board; for an item at another machine it is the one
+  that you dispatched it with. For agents that were linked by hand or started before the update, it
+  is what Herdr says. While a review goes on, its line names the reviewing agent, such as `π pi ·
+  reviewing`. The details name the kind as well.
 - A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
   on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
   them in the background, and only again once the branch or its Base Branch has moved.
@@ -627,9 +634,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Cards in the TUI take fewer lines and are easier to scan. The first line has the key,
   the marks, the points and the priority, in a shorter form if the column is narrow. The
   title follows, indented, on at most two lines; a longer one ends in `…`. Chinese titles
-  fill a line before they go on to the next. The agent has a line with its status, such
-  as `● working`; its name is only in the details now. What needs you (`⚠`) comes right
-  below the title, `⚠ not ready` included, and long lines are aligned when they wrap.
+  fill a line before they go on to the next. The agent has a line with its status; its
+  name is only in the details now. What needs you (`⚠`) comes right below the title,
+  `⚠ not ready` included, and long lines are aligned when they wrap.
 - The Done column of the TUI has the items completed last on top, and so has Done in the
   swimlanes. It went by priority and rank, so a finished item could end up far below. `[`
   and `]` do not reorder Done any more and say why. `item list` and `item rank` are as before.
