@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use super::dto::{
     Agent, AgentList, AgentResult, Pane, PaneInfo, PaneLayout, PaneLayoutInfo, PaneList, PaneMove,
-    PaneMoveInfo, Plugin, PluginList, PluginPaneOpened, TabCreated, WorkspaceCreated,
-    WorkspaceList, WorktreeCreated, WorktreeList,
+    PaneMoveInfo, PaneProcess, PaneProcessInfo, Plugin, PluginList, PluginPaneOpened, TabCreated,
+    TabList, WorkspaceCreated, WorkspaceList, WorktreeCreated, WorktreeList,
 };
 use crate::config;
 use crate::process::output_within;
@@ -53,6 +53,25 @@ fn takes_long(args: &[&str]) -> bool {
             | (Some("worktree"), Some("create" | "open"))
             | (Some("plugin"), Some("pane"))
     )
+}
+
+/// What the workspace of a worktree is grouped with. Herdr takes one or the other.
+#[derive(Debug, Clone, Copy)]
+pub enum WorktreeParent<'a> {
+    /// The first workspace of the repository in this directory. Without any, Herdr opens one
+    /// that is called like the directory.
+    Repository(&'a Path),
+    /// This one, which has to be in the repository.
+    Workspace(&'a str),
+}
+
+impl WorktreeParent<'_> {
+    fn args(&self) -> [String; 2] {
+        match self {
+            Self::Repository(cwd) => ["--cwd".to_string(), cwd.to_string_lossy().into_owned()],
+            Self::Workspace(id) => ["--workspace".to_string(), id.to_string()],
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -177,10 +196,21 @@ impl Herdr {
         ])
     }
 
-    /// List the Git worktrees known for the repository at `cwd`.
+    pub fn tabs(&self, workspace_id: &str) -> Result<TabList, HerdrError> {
+        self.run_json(&["tab", "list", "--workspace", workspace_id])
+    }
+
+    /// List the Git worktrees known for the repository at `cwd`. The source is the first
+    /// workspace of that repository, if it has any.
     pub fn worktree_list(&self, cwd: &Path) -> Result<WorktreeList, HerdrError> {
         let cwd = cwd.to_string_lossy().to_string();
         self.run_json(&["worktree", "list", "--cwd", &cwd])
+    }
+
+    /// The same for the repository that a workspace is in. The source is that workspace, unless
+    /// it is the one of a linked worktree. Refused if it is in no repository.
+    pub fn worktree_list_of(&self, workspace_id: &str) -> Result<WorktreeList, HerdrError> {
+        self.run_json(&["worktree", "list", "--workspace", workspace_id])
     }
 
     /// Create a worktree checkout and open it as a Herdr workspace.
@@ -189,13 +219,13 @@ impl Herdr {
     /// creating a new branch from `HEAD`.
     pub fn worktree_create(
         &self,
-        cwd: &Path,
+        parent: WorktreeParent<'_>,
         branch: &str,
         base: Option<&str>,
         label: &str,
     ) -> Result<WorktreeCreated, HerdrError> {
-        let cwd = cwd.to_string_lossy().to_string();
-        let mut args = vec!["worktree", "create", "--cwd", &cwd, "--branch", branch];
+        let [option, parent] = parent.args();
+        let mut args = vec!["worktree", "create", &option, &parent, "--branch", branch];
         if let Some(base) = base {
             args.extend(["--base", base]);
         }
@@ -203,20 +233,21 @@ impl Herdr {
         self.run_json(&args)
     }
 
-    /// Open an existing worktree checkout as a workspace.
+    /// Open an existing worktree checkout as a workspace. If it has one, this only gives that
+    /// the new label, and returns its first tab, whatever goes on in there.
     pub fn worktree_open(
         &self,
-        cwd: &Path,
+        parent: WorktreeParent<'_>,
         path: &str,
         label: &str,
         focus: bool,
     ) -> Result<WorktreeCreated, HerdrError> {
-        let cwd = cwd.to_string_lossy().to_string();
+        let [option, parent] = parent.args();
         self.run_json(&[
             "worktree",
             "open",
-            "--cwd",
-            &cwd,
+            &option,
+            &parent,
             "--path",
             path,
             "--label",
@@ -335,6 +366,23 @@ impl Herdr {
     pub fn pane(&self, pane_id: &str) -> Result<Pane, HerdrError> {
         let info: PaneInfo = self.run_json(&["pane", "get", pane_id])?;
         Ok(info.pane)
+    }
+
+    /// What runs in the foreground of a pane.
+    pub fn pane_process(&self, pane_id: &str) -> Result<PaneProcess, HerdrError> {
+        let info: PaneProcessInfo = self.run_json(&["pane", "process-info", "--pane", pane_id])?;
+        Ok(info.process_info)
+    }
+
+    /// The last `lines` lines in a pane as plain text.
+    pub fn pane_read(&self, pane_id: &str, lines: u32) -> Result<String, HerdrError> {
+        let lines = lines.to_string();
+        self.run_text(
+            &[
+                "pane", "read", pane_id, "--source", "recent", "--lines", &lines,
+            ],
+            self.read_timeout,
+        )
     }
 
     /// The panes of the tab that `pane_id` is in.

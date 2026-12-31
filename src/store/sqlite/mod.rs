@@ -102,6 +102,16 @@ pub use self::test_support::{
 /// How long to wait for another process that holds the database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The tab of a finished step of an item, which nobody uses any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedTab {
+    /// What the tab was opened for.
+    pub id: i64,
+    pub item_id: i64,
+    pub workspace_id: Option<String>,
+    pub tab_id: String,
+}
+
 pub struct Store {
     conn: Connection,
     path: Option<PathBuf>,

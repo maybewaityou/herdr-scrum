@@ -1052,7 +1052,8 @@ impl<'a> Conductor<'a> {
     ) -> anyhow::Result<String> {
         let (dir, _) = checkout_dir_ready(self.board, self.config, item)?;
         let label = format!("{} · {what}", item_label(item));
-        let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
+        let mode = self.config.workspace_mode_for(&self.board.slug);
+        let target = create_side_tab(self.store, herdr, self.board, item, mode, &dir, &label)?;
         if let Some(old) = &review.tab_id
             && self.store.auto_review_tab_is_here(review.id)?
         {

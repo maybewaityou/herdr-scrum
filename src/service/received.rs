@@ -145,10 +145,13 @@ fn go_on(
     let opened = start_queue::repository(board)
         .map_err(anyhow::Error::from)
         .and_then(|repo| {
-            start_queue::open_tab(store, herdr, board, &item, queued, repo).with_context(|| {
-                let session = session_name(&config::socket_path().to_string_lossy());
-                format!("cannot open a tab in the Herdr session {session}")
-            })
+            let mode = WorkspaceMode::Worktree;
+            start_queue::open_tab(store, herdr, board, &item, mode, queued, repo).with_context(
+                || {
+                    let session = session_name(&config::socket_path().to_string_lossy());
+                    format!("cannot open a tab in the Herdr session {session}")
+                },
+            )
         });
     if let Err(error) = opened {
         store.clear_queued_start_tab(queued.id)?;

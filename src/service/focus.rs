@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::boot::waiting_agent;
 use super::sessions::has_ended;
 use super::start::{item_label, worktree_branch};
+use super::workspaces::{OPENING_LIMIT, hold_workspaces, repository_workspace};
 use crate::config::session_name;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
@@ -60,6 +61,9 @@ pub enum FocusError {
 
     #[error(transparent)]
     Herdr(#[from] HerdrError),
+
+    #[error("{0:#}")]
+    Other(#[from] anyhow::Error),
 }
 
 impl From<Nowhere> for FocusError {
@@ -240,7 +244,7 @@ fn away(item: &Item, dispatch: Dispatch) -> Nowhere {
 /// workspace it was in, or else the item's worktree, reopened if necessary. If its Herdr
 /// session has ended, only the worktree is left.
 pub fn focus_item(
-    store: &Store,
+    store: &mut Store,
     herdr: &Herdr,
     board: &Board,
     key: &str,
@@ -307,7 +311,7 @@ pub fn focus_item(
             return focused(Place::Workspace(workspace.clone()));
         }
         if let Some(repo) = &board.repo_root {
-            herdr.worktree_open(Path::new(repo), &worktree.path, &item_label(&item), true)?;
+            reopen(store, herdr, board, &item, Path::new(repo), &worktree.path)?;
             return focused(Place::Worktree(worktree.path.clone()));
         }
     }
@@ -317,6 +321,22 @@ pub fn focus_item(
         return Err(Nowhere::SessionEnded { key, session }.into());
     }
     Err(nowhere(store, &item, &seat)?.into())
+}
+
+/// Open the workspace of an item's worktree again, and take the human there.
+fn reopen(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    repo: &Path,
+    path: &str,
+) -> anyhow::Result<()> {
+    let _opening = hold_workspaces(repo, OPENING_LIMIT)?;
+    let listed = herdr.worktree_list(repo)?;
+    let place = repository_workspace(store, herdr, board, repo, &listed)?;
+    herdr.worktree_open(place.parent(repo), path, &item_label(item), true)?;
+    Ok(())
 }
 
 /// `false` when what should have the focus no longer exists.

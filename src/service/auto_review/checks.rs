@@ -237,7 +237,8 @@ fn open(
     }
 
     let label = format!("{} · checks", item_label(item));
-    let target = create_side_tab(store, herdr, board, item, &dir, &label)?;
+    let mode = config.workspace_mode_for(&board.slug);
+    let target = create_side_tab(store, herdr, board, item, mode, &dir, &label)?;
     store.set_check_tab(round.id, &target.workspace_id, target.tab_id.as_deref())?;
     tab::run(
         herdr,

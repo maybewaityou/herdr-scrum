@@ -1411,8 +1411,8 @@ pub(super) fn read_text_file(path: &str) -> anyhow::Result<String> {
 }
 
 fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (store, board) = look_up_own_board(ctx)?;
-    let focused = focus_item(&store, &Herdr::new(), &board, &args.key)?;
+    let (mut store, board) = look_up_own_board(ctx)?;
+    let focused = focus_item(&mut store, &Herdr::new(), &board, &args.key)?;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&focused)?);
