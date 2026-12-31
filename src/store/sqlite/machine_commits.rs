@@ -6,6 +6,7 @@ use super::base_branches::is_told_of_sent_base;
 use super::error::StoreError;
 use super::messages::Handling;
 use super::{Store, now_rfc3339};
+use crate::domain::NotFollowed;
 
 impl Handling<'_> {
     /// Whether this computer is the Main Machine of the board that the Hub calls this.
@@ -16,19 +17,30 @@ impl Handling<'_> {
         Ok(stmt.exists([hub_board_id])?)
     }
 
-    /// Record which commits a Machine has of a board, instead of what it has said before.
+    /// Record which commits a Machine has of a board, and why its branch did not follow, if it
+    /// did not, instead of what it has said before.
     pub fn record_commits(
         &self,
         hub_board_id: &str,
         machine_id: &str,
         commits: &[String],
+        not_followed: Option<&NotFollowed>,
     ) -> Result<(), StoreError> {
         let commits = serde_json::to_string(commits)?;
-        is_told_of_sent_base(&self.0, hub_board_id, machine_id, &commits)?;
+        let code = not_followed.map(|it| it.code.as_str());
+        is_told_of_sent_base(&self.0, hub_board_id, machine_id, &commits, code)?;
+        let not_followed = not_followed.map(serde_json::to_string).transpose()?;
         self.0.execute(
-            "INSERT OR REPLACE INTO machine_commits (hub_board_id, machine_id, commits, at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![hub_board_id, machine_id, commits, now_rfc3339()],
+            "INSERT OR REPLACE INTO machine_commits
+               (hub_board_id, machine_id, commits, not_followed, at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                hub_board_id,
+                machine_id,
+                commits,
+                not_followed,
+                now_rfc3339()
+            ],
         )?;
         Ok(())
     }

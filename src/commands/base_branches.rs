@@ -11,6 +11,7 @@ use crate::config::Config;
 use crate::domain::{JoinedBoard, SharedBoard};
 use crate::service::base_branches::{
     BaseElsewhere, BaseHere, Busy, Followed, Place, PlaceState, base_elsewhere, base_here, follow,
+    not_followed_report, not_followed_text,
 };
 use crate::service::follow::{FastForward, Reason};
 use crate::store::Store;
@@ -110,6 +111,9 @@ pub(super) fn lines_elsewhere(store: &Store, board: &SharedBoard, config: &Confi
         branch, machines, ..
     } = &base;
     let line = |(machine, place): &(String, Place)| {
+        if let Some(report) = not_followed_report(place, machine, branch) {
+            return report.to_string();
+        }
         let text = match (place.state, place.has_arrived) {
             (PlaceState::UpToDate, _) => "up to date".to_string(),
             (PlaceState::Behind(behind), false) => format!("{} behind", count(behind)),
@@ -155,17 +159,32 @@ pub(super) fn json_elsewhere(store: &Store, board: &SharedBoard, config: &Config
         }
     };
     let machine = |(machine, place): &(String, Place)| {
-        let (state, behind) = match place.state {
-            PlaceState::UpToDate => ("up_to_date", Some(0)),
-            PlaceState::Behind(behind) => ("behind", Some(behind)),
-            PlaceState::OwnCommits => ("own_commits", None),
-            PlaceState::Rewritten(behind) => ("rewritten", Some(behind)),
+        let state = match place.state {
+            PlaceState::UpToDate => "up_to_date",
+            PlaceState::Behind(_) => "behind",
+            PlaceState::OwnCommits => "own_commits",
+            PlaceState::Rewritten(_) => "rewritten",
         };
+        let not_followed = place.not_followed.as_ref().map(|it| {
+            let text = not_followed_text(it, machine);
+            let branch = if it.branch.is_empty() {
+                &base.branch
+            } else {
+                &it.branch
+            };
+            json!({
+                "branch": branch,
+                "code": it.code,
+                "reason": it.reason,
+                "advice": text.advice.to_string(),
+            })
+        });
         json!({
             "machine": machine,
             "state": state,
-            "behind": behind,
+            "behind": place.behind,
             "has_arrived": place.has_arrived,
+            "not_followed": not_followed,
         })
     };
     json!({

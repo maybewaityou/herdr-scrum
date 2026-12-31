@@ -689,9 +689,12 @@ fn an_item_of_an_ended_session_is_found_by_its_worktree() {
     let play = Session::play(&board);
     // The Worktrees of a repository are the same in every session. The workspaces are not.
     let state = board.temp.path().join("play.log.state");
+    let worktree = board.temp.path().join("wt");
+    fs::create_dir_all(&worktree).expect("mkdir");
+    let worktree = worktree.to_str().expect("UTF-8");
     let worktree_is_open_in = |workspace: Value| {
         let worktree = json!({
-            "path": "/wt", "branch": "scrum/demo/s-1", "label": "S-1",
+            "path": worktree, "branch": "scrum/demo/s-1", "label": "S-1",
             "open_workspace_id": workspace, "is_linked_worktree": true,
         });
         let listed = format!("{worktree},");
@@ -707,10 +710,13 @@ fn an_item_of_an_ended_session_is_found_by_its_worktree() {
         let focused: Value = serde_json::from_str(said).expect("json");
         json!([focused["place"], focused["target"]])
     };
-    assert_eq!(place(&play.ok(&focus)), json!(["worktree", "/wt"]));
+    assert_eq!(place(&play.ok(&focus)), json!(["worktree", worktree]));
     let opened = shown(&play);
     assert_eq!(opened.len(), 1, "{opened:?}");
-    assert!(opened[0].contains(" --path /wt "), "{opened:?}");
+    assert!(
+        opened[0].contains(&format!(" --path {worktree} ")),
+        "{opened:?}"
+    );
 
     worktree_is_open_in(json!("w5"));
     assert_eq!(place(&play.ok(&focus)), json!(["workspace", "w5"]));
