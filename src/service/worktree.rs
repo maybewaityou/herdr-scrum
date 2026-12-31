@@ -118,14 +118,25 @@ pub(super) enum BranchCheckout {
 
 pub(super) fn branch_checkout(repo: &Path, branch: &str) -> BranchCheckout {
     let listing = worktree_listing(repo).unwrap_or_default();
-    let listed = find_worktree_path(&listing, branch);
+    checkout_in(&listing, repo, branch, || local_branch_exists(repo, branch))
+}
+
+/// [`branch_checkout`] for whoever has the `listing` of the worktrees already, and says whether
+/// the branch `exists`.
+pub(super) fn checkout_in(
+    listing: &str,
+    repo: &Path,
+    branch: &str,
+    exists: impl FnOnce() -> bool,
+) -> BranchCheckout {
+    let listed = find_worktree_path(listing, branch);
     if let Some(path) = listed.clone().filter(|path| path.is_dir()) {
         return BranchCheckout::Worktree(path);
     }
-    if main_checkout_branch(&listing).as_deref() == Some(branch) {
+    if main_checkout_branch(listing).as_deref() == Some(branch) {
         return BranchCheckout::Main;
     }
-    if !local_branch_exists(repo, branch) {
+    if !exists() {
         return BranchCheckout::NoBranch;
     }
     BranchCheckout::Missing {
@@ -223,9 +234,19 @@ pub(super) fn started_base_branch(
     item: &Item,
     configured: Option<&str>,
 ) -> anyhow::Result<String> {
+    started_base_branch_or(repo, item, configured, || current_branch(repo))
+}
+
+/// [`started_base_branch`] for whoever knows the `current` branch of the main checkout already.
+pub(super) fn started_base_branch_or(
+    repo: &Path,
+    item: &Item,
+    configured: Option<&str>,
+    current: impl FnOnce() -> Option<String>,
+) -> anyhow::Result<String> {
     match &item.base_branch {
         Some(recorded) => Ok(recorded.clone()),
-        None => configured_or_current_branch(repo, configured),
+        None => configured_branch_or(repo, configured, current),
     }
 }
 
@@ -233,14 +254,25 @@ pub(super) fn configured_or_current_branch(
     repo: &Path,
     configured: Option<&str>,
 ) -> anyhow::Result<String> {
+    configured_branch_or(repo, configured, || current_branch(repo))
+}
+
+fn configured_branch_or(
+    repo: &Path,
+    configured: Option<&str>,
+    current: impl FnOnce() -> Option<String>,
+) -> anyhow::Result<String> {
     if let Some(configured) = configured {
         return Ok(configured.to_string());
     }
-    let current = worktree_listing(repo).and_then(|listing| main_checkout_branch(&listing));
     let no_branch = || Refusal::NoBaseBranch {
         repo: repo.display().to_string(),
     };
-    Ok(current.ok_or_else(no_branch)?)
+    Ok(current().ok_or_else(no_branch)?)
+}
+
+fn current_branch(repo: &Path) -> Option<String> {
+    main_checkout_branch(&worktree_listing(repo)?)
 }
 
 pub(super) fn local_branch_exists(repo: &Path, branch: &str) -> bool {
@@ -255,7 +287,7 @@ pub(super) fn local_branch_exists(repo: &Path, branch: &str) -> bool {
 }
 
 /// What `git worktree list` says, or `None` if Git failed.
-fn worktree_listing(repo: &Path) -> Option<String> {
+pub(super) fn worktree_listing(repo: &Path) -> Option<String> {
     let list = || {
         let output = git(repo, &["worktree", "list", "--porcelain"]).ok()?;
         Some(String::from_utf8_lossy(&output).into_owned())
@@ -314,7 +346,7 @@ pub(super) fn main_checkout(checkout: &Path) -> Option<PathBuf> {
 
 /// The branch of the main checkout, which `git worktree list` puts first.
 /// `None` when its HEAD is detached.
-fn main_checkout_branch(listing: &str) -> Option<String> {
+pub(super) fn main_checkout_branch(listing: &str) -> Option<String> {
     listing
         .lines()
         .take_while(|line| !line.trim().is_empty())
