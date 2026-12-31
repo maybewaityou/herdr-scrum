@@ -1560,13 +1560,15 @@ none comes. `--json` prints the fields of `joined_boards`; that of `boards leave
 `was_joined`.
 
 A joined board is read-only. Commands that read it, and `boards`, get the newest copy first, also
-with `--json`. The first one in two and a half minutes can take 3 seconds longer for that; there is
-no need to run it twice. On stderr they print a `note:` with one of these:
+with `--json`. Each waits until the main machine has confirmed that copy, about 2 seconds and never
+more than 3, so read several items with one `item list` rather than with many commands. On stderr
+they print a `note:` with one of these:
 
-- `up to date: nothing has changed there since TIME`: you see what is on the main machine, except
-  for changes of the last two seconds.
+- `up to date: nothing has changed there since TIME`: you see every change on the main machine from
+  before the command.
 - `only as of TIME`, followed by a `warning:` that says why there may be newer changes, such as
-  `mac has been offline for 5m` or that the hub cannot be reached. The command still succeeds.
+  `mac has been offline for 5m` or that the hub cannot be reached. The command still succeeds. If
+  it says that the main machine may be busy, run the command again when that matters.
 
 `boards` has no note: it says `up to date` or `only as of TIME` for each of these boards, and
 prints the warning. Commands that change something fail and name the main machine.

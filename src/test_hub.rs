@@ -82,6 +82,10 @@ struct State {
     cleans_up: bool,
     /// Whether it is from before Replaced Copies were kept.
     deletes_replaced: bool,
+    /// Whether it is from before Main Machines confirmed their copies.
+    knows_no_times: bool,
+    /// Whether Main Machines cannot learn its time from the list of the boards.
+    hides_time: bool,
     fault: Option<Fault>,
     faults: VecDeque<Fault>,
     /// For the next requests for one procedure, after that many others.
@@ -94,6 +98,8 @@ struct State {
     streams: Vec<EventStream>,
     /// Do not say which machines have one.
     hides_live: bool,
+    /// The ids of those that are said to have one in any case.
+    live: Vec<String>,
     /// How many streams there have been.
     opened: usize,
     /// Do what the next request for this procedure asks for, but do not answer.
@@ -177,10 +183,20 @@ impl Board {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Copy {
     pub at: Timestamp,
+    /// The Main Machine has read the board after this. `None` if it has not said so.
+    pub as_of: Option<Timestamp>,
     /// The SHA-256 of the file.
     pub file: String,
     pub payload: String,
     pub signature: String,
+}
+
+impl Copy {
+    /// Since when it is known to be the newest. After the clock was set back, a time in the future
+    /// says nothing any more.
+    fn known_as_of(&self, now: Timestamp) -> Option<Timestamp> {
+        self.as_of.filter(|at| *at <= now)
+    }
 }
 
 /// A message, as the machine has sent it.
@@ -422,6 +438,18 @@ impl TestHub {
         self.state().deletes_replaced = true;
     }
 
+    /// Act like a version from before Main Machines confirmed their copies: say nothing of
+    /// `serverTime`, `asOf` and `askedAt`, and do not know `boards.confirmCopy`.
+    pub fn forget_times_of_copies(&self) {
+        self.state().knows_no_times = true;
+    }
+
+    /// Act as if all Main Machines were from before that. They ignore `serverTime`, so it is the
+    /// same as if they did not get it.
+    pub fn have_old_main_machines(&self) {
+        self.state().hides_time = true;
+    }
+
     /// Act as if all copies that are replaced by now had been for as long as they are kept.
     pub fn let_replaced_copies_expire(&self) {
         for board in &mut self.state().boards {
@@ -638,6 +666,16 @@ impl TestHub {
     /// Answer like an older version, which does not say who has an event stream.
     pub fn hide_live(&self, hides: bool) {
         self.state().hides_live = hides;
+    }
+
+    /// Say that this machine has an event stream although nothing listens there, or stop that.
+    pub fn pretend_live(&self, name: &str, is_live: bool) {
+        let id = self.machine_id(name);
+        let mut state = self.state();
+        state.live.retain(|live| *live != id);
+        if is_live {
+            state.live.push(id);
+        }
     }
 
     /// Act as if this machine had last been heard from so long ago.
@@ -1059,7 +1097,8 @@ fn answer(state: &mut State, request: &Request) -> Result<Value, Refusal> {
                     "programVersion": machine.program_version,
                     "lastSeenAt": machine.last_seen_at.map(|at| at.to_string()),
                     "online": machine.last_seen_at.is_some_and(online),
-                    "live": streams.any(|open| open.machine_id == machine.id),
+                    "live": streams.any(|open| open.machine_id == machine.id)
+                        || state.live.contains(&machine.id),
                     "boardIds": boards_of(&state.boards, &machine.id),
                 });
                 if state.hides_live {
@@ -1128,6 +1167,22 @@ fn boards_of(boards: &[Board], machine: &str) -> Vec<String> {
     boards.map(|board| board.id.clone()).collect()
 }
 
+/// The `asOf` that a Main Machine sends, if there is one. The time of the Hub is `now`.
+fn as_of(input: &Value, now: Timestamp) -> Result<Option<Timestamp>, Refusal> {
+    let bad = || Refusal(400, "BAD_REQUEST", Value::Null);
+    let Some(text) = input.get("asOf") else {
+        return Ok(None);
+    };
+    let at: Timestamp = text
+        .as_str()
+        .and_then(|it| it.parse().ok())
+        .ok_or_else(bad)?;
+    if at > now {
+        return Err(bad());
+    }
+    Ok(Some(at))
+}
+
 fn answer_about_boards(
     state: &mut State,
     request: &Request,
@@ -1140,7 +1195,7 @@ fn answer_about_boards(
     let is_first = state.machines.iter().any(|m| m.is_first && m.id == caller);
     if request.procedure == "boards.list" {
         let boards = state.boards.iter().map(|board| {
-            json!({
+            let mut data = json!({
                 "boardId": board.id,
                 "slug": board.slug,
                 "name": board.name,
@@ -1148,9 +1203,16 @@ fn answer_about_boards(
                 "mainMachineId": board.main,
                 "machineIds": board.joined,
                 "copyWanted": board.is_wanted(now),
-            })
+            });
+            if !state.knows_no_times && !state.hides_time {
+                data["serverTime"] = json!(now.to_string());
+            }
+            data
         });
         return Ok(boards.collect());
+    }
+    if request.procedure == "boards.confirmCopy" && state.knows_no_times {
+        return Err(Refusal(404, "NOT_FOUND", Value::Null));
     }
     if request.procedure == "boards.share" {
         let [slug, name, root_commit] = [text("slug")?, text("name")?, text("rootCommit")?];
@@ -1230,14 +1292,32 @@ fn answer_about_boards(
             state.wanted(index);
             let board = &state.boards[index];
             let copy = board.copies.last().map(|copy| {
-                json!({
+                let mut data = json!({
                     "file": copy.file,
                     "size": board.files[&copy.file].size,
                     "payload": copy.payload,
                     "signature": copy.signature,
-                })
+                });
+                if !state.knows_no_times {
+                    data["asOf"] = json!(copy.known_as_of(now).map(|at| at.to_string()));
+                    data["askedAt"] = json!(now.to_string());
+                }
+                data
             });
             Ok(copy.unwrap_or(Value::Null))
+        }
+        "boards.confirmCopy" if !is_main => refused(403, "NOT_MAIN_MACHINE"),
+        "boards.confirmCopy" => {
+            let file = text("file")?;
+            let as_of = as_of(input, now)?.ok_or_else(bad)?;
+            match board.copies.last_mut() {
+                Some(copy) if copy.file == file => {
+                    // One that comes late has no effect.
+                    copy.as_of = copy.known_as_of(now).max(Some(as_of));
+                    Ok(Value::Null)
+                }
+                _ => refused(409, "NOT_CURRENT_COPY"),
+            }
         }
         "boards.setCopy" if !is_main => refused(403, "NOT_MAIN_MACHINE"),
         "boards.setCopy" => {
@@ -1245,8 +1325,13 @@ fn answer_about_boards(
                 board.files.clear();
                 board.replaced.clear();
             }
+            let as_of = match state.knows_no_times {
+                true => None,
+                false => as_of(input, now)?,
+            };
             let copy = Copy {
                 at: now,
+                as_of,
                 file: text("file")?,
                 payload: text("payload")?,
                 signature: text("signature")?,
@@ -1261,6 +1346,17 @@ fn answer_about_boards(
             let file = board.files.get(&copy.file);
             if file.is_none_or(|file| !file.missing().is_empty()) {
                 return refused(412, "FILE_INCOMPLETE");
+            }
+            let last = board.copies.last();
+            if let Some(last) = last.filter(|last| {
+                let known = last.known_as_of(now);
+                copy.as_of.is_some() && copy.as_of < known
+            }) {
+                // It was sent again, or it is late and would bring back what is over.
+                return match last.file == copy.file {
+                    true => Ok(Value::Null),
+                    false => refused(409, "NOT_CURRENT_COPY"),
+                };
             }
             // What was said about the ones before stays for the tests.
             let before = board.copies.last().map(|copy| copy.file.clone());
