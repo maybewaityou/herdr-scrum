@@ -103,7 +103,8 @@ max_running = 1
 已经有这么多份在运行时,后来的先排队,先来后到:
 
 - 整台电脑只有一个队列,所有看板的校验都在里面:Agent 或你运行的 `item check`、自动审核运行的,以及接受工作项时还要补做的。每台电脑用自己的设置,[别的机器](machines.zh-CN.md#在另一台机器上启动工作项)交给它的工作项也一样。`doctor` 会显示上限。
-- 排队时卡片显示「排队校验 · 前面 2 项」,详情也写在排队校验、前面几项,`item show` 写 `queued to be checked · 2 ahead`。正在运行的也算在前面。工作项留在原来的列,等校验的 Agent [不算停下](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。
+- 排队时卡片显示「排队校验 · 前面 2 项」,详情也写在排队校验、前面几项,`item show` 写 `queued to be checked · 2 ahead`。正在运行的也算在前面。接受工作项时还要补做校验而在队列里等,也是这样:`item show` 在 `dod checks` 下面同样写明,`item show --json` 把前面的份数写在 `acceptance_ahead`(不在等时为 `null`),`check_round.ahead` 只管校验轮次。工作项留在原来的列,等校验的 Agent [不算停下](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。
+- `max_running` 大于 1 时,等同一个检出目录的校验不占名额,等待期间别的目录里的校验可以先进来。共用一个检出的工作项(`shared` 和 `per-item` 模式)仍然依次使用它,其他情况下还是先来后到。`worktree` 模式里每个工作项有自己的检出,所以没有变化。
 - 排队的时间不算进 `timeout_secs`。
 - 按 Ctrl-C,或者排队、校验的进程被杀时,后面的马上接上。重新开始的排到最后,所以给 Agent 工具设的超时要把排队的时间也算进去。
 - 在当前提交上已经全部通过的,不用排队。

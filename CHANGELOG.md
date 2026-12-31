@@ -18,6 +18,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   The card, the details and `item show` say `preparing ahead` or that it waits for the first item,
   and `--json` has `prepared_ahead`. It is off by default, a board can have its own value, and
   merges still go one at a time. The database moves to schema v64.
+- A column of the board can be expanded with `z`, or by a double click on its title or where
+  it has no card: the board then shows only it and its two neighbours, which keep the width
+  of a column, while it takes the rest, and the line above the columns names the hidden
+  columns with their item counts. `h`/`l` and the arrow keys move to the next column and
+  expand it, `Esc` restores all columns after the marks and the filter, and `y`, the filter
+  or an item that changes status expands the column of the card it selects. The expanded
+  column belongs to the open board and is not saved; `[keys] toggle_expand = "..."` changes
+  the key.
 - `hub status` on the main machine, and `hub status --json`, now say why the Base Branch of
   another machine did not follow: which machine, which branch, how far behind it is, the reason
   and what to do there. The machine sends the reason and a code in `has` (`not_followed`)
@@ -901,6 +909,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `item show` and `item show --json` now say how many runs come first while an item waits in
+  the Check Queue to be accepted, also when it has no pending Check Round: `dod checks: queued
+  to be checked (2 ahead)` and `acceptance_ahead` (`null` when it does not wait), as the card
+  and the details already showed.
+- With `[dod] max_running` of 2 or more, a run that waits for a checkout directory that
+  another run uses no longer takes a place in the Check Queue: runs in other directories can
+  go on before it, items that share a checkout still take turns on it, and the order is
+  otherwise first come, first served. `worktree` mode, a limit of 1 and no limit work as
+  before.
 - Ending the board with `kill PID` (SIGTERM) now restores the terminal and tidies up like `q`:
   helpers and the pane are let go, and an open editor is told to end, so what it wrote is saved
   or kept. What you typed into a built-in form is kept as a draft under `unsaved/` and restored

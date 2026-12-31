@@ -1,5 +1,5 @@
-//! The mouse: a click selects what is under the pointer, a double click does what Enter does
-//! there, and the wheel scrolls what is under the pointer.
+//! The mouse: a click selects what is under the pointer, a double click opens the card or
+//! expands the column there, and the wheel scrolls what is under the pointer.
 //!
 //! Neither the wheel nor a single click is a key. They leave the result of the last action on
 //! the screen, and the wheel also leaves the question whether to discard what was entered.
@@ -167,7 +167,10 @@ impl App {
     fn double_click(&mut self, target: Target) -> bool {
         let key = match (target, self.view.active_modal()) {
             // Not for the card that is selected there: the pointer is somewhere else.
-            (Target::Column(_), _) => return false,
+            (Target::Column(column), _) => {
+                self.view.toggle_expand_column(column);
+                return true;
+            }
             (Target::Card(..), _) => {
                 // While a filter is typed, the first Enter only ends that.
                 self.view.filter_mode = false;
@@ -511,6 +514,34 @@ mod tests {
             cells_of(&self.app, Target::Card(column, row), over(column).0)
         }
 
+        /// Every cell on the screen that hits `target`.
+        fn cells(&self, target: Target) -> Vec<(u16, u16)> {
+            let _ = cells_of(&self.app, target, 0);
+            let targets = self.app.view.targets.borrow();
+            let mut cells = Vec::new();
+            for y in 0..SCREEN.height {
+                for x in 0..SCREEN.width {
+                    if targets.at(x, y) == Some(target) {
+                        cells.push((x, y));
+                    }
+                }
+            }
+            cells
+        }
+
+        /// A cell at row `y` that hits `target`.
+        fn at(&self, target: Target, y: u16) -> (u16, u16) {
+            let cells = self.cells(target);
+            let cell = cells.into_iter().find(|(_, row)| *row == y);
+            cell.unwrap_or_else(|| panic!("no {target:?} at row {y}"))
+        }
+
+        /// The visible columns, by their places in `view.columns()`.
+        fn visible(&self) -> Vec<usize> {
+            let columns = self.app.view.visible_columns();
+            columns.into_iter().map(|(index, _)| index).collect()
+        }
+
         /// The key of the item whose details are open, which is the only overlay then.
         fn opened(&self) -> Option<&str> {
             let detail = self.app.view.item_detail.as_ref();
@@ -851,14 +882,138 @@ mod tests {
     }
 
     #[test]
-    fn two_clicks_beside_the_cards_open_nothing() {
+    fn two_clicks_beside_the_cards_expand_and_restore_the_column() {
         let mut desk = Desk::new(3);
-        for (place, start) in [(title(DONE), 0), (blank(DONE), 1000), (title(READY), 2000)] {
-            for time in [0, 100, 200, 300] {
-                desk.click(place, start + time);
-                assert_eq!(desk.app.view.active_modal(), None);
-            }
-        }
+        let review = Target::Column(REVIEW);
+        let at = desk.at(review, 3);
+        assert!(desk.click(at, 0), "the first click selects the column");
+        assert_eq!(desk.selected().0, REVIEW);
+        assert_eq!(desk.app.view.expanded_column(), None);
+        assert!(desk.click(at, 100), "the second click expands it");
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+        assert_eq!(desk.visible(), [3, 4, 5]);
+        assert_eq!(desk.app.view.active_modal(), None);
+
+        // Two more clicks restore all columns.
+        desk.click(desk.at(review, 3), 1000);
+        desk.click(desk.at(review, 3), 1100);
+        assert_eq!(desk.app.view.expanded_column(), None);
+        assert_eq!(desk.visible(), [0, 1, 2, 3, 4, 5]);
+
+        // The blank place below the cards does the same.
+        let done = Target::Column(DONE);
+        let at = desk.at(done, 30);
+        desk.click(at, 2000);
+        desk.click(at, 2100);
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+        assert_eq!(desk.visible(), [3, 4, 5]);
+
+        // A click on the next column moves there; the next one expands it.
+        let review = desk.at(Target::Column(REVIEW), 3);
+        desk.click(review, 3000);
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+        desk.click(review, 3100);
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+        assert_eq!(desk.app.view.active_modal(), None);
+    }
+
+    #[test]
+    fn a_card_next_to_an_expanded_column_opens_and_selects_without_changing_it() {
+        let mut desk = Desk::new(3);
+        // Review is expanded: Blocked, Review and Done are on the screen.
+        let at = desk.at(Target::Column(REVIEW), 3);
+        desk.click(at, 0);
+        desk.click(at, 100);
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+
+        // One click on a card of the neighbour only selects it.
+        let review_widths = desk.app.view.visible_columns();
+        let card = desk.cells(Target::Card(DONE, 1))[0];
+        assert!(desk.click(card, 1000));
+        assert_eq!(desk.selected(), (DONE, 1));
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+        assert_eq!(desk.app.view.visible_columns(), review_widths);
+        // The card is still where the hand clicked.
+        assert!(desk.cells(Target::Card(DONE, 1)).contains(&card));
+        let key = desk.selected_key().to_string();
+
+        // A double click on it opens its details, and the column stays expanded.
+        desk.click(card, 2000);
+        assert_eq!(desk.opened(), None);
+        desk.click(card, 2100);
+        assert_eq!(desk.opened(), Some(key.as_str()));
+        desk.press(KeyCode::Esc);
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Review))
+        );
+    }
+
+    #[test]
+    fn clicks_and_the_wheel_act_on_the_column_under_the_pointer_while_one_is_expanded() {
+        let mut desk = Desk::new(3);
+        let at = desk.at(Target::Column(DONE), 3);
+        desk.click(at, 0);
+        desk.click(at, 100);
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+        assert_eq!(desk.visible(), [3, 4, 5]);
+        assert_eq!(desk.selected(), (DONE, 0));
+
+        // The wheel over the expanded column scrolls it.
+        assert!(desk.mouse(ScrollDown, (100, 20), 1000));
+        assert_eq!(desk.selected(), (DONE, 1));
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+
+        // Over the neighbour it moves the selection there, and keeps the expansion.
+        assert!(desk.mouse(ScrollDown, (40, 20), 2000));
+        assert_eq!(desk.selected().0, REVIEW);
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+        assert_eq!(desk.visible(), [3, 4, 5]);
+
+        // A card of the neighbour comes under the pointer and is selected.
+        let card = desk.cells(Target::Card(REVIEW, 2))[0];
+        assert!(desk.click(card, 3000));
+        assert_eq!(desk.selected(), (REVIEW, 2));
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+
+        // So is the frame of the expanded column.
+        let card = desk.cells(Target::Card(DONE, 3))[0];
+        assert!(desk.click(card, 4000));
+        assert_eq!(desk.selected(), (DONE, 3));
+        assert_eq!(
+            desk.app.view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
     }
 
     #[test]
