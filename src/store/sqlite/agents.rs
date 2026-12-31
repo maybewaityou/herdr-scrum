@@ -521,7 +521,7 @@ impl Store {
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
         if item.status != Status::Ready {
-            return Err(StoreError::ItemNotReady(item.status));
+            return Err(StoreError::ItemNotReady(item.column()));
         }
         ensure_transition(item.status, Status::InProgress)?;
         guard_not_dispatched(&tx, &item)?;

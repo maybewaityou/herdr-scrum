@@ -4,7 +4,7 @@ use anyhow::Context;
 
 use crate::cli::{ExportArgs, ExportFormat};
 use crate::commands::context::{Ctx, look_up_board};
-use crate::domain::{Board, Difficulty, Item, Sprint, Status};
+use crate::domain::{Board, Difficulty, Item, ShownItem, Sprint, Status};
 use crate::store::{ItemFilter, SprintFilter};
 
 pub fn run(args: ExportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
@@ -42,10 +42,11 @@ pub fn run(args: ExportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             } else {
                 None
             };
+            let shown: Vec<ShownItem> = items.iter().map(ShownItem).collect();
             let mut payload = serde_json::json!({
                 "board": board,
                 "sprint": sprint,
-                "items": items,
+                "items": shown,
             });
             if let Some(events) = events {
                 payload["events"] = serde_json::to_value(events)?;

@@ -437,7 +437,9 @@ items are marked on [TUI cards](board.md#cards) and in the details panel; `item 
 ## Export and import
 
 `export` renders the board as Markdown, JSON, CSV or HTML; `--out` writes a
-file. `--include-events` adds the event history to JSON exports.
+file. `--include-events` adds the event history to JSON exports. An item's status is
+that of its [column](working-with-agents.md#when-an-agent-waits-for-you-in-review), as
+on the board; JSON names the waiting agent in `waiting`.
 
 `import markdown` reads unchecked `- [ ]` / `* [ ]` bullets into backlog items. `import
 github` uses `gh issue list` (install `gh` and run `gh auth login`); open issues become
@@ -454,7 +456,10 @@ events and the follow-ups; `--out` writes a file. `restore` inserts a backup int
 fresh board named by `--as-slug`; the slug must not already exist. `--repo-root`
 overrides the saved repository path, and `--dry-run` validates and prints counts without
 writing. Herdr workspace/pane/tab/agent links are **not** restored — run `item start`
-again after restoring.
+again after restoring. A backup written while an agent was [Waiting for
+Approval](working-with-agents.md#when-an-agent-waits-for-you-in-review) in Review does not
+keep the wait: restore ends it at that moment, so `report impediments` does not show an
+open block. Backups from older versions restore as before.
 
 Automatic backups are written by `sync` (including `--watch`) and when the TUI
 starts, when `[backup] dir` is set and the interval has elapsed. Files are
