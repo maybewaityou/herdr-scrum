@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::common::{
     fake_herdr, herdr_scrum, list_agent, list_agents, output_within, scrum_json,
-    scrum_json_with_fake, wait_until, write_config, write_script,
+    scrum_json_with_fake, wait_until, while_test_runs, write_config, write_script,
 };
 
 const AGENT: &str = "dev";
@@ -146,11 +146,12 @@ impl Board {
             format!(
                 "#!/bin/sh\nreply=$('{}' \"$@\") || exit 1\n\
                  if [ \"$1 $2\" = '{call}' ]; then\n\
-                 touch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\nfi\n\
+                 touch '{}'\nwhile [ ! -e '{}' ] && {test_runs}; do sleep 0.05; done\nfi\n\
                  printf '%s\\n' \"$reply\"\n",
                 self.herdr.display(),
                 answered.display(),
-                go.display()
+                go.display(),
+                test_runs = while_test_runs(self.temp.path()),
             ),
         );
         let child = command

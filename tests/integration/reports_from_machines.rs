@@ -260,6 +260,7 @@ pub fn tab(home: &Home, command: &str) -> Command {
         .current_dir(home.path("demo"))
         .env_clear()
         .env("HOME", home.temp.path())
+        .env("FAKE_HERDR_TEST_PID", std::process::id().to_string())
         .env("HERDR_SOCKET_PATH", "/sessions/work/herdr.sock")
         .env(
             "PATH",
@@ -411,9 +412,13 @@ fn what_did_not_pass_on_the_other_machine_is_checked_here() {
 
 #[test]
 fn reports_that_come_together_do_not_hold_up_each_other() {
-    let config = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n\
-                  [worktree]\nsetup = 'while [ -e slow ] && [ ! -e \"$HOME/go\" ]; do sleep 0.05; done'\n";
-    let machines = Machines::new(3, config);
+    let tests = std::process::id();
+    let config = format!(
+        "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n\
+         [worktree]\nsetup = 'while [ -e slow ] && [ ! -e \"$HOME/go\" ] && \
+         kill -0 {tests} 2>/dev/null; do sleep 0.05; done'\n"
+    );
+    let machines = Machines::new(3, &config);
     let mac = &machines.mac;
     for (at, file) in [(1, "slow"), (2, "second"), (3, "third")] {
         machines.commit(at, file);
@@ -460,9 +465,12 @@ fn reports_that_come_together_do_not_hold_up_each_other() {
 
 #[test]
 fn a_report_gets_through_whatever_is_interrupted() {
-    let config = "[worktree]\nsetup = 'echo setup >> \"$HOME/ran\"; \
-                  while [ ! -e \"$HOME/go\" ]; do sleep 0.05; done'\n";
-    let machines = Machines::new(1, config);
+    let tests = std::process::id();
+    let config = format!(
+        "[worktree]\nsetup = 'echo setup >> \"$HOME/ran\"; \
+         while [ ! -e \"$HOME/go\" ] && kill -0 {tests} 2>/dev/null; do sleep 0.05; done'\n"
+    );
+    let machines = Machines::new(1, &config);
     let Machines { hub, mac, mini, .. } = &machines;
     let commit = machines.commit(1, "work");
     hub.fail(Some(Fault::Disconnect));

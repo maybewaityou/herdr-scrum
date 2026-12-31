@@ -15,11 +15,16 @@ use crate::common::{list_agent, list_agents, output_within, wait_until};
 const REFUSED: &str = "only In Progress and Review items can be checked";
 
 /// One check that goes on while `hold` exists.
-const SLOW: &str = r#"
+fn slow() -> String {
+    let tests = std::process::id();
+    format!(
+        r#"
 [dod]
-items = [{ text = "tests pass", check = """
-echo begin >> ../ran; while test -f ../hold; do sleep 0.02; done; echo end >> ../ran""" }]
-"#;
+items = [{{ text = "tests pass", check = """
+echo begin >> ../ran; while test -f ../hold && kill -0 {tests} 2>/dev/null; do sleep 0.02; done; echo end >> ../ran""" }}]
+"#
+    )
+}
 
 /// S-1 in progress with a check that goes on until [`Slow::end`].
 struct Slow {
@@ -33,12 +38,12 @@ impl Slow {
     }
 
     fn started_with(options: &[&str]) -> Self {
-        Self::started_on(Board::new(&format!("{AUTO}{SLOW}")), None, options)
+        Self::started_on(Board::new(&format!("{AUTO}{}", slow())), None, options)
     }
 
     /// The agent of S-1 has started them in the background and is still at work.
     fn by_the_agent(config: &str) -> Self {
-        let board = Board::new(&format!("{config}{SLOW}"));
+        let board = Board::new(&format!("{config}{}", slow()));
         list_agent(&board.log, "dev", PANE, "working");
         Self::started_on(board, Some(PANE), &[])
     }
@@ -446,7 +451,7 @@ fn it_does_not_matter_that_a_human_has_started_the_checks() {
 /// They were about what the agent had reported. Nobody waits for them any more.
 #[test]
 fn checks_of_an_automatic_review_excuse_no_agent_that_has_the_item_back() {
-    let board = Board::new(&format!("{AUTO}{SLOW}"));
+    let board = Board::new(&format!("{AUTO}{}", slow()));
     fs::write(board.temp.path().join("hold"), "").expect("hold the check");
     board.report();
     let mut tab = board.tab();

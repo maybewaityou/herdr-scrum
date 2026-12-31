@@ -4,7 +4,7 @@ use anyhow::Context;
 
 use crate::cli::{FollowUpArgs, FollowUpCommand, FollowUpDecideArgs, FollowUpListArgs};
 use crate::commands::context::{Ctx, look_up_board, resolve_board};
-use crate::domain::{FollowUp, FollowUpState, NewItem, Wording, hanging};
+use crate::domain::{FollowUp, FollowUpState, NewItem, ShownItem, Wording, hanging};
 use crate::service::file_follow_up;
 use crate::store::{Store, StoreError};
 
@@ -49,7 +49,7 @@ fn file(args: FollowUpDecideArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let board = resolve_board(&mut store, ctx)?.board;
     let item = file_follow_up(&mut store, &board, args.id)?;
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&item)?);
+        println!("{}", serde_json::to_string_pretty(&ShownItem(&item))?);
     } else {
         println!("{} added to the Product Backlog: {}", item.key, item.title);
     }

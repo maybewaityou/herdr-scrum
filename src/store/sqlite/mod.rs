@@ -12,6 +12,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 use crate::store::migrations;
 
+mod agent_tests;
 mod agents;
 mod auto_review;
 mod base_branches;
@@ -27,7 +28,6 @@ mod error;
 mod events;
 mod facilitator;
 mod finalize;
-mod finalizer_tests;
 mod finished_elsewhere;
 mod focus_requests;
 mod follow_ups;
@@ -71,6 +71,7 @@ mod waiting;
 #[cfg(test)]
 mod test_support;
 
+pub use self::agent_tests::Tester;
 pub use self::agents::{AgentStateUpdate, AgentSyncChange, RecordedAgent};
 pub use self::auto_review::{FirstStep, NextStep, TakeOver, Unmerged};
 pub use self::completion::{IncomingReport, NewReport, RecordedReport};
