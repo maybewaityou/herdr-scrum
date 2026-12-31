@@ -891,6 +891,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   Definition of Ready and Definition of Done, Automatic Review, notifications, the Merge
   Queue, the Start Queue and handing an item back to its agent. Paths, commands and
   errors from elsewhere stay as they are; the CLI and `--json` keep their English text.
+- The board's own warnings when an agent starts, when an item is dispatched to another
+  machine or when work from another machine is taken in are in Chinese with
+  `[ui] locale = "zh"` too: falling back from worktree mode, files not copied during
+  preparation, other work kept on this computer, a branch that was rewritten, the Hub
+  not having the Dispatch yet, nothing listening for the answer or the Hub, and failures
+  in `sync` and `review finish`. Text quoted from Git, Herdr, the Hub or the system stays
+  as it is; the CLI and `--json` keep their English text.
 - The wheel no longer leaves the column. Fingers on a trackpad never move quite straight, and
   what went sideways changed the column, like `h` and `l`. The wheel now scrolls the column
   under the pointer instead of the current one, or the Details panel, and stops at the ends;
