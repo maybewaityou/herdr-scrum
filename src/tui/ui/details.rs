@@ -642,7 +642,7 @@ fn stage_text(view: &BoardView, item: &Item) -> Option<String> {
     let passed = format!("{}/{}", stages.passed(now), stages.total());
     Some(fill(
         "{} · next: {}",
-        &[&passed, tr(stages.next(now).label())],
+        &[passed.as_str(), tr(stages.next(now).label())],
     ))
 }
 
