@@ -1037,6 +1037,9 @@ pub struct FinalizeConfig {
     pub base_branch: Option<String>,
     /// Arguments for the `git merge` into the base branch. Default: `["--no-ff"]`.
     pub merge_args: Option<Vec<String>>,
+    /// Whether the next item of the Merge Queue is Prepared Ahead: merged and tested on top of
+    /// the one that is still being merged. Default: `false`.
+    pub prepare_ahead: Option<bool>,
 }
 
 /// The finalize policy in effect for one board.
@@ -1048,6 +1051,7 @@ pub struct FinalizeSettings {
     /// means the source checkout's current one.
     pub base_branch: Option<String>,
     pub merge_args: Vec<String>,
+    pub prepare_ahead: bool,
 }
 
 /// A setting with surrounding blanks removed; blank counts as unset.
@@ -1510,6 +1514,10 @@ impl Config {
                 .or_else(|| self.finalize.merge_args.clone())
                 .filter(|args| !args.is_empty())
                 .unwrap_or_else(|| vec!["--no-ff".to_string()]),
+            prepare_ahead: board
+                .and_then(|board| board.prepare_ahead)
+                .or(self.finalize.prepare_ahead)
+                .unwrap_or(false),
         }
     }
 
@@ -2492,12 +2500,14 @@ mod tests {
             agent = "claude"
             base_branch = "main"
             merge_args = ["--no-ff", "--log"]
+            prepare_ahead = true
 
             [boards.docs.review]
             auto_done = false
 
             [boards.docs.finalize]
             merge_args = ["--ff-only"]
+            prepare_ahead = false
 
             [boards.quiet.review]
             agent = "pi"
@@ -2515,6 +2525,7 @@ mod tests {
         assert_eq!(docs.agent.as_deref(), Some("claude"));
         assert_eq!(docs.base_branch.as_deref(), Some("main"));
         assert_eq!(docs.merge_args, vec!["--ff-only"]);
+        assert!(!docs.prepare_ahead, "a board can turn it off again");
 
         let quiet = config.review_for("quiet");
         assert_eq!(quiet.agent, "pi");
@@ -2526,6 +2537,7 @@ mod tests {
         let other = config.finalize_for("other");
         assert_eq!(other.agent.as_deref(), Some("claude"));
         assert_eq!(other.merge_args, vec!["--no-ff", "--log"]);
+        assert!(other.prepare_ahead);
     }
 
     #[test]
@@ -2545,6 +2557,7 @@ mod tests {
         assert!(defaults.agent.is_none());
         assert!(defaults.base_branch.is_none());
         assert_eq!(defaults.merge_args, vec!["--no-ff"]);
+        assert!(!defaults.prepare_ahead);
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");

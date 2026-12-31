@@ -12,15 +12,15 @@ use crate::domain::ItemKind;
 use crate::domain::dispatch::{Base, Dispatch};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AgentRole, AgentWait, AutoReview, AutoReviewStep, Board, CheckRound, CheckState, Destination,
-    EntryVerdict, FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink, Item,
-    ItemFinalize, ItemReview, JoinedBoard, NewItem, QueueChoice, QueuedStart, ReviewState,
-    Shortage, Sprint, SprintProgress, SprintState, StartState, Status, UnmergedWork,
+    AgentRole, AgentWait, AheadState, AutoReview, AutoReviewStep, Board, CheckRound, CheckState,
+    Destination, EntryVerdict, FinalizeState, FollowUp, FollowUpSource, FollowUpState, HubLink,
+    Item, ItemFinalize, ItemReview, JoinedBoard, NewItem, PreparedAhead, QueueChoice, QueuedStart,
+    ReviewState, Shortage, Sprint, SprintProgress, SprintState, StartState, Status, UnmergedWork,
 };
 use crate::service::live_connection::{LiveState, LiveStatus};
 use crate::service::retro::build_retro;
 use crate::service::{BoardOverview, Changes, JoinedOverview};
-use crate::store::Store;
+use crate::store::{CycleTime, Store};
 use crate::tui::app::{
     BoardView, JoinedView, ListedBoard, PlannedOutcome, PlannedStart, RetroView,
 };
@@ -116,6 +116,15 @@ pub(super) fn let_pass(view: &mut BoardView, minutes: i64) {
     view.now = "2026-12-26T12:00:00Z".parse().expect("a time");
     let since: Timestamp = view.now - SignedDuration::from_mins(minutes);
     view.status_since = view.items.iter().map(|item| (item.id, since)).collect();
+}
+
+/// A Done item that was In Progress for `minutes`, completed at 12:00 UTC on 2026-12-26.
+pub(super) fn cycle(minutes: i64) -> CycleTime {
+    let finished: Timestamp = "2026-12-26T12:00:00Z".parse().expect("a time");
+    CycleTime {
+        started_at: finished - SignedDuration::from_mins(minutes),
+        finished_at: finished,
+    }
 }
 
 pub(super) fn auto_review(item_id: i64, step: AutoReviewStep) -> AutoReview {
@@ -220,6 +229,7 @@ pub(super) fn pending_finalize(item_id: i64) -> ItemFinalize {
         briefed_at: None,
         state: FinalizeState::Pending,
         ahead: None,
+        prepared_ahead: None,
         opened_at: None,
         due_at: None,
         chosen_agent: None,
@@ -248,6 +258,20 @@ pub(super) fn queued_finalize(item_id: i64, ahead: u32) -> ItemFinalize {
         state: FinalizeState::Queued,
         ahead: Some(ahead),
         ..pending_finalize(item_id)
+    }
+}
+
+/// The next item of the Merge Queue, which is Prepared Ahead on top of S-9.
+pub(super) fn prepared_ahead(item_id: i64, state: AheadState) -> ItemFinalize {
+    ItemFinalize {
+        prepared_ahead: Some(Box::new(PreparedAhead {
+            state,
+            after: "S-9".to_string(),
+            started_at: "2026-12-10T00:00:00Z".to_string(),
+            agent: Some("finalize-s-1".to_string()),
+            note: None,
+        })),
+        ..queued_finalize(item_id, 1)
     }
 }
 

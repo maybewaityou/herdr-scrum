@@ -207,13 +207,14 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 [finalize]
 # agent = "claude"        # 不设置:Done 立即生效;设置:先测试/合并/清理再 Done
 # merge_args = ["--no-ff"] # 默认;用于合并到基础分支的 `git merge`
+# prepare_ahead = true     # 默认 false;见「提前准备下一项」
 ```
 
 `merge_args` 不影响冲突的解决方式,因为冲突由 Agent 事先在工作项分支上解决。`--squash` 和 `--no-commit` 不可用:工作项分支必须真正合并。
 
 `item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示「排队合并」/ `finalizing` / `finalize failed` /「⚠ 需要你处理」。
 
-收尾 Agent 优先在工作项自己的专用工作区(per-item / worktree 模式)中新建标签页;若该工作区是共享的或已经关闭,则使用看板的共享工作区。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾 Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
+有 worktree 的工作项,审核 Agent、校验和收尾 Agent 都在[它自己的工作区](working-with-agents.zh-CN.md#每个工作项一个工作区)里新建标签页;你关掉了它,就重新打开。`per-item` 模式下,校验和收尾 Agent 在实现 Agent 的工作区里;它已经关闭时,使用看板的共享工作区。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾 Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。
 
 ### 一次只合并一项
 
@@ -226,6 +227,24 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 - 收尾 Agent 启动失败时,工作项留在 Review,历史里写明原因,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),后面的一项接着开始。
 - 不需要打开看板;关掉 Herdr 或重启电脑也不会改变队列。结束一次合并的命令会接着启动下一项,在工作项旁边的 Herdr 标签页里进行,做完自动关闭。收尾 Agent 的沙箱让这个命令访问不到 Herdr 时,由下一次同步来做。
 - 不同的看板互不等待。没有分支要合并的工作项(`shared` 和 `per-item` 模式)不用排队。有几个 Herdr 会话时,见[工作项在哪个会话里合并](working-with-agents.zh-CN.md#多个-herdr-会话)。
+
+### 提前准备下一项
+
+工作项扎堆时,一次合并的时间几乎都花在编译和测试上。打开这个设置后,下一项把原本只能等待的时间用起来:
+
+```toml
+[finalize]
+prepare_ahead = true  # 默认 false;每个看板可以有自己的值
+```
+
+一项合并开始测试后,第二个收尾 Agent 就把下一项和前一项的提交合在一起,测试合并后的结果。前一项合并成功,而且基础分支没有别的新提交时,下一项紧接着合并,不再编译和测试。最后的合并仍然一次一项,顺序不变;同时只提前准备一项。
+
+- 卡片、详情和 `item show` 写明进度:先是「提前准备」,准备好以后是「已提前准备好 · 等 S-1 合并」(命令行里是 `preparing ahead` 和 `prepared ahead · waits until S-1 is merged`)。`--json` 里这一轮的 `state` 仍然是 `queued`,`prepared_ahead` 里有进度 `state`(`starting`、`preparing`、`ready` 或 `failed`)、排在它前面的工作项 `after` 和 `agent`。
+- 前一项失败、被取消或退回,或者基础分支有了别的提交时,准备的结果作废,下一项照常合并,和没有这个设置时一样。历史里写明原因(`prepared_ahead_void`)。
+- 前一项的提交不会进入下一项的分支:准备在单独的检出目录里进行,它在工作项的 worktree 旁边,名字里有 `-ahead-`。工作项的分支和 worktree 一直是你接受时的样子。这个检出目录不再需要时会被删除。
+- 准备时出现的冲突或测试失败,只在前一项合并成功以后才算数,因为问题可能出在前一项。在那以前不会通知你;收尾 Agent 停下或者有问题要问时也一样,轮到这一项时才需要你处理。
+- `auto_done` 接受的工作项,轮到时照样[再检查一次](#自动接受automatic-acceptance)。你退回、移走或取消排队的工作项,会停止准备。
+- 代价是同时有两份编译和测试,新的检出目录要从头编译,而且收尾 Agent 用掉的 token 可能白费。这个检出目录和 worktree 一样[准备](working-with-agents.zh-CN.md#准备-worktree)。
 
 ### 工作项的分支
 

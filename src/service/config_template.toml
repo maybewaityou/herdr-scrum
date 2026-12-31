@@ -46,3 +46,4 @@
 # The agent that tests and merges what you accept. Without one, it is Done at once.
 #[finalize]
 #agent = "claude"
+#prepare_ahead = true  # while one item is merged, the next one is tested on top of it

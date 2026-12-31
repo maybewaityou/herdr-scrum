@@ -1203,6 +1203,7 @@ mod tests {
             worktree_path: None,
             source_checkout: None,
             auto_review: Some(id),
+            ahead: None,
         };
         store.start_finalize(request).map(|round| round.id)
     }

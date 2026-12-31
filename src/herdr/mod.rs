@@ -2,7 +2,7 @@ pub mod client;
 pub mod dto;
 mod recorded;
 
-pub use client::{Herdr, HerdrError, WRITE_TIMEOUT};
+pub use client::{Herdr, HerdrError, WRITE_TIMEOUT, WorktreeParent};
 pub use dto::*;
 pub use recorded::{Handover, PromptRecord};
 

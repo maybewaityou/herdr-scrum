@@ -238,6 +238,7 @@ pub(super) fn start_test_finalize(store: &mut Store, board_id: i64, key: &str) -
             worktree_path: Some("/tmp/wt-s-1"),
             source_checkout: Some("/tmp/repo"),
             auto_review: None,
+            ahead: None,
         })
         .expect("start finalize")
 }

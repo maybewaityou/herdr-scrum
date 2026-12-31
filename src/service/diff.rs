@@ -400,6 +400,7 @@ mod tests {
                 worktree_path: None,
                 source_checkout: None,
                 auto_review: None,
+                ahead: None,
             };
             self.store.start_finalize(round).expect("start");
             self.item = self

@@ -89,9 +89,24 @@ workspace_mode = "shared"   # shared | per-item | worktree
 
 ### `worktree`
 
-设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为独立 Herdr 工作区打开(与仓库工作区归入同一组),并在其中运行 Agent;任务简报里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出,新的 Agent [接着里面的内容做](#已有的进度);启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。
+设置 `workspace_mode = "worktree"` 可让每个工作项拥有独立的 Git 检出。首次启动会创建(或检出)名为 `scrum/<board-slug>/<item-key>` 的分支,把该 worktree 作为[它自己的 Herdr 工作区](#每个工作项一个工作区)打开,并在其中运行 Agent;任务简报里的 `{repo_root}` 会指向 worktree 路径。重复启动同一工作项时按分支复用已有 worktree,不会堆积新检出,新的 Agent [接着里面的内容做](#已有的进度);启动失败时只回滚 Herdr 标签页/工作区,检出和未提交的改动都会保留。该模式**不会自动删除** worktree 和分支:配置 `[finalize] agent` 后,Review → Done 门禁会在合并后自动移除两者;否则合并后请用 `herdr worktree remove --workspace <id>`(或 `git worktree remove <path>`)和 `git branch -d <分支>` 清理。
 
 如果只删掉了 worktree 的目录,Git 仍登记着它:重新启动工作项、用新 Agent 返工、开审核 Agent(看板没有校验命令时 Automatic Review 开审核 Agent 也一样),以及运行校验(包括接受和 Automatic Review)时,会在原来的位置按工作项的分支重新开出 worktree,并提醒其中没有提交的改动已经没有了。只清除这一个 worktree 的登记,不动别的;被锁住的(`git worktree lock`,例如所在磁盘没有插上)不会清除,命令会拒绝并说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:命令会拒绝,并给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令;请自己运行,因为那里可能有人正在工作。在 worktree 内,`herdr-scrum` 和看板快捷键使用主检出的看板。只有主检出没有看板,或该 worktree 在旧版本里已经有了自己的看板时,才使用以 worktree 命名的看板;用 `herdr-scrum boards archive <slug>` 归档后者,就会改用仓库的看板。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。
+
+### 每个工作项一个工作区
+
+有 worktree 的工作项,从启动到合并,在一台电脑上只有一个 Herdr 工作区。在那里处理它的都是其中的标签页:它的 Agent、返工的 Agent、校验、审核 Agent 和收尾 Agent。你关掉这个工作区以后,下一步会重新打开它。一步结束而里面没有别的标签页时,会留下一个名为 `shell` 的标签页,让工作区开着等下一步。
+
+它与仓库的工作区归入同一组。工作项还没有 worktree 时,例如正在从[另一台机器](machines.zh-CN.md#其他机器做完的工作项)取回提交,标签页也开在仓库的工作区里。仓库的工作区这样确定:
+
+- 你在仓库里已经打开的工作区。有几个时,用你运行命令或打开看板的那一个,否则用最早打开的。
+- 一个也没有时,看板打开一个名为 `<board name> · scrum` 的工作区。如果仓库只开在某个工作区后来新建的标签页里,而这个工作区最初是在别处打开的,也算没有,因为 Herdr 只看第一个标签页。
+
+看板为仓库打开的工作区,在不再有打开的 worktree 以后,由下一次同步关闭。你在用它就会保留:你给它改过名、在里面新开过标签页或窗格、运行过命令,或者正看着它。
+
+收尾 Agent 合并工作项以后,工作项的工作区连同里面的一切一起关闭。`worktree` 模式下,取消工作项时它也会关闭,但 worktree 保留。如果你在里面开了自己的标签页,或者就在里面取消,工作区也会保留。
+
+旧版本可能把看板的共享工作区开在了某个工作项的 worktree 里。它不再被使用,`shared` 模式下也一样,即使这个 worktree 已经不在了:看板会在仓库里另开一个。旧的那个里面没有东西在运行时,就可以关掉。只要它还开着、worktree 也还在,这一个工作项就不能有自己的工作区,它的新标签页开在仓库的工作区里。
 
 ### 提交
 

@@ -8,7 +8,7 @@ use super::agents::this_server;
 use super::error::StoreError;
 use super::items::query_item;
 use super::messages::Handling;
-use super::{Store, now_rfc3339};
+use super::{Store, UnusedTab, now_rfc3339};
 use crate::domain::{EventKind, Incoming, Item};
 
 /// A process that takes in a report, or a tab in which one is about to.
@@ -115,19 +115,21 @@ impl Store {
 
     /// The tabs in this Herdr session of the attempts that are over: the attempt, its
     /// workspace and the tab.
-    pub fn unused_report_tabs(
-        &self,
-        board_id: i64,
-    ) -> Result<Vec<(i64, Option<String>, String)>, StoreError> {
+    pub fn unused_report_tabs(&self, board_id: i64) -> Result<Vec<UnusedTab>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT a.id, a.workspace_id, a.tab_id FROM report_attempt a
+            "SELECT a.id, a.item_id, a.workspace_id, a.tab_id FROM report_attempt a
              JOIN item i ON i.id = a.item_id
              WHERE i.board_id = ?1 AND a.tab_id IS NOT NULL AND a.ended_at IS NOT NULL
                AND a.herdr_socket = ?2
              ORDER BY a.id",
         )?;
         let rows = stmt.query_map(params![board_id, this_server()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok(UnusedTab {
+                id: row.get(0)?,
+                item_id: row.get(1)?,
+                workspace_id: row.get(2)?,
+                tab_id: row.get(3)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -184,7 +186,12 @@ mod tests {
             .expect("tab");
         assert_eq!(store.unused_report_tabs(board.id).expect("tabs"), []);
         store.end_report_attempt(first).expect("end");
-        let tab = (first, Some("w8".to_string()), "w8:t1".to_string());
+        let tab = UnusedTab {
+            id: first,
+            item_id: item.id,
+            workspace_id: Some("w8".to_string()),
+            tab_id: "w8:t1".to_string(),
+        };
         let second = begin(&mut store, "1").expect("again");
         assert_eq!(store.unused_report_tabs(board.id).expect("tabs"), [tab]);
         store.forget_report_attempt(first).expect("forget");

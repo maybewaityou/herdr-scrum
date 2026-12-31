@@ -25,6 +25,7 @@ pub mod machine;
 pub mod machine_choice;
 pub mod machine_message;
 pub mod markdown;
+pub mod merge_ahead;
 pub mod message;
 pub mod product_goal;
 pub mod progress;
@@ -75,6 +76,7 @@ pub use machine_message::{
     Outgoing, Topic,
 };
 pub use markdown::{excerpt as markdown_excerpt, plain as markdown_plain};
+pub use merge_ahead::{AheadState, MergeAhead, PreparedAhead};
 pub use message::{Message, Value, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};
 pub use progress::{ProgressBar, ReviewProgress, ReviewStages, StageState};

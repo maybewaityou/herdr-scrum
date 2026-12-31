@@ -30,7 +30,7 @@ const FAKE_HERDR: &str = r#"#!/bin/sh
 log="${FAKE_HERDR_LOG:-/dev/null}"
 state="${log}.state"
 mkdir -p "$state"
-echo "$*" >> "$log"
+[ -n "${FAKE_BY_HAND:-}" ] || echo "$*" >> "$log"
 
 flag_value() {
   wanted="$1"
@@ -47,7 +47,7 @@ flag_value() {
 }
 
 # The panes that `add_pane` or the plugin opened. $state/panes holds a file with
-# the tokens of each, and $state/tabs a directory for each tab: "focused" names
+# the tokens of each, perhaps after a comma, and $state/tabs a directory for each tab: "focused" names
 # its pane with the focus, "zoomed" exists while that pane fills it. $state/focus
 # is the pane with Herdr's own focus, $state/screen the tab that the user sees.
 # $state/homes names the tab in which the plugin opened a pane.
@@ -90,7 +90,10 @@ pane_json() {
   tab=$(tab_of "$1")
   if [ "$1" = "$(cat "$state/focus" 2>/dev/null)" ]; then focused=true; else focused=false; fi
   status=$(cat "$state/pane_status" 2>/dev/null || echo unknown)
-  printf '{"pane_id":"%s","tab_id":"%s","workspace_id":"%s","label":"Scrum","focused":%s,"agent_status":"%s","tokens":{%s}}' "$1" "$tab" "${tab%%:*}" "$focused" "$status" "$(cat "$state/panes/$1")"
+  in_tab="${tab%%:*}/tabs/${tab##*:t}"
+  cwd=$(sed -n 2p "$state/workspaces/${in_tab#w}" 2>/dev/null)
+  tokens=$(cat "$state/panes/$1")
+  printf '{"pane_id":"%s","tab_id":"%s","workspace_id":"%s","label":"Scrum","focused":%s,"agent_status":"%s","tokens":{%s}%s}' "$1" "$tab" "${tab%%:*}" "$focused" "$status" "${tokens#,}" "${cwd:+,\"cwd\":\"$cwd\"}"
 }
 layout_json() { # TAB
   ids=""
@@ -113,44 +116,8 @@ focus() {
   printf '{"id":"cli:%s:focus","result":{"type":"%s_info"}}\n' "$1" "$1"
 }
 
-# With the directory $state/checkouts, every branch has a checkout of its own. A file in
-# there has the path, the branch, the workspace and the label of each. While one is being
-# created, Git may fail to create or to read another one, and here it always does.
-checkout_json() { # WORKSPACE PATH BRANCH LABEL
-  printf '{"path":"%s","branch":"%s","label":"%s","open_workspace_id":"%s","is_linked_worktree":true,"is_bare":false,"is_detached":false,"is_prunable":false}' "$2" "$3" "$4" "$1"
-}
-if [ "$1" = worktree ] && [ -d "$state/checkouts" ]; then
-  if [ "$2" = create ] && ! mkdir "$state/creating" 2>/dev/null; then
-    echo '{"error":{"code":"worktree_failed","message":"fatal: failed to read .git/worktrees/other/commondir: Undefined error: 0"}}' >&2
-    exit 1
-  fi
-  if [ "$2" = create ]; then
-    sleep 0.1
-    branch=$(flag_value --branch "$@")
-    number=$(($(ls "$state/checkouts" | wc -l) + 1))
-    base=$(flag_value --base "$@")
-    repo=$(flag_value --cwd "$@")
-    if git -C "$repo" show-ref --quiet --verify "refs/heads/$branch"; then
-      git -C "$repo" worktree add --quiet "$state/wt/$number" "$branch" >&2 || exit 1
-    else
-      git -C "$repo" worktree add --quiet -b "$branch" "$state/wt/$number" "${base:-HEAD}" >&2 || exit 1
-    fi
-    printf '%s\n' "$state/wt/$number" "$branch" "w1$number" "$(flag_value --label "$@")" > "$state/checkouts/$number"
-    rmdir "$state/creating"
-  fi
-  all=""
-  for file in "$state"/checkouts/*; do
-    [ -f "$file" ] || continue
-    { read -r path; read -r known; read -r ws; read -r label; } < "$file"
-    entry=$(checkout_json "$ws" "$path" "$known" "$label")
-    all="${all:+$all,}$entry"
-    if [ "$known" = "$(flag_value --branch "$@")" ] || [ "$path" = "$(flag_value --path "$@")" ]; then
-      printf '{"id":"cli:worktree","result":{"type":"worktree_created","workspace":{"workspace_id":"%s","label":"demo"},"tab":{"tab_id":"%s:t1","workspace_id":"%s"},"root_pane":{"pane_id":"%s:p1","tab_id":"%s:t1"},"worktree":%s}}\n' "$ws" "$ws" "$ws" "$ws" "$ws" "$entry"
-      exit 0
-    fi
-  done
-  printf '{"id":"cli:worktree:list","result":{"type":"worktree_list","source":{"repo_root":"/tmp/repo","source_workspace_id":"w1"},"worktrees":[%s]}}\n' "$all"
-  exit 0
+if [ -d "$state/workspaces" ]; then
+@WORKSPACES@
 fi
 
 case "$1" in
@@ -280,6 +247,7 @@ case "$1" in
         put_pane "$id" "$tab"
         printf '%s' "$tokens" > "$state/panes/$id"
         case " $* " in *" --focus "*) echo "$id" > "$state/focus"; echo "$tab" > "$state/screen" ;; esac
+        if [ -d "$state/workspaces" ]; then settle_move "$from" "$tab"; fi
         printf '{"id":"cli:pane:move","result":{"type":"pane_move","move_result":{"changed":true,"pane":%s,"source_layout":%s}}}\n' "$(pane_json "$id")" "$(layout_json "$from")"
         ;;
       close)
@@ -298,8 +266,8 @@ case "$1" in
       report-metadata)
         if [ -f "$state/panes/$3" ]; then
           token=$(flag_value --token "$@")
-          [ -s "$state/panes/$3" ] && printf ',' >> "$state/panes/$3"
-          printf '"%s":"%s"' "${token%%=*}" "${token#*=}" >> "$state/panes/$3"
+          # In one go: several processes may report for the same pane at the same time.
+          printf ',"%s":"%s"' "${token%%=*}" "${token#*=}" >> "$state/panes/$3"
         fi
         echo '{"id":"cli:pane:report-metadata","result":{"type":"ok"}}'
         ;;
@@ -423,7 +391,7 @@ case "$1" in
         # while it starts, or a moment later ("late").
         if [ "$2" = start ] && [ -f "$state/agents_waiting" ]; then
           pane=$(flag_value --pane "$@")
-          put_pane "$pane" "${pane%:p*}:t${pane##*:p}"
+          [ -f "$state/panes/$pane" ] || put_pane "$pane" "${pane%:p*}:t${pane##*:p}"
           if [ "$(cat "$state/agents_waiting")" != late ]; then
             echo "{\"error\":{\"code\":\"agent_not_ready\",\"message\":\"agent $3 is blocked during startup and is not ready for prompts\"}}" >&2
             exit 1
@@ -483,8 +451,41 @@ pub fn fixture(name: &str) -> PathBuf {
 pub fn fake_herdr(dir: &Path) -> (PathBuf, PathBuf) {
     let script = dir.join("herdr");
     let log = dir.join("herdr.log");
-    link_script(&script, FAKE_HERDR);
+    let body = FAKE_HERDR.replace("@WORKSPACES@", include_str!("fake_workspaces.sh"));
+    link_script(&script, &body);
     (script, log)
+}
+
+/// Have the fake herdr open, group and close workspaces like the real one.
+pub fn track_workspaces(log: &Path) {
+    let state = PathBuf::from(format!("{}.state", log.display()));
+    fs::create_dir_all(state.join("workspaces")).expect("fake herdr state dir");
+}
+
+/// The same as [`by_hand`], for somebody who wants to do something else at the same time.
+pub fn command_by_hand(herdr: &Path, log: &Path, args: &[&str]) -> Command {
+    let mut command = with_git(herdr);
+    command.args(args).env("FAKE_HERDR_LOG", log);
+    command.env("FAKE_BY_HAND", "1");
+    command
+}
+
+/// What the user does in the fake herdr. Its log does not have it. Returns the `result`.
+pub fn by_hand(herdr: &Path, log: &Path, args: &[&str]) -> Value {
+    let output = command_by_hand(herdr, log, args).output();
+    let output = output.expect("run fake herdr");
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    let answer: Value = serde_json::from_slice(&output.stdout).expect("json");
+    answer["result"].clone()
+}
+
+/// The user opens a workspace of the fake herdr in `directory`. Returns its id.
+pub fn open_workspace(herdr: &Path, log: &Path, directory: &Path, label: &str) -> String {
+    let directory = directory.to_str().expect("UTF-8");
+    let create = ["workspace", "create", "--cwd", directory, "--label", label];
+    let created = by_hand(herdr, log, &create);
+    let id = created["workspace"]["workspace_id"].as_str();
+    id.expect("its id").to_string()
 }
 
 /// Like [`write_script`], for a script that is the same in many tests: `path` becomes a
@@ -1032,8 +1033,9 @@ fn the_processes_of_tests_start_with_the_default_signal_handlers() {
     use std::os::unix::process::ExitStatusExt;
 
     for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM, libc::SIGQUIT] {
+        // `exec`, because a non-interactive shell of some systems ignores SIGQUIT itself.
         let mut command = Command::new("sh");
-        command.args(["-c", &format!("kill -{signal} $$")]);
+        command.args(["-c", &format!("exec /bin/kill -{signal} $$")]);
         // SAFETY: `signal` may be called between fork and exec.
         unsafe {
             command.pre_exec(move || {

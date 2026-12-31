@@ -17,7 +17,7 @@ use super::items::query_item;
 use super::machine_choice::{chosen_queue, claim_chosen};
 use super::machines::assign_in_tx;
 use super::received::is_not_started;
-use super::{Store, clean_text, now_rfc3339};
+use super::{Store, UnusedTab, clean_text, now_rfc3339};
 use crate::domain::machine_choice::count_ahead;
 use crate::domain::{
     Destination, Difficulty, Item, MachineRules, Message, Presence, QueueChoice, QueuedStart,
@@ -667,19 +667,21 @@ impl Store {
 
     /// The tabs of this Herdr session in which an agent was started, once that is done:
     /// the id of the entry in the queue, the workspace and the tab.
-    pub fn unused_queued_start_tabs(
-        &self,
-        board_id: i64,
-    ) -> Result<Vec<(i64, Option<String>, String)>, StoreError> {
+    pub fn unused_queued_start_tabs(&self, board_id: i64) -> Result<Vec<UnusedTab>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT q.id, q.start_workspace_id, q.start_tab_id FROM queued_start q
+            "SELECT q.id, q.item_id, q.start_workspace_id, q.start_tab_id FROM queued_start q
              JOIN item i ON i.id = q.item_id
              WHERE i.board_id = ?1 AND q.start_tab_id IS NOT NULL
                AND (q.state <> 'queued' OR q.opened_at IS NULL) AND q.herdr_socket = ?2
              ORDER BY q.id",
         )?;
         let rows = stmt.query_map(params![board_id, this_server()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok(UnusedTab {
+                id: row.get(0)?,
+                item_id: row.get(1)?,
+                workspace_id: row.get(2)?,
+                tab_id: row.get(3)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -1322,10 +1324,14 @@ mod tests {
         let unused = |store: &Store| store.unused_queued_start_tabs(board.id).unwrap();
         assert_eq!(unused(&store), []);
         start(&mut store, &board, "S-1").expect("start");
-        assert_eq!(
-            unused(&store),
-            [(turn, Some("w1".to_string()), "w1:t2".to_string())]
-        );
+        let item = store.get_item(board.id, "S-1").unwrap().expect("the item");
+        let tab = UnusedTab {
+            id: turn,
+            item_id: item.id,
+            workspace_id: Some("w1".to_string()),
+            tab_id: "w1:t2".to_string(),
+        };
+        assert_eq!(unused(&store), [tab]);
         store.clear_queued_start_tab(turn).unwrap();
         assert_eq!(unused(&store), []);
     }

@@ -805,6 +805,10 @@ impl App {
             Ok(since) => self.view.status_since = since,
             Err(error) => problems.push(status_text!("items: {}", error)),
         }
+        match self.store.cycle_times(self.board.id) {
+            Ok(times) => self.view.cycle_times = times,
+            Err(error) => problems.push(status_text!("cycle times: {}", error)),
+        }
         match self.store.current_reviews(self.board.id) {
             Ok(reviews) => self.view.reviews = reviews,
             Err(error) => problems.push(status_text!("reviews: {}", error)),

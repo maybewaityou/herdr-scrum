@@ -61,6 +61,7 @@ mod own_worktree;
 mod passed_checks;
 mod paste;
 mod planning;
+mod prepare_ahead;
 mod product_goal;
 mod progress_bar;
 mod progress_from_machines;
@@ -101,6 +102,7 @@ mod version;
 mod waiting_at_start;
 mod waits_in_review;
 mod watch;
+mod workspaces;
 
 #[path = "../../src/test_dispatch.rs"]
 mod test_dispatch;

@@ -26,6 +26,9 @@ pub struct Workspace {
     pub pane_count: Option<u64>,
     pub tab_count: Option<u64>,
     pub active_tab_id: Option<String>,
+    /// Which checkout it belongs to, for good. Herdr says so for the workspaces of worktrees and
+    /// those that they are grouped with. Any other one belongs to the repository or worktree
+    /// that its first tab is in at the moment.
     pub worktree: Option<Worktree>,
 }
 
@@ -50,10 +53,12 @@ pub struct WorktreeList {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct WorktreeSource {
+    /// Its Git directory. All checkouts of a repository have the same one.
     pub repo_key: Option<String>,
     pub repo_name: Option<String>,
     pub repo_root: Option<String>,
     pub source_checkout_path: Option<String>,
+    /// The first workspace that is in the repository, and not in one of its linked worktrees.
     pub source_workspace_id: Option<String>,
 }
 
@@ -149,6 +154,8 @@ pub struct Pane {
     pub tab_id: Option<String>,
     pub workspace_id: Option<String>,
     pub label: Option<String>,
+    /// Where its shell is now.
+    pub cwd: Option<String>,
     pub focused: bool,
     pub agent_status: Option<String>,
     pub tokens: HashMap<String, String>,
@@ -158,6 +165,34 @@ pub struct Pane {
 #[serde(default)]
 pub struct PaneInfo {
     pub pane: Pane,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PaneProcessInfo {
+    pub process_info: PaneProcess,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct PaneProcess {
+    pub shell_pid: Option<u32>,
+    pub foreground_processes: Vec<ForegroundProcess>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct ForegroundProcess {
+    pub pid: u32,
+}
+
+impl PaneProcess {
+    /// Whether the shell waits for a command.
+    pub fn is_idle(&self) -> bool {
+        let shell = self.shell_pid;
+        let mut processes = self.foreground_processes.iter();
+        shell.is_some() && processes.all(|process| Some(process.pid) == shell)
+    }
 }
 
 /// The panes of one tab.

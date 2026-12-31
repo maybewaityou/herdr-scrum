@@ -121,6 +121,7 @@ fn start_finalizer(app: &mut App, key: &str, queued: &ItemFinalize) {
             worktree_path: None,
             source_checkout: None,
             auto_review: None,
+            ahead: None,
         })
         .expect("start the Finalizer");
 }
