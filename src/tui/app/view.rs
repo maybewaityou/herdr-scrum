@@ -1542,13 +1542,17 @@ impl BoardView {
         let shown_now: Vec<Vec<i64>> = (0..before.len())
             .map(|index| ids(self.items_in_column(index)))
             .collect();
-        // The selection stays on the same item, which may be in another column now.
-        let followed = selected.and_then(|selected| {
-            shown_now.iter().enumerate().find_map(|(index, shown)| {
-                let row = shown.iter().position(|id| *id == selected)?;
-                Some((index, row))
-            })
-        });
+        // While a column is expanded, the selection stays on the same item also when it
+        // moves to another column; `reveal_selection` then brings its column into sight.
+        // Without one, a column keeps its place.
+        let followed = selected
+            .filter(|_| self.expanded.is_some())
+            .and_then(|selected| {
+                shown_now.iter().enumerate().find_map(|(index, shown)| {
+                    let row = shown.iter().position(|id| *id == selected)?;
+                    Some((index, row))
+                })
+            });
         if let Some((column, row)) = followed {
             self.selected_col = column;
             self.selected_row = row;
