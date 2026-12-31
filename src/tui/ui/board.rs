@@ -626,10 +626,6 @@ fn card_heading(
     // The arrow occupies the gutter only; the key always starts at the same
     // column, so switching rows cannot shift the card.
     let arrow = if selected { "▸" } else { " " };
-    let mut heading = Line::from(vec![
-        Span::styled(format!("{arrow} "), style.fg(accent())),
-        Span::styled(item.key.clone(), style.fg(accent())),
-    ]);
     let marks = [
         (view.marked.contains(&item.key), MARKED),
         (has_open_blockers(view, item), WAITS),
@@ -637,15 +633,14 @@ fn card_heading(
     ];
     let marks = marks.into_iter().filter(|(is_shown, _)| *is_shown);
     let marks = marks.map(|(_, mark)| mark);
-    let marks = marks.chain(item.difficulty.map(difficulty_mark));
-    heading.extend(marks.map(|mark| mark.behind(style)));
+    let marks: Vec<_> = marks.collect();
+    let difficulty = item.difficulty.map(difficulty_mark);
 
     // A narrow column gets a shorter form, never a part of a number. The time is the
     // first to go if even the shortest form has no room for it.
     let (points, priority) = (points_label(item.points), item.priority_label());
     let bare_points = item.points.map(|points| points.to_string());
     let bare_points = bare_points.as_deref().unwrap_or("-");
-    let room = width.saturating_sub(heading.width());
     let forms = |time: Option<&str>| {
         let time = |dot| time.map_or(String::new(), |time| format!("{dot}{time}"));
         [
@@ -666,16 +661,51 @@ fn card_heading(
     } else {
         priority_color(item.priority)
     };
-    let mut meta = meta.map(|(before, after)| {
-        Line::from(vec![
-            Span::styled(before, style.fg(gray())),
-            Span::styled(priority.clone(), style.fg(color)),
-            Span::styled(after, style.fg(gray())),
-        ])
-    });
-    if let Some(meta) = meta.find(|meta| meta.width() <= room) {
-        heading.extend(meta);
-    }
+    let metas: Vec<Line<'static>> = meta
+        .map(|(before, after)| {
+            Line::from(vec![
+                Span::styled(before, style.fg(gray())),
+                Span::styled(priority.clone(), style.fg(color)),
+                Span::styled(after, style.fg(gray())),
+            ])
+        })
+        .collect();
+
+    let build = |show_difficulty: bool| -> (Line<'static>, bool) {
+        let mut heading = Line::from(vec![
+            Span::styled(format!("{arrow} "), style.fg(accent())),
+            Span::styled(item.key.clone(), style.fg(accent())),
+        ]);
+        let shown_difficulty = difficulty.filter(|_| show_difficulty);
+        let marks = marks.iter().copied().chain(shown_difficulty);
+        heading.extend(marks.map(|mark| mark.behind(style)));
+        let room = width.saturating_sub(heading.width());
+        let meta = metas.iter().find(|meta| meta.width() <= room).cloned();
+        let has_meta = meta.is_some();
+        if let Some(meta) = meta {
+            heading.extend(meta);
+        }
+        (heading, has_meta)
+    };
+
+    // Where the priority does not fit next to the difficulty mark, the mark gives way
+    // to it. If the priority has no room without the mark either, the mark stays.
+    let heading = match difficulty {
+        None => build(false).0,
+        Some(_) => {
+            let (with_difficulty, has_meta) = build(true);
+            if has_meta {
+                with_difficulty
+            } else {
+                let (without_difficulty, has_meta) = build(false);
+                if has_meta {
+                    without_difficulty
+                } else {
+                    with_difficulty
+                }
+            }
+        }
+    };
     fit_line(heading, width)
 }
 
@@ -3087,22 +3117,67 @@ pub(super) mod tests {
             assert_eq!(heading(&view, 40), text, "{difficulty:?}");
         }
         // In a narrow column it leaves the numbers their shorter forms.
-        for (difficulty, mark) in [(Difficulty::Medium, "△"), (Difficulty::Hard, "▲")] {
+        for (difficulty, mark) in [
+            (Difficulty::Easy, "▽"),
+            (Difficulty::Medium, "△"),
+            (Difficulty::Hard, "▲"),
+        ] {
             view.items[0].difficulty = Some(difficulty);
-            for (width, rest) in [
-                (19, "  5pt · P1"),
-                (18, " 5pt·P1"),
-                (16, " 5pt·P1"),
-                (15, " 5·P1"),
-                (14, " 5·P1"),
-                (13, " P1"),
-                (12, " P1"),
-                (11, ""),
-                (9, ""),
+            for (width, text) in [
+                (19, format!("  S-5 ◎ {mark}  5pt · P1")),
+                (18, format!("  S-5 ◎ {mark} 5pt·P1")),
+                (16, format!("  S-5 ◎ {mark} 5pt·P1")),
+                (15, format!("  S-5 ◎ {mark} 5·P1")),
+                (14, format!("  S-5 ◎ {mark} 5·P1")),
+                (13, format!("  S-5 ◎ {mark} P1")),
+                (12, format!("  S-5 ◎ {mark} P1")),
+                (11, "  S-5 ◎ P1".to_string()),
+                (9, format!("  S-5 ◎ {mark}")),
             ] {
-                let text = format!("  S-5 ◎ {mark}{rest}");
-                assert_eq!(heading(&view, width), text, "{width}");
+                assert_eq!(heading(&view, width), text, "{difficulty:?} {width}");
             }
+        }
+    }
+
+    #[test]
+    fn the_difficulty_mark_gives_way_to_the_priority_first() {
+        let mut view = two_cards();
+        view.items[0].key = "S-176".to_string();
+        view.items[0].goal_item = false;
+        for (locale, points) in [(Locale::En, "5pt"), (Locale::Zh, "5点")] {
+            TEST_LOCALE.set(Some(locale));
+            for (difficulty, mark) in [
+                (Difficulty::Easy, "▽"),
+                (Difficulty::Medium, "△"),
+                (Difficulty::Hard, "▲"),
+            ] {
+                view.items[0].difficulty = Some(difficulty);
+                for (width, text) in [
+                    (16, format!("  S-176 {mark} {points}·P1")),
+                    (12, format!("  S-176 {mark} P1")),
+                    (11, "  S-176 P1".to_string()),
+                    (10, "  S-176 P1".to_string()),
+                    (9, format!("  S-176 {mark}")),
+                ] {
+                    let case = format!("{locale:?}, {difficulty:?}, {width}");
+                    assert_eq!(heading(&view, width), text, "{case}");
+                }
+            }
+        }
+        TEST_LOCALE.set(None);
+
+        // The other marks keep their order, and the key is never cut.
+        view.items[0].difficulty = Some(Difficulty::Medium);
+        view.marked.insert("S-176".to_string());
+        let blocker = view.items[1].id;
+        view.dependencies.insert(1, vec![blocker]);
+        view.items[0].goal_item = true;
+        for (width, text) in [
+            (16, "  S-176 ✓ ⛓ ◎ P1"),
+            (15, "  S-176 ✓ ⛓ ◎ △"),
+            (13, "  S-176 ✓ ⛓ …"),
+        ] {
+            assert_eq!(heading(&view, width), text, "{width}");
         }
     }
 

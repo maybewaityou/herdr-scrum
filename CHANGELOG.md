@@ -586,6 +586,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- On a narrow card, such as at 80 columns with a three-digit key, the difficulty mark now
+  gives way to the priority when both do not fit on the first line. Where the priority fits
+  next to the mark, or where not even the mark's space is enough for the priority, the card
+  looks as before. The key is never cut, and `✓`, `⛓` and `◎` keep their order.
 - `standup`, its `--json` and `t` on the board name the Machine of an item that another
   Machine works on, such as `Blocked (on mini)`, in both languages. Items worked on here
   say nothing; `machine` in `--json` is `null` for them.
