@@ -484,17 +484,17 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
 `hub follow` and `hub status` say so, and it is tried again a minute later. Git is then told to
 end. A Git that still holds a lock for the update gets up to 60 more seconds to remove its
 locks, because a busy computer may not get to that at once, and is killed only after that. If it
-has to be killed then, the locks it left are removed when they are its own: the lock on the
-branch when it still holds the new commit, `HEAD.lock` of the checkout, and in a repository
-whose references use reftable `reftable/tables.list.lock`, also in the Git directory of a linked
-worktree. A lock that was there before Git started stays. So nothing stays locked. Should a lock
-remain anyway, for example because another process made it at the same moment, it can be
-removed once no Git is running: `HEAD.lock` in the Git directory of the checkout, the lock file
-of the branch under `refs/heads/`, or `reftable/tables.list.lock` in the common Git directory
-and in that of a linked worktree. The files are put back only if the branch is still where it
-was. If it has got the new commits after all, the new files stay, also if you have already
-committed something on top of them. If the branch is anywhere else, they stay as well, and the
-reason says where it is and which commit the files are from.
+has to be killed then, the locks it left are removed when Git confirmed that this update holds
+them: the lock on the branch, `HEAD.lock` of the checkout when it is on that branch, and in a
+repository whose references use reftable `reftable/tables.list.lock`, also in the Git directory
+of a linked worktree. Locks of another process stay. Should a lock of this update remain anyway,
+for example because Git was killed before it answered `prepare`, it can be removed once no Git
+is running: `HEAD.lock` in the Git directory of the checkout, the lock file of the branch under
+`refs/heads/`, or `reftable/tables.list.lock` in the common Git directory and in that of a
+linked worktree. The files are put back only if the branch is still where it was. If it has got
+the new commits after all, the new files stay, also if you have already committed something on
+top of them. If the branch is anywhere else, they stay as well, and the reason says where it is
+and which commit the files are from.
 
 An attempt can also take long because it waits for a merge in the same repository, or because
 Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub status` names its

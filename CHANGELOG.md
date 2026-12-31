@@ -897,8 +897,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   lock on the branch is removed.
 - If `git update-ref` still has to be killed while it updates a Base Branch, the `HEAD.lock` it
   left and, in a repository that uses reftable references, `reftable/tables.list.lock` are
-  removed as well. They also kept the checkout and the branch locked until somebody removed
-  them by hand. A lock that was there before Git started stays.
+  removed as well when Git confirmed that this update holds them. They also kept the checkout
+  and the branch locked until somebody removed them by hand. Locks of another process stay.
 - An agent that runs `item check` in the background and ends its turn until the checks are
   through no longer counts as stopped. The item went to Review as having no Completion Report
   and became your turn, and the Start Queue started another item in its place, until the agent

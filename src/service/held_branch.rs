@@ -40,6 +40,8 @@ struct Directories {
     git: PathBuf,
     /// That of all checkouts of the repository, where the branches are.
     common: PathBuf,
+    /// Whether the branches are kept in reftable tables.
+    reftable: bool,
 }
 
 /// A lock file that Git has, and what tells it from one that is there later.
@@ -69,13 +71,10 @@ pub(super) struct HeldBranch {
     limit: Duration,
     /// Where Git keeps its files. `None` if it cannot be told.
     dirs: Option<Directories>,
-    /// The locks that were there before Git started: they belong to another process.
-    before: Vec<Lock>,
     /// The locks that Git had when it had all of them.
     held: Vec<Lock>,
-    /// The full name of the branch that Git locks, and the commit that it is to get.
+    /// The full name of the branch that Git locks.
     reference: String,
-    new: String,
     /// Whether Git has got the first letter of [`COMMIT`] already.
     has_begun_to_commit: bool,
     has_given_up: bool,
@@ -98,8 +97,6 @@ impl HeldBranch {
         tests::replace_git(&mut update);
         let place = place_of(&update);
         let dirs = place.as_deref().and_then(directories_of);
-        let paths = dirs.as_ref().map(|dirs| lock_paths(dirs, reference));
-        let before = paths.as_deref().map_or_else(Vec::new, existing_locks);
         let (unread, input) = process::pipe().context("create a pipe")?;
         let read = unread.try_clone().context("create a pipe")?;
         update.stdin(read).stdout(Stdio::piped());
@@ -132,10 +129,8 @@ impl HeldBranch {
             problems,
             limit,
             dirs,
-            before,
             held: Vec::new(),
             reference: reference.to_string(),
-            new: new.to_string(),
             has_begun_to_commit: false,
             has_given_up: false,
         };
@@ -150,9 +145,9 @@ impl HeldBranch {
     /// next one, and when that is gone as well, it is done with `prepare`. If that had failed,
     /// Git would have ended instead.
     ///
-    /// The files that are the locks do not tell it. Git has written the new commit into that of
-    /// the branch before it tries to lock the HEAD of the checkout, and the lock on that can
-    /// be the one of somebody who is just making a commit.
+    /// The files that are the locks do not tell whose they are, and another process may hold
+    /// `HEAD.lock` or one of the tables while this Git updates another branch. So only what is
+    /// known from that answer is its own.
     fn wait_for_the_locks(&mut self) -> anyhow::Result<()> {
         let deadline = Instant::now() + self.limit;
         loop {
@@ -231,66 +226,66 @@ impl HeldBranch {
         !matches!(said, Err(RecvTimeoutError::Timeout))
     }
 
-    /// The lock files that Git may hold while it updates the branch.
-    fn lock_paths(&self) -> Vec<PathBuf> {
-        self.dirs
-            .as_ref()
-            .map_or_else(Vec::new, |dirs| lock_paths(dirs, &self.reference))
-    }
-
-    fn branch_lock_path(&self) -> Option<PathBuf> {
-        let dirs = self.dirs.as_ref()?;
-        Some(dirs.common.join(format!("{}.lock", self.reference)))
-    }
-
-    /// Git has all the locks now, so those that are there are its own.
-    fn remember_locks(&mut self) {
-        self.held = existing_locks(&self.lock_paths());
-    }
-
-    /// The locks that Git holds and that are its own, not those of another process. Git writes
-    /// the new commit into the branch lock before it tries to lock `HEAD`, and the checkout
-    /// lock of a reftable repository has no content that tells whose it is.
-    fn our_locks(&self) -> Vec<PathBuf> {
-        let Some(branch) = self.branch_lock_path() else {
-            return Vec::new();
+    /// Whether this checkout is on the branch that is being updated, so that Git also locks its
+    /// `HEAD`.
+    fn head_is_the_branch(&self) -> bool {
+        let Some(dirs) = &self.dirs else {
+            return false;
         };
-        let branch_ours =
-            fs::read(&branch).is_ok_and(|content| content.trim_ascii() == self.new.as_bytes());
-        let mut ours = Vec::new();
-        for path in self.lock_paths() {
-            let Some(identity) = identity_of(&path) else {
-                continue;
-            };
-            let known = self
-                .held
-                .iter()
-                .any(|lock| lock.path == path && lock.identity == identity);
-            let was_there = self
-                .before
-                .iter()
-                .any(|lock| lock.path == path && lock.identity == identity);
-            let is_branch = path == branch;
-            if known || (is_branch && branch_ours) {
-                ours.push(path);
-            } else if self.held.is_empty() && !was_there && !is_branch {
-                let is_head = self
-                    .dirs
-                    .as_ref()
-                    .is_some_and(|dirs| path == dirs.git.join("HEAD.lock"));
-                // A reftable lock has no content to tell whose it is; `HEAD.lock` is only
-                // Git's if the branch lock already carries the new commit.
-                if !is_head || branch_ours {
-                    ours.push(path);
-                }
+        let wanted = format!("ref: {}", self.reference);
+        fs::read_to_string(dirs.git.join("HEAD")).is_ok_and(|head| head.trim_end() == wanted)
+    }
+
+    /// Git has confirmed `prepare`, so the locks that this update takes are its own. Another
+    /// process may hold `HEAD.lock` or the lock of another branch at the same time.
+    fn remember_locks(&mut self) {
+        let Some(dirs) = &self.dirs else {
+            return;
+        };
+        let mut paths = Vec::new();
+        if dirs.reftable {
+            paths.push(dirs.git.join("reftable/tables.list.lock"));
+            if dirs.common != dirs.git {
+                paths.push(dirs.common.join("reftable/tables.list.lock"));
             }
+        } else {
+            if self.head_is_the_branch() {
+                paths.push(dirs.git.join("HEAD.lock"));
+            }
+            paths.push(dirs.common.join(format!("{}.lock", self.reference)));
         }
-        ours
+        self.held = existing_locks(&paths);
+    }
+
+    /// The locks that Git has and still holds. Another process could have put a new lock where
+    /// one of them was, so that one is not the same lock any more.
+    fn our_locks(&self) -> Vec<PathBuf> {
+        self.held
+            .iter()
+            .filter(|lock| identity_of(&lock.path).as_deref() == Some(lock.identity.as_str()))
+            .map(|lock| lock.path.clone())
+            .collect()
+    }
+
+    /// Git may have confirmed `prepare` after it was given up, or after its input was closed.
+    fn remember_late_locks(&mut self) {
+        if !self.held.is_empty() {
+            return;
+        }
+        let mut confirmed = false;
+        while let Ok(answer) = self.answers.try_recv() {
+            confirmed |= answer == "prepare: ok";
+        }
+        confirmed |= self.has_begun_to_commit && self.has_read_all().unwrap_or(false);
+        if confirmed {
+            self.remember_locks();
+        }
     }
 }
 
 impl Drop for HeldBranch {
     fn drop(&mut self) {
+        self.remember_late_locks();
         // This is what usually ends it.
         self.input = None;
         let patience = if self.has_given_up {
@@ -302,6 +297,7 @@ impl Drop for HeldBranch {
             // Git also removes its locks when it is told to end.
             self.git.end_group();
             if !self.has_ended_within(self.limit) {
+                self.remember_late_locks();
                 // It may be in the middle of removing them, and on a computer that busy not
                 // at it for a while. Only a Git that holds one of these locks has something
                 // to remove.
@@ -313,6 +309,7 @@ impl Drop for HeldBranch {
                 };
                 if !self.has_ended_within(grace) {
                     self.git.kill_group();
+                    self.remember_late_locks();
                     for lock in self.our_locks() {
                         // Still the one that Git had: nobody else has taken it since.
                         let _ = fs::remove_file(&lock);
@@ -339,6 +336,9 @@ fn place_of(update: &Command) -> Option<PathBuf> {
 
 /// Where Git keeps its files for the checkout at `place`, and those that all checkouts share.
 fn directories_of(place: &Path) -> Option<Directories> {
+    if let Some(dirs) = directories_with_format(place) {
+        return Some(dirs);
+    }
     let mut command = Command::new("git");
     command.arg("--no-replace-objects").arg("-C").arg(place);
     command.args(["rev-parse", "--git-dir", "--git-common-dir"]);
@@ -351,6 +351,30 @@ fn directories_of(place: &Path) -> Option<Directories> {
     Some(Directories {
         git: absolute(place, lines.next()?),
         common: absolute(place, lines.next()?),
+        reftable: false,
+    })
+}
+
+/// The same with the format of the references, which older Git cannot tell.
+fn directories_with_format(place: &Path) -> Option<Directories> {
+    let mut command = Command::new("git");
+    command.arg("--no-replace-objects").arg("-C").arg(place);
+    command.args([
+        "rev-parse",
+        "--git-dir",
+        "--git-common-dir",
+        "--show-ref-format",
+    ]);
+    let output = process::output(&mut command).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let mut lines = text.lines();
+    Some(Directories {
+        git: absolute(place, lines.next()?),
+        common: absolute(place, lines.next()?),
+        reftable: lines.next() == Some("reftable"),
     })
 }
 
@@ -362,20 +386,6 @@ fn absolute(place: &Path, dir: &str) -> PathBuf {
     } else {
         place.join(dir)
     }
-}
-
-/// The lock files that Git may hold while it updates `reference` in the checkout that `dirs`
-/// belongs to. The branch lock comes last, so that the branch stays locked while the rest go.
-fn lock_paths(dirs: &Directories, reference: &str) -> Vec<PathBuf> {
-    let mut paths = vec![
-        dirs.git.join("HEAD.lock"),
-        dirs.git.join("reftable/tables.list.lock"),
-    ];
-    if dirs.common != dirs.git {
-        paths.push(dirs.common.join("reftable/tables.list.lock"));
-    }
-    paths.push(dirs.common.join(format!("{reference}.lock")));
-    paths
 }
 
 fn existing_locks(paths: &[PathBuf]) -> Vec<Lock> {
@@ -531,9 +541,13 @@ pub(super) mod tests {
         }
 
         fn hold(&self) -> anyhow::Result<HeldBranch> {
+            self.hold_ref("refs/heads/main")
+        }
+
+        fn hold_ref(&self, reference: &str) -> anyhow::Result<HeldBranch> {
             let update = command(&self.repo, &["update-ref", "--stdin"]);
             let [old, new] = &self.commits;
-            HeldBranch::take(update, "refs/heads/main", [old, new])
+            HeldBranch::take(update, reference, [old, new])
         }
 
         /// Whether somebody else can move the branch, and with it the HEAD.
@@ -691,6 +705,7 @@ pub(super) mod tests {
                  printf '%s\\n' \"$new\" > repo/.git/refs/heads/main.lock\n\
                  : > repo/.git/HEAD.lock\n\
                  touch has-locks\n\
+                 echo 'prepare: ok'\n\
                  while :; do sleep 0.01; done\n",
                 path(dir)
             );
@@ -701,7 +716,10 @@ pub(super) mod tests {
             let (Some(pid), true) = (repository.pid("pid"), locks) else {
                 continue;
             };
-            repository.assert_stuck(held);
+            let held = held.expect("it has the locks");
+            drop(held);
+            assert_eq!(repository.locks(), [false; 2]);
+            assert_eq!(repository.at(), repository.commits[0]);
             assert_gone(pid);
             return;
         }
@@ -740,7 +758,8 @@ pub(super) mod tests {
                  mkdir -p repo/.git/refs/heads\n\
                  printf '%s\\n' \"$new\" > repo/.git/refs/heads/main.lock\n\
                  : > repo/.git/HEAD.lock\n\
-                 touch has-locks\nwhile :; do sleep 0.01; done\n",
+                 touch has-locks\n\
+                 echo 'prepare: ok'\nwhile :; do sleep 0.01; done\n",
                 path(dir)
             );
             let _git = use_git(dir, &script, limit);
@@ -749,42 +768,47 @@ pub(super) mod tests {
             if !dir.join("has-locks").exists() {
                 return None;
             }
-            let error = held.err().expect("no answer");
-            assert!(error.is::<NoAnswer>(), "{error:#}");
+            let held = held.expect("it has the locks");
+            drop(held);
             assert_eq!(repository.locks(), [false; 2]);
             assert_gone(repository.pid("pid")?);
             Some(())
         });
     }
 
-    /// Another process has the lock on `HEAD`. Our Git is killed while it holds the branch lock,
-    /// and the other process's lock stays.
+    /// Another process has prepared `main`. Our update of `side`, which is not checked out,
+    /// does not take its locks, and they stay when our Git is killed.
     #[test]
     fn a_lock_of_somebody_else_on_the_head_stays_when_git_is_killed() {
         with_enough_time(|limit| {
             let repository = Repository::new();
             let dir = repository.dir.path();
-            let head = repository.repo.join(".git/HEAD.lock");
+            let git_dir = repository.repo.join(".git");
+            let head = git_dir.join("HEAD.lock");
+            let main_lock = git_dir.join("refs/heads/main.lock");
             fs::write(&head, "").expect("lock");
+            fs::write(&main_lock, format!("{}\n", repository.commits[1])).expect("lock");
             let script = format!(
                 "#!/bin/sh\ntrap '' TERM\ncd '{}'\necho $$ >pid\n\
                  read start; read update; read prepare\n\
                  new=$(echo \"$update\" | cut -d' ' -f3)\n\
                  mkdir -p repo/.git/refs/heads\n\
-                 printf '%s\\n' \"$new\" > repo/.git/refs/heads/main.lock\n\
-                 touch has-locks\nwhile :; do sleep 0.01; done\n",
+                 printf '%s\\n' \"$new\" > repo/.git/refs/heads/side.lock\n\
+                 touch has-locks\n\
+                 echo 'prepare: ok'\nwhile :; do sleep 0.01; done\n",
                 path(dir)
             );
             let _git = use_git(dir, &script, limit);
 
-            let held = repository.hold();
+            let held = repository.hold_ref("refs/heads/side");
             if !dir.join("has-locks").exists() {
                 return None;
             }
-            let error = held.err().expect("no answer");
-            assert!(error.is::<NoAnswer>(), "{error:#}");
-            assert!(!repository.repo.join(".git/refs/heads/main.lock").exists());
+            let held = held.expect("it has the locks");
+            drop(held);
+            assert!(!git_dir.join("refs/heads/side.lock").exists());
             assert!(head.exists(), "somebody else's lock stays");
+            assert!(main_lock.exists(), "somebody else's lock stays");
             assert_gone(repository.pid("pid")?);
             Some(())
         });
@@ -805,7 +829,8 @@ pub(super) mod tests {
                  read start; read update; read prepare\n\
                  mkdir -p repo/.git/reftable\n\
                  : > repo/.git/reftable/tables.list.lock\n\
-                 touch has-locks\nwhile :; do sleep 0.01; done\n",
+                 touch has-locks\n\
+                 echo 'prepare: ok'\nwhile :; do sleep 0.01; done\n",
                 path(dir)
             );
             let _git = use_git(dir, &script, limit);
@@ -814,15 +839,16 @@ pub(super) mod tests {
             if !dir.join("has-locks").exists() {
                 return None;
             }
-            let error = held.err().expect("no answer");
-            assert!(error.is::<NoAnswer>(), "{error:#}");
+            let held = held.expect("it has the locks");
+            drop(held);
             assert!(!lock.exists());
             assert_gone(repository.pid("pid")?);
             Some(())
         });
     }
 
-    /// The reftable lock of another process stays when our Git is killed.
+    /// The reftable lock of another process, taken after our Git started but before it
+    /// prepared, stays when our Git is killed.
     #[test]
     fn a_reftable_lock_of_somebody_else_stays_when_git_is_killed() {
         if Repository::reftable().is_none() {
@@ -832,18 +858,59 @@ pub(super) mod tests {
             let repository = Repository::reftable()?;
             let dir = repository.dir.path();
             let lock = repository.repo.join(".git/reftable/tables.list.lock");
-            fs::create_dir_all(lock.parent().expect("a directory")).expect("mkdir");
-            fs::write(&lock, "").expect("lock");
             let script = format!(
-                "#!/bin/sh\ntrap '' TERM\necho $$ >'{}/pid'\nexec sleep 600\n",
+                "#!/bin/sh\ntrap '' TERM\ncd '{}'\necho $$ >pid\n\
+                 ( sleep 0.05; mkdir -p repo/.git/reftable; \
+                   : > repo/.git/reftable/tables.list.lock; touch has-other ) &\n\
+                 exec sleep 600\n",
                 path(dir)
             );
             let _git = use_git(dir, &script, limit);
 
             let held = repository.hold();
+            if !dir.join("has-other").exists() {
+                return None;
+            }
             let error = held.err().expect("no answer");
             assert!(error.is::<NoAnswer>(), "{error:#}");
             assert!(lock.exists(), "somebody else's lock stays");
+            assert_gone(repository.pid("pid")?);
+            Some(())
+        });
+    }
+
+    /// Another update of `main` to the same commit has the locks with the same content.
+    /// They stay when our Git is killed before it prepared.
+    #[test]
+    fn locks_of_another_update_to_the_same_commit_stay_when_git_is_killed() {
+        with_enough_time(|limit| {
+            let repository = Repository::new();
+            let dir = repository.dir.path();
+            let git_dir = repository.repo.join(".git");
+            let new = &repository.commits[1];
+            let script = format!(
+                "#!/bin/sh\ntrap '' TERM\ncd '{}'\necho $$ >pid\n\
+                 ( sleep 0.05; mkdir -p repo/.git/refs/heads; \
+                   printf '%s\\n' '{new}' > repo/.git/refs/heads/main.lock; \
+                   : > repo/.git/HEAD.lock; touch has-other ) &\n\
+                 exec sleep 600\n",
+                path(dir)
+            );
+            let _git = use_git(dir, &script, limit);
+
+            let held = repository.hold();
+            if !dir.join("has-other").exists() {
+                return None;
+            }
+            let error = held.err().expect("no answer");
+            assert!(error.is::<NoAnswer>(), "{error:#}");
+            assert_eq!(repository.locks(), [true; 2]);
+            assert_eq!(
+                fs::read_to_string(git_dir.join("refs/heads/main.lock"))
+                    .expect("read")
+                    .trim(),
+                new
+            );
             assert_gone(repository.pid("pid")?);
             Some(())
         });
