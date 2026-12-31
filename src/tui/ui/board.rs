@@ -1095,6 +1095,8 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
     {
         let text = tr(round.label()).to_string();
         states.push(("", text, check_color(round)));
+    } else if let Some(text) = checks_elsewhere(view, item) {
+        states.push(("", text, yellow()));
     }
     let auto_review = view.auto_review(item);
     if let Some(review) = auto_review.filter(|review| review.needs_process()) {
@@ -1149,6 +1151,12 @@ fn card_agent(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, 
 fn waits_for_checks(view: &BoardView, item: &Item) -> bool {
     let status = view.agent_status.get(&item.id);
     status.is_some_and(|status| status == AGENT_CHECKING)
+}
+
+/// That the checks of an item run at another Machine, unless the line about its agent says so.
+fn checks_elsewhere(view: &BoardView, item: &Item) -> Option<String> {
+    let checks = view.checks_elsewhere(item.id)?;
+    (!waits_for_checks(view, item)).then(|| tr(checks.label()).to_string())
 }
 
 /// What a card says at its end, in the same form: the checks, the review, the merge and the
@@ -1240,6 +1248,8 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
             let text = tr(round.label()).to_string();
             states.push(("", text, check_color(round)));
         }
+    } else if let Some(text) = checks_elsewhere(view, item).filter(|_| !item.is_in_review()) {
+        states.push(("", text, yellow()));
     }
     let auto_review = view.auto_review(item);
     if let Some(review) = auto_review.filter(|review| review.needs_process())
@@ -1608,10 +1618,11 @@ pub(super) mod tests {
 
     use jiff::{SignedDuration, Timestamp};
 
+    use crate::domain::dispatch::Dispatch;
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
         AGENT_QUEUED, AgentRole, Assignment, AutoReviewStep, Difficulty, HubLink, ItemEvent,
-        ItemFinalize, ItemKind, Message, ReviewStages, ReviewState, Sprint, SprintState,
+        ItemFinalize, ItemKind, Message, OpenCheck, ReviewStages, ReviewState, Sprint, SprintState,
         StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
@@ -4697,6 +4708,59 @@ pub(super) mod tests {
         let text = card(&view).join("\n");
         assert!(text.contains("check queue · 3 ahead"), "{text}");
         assert!(!text.contains("checks failed"), "{text}");
+    }
+
+    /// As one here, down to the bar.
+    #[test]
+    fn a_card_says_how_far_an_agent_at_another_machine_is_and_that_its_checks_run() {
+        let mut view = two_cards();
+        view.items[0].status = Status::InProgress;
+        view.agent_kinds.developers.insert(1, "claude".to_string());
+        view.steps.insert(1, Steps { done: 5, total: 5 });
+        let says = |view: &BoardView| {
+            let shown = || card(view).split_off(1).join("\n");
+            (shown(), in_chinese(shown))
+        };
+        let mut with = |check: Option<OpenCheck>, status: &str| {
+            let there = Dispatch {
+                check,
+                ..dispatch_to("mini")
+            };
+            view.dispatches.insert(1, there);
+            view.agent_status.insert(1, status.to_string());
+            says(&view)
+        };
+
+        let (text, chinese) = with(None, "working");
+        assert!(
+            text.contains("5/5") && text.contains("claude · working"),
+            "{text}"
+        );
+        assert!(!text.contains("check"), "{text}");
+        assert!(!chinese.contains("校验"), "{chinese}");
+
+        let queued = Some(OpenCheck::Queued { ahead: 2 });
+        let (text, chinese) = with(queued, AGENT_QUEUED);
+        for part in ["5/5", "claude · queued", "check queue · 2 ahead"] {
+            assert!(text.contains(part), "no {part} in {text}");
+        }
+        for part in ["claude · 排队中", "排队校验 · 前面 2 项"] {
+            assert!(chinese.contains(part), "no {part} in {chinese}");
+        }
+
+        let running = Some(OpenCheck::Running);
+        let (text, chinese) = with(running, AGENT_CHECKING);
+        assert_eq!(text.matches("checking").count(), 1, "{text}");
+        assert_eq!(chinese.matches("校验中").count(), 1, "{chinese}");
+        // It waits for something else, or nobody knows how it is.
+        let (text, chinese) = with(running, "blocked");
+        assert_eq!(text.matches("checking").count(), 1, "{text}");
+        assert_eq!(chinese.matches("校验中").count(), 1, "{chinese}");
+        assert!(text.contains("claude · blocked"), "{text}");
+
+        view.items[0].status = Status::Review;
+        let (text, _) = says(&view);
+        assert_eq!(text.matches("checking").count(), 1, "{text}");
     }
 
     #[test]

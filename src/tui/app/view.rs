@@ -23,7 +23,7 @@ use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
     DodStatus, EventKind, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine,
-    Message, Presence, ProgressBar, QueuedStart, ReviewStages, ReviewState, ScrumEvent,
+    Message, OpenCheck, Presence, ProgressBar, QueuedStart, ReviewStages, ReviewState, ScrumEvent,
     SharedBoard, Sprint, SprintProgress, SprintSnapshot, Status, Steps, markdown_excerpt,
     markdown_plain,
 };
@@ -1074,10 +1074,18 @@ impl BoardView {
         checks.map(|round| &round.requested_at)
     }
 
-    /// How many runs of checks come before that of an item, if that waits for its turn.
+    /// How many runs of checks come before that of an item, if that waits for its turn, here or at
+    /// the Machine that the item is at.
     pub fn checks_ahead(&self, item_id: i64) -> Option<u32> {
         let round = self.checks.get(&item_id).and_then(|round| round.ahead);
-        round.or_else(|| self.acceptances_ahead.get(&item_id).copied())
+        round
+            .or_else(|| self.acceptances_ahead.get(&item_id).copied())
+            .or_else(|| self.checks_elsewhere(item_id)?.ahead())
+    }
+
+    /// The checks of an item that are under way at another Machine.
+    pub fn checks_elsewhere(&self, item_id: i64) -> Option<OpenCheck> {
+        self.dispatches.get(&item_id)?.check
     }
 
     /// What the human has to know about the checks of an item before they accept it, if these

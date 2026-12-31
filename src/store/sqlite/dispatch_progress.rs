@@ -12,6 +12,7 @@ use super::dispatches::{map_dispatch, open_dispatch};
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item, mark_always_worktree};
 use super::messages::{Handling, time};
+use super::told_agents::begin_round;
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::dispatch::{Dispatch, DispatchEnd, StartPayload};
@@ -147,6 +148,7 @@ impl Handling<'_> {
     /// If the item has left Ready meanwhile, only the Dispatch knows of it.
     pub fn agent_has_started(&self, dispatch: &Dispatch, agent: &str) -> Result<(), StoreError> {
         self.dispatch_started(&dispatch.id)?;
+        begin_round(&self.0, dispatch, false)?;
         let item = item_of(&self.0, dispatch)?;
         if !dispatch.is_starting() || item.status != Status::Ready {
             return Ok(());

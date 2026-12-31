@@ -688,7 +688,12 @@ impl App {
         let (synced, replaced) = std::thread::scope(|scope| {
             let build = self.running_build.as_ref();
             let replaced = build.map(|build| scope.spawn(move || build.is_replaced(herdr)));
-            let synced = sync_agents(&mut self.store, herdr, std::slice::from_ref(&self.board));
+            let synced = sync_agents(
+                &mut self.store,
+                herdr,
+                &self.config,
+                std::slice::from_ref(&self.board),
+            );
             (synced, replaced.and_then(|thread| thread.join().ok()))
         });
         // If Herdr cannot say, what was known before still holds.

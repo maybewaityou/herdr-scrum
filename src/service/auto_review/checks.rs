@@ -30,6 +30,7 @@ use crate::service::check_queue::{self, Runner, Turn};
 use crate::service::dod::{Checks, changes, check_dir, head};
 use crate::service::sessions::OtherSessions;
 use crate::service::start::{create_side_tab, item_label};
+use crate::service::steps_back;
 use crate::store::Store;
 
 /// Name of the lock that shows that a round is being run, or waits for its turn.
@@ -155,6 +156,7 @@ fn interrupt(
         return Ok(None);
     }
     forget_runner(store, round.id);
+    steps_back::wake(store, round.item_id);
     let item = store.get_item(board.id, key)?;
     if item.is_none_or(|item| item.status != Status::Review)
         || super::waits_for_checks(store, round.item_id)?
@@ -487,6 +489,7 @@ fn check_in_turn(
             &mut is_wanted,
             &mut |ahead| {
                 say_ahead(ahead, out);
+                steps_back::wake(store, item.id);
             },
         )?
     } else {
@@ -499,6 +502,7 @@ fn check_in_turn(
         return Ok((None, warning));
     }
     round.state = CheckState::Running;
+    steps_back::wake(store, item.id);
     let _checkout = if runs_any {
         // It may be gone, or hold something else by now.
         let (dir, recreated) = checkout_dir_ready(board, config, item)?;
@@ -574,6 +578,7 @@ fn run(
         return Ok(None);
     };
     let recorded = store.finish_check(round, &results)?;
+    steps_back::wake(store, round.item_id);
     Ok(recorded.then_some(results))
 }
 

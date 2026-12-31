@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::check::OpenCheck;
 use super::dod::DodItem;
 use super::item::ItemKind;
 
@@ -173,6 +174,9 @@ pub struct Dispatch {
     /// When the last Completion Report came.
     #[serde(serialize_with = "as_text_if_any")]
     pub reported_at: Option<Timestamp>,
+    /// The checks of the item that the Machine has under way, as it said last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<OpenCheck>,
 }
 
 fn as_text<S: Serializer>(at: &Timestamp, to: S) -> Result<S::Ok, S::Error> {

@@ -33,10 +33,9 @@ use super::messages::{Handling, send_in_tx};
 use super::received::answer;
 use super::rework::{NewRework, return_in_tx};
 use super::shared_boards::shared_board;
-use super::told_agents::tell_status;
+use super::told_agents::{begin_round, forget_told, tell_new_round, withdraw_replaceable};
 use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, clean_text, now_rfc3339};
-use crate::domain::agent_message::ToldStatus;
 use crate::domain::dispatch::{
     Base, Dispatch, NOT_STARTED, REWORK, ReceivedDispatch, ReceivedStep, ReworkPayload, STARTED,
 };
@@ -158,6 +157,7 @@ impl Handling<'_> {
         let lacks_commits = payload.base.is_some() && has_said_what_it_lacks(tx, dispatch)?;
         forget(tx, dispatch)?;
         forget_status(tx, dispatch)?;
+        begin_round(tx, dispatch, true)?;
         send(tx, dispatch, &item, payload, file, None)?;
         if lacks_commits {
             self.commits_are_missing(dispatch)?;
@@ -429,6 +429,8 @@ impl Handling<'_> {
         if changed == 0 {
             return Ok(false);
         }
+        // The Main Machine would take it for news of the agent that has the reason.
+        withdraw_replaceable(&self.0, &received.id)?;
         // Its agent may report again as soon as it has the reason.
         set_received_step(&self.0, &received.id, ReceivedStep::Started)?;
         Ok(true)
@@ -467,8 +469,7 @@ impl Handling<'_> {
     }
 
     /// An agent goes on with the item. The Main Machine hears of a `new` one, by its name. If
-    /// it is the one that has done the work before, how it is will be told as if that had
-    /// changed, because until then the Main Machine takes it that nobody has the reason.
+    /// it is the one that has done the work before, see [`tell_new_round`].
     pub fn rework_is_begun(
         &self,
         received: &ReceivedDispatch,
@@ -480,13 +481,12 @@ impl Handling<'_> {
             return Ok(());
         }
         if let Some(name) = new {
-            let forget = "UPDATE received_dispatch SET told_status = NULL WHERE id = ?1";
-            self.0.execute(forget, [&received.id])?;
+            forget_told(&self.0, &received.id)?;
             answer(&self.0, received, (step, STARTED), ("agent_name", name))?;
         } else {
             let select = format!("SELECT {ITEM_COLUMNS} FROM item WHERE id = ?1");
             let item = self.0.query_row(&select, [received.item_id], map_item)?;
-            tell_status(&self.0, &item, ToldStatus::Unknown)?;
+            tell_new_round(&self.0, &item)?;
         }
         Ok(())
     }
@@ -608,8 +608,10 @@ mod tests {
 
     use jiff::Timestamp;
 
+    use crate::domain::agent_message::{ToldAgent, ToldStatus};
     use crate::domain::dispatch::ReturnedBy;
-    use crate::domain::{Board, Outcome, ReworkBy};
+    use crate::domain::{Board, OpenCheck, Outcome, ReworkBy};
+    use crate::store::sqlite::steps::forget_steps;
     use crate::store::sqlite::test_support::*;
     use crate::test_dispatch::{AGENT, TestDispatch};
 
@@ -755,6 +757,63 @@ mod tests {
         assert_eq!(item(&store, &board).status, Status::InProgress);
     }
 
+    /// What `mini` says of its agent, which it has begun to check or not.
+    fn has_come(store: &mut Store, dispatch: &Dispatch, steps: Option<&str>, check: bool) {
+        let agent = ToldAgent {
+            status: ToldStatus::Idle,
+            steps: steps.map(|steps| steps.parse().expect("steps")),
+            check: check.then_some(OpenCheck::Running),
+        };
+        let now = Timestamp::now();
+        let heard = store.in_one_transaction(|handling| handling.agent_is(dispatch, agent, now));
+        assert_eq!(heard.expect("handle"), Outcome::Done);
+    }
+
+    #[test]
+    fn a_rework_begins_without_the_steps_and_the_checks_of_the_round_before() {
+        let progress = |store: &Store, id: i64| {
+            let steps = store.steps_of_item(id).expect("steps");
+            let dispatch = store.open_dispatch(id).expect("look up");
+            let check = dispatch.expect("a dispatch").check;
+            (steps.map(|steps| steps.to_string()), check.is_some())
+        };
+        let none = (None, false);
+        for new in [None, Some("scrum-2")] {
+            let mut store = store();
+            let board = board(&mut store);
+            let sample = dispatched_to_mini(&mut store, &board);
+            let id = item(&store, &board).id;
+            let dispatch = store.open_dispatch(id).expect("look up");
+            let dispatch = dispatch.expect("a dispatch");
+            has_come(&mut store, &dispatch, Some("5/5"), true);
+            assert_eq!(progress(&store, id), (Some("5/5".to_string()), true));
+            give_back(&mut store, &board, &dispatch, &payload(&sample));
+            assert_eq!(progress(&store, id), none);
+
+            // It was on its way when the item was returned, and is newer than all others.
+            has_come(&mut store, &dispatch, Some("5/5"), true);
+            assert_eq!(progress(&store, id), none);
+            assert_eq!(
+                store.told_agent_statuses(board.id).expect("statuses")[&id],
+                "idle"
+            );
+
+            if let Some(name) = new {
+                // What a `started` message does.
+                let begun = store.in_one_transaction(|handling| {
+                    handling.agent_has_started(&dispatch, name)?;
+                    handling.rework_has_begun(&dispatch, name)
+                });
+                begun.expect("begin");
+            } else {
+                has_come(&mut store, &dispatch, None, false);
+            }
+            assert_eq!(progress(&store, id), none);
+            has_come(&mut store, &dispatch, Some("0/2"), true);
+            assert_eq!(progress(&store, id), (Some("0/2".to_string()), true));
+        }
+    }
+
     /// `mini`, which has got a Rework for the item that it has reported.
     fn got() -> (Store, Board, ReceivedRework) {
         let mut store = store();
@@ -804,6 +863,80 @@ mod tests {
         assert_eq!(sent(&store), ["not_started"]);
         assert_eq!(step(&store, &rework), ReceivedStep::Reported);
         assert_eq!(item(&store, &board).agent_name.as_deref(), Some(AGENT));
+    }
+
+    /// The first message to the Main Machine about the new round has none, so that it can tell the
+    /// Steps of this round from those before.
+    #[test]
+    fn the_steps_of_a_new_round_are_told_after_it_has_begun() {
+        let said = |store: &Store| -> Vec<serde_json::Value> {
+            let messages = store.outgoing_messages().expect("list").into_iter();
+            let agents = messages.filter(|message| message.kind == "agent");
+            let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("json");
+            let about = |payload: serde_json::Value| {
+                serde_json::json!([payload["status"], payload["steps"], payload["check"]])
+            };
+            agents
+                .map(|message| about(read(&message.payload)))
+                .collect()
+        };
+        for (new, status) in [(Some("scrum-2"), "working"), (None, "unknown")] {
+            let mut store = store();
+            let board = board(&mut store);
+            let sample = received_from_mac(&mut store, &board);
+            let id = item(&store, &board).id;
+            let checks = std::collections::HashMap::from([(id, OpenCheck::Running)]);
+            let tell = |store: &mut Store| {
+                let long_ago = "UPDATE received_dispatch
+                                SET told_agent_at = '2026-12-01T00:00:00Z'";
+                store.conn.execute(long_ago, []).expect("age");
+                store.tell_progress_of_agents(&checks).expect("tell")
+            };
+            let steps = |store: &mut Store, steps: &str| {
+                let steps = steps.parse().expect("steps");
+                store
+                    .report_steps(board.id, "S-1", steps, None)
+                    .expect("report");
+            };
+            steps(&mut store, "5/5");
+            tell(&mut store);
+            assert_eq!(said(&store).len(), 1);
+
+            let received = store.received_dispatch(id).expect("look up");
+            let received = received.expect("a dispatch");
+            store
+                .in_one_transaction(|handling| {
+                    handling.receive_rework(&received, "r-1", &payload(&sample), None)
+                })
+                .expect("receive");
+            // Nobody wants to hear it any more. Until the agent has the reason, that is all.
+            assert_eq!(said(&store).len(), 0);
+            assert_eq!(tell(&mut store), None);
+            assert!(store.claim_rework(&received).expect("claim"));
+            assert_eq!(tell(&mut store), None);
+            assert_eq!(said(&store).len(), 0);
+
+            store
+                .in_one_transaction(|handling| {
+                    forget_steps(&handling.0, id)?;
+                    handling.rework_is_begun(&received, new)
+                })
+                .expect("begin");
+            let mut expected = Vec::new();
+            if new.is_none() {
+                expected.push(serde_json::json!(["unknown", null, null]));
+            }
+            assert_eq!(said(&store), expected);
+            steps(&mut store, "0/2");
+            let wait = store.tell_progress_of_agents(&checks).expect("tell");
+            assert!(wait.is_none_or(|wait| wait.is_positive()));
+            tell(&mut store);
+            // Without the first one, the Main Machine would ignore this.
+            let running = serde_json::json!({ "state": "running" });
+            let steps = serde_json::json!({ "done": 0, "total": 2 });
+            expected.push(serde_json::json!([status, steps, running]));
+            assert_eq!(said(&store), expected);
+        }
     }
 
     fn has(dispatch: &str) -> NewMessage<'_> {
