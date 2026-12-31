@@ -474,7 +474,9 @@ fn launch(
         .transpose()?;
     let wanted = options.from_commit.as_deref();
     let from_commit = commit_for_start(repo, item, branch.as_deref(), wanted)?;
-    let steps = finish_steps(board, item, effective_mode, base_branch.as_deref(), options);
+    let base = base_branch.as_deref();
+    let unmerged_base = rework.and_then(|rework| rework.unmerged_base);
+    let steps = finish_steps(board, item, effective_mode, base, unmerged_base, options);
     let report_steps = steps_instructions(board, item, Round::New, options);
     let what_was_done = earlier_work.as_ref().zip(base_branch.as_deref());
     let what_was_done = what_was_done.map_or_else(String::new, |(earlier, base)| {
@@ -2422,12 +2424,14 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
     "report_instructions",
 ];
 
-/// The steps of [`Finish`] for an agent that works on `item` as `options` say.
+/// The steps of [`Finish`] for an agent that works on `item` as `options` say. If it is for a
+/// Rework, `unmerged_base` is that of [`NewRework`].
 pub(super) fn finish_steps(
     board: &Board,
     item: &Item,
     mode: WorkspaceMode,
     base_branch: Option<&str>,
+    unmerged_base: Option<&str>,
     options: &StartOptions,
 ) -> Vec<String> {
     // Whether a Finalizer merges it is up to the Main Machine, and does not matter here.
@@ -2435,10 +2439,12 @@ pub(super) fn finish_steps(
     let finish = Finish {
         mode,
         dod: &options.dod,
-        merged_into: match &at_hub {
-            Some(base) => Some(base),
-            None => base_branch.filter(|_| options.finalizer),
+        merged_into: match (unmerged_base, &at_hub) {
+            (Some(base), _) => Some(base),
+            (None, Some(base)) => Some(base),
+            (None, None) => base_branch.filter(|_| options.finalizer),
         },
+        is_merged_first: unmerged_base.is_some(),
     };
     finish.steps(&own_command(), &board.slug, &item.key, &options.language)
 }
@@ -2671,7 +2677,7 @@ mod tests {
             language: language.clone(),
             ..StartOptions::default()
         };
-        let steps = finish_steps(&board(), item, mode, None, &options);
+        let steps = finish_steps(&board(), item, mode, None, None, &options);
         let report_steps = steps_instructions(&board(), item, Round::New, &options);
         build_prompt_with_dod(
             item,
@@ -2798,7 +2804,7 @@ mod tests {
                 finalizer: true,
                 ..StartOptions::default()
             };
-            let steps = |mode| finish_steps(&board(), &item(), mode, Some("main"), &options);
+            let steps = |mode| finish_steps(&board(), &item(), mode, Some("main"), None, &options);
             let worktree = steps(WorkspaceMode::Worktree);
             assert_eq!(worktree.len(), 4);
             let written_out = format!("Do {{key}}.\n{}", worktree[1]);
@@ -2817,6 +2823,34 @@ mod tests {
                 }
                 let shared = brief(&steps(WorkspaceMode::Shared));
                 assert!(!shared.contains("item check"), "{shared}");
+            }
+        }
+    }
+
+    /// The Rework after a failed merge asks for that merge itself, here and on another machine.
+    #[test]
+    fn after_a_failed_merge_the_steps_do_not_ask_for_another_one() {
+        for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+            for (hub_base, base) in [(None, "main"), (Some("main"), "hub/main")] {
+                let options = StartOptions {
+                    language: language.clone(),
+                    dod: vec![DodItem {
+                        text: "tests pass".to_string(),
+                        check: Some("cargo test".to_string()),
+                    }],
+                    finalizer: hub_base.is_none(),
+                    hub_base: hub_base.map(str::to_string),
+                    ..StartOptions::default()
+                };
+                let steps = |unmerged_base| {
+                    let (board, item, mode) = (board(), item(), WorkspaceMode::Worktree);
+                    finish_steps(&board, &item, mode, Some("main"), unmerged_base, &options)
+                };
+                let mut usual = steps(None);
+                let merge = usual.remove(2);
+                assert!(merge.contains(&format!("`git merge {base}`")), "{merge}");
+                assert!(usual[2].contains(&format!("`{base}`")), "{usual:?}");
+                assert_eq!(steps(Some(base)), usual);
             }
         }
     }

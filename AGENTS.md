@@ -30,8 +30,11 @@ cargo test --all-targets --locked
 The tests take about 7 minutes of processor time, and several agents share the machine, so the Developer Agent runs all of this once per change, on its last commit:
 
 1. While you work, run only the tests of what you change, such as `cargo test --locked --test integration all_boards::` or `cargo test --locked --bin herdr-scrum service::dod`.
-2. Commit, then `git merge main`.
+2. Commit, then `git merge main`, once.
 3. For an item of the board, run `herdr-scrum item check KEY`, which records the result for that commit, so that nobody repeats it. Otherwise run the three commands.
+4. Once everything has passed, report right away. Do not merge and check again, even if `main` has new commits by then: the Finalizer merges the newest `main` and tests the result anyway.
+
+After a failed check, fix it, commit and check again, without another merge. Merge `main` once more in two cases only: the cause is already fixed there, or the item says that it waits for what another item brings.
 
 A Finalizer whose merge of `main` brings new commits runs only this, on the merged commit, each command in the way that its brief says, so that the board knows that it waits for them:
 
@@ -39,8 +42,10 @@ A Finalizer whose merge of `main` brings new commits runs only this, on the merg
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 RUST_TEST_THREADS=6 nice -n 10 cargo test --locked --bin herdr-scrum
-RUST_TEST_THREADS=6 nice -n 10 cargo test --locked --test integration -- received:: docs::
+nice -n 10 cargo test --locked --test integration -- received:: docs::
 ```
+
+Only the unit tests have a thread limit, on purpose: more threads hardly make them faster and only cost processor time, while the integration tests mostly wait for child processes and finish sooner with Rust's default of one thread per core.
 
 `received::` and `docs::` are examples: name every module of `tests/integration` that the item adds or changes, that you touched to resolve a conflict, or that covers behaviour the item changes. Do not run `item check` or the whole integration suite: it passed before the report, and it runs again before the next item's report and in CI after the push.
 

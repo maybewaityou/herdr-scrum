@@ -323,14 +323,16 @@ fn merge_first(reference: &str, language: &AgentLanguage) -> String {
     if language.is_chinese() {
         format!(
             "主机上这个工作项的分支还有这里没有的提交，例如合并过基础分支。先提交手头的改动，\
-             再运行 `git merge {reference}` 合入它们；有冲突时保留双方改动的意图。"
+             再运行 `git merge {reference}` 合入它们；有冲突时保留双方改动的意图。\
+             这一步最先做，不算合入基础分支的那一次合并。"
         )
     } else {
         format!(
             "On the main machine, the branch of this item has commits that are not here, such as \
              a merge of the Base Branch. First commit what you have, then run \
              `git merge {reference}` to bring them in. Resolve conflicts so that both sides keep \
-             doing what they were meant to."
+             doing what they were meant to. Do this before everything else; it does not count as \
+             the one merge of the Base Branch."
         )
     }
 }

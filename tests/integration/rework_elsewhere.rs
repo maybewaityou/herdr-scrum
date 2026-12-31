@@ -387,7 +387,7 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
     let brief = machines.told_there(machines.started_there().last().expect("an agent"));
     let brief = brief.last().expect("a brief");
     assert!(brief.contains("it does not fit to other"), "{brief}");
-    assert!(brief.contains("`hub/main`"), "{brief}");
+    assert_eq!(brief.matches("`git merge hub/main`").count(), 1, "{brief}");
     git_run(
         &machines.worktree(1),
         &["merge", "-q", "--no-edit", "hub/main"],
@@ -498,6 +498,8 @@ fn what_the_main_machine_has_added_gets_there_before_the_agent_goes_on() {
     let told = machines.told_there(AGENT).pop().expect("the reason");
     assert!(told.contains("too slow"), "{told}");
     assert!(told.contains(&format!("git merge {INCOMING}")), "{told}");
+    let other = "it does not count as the one merge of the Base Branch";
+    assert!(told.contains(other), "{told}");
     machines.commit(1, "faster");
     git_run(&there, &["merge", "-q", "--no-edit", INCOMING]);
     machines.reported(&machines.on_mini());
