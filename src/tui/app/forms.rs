@@ -8,7 +8,7 @@ use crate::domain::{
     Difficulty, GoalOutcome, GoalProgress, Item, ItemKind, Message, QueuedStart, Sprint, Status,
 };
 use crate::service::{Recipient, Round, ScopeChange};
-use crate::tui::ui::{StatusText, tr};
+use crate::tui::ui::{StatusText, difficulty_label, tr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NewItemField {
@@ -72,11 +72,12 @@ impl NewItemField {
         matches!(self, Self::Description | Self::Acceptance)
     }
 
-    pub fn options(self) -> Option<Vec<&'static str>> {
+    pub fn options(self) -> Option<Vec<String>> {
+        let named = |name| tr(name).to_string();
         match self {
-            Self::Kind => Some(ItemKind::ALL.map(ItemKind::label).into()),
-            Self::Priority => Some(vec!["1", "2", "3", "4", "5"]),
-            Self::Sprint => Some(vec!["auto", "current", "backlog"]),
+            Self::Kind => Some(ItemKind::ALL.map(|kind| named(kind.label())).into()),
+            Self::Priority => Some(["1", "2", "3", "4", "5"].map(String::from).into()),
+            Self::Sprint => Some(["auto", "current", "backlog"].map(named).into()),
             Self::Difficulty => Some(DIFFICULTIES.map(difficulty_choice).into()),
             _ => None,
         }
@@ -91,8 +92,8 @@ const DIFFICULTIES: [Option<Difficulty>; 4] = [
     Some(Difficulty::Hard),
 ];
 
-fn difficulty_choice(difficulty: Option<Difficulty>) -> &'static str {
-    difficulty.map_or("not set", Difficulty::as_str)
+fn difficulty_choice(difficulty: Option<Difficulty>) -> String {
+    difficulty.map_or_else(|| tr("not set").to_string(), difficulty_label)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -939,12 +940,7 @@ impl NewItemForm {
             NewItemField::Difficulty => "Difficulty",
             _ => return None,
         };
-        let options = self
-            .field
-            .options()?
-            .into_iter()
-            .map(|option| tr(option).to_string())
-            .collect();
+        let options = self.field.options()?;
 
         Some(Dropdown {
             target: DropdownTarget::NewItem(self.field),
@@ -990,7 +986,7 @@ impl NewItemForm {
         }
     }
 
-    pub fn difficulty_label(&self) -> &'static str {
+    pub fn difficulty_label(&self) -> String {
         difficulty_choice(self.difficulty)
     }
 

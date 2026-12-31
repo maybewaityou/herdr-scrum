@@ -89,6 +89,8 @@ pub use self::away::AwayDialog;
 #[cfg(test)]
 pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
+#[cfg(test)]
+pub use self::machines::MachineBranch;
 pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::take_back::TakeBackDialog;
 pub use self::targets::{FormField, Target};
@@ -162,7 +164,7 @@ enum WorkerUpdate {
         results: Vec<(String, Result<DispatchOutcome, String>)>,
         /// Those that have to wait in the Start Queue after all.
         waiting: Vec<String>,
-        warnings: Vec<String>,
+        warnings: Vec<Message>,
     },
     /// An item was accepted while another one is being merged, and waits for its turn.
     Queued {

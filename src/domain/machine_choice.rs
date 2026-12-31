@@ -227,6 +227,7 @@ mod tests {
                     .then(|| "S-9".to_string())
                     .into_iter()
                     .collect(),
+                waits_for_merge: Vec::new(),
                 ahead: 0,
                 destination: other.then(|| Destination {
                     machine: name.to_string(),

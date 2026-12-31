@@ -15,12 +15,13 @@ use serde_json::{Value, json};
 
 use crate::common::*;
 use crate::live_connection::Process;
+use crate::messages::signed;
 use crate::test_hub::TestHub;
 use crate::watch::Home;
 
 /// `mac` shares the board `demo`, which `mini` and `air` have joined.
 struct Machines {
-    _hub: TestHub,
+    hub: TestHub,
     mac: Home,
     mini: Home,
     air: Home,
@@ -43,7 +44,7 @@ impl Machines {
             home
         });
         Self {
-            _hub: hub,
+            hub,
             mac,
             mini,
             air,
@@ -169,7 +170,15 @@ fn a_commit_and_a_merge_are_on_every_machine_within_seconds() {
         let line = format!("          main on {name}: up to date\n");
         assert!(shown.contains(&line), "{shown}");
     }
-    let machine = |name: &str| json!({ "machine": name, "state": "up_to_date", "behind": 0, "has_arrived": true });
+    let machine = |name: &str| {
+        json!({
+            "machine": name,
+            "state": "up_to_date",
+            "behind": 0,
+            "has_arrived": true,
+            "not_followed": null,
+        })
+    };
     let expected = json!({
         "branch": "main",
         "commit": head(&machines.mac),
@@ -198,7 +207,13 @@ fn a_machine_that_was_off_catches_up_with_the_background_timer() {
         tick(mac);
     }
     let on_mini = |base: &Value| base["machines"][1].clone();
-    let behind = json!({ "machine": "mini", "state": "behind", "behind": 3, "has_arrived": false });
+    let behind = json!({
+        "machine": "mini",
+        "state": "behind",
+        "behind": 3,
+        "has_arrived": false,
+        "not_followed": null,
+    });
     assert_eq!(on_mini(&base_elsewhere(mac)), behind);
     let shown = mac.ok(&["hub", "status"]);
     assert!(
@@ -242,26 +257,43 @@ fn the_status_says_why_a_branch_stays_as_it_is() {
     assert_eq!(fs::read_to_string(&changed).expect("read"), "not committed");
 
     let shown = mac.ok(&["hub", "status"]);
+    let checkout = mini.path("demo").canonicalize().expect("the clone");
+    let reason = format!("{} has uncommitted changes", checkout.display());
     for line in [
-        "main on air: stays as it is, because it has commits of its own; all from here have \
-         arrived",
-        "main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it \
-         is, and `herdr-scrum hub status` on mini says why",
+        "main on air: not behind, with commits of its own; the branch has commits of its own that \
+         the main machine does not have: commits on it that the Main Machine does not have: 1; \
+         merge or reset them on air if you want it to follow"
+            .to_string(),
+        format!(
+            "main on mini: 1 commit behind; the checkout has uncommitted changes: {reason}; \
+             commit, stash or undo them on mini"
+        ),
     ] {
         assert!(shown.contains(&format!("          {line}\n")), "{shown}");
     }
     let states = base_elsewhere(mac)["machines"].clone();
     assert_eq!(
         [&states[0]["state"], &states[0]["behind"]],
-        [&json!("own_commits"), &Value::Null]
+        [&json!("own_commits"), &json!(0)]
+    );
+    assert_eq!(states[0]["not_followed"]["branch"], "main");
+    assert_eq!(states[0]["not_followed"]["code"], "own_commits");
+    assert_eq!(
+        states[0]["not_followed"]["advice"],
+        "merge or reset them on air if you want it to follow"
     );
     assert_eq!(
         [&states[1]["state"], &states[1]["behind"]],
         [&json!("behind"), &json!(1)]
     );
+    assert_eq!(states[1]["not_followed"]["branch"], "main");
+    assert_eq!(states[1]["not_followed"]["code"], "uncommitted_changes");
+    assert_eq!(states[1]["not_followed"]["reason"], reason);
+    assert_eq!(
+        states[1]["not_followed"]["advice"],
+        "commit, stash or undo them on mini"
+    );
 
-    let checkout = mini.path("demo").canonicalize().expect("the clone");
-    let reason = format!("{} has uncommitted changes", checkout.display());
     let expected = json!({
         "branch": "main",
         "commit": new,
@@ -288,6 +320,16 @@ fn the_status_says_why_a_branch_stays_as_it_is() {
         "demo: main is up to date\n"
     );
     assert_eq!(head(mini), new);
+    wait_until("the main machine knows it followed", || {
+        let base = base_elsewhere(mac);
+        base["machines"][1]["state"] == "up_to_date"
+            && base["machines"][1]["not_followed"].is_null()
+    });
+    let shown = mac.ok(&["hub", "status"]);
+    assert!(
+        shown.contains("          main on mini: up to date\n"),
+        "{shown}"
+    );
 
     // Nobody goes along with another history by themselves.
     git_run(&mac.path("demo"), &["reset", "--quiet", "--hard", &before]);
@@ -295,15 +337,79 @@ fn the_status_says_why_a_branch_stays_as_it_is() {
     wait_until("the main machine knows", || {
         base_elsewhere(mac)["machines"][1]["has_arrived"] == true
     });
+    wait_until("the reason is there", || {
+        base_elsewhere(mac)["machines"][1]["not_followed"]["code"] == "rewritten"
+    });
     assert_eq!([head(mini), head(air)], [&*new, &*own]);
     let shown = mac.ok(&["hub", "status"]);
-    let line = "main on mini: stays as it is, because the history of main was rewritten here; it \
-                is 1 commit behind\n";
+    let line = "main on mini: 1 commit behind; the history was rewritten on the main machine: \
+                the history was rewritten on the Main Machine; commits here that it never had: \
+                0; on mini run `git reset --keep hub/main` if you need none of the old commits\n";
     assert!(shown.contains(line), "{shown}");
     let base = base_here(mini);
     assert_eq!(base["state"], "rewritten");
     let reason = base["reason"].as_str().expect("a reason");
     assert!(reason.starts_with("the history was rewritten"), "{reason}");
+}
+
+#[test]
+fn a_git_that_is_too_old_is_sent_as_the_reason() {
+    let behind = Behind::new();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'git version 2.29.9'; exit 0; fi\n\
+         exec '{}' \"$@\"\n",
+        real_git()
+    );
+    write_script(behind.mini().path("bin/git"), &script);
+    behind.send("one");
+    behind.get();
+    // Try again by hand, so that the answer is there before this goes on.
+    behind.mini().run(&["hub", "follow"]);
+    behind.mini().run(&["watch", "run"]);
+    behind.machines.mac.run(&["watch", "run"]);
+    wait_until("the main machine knows", || {
+        behind.machines.mac.run(&["watch", "run"]);
+        let base = base_elsewhere(&behind.machines.mac);
+        base["machines"][1]["not_followed"]["code"] == "git_too_old"
+    });
+    let shown = behind.machines.mac.ok(&["hub", "status"]);
+    let line = "main on mini: 1 commit behind; Git is too old there: git version 2.29.9 is too \
+                old; Git 2.30.0 or newer is needed; update Git on mini\n";
+    assert!(shown.contains(line), "{shown}");
+}
+
+/// An older Machine does not say why its branch stays behind, so the old hint stays.
+#[test]
+fn an_old_machine_that_does_not_say_why_keeps_the_old_hint() {
+    let machines = Machines::new();
+    let live = machines.live();
+    machines.join();
+    machines.wait_for_all();
+    drop(live);
+    let Machines { hub, mac, mini, .. } = &machines;
+    let old = head(mac);
+    commit(mac, "one");
+    let new = head(mac);
+    // A `has` as an older version sends it: no `not_followed`, but the commits are there.
+    let payload = json!({
+        "format": 1,
+        "commits": [old, new],
+        "dispatch": null,
+    });
+    let id = "6f1f7c1e-0000-4000-8000-00000000b001";
+    let message = signed(hub, mini, ("mini", "mac"), id, "has", &payload, None);
+    hub.put_message(message);
+    mac.ok(&["watch", "run"]);
+    wait_until("the main machine knows", || {
+        base_elsewhere(mac)["machines"][1]["has_arrived"] == true
+    });
+    let shown = mac.ok(&["hub", "status"]);
+    let line = "main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as \
+                it is, and `herdr-scrum hub status` on mini says why\n";
+    assert!(shown.contains(line), "{shown}");
+    let base = base_elsewhere(mac);
+    assert_eq!(base["machines"][1]["not_followed"], Value::Null);
+    assert_eq!(base["machines"][1]["behind"], 1);
 }
 
 /// The path of Git, for a script that stands in for it.

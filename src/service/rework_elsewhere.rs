@@ -171,6 +171,7 @@ pub(super) fn look_after(store: &mut Store, exchange: &mut Exchange<'_>) -> anyh
     for open in store.open_reworks()? {
         let machine = open.dispatch.machine.clone();
         if let Some(why) = &open.refused {
+            // Written when the Hub refused the message, with the Hub's own words; kept as it is.
             fail(store, &open, &Message::verbatim(why))?;
         } else if open.lacks_commits && open.is_second_attempt {
             let note = Message::new(event_note::STILL_LACKS_COMMITS, [machine]);

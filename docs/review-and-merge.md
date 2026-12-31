@@ -375,7 +375,9 @@ The item's branch is only deleted while it is exactly what was tested and merged
 whatever the main checkout is on. If it has a newer commit or is checked out in
 another worktree, it stays and `finish` prints a warning; the item is Done all the
 same. An item that gets to Done without a merge keeps its branch: with `--force`,
-or on a board without a finalizer. When you reopen an item whose branch is gone,
+or on a board without a finalizer. On such a board, [queued
+items](working-with-agents.md#items-that-start-by-themselves) that depend on it wait until you
+have merged it. When you reopen an item whose branch is gone,
 its next start cuts a new one from the current Base Branch.
 
 ### When a finalizer stops without a result

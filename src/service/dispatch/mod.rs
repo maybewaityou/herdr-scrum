@@ -29,10 +29,12 @@ use super::messages::{Exchange, Files};
 use super::refusal::{NotStartable, Refusal};
 use super::rework;
 use super::start::{
-    clear_stale_link, default_agent_kind, guard_start_anywhere, is_git_worktree, load_items,
-    worktree_branch,
+    clear_stale_link, default_agent_kind, guard_start_anywhere, is_git_worktree, join_warnings,
+    load_items, worktree_branch,
 };
 use super::start_queue::QueueFor;
+use super::unmerged;
+use super::warnings as own_warnings;
 use super::watch;
 use super::worktree::base_branch_for_start;
 use crate::config::Config;
@@ -418,7 +420,7 @@ pub struct DispatchOutcome {
     /// What goes along, if somebody has worked on the item before.
     pub earlier_work: Option<Message>,
     /// Non-fatal notice, for example that work on this computer stays here.
-    pub warning: Option<String>,
+    pub warning: Option<Message>,
 }
 
 /// What has become of items that were to be dispatched.
@@ -427,7 +429,7 @@ pub struct Dispatched {
     /// Of each item by its key, in the order in which they were asked for.
     pub results: Vec<(String, anyhow::Result<DispatchOutcome>)>,
     /// What the human should know about all of them.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
 }
 
 /// Give the items of the `plan` that belong to another Machine to it, and have that sent. The
@@ -724,6 +726,13 @@ fn try_dispatch(
     };
 
     let mut item = item(store)?;
+    // Nothing in the Start Queue gets this far without the work.
+    let is_by_hand = turn.is_none() && config.finalize_for(&board.slug).agent.is_none();
+    let reminder = if is_by_hand {
+        unmerged::reminder(store, board, &item, repo, &parcel.base.branch)?
+    } else {
+        None
+    };
     let mut outcome = DispatchOutcome {
         key: item.key.clone(),
         machine: machine.to_string(),
@@ -733,12 +742,13 @@ fn try_dispatch(
         setup: config.setup_for(&board.slug).command,
         dry_run: options.dry_run,
         earlier_work: earlier_work.as_ref().map(|work| work.message(key)),
-        warning: earlier_work.as_ref().and_then(|work| {
-            let other = work.other()?;
-            Some(format!(
-                "there is other work on {key}, which stays on this computer; it is kept at {other}"
-            ))
-        }),
+        warning: join_warnings([
+            reminder,
+            earlier_work.as_ref().and_then(|work| {
+                let other = work.other()?;
+                Some(own_warnings::other_work_stays_here(key, other))
+            }),
+        ]),
         branch,
         base_branch: parcel.base.branch.clone(),
     };
@@ -750,14 +760,13 @@ fn try_dispatch(
     let (unlinked, left_open) = clear_stale_link(store, &Herdr::new(), board, &item, mode)?;
     item = unlinked;
     let left_open = left_open.messages();
-    let left_open = left_open.iter().map(ToString::to_string);
-    let warnings: Vec<String> = outcome
+    let warnings: Vec<Message> = outcome
         .warning
         .take()
         .into_iter()
         .chain(left_open)
         .collect();
-    outcome.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
+    outcome.warning = own_warnings::combine(warnings);
 
     let file = parcel.file.clone();
     let start = start_payload(store, board, config, &item, parcel, &outcome.agent)?;
@@ -913,23 +922,16 @@ fn start_payload(
 /// Have what was just dispatched sent to the Hub: by the Live Connection if that runs, or else
 /// by this process. Returns what the human should know about it. Nothing gets lost in any case,
 /// because every later step tries again.
-fn send_dispatched(store: &mut Store, config: &Config) -> Vec<String> {
+fn send_dispatched(store: &mut Store, config: &Config) -> Vec<Message> {
     let runs_live = store.path().is_some_and(live_connection::runs);
     let mut warnings = Vec::new();
     if runs_live {
         live_connection::wake(store);
     } else if let Err(error) = send_now(store, config) {
-        warnings.push(format!(
-            "the hub does not have it yet: {error:#}; the background timer tries again every \
-             minute"
-        ));
+        warnings.push(own_warnings::hub_not_have_dispatch(&format!("{error:#}")));
     }
     if !somebody_listens(store) {
-        warnings.push(
-            "nothing on this computer listens for the answer, so the item stays Ready until \
-             `herdr-scrum watch install` has set that up"
-                .to_string(),
-        );
+        warnings.push(own_warnings::no_listener_for_answer());
     }
     warnings
 }

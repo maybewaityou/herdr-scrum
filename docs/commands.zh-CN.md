@@ -280,7 +280,7 @@ herdr-scrum doctor
 
 - `item new` 和 `item edit` 用 `--difficulty` 设置,`item edit KEY --clear-difficulty` 清除。[看板的表单](board.zh-CN.md#表单)和[计划](sprints.zh-CN.md#根据文件规划冲刺)也可以。用[规划器](sprints.zh-CN.md#冲刺规划器)或技能拆分需求的 Agent 会给每一项标上难度。
 - 可以不填。没有标明的工作项按中等看待,所以 `item list --difficulty medium` 也列出它们。
-- `item show`、详情和导出都写明难度,[卡片](board.zh-CN.md#卡片)标出简单和困难的。列出的工作项里有标明难度的,`item list` 才有 `DIFF` 一列。加 `--json` 时,只有标明了难度的工作项才有 `difficulty` 字段。
+- `item show`、详情和导出都写明难度,[卡片](board.zh-CN.md#卡片)用标记表示它。列出的工作项里有标明难度的,`item list` 才有 `DIFF` 一列。加 `--json` 时,只有标明了难度的工作项才有 `difficulty` 字段。
 - 难度不影响点数、容量、速率、报表和工作项的次序。
 - [备份](#备份与恢复)和[转移到另一个看板](#转移到另一个看板)之后,难度还在。
 
@@ -298,7 +298,7 @@ herdr-scrum doctor
 
 ### 依赖
 
-`item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;在 CLI 中可用 `--force` 绕过该保护,[排队启动](working-with-agents.zh-CN.md#排队启动)则会等到它们 Done。这样的工作项你仍然可以接受,[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)则会留给你决定。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
+`item depend` 记录两个工作项之间的静态阻塞关系。只要还有阻塞项未 Done 或 Cancelled,把工作项移动到 In Progress 或启动它就会被拒绝;在 CLI 中可用 `--force` 绕过该保护,[排队启动](working-with-agents.zh-CN.md#排队启动)则会等到它们 Done 并且已经合并。这样的工作项你仍然可以接受,[自动接受](review-and-merge.zh-CN.md#自动接受automatic-acceptance)则会留给你决定。自依赖、重复边和循环都会被拒绝。它与运行时的 `Blocked` 状态不同:依赖是规划关系,不是 Agent 或人工阻塞。`item show` 会输出 `blocked_by` 与 `blocks`;TUI 用 `⛓` 标记仍有未完成阻塞项的卡片,在详情面板列出两个方向,并在阻塞项未完成时拒绝 `m` 移动到 In Progress。
 
 在 TUI 中,按 `a` 可以为选中的工作项做同样的事。清单列出看板里的其他工作项,显示编号、状态和标题:已经依赖的排在最前,其次是未完成的。输入文字按编号或标题过滤,用 ↑/↓ 选择,按 `Space` 添加或移除依赖,立即保存。过滤文字正好是清单里某个工作项的编号时,光标就在这个工作项上,不论还有哪些工作项匹配:输入 `S-3` 再按 `Space`,改变的就是对 S-3 的依赖,即使 S-30 排在它前面。不区分大小写,编号前后的空格也不影响。过滤文字是其他内容时,光标在第一个匹配项上。会形成循环的选择会被拒绝,并说明是哪一项已经在等当前工作项。`Ctrl-U` 清空过滤,Enter 或 `Esc` 关闭清单。
 

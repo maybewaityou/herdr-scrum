@@ -7,11 +7,15 @@ use super::i18n::{in_chinese, is_translated};
 use super::translate;
 use crate::domain::{Difficulty, DodCheckResult, Message, Status};
 use crate::service::warnings::{
-    TEMPLATES, auto_review_did_not_start, auto_review_failed, auto_review_step_failed,
-    dod_bypassed, dod_check_failure, dod_no_worktree, dod_not_met, dod_skipped_no_checkout,
-    hand_back_unknown, handed_back_blocked, handed_back_exited, merge_queue_failed, not_ready,
-    not_ready_bypassed, notification_failed, notifications_failed, reviewer_failure,
-    rework_offline, start_queue_failed, too_hard_by_now, uncommitted_review, wip_limit,
+    TEMPLATES, auto_review_did_not_start, auto_review_failed, auto_review_step_failed, combine,
+    criteria_json_ignored, dod_bypassed, dod_check_failure, dod_coverage_missing,
+    dod_coverage_unmet, dod_json_ignored, dod_no_worktree, dod_not_met, dod_skipped_no_checkout,
+    hand_back_unknown, handed_back_blocked, handed_back_exited, hub_not_have_dispatch,
+    incoming_branch_left_behind, incoming_worktree_replaced, merge_queue_failed,
+    no_listener_for_answer, no_listener_to_hub, not_copied, not_ready, not_ready_bypassed,
+    notification_failed, notifications_failed, other_work_not_begun, other_work_stays_here,
+    reviewer_failure, rework_offline, round_cleanup_failed, start_queue_failed, timebox_failed,
+    too_hard_by_now, uncommitted_review, wip_limit, with_key, worktree_mode_fallback,
 };
 
 /// The English to display and the Chinese on the board.
@@ -238,5 +242,121 @@ fn a_rework_at_an_offline_machine() {
         rework_offline("mini"),
         "mini is offline; it gets the reason once it is back",
         "mini 离线；恢复连接后会收到原因",
+    );
+}
+
+#[test]
+fn a_start_warns_in_chinese() {
+    both(
+        worktree_mode_fallback("/demo", "shared"),
+        "worktree mode needs a Git repository; /demo is not one, so shared mode is used",
+        "worktree 模式需要 Git 仓库；/demo 不是 Git 仓库，所以改用 `shared` 模式",
+    );
+    both(
+        other_work_not_begun("S-1", "refs/scrum/other/S-1"),
+        "there is other work on S-1, which its agent does not begin with; it is kept at \
+         refs/scrum/other/S-1",
+        "S-1 上还有别的工作，它的 Agent 不会带着这些工作开始；这些工作保存在 refs/scrum/other/S-1",
+    );
+    both(
+        not_copied("/demo/wt", "local/a, local/b"),
+        "not copied, because Git does not ignore them in /demo/wt: local/a, local/b",
+        "没有复制，因为 Git 在 /demo/wt 里不忽略它们：local/a, local/b",
+    );
+}
+
+#[test]
+fn a_dispatch_warns_in_chinese() {
+    both(
+        other_work_stays_here("S-1", "refs/scrum/other/S-1"),
+        "there is other work on S-1, which stays on this computer; it is kept at \
+         refs/scrum/other/S-1",
+        "S-1 上还有别的工作，它留在这台电脑上；保存在 refs/scrum/other/S-1",
+    );
+    both(
+        hub_not_have_dispatch("network down"),
+        "the hub does not have it yet: network down; the background timer tries again every minute",
+        "同步服务还没有收到它：network down；后台定时器每分钟会再试一次",
+    );
+    both(
+        no_listener_for_answer(),
+        "nothing on this computer listens for the answer, so the item stays Ready until \
+         `herdr-scrum watch install` has set that up",
+        "这台电脑上没有监听回答的进程，所以工作项会停在“就绪”，直到用 \
+         `herdr-scrum watch install` 设置好",
+    );
+    both(
+        no_listener_to_hub(),
+        "nothing on this computer listens to the hub, so what waits for another machine is not \
+         started until `herdr-scrum watch install` has set that up",
+        "这台电脑上没有监听同步服务的进程，所以等待其它机器的工作项不会启动，直到用 \
+         `herdr-scrum watch install` 设置好",
+    );
+    both(
+        with_key("S-1", hub_not_have_dispatch("network down")),
+        "S-1: the hub does not have it yet: network down; the background timer tries again every \
+         minute",
+        "S-1：同步服务还没有收到它：network down；后台定时器每分钟会再试一次",
+    );
+    both(
+        combine(vec![no_listener_for_answer(), no_listener_to_hub()]).expect("two warnings"),
+        "nothing on this computer listens for the answer, so the item stays Ready until \
+         `herdr-scrum watch install` has set that up; nothing on this computer listens to the \
+         hub, so what waits for another machine is not started until `herdr-scrum watch \
+         install` has set that up",
+        "这台电脑上没有监听回答的进程，所以工作项会停在“就绪”，直到用 \
+         `herdr-scrum watch install` 设置好；这台电脑上没有监听同步服务的进程，所以等待其它机器的\
+         工作项不会启动，直到用 `herdr-scrum watch install` 设置好",
+    );
+}
+
+#[test]
+fn taking_in_work_warns_in_chinese() {
+    both(
+        incoming_worktree_replaced("/demo/wt", "refs/scrum/other/S-1"),
+        "the uncommitted changes in /demo/wt had gone to the other machine, so what has come \
+         back takes their place; they are kept at refs/scrum/other/S-1",
+        "/demo/wt 里未提交的改动已经去了另一台机器，所以回来的工作取代了它们；那些改动保存在 \
+         refs/scrum/other/S-1",
+    );
+    both(
+        incoming_branch_left_behind("scrum/demo/s-1", "abc1234"),
+        "scrum/demo/s-1 was at abc1234, which is not part of the work that has arrived",
+        "scrum/demo/s-1 原来在 abc1234，那个提交不属于已经到达的工作",
+    );
+}
+
+#[test]
+fn sync_and_review_warn_in_chinese() {
+    both(
+        round_cleanup_failed("disk full"),
+        "round cleanup: disk full",
+        "清理已结束的审核、收尾和校验：disk full",
+    );
+    both(
+        timebox_failed("disk full"),
+        "timebox: disk full",
+        "时间盒：disk full",
+    );
+    both(
+        criteria_json_ignored("S-1"),
+        "--criteria-json ignored: S-1 has no acceptance criteria",
+        "--criteria-json 已忽略：S-1 没有验收标准",
+    );
+    both(
+        dod_json_ignored(12),
+        "--dod-json ignored: no Definition of Done is configured (12 bytes)",
+        "--dod-json 已忽略：没有配置完成定义（12 字节）",
+    );
+    both(
+        dod_coverage_missing("Tests pass, Docs"),
+        "an approval must report every Definition of Done entry with --dod-json; missing: \
+         Tests pass, Docs",
+        "通过审核时必须用 --dod-json 报告每一项完成定义；缺少：Tests pass, Docs",
+    );
+    both(
+        dod_coverage_unmet("Tests pass"),
+        "the review approves an item whose Definition of Done is unmet: Tests pass",
+        "这次审核通过的工作项有未满足的完成定义：Tests pass",
     );
 }
