@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
 use crate::common::{
-    by_hand, git, git_run, list_agent, list_agents, track_workspaces, wait_until, while_test_runs,
-    with_git, write_config,
+    by_hand, for_at_most, git, git_run, list_agent, list_agents, track_workspaces, wait_until,
+    while_test_runs, with_git, write_config,
 };
 use crate::dispatches::{database, item};
 use crate::joined_boards::Machines;
@@ -750,8 +750,7 @@ fn the_main_machine_hears_how_an_agent_is_that_was_started_here() {
 fn an_interrupted_start_is_told_and_leaves_no_agent_behind() {
     let mini = Mini::new("");
     let mut start = mini.start(1, "S-1");
-    let tests = std::process::id();
-    let setup = format!("touch began; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done");
+    let setup = format!("touch began; {}", for_at_most(600, &mini.home().path("")));
     start.payload["setup"] = json!(setup);
     mini.send(&start);
     mini.step();

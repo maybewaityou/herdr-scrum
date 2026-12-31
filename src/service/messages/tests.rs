@@ -20,7 +20,7 @@ use crate::hub::sha256;
 use crate::process;
 use crate::service::live_connection::End;
 use crate::test_hub::{Fault, Message, TestHub};
-use crate::test_script::write_script;
+use crate::test_script::{for_at_most, write_script};
 
 /// More than any machine needs. It is only the limit of a wait for something that has to
 /// happen: a busy machine can take long, and a program that does nothing fails instead of
@@ -674,7 +674,10 @@ impl Handler for Slow {
         let to_do = store.commits_of_machine("b_1", "S-1").expect("read");
         let mut begun = self.begun.lock().unwrap();
         if !to_do.is_empty() && !begun.contains_key("S-1") {
-            let work = process::spawn(Command::new("sleep").arg("300"));
+            let slow = for_at_most(300, Path::new("."));
+            let mut wait = Command::new("sh");
+            wait.args(["-c", &slow]);
+            let work = process::spawn(&mut wait);
             begun.insert("S-1".to_string(), work.expect("start"));
         }
     }

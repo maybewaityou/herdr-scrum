@@ -472,6 +472,7 @@ mod tests {
     use crate::domain::DodItem;
     use crate::process::{assert_gone, pid_in, with_enough_time};
     use crate::service::moves::tests::new_item;
+    use crate::test_script::for_at_most;
 
     fn dod(entries: &[(&str, Option<&str>)], timeout_secs: u64) -> DodConfig {
         let entry = |(text, check): &(&str, Option<&str>)| DodItem {
@@ -598,10 +599,9 @@ mod tests {
             let finished = dir.path().join("finished");
             // The check would pass, and write the marker, if the program waited for it instead
             // of stopping it.
-            let tests = std::process::id();
+            let slow = for_at_most(60, dir.path());
             let command = format!(
-                "echo $$ >pid; echo begun; \
-                 while kill -0 {tests} 2>/dev/null; do sleep 0.05; done; touch '{}'",
+                "echo $$ >pid; echo begun; {slow}; touch '{}'",
                 finished.display()
             );
             let dod = dod(&[("slow", Some(&command))], secs);

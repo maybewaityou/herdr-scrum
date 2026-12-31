@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git, git_init, git_run, herdr_scrum, is_running, scrum, scrum_json,
+    fake_herdr, for_at_most, git, git_init, git_run, herdr_scrum, is_running, scrum, scrum_json,
     scrum_json_with_fake, scrum_with_fake, wait_until, while_test_runs, write_config, write_script,
 };
 
@@ -1218,11 +1218,8 @@ impl PreparedBoard {
 
 /// A setup that goes on for longer than any test, in its shell and in a child of that.
 fn two_processes(dir: &Path) -> String {
-    let test_runs = while_test_runs(dir);
-    format!(
-        "echo $$ >shell; while {test_runs}; do sleep 0.05; done & \
-         echo $! >child; while {test_runs}; do sleep 0.05; done; true"
-    )
+    let slow = for_at_most(300, dir);
+    format!("echo $$ >shell; {slow} & echo $! >child; {slow}; true")
 }
 
 /// The setup sees the log of the fake herdr, so it can tell that the worktree

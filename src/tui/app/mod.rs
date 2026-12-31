@@ -984,7 +984,7 @@ mod tests {
     use crate::herdr::client::TEST_READ_TIMEOUT;
     use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
-    use crate::test_script::{while_test_runs, write_script};
+    use crate::test_script::{for_at_most, while_test_runs, write_script};
     use crate::tui::app::keymap::KeyAction;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::SprintView;
@@ -1949,22 +1949,24 @@ mod tests {
     /// An app that runs an installed plugin, and a Herdr without agents that lists
     /// the plugin as [`install`] left it. Files in `dir` change how Herdr answers.
     fn app_with_a_plugin(dir: &Path) -> App {
+        let slow = for_at_most(30, dir);
         let script = format!(
             r#"cd "$(dirname "$0")"
             case "$*" in
                 "agent list")
                     touch agents-asked
-                    [ -e agents-hang ] && while {test_runs}; do sleep 0.05; done
+                    [ -e agents-hang ] && {{ {slow}; exit 0; }}
                     [ -e agents-fail ] && exit 1
                     while [ -e together ] && [ ! -e plugin-asked ] && {test_runs}; do sleep 0.01; done
                     echo '{{"result":{{"agents":[]}}}}';;
                 "plugin list"*)
                     touch plugin-asked
-                    [ -e plugin-hangs ] && while {test_runs}; do sleep 0.05; done
+                    [ -e plugin-hangs ] && {{ {slow}; exit 0; }}
                     while [ -e together ] && [ ! -e agents-asked ] && {test_runs}; do sleep 0.01; done
                     cat plugins.json;;
             esac"#,
             test_runs = while_test_runs(dir),
+            slow = slow,
         );
         let (mut app, _) = app_on_disk(dir, &script);
         app.running_build = Some(install(dir, "7-0", "one"));

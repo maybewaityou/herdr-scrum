@@ -129,7 +129,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use crate::process::{assert_gone, pid_in, with_enough_time};
-    use crate::test_script::write_script;
+    use crate::test_script::{for_at_most, write_script};
 
     const LONG: Duration = Duration::from_secs(30);
 
@@ -220,13 +220,10 @@ mod tests {
 
     #[test]
     fn a_shell_that_does_not_come_to_an_end_is_stopped() {
-        let tests = std::process::id();
-        let startup = format!(
-            "echo $$ >~/pid; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & \
-             echo $! >~/child; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done"
-        );
         let pids = with_enough_time(|limit| {
             let home = tempfile::tempdir().expect("tempdir");
+            let slow = for_at_most(60, home.path());
+            let startup = format!("echo $$ >~/pid; {slow} & echo $! >~/child; {slow}");
 
             let answer = ask_bash(home.path(), &startup, limit);
 

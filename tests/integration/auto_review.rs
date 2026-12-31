@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    PATIENCE, fake_herdr, git, git_init, herdr_scrum, link_script, list_agent, path_with_git,
-    with_git, write_config,
+    PATIENCE, fake_herdr, for_at_most, git, git_init, herdr_scrum, link_script, list_agent,
+    path_with_git, with_git, write_config,
 };
 
 pub const AUTO: &str = "[review]\nauto = true\n";
@@ -478,12 +478,12 @@ fn what_has_passed_on_a_commit_does_not_run_on_it_again() {
 
 #[test]
 fn a_run_that_was_stopped_is_reported_once() {
-    let tests = std::process::id();
     let slow = format!(
         r#"
         [dod]
-        items = [{{ text = "tests pass", check = "echo test >> ../ran; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done" }}]
-    "#
+        items = [{{ text = "tests pass", check = "echo test >> ../ran; {}" }}]
+    "#,
+        for_at_most(60, std::path::Path::new(".")),
     );
     let board = Board::new(&format!("{AUTO}{slow}"));
     board.report();

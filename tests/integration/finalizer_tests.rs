@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
-use crate::common::{is_running, write_config};
+use crate::common::{for_at_most, is_running, write_config};
 use crate::merge_queue::Queue;
 
 /// It goes on while `hold` exists, and leaves a line in `ran` when it begins and ends.
@@ -208,9 +208,10 @@ fn a_finalizer_that_exits_or_asks_during_its_test_gives_up_its_place_at_once() {
 #[test]
 fn what_a_test_leaves_running_does_not_count() {
     let merging = Merging::new("");
-    let tests = std::process::id();
-    let server =
-        format!("while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & echo $! > ../server");
+    let server = format!(
+        "{} & echo $! > ../server",
+        for_at_most(600, merging.queue.board.temp.path())
+    );
     let mut test = merging.test(&["sh", "-c", &server]);
     let status = test.stdout(Stdio::null()).stderr(Stdio::null()).status();
     assert!(status.expect("run the test").success());

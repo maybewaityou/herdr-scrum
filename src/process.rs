@@ -426,6 +426,8 @@ mod tests {
     use std::path::Path;
     use std::time::Instant;
 
+    use crate::test_script::for_at_most;
+
     /// More than any machine needs. It is only the limit of a wait for something that has to
     /// happen: a busy machine can take long, and a program that does nothing fails instead of
     /// waiting forever.
@@ -683,14 +685,11 @@ mod tests {
 
     #[test]
     fn at_the_limit_it_is_killed_even_if_a_child_keeps_the_pipes() {
-        let tests = std::process::id();
-        let script = format!(
-            "while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & echo $! >child; \
-             echo $$ >pid; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done"
-        );
         with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
             let started = Instant::now();
+            let slow = for_at_most(30, dir.path());
+            let script = format!("{slow} & echo $! >child; echo $$ >pid; {slow}");
 
             let output = output_within(sh(&script).current_dir(dir.path()), limit).expect("run");
 

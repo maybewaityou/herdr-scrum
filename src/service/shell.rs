@@ -190,7 +190,7 @@ mod tests {
     use super::*;
 
     use crate::process::{assert_gone, pid_in, with_enough_time};
-    use crate::test_script::write_script;
+    use crate::test_script::{for_at_most, write_script};
 
     /// More than any test command needs, and only the limit of a wait for something that has
     /// to happen: a busy machine can take long, and a program that does nothing fails instead
@@ -212,11 +212,9 @@ mod tests {
     fn a_timeout_ends_everything_the_command_started() {
         let (child, dir) = with_enough_time(|limit| {
             let dir = tempfile::tempdir().expect("tempdir");
-            let tests = std::process::id();
+            let slow = for_at_most(60, dir.path());
             let command = format!(
-                "echo begun; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done & \
-                 echo $! >child; while kill -0 {tests} 2>/dev/null; do sleep 0.05; done; \
-                 touch '{}'",
+                "echo begun; {slow} & echo $! >child; {slow}; touch '{}'",
                 dir.path().join("finished").display()
             );
             let run = run(&command, dir.path(), limit, &mut io::sink()).expect("run");

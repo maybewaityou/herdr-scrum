@@ -1100,6 +1100,7 @@ mod tests {
     use crate::config::PlannerBackend;
     use crate::domain::ItemKind;
     use crate::store::{ItemFilter, SprintFilter, Store};
+    use crate::test_script::for_at_most;
 
     fn item(title: &str) -> RawItem {
         RawItem {
@@ -1675,10 +1676,9 @@ mod tests {
 
     #[test]
     fn run_process_times_out_a_hung_child() {
-        // The child ends successfully when the test ends, so a timeout that waited for it
-        // would not report Timeout.
-        let tests = std::process::id();
-        let hung = format!("while kill -0 {tests} 2>/dev/null; do sleep 0.05; done");
+        // The child ends successfully after a minute, so a timeout that waited for it would not
+        // report Timeout.
+        let hung = for_at_most(60, Path::new("."));
         let error = run_process(
             "sh",
             &["-c".to_string(), hung],
