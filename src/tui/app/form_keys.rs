@@ -22,12 +22,18 @@ impl App {
         let Some(key) = self.view.pending_done.clone() else {
             return;
         };
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.view.pending_done = None;
+            self.view.info(status_text!("done cancelled"));
+            return;
+        }
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 self.view.pending_done = None;
                 self.spawn_done_flow(key);
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+            KeyCode::Char('n') | KeyCode::Char('N') => {
                 self.view.pending_done = None;
                 self.view.info(status_text!("done cancelled"));
             }
@@ -43,12 +49,19 @@ impl App {
         let Some(pending) = self.view.pending_archive.clone() else {
             return;
         };
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.view.pending_archive = None;
+            self.view
+                .info(status_text!("archive cancelled · marks kept"));
+            return;
+        }
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 self.view.pending_archive = None;
                 self.apply_archive(pending.keys);
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+            KeyCode::Char('n') | KeyCode::Char('N') => {
                 self.view.pending_archive = None;
                 self.view
                     .info(status_text!("archive cancelled · marks kept"));
@@ -58,13 +71,20 @@ impl App {
     }
 
     pub(super) fn key_pending_unplan(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.view.pending_unplan = None;
+            self.view
+                .info(status_text!("return to the backlog cancelled · marks kept"));
+            return;
+        }
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 if let Some(pending) = self.view.pending_unplan.take() {
                     self.apply_scope_change(&pending.sprint, &pending.change);
                 }
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+            KeyCode::Char('n') | KeyCode::Char('N') => {
                 self.view.pending_unplan = None;
                 self.view
                     .info(status_text!("return to the backlog cancelled · marks kept"));
@@ -77,6 +97,12 @@ impl App {
         let Some(item_key) = self.view.pending_unlink.clone() else {
             return;
         };
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.view.pending_unlink = None;
+            self.view.info(status_text!("unlink cancelled"));
+            return;
+        }
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
                 self.view.pending_unlink = None;
@@ -102,7 +128,7 @@ impl App {
                     Err(error) => self.view.error(status_text!("unlink: {}", error)),
                 }
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+            KeyCode::Char('n') | KeyCode::Char('N') => {
                 self.view.pending_unlink = None;
                 self.view.info(status_text!("unlink cancelled"));
             }
@@ -114,11 +140,13 @@ impl App {
         let Some(picker) = self.view.batch_move.clone() else {
             return;
         };
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.view.batch_move = None;
+            self.view.info(status_text!("batch move cancelled"));
+            return;
+        }
         match code {
-            KeyCode::Esc => {
-                self.view.batch_move = None;
-                self.view.info(status_text!("batch move cancelled"));
-            }
             KeyCode::Up | KeyCode::Char('k') => {
                 if let Some(picker) = &mut self.view.batch_move {
                     let len = picker.options.len();
@@ -146,11 +174,13 @@ impl App {
         let Some(picker) = self.view.move_picker.clone() else {
             return;
         };
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.view.move_picker = None;
+            self.view.info(status_text!("move cancelled"));
+            return;
+        }
         match code {
-            KeyCode::Esc => {
-                self.view.move_picker = None;
-                self.view.info(status_text!("move cancelled"));
-            }
             KeyCode::Up | KeyCode::Char('k') => {
                 if let Some(picker) = &mut self.view.move_picker {
                     let len = picker.options.len();
@@ -247,8 +277,12 @@ impl App {
     /// The dropdown sits above every form so its keys are captured while a
     /// form (new item or start) is open behind it.
     pub(super) fn key_dropdown(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.view.dropdown = None;
+            return;
+        }
         match code {
-            KeyCode::Esc => self.view.dropdown = None,
             KeyCode::Up | KeyCode::Char('k') => {
                 if let Some(dropdown) = &mut self.view.dropdown {
                     let len = dropdown.options.len().max(1);
@@ -661,6 +695,12 @@ impl App {
     }
 
     pub(super) fn key_pending_close_sprint(&mut self, code: KeyCode) {
+        let quit = self.view.keymap.is_quit(code);
+        if quit || code == KeyCode::Esc {
+            self.view.pending_close_sprint = None;
+            self.view.info(status_text!("close sprint cancelled"));
+            return;
+        }
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') => self.confirm_close_sprint(),
             KeyCode::Char('g') | KeyCode::Char('G') => {
@@ -668,7 +708,7 @@ impl App {
                     preview.cycle_goal_met();
                 }
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+            KeyCode::Char('n') | KeyCode::Char('N') => {
                 self.view.pending_close_sprint = None;
                 self.view.info(status_text!("close sprint cancelled"));
             }

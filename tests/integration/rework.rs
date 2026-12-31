@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
+use rusqlite::Connection;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -452,4 +453,166 @@ fn a_backup_keeps_the_reworks() {
         .find(|event| event["kind"] == "rework_requested")
         .expect("the rework");
     assert_eq!(rework["note"], "no tests");
+    assert_eq!(rework["rework"]["kind"], "human");
+    assert_eq!(shown["rework"]["kind"], "human");
+    assert_eq!(shown["rework"]["by"], "human");
+    assert_eq!(shown["rework"]["count"], 1);
+}
+
+/// The kind of a return is kept with it, and the latest reason is what `item show`
+/// shows first, in both its text and its JSON.
+#[test]
+fn a_rework_is_shown_with_its_kind_who_when_and_how_often() {
+    let demo = Demo::new("");
+    demo.json(&[
+        "item",
+        "rework",
+        "S-1",
+        "first reason\nsecond line",
+        "--json",
+    ]);
+
+    let shown = demo.show();
+    let rework = &shown["rework"];
+    assert_eq!(rework["kind"], "human");
+    assert_eq!(rework["by"], "human");
+    assert_eq!(rework["reason"], "first reason\nsecond line");
+    assert_eq!(rework["count"], 1);
+    let at = rework["at"].as_str().expect("a time");
+    at.parse::<jiff::Timestamp>().expect("RFC 3339");
+    let text = stdout(&demo.run(&["item", "show", "S-1"]));
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("  rework:"))
+        .expect("a return line");
+    assert!(line.starts_with("  rework:      by you · "), "{line}");
+    assert!(line.ends_with(" · 1st time"), "{line}");
+    assert!(
+        text.contains("  rework:      by you · ")
+            && text.contains("\n    first reason\n    second line\n"),
+        "{text}"
+    );
+
+    demo.json(&["item", "move", "S-1", "review", "--json"]);
+    demo.json(&["item", "rework", "S-1", "second reason", "--json"]);
+    let shown = demo.show();
+    assert_eq!(shown["rework"]["count"], 2);
+    assert_eq!(shown["rework"]["reason"], "second reason");
+    assert_eq!(shown["rework"]["kind"], "human");
+    let text = stdout(&demo.run(&["item", "show", "S-1"]));
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("  rework:"))
+        .expect("a return line");
+    assert!(line.ends_with(" · 2nd time"), "{line}");
+    assert!(text.contains("\n    second reason\n"), "{text}");
+    assert!(
+        text.contains("first reason"),
+        "the older one stays in the history: {text}"
+    );
+
+    // Once accepted, it is no longer a return of the current work.
+    demo.json(&["item", "move", "S-1", "review", "--json"]);
+    demo.json(&["item", "move", "S-1", "done", "--json"]);
+    let shown = demo.show();
+    assert!(shown["rework"].is_null(), "{shown}");
+    let text = stdout(&demo.run(&["item", "show", "S-1"]));
+    assert!(
+        text.lines().all(|line| !line.starts_with("  rework:")),
+        "{text}"
+    );
+}
+
+/// A record from before kinds were kept says only that the item was returned.
+#[test]
+fn an_old_rework_without_a_kind_says_only_that_it_was_returned() {
+    let demo = Demo::new("");
+    demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
+    let database = Connection::open(demo.state.join("scrum.db")).expect("open database");
+    database
+        .execute(
+            "UPDATE item_event SET payload_json = NULL WHERE kind = 'rework_requested'",
+            [],
+        )
+        .expect("forget the kind");
+
+    let shown = demo.show();
+    let rework = &shown["rework"];
+    assert!(rework["kind"].is_null(), "{rework}");
+    assert_eq!(rework["by"], "human");
+    assert_eq!(rework["reason"], "no tests");
+    assert_eq!(rework["count"], 1);
+    let text = stdout(&demo.run(&["item", "show", "S-1"]));
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("  rework:"))
+        .expect("a return line");
+    assert!(
+        line.starts_with("  rework:      you returned it · "),
+        "{line}"
+    );
+    assert!(line.ends_with(" · 1st time"), "{line}");
+}
+
+/// The board of a returned item: the mark on the card and the reason in both details.
+#[test]
+fn the_board_shows_a_return_on_the_card_and_in_both_details() {
+    let demo = Demo::new("");
+    demo.agent_is("done");
+    demo.json(&[
+        "item",
+        "rework",
+        "S-1",
+        "The retry has no test.\nSecond line.",
+        "--json",
+    ]);
+    let mut board = demo.board();
+    // Six columns on 120 cells leave no room for the kind of the return.
+    board.wait_to_see("↩ returned");
+    // In Progress is the second column to the right of the Backlog.
+    board.send("lli");
+    board.wait_to_see("rework:      by you · ");
+    board.wait_to_see("The retry has no test.");
+    board.wait_to_see("Second line.");
+    board.send("\r");
+    board.wait_to_see("Rework");
+    board.wait_to_see("  The retry has no test.");
+    board.wait_to_see("  Second line.");
+}
+
+/// Moving an item back to In Progress with `item move` is not a Rework: it has no
+/// reason, and its card is left alone.
+#[test]
+fn an_item_moved_back_by_hand_is_not_returned_for_rework() {
+    let demo = Demo::new("");
+    demo.json(&["item", "move", "S-1", "in-progress", "--json"]);
+    let shown = demo.show();
+    assert!(shown["rework"].is_null(), "{shown}");
+    let text = stdout(&demo.run(&["item", "show", "S-1"]));
+    assert!(
+        text.lines().all(|line| !line.starts_with("  rework:")),
+        "{text}"
+    );
+    let board = demo.board();
+    board.wait_to_see("S-1");
+    assert!(!board.shown().contains('↩'), "{}", board.shown());
+
+    // A return that has been back in Review is over on the card, and moving it back
+    // by hand does not bring the mark again. The details still show it until Done.
+    let demo = Demo::new("");
+    demo.json(&["item", "rework", "S-1", "no tests", "--json"]);
+    demo.json(&["item", "move", "S-1", "review", "--json"]);
+    demo.json(&["item", "move", "S-1", "in-progress", "--json"]);
+    let shown = demo.show();
+    assert_eq!(shown["rework"]["kind"], "human", "{shown}");
+    let text = stdout(&demo.run(&["item", "show", "S-1"]));
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("  rework:      by you · ")),
+        "{text}"
+    );
+    let mut board = demo.board();
+    board.wait_to_see("S-1");
+    board.send("ll");
+    assert!(!board.shown().contains('↩'), "{}", board.shown());
 }

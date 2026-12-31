@@ -184,6 +184,23 @@ fn an_item_that_has_to_change_to_be_merged_is_returned_and_merged_later() {
         assert!(rest.contains(&rework), "{history:?}");
         let text = board.ok(&["item", "show", "S-1"]);
         assert!(text.contains("The merge into `main` failed:"), "{text}");
+        let shown = board.show();
+        assert_eq!(shown["rework"]["kind"], "merge", "{shown}");
+        assert_eq!(shown["rework"]["by"], "finalizer");
+        assert_eq!(shown["rework"]["count"], 1);
+        assert!(
+            shown["rework"]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("The merge into `main` failed:")),
+            "{shown}"
+        );
+        assert!(
+            text.lines().any(|line| {
+                line.starts_with("  rework:      merge · Finalizer · ")
+                    && line.ends_with(" · 1st time")
+            }),
+            "{text}"
+        );
 
         // The agent does as it is told, and everything takes its usual course.
         git(&item.checkout, &["merge", "--quiet", "--no-edit", "main"]);

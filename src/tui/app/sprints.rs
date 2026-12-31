@@ -414,8 +414,12 @@ impl App {
         let Some(history) = self.view.sprint_history.take() else {
             return;
         };
+        self.show_sprint_view(history.selected);
+    }
 
-        self.view.show_sprint_view(history.selected);
+    /// Show the slice of items that `sprint_view` names, and say which one it is.
+    pub(super) fn show_sprint_view(&mut self, sprint_view: SprintView) {
+        self.view.show_sprint_view(sprint_view);
         match self.load_items() {
             Ok(()) => {
                 let label = ui::sprint_view_label(&self.view);

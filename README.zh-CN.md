@@ -46,7 +46,7 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 | `s` `f` `p` | 启动 Agent、跳到它那里、给它发消息 |
 | `D` `v` `w` `d` | 查看改动、请人审核、退回、接受 |
 | `y` `o` | 下一个等你处理的工作项、所有看板 |
-| `/` `?` `q` | 过滤、全部按键、退出 |
+| `/` `?` `q` | 过滤、全部按键、后退一层或退出 |
 
 ```bash
 herdr-scrum item new "修复登录超时" --points 3

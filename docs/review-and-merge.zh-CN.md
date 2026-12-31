@@ -185,6 +185,8 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 [自动审核](#自动审核automatic-review)也这样退回工作项,历史中记为 `auto_rework_requested` 事件。因为[合并失败](#unmerged)而退回时,事件和发给 Agent 的消息都会写明。
 
+每次返工都在事件的 `payload_json` 里记下它是怎么退回的:审核者驳回是 `review`(同时记下审核 Agent 的种类),校验没有通过是 `checks`,合并失败是 `merge`,你退回的是 `human`。[卡片和详情](board.zh-CN.md#卡片)以及 `item show` 都会显示,另一台机器上的看板也从副本里显示同样的记录。`item show --json` 里的 `rework` 是上次被接受以后最近的一次退回,没有时是 `null`:包含 `at`、`by`(审核 Agent 的种类、`checks`、`finalizer`、`human`,审核 Agent 的种类未知时是 `reviewer`)、`kind`(`review`、`checks`、`merge`、`human`)、`reason`,以及 `count`(这以后一共退回了几次)。旧版本留下的记录没有种类,只显示成被退回,不会从原因的文字去猜。用 `item move` 移回 In Progress 不算返工。
+
 还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize([收尾 Agent 没有结果就停下](#收尾-agent-没有结果就停下)时除外)、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,在 CLI 中可用 `--force` 跳过该检查。
 
 在 TUI 中,对 Review 工作项按 `w` 会打开预填了原因的表单:审核者的意见和未满足的完成定义条目、没有通过的校验,或者合并失败的原因,以最晚的为准。直接输入可在末尾补充,按 Enter 在 `$EDITOR` 中编辑,再按 Tab 和 Enter 发送。发送失败时,下次按 `w` 会恢复你写的内容。用 `m` 移动到 In Progress 仍然只改状态。
@@ -241,7 +243,7 @@ prepare_ahead = true  # 默认 false;每个看板可以有自己的值
 
 - 卡片、详情和 `item show` 写明进度:先是「提前准备」,准备好以后是「已提前准备好 · 等 S-1 合并」(命令行里是 `preparing ahead` 和 `prepared ahead · waits until S-1 is merged`)。`--json` 里这一轮的 `state` 仍然是 `queued`,`prepared_ahead` 里有进度 `state`(`starting`、`preparing`、`ready` 或 `failed`)、排在它前面的工作项 `after` 和 `agent`。
 - 前一项失败、被取消或退回,它的收尾 Agent 没有结果就停下或停在等你回答上,或者基础分支有了别的提交时,准备的结果作废,下一项照常合并,和没有这个设置时一样。历史里写明原因(`prepared_ahead_void`):前一项没有合并时,写出是哪一项,如 `S-1 was not merged`;只有基础分支真的多了前一项没有带来的提交时,才写它有新提交(`main has new commits`)。
-- 前一项的提交不会进入下一项的分支:准备在单独的检出目录里进行,它在工作项的 worktree 旁边,名字里有 `-ahead-`。工作项的分支和 worktree 一直是你接受时的样子。这个检出目录不再需要时会被删除。
+- 前一项的提交不会进入下一项的分支:准备在单独的检出目录里进行,它在工作项的 worktree 旁边,名字里有 `-ahead-`。工作项的分支和 worktree 一直是你接受时的样子。这个检出目录不再需要时会被删除:文件在后台删,删完之前名字以 `.removed` 结尾,启动删除的标签页关闭了也会删完。没删完的(例如中途重启了电脑),下一次同步接着删。删不掉的(例如是别的用户写的),每小时再试一次。
 - 准备时出现的冲突或测试失败,只在前一项合并成功以后才算数,因为问题可能出在前一项。在那以前不会通知你;收尾 Agent 停下或者有问题要问时也一样,轮到这一项时才需要你处理。
 - `auto_done` 接受的工作项,轮到时照样[再检查一次](#自动接受automatic-acceptance)。你退回、移走或取消排队的工作项,会停止准备。
 - 代价是同时有两份编译和测试,新的检出目录要从头编译,而且收尾 Agent 用掉的 token 可能白费。这个检出目录和 worktree 一样[准备](working-with-agents.zh-CN.md#准备-worktree)。

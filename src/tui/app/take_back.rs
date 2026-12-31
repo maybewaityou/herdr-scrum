@@ -56,6 +56,7 @@ impl App {
     }
 
     pub(super) fn key_take_back(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        let quit = self.view.keymap.is_quit(code);
         let Some(dialog) = &self.view.take_back else {
             return;
         };
@@ -68,16 +69,22 @@ impl App {
         }
         let is_there = dialog.there.is_some();
         let key = dialog.item_key.clone();
+        if quit || code == KeyCode::Esc {
+            self.view.take_back = None;
+            if is_there {
+                self.view.info(status_text!("{} stays where it is", key));
+            }
+            return;
+        }
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') if is_there => {
                 self.view.take_back = None;
                 self.take_back_item(key);
             }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc if is_there => {
+            KeyCode::Char('n') | KeyCode::Char('N') if is_there => {
                 self.view.take_back = None;
                 self.view.info(status_text!("{} stays where it is", key));
             }
-            KeyCode::Esc | KeyCode::Char('q') if !is_there => self.view.take_back = None,
             _ => {}
         }
     }

@@ -290,6 +290,8 @@ mod tests {
             reason: "no tests",
             commit: None,
             unmerged_base: None,
+            kind: None,
+            agent_kind: None,
         };
         store
             .rework_item(board.id, &item.key, rework, None)

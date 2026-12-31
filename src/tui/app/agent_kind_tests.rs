@@ -95,6 +95,8 @@ fn a_card_names_the_agent_that_was_started_last() {
         reason: "no tests",
         commit: None,
         unmerged_base: None,
+        kind: None,
+        agent_kind: None,
     };
     let board = app.board.id;
     let returned = app

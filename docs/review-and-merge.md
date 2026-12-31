@@ -341,6 +341,18 @@ and the same happens on that computer.
 `auto_rework_requested` event. If the reason is a [failed merge](#unmerged), the event
 and the message to the agent say so.
 
+Every Rework records in the event's `payload_json` how it came about: `review` when the
+Reviewer rejected the item (with the kind of the Reviewer agent), `checks` when the checks
+failed, `merge` when its merge failed, or `human` when you returned it. The
+[card and the details](board.md#cards) and `item show` show it, and the board of another
+machine shows the same record from its copy. With `item show --json`, `rework` is the latest
+return since the item was last accepted, or `null`: `at`, `by` (the kind of the Reviewer
+agent, `checks`, `finalizer`, `human`, or `reviewer` when the kind of the Reviewer is not
+known), `kind` (`review`, `checks`, `merge`, `human`), `reason` and `count`, how many returns
+there were since then. A record from an older version has no kind and is shown as returned
+only; nothing is guessed from its reason. Moving an item back to In Progress with `item move`
+is not a Rework.
+
 The item also stays in Review while a review or finalize is pending (unless
 [Automatic Review](#automatic-review) stopped without a verdict or the
 [finalizer](#when-a-finalizer-stops-without-a-result) without a result), and when the reason
@@ -475,7 +487,11 @@ item is prepared ahead.
   commits that the first item did not bring.
 - Commits of the first item never get onto the branch of the next one: it is prepared in a
   checkout of its own, next to its worktree, with `-ahead-` in the name. The branch and the
-  worktree stay as you accepted them. The checkout is removed when it is not needed any more.
+  worktree stay as you accepted them. The checkout is removed when it is not needed any more:
+  its name ends in `.removed` until all files are deleted, in the background and also if the tab
+  closes in which that has begun. If something is left, for example after a restart of the
+  computer, the next sync goes on with it. What cannot be deleted, because another user has
+  written it for example, is tried again once an hour.
 - A conflict or a failed test in the preparation counts only once the first item is merged,
   because it may be the fault of that one. You are not told before, and neither if the
   finalizer stops or asks something: that is up to you when it is the turn of the item.

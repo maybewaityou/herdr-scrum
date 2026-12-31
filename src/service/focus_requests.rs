@@ -42,7 +42,7 @@ pub(super) fn begin(store: &mut Store) {
 }
 
 /// Have another process call [`show`]. It goes on when this one ends, as the Background Timer does
-/// after each step.
+/// after each step, and a board when its pane is closed.
 #[cfg(not(test))]
 fn start(_store: &mut Store) -> anyhow::Result<()> {
     Ok(crate::process::begin_apart(&["hub", "show-agent"])?)

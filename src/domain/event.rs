@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use super::rework::ReworkDetail;
 use super::status::Status;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -11,6 +12,11 @@ pub struct ItemEvent {
     pub from_status: Option<Status>,
     pub to_status: Option<Status>,
     pub note: Option<String>,
+    /// What a Rework record keeps in `payload_json` beside its reason: how it came
+    /// back and, for a review, the kind of the Reviewer. `None` for other events
+    /// and for records from before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rework: Option<ReworkDetail>,
 }
 
 impl ItemEvent {

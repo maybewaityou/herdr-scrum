@@ -31,7 +31,7 @@ herdr plugin action invoke maybewaityou.scrum.board
 Each board opens in one overlay pane, and that pane follows you: while it is open,
 the shortcut brings it to the pane you are in, also in another tab or workspace,
 with everything you have typed or selected. The tab it leaves looks as it did
-before. `q` takes you back to the pane where you pressed the shortcut, and zooms
+before. Quitting the board takes you back to the pane where you pressed the shortcut, and zooms
 it again if it was zoomed. If Herdr cannot move the pane, the shortcut takes you to
 the board instead. When an item's tab or workspace is closed, for example after
 its merge, a board in there moves to a tab of its own first.
@@ -49,7 +49,7 @@ what finished sprints completed or cancelled, so a board that never uses sprints
 shows every item. The header names the view.
 
 `V` chooses what the board shows: **Current work**, **All items** or one sprint (newest
-first). ↑/↓ selects, Enter switches, Esc closes. The board stays with your choice until
+first). ↑/↓ selects, Enter switches, Esc or `q` closes. The board stays with your choice until
 you choose again or start a sprint on it. Closed sprints are read-only.
 
 ### The header
@@ -195,8 +195,9 @@ selected entry of a list in an overlay looks the same, with a background as wide
 overlay.
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items, `◎` for one
-that serves the Sprint Goal, and for the [difficulty](commands.md#difficulty) `▽` easy, `◐`
-medium and `▲` hard. An item whose difficulty nobody has said has none of these three. The
+that serves the Sprint Goal, `↩` for one that was returned for Rework, and for the
+[difficulty](commands.md#difficulty) `▽` easy, `◐` medium and `▲` hard. An item whose
+difficulty nobody has said has none of these three. The
 details, the form for a new item and the preview of a sprint plan have the word next to the
 mark, such as `◐ medium`. `?` explains all marks of the cards, also those of the machines and
 the agents.
@@ -222,6 +223,19 @@ is being started there](machines.md#start-an-item-on-another-machine). `▣ any 
 in the start queue whose machine [the queue
 chooses](machines.md#let-the-queue-choose-the-machine), and `mini` the one that it would be now.
 The details always say whether the machine is online.
+
+An item that was returned for [Rework](review-and-merge.md#rework) and is being worked on again
+has a red line below its machine, above its agent: `↩ returned · review`, `↩ returned · checks`,
+`↩ returned · merge` or `↩ returned · by you`, and from the second return on
+`↩ returned 2× · merge`. In Chinese it is `↩ 已退回 · 审核未通过`, `↩ 已退回 · 校验未通过`,
+`↩ 已退回 · 合并失败`, `↩ 已退回 · 你退回的`, and `↩ 第 2 次退回 · 合并失败`. It is red like
+`agent rejected`, not yellow, because the agent is working on the item again and nothing is asked
+of you; it does not start the light on the progress bar. It stays in In Progress and Blocked while
+the item is being worked on again, also once its agent has started and while it is Blocked, and it
+is gone once the item is in Review again. An item that was moved back to In Progress with
+`item move` has no such line. A record from before kinds were kept says only `↩ returned`
+(`↩ 已退回`); nothing is guessed from its reason. In a narrow column the reason is left out
+first, then the words get shorter, and the count is never cut.
 
 In In Progress, Blocked and Review, a card names the kind of agent that works on the item:
 `✳` claude, `⬡` codex, `π` pi, `Ω` omp, `✦` gemini and agy, and `◇` any other. The name is that
@@ -326,16 +340,18 @@ never cut, and what a narrow column shortens or leaves out is written in full.
 | Column | What a card shows in addition |
 |---|---|
 | Backlog, Ready, Cancelled, Archived | the beginning of the description, the labels, the unfinished items it waits for |
-| In Progress | the step that is being done, such as `step 3 of 5` after the agent reported `2/5`, and how many acceptance criteria are met, such as `acceptance: 2/3` |
-| Blocked | why it is blocked, in at most three lines |
+| In Progress | the first line of the reason it was returned, such as `rework: Tests are missing.`, the step that is being done, such as `step 3 of 5` after the agent reported `2/5`, and how many acceptance criteria are met, such as `acceptance: 2/3` |
+| Blocked | the first line of the reason it was returned, such as `rework: Tests are missing.`, then why it is blocked, in at most two lines more |
 | Review | the beginning of the Completion Report and of the Reviewer's note |
 | Done | the beginning of the Completion Report and when it was completed |
 
 A row without anything to say takes no room, and nothing that the card already says is
-repeated. The description, the Completion Report and the Reviewer's note are Markdown: the
-card shows the first paragraph that has something in it, without the marks of headings, lists
-and code, on one line that ends in `…` when it does not fit. A blocked reason wraps onto at
-most three lines and ends in `…` when it is longer. The details have all of it.
+repeated. A returned item adds the first line of its latest reason, in Chinese `退回：…`. The
+description, the Completion Report and the Reviewer's note are Markdown: the card shows the
+first paragraph that has something in it, without the marks of headings, lists and code, on one
+line that ends in `…` when it does not fit. A blocked reason wraps onto at most three lines
+(one fewer when the reason of a return is there) and ends in `…` when it is longer. The details
+have all of it.
 
 ### Cancelled and archived items
 
@@ -388,7 +404,7 @@ you cancel a review or a merge, the item waits for you as before.
 ```
 
 These are the numbers that each board shows once it is open. Boards with something for you
-come first, and `•` marks the one you are on. Enter changes to the selected board, Esc
+come first, and `•` marks the one you are on. Enter changes to the selected board, Esc or `q`
 stays. When something waits for you on another board, the header says how many items do,
 such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-board) has
 `shared` behind its numbers, or `copy failed`. One that you have
@@ -417,10 +433,20 @@ such as `other boards: 2 (o)`. A board that you [share](machines.md#share-a-boar
 
 ## Keys
 
+`q` and `Esc` do the same wherever you are not typing: each press steps back one layer, and
+only the outermost layer quits the board. On the board the layers are, in this order, the
+marks, the filter, an expanded column, and a closed sprint chosen from the sprint history
+(back to **Current work**); with none of these, `q` quits. Where you type — a form, the
+filter, the planner, the feedback of the Sprint Review or a list with a search box — `q` is
+the letter q and `Esc` closes, asking first when there is text that has not been saved. In an
+overlay without a text input, `q` or `Esc` closes it; in a selector it cancels, and in a
+confirmation it answers no and never yes. `[keys] quit` moves all of this to another key, and
+`Ctrl-C` quits at once from anywhere. The footer names what the quit key will do next.
+
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
 `s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
-most useful ones stay, and `?` and `q` are always there. `?` explains the [marks on the
+most useful ones stay, and `?` and the quit key (`q` by default) are always there. `?` explains the [marks on the
 cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
 `no key` stands for an action that has [left its key to another one](configuration.md#keys), or
 is bound to something no key sends, such as a tab, and the name to set under `[keys]` is behind
@@ -504,8 +530,9 @@ active sprint, or back to the backlog if they are all in it already. Items that 
 Cancelled, archived or already in the sprint are skipped; the message says how many were
 moved, and how many were skipped and why. As with `A`, items that already entered the flow
 only leave the sprint after a confirmation. `M` assigns all marked items to a
-[machine](commands.md#machines), or none if one of them cannot be. `Esc` clears the marks first, then the filter,
-then an expanded column, one at a time, and only quits when there is none of these.
+[machine](commands.md#machines), or none if one of them cannot be. `Esc` and `q` clear the marks
+first, then the filter, then an expanded column, then leave a closed sprint view, one at a
+time, and only quit when there is none of these.
 
 ### Mouse, undo and refresh
 
@@ -561,7 +588,7 @@ within about 250 ms. What is written while it reloads is shown right after that.
 ### Filter
 
 `/` filters by key, title, description, acceptance, external ref, agent, machine or label;
-Enter or `Esc` ends the input and keeps the filter. After that, `Esc` or `c` clears it, and
+Enter or `Esc` ends the input and keeps the filter. After that, `Esc`, `q` or `c` clears it, and
 the selected item stays selected.
 
 If the text is the key of an item in the view, that item is selected, whichever column it is
@@ -591,13 +618,21 @@ Home / End scroll it when the content is taller than the panel; they do nothing 
 is hidden, and it always appears from the top. Press Enter on a card to open the same
 information as a read-only popup with the full event history, timestamps and wrapped
 description/acceptance text; `j`/`k`, PageUp/PageDown and Home/End scroll it, `r` reloads
-the snapshot in place (keeping the scroll position), and Esc / Enter closes it. Background
+the snapshot in place (keeping the scroll position), and Esc, `q` or Enter closes it. Background
 refreshes leave the popup untouched so the text does not shift while it is being read,
 except that an async review or finalize round changing state refreshes it once in place
 (scroll position kept). The panel and the popup keep the line breaks and the indentation
 of the description, the Completion Report and the notes of the Reviewer and the Finalizer,
 and align long lines when they wrap. So do the standup, the Sprint Review, the
 Retrospective and the planner.
+
+While an item has been returned for [Rework](review-and-merge.md#rework) since it was last
+accepted, the panel and the popup show it right after the title, before the description: the
+kind when the record has one, who returned it (the kind of the Reviewer agent, `automatic
+checks`, the `Finalizer` or `you`), the local time, which time it was, and then the whole reason
+of the latest return, with its line breaks. Earlier returns stay in the history. It is still
+there when the item is in Review again, and it is gone once the item is Done. A record from
+before kinds were kept says who returned it without claiming a kind.
 
 For a Done item that went through In Progress, the panel and the popup add a `cycle time`
 line: the total, then the start and end in local time, such as
@@ -613,7 +648,8 @@ moves between fields.
 Kind / Priority / Sprint / Difficulty are dropdowns: Enter or Space opens the list, ↑/↓
 selects and Enter confirms (←/→ also cycles quickly). Description and
 Acceptance open `$EDITOR` for multi-line text, with a preview shown in the
-form. Enter on Create submits and Esc cancels. New items follow the Sprint
+form. Enter on Create submits and Esc cancels; `q` is a letter in every field of a form,
+whichever has the focus, and never cancels. New items follow the Sprint
 field: `auto` joins the active sprint, `current` requires one, and `backlog`
 keeps the item unassigned. The [difficulty](commands.md#difficulty) can stay `not set`. To
 change or clear it later, edit the item with `e`, where it is a line of its own.

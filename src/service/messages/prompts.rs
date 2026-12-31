@@ -197,7 +197,7 @@ fn lock_name(item: i64) -> String {
 }
 
 /// Have another process call [`deliver_prompts`]. It goes on when this one ends, as the
-/// Background Timer does after each step.
+/// Background Timer does after each step, and a board when its pane is closed.
 #[cfg(not(test))]
 fn start(_store: &mut Store, item: i64) -> anyhow::Result<()> {
     let mut command = std::process::Command::new(std::env::current_exe()?);

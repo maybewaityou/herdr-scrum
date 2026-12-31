@@ -727,3 +727,45 @@ fn focus_on_the_copy_jumps_to_the_agent_that_works_here() {
     let calls = fs::read_to_string(&log).unwrap_or_default();
     assert!(calls.contains(&format!("agent focus {AGENT}")), "{calls}");
 }
+
+/// A return on the main machine is on the copy with its kind and reason, and looks
+/// the same there.
+#[test]
+fn a_return_looks_the_same_on_the_board_of_another_machine() {
+    let (machines, _live) = Machines::joined();
+    let Machines { mac, mini, .. } = &machines;
+    for status in ["ready", "in-progress", "review"] {
+        mac.ok(&["item", "move", "S-1", status]);
+    }
+    let output = mac
+        .command(&[
+            "item",
+            "rework",
+            "S-1",
+            "The retry has no test.\nSecond line.",
+        ])
+        .env("FAKE_HERDR_LOG", herdr_log(mac))
+        .output()
+        .expect("rework");
+    assert!(output.status.success(), "{output:?}");
+    wait_until("the copy shows the return", || {
+        let shown = json_of(mini, &["item", "show", "S-1", "--json"]);
+        shown["rework"]["kind"] == "human"
+    });
+    let on_mac = json_of(mac, &["item", "show", "S-1", "--json"])["rework"].clone();
+    let on_mini = json_of(mini, &["item", "show", "S-1", "--json"])["rework"].clone();
+    assert_eq!(on_mini, on_mac);
+    assert_eq!(on_mini["kind"], "human");
+    assert_eq!(on_mini["by"], "human");
+    assert_eq!(on_mini["count"], 1);
+    assert_eq!(on_mini["reason"], "The retry has no test.\nSecond line.");
+
+    let mut board = open_board(mini);
+    board.wait_to_see("↩ returned");
+    board.wait_to_see("read-only · main machine mac");
+    // The item is in In Progress, the second column to the right of the Backlog.
+    board.send("lli");
+    board.wait_to_see("rework:      by you · ");
+    board.wait_to_see("The retry has no test.");
+    board.wait_to_see("Second line.");
+}

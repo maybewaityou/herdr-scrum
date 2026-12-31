@@ -9,12 +9,18 @@ use super::items::query_item;
 use super::reviews::guard_unattended;
 use super::transitions::{apply_transition, await_linked_agent};
 use super::{Store, now_rfc3339};
-use crate::domain::{EventKind, Item, Rework, ReworkBy, Status};
+use crate::domain::{EventKind, Item, Rework, ReworkBy, ReworkKind, Status};
 
 /// A Rework to record.
 #[derive(Debug, Clone, Copy)]
 pub struct NewRework<'a> {
     pub by: ReworkBy,
+    /// How it was decided, kept in the record's `payload_json`. `None` only for a
+    /// Rework that another Machine sent without saying which of the automatic
+    /// reasons it was, which the Hub protocol does not tell apart.
+    pub kind: Option<ReworkKind>,
+    /// The kind of the Reviewer that returned it, if it was one.
+    pub agent_kind: Option<&'a str>,
     pub reason: &'a str,
     /// The commit that was not accepted, if it is known. Automatic Review does
     /// not judge it a second time.
@@ -71,10 +77,20 @@ pub(super) fn return_in_tx(
         rework.by.event_kind(),
         Some(rework.reason),
     )?;
+    let mut payload = serde_json::Map::new();
+    if let Some(kind) = rework.kind {
+        payload.insert("kind".to_string(), kind.as_str().into());
+    }
+    if let Some(agent_kind) = rework.agent_kind {
+        payload.insert("agent_kind".to_string(), agent_kind.into());
+    }
     if let Some(commit) = rework.commit {
+        payload.insert("commit".to_string(), commit.into());
+    }
+    if !payload.is_empty() {
         tx.execute(
-            "UPDATE item_event SET payload_json = json_object('commit', ?1) WHERE id = ?2",
-            params![commit, event_id],
+            "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
+            params![serde_json::Value::Object(payload).to_string(), event_id],
         )?;
     }
     Ok(())
@@ -154,6 +170,8 @@ mod tests {
     fn by_human(reason: &str) -> NewRework<'_> {
         NewRework {
             by: ReworkBy::Human,
+            kind: Some(ReworkKind::Human),
+            agent_kind: None,
             reason,
             commit: None,
             unmerged_base: None,
@@ -294,5 +312,121 @@ mod tests {
         let error = refusal(&mut store);
         assert!(error.contains("S-1 is In Progress"), "{error}");
         assert!(store.reworks(item.id).unwrap().is_empty());
+    }
+    #[test]
+    fn a_rework_record_keeps_its_kind_who_and_commit() {
+        use crate::domain::{ReworkDetail, ReworkKind};
+
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        let rework = NewRework {
+            by: ReworkBy::AutomaticReview,
+            kind: Some(ReworkKind::Review),
+            agent_kind: Some("claude"),
+            reason: "no tests",
+            commit: Some("abc123"),
+            unmerged_base: None,
+        };
+        store
+            .rework_item(board.id, &item.key, rework, None)
+            .expect("rework");
+        let events = store.events_for_item(item.id).expect("events");
+        let last = events.last().expect("an event");
+        assert_eq!(
+            last.rework,
+            Some(ReworkDetail {
+                kind: Some(ReworkKind::Review),
+                agent_kind: Some("claude".to_string()),
+            })
+        );
+        let payload: String = store
+            .conn
+            .query_row(
+                "SELECT payload_json FROM item_event WHERE id = ?1",
+                [last.id],
+                |row| row.get(0),
+            )
+            .expect("payload");
+        let payload: serde_json::Value = serde_json::from_str(&payload).expect("JSON");
+        assert_eq!(payload["kind"], "review");
+        assert_eq!(payload["agent_kind"], "claude");
+        assert_eq!(payload["commit"], "abc123");
+
+        // An old record without a kind is read as one, and nothing is guessed.
+        store
+            .conn
+            .execute(
+                "UPDATE item_event SET payload_json = NULL WHERE id = ?1",
+                [last.id],
+            )
+            .expect("forget the kind");
+        let events = store.events_for_item(item.id).expect("events");
+        assert_eq!(events.last().expect("an event").rework, None);
+        let reworks = store.reworks(item.id).expect("reworks");
+        assert_eq!(reworks.last().expect("a rework").kind, None);
+    }
+
+    #[test]
+    fn the_board_reads_the_reworks_since_acceptance_in_one_query() {
+        let mut store = store();
+        let board = board(&mut store);
+        let first = item_in_review(&mut store, board.id, "first");
+        let second = item_in_review(&mut store, board.id, "second");
+        store
+            .rework_item(board.id, &first.key, by_human("first reason"), None)
+            .expect("rework");
+        store
+            .report_completion(board.id, &first.key, "fixed", None)
+            .expect("report");
+        let second_time = NewRework {
+            by: ReworkBy::AutomaticReview,
+            kind: Some(ReworkKind::Merge),
+            agent_kind: None,
+            reason: "the merge failed",
+            commit: None,
+            unmerged_base: Some("main"),
+        };
+        store
+            .rework_item(board.id, &first.key, second_time, None)
+            .expect("second rework");
+        store
+            .rework_item(board.id, &second.key, by_human("second item"), None)
+            .expect("rework");
+
+        let reworks = store.current_reworks(board.id).expect("reworks");
+        let current = &reworks[&first.id];
+        assert_eq!(current.count, 2);
+        assert_eq!(current.latest.reason, "the merge failed");
+        assert_eq!(current.latest.kind, Some(ReworkKind::Merge));
+        assert_eq!(reworks[&second.id].count, 1);
+        assert_eq!(reworks[&second.id].latest.kind, Some(ReworkKind::Human));
+
+        // Back in Review, the round is over, also if it is moved back by hand.
+        store
+            .move_item(board.id, &first.key, Status::Review)
+            .expect("review");
+        let reworks = store.current_reworks(board.id).expect("reworks");
+        assert!(!reworks.contains_key(&first.id));
+        assert!(reworks.contains_key(&second.id));
+        store
+            .move_item(board.id, &first.key, Status::InProgress)
+            .expect("moved back");
+        let reworks = store.current_reworks(board.id).expect("reworks");
+        assert!(
+            !reworks.contains_key(&first.id),
+            "item move is not a Rework"
+        );
+
+        // An acceptance settles what the item was returned for.
+        store
+            .move_item(board.id, &first.key, Status::Review)
+            .expect("review");
+        store
+            .move_item(board.id, &first.key, Status::Done)
+            .expect("done");
+        let reworks = store.current_reworks(board.id).expect("reworks");
+        assert!(!reworks.contains_key(&first.id));
+        assert!(reworks.contains_key(&second.id));
     }
 }

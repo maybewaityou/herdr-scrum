@@ -51,7 +51,7 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 - 先排队的先启动:在命令行按 key 的顺序,在看板上从上到下。还在等依赖的工作项不挡住后面的。
 - 详情和 `item show` 显示「排队等待启动 · 等 S-1」、「排队等待启动 · 等空位,前面 2 项」或「排队等待启动 · “进行中”有空位时是下一项」(命令行里是 `queued to start · waits for S-1` 等)。卡片上地方小,显示「排队启动 · 等 S-1」、「等 S-1 合并」、「排队启动 · 前面 2 项」或「排队启动 · 下一项」。`item show --json` 里是 `queued_start`。工作项留在 Ready,不算[轮到你](board.zh-CN.md#轮到你)。
 - 标记的工作项里有已经在队列里的,不影响其他项:对话框列出它们各在等什么,确认后它们的位置和 Agent 都不变。`item start --queue` 则会全部拒绝,并列出这些项。
-- 要取消排队,在工作项上按 `s`,再按 `c` 和 `y`,或者运行 `item unqueue S-2`;正在启动它的 Agent 时也可以。有标记时 `s` 针对的是标记的项,所以先按 `Esc` 清除标记。工作项离开 Ready 或被归档时,自动离开队列。不加 `--queue` 的 `item start` 会不等待,直接启动它。
+- 要取消排队,在工作项上按 `s`,再按 `c` 和 `y`,或者运行 `item unqueue S-2`;正在启动它的 Agent 时也可以。有标记时 `s` 针对的是标记的项,所以先按 `Esc` 或 `q` 清除标记。工作项离开 Ready 或被归档时,自动离开队列。不加 `--queue` 的 `item start` 会不等待,直接启动它。
 - 启动失败时不会重试,例如 `setup` 失败,或者 Agent [启动时要你确认](#agent-启动时要你确认)。工作项留在 Ready、离开队列、算轮到你,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因。它等待的工作项被取消或归档时也一样。其他工作项不受影响。你启动它、让它重新排队或把它移走之后,不再算轮到你。
 - Agent 是排队时选的那一种。任务简报和其他设置以启动时为准,所以排队期间仍然可以编辑工作项。
 - 不需要打开看板;关掉 Herdr 或重启电脑也不会改变队列。空出位置的命令会接着启动下一项,在工作项旁边的 Herdr 标签页里进行,做完自动关闭。没有命令会注意到的情况,例如 Agent 的窗格被关掉,由下一次同步处理,例如[后台定时任务](facilitator-and-notifications.zh-CN.md#后台定时任务)的同步。有几个 Herdr 会话时,见[工作项在哪个会话里启动](#多个-herdr-会话)。
@@ -146,7 +146,7 @@ worktree 模式下审核 diff 与 finalize 合并都以 commit 为准,因此内�
 
 setup 和[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)的校验,在终端里和自动审核的标签页里,用的就是那里的 `PATH`,包括 `nvm use` 或虚拟环境做的改动。在 Herdr 里打开的看板由 Herdr 服务端启动,服务端的 `PATH` 里往往没有 nvm、bun 或 Homebrew。所以在这样的看板和插件的钩子里,它们用你的 shell 的 `PATH`:
 
-- 第一次要运行 setup 或校验时,herdr-scrum 以登录且交互的方式启动一次 `$SHELL`,只取它的 `PATH`,不带入其他环境变量。zsh、bash 和 fish 都可以。改了 shell 的启动文件后,按 `q` 退出看板再重新打开。
+- 第一次要运行 setup 或校验时,herdr-scrum 以登录且交互的方式启动一次 `$SHELL`,只取它的 `PATH`,不带入其他环境变量。zsh、bash 和 fish 都可以。改了 shell 的启动文件后,按 `q` 或 `Ctrl-C` 退出看板再重新打开。
 - 这个 shell 没有终端:启动文件输出的内容不会显示,里面的提问也得不到回答。取到 `PATH` 后,或者满 10 秒时,它和它启动的所有进程都会被停止。
 - 取不到,或者没有设置 `$SHELL` 时,用 Herdr 服务端的 `PATH`。如果命令这时失败,输出的最后一行会说明这一点。
 

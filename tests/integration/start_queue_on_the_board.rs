@@ -19,6 +19,8 @@ fn board() -> Screen {
     board.scrum(&["item", "depend", "S-2", "--on", "S-1", "--json"]);
     board.wait_to_see("Ready (3)");
     board.send("l j ");
+    // Otherwise the order can change in between, and another item gets the mark.
+    board.wait_to_see("2 marked");
     board
 }
 

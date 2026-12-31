@@ -1090,7 +1090,7 @@ mod tests {
             "│  [x] are retried",
             "│  [!] are logged",
             "│      │ no size",
-            "y Accept  • n/Esc Cancel  ",
+            "y Accept  • n/q/Esc No  ",
         ] {
             assert!(judged.contains(part), "{part}: {judged}");
         }
@@ -1103,7 +1103,7 @@ mod tests {
         assert!(top.contains("[ ] 1 every"), "{top}");
         assert!(!top.contains("[ ] 9 every"), "{top}");
         assert!(
-            top.contains("y Accept  • ↑/↓ Scroll  • n/Esc Cancel"),
+            top.contains("y Accept  • ↑/↓ Scroll  • n/q/Esc No"),
             "{top}"
         );
         assert!(top.contains(" Confirm Done · 0/"), "{top}");

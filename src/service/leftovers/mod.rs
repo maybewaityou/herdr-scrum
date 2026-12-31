@@ -161,7 +161,7 @@ impl Leftovers {
         };
         if let Ok(order) = serde_json::to_string(&order) {
             let args = ["--board", &board, "item", "end-leftovers", &key, &order];
-            let _ = process::begin_beyond_the_pane(&args);
+            let _ = process::begin_apart(&args);
         }
     }
 }

@@ -53,7 +53,7 @@ ln -s "$(herdr plugin list --plugin maybewaityou.scrum --json |
 | `s` `f` `p` | start an agent, go to it, send it a message |
 | `D` `v` `w` `d` | see the changes, have them reviewed, return the item, accept it |
 | `y` `o` | next item that waits for you, all your boards |
-| `/` `?` `q` | filter, all keys, quit |
+| `/` `?` `q` | filter, all keys, step back or quit |
 
 ```bash
 herdr-scrum item new "Fix login timeout" --points 3

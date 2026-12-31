@@ -128,6 +128,8 @@ impl App {
                     commit: None,
                     unmerged_base: None,
                     by: ReworkBy::Human,
+                    kind: Some(crate::domain::ReworkKind::Human),
+                    agent_kind: None,
                     reason: &form.text,
                 };
                 rework_item(
