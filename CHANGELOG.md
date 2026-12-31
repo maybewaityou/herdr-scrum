@@ -599,7 +599,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   machine sends at most one message in ten seconds because of them. If one of the two machines has
   an older version, the item looks as before. The database moves to schema v64.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
-  in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`△`) and hard (`▲`)
+  in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`◐`) and hard (`▲`)
   items, and the details, the form and the preview of a sprint plan have the word next to the
   mark. `item list --difficulty` filters by it, and the planner, `item refine` and the skill
   judge it. The database moves to schema v51.
