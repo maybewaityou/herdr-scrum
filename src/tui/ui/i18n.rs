@@ -1,8 +1,8 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, EventKind, ItemEvent, ItemFinalize, Message, Shortage, Status,
-    Value, Wording,
+    AGENT_CHECKING, AGENT_QUEUED, EventKind, ItemEvent, ItemFinalize, Message, Rework, ReworkBy,
+    ReworkKind, Shortage, Status, Value, Wording, ordinal,
 };
 use crate::tui::app::Lasted;
 use crate::tui::ui::details::format_timestamp;
@@ -23,6 +23,62 @@ pub fn fill(template: &'static str, values: &[impl AsRef<str>]) -> String {
         output.push_str(part);
     }
     output
+}
+
+/// The kind of a Rework, as the cards name it.
+pub(super) fn rework_kind_label(kind: ReworkKind) -> &'static str {
+    match (locale(), kind) {
+        (Locale::En, ReworkKind::Review) => "review",
+        (Locale::En, ReworkKind::Checks) => "checks",
+        (Locale::En, ReworkKind::Merge) => "merge",
+        (Locale::En, ReworkKind::Human) => "by you",
+        (Locale::Zh, ReworkKind::Review) => "审核未通过",
+        (Locale::Zh, ReworkKind::Checks) => "校验未通过",
+        (Locale::Zh, ReworkKind::Merge) => "合并失败",
+        (Locale::Zh, ReworkKind::Human) => "你退回的",
+    }
+}
+
+/// Who returned an item, for the details: the Reviewer agent's kind, automatic checks,
+/// the Finalizer, or you.
+pub(super) fn rework_who(rework: &Rework) -> String {
+    match rework.kind {
+        Some(ReworkKind::Review) => match &rework.agent_kind {
+            Some(kind) => fill("Reviewer Agent {}", &[kind]),
+            None => tr("Reviewer Agent").to_string(),
+        },
+        Some(ReworkKind::Checks) => tr("automatic checks").to_string(),
+        Some(ReworkKind::Merge) => tr("Finalizer").to_string(),
+        Some(ReworkKind::Human) => tr("you").to_string(),
+        None => match rework.by {
+            ReworkBy::Human => tr("you").to_string(),
+            ReworkBy::AutomaticReview => tr("Automatic Review").to_string(),
+        },
+    }
+}
+
+/// What the details say above a Rework's reason: its kind when the record has one, who
+/// returned it, when, and which time. For an old record without a kind, only who, when
+/// and which time are said. `at` is the formatted local time.
+pub(super) fn rework_header(rework: &Rework, count: usize, at: &str) -> String {
+    let times = match locale() {
+        Locale::Zh => format!("第 {count} 次"),
+        Locale::En => format!("{} time", ordinal(count)),
+    };
+    match rework.kind {
+        Some(ReworkKind::Human) => {
+            format!("{} · {at} · {times}", rework_kind_label(ReworkKind::Human))
+        }
+        Some(kind) => format!(
+            "{} · {} · {at} · {times}",
+            rework_kind_label(kind),
+            rework_who(rework)
+        ),
+        None => format!(
+            "{} · {at} · {times}",
+            fill("{} returned it", &[rework_who(rework)])
+        ),
+    }
 }
 
 /// A message from the service, in the language of the TUI. Values that are
@@ -935,6 +991,20 @@ translations! {
         "report: " => "完工报告：",
         "review: " => "审核：",
         "completed: " => "完成时间：",
+        "returned · {}" => "已退回 · {}",
+        "returned {}× · {}" => "第 {} 次退回 · {}",
+        "returned {}×" => "第 {} 次退回",
+        "returned" => "已退回",
+        "{}×" => "{} 次",
+        "rework" => "退回",
+        "rework: " => "退回：",
+        "returned for Rework" => "被退回返工",
+        "Reviewer Agent" => "审核 Agent",
+        "Reviewer Agent {}" => "审核 Agent {}",
+        "automatic checks" => "自动校验",
+        "you" => "你",
+        "{} returned it" => "{}退回",
+        "{} time" => "第 {} 次",
         // Details
         "No item selected. Use h/l and j/k to navigate." => "未选择工作项。用 h/l 和 j/k 移动。",
         "unsaved" => "未保存",
@@ -1849,6 +1919,7 @@ translations! {
         "sprints: {}" => "冲刺列表：{}",
         "items: {}" => "工作项：{}",
         "blocked reasons: {}" => "阻塞原因：{}",
+        "reworks: {}" => "退回记录：{}",
         "reviews: {}" => "审核：{}",
         "finalizes: {}" => "收尾：{}",
         "start queue: {}" => "启动队列：{}",

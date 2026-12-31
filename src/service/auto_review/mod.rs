@@ -41,8 +41,8 @@ use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, req
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckState, Enforce, EventKind, FinalizeState, Item,
-    ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, Shortage, Status, StopCause,
-    automatic_reworks, short_commit,
+    ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, ReworkKind, Shortage, Status,
+    StopCause, automatic_reworks, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
@@ -1289,10 +1289,26 @@ impl<'a> Conductor<'a> {
         let key = &item.key;
         let _ = writeln!(out, "\nreturning {key} for Rework…");
         let unmerged_base = self.unmerged_base(item, review)?;
+        let round = match review.review_id {
+            Some(id) => self.store.review_by_id(id)?,
+            None => None,
+        };
+        // An approved review is only returned when its merge failed; a
+        // rejected one when the Reviewer said no; otherwise the checks failed.
+        let (kind, agent_kind) = match round.as_ref().map(|round| round.state) {
+            Some(ReviewState::Approved) => (ReworkKind::Merge, None),
+            Some(ReviewState::Rejected) => (
+                ReworkKind::Review,
+                round.as_ref().and_then(|round| round.agent_kind.clone()),
+            ),
+            _ => (ReworkKind::Checks, None),
+        };
         let options = StartOptions::from_config(self.config, self.board, None);
         let returned = options.and_then(|options| {
             let rework = NewRework {
                 by: ReworkBy::AutomaticReview,
+                kind: Some(kind),
+                agent_kind: agent_kind.as_deref(),
                 reason: review.reason.as_deref().unwrap_or_default(),
                 commit: review.commit.as_deref(),
                 unmerged_base: unmerged_base.as_deref(),

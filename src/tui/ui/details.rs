@@ -11,7 +11,8 @@ use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{
-    agent_status_label, cycle_label, event_label, fill, history_status, lasted_label, tr, translate,
+    agent_status_label, cycle_label, event_label, fill, history_status, lasted_label,
+    rework_header, tr, translate,
 };
 use super::joined::clock;
 use super::machines::{machine_color, machine_state};
@@ -24,8 +25,9 @@ use super::{
     points_label,
 };
 use crate::domain::{
-    AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
-    ItemFinalize, ItemReview, Message, OpenCheck, ReviewState, Status, Value, automatic_acceptance,
+    AutoReview, CheckRound, Completion, CurrentRework, DodStatus, EventKind, FinalizeState, Item,
+    ItemEvent, ItemFinalize, ItemReview, Message, OpenCheck, ReviewState, Status, Value,
+    automatic_acceptance, reworks_since_acceptance,
 };
 use crate::service::saved_progress::standing;
 use crate::store::ProgressElsewhere;
@@ -100,6 +102,10 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if item.archived_at.is_some() {
             lines.extend(field("archived", tr("yes · Space + A restores"), muted));
+        }
+        let reworks = reworks_since_acceptance(view.events_for_selected());
+        if let Some(current) = CurrentRework::of(&reworks) {
+            lines.extend(field("rework", &rework_text(&current), plain));
         }
 
         if let Some(description) = &item.description {
@@ -383,6 +389,15 @@ pub(super) fn draw_item_detail(
     if let Some(text) = progress_text(view, item) {
         detail_section(&mut lines, "Saved Progress");
         lines.extend(section_text(&text, Style::default(), text_width));
+    }
+    let reworks = reworks_since_acceptance(&detail.events);
+    if let Some(current) = CurrentRework::of(&reworks) {
+        detail_section(&mut lines, "Rework");
+        lines.extend(section_text(
+            &rework_text(&current),
+            Style::default(),
+            text_width,
+        ));
     }
     if let Some(description) = &item.description {
         detail_section(&mut lines, "Description");
@@ -822,6 +837,14 @@ fn panel_label(label: &'static str) -> String {
     padded(&format!("{}:", tr(label)), PANEL_LABEL_WIDTH)
 }
 
+/// The latest Rework as the details show it: the kind when the record has one, who
+/// returned it, when and which time, then the whole reason, with its lines.
+fn rework_text(current: &CurrentRework) -> String {
+    let rework = &current.latest;
+    let header = rework_header(rework, current.count, &format_timestamp(&rework.at));
+    format!("{header}\n{}", rework.reason.trim())
+}
+
 /// A field of the panel, with its further lines aligned.
 fn panel_field(label: &'static str, text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
     let label = Span::styled(panel_label(label), style);
@@ -899,14 +922,14 @@ mod tests {
     use crate::domain::{
         AgentRole, AheadState, Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState,
         Completion, DodCheckResult, DodItem, DodStatus, Enforce, EventKind, FinalizeState,
-        ItemEvent, ItemReview, Message, OpenCheck, ReviewStages, ReviewState, StageState, Status,
-        Steps, StopCause, Waiting,
+        ItemEvent, ItemReview, Message, OpenCheck, ReviewStages, ReviewState, ReworkBy,
+        ReworkDetail, ReworkKind, StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
-    use crate::tui::app::{BoardView, ItemDetailView};
+    use crate::tui::app::{BoardColumn, BoardView, ItemDetailView};
     use crate::tui::ui::draw;
-    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill, in_chinese};
+    use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill, in_chinese, tr};
     use crate::tui::ui::test_support::*;
 
     /// Everything in the panel, as if it were high enough.
@@ -1095,6 +1118,7 @@ mod tests {
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Blocked),
                 note: Some("need API key".to_string()),
+                rework: None,
             }],
             scroll: Default::default(),
         });
@@ -1129,6 +1153,7 @@ mod tests {
             from_status: Some(Status::Backlog),
             to_status: Some(Status::Ready),
             note: None,
+            rework: None,
         }];
         view.events.insert(1, events.clone());
         let local = format_timestamp(&at);
@@ -1164,6 +1189,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some(note.to_string()),
+            rework: None,
         };
         let events = vec![
             report(1, "first attempt"),
@@ -1294,6 +1320,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some("reviewer codex approved commit 0a1b2c3".to_string()),
+            rework: None,
         }];
         let accepted = "automatically · reviewer codex approved commit 0a1b2c3";
         assert!(!panel(&view).concat().contains("accepted:"));
@@ -1367,6 +1394,7 @@ mod tests {
                 from_status: None,
                 to_status: None,
                 note: Some(note.to_string()),
+                rework: None,
             };
             note_text(&event, note)
         };
@@ -1845,6 +1873,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some(note.to_string()),
+            rework: None,
         };
         let reason = "The merge into `main` failed:\n2 tests fail";
         let history = [
@@ -1958,6 +1987,7 @@ mod tests {
                     from_status: None,
                     to_status: None,
                     note: Some(text.to_string()),
+                    rework: None,
                 }],
             );
             for width in [80, 104] {
@@ -2099,6 +2129,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some(note.to_string()),
+            rework: None,
         };
         let events = vec![
             failure(1, "2026-12-10T00:01:00Z", "a conflict"),
@@ -2133,6 +2164,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: review.note.clone(),
+            rework: None,
         };
         let earlier = ItemEvent {
             at: "2026-12-10T00:01:00Z".to_string(),
@@ -2247,6 +2279,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some(note.clone()),
+            rework: None,
         };
         view.reviews.insert(
             1,
@@ -2574,6 +2607,7 @@ mod tests {
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Blocked),
                 note: Some("need API key".to_string()),
+                rework: None,
             }],
         );
 
@@ -2593,5 +2627,249 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(contents.contains("need API key"));
+    }
+    /// An `auto_rework_requested` event, with `kind` when the record has one.
+    fn rework_event(
+        id: i64,
+        at: &str,
+        note: &str,
+        by: ReworkBy,
+        kind: Option<ReworkKind>,
+        agent_kind: Option<&str>,
+    ) -> ItemEvent {
+        let event_kind = match by {
+            ReworkBy::Human => EventKind::ReworkRequested,
+            ReworkBy::AutomaticReview => EventKind::AutoReworkRequested,
+        };
+        ItemEvent {
+            id,
+            item_id: 1,
+            at: at.to_string(),
+            kind: event_kind.to_string(),
+            from_status: Some(Status::Review),
+            to_status: Some(Status::InProgress),
+            note: Some(note.to_string()),
+            rework: (kind.is_some() || agent_kind.is_some()).then(|| ReworkDetail {
+                kind,
+                agent_kind: agent_kind.map(str::to_string),
+            }),
+        }
+    }
+
+    /// The rows of the overlay, as one string with the border of its frame.
+    fn overlay_rows(view: &BoardView, events: &[ItemEvent]) -> Vec<String> {
+        let detail = ItemDetailView {
+            item: view.items[0].clone(),
+            events: events.to_vec(),
+            scroll: Default::default(),
+        };
+        let cells = screen_cells(160, 70, |frame| {
+            draw_item_detail(frame, view, &detail, frame.area());
+        });
+        cells.iter().map(|row| row.concat()).collect()
+    }
+
+    #[test]
+    fn the_latest_return_comes_before_the_description_in_both_detail_views() {
+        let at = "2026-12-26T10:00:00Z";
+        let time = format_timestamp(at);
+        let older = rework_event(
+            1,
+            "2026-12-25T09:00:00Z",
+            "older reason",
+            ReworkBy::AutomaticReview,
+            Some(ReworkKind::Checks),
+            None,
+        );
+        let latest = rework_event(
+            2,
+            at,
+            "缺少测试\n第二行",
+            ReworkBy::AutomaticReview,
+            Some(ReworkKind::Review),
+            Some("claude"),
+        );
+        for (locale, header, section) in [
+            (
+                Locale::En,
+                format!("review · Reviewer Agent claude · {time} · 2nd time"),
+                "Rework",
+            ),
+            (
+                Locale::Zh,
+                format!("审核未通过 · 审核 Agent claude · {time} · 第 2 次"),
+                "返工",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sample_view();
+            view.items[0].status = Status::InProgress;
+            view.items[0].description = Some("The retry.".to_string());
+            view.selected_col = view
+                .columns()
+                .iter()
+                .position(|column| *column == BoardColumn::Status(Status::InProgress))
+                .expect("a column");
+            view.events.insert(1, vec![older.clone(), latest.clone()]);
+
+            let rows = panel(&view);
+            let at_row = |needle: &str, starts: bool| -> usize {
+                rows.iter()
+                    .position(|row| {
+                        if starts {
+                            row.starts_with(needle)
+                        } else {
+                            row.contains(needle)
+                        }
+                    })
+                    .unwrap_or_else(|| panic!("no {needle}: {rows:#?}"))
+            };
+            let rework = at_row(&panel_label("rework"), true);
+            let description_at = at_row(&panel_label("description"), true);
+            assert!(rework < description_at, "{rows:#?}");
+            assert!(rows[rework].contains(&header), "{rows:#?}");
+            let reason = at_row("缺少测试", false);
+            let second = at_row("第二行", false);
+            assert!(rework < reason && reason < description_at, "{rows:#?}");
+            assert!(reason != second, "the line break is kept: {rows:#?}");
+            assert!(
+                rows[second].starts_with(&" ".repeat(13)),
+                "the reason stays aligned: {:?}",
+                rows[second]
+            );
+            assert!(at_row("older reason", false) > description_at, "{rows:#?}");
+
+            let cells = overlay_rows(&view, &view.events[&1]);
+            let text = cells.join("\n");
+            let at = |needle: &str| {
+                text.find(needle)
+                    .unwrap_or_else(|| panic!("no {needle}: {text}"))
+            };
+            let section_at = at(section);
+            let description = tr("Description");
+            assert!(section_at < at(description), "{text}");
+            let header_at = cells
+                .iter()
+                .position(|row| row.contains(&header))
+                .unwrap_or_else(|| panic!("no {header}: {text}"));
+            assert!(header_at < at(description), "{text}");
+            let reason = cells
+                .iter()
+                .position(|row| row.contains("缺少测试"))
+                .expect("the reason");
+            let second = cells
+                .iter()
+                .position(|row| row.contains("第二行"))
+                .expect("the second line");
+            assert!(reason != second && reason < second, "{text}");
+            assert!(at("older reason") > at(description), "{text}");
+
+            // Still there once it is in Review again.
+            view.items[0].status = Status::Review;
+            view.selected_col = view
+                .columns()
+                .iter()
+                .position(|column| *column == BoardColumn::Status(Status::Review))
+                .expect("a column");
+            let rows = panel(&view);
+            assert!(
+                rows.iter()
+                    .any(|row| row.starts_with(&panel_label("rework")))
+            );
+
+            // Until Done: then it is only in the history.
+            let mut done = latest.clone();
+            done.id = 3;
+            done.kind = EventKind::Moved.to_string();
+            done.note = None;
+            done.rework = None;
+            done.from_status = Some(Status::Review);
+            done.to_status = Some(Status::Done);
+            let events = vec![older.clone(), latest.clone(), done];
+            view.events.insert(1, events.clone());
+            let rows = panel(&view);
+            assert!(
+                rows.iter()
+                    .all(|row| !row.starts_with(&panel_label("rework"))),
+                "{rows:#?}"
+            );
+            assert!(rows.iter().any(|row| row.contains("缺少测试")));
+            let cells = overlay_rows(&view, &events);
+            assert!(cells.iter().all(|row| row.trim() != section), "{cells:#?}");
+            assert!(cells.iter().any(|row| row.contains("缺少测试")));
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn the_details_name_who_returned_the_item_and_how_often() {
+        let at = "2026-12-26T10:00:00Z";
+        let time = format_timestamp(at);
+        let cases = [
+            (
+                ReworkBy::AutomaticReview,
+                Some(ReworkKind::Review),
+                Some("claude"),
+                format!("review · Reviewer Agent claude · {time} · 1st time"),
+                format!("审核未通过 · 审核 Agent claude · {time} · 第 1 次"),
+            ),
+            (
+                ReworkBy::AutomaticReview,
+                Some(ReworkKind::Checks),
+                None,
+                format!("checks · automatic checks · {time} · 1st time"),
+                format!("校验未通过 · 自动校验 · {time} · 第 1 次"),
+            ),
+            (
+                ReworkBy::AutomaticReview,
+                Some(ReworkKind::Merge),
+                None,
+                format!("merge · Finalizer · {time} · 1st time"),
+                format!("合并失败 · 收尾 Agent · {time} · 第 1 次"),
+            ),
+            (
+                ReworkBy::Human,
+                Some(ReworkKind::Human),
+                None,
+                format!("by you · {time} · 1st time"),
+                format!("你退回的 · {time} · 第 1 次"),
+            ),
+            (
+                ReworkBy::AutomaticReview,
+                None,
+                None,
+                format!("Automatic Review returned it · {time} · 1st time"),
+                format!("自动审核退回 · {time} · 第 1 次"),
+            ),
+            (
+                ReworkBy::Human,
+                None,
+                None,
+                format!("you returned it · {time} · 1st time"),
+                format!("你退回 · {time} · 第 1 次"),
+            ),
+        ];
+        for (by, kind, agent_kind, en, zh) in cases {
+            for (locale, expected) in [(Locale::En, en), (Locale::Zh, zh)] {
+                TEST_LOCALE.set(Some(locale));
+                let mut view = sample_view();
+                view.items[0].status = Status::InProgress;
+                view.selected_col = 2;
+                let event = rework_event(1, at, "no tests", by, kind, agent_kind);
+                view.events.insert(1, vec![event]);
+                let rows = panel(&view);
+                let row = rows
+                    .iter()
+                    .find(|row| row.starts_with(&panel_label("rework")))
+                    .unwrap_or_else(|| panic!("no return: {rows:#?}"));
+                assert!(row.contains(&expected), "{locale:?} {kind:?}: {row}");
+                let cells = overlay_rows(&view, &view.events[&1]);
+                assert!(
+                    cells.iter().any(|row| row.contains(&expected)),
+                    "{locale:?} {kind:?}: {cells:#?}"
+                );
+            }
+        }
+        TEST_LOCALE.set(None);
     }
 }

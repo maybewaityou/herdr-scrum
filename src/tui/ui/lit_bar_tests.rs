@@ -23,8 +23,8 @@ use super::theme::{
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     AGENT_CHECKING, AGENT_QUEUED, AgentRole, AheadState, AutoReviewStep, CheckRound, CheckState,
-    Completion, HubLink, HubStop, Item, OpenCheck, ReviewStages, ReviewState, StageState, Status,
-    Steps,
+    Completion, CurrentRework, HubLink, HubStop, Item, OpenCheck, ReviewStages, ReviewState,
+    Rework, ReworkBy, ReworkKind, StageState, Status, Steps,
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveState;
@@ -190,6 +190,32 @@ fn the_light_moves_while_somebody_is_at_work() {
         let expected = says_so && step != AutoReviewStep::Stopped;
         assert_eq!(moves(view), expected, "{step:?}");
     }
+}
+
+#[test]
+fn a_return_line_does_not_start_the_light() {
+    let returned = |agent| {
+        let mut view = with_agent(Status::InProgress, agent);
+        view.reworks.insert(
+            1,
+            CurrentRework {
+                latest: Rework {
+                    at: "2026-12-31T11:59:00Z".to_string(),
+                    by: ReworkBy::AutomaticReview,
+                    kind: Some(ReworkKind::Review),
+                    agent_kind: Some("claude".to_string()),
+                    reason: "no tests".to_string(),
+                },
+                count: 1,
+            },
+        );
+        view
+    };
+    assert!(!moves(returned("idle")), "nobody is at work yet");
+    assert!(
+        moves(returned("working")),
+        "its agent at work lights the bar"
+    );
 }
 
 #[test]

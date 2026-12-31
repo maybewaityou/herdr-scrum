@@ -408,6 +408,7 @@ mod tests {
                     from_status: Some(*from),
                     to_status: Some(*to),
                     note: None,
+                    rework: None,
                 })
                 .collect();
             automatic_acceptance(&events).map(|event| event.id)

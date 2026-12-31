@@ -8,6 +8,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Items returned for Rework have a red `↩` line on their card in In Progress and Blocked, below
+  the machine and above the agent: `↩ returned · review`, `↩ returned · checks`,
+  `↩ returned · merge` or `↩ returned · by you`, and from the second return on
+  `↩ returned 2× · merge` (in Chinese `↩ 已退回 · 审核未通过`, `↩ 已退回 · 校验未通过`,
+  `↩ 已退回 · 合并失败`, `↩ 已退回 · 你退回的`, `↩ 第 2 次退回 · 合并失败`). It stays while the
+  item is worked on again, hides in Review, is red rather than yellow and does not start the
+  light on the progress bar; a narrow column drops the reason first and shortens the words
+  without cutting the count. An expanded column adds the first line of the reason. The details
+  panel and the popup show the latest return before the description, with its kind, who
+  returned it, the local time, which time it was and the whole reason with its line breaks,
+  also in Review and until Done; `item show` prints the same, and `--json` has `rework` with
+  `at`, `by`, `kind`, `reason` and `count`. Each return is recorded in the event's `payload_json`
+  (`review` with the Reviewer agent's kind, `checks`, `merge` or `human`), without a schema
+  version; older records without a kind say only that the item was returned, and boards of
+  other machines show the same record from their copy.
 - While somebody is at work on an item, a short light moves over the progress bar on its card, from
   left to right every two seconds: as far as the step that is being done, or over the whole bar if
   the steps are unknown. It goes by what the card says, so it moves while the agent is `working` and

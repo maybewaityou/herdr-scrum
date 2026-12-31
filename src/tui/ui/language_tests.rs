@@ -16,12 +16,12 @@ use crate::domain::dispatch::{Dispatch, SavedProgress};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AGENT_CHECKING, AGENT_QUEUED, AheadState, AutoReview, AutoReviewStep, Away, BlockedBy,
-    CfdPoint, CheckRound, CheckState, Completion, DodCheckResult, DodItem, DodStatus, Enforce,
-    EntryVerdict, EventKind, FinalizeState, FollowUp, FollowUpState, GoalOutcome, GoalProgress,
-    HubLink, HubStop, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, Message, OpenCheck,
-    Presence, QueueChoice, QueuedStart, ReviewStages, ReviewState, Rework, ReworkBy, ScrumEvent,
-    Sprint, SprintProgress, SprintSnapshot, SprintState, StageState, StartState, Status, Steps,
-    StopCause, Value,
+    CfdPoint, CheckRound, CheckState, Completion, CurrentRework, DodCheckResult, DodItem,
+    DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp, FollowUpState,
+    GoalOutcome, GoalProgress, HubLink, HubStop, Item, ItemEvent, ItemFinalize, ItemKind,
+    ItemReview, Message, OpenCheck, Presence, QueueChoice, QueuedStart, ReviewStages, ReviewState,
+    Rework, ReworkBy, ReworkDetail, ReworkKind, ScrumEvent, Sprint, SprintProgress, SprintSnapshot,
+    SprintState, StageState, StartState, Status, Steps, StopCause, Value,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -243,7 +243,65 @@ fn event(kind: EventKind, note: Option<&str>) -> ItemEvent {
         from_status: Some(Status::InProgress),
         to_status: Some(Status::Review),
         note: note.map(str::to_string),
+        rework: None,
     }
+}
+
+/// A Rework event of item 1, with `kind` when the record has one.
+fn rework_event(
+    kind: EventKind,
+    note: &str,
+    rework_kind: Option<ReworkKind>,
+    agent_kind: Option<&str>,
+) -> ItemEvent {
+    ItemEvent {
+        id: 1,
+        item_id: 1,
+        at: "2026-12-10T08:00:00Z".to_string(),
+        kind: kind.to_string(),
+        from_status: Some(Status::Review),
+        to_status: Some(Status::InProgress),
+        note: Some(note.to_string()),
+        rework: (rework_kind.is_some() || agent_kind.is_some()).then(|| ReworkDetail {
+            kind: rework_kind,
+            agent_kind: agent_kind.map(str::to_string),
+        }),
+    }
+}
+
+fn rework_view(
+    view: &mut BoardView,
+    by: ReworkBy,
+    kind: Option<ReworkKind>,
+    agent_kind: Option<&str>,
+    count: usize,
+) {
+    let event_kind = match by {
+        ReworkBy::Human => EventKind::ReworkRequested,
+        ReworkBy::AutomaticReview => EventKind::AutoReworkRequested,
+    };
+    view.reworks.insert(
+        1,
+        CurrentRework {
+            latest: Rework {
+                at: "2026-12-10T08:00:00Z".to_string(),
+                by,
+                kind,
+                agent_kind: agent_kind.map(str::to_string),
+                reason: "缺少测试\n第二行".to_string(),
+            },
+            count,
+        },
+    );
+    view.events.insert(
+        1,
+        vec![rework_event(
+            event_kind,
+            "缺少测试\n第二行",
+            kind,
+            agent_kind,
+        )],
+    );
 }
 
 /// `template` with something for each `{}`.
@@ -819,6 +877,51 @@ fn items(screens: &mut Screens) {
             });
         }
     }
+    reworks_in_items(screens);
+}
+
+fn reworks_in_items(screens: &mut Screens) {
+    for (kind, by, agent_kind) in [
+        (
+            ReworkKind::Review,
+            ReworkBy::AutomaticReview,
+            Some("claude"),
+        ),
+        (ReworkKind::Checks, ReworkBy::AutomaticReview, None),
+        (ReworkKind::Merge, ReworkBy::AutomaticReview, None),
+        (ReworkKind::Human, ReworkBy::Human, None),
+    ] {
+        screens.item(format!("returned, {kind:?}"), |view| {
+            view.items[0].status = Status::InProgress;
+            rework_view(view, by, Some(kind), agent_kind, 2);
+        });
+    }
+    for by in [ReworkBy::AutomaticReview, ReworkBy::Human] {
+        screens.item(format!("old return, {by:?}"), |view| {
+            view.items[0].status = Status::InProgress;
+            rework_view(view, by, None, None, 1);
+        });
+    }
+    screens.item("returned, blocked", |view| {
+        view.items[0].status = Status::Blocked;
+        rework_view(
+            view,
+            ReworkBy::AutomaticReview,
+            Some(ReworkKind::Merge),
+            None,
+            2,
+        );
+    });
+    screens.item("returned, in Review again", |view| {
+        view.items[0].status = Status::Review;
+        rework_view(
+            view,
+            ReworkBy::AutomaticReview,
+            Some(ReworkKind::Review),
+            Some("claude"),
+            1,
+        );
+    });
 }
 
 fn items_in_review(screens: &mut Screens) {
@@ -958,6 +1061,13 @@ fn expanded_cards(screens: &mut Screens) {
         screens.item(format!("expanded {status}"), |view| {
             view.show_cancelled = true;
             view.items[0].status = status;
+            rework_view(
+                view,
+                ReworkBy::AutomaticReview,
+                Some(ReworkKind::Review),
+                Some("claude"),
+                1,
+            );
             view.steps.insert(1, Steps { done: 2, total: 5 });
             view.completions.insert(
                 1,
@@ -978,6 +1088,7 @@ fn expanded_cards(screens: &mut Screens) {
                     from_status: Some(Status::InProgress),
                     to_status: Some(Status::Blocked),
                     note: Some("等待接口密钥".to_string()),
+                    rework: None,
                 },
             );
             view.refresh_card_more();
@@ -1019,6 +1130,27 @@ fn histories(screens: &mut Screens) {
             let mut event = event(EventKind::Moved, None);
             (event.from_status, event.to_status) = (from, to);
             view.events.insert(1, vec![event]);
+        });
+    }
+    for (kind, by, agent_kind) in [
+        (
+            ReworkKind::Review,
+            ReworkBy::AutomaticReview,
+            Some("claude"),
+        ),
+        (ReworkKind::Checks, ReworkBy::AutomaticReview, None),
+        (ReworkKind::Merge, ReworkBy::AutomaticReview, None),
+        (ReworkKind::Human, ReworkBy::Human, None),
+    ] {
+        let event_kind = match by {
+            ReworkBy::Human => EventKind::ReworkRequested,
+            ReworkBy::AutomaticReview => EventKind::AutoReworkRequested,
+        };
+        screens.item(format!("returned with a kind, {kind:?}"), |view| {
+            view.events.insert(
+                1,
+                vec![rework_event(event_kind, "缺少测试", Some(kind), agent_kind)],
+            );
         });
     }
     screens.item("follow-ups", |view| {
@@ -1720,6 +1852,8 @@ fn eventful_retro(outcome: Option<GoalOutcome>) -> RetroView {
             rework: Rework {
                 at: String::new(),
                 by,
+                kind: None,
+                agent_kind: None,
                 reason: "缺少测试".to_string(),
             },
         })

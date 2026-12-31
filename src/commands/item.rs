@@ -26,9 +26,10 @@ use crate::config::Config;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
-    Acceptance, AcceptancePart, AgentWait, Board, Completion, Difficulty, Item, ItemEvent,
-    ItemFinalize, ItemKind, Message, NewItem, Presence, QueuedStart, ReviewState, ReworkBy,
-    ShownItem, Status, Steps, automatic_acceptance, hanging, short_commit,
+    Acceptance, AcceptancePart, AgentWait, Board, Completion, CurrentRework, Difficulty, Item,
+    ItemEvent, ItemFinalize, ItemKind, Message, NewItem, Presence, QueuedStart, ReviewState,
+    ReworkBy, ReworkKind, ShownItem, Status, Steps, automatic_acceptance, hanging,
+    reworks_since_acceptance, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
@@ -205,6 +206,18 @@ fn confirm(question: &str, refinement: &refine::Refinement, item: &Item) -> anyh
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
+}
+
+/// A stored RFC 3339 time in the reader's local time zone, as the details show it.
+fn local_time(value: &str) -> String {
+    value
+        .parse::<Timestamp>()
+        .map(|at| {
+            at.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|_| value.to_string())
 }
 
 fn indent(text: &str) -> String {
@@ -579,6 +592,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
     let events = store.events_for_item(item.id)?;
+    let current_rework = CurrentRework::of(&reworks_since_acceptance(&events));
     let (blocked_by, blocks) = store.dependencies_for_item(board.id, &args.key)?;
     let (parent, children) = store.hierarchy_for_item(board.id, &args.key)?;
     let dod = dod_status(&store, config.dod_for(&board.slug), &item)?;
@@ -620,6 +634,13 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             "check_round": check_round,
             "acceptance_ahead": acceptance_ahead,
             "auto_review": auto_review,
+            "rework": current_rework.as_ref().map(|current| serde_json::json!({
+                "at": &current.latest.at,
+                "by": current.latest.by_name(),
+                "kind": current.latest.kind,
+                "reason": &current.latest.reason,
+                "count": current.count,
+            })),
             "automatic_acceptance": automatic_acceptance(&events),
             "finalize": finalize,
             "queued_start": queued_start,
@@ -649,6 +670,15 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     print_item(&item);
+    if let Some(current) = &current_rework {
+        let at = local_time(&current.latest.at);
+        let header = current.latest.summary_en(&at, current.count);
+        println!("  rework:      {header}");
+        let reason = current.latest.reason.trim();
+        if !reason.is_empty() {
+            println!("{}", indent(reason));
+        }
+    }
     if let Some(wait) = item.agent_wait() {
         println!("  blocked:     {}", standing(wait, &item.key));
     }
@@ -1275,6 +1305,8 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     let rework = NewRework {
         by: ReworkBy::Human,
+        kind: Some(ReworkKind::Human),
+        agent_kind: None,
         reason: &reason,
         commit: None,
         unmerged_base: None,

@@ -126,6 +126,8 @@ fn an_item_that_is_returned_counts_from_its_return() {
         reason: "tests are missing",
         commit: None,
         unmerged_base: None,
+        kind: None,
+        agent_kind: None,
     };
     app.store
         .rework_item(app.board.id, "S-1", rework, None)

@@ -159,6 +159,30 @@ fn under_block_a_failed_check_returns_the_item_twice_in_a_row() {
         );
         assert_eq!(status(&board), "in_progress");
         assert_eq!(board.events("auto_rework_requested"), round);
+        let shown = board.show();
+        assert_eq!(shown["rework"]["kind"], "checks", "{shown}");
+        assert_eq!(shown["rework"]["by"], "checks");
+        assert_eq!(shown["rework"]["count"], round);
+        assert!(
+            shown["rework"]["reason"].as_str().is_some_and(
+                |reason| reason.starts_with("Checks of the Definition of Done failed:")
+            ),
+            "{shown}"
+        );
+        let text = board.ok(&["item", "show", "S-1"]);
+        let time = if round == 1 { "1st" } else { "2nd" };
+        let end = format!(" · {time} time");
+        assert!(
+            text.lines().any(|line| {
+                line.starts_with("  rework:      checks · automatic checks · ")
+                    && line.ends_with(&end)
+            }),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n    Checks of the Definition of Done failed:\n"),
+            "{text}"
+        );
     }
     let told = board.prompts("dev");
     assert_eq!(told.len(), 2);
@@ -231,6 +255,20 @@ fn a_rejection_goes_back_to_the_agent_until_the_limit() {
     succeeded(board.run_tab());
     assert_eq!(status(&board), "in_progress");
     assert_eq!(board.events("auto_rework_requested"), 1);
+    let shown = board.show();
+    assert_eq!(shown["rework"]["kind"], "review", "{shown}");
+    assert_eq!(shown["rework"]["by"], "claude", "{shown}");
+    assert_eq!(shown["rework"]["count"], 1);
+    assert_eq!(shown["rework"]["reason"], "no tests\nfor retries");
+    let text = board.ok(&["item", "show", "S-1"]);
+    assert!(
+        text.lines().any(|line| {
+            line.starts_with("  rework:      review · Reviewer Agent claude · ")
+                && line.ends_with(" · 1st time")
+        }),
+        "{text}"
+    );
+    assert!(text.contains("\n    no tests\n    for retries\n"), "{text}");
     let told = board.prompts("dev").pop().expect("the reason");
     assert!(told.contains("\nno tests\nfor retries\n"), "{told}");
 
