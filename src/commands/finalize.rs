@@ -1,12 +1,12 @@
-use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
     FinalizeCancelArgs, FinalizeCommand, FinalizeContinueArgs, FinalizeFailArgs,
-    FinalizeFinishArgs, FinalizePrepareArgs, FinalizeShowArgs, FinalizeStartArgs, FinalizeTestArgs,
+    FinalizeFinishArgs, FinalizePrepareArgs, FinalizeShowArgs, FinalizeStartArgs,
 };
+use crate::commands::agent_test;
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::item::warn_left_open;
 use crate::commands::sync::print_notices;
@@ -19,15 +19,15 @@ use crate::output;
 use crate::service::auto_review::fail_merge;
 use crate::service::{
     FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, close_workspace,
-    finalizer_tests, finish_finalize, merge_queue, prepare_ahead, queue, refresh_item_badges,
+    finish_finalize, merge_queue, prepare_ahead, queue, refresh_item_badges,
     refresh_workspace_summary, request_merge,
 };
-use crate::store::Store;
+use crate::store::{Store, Tester};
 
 pub fn run(args: crate::cli::ItemFinalizeArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
         FinalizeCommand::Start(args) => start(args, ctx),
-        FinalizeCommand::Test(args) => test(args, ctx),
+        FinalizeCommand::Test(args) => agent_test::run(args, Tester::Finalizer, ctx),
         FinalizeCommand::Finish(args) => finish(args, ctx),
         FinalizeCommand::Fail(args) => fail(args, ctx),
         FinalizeCommand::Cancel(args) => cancel(args, ctx),
@@ -159,20 +159,6 @@ fn leave_worktree(board: &Board) {
     if let Some(repo) = &board.repo_root {
         let _ = std::env::set_current_dir(repo);
     }
-}
-
-/// It prints nothing of its own and ends like the command, which could as well be run without it.
-fn test(args: FinalizeTestArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let mut store = Store::open_default().context("open scrum database")?;
-    let board = resolve_board(&mut store, ctx)?.board;
-    let (key, token, command) = (&args.key, &args.token, &args.command);
-    let status = finalizer_tests::run(&mut store, &board, ctx.config, key, token, command)?;
-    if status.success() {
-        return Ok(());
-    }
-    // As a shell says it.
-    let killed = status.signal().map(|signal| 128 + signal);
-    std::process::exit(status.code().or(killed).unwrap_or(1));
 }
 
 fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
