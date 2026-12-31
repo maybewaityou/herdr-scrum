@@ -1,6 +1,6 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use crate::domain::{Difficulty, ItemKind, Status, machine_name};
+use crate::domain::{Difficulty, ItemKind, Status, Steps, machine_name};
 use crate::store::SprintFilter;
 
 /// The version and the commit of this build, such as `0.3.0 (6f2e672)`; see `build.rs`.
@@ -186,6 +186,12 @@ pub enum ItemCommand {
     Block(ItemBlockArgs),
     /// Move a blocked item back to In Progress
     Unblock(ItemUnblockArgs),
+    /// Say how many steps of the work on an item are done, and how many there are
+    ///
+    /// For the agent that works on it, as often as it likes: the board shows the last report,
+    /// and the history of the item does not have any. Only for an item In Progress. A new
+    /// round of work begins without steps.
+    Steps(ItemStepsArgs),
     /// Mark an item as waiting on another item
     Depend(ItemDependArgs),
     /// Remove an item dependency
@@ -967,6 +973,20 @@ pub struct ItemBlockArgs {
 
     #[arg(long, allow_hyphen_values = true)]
     pub reason: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ItemStepsArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// For example 2/5; 0/5 says how many there are before the first one is done. At most
+    /// 99, and both numbers may change later
+    #[arg(value_name = "DONE/TOTAL", value_parser = str::parse::<Steps>)]
+    pub steps: Steps,
 
     #[arg(long)]
     pub json: bool,

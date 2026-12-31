@@ -16,11 +16,11 @@ use super::i18n::{
 use super::joined::clock;
 use super::machines::{machine_color, machine_state};
 use super::refusal::joined;
-use super::theme::{accent, gray, muted_text, yellow};
+use super::theme::{accent, gray, muted_text, priority_color, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{
-    centered_rect_fixed, clear_popup, difficulty_label, keep_in_range, max_scroll, padded,
-    pending_label, points_label,
+    agent_mark, centered_rect_fixed, clear_popup, difficulty_label, keep_in_range, max_scroll,
+    padded, pending_label, points_label,
 };
 use crate::domain::{
     AutoReview, CheckRound, Completion, DodStatus, EventKind, FinalizeState, Item, ItemEvent,
@@ -52,12 +52,15 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             ),
             Span::styled(
                 format!(
-                    "[{}]  {}  ·  {}  ·  {}",
+                    "[{}]  {}  ·  ",
                     tr(item.kind.label()),
-                    tr(item.status.label()),
-                    item.priority_label(),
-                    points_label(item.points)
+                    tr(item.status.label())
                 ),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            priority_span(item),
+            Span::styled(
+                format!("  ·  {}", points_label(item.points)),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             difficulty_span(item),
@@ -88,6 +91,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         if let Some(text) = progress_text(view, item) {
             lines.extend(field("progress", &text, plain));
         }
+        if let Some(steps) = view.steps.get(&item.id) {
+            lines.extend(field("steps", &steps.to_string(), plain));
+        }
         if item.archived_at.is_some() {
             lines.extend(field("archived", tr("yes · Space + A restores"), muted));
         }
@@ -110,6 +116,12 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 lines.extend(field("report", &format!("⚠ {}", tr(NO_REPORT)), warning));
             }
             None => {}
+        }
+        if let Some(stage) = stage_text(view, item) {
+            lines.extend(field("stage", &stage, plain));
+        }
+        if let Some(changes) = changes_text(view, item) {
+            lines.extend(field("changes", &changes, plain));
         }
         if let Some(outcome) = review_text(view, item.id) {
             let text = with_note(outcome);
@@ -280,6 +292,11 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     frame.render_widget(text.scroll((offset, 0)), area);
 }
 
+fn priority_span(item: &Item) -> Span<'static> {
+    let style = Style::default().fg(priority_color(item.priority));
+    Span::styled(item.priority_label(), style.add_modifier(Modifier::BOLD))
+}
+
 /// What the first line says behind the points, if anybody has said how hard the item is.
 fn difficulty_span(item: &Item) -> Span<'static> {
     let label = item.difficulty.map(difficulty_label);
@@ -317,12 +334,15 @@ pub(super) fn draw_item_detail(
         ),
         Span::styled(
             format!(
-                "[{}]  {}  ·  {}  ·  {}",
+                "[{}]  {}  ·  ",
                 tr(item.kind.label()),
-                tr(item.status.label()),
-                item.priority_label(),
-                points_label(item.points)
+                tr(item.status.label())
             ),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        priority_span(item),
+        Span::styled(
+            format!("  ·  {}", points_label(item.points)),
             Style::default().add_modifier(Modifier::BOLD),
         ),
         difficulty_span(item),
@@ -460,6 +480,15 @@ pub(super) fn draw_item_detail(
     }
     if let Some(base) = &item.base_branch {
         lines.extend(field("base branch", base));
+    }
+    if let Some(steps) = view.steps.get(&item.id) {
+        lines.extend(field("steps", &steps.to_string()));
+    }
+    if let Some(stage) = stage_text(view, item) {
+        lines.extend(field("stage", &stage));
+    }
+    if let Some(changes) = changes_text(view, item) {
+        lines.extend(field("changes", &changes));
     }
     if let Some(accepted) = accepted_text(&detail.events) {
         lines.extend(field("accepted", &accepted));
@@ -606,6 +635,27 @@ fn arrived_report_text(view: &BoardView, item_id: i64) -> Option<(String, bool)>
     })
 }
 
+/// How many stages an item in Review is through with, as on its card, and which one is next.
+fn stage_text(view: &BoardView, item: &Item) -> Option<String> {
+    let stages = view.stages.get(&item.id).filter(|_| item.is_in_review())?;
+    let now = view.commit(item.id);
+    let passed = format!("{}/{}", stages.passed(now), stages.total());
+    Some(fill(
+        "{} · next: {}",
+        &[&passed, tr(stages.next(now).label())],
+    ))
+}
+
+/// How much an item in Review changes.
+fn changes_text(view: &BoardView, item: &Item) -> Option<String> {
+    let changes = view.changes_of(item)?;
+    let lines = format!("+{} -{}", changes.added, changes.removed);
+    Some(match changes.files {
+        1 => fill("{} in 1 file", &[lines]),
+        files => fill("{} in {} files", &[lines, files.to_string()]),
+    })
+}
+
 /// How the review of an item stands and who does it, and the Reviewer's note.
 fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
     let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
@@ -678,9 +728,13 @@ fn detail_field(label: &'static str, value: &str, width: usize) -> Vec<Line<'sta
     hanging(label, blank, value, Style::default(), width)
 }
 
-/// Where the agent of an item is, and how it is doing.
+/// Where the agent of an item is, of what kind it is and how it is doing.
 fn link_text(view: &BoardView, item: &Item) -> String {
+    let kind = view.agent_kinds.developers.get(&item.id);
+    let kind = kind.map(|kind| format!("{}{kind}", agent_mark(kind)));
     let status = view.agent_status.get(&item.id);
+    let status = status.map(|status| agent_status_label(status).to_string());
+    let known: Vec<String> = kind.into_iter().chain(status).collect();
     let part = |id: &Option<String>| id.clone().unwrap_or_else(|| "-".to_string());
     fill(
         "workspace={} tab={} pane={} agent={} ({})",
@@ -689,9 +743,11 @@ fn link_text(view: &BoardView, item: &Item) -> String {
             part(&item.tab_id),
             part(&item.pane_id),
             part(&item.agent_name),
-            status
-                .map_or("-", |status| agent_status_label(status))
-                .to_string(),
+            if known.is_empty() {
+                "-".to_string()
+            } else {
+                known.join(" · ")
+            },
         ],
     )
 }
@@ -784,8 +840,8 @@ mod tests {
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
-        DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message, ReviewState,
-        Status, StopCause, Waiting,
+        DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message, ReviewStages,
+        ReviewState, StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -2004,6 +2060,34 @@ mod tests {
     }
 
     #[test]
+    fn both_detail_views_show_the_steps_once_there_are_any() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: Cell::default(),
+        });
+        for (locale, label) in [(Locale::En, "steps"), (Locale::Zh, "步骤")] {
+            TEST_LOCALE.set(Some(locale));
+            let shown = |view: &BoardView| {
+                let overlay = screen_cells(120, 60, |frame| draw(frame, view));
+                let overlay = overlay.iter().map(|row| row.concat()).collect();
+                [panel(view), overlay].map(|rows: Vec<String>| {
+                    let row = rows.into_iter().find(|row| row.contains(label));
+                    row.map(|row| row.replace([' ', '│'], ""))
+                })
+            };
+            view.steps.clear();
+            assert_eq!(shown(&view), [None, None]);
+            view.steps.insert(1, Steps { done: 2, total: 5 });
+            let expected = [format!("{label}:2/5"), format!("{label}2/5")];
+            assert_eq!(shown(&view), expected.map(Some));
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
     fn both_detail_views_show_the_base_branch() {
         let mut view = sample_view();
         view.show_details = true;
@@ -2034,6 +2118,114 @@ mod tests {
             screen(&view).contains("base branch  develop"),
             "detail overlay"
         );
+    }
+
+    #[test]
+    fn both_detail_views_show_which_stage_of_the_review_is_next() {
+        let mut view = sample_view();
+        view.selected_col = 4; // Review
+        view.items[0].status = Status::Review;
+        let shown = |view: &mut BoardView, locale| {
+            TEST_LOCALE.set(Some(locale));
+            let panel = panel(view).join("\n");
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(view, 60);
+            view.item_detail = None;
+            TEST_LOCALE.set(None);
+            // Wide characters take two cells.
+            [panel, overlay].map(|text| text.replace(' ', ""))
+        };
+        let passed = || StageState::Passed(Some("a".to_string()));
+        for (checks, review, texts) in [
+            (
+                StageState::Open,
+                StageState::Open,
+                ["0/3·next:checks", "0/3·下一步：校验"],
+            ),
+            (
+                passed(),
+                StageState::Open,
+                ["1/3·next:review", "1/3·下一步：审核"],
+            ),
+            (
+                passed(),
+                passed(),
+                ["2/3·next:acceptanceandmerge", "2/3·下一步：接受并合并"],
+            ),
+        ] {
+            let stages = ReviewStages {
+                checks: Some(checks),
+                review: Some(review),
+                is_accepted: false,
+            };
+            view.stages.insert(1, stages);
+            view.commits.insert(1, "a".to_string());
+            for (locale, label, text) in [
+                (Locale::En, "stage", texts[0]),
+                (Locale::Zh, "阶段", texts[1]),
+            ] {
+                let [panel, overlay] = shown(&mut view, locale);
+                assert!(panel.contains(&format!("{label}:{text}")), "{panel}");
+                assert!(overlay.contains(&format!("{label}{text}")), "{overlay}");
+            }
+        }
+        // As on the card, these are over with a new commit.
+        view.commits.insert(1, "b".to_string());
+        for text in shown(&mut view, Locale::En) {
+            assert!(text.contains("0/3·next:checks"), "{text}");
+        }
+        view.items[0].status = Status::Blocked;
+        view.selected_col = 3;
+        for text in shown(&mut view, Locale::En) {
+            assert!(!text.contains("next:"), "{text}");
+        }
+    }
+
+    #[test]
+    fn both_detail_views_show_how_much_an_item_in_review_changes() {
+        let mut view = sample_view();
+        view.selected_col = 4; // Review
+        view.items[0].status = Status::Review;
+        let shown = |view: &mut BoardView, locale| {
+            TEST_LOCALE.set(Some(locale));
+            let panel = panel(view).join("\n");
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(view, 60);
+            view.item_detail = None;
+            TEST_LOCALE.set(None);
+            // Wide characters take two cells.
+            [panel, overlay].map(|text| text.replace(' ', ""))
+        };
+        let label = |locale| match locale {
+            Locale::En => "changes",
+            Locale::Zh => "改动",
+        };
+        for (files, locale, text) in [
+            (7, Locale::En, "+131-36in7files"),
+            (1, Locale::En, "+131-36in1file"),
+            (7, Locale::Zh, "+131-36，7个文件"),
+            (1, Locale::Zh, "+131-36，1个文件"),
+        ] {
+            let mut changes = changes(131, 36);
+            changes.files = files;
+            view.changes.insert(1, changes);
+            let [panel, overlay] = shown(&mut view, locale);
+            let label = label(locale);
+            assert!(panel.contains(&format!("{label}:{text}")), "{panel}");
+            assert!(overlay.contains(&format!("{label}{text}")), "{overlay}");
+        }
+        view.changes.clear();
+        for text in shown(&mut view, Locale::En) {
+            assert!(!text.contains("changes"), "{text}");
+        }
     }
 
     #[test]

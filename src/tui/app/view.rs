@@ -23,13 +23,15 @@ use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
     DodStatus, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine, Message,
-    Presence, QueuedStart, ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress,
-    SprintSnapshot, Status,
+    Presence, ProgressBar, QueuedStart, ReviewStages, ReviewState, ScrumEvent, SharedBoard, Sprint,
+    SprintProgress, SprintSnapshot, Status, Steps,
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
 use crate::service::retro::{Retro, RetroNotes};
-use crate::service::{ArrivedReport, BoardOverview, KeptText, SprintPlan, StandupReport};
+use crate::service::{
+    AgentKinds, ArrivedReport, BoardOverview, Changes, KeptText, SprintPlan, StandupReport,
+};
 use crate::store::ProgressElsewhere;
 use crate::tui::ui::{StatusText, joined_label, status_text};
 
@@ -517,6 +519,8 @@ pub struct BoardView {
     /// How the agent of an item is doing, per item id. Only those that have an agent in
     /// this Herdr session have it, see [`agent_statuses`](crate::service::agent_statuses).
     pub agent_status: HashMap<i64, String>,
+    /// Of what kind the agents and the Reviewers of the items are, also once they are gone.
+    pub agent_kinds: AgentKinds,
     /// Since when an item has had its status, per item id. Only those that are In
     /// Progress, Blocked or in Review have it; see [`Self::lasted`].
     pub status_since: HashMap<i64, Timestamp>,
@@ -537,6 +541,9 @@ pub struct BoardView {
     pub dispatches: HashMap<i64, Dispatch>,
     /// How far the work on these items has come at other Machines, as far as it is saved here.
     pub elsewhere: HashMap<i64, ProgressElsewhere>,
+    /// How many steps of its work the agent of an item says that it has done, and how many there
+    /// are, per item id. It has none before the agent has said so in this round of work.
+    pub steps: HashMap<i64, Steps>,
     /// Latest check round per item id, open or finished. Only items in Review
     /// have one.
     pub checks: HashMap<i64, CheckRound>,
@@ -546,6 +553,13 @@ pub struct BoardView {
     /// How the current work ended per item id, once it did: with a Completion
     /// Report, or only with the agent stopping.
     pub completions: HashMap<i64, Completion>,
+    /// How much an item changes per item id, as far as it is known; see [`Self::changes_of`].
+    pub changes: HashMap<i64, Changes>,
+    /// How an item stands with its checks, its review and its merge, per item id. Only items in
+    /// Review have it; see [`Self::progress_bar`].
+    pub stages: HashMap<i64, ReviewStages>,
+    /// The commit that the work on an item in Review is at, per item id, as far as it is known.
+    pub commits: HashMap<i64, String>,
     /// Keys of the items that wait for the human, on the whole board and not only in
     /// the part of it on screen. See [`Self::turns`].
     pub your_turns: HashSet<String>,
@@ -965,6 +979,23 @@ impl BoardView {
     pub fn starting_elsewhere(&self, item: &Item) -> Option<&Dispatch> {
         let dispatch = self.dispatches.get(&item.id);
         dispatch.filter(|dispatch| dispatch.is_starting())
+    }
+
+    /// How much an item in Review changes. They are counted in the background, so the item may
+    /// have left the column since.
+    pub fn changes_of(&self, item: &Item) -> Option<&Changes> {
+        self.changes.get(&item.id).filter(|_| item.is_in_review())
+    }
+
+    /// The bar on the card of an item, in the columns that have one.
+    pub fn progress_bar(&self, item: &Item) -> Option<ProgressBar> {
+        let steps = self.steps.get(&item.id).copied();
+        ProgressBar::of(item, steps, self.stages.get(&item.id), self.commit(item.id))
+    }
+
+    /// See [`Self::commits`].
+    pub fn commit(&self, item_id: i64) -> Option<&str> {
+        self.commits.get(&item_id).map(String::as_str)
     }
 
     /// The Automatic Review of an item, while it says more than the checks and

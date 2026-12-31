@@ -20,18 +20,22 @@ use crate::service::queue;
 use crate::service::retro::RetroDraft;
 use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
-    RunningBuild, StartOutcome, Undelivered, agent_statuses, announce, arrived_reports,
-    chosen_queue, cleanup_finished_rounds, exceeded_limits, refresh_changed_badges,
-    refresh_workspace_summary, release_items, sync_agents, unsaved_items, your_turns,
+    RunningBuild, StartOutcome, Undelivered, agent_kinds, agent_statuses, announce,
+    arrived_reports, chosen_queue, cleanup_finished_rounds, exceeded_limits,
+    refresh_changed_badges, refresh_workspace_summary, release_items, review_stages, sync_agents,
+    unsaved_items, your_turns,
 };
 use crate::store::{ItemFilter, SprintFilter, Store, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
 
+#[cfg(test)]
+mod agent_kind_tests;
 mod agents;
 #[cfg(test)]
 mod another_session_tests;
 mod away;
 mod boards;
+mod changes;
 mod dependencies;
 #[cfg(test)]
 mod dispatch_tests;
@@ -75,15 +79,15 @@ pub(super) mod test_support;
 
 pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{
-    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkField, LinkForm,
-    MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive, PendingUnplan,
-    PromptForm, RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField, SprintEditForm,
-    SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
+    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, DropdownTarget, LinkField,
+    LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive,
+    PendingUnplan, PromptForm, RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField,
+    SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
 };
 // Only the UI tests name these directly.
 pub use self::away::AwayDialog;
 #[cfg(test)]
-pub use self::forms::{DropdownTarget, PlannedOutcome, PlannedStart, SprintChoice};
+pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::take_back::TakeBackDialog;
@@ -98,6 +102,7 @@ pub use self::view::{
 };
 
 use self::agents::StartReport;
+use self::changes::Counting;
 use self::forms::TextEditRequest;
 use self::item_moves::UndoMove;
 use self::joined::{Joined, ListedCopies};
@@ -263,6 +268,7 @@ pub struct App {
     /// [`Self::own_board`].
     joined: Option<Box<Joined>>,
     listed_copies: ListedCopies,
+    counting: Counting,
     /// Board id -> a board that was open here before, as the human left it. Only the
     /// one that is open has any. See [`boards`].
     left: HashMap<i64, App>,
@@ -337,6 +343,7 @@ impl App {
             running_build: None,
             joined: None,
             listed_copies: ListedCopies::default(),
+            counting: Counting::default(),
             left: HashMap::new(),
             is_left: false,
             has_arrived: false,
@@ -405,6 +412,7 @@ impl App {
         let sprint = self.view.viewed_sprint();
         let progress = sprint.map(|sprint| self.store.sprint_progress(sprint));
         self.view.progress = progress.transpose()?;
+        self.count_changes();
         Ok(())
     }
 
@@ -751,6 +759,10 @@ impl App {
             Ok(statuses) => self.view.agent_status = statuses,
             Err(error) => problems.push(status_text!("agents: {}", error)),
         }
+        match agent_kinds(&self.store, &self.board, agents) {
+            Ok(kinds) => self.view.agent_kinds = kinds,
+            Err(error) => problems.push(status_text!("agents: {}", error)),
+        }
         match self.store.status_since(self.board.id) {
             Ok(since) => self.view.status_since = since,
             Err(error) => problems.push(status_text!("items: {}", error)),
@@ -787,6 +799,10 @@ impl App {
         match self.store.progress_elsewhere(self.board.id) {
             Ok(elsewhere) => self.view.elsewhere = elsewhere,
             Err(error) => problems.push(status_text!("saved progress: {}", error)),
+        }
+        match self.store.steps(self.board.id) {
+            Ok(steps) => self.view.steps = steps,
+            Err(error) => problems.push(status_text!("steps: {}", error)),
         }
         problems.extend(self.refresh_round_dialog());
         problems.extend(self.refresh_take_back());
@@ -832,6 +848,24 @@ impl App {
                 }
             }
         }
+        // Another Machine does not say which settings its board has.
+        let settings = (!self.is_joined()).then_some(&self.config);
+        let mut stages = HashMap::new();
+        for item in self.view.items.iter().filter(|item| item.is_in_review()) {
+            match review_stages(&self.store, settings, &self.board, item) {
+                Ok(of_item) => {
+                    stages.insert(item.id, of_item);
+                }
+                Err(error) => {
+                    problems.push(status_text!(
+                        "progress in Review: {}",
+                        format_args!("{error:#}")
+                    ));
+                    break;
+                }
+            }
+        }
+        self.view.stages = stages;
         self.view.dod.clear();
         self.view.not_ready.clear();
         {
@@ -890,7 +924,7 @@ mod tests {
 
     use crossterm::event::{KeyCode, KeyModifiers};
 
-    use crate::domain::{Completion, Status};
+    use crate::domain::{Completion, Status, Steps};
     use crate::herdr::client::TEST_READ_TIMEOUT;
     use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
@@ -1169,6 +1203,31 @@ mod tests {
 
         app.reload();
         assert_eq!(app.view.events.len(), 1, "reload drops the cache");
+    }
+
+    #[test]
+    fn a_reload_reads_the_steps_of_all_items() {
+        let mut app = test_app();
+        let board = app.board.id;
+        for key in ["S-1", "S-2"] {
+            let item = app.store.create_item(board, &sample_new_item("work"), None);
+            item.expect("item");
+            for status in [Status::Ready, Status::InProgress] {
+                app.store.move_item(board, key, status).expect("move");
+            }
+        }
+        app.reload();
+        assert!(app.view.steps.is_empty());
+
+        let steps = Steps { done: 2, total: 5 };
+        let item = app.store.report_steps(board, "S-1", steps).expect("report");
+        app.reload();
+        assert_eq!(app.view.steps, [(item.id, steps)].into());
+        app.store
+            .move_item(board, "S-1", Status::Ready)
+            .expect("move");
+        app.reload();
+        assert!(app.view.steps.is_empty());
     }
 
     #[test]

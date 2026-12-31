@@ -24,13 +24,15 @@ pub struct NewRework<'a> {
     pub unmerged_base: Option<&'a str>,
 }
 
-/// Where the agent that was started for a Rework runs.
+/// An agent that was started on an item, and where it runs.
 #[derive(Debug, Clone, Copy)]
 pub struct NewAgentLink<'a> {
     pub workspace_id: &'a str,
     pub tab_id: Option<&'a str>,
     pub pane_id: &'a str,
     pub agent_name: &'a str,
+    /// Such as `claude`.
+    pub kind: &'a str,
 }
 
 /// An item can go back unless a Reviewer or a Finalizer is still at work on it:
@@ -123,7 +125,7 @@ impl Store {
                         now_rfc3339(),
                         EventKind::Started.as_str(),
                         agent.agent_name,
-                        link_payload()
+                        link_payload(Some(agent.kind))
                     ],
                 )?;
             }
@@ -205,6 +207,7 @@ mod tests {
             tab_id: Some("w12:t2"),
             pane_id: "w12:p2",
             agent_name: "scrum-s-1-2",
+            kind: "codex",
         };
         let item = store
             .rework_item(board.id, &key, by_human("no tests"), Some(agent))

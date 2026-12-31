@@ -380,24 +380,28 @@ fn the_link_form_does_not_offer_the_ids_of_another_session() {
 
 /// How the agent of an item is doing, as its card, its details and the standup say it.
 fn agent_states(app: &mut App, agent: &str) -> [Option<String>; 3] {
-    let after = |app: &App, label: &str| {
+    let after = |app: &App, label: &str, end: &str| {
         let shown = shown(app);
         let (_, rest) = shown.split_once(label)?;
-        rest.split(' ').next().map(String::from)
+        rest.split(end).next().map(String::from)
     };
-    let card = after(app, "● ");
+    let card = after(app, "✳ claude", "  ");
     app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
-    let details = after(app, &format!("pane=w7:p3 agent={agent} "));
+    let details = after(app, &format!("pane=w7:p3 agent={agent} ("), ")");
     app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
     app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE);
-    let standup = after(app, &format!(" · {agent}"));
+    let standup = after(app, &format!(" · {agent}"), " ");
     app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
     [card, details, standup]
 }
 
-const WAITING: [Option<&str>; 3] = [Some("blocked"), Some("(blocked)"), Some(":blocked")];
-/// As if nobody knew of the agent.
-const UNKNOWN: [Option<&str>; 3] = [None, Some("(-)"), Some("")];
+const WAITING: [Option<&str>; 3] = [
+    Some(" · blocked"),
+    Some("✳ claude · blocked"),
+    Some(":blocked"),
+];
+/// Nobody here knows more about the agent than of what kind it is.
+const UNKNOWN: [Option<&str>; 3] = [Some(""), Some("✳ claude"), Some("")];
 
 /// An agent of this session waits for approval in a pane with the number of the one that
 /// S-1 has.
@@ -438,7 +442,7 @@ fn an_item_without_a_session_shows_how_the_agent_in_its_pane_is_doing() {
 }
 
 #[test]
-fn an_item_that_came_to_review_with_the_end_of_its_session_shows_no_agent() {
+fn an_item_that_came_to_review_with_the_end_of_its_session_shows_no_status() {
     let dir = tempfile::tempdir().expect("dir");
     let (socket, _) = Session::WorkUntilItEnded.open(dir.path());
     let socket = socket.expect("a socket");
@@ -476,7 +480,10 @@ fn of_two_items_with_the_same_pane_only_the_one_of_this_session_shows_its_agent(
         .expect("start");
     app.reload();
 
-    assert_eq!(shown(&app).matches("● ").count(), 1, "{}", shown(&app));
+    for (text, count) in [("✳ claude", 2), ("✳ claude · blocked", 1)] {
+        let shown = shown(&app);
+        assert_eq!(shown.matches(text).count(), count, "{text}: {shown}");
+    }
     for (key, agent, states) in [("S-1", "dev", UNKNOWN), (&*key, "mate", WAITING)] {
         app.select_item(key);
         let [_, details, standup] = agent_states(&mut app, agent);

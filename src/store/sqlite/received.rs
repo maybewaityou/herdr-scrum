@@ -15,6 +15,7 @@ use super::items::query_item;
 use super::joined_boards::map_joined_board;
 use super::messages::{Handling, send_in_tx};
 use super::start_queue::{fail, leave_start_queue, queue_received};
+use super::steps::forget_steps;
 use super::{Store, now_rfc3339};
 use crate::domain::dispatch::{NOT_STARTED, ReceivedDispatch, ReceivedStep, STARTED};
 use crate::domain::{Incoming, Item, JoinedBoard, MESSAGE_FORMAT, NewMessage, event_note};
@@ -146,6 +147,7 @@ fn put_item(
             now,
         ],
     )?;
+    forget_steps(tx, id)?;
     match known {
         Some(known) => tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
@@ -245,7 +247,7 @@ mod tests {
 
     use super::*;
     use crate::domain::dispatch::StopReason;
-    use crate::domain::{EventKind, ItemEvent, QueuedStart, Status};
+    use crate::domain::{EventKind, ItemEvent, QueuedStart, Status, Steps};
     use crate::store::NewJoin;
     use crate::store::sqlite::rework::NewAgentLink;
     use crate::store::sqlite::test_support::*;
@@ -353,6 +355,10 @@ mod tests {
         // However far it has come, a new Dispatch starts it over.
         for status in [Status::InProgress, Status::Review] {
             store.move_item(board, "S-1", status).expect("move");
+            if status == Status::InProgress {
+                let steps = Steps { done: 1, total: 3 };
+                store.report_steps(board, "S-1", steps).expect("report");
+            }
         }
         arrive(&mut store, board, 2, |start| {
             start["item"]["title"] = json!("ship it better");
@@ -360,6 +366,7 @@ mod tests {
         });
         let second = item(&store, board);
         assert_eq!(second.id, first.id);
+        assert_eq!(store.steps_of_item(second.id).expect("steps"), None);
         assert_eq!(second.title, "ship it better");
         assert_eq!((second.description, second.points), (None, None));
         assert_eq!(second.branch.as_deref(), Some("scrum/demo/s-1-better"));
@@ -395,6 +402,7 @@ mod tests {
             pane_id: "w1:p1",
             tab_id: None,
             agent_name: "dev",
+            kind: "codex",
         };
         let started = store.start_queued_item(board, "S-1", link, turn);
         assert_eq!(started.expect("start").status, Status::InProgress);

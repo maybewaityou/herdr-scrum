@@ -156,7 +156,7 @@ CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `c
 # prompt_template_file = "/absolute/path/to/brief.md"
 ```
 
-可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{earlier_work}`(之前已经做过的部分,没有则为空,见「[已有的进度](#已有的进度)」)、`{rework_reasons}`(历次从 Review 退回的原因,没有退回过则为空,见「[返工](review-and-merge.zh-CN.md#返工rework)」)、`{definition_of_done}`(见「[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)」)、`{commit_instructions}`(`worktree` 模式下展开为报告前的步骤,`shared`/`per-item` 模式下为空),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)」)。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加这些步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{earlier_work}`、`{rework_reasons}` 或 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
+可用占位符:`{key}`、`{title}`、`{kind}`、`{priority}`、`{points}`、`{repo_root}`、`{description}`、`{acceptance}`、`{earlier_work}`(之前已经做过的部分,没有则为空,见「[已有的进度](#已有的进度)」)、`{rework_reasons}`(历次从 Review 退回的原因,没有退回过则为空,见「[返工](review-and-merge.zh-CN.md#返工rework)」)、`{definition_of_done}`(见「[完成定义](review-and-merge.zh-CN.md#完成定义definition-of-done)」)、`{commit_instructions}`(`worktree` 模式下展开为报告前的步骤,`shared`/`per-item` 模式下为空)、`{steps_instructions}`(怎样报告工作的步骤,见「[Agent 做到了第几步](#agent-做到了第几步)」),以及 `{report_instructions}`(报告完工或受阻的命令,见「[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)」)。`worktree` 模式下的自定义简报若省略 `{commit_instructions}`,仍会自动追加这些步骤,避免 finalize 合并漏掉未提交的改动;任何简报省略 `{earlier_work}`、`{rework_reasons}`、`{steps_instructions}` 或 `{report_instructions}` 时都会自动追加。未设置的字段渲染为 `(none)`。两者都未配置时使用内置模板。
 
 报告前的步骤是提交工作。完成定义里有带 `check` 的条目时,还会让每个工作项只完整跑一遍校验:Agent 改的过程中只运行和改动有关的测试;配置了[收尾 Agent](review-and-merge.zh-CN.md#接受与合并) 时先合入[基础分支](#基础分支),这样最后合并时通常不用再测;然后运行一次 [`item check`](review-and-merge.zh-CN.md#item-check)。返工消息里也有这些步骤。
 
@@ -212,9 +212,24 @@ Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这
 
 工作项的 Agent 也可能在[另一台机器](machines.zh-CN.md#agent-在另一台机器上工作时)上。这时由那台机器说明它的状态,主机上的 `sync` 不会改动这个工作项。
 
+## Agent 做到了第几步
+
+任务简报会让 Agent 在开始时把工作分成 3 到 8 步,每做完一步就报告做完了几步:
+
+```bash
+herdr-scrum item steps S-1 0/5      # 分成五步,还没有做完任何一步
+herdr-scrum item steps S-1 2/5
+```
+
+详情里随后会显示 `步骤: 2/5`,`item show` 里是 `steps: 2/5`,卡片上有[进度条](board.zh-CN.md#卡片)。这是 Agent 自己说的:它不是点数,也不是验收标准,看板不会核对。总步数可以是 1 到 99,中途可以改,做完的步数也可以比之前少。
+
+只有 In Progress 的工作项可以报告步骤,报告不会写进工作项历史。每一轮工作开始时都没有步骤,所以启动工作项、[退回返工](review-and-merge.zh-CN.md#返工rework)、重新打开和移回 Ready 都会清掉它们,阻塞则不会。返工消息会让 Agent 重新报告。
+
+这台电脑[替另一台机器](#来自另一台机器的工作项)处理的工作项没有步骤:不会让它的 Agent 报告,因为步骤到不了那台机器的看板。
+
 ## 多个 Herdr 会话
 
-同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。Reviewer 和 Finalizer 也一样,它们可以和工作项的 Agent 不在同一个会话里:你在哪个会话里启动,它们就属于哪个会话。看板会显示所有工作项的状态。工作项的 Agent 此刻在做什么(例如卡片上的 `● 工作中`)只有它自己的会话知道,在别的会话里,卡片、详情和站会都不显示它的状态。只有当一个会话[已经结束](#会话结束以后)时,才由别的会话照看它的工作项。
+同步只判断它所在 Herdr 会话里的 Agent。如果工作项的 Agent 是在另一个会话里启动的,工作项和它的自动审核会保持原样,直到那个会话里有同步运行。Reviewer 和 Finalizer 也一样,它们可以和工作项的 Agent 不在同一个会话里:你在哪个会话里启动,它们就属于哪个会话。看板会显示所有工作项的状态。工作项的 Agent 此刻在做什么(例如卡片上的`工作中`)只有它自己的会话知道,在别的会话里,卡片、详情和站会都不显示它的状态。只有当一个会话[已经结束](#会话结束以后)时,才由别的会话照看它的工作项。
 
 在[合并队列](review-and-merge.zh-CN.md#一次只合并一项)里的工作项,轮到时在它所属的会话里合并,由那里的下一次同步开始。如果两分钟内没有同步,后面的工作项先合并;它保留自己的位置,等它的会话里有同步时再开始。在[启动队列](#排队启动)里的工作项按同样的规则在你排队时所在的会话里启动。那个会话已经结束时,两种队列都不用等它:轮到这一项时,由最先发现的会话合并或启动它。[由其他机器来做](machines.zh-CN.md#给其他机器的工作项排队)的工作项不属于这里的任何会话。
 

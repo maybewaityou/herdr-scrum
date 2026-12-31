@@ -18,9 +18,9 @@ use crate::domain::{
     AutoReview, AutoReviewStep, Away, BlockedBy, CfdPoint, CheckRound, CheckState, Completion,
     DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict, EventKind, FinalizeState, FollowUp,
     FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop, Item, ItemEvent, ItemFinalize,
-    ItemKind, ItemReview, Message, Presence, QueueChoice, QueuedStart, ReviewState, Rework,
-    ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState, StartState, Status,
-    StopCause, Value,
+    ItemKind, ItemReview, Message, Presence, QueueChoice, QueuedStart, ReviewStages, ReviewState,
+    Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress, SprintSnapshot, SprintState, StageState,
+    StartState, Status, StopCause, Value,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -30,7 +30,7 @@ use crate::service::live_connection::LiveState;
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
 use crate::service::{
-    ArrivedReport, KeptText, PreparationStep, Recipient, Round, StandupItem, parse_plan,
+    ArrivedReport, Changes, KeptText, PreparationStep, Recipient, Round, StandupItem, parse_plan,
 };
 use crate::store::{ProgressElsewhere, Store};
 use crate::tui::app::{
@@ -115,11 +115,14 @@ fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     overlay.hub = view.hub.clone();
     overlay.events = view.events.clone();
     overlay.agent_status = view.agent_status.clone();
+    overlay.agent_kinds = view.agent_kinds.clone();
     overlay.reviews = view.reviews.clone();
     overlay.finalizes = view.finalizes.clone();
     overlay.checks = view.checks.clone();
     overlay.auto_reviews = view.auto_reviews.clone();
     overlay.completions = view.completions.clone();
+    overlay.changes = view.changes.clone();
+    overlay.stages = view.stages.clone();
     overlay.dod = view.dod.clone();
     overlay.follow_ups = view.follow_ups.clone();
     overlay.item_detail = Some(ItemDetailView {
@@ -684,6 +687,28 @@ fn items(screens: &mut Screens) {
         let name = name.map(|says| says.map_or(String::new(), |says| says.to_string()));
         screens.item(name.join(" "), |view| {
             view.queued_starts.insert(1, queued);
+        });
+    }
+    for (checks, review) in [
+        (StageState::Open, StageState::Open),
+        (StageState::Passed(None), StageState::Open),
+        (StageState::Passed(None), StageState::Passed(None)),
+    ] {
+        screens.item(format!("checks: {checks:?}, review: {review:?}"), |view| {
+            view.items[0].status = Status::Review;
+            let stages = ReviewStages {
+                checks: Some(checks),
+                review: Some(review),
+                is_accepted: false,
+            };
+            view.stages.insert(1, stages);
+        });
+    }
+    for files in [1, 7] {
+        screens.item(format!("changes in {files} files"), |view| {
+            view.items[0].status = Status::Review;
+            let changes = changes(131, 36);
+            view.changes.insert(1, Changes { files, ..changes });
         });
     }
     screens.item("arrived report", |view| {

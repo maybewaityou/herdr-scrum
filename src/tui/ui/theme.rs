@@ -20,6 +20,8 @@ struct Theme {
     muted_text: Color,
     /// Borders that step back behind the one in `accent`.
     muted_border: Color,
+    /// The same on the background of the selected card, where that would hardly be visible.
+    selected_border: Color,
     /// Cards in a column that is finished with.
     dimmed: Style,
     red: Color,
@@ -31,6 +33,8 @@ struct Theme {
     /// Those of the Machines. None looks like red, yellow or green, which stand for the
     /// state of an item.
     machines: [Color; 6],
+    /// Those of the priorities, from P1 to P5: the more urgent, the warmer.
+    priorities: [Color; 5],
 }
 
 impl Theme {
@@ -44,6 +48,7 @@ impl Theme {
             hint_text: Color::Rgb(0xc0, 0xca, 0xf5),
             muted_text: Color::Rgb(0x9a, 0xa5, 0xce),
             muted_border: Color::Rgb(0x73, 0x7a, 0xa2),
+            selected_border: Color::Rgb(0x7b, 0x82, 0xab),
             machines: [
                 Color::Rgb(0x2e, 0xe2, 0xfa),
                 Color::Rgb(0x4d, 0xac, 0xcb),
@@ -51,6 +56,13 @@ impl Theme {
                 Color::Rgb(0xa9, 0x8b, 0xfb),
                 Color::Rgb(0xdf, 0xb0, 0xff),
                 Color::Rgb(0xfb, 0x68, 0xea),
+            ],
+            priorities: [
+                Color::Rgb(0xff, 0x75, 0x7f),
+                Color::Rgb(0xff, 0xa6, 0x57),
+                Color::Rgb(0x6e, 0xa8, 0xff),
+                Color::Rgb(0x3f, 0xd6, 0xd0),
+                Color::Rgb(0xa3, 0xa7, 0xb3),
             ],
             ..Self::mono()
         }
@@ -70,6 +82,7 @@ impl Theme {
             hint_text: Color::Rgb(0x34, 0x3b, 0x58),
             muted_text,
             muted_border: Color::Rgb(0x74, 0x7c, 0xa6),
+            selected_border: Color::Rgb(0x65, 0x6d, 0x98),
             dimmed: Style::new().fg(muted_text),
             red: Color::Rgb(0x9c, 0x10, 0x38),
             yellow: Color::Rgb(0x6b, 0x4a, 0x00),
@@ -85,6 +98,13 @@ impl Theme {
                 Color::Rgb(0x5b, 0x3a, 0x6e),
                 Color::Rgb(0x8a, 0x0a, 0x86),
             ],
+            priorities: [
+                Color::Rgb(0xaa, 0x00, 0x28),
+                Color::Rgb(0x8a, 0x3d, 0x00),
+                Color::Rgb(0x0a, 0x4c, 0xc0),
+                Color::Rgb(0x00, 0x4a, 0x55),
+                Color::Rgb(0x58, 0x52, 0x50),
+            ],
         }
     }
 
@@ -98,6 +118,7 @@ impl Theme {
             hint_text: Color::Gray,
             muted_text: Color::Gray,
             muted_border: Color::DarkGray,
+            selected_border: Color::Black,
             dimmed: Style::new().add_modifier(Modifier::DIM),
             red: Color::Red,
             yellow: Color::Yellow,
@@ -112,6 +133,13 @@ impl Theme {
                 Color::LightCyan,
                 Color::LightBlue,
                 Color::LightMagenta,
+            ],
+            priorities: [
+                Color::LightRed,
+                Color::LightYellow,
+                Color::LightBlue,
+                Color::Cyan,
+                Color::Gray,
             ],
         }
     }
@@ -220,6 +248,15 @@ pub(super) fn muted_border() -> Color {
     theme().muted_border
 }
 
+/// For the part of a progress bar that is not done, on a card that is selected or not.
+pub(super) fn bar_rest(selected: bool) -> Color {
+    if selected {
+        theme().selected_border
+    } else {
+        theme().muted_border
+    }
+}
+
 pub(super) fn red() -> Color {
     theme().red
 }
@@ -244,6 +281,11 @@ pub(super) fn machine_colors() -> [Color; 6] {
     theme().machines
 }
 
+/// For the priority of an item, from 1 to 5. A Machine Priority has no colour.
+pub(super) fn priority_color(priority: u8) -> Color {
+    theme().priorities[usize::from(priority.clamp(1, 5)) - 1]
+}
+
 pub(super) fn status_color(status: Status) -> Color {
     match status {
         Status::Backlog => gray(),
@@ -263,11 +305,15 @@ mod tests {
     use ratatui::style::{Color, Modifier};
 
     use super::{
-        TEST_THEME, Theme, accent, hint_text, in_every_theme, is_light, muted_border, muted_text,
-        status_color,
+        TEST_THEME, Theme, accent, bar_rest, green, hint_text, in_every_theme, is_light,
+        muted_border, muted_text, on_accent, priority_color, red, selection_bg, status_color,
+        yellow,
     };
     use crate::domain::Status;
-    use crate::tui::app::{BoardView, ItemDetailView, Modal, NewItemForm, SprintForm, SprintMode};
+    use crate::tui::app::{
+        BoardView, ItemDetailView, Modal, NewItemField, NewItemForm, PlannerPreview, SprintForm,
+        SprintMode,
+    };
     use crate::tui::ui::board::tests::busy_card;
     use crate::tui::ui::modal_hints::tests::{MODALS, opened};
     use crate::tui::ui::selection_tests::selection_lists;
@@ -320,13 +366,15 @@ mod tests {
             let contrast = contrast(color, NIGHT);
             assert!(contrast >= 4.5, "{name}: {contrast:.2}");
         }
-        // On a card, which can be selected.
-        for color in theme.machines.into_iter().chain([theme.accent]) {
+        // All of it is on cards, which can be selected.
+        let on_cards = theme.machines.into_iter().chain(theme.priorities);
+        for color in on_cards.chain([theme.accent]) {
             for background in [NIGHT, theme.selection_bg] {
                 let contrast = contrast(color, background);
                 assert!(contrast >= 4.5, "{color} on {background}: {contrast:.2}");
             }
         }
+        assert!(contrast(theme.selected_border, theme.selection_bg) >= 3.0);
         let border = contrast(theme.muted_border, NIGHT);
         assert!(border >= 3.0, "{border:.2}");
         assert!(border < contrast(theme.accent, NIGHT), "{border:.2}");
@@ -344,6 +392,7 @@ mod tests {
             hint_text,
             muted_text,
             muted_border,
+            selected_border,
             dimmed,
             red,
             yellow,
@@ -352,6 +401,7 @@ mod tests {
             blue,
             gray,
             machines,
+            priorities,
         } = Theme::light();
         let dimmed = dimmed.fg.expect("a colour for finished items");
         for (name, color) in [
@@ -370,6 +420,7 @@ mod tests {
         ]
         .into_iter()
         .chain(machines.map(|color| ("a machine", color)))
+        .chain(priorities.map(|color| ("a priority", color)))
         {
             for background in [DAY, selection_bg] {
                 let contrast = contrast(color, background);
@@ -377,6 +428,7 @@ mod tests {
             }
         }
         assert!(contrast(on_accent, accent) >= 4.5);
+        assert!(contrast(selected_border, selection_bg) >= 3.0);
         let border = contrast(muted_border, DAY);
         assert!(border >= 3.0, "{border:.2}");
         assert!(border < contrast(accent, DAY), "{border:.2}");
@@ -408,6 +460,43 @@ mod tests {
                 "{color}"
             );
         }
+    }
+
+    #[test]
+    fn every_priority_has_a_colour_of_its_own() {
+        in_every_theme(|theme| {
+            let colors = [1, 2, 3, 4, 5].map(priority_color);
+            for (index, color) in colors.into_iter().enumerate() {
+                assert!(!colors[..index].contains(&color), "{theme}: {color}");
+                let states = [red(), yellow(), green()];
+                assert!(!states.contains(&color), "{theme}: {color}");
+            }
+        });
+        // The reader has to tell the next one from it at a glance.
+        for theme in [Theme::dark(), Theme::light()] {
+            for pair in theme.priorities.windows(2) {
+                let [Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)] = *pair else {
+                    panic!("{pair:?}");
+                };
+                let differences = [r1.abs_diff(r2), g1.abs_diff(g2), b1.abs_diff(b2)];
+                let most = differences.into_iter().max();
+                assert!(most >= Some(0x28), "{pair:?}");
+            }
+        }
+    }
+
+    /// The part that is done from the one that is not, and that from what is behind it.
+    #[test]
+    fn both_parts_of_a_progress_bar_stand_out_on_every_card() {
+        in_every_theme(|theme| {
+            for selected in [false, true] {
+                let rest = bar_rest(selected);
+                let done = [1, 2, 3, 4, 5].map(priority_color);
+                assert!(!done.contains(&rest), "{theme}, selected: {selected}");
+                assert!(!selected || rest != selection_bg(), "{theme}");
+            }
+            assert_eq!(bar_rest(false), muted_border(), "{theme}");
+        });
     }
 
     /// A board with an item in every column, and as much on it as possible.
@@ -553,6 +642,7 @@ mod tests {
             hint_text,
             muted_text,
             muted_border,
+            selected_border,
             dimmed,
             red,
             yellow,
@@ -561,6 +651,7 @@ mod tests {
             blue,
             gray,
             machines,
+            priorities,
         } = Theme::mono();
         assert_eq!(dimmed.fg, None);
         for color in [
@@ -572,6 +663,7 @@ mod tests {
             hint_text,
             muted_text,
             muted_border,
+            selected_border,
             red,
             yellow,
             green,
@@ -581,6 +673,7 @@ mod tests {
         ]
         .into_iter()
         .chain(machines)
+        .chain(priorities)
         {
             assert!(
                 !matches!(color, Color::Rgb(..) | Color::Indexed(_)),
@@ -631,6 +724,73 @@ mod tests {
         };
         assert_eq!(color_of(&detail, "(none)"), muted_text());
         assert_eq!(color_of(&detail, "Refresh"), footer);
+    }
+
+    #[test]
+    fn a_priority_has_its_colour_wherever_an_item_shows_it() {
+        let board = |priority| {
+            let mut board = sample_view();
+            board.selected_col = 1;
+            board.items[0].priority = priority;
+            board
+        };
+        let form = |priority, field| NewItemForm {
+            priority,
+            field,
+            ..NewItemForm::default()
+        };
+        in_every_theme(|theme| {
+            for priority in 1..=5 {
+                let panel = BoardView {
+                    show_details: true,
+                    ..board(priority)
+                };
+                let detail = BoardView {
+                    item_detail: Some(ItemDetailView {
+                        item: panel.items[0].clone(),
+                        events: Vec::new(),
+                        scroll: Default::default(),
+                    }),
+                    ..board(priority)
+                };
+                let plan = format!(r#"{{"items":[{{"title":"One","priority":{priority}}}]}}"#);
+                let preview = BoardView {
+                    planner_open: true,
+                    planner_preview: Some(PlannerPreview {
+                        plan: crate::service::parse_plan(&plan, 14).expect("plan"),
+                        scroll: Default::default(),
+                    }),
+                    ..board(priority)
+                };
+                let new_item = BoardView {
+                    new_item: Some(form(priority, NewItemField::Title)),
+                    ..board(priority)
+                };
+                let active = BoardView {
+                    new_item: Some(form(priority, NewItemField::Priority)),
+                    ..board(priority)
+                };
+                let choices = BoardView {
+                    dropdown: form(priority, NewItemField::Priority).dropdown(),
+                    ..board(priority)
+                };
+                let (label, value) = (format!("P{priority}"), format!("{priority} ▾"));
+                for (place, view, text) in [
+                    ("card", &board(priority), label.clone()),
+                    ("panel", &panel, format!("{label}  ·  3pt")),
+                    ("detail", &detail, format!("{label}  ·  3pt")),
+                    ("preview", &preview, format!("{label} -")),
+                    ("form", &new_item, value.clone()),
+                    ("choices", &choices, format!("{priority}  ✓")),
+                ] {
+                    let color = color_of(view, &text);
+                    let expected = priority_color(priority);
+                    assert_eq!(color, expected, "{theme}: {label} in {place}");
+                }
+                // The active field has a background that needs another colour.
+                assert_eq!(color_of(&active, &value), on_accent(), "{theme}");
+            }
+        });
     }
 
     /// A colour from elsewhere may be unreadable on a light or a dark background.

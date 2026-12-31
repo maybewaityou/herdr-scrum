@@ -9,7 +9,7 @@ use ratatui::widgets::{
 };
 
 use super::i18n::{fill, tr, translate};
-use super::theme::{cyan, gray, green, muted_text};
+use super::theme::{cyan, gray, green, muted_text, priority_color};
 use super::wrap::wrapped;
 use super::{
     active_style, active_text, centered_rect_fixed, clear_popup, discard_question, draw_popup_list,
@@ -17,9 +17,10 @@ use super::{
 };
 use crate::service::Recipient;
 use crate::tui::app::{
-    BoardView, Dropdown, FormField, LinkField, LinkForm, Modal, NewItemField, NewItemForm,
-    NoteAction, NoteForm, PromptForm, RenameForm, ReworkField, ReworkForm, SprintEditField,
-    SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode, Target,
+    BoardView, Dropdown, DropdownTarget, FormField, LinkField, LinkForm, Modal, NewItemField,
+    NewItemForm, NoteAction, NoteForm, PromptForm, RenameForm, ReworkField, ReworkForm,
+    SprintEditField, SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm,
+    StartMode, Target,
 };
 
 pub(super) fn draw_new_item_modal(
@@ -46,6 +47,12 @@ pub(super) fn draw_new_item_modal(
         .constraints([Constraint::Length(10), Constraint::Length(2)])
         .split(inner);
 
+    let priority_style = if form.field == NewItemField::Priority {
+        // On the background of the active field, only its own colour is readable.
+        Style::default()
+    } else {
+        Style::default().fg(priority_color(form.priority))
+    };
     let rows = vec![
         form_row(
             "Title",
@@ -59,7 +66,10 @@ pub(super) fn draw_new_item_modal(
         ),
         form_row(
             "Priority",
-            format!("{} ▾", form.priority),
+            Line::from(vec![
+                Span::styled(form.priority.to_string(), priority_style),
+                Span::raw(" ▾"),
+            ]),
             form.field == NewItemField::Priority,
         ),
         form_row(
@@ -133,13 +143,13 @@ fn text_value(form: &NewItemForm, field: NewItemField, value: &str) -> String {
     }
 }
 
-fn form_row(label: &'static str, value: String, active: bool) -> Row<'static> {
+fn form_row(label: &'static str, value: impl Into<Cell<'static>>, active: bool) -> Row<'static> {
     let style = if active {
         active_style()
     } else {
         Style::default()
     };
-    Row::new(vec![Cell::from(tr(label).to_string()), Cell::from(value)]).style(style)
+    Row::new(vec![Cell::from(tr(label).to_string()), value.into()]).style(style)
 }
 
 fn form_header() -> Row<'static> {
@@ -181,6 +191,7 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
     let popup = centered_rect_fixed(width, rows + 2, area);
     clear_popup(frame, popup);
 
+    let has_priorities = dropdown.target == DropdownTarget::NewItem(NewItemField::Priority);
     let items = dropdown
         .options
         .iter()
@@ -199,10 +210,16 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
             };
             let pointer = if cursor { "▸ " } else { "  " };
             let check = if current { "  ✓" } else { "" };
-            ListItem::new(Line::from(Span::styled(
-                format!("{pointer}{option}{check}"),
-                style,
-            )))
+            let option_style = if has_priorities {
+                style.fg(priority_color(index as u8 + 1))
+            } else {
+                style
+            };
+            ListItem::new(Line::from(vec![
+                Span::styled(pointer, style),
+                Span::styled(option.as_str(), option_style),
+                Span::styled(check, style),
+            ]))
         })
         .collect::<Vec<_>>();
 

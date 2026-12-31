@@ -43,7 +43,8 @@ herdr-scrum item show S-12 --json
 
 - `item list --json` returns every item with `key`, `title`, `status`,
   `priority`, `points`, `sprint_id`, `machine`, `queued_start` and link fields, a
-  `difficulty` if somebody has set it, and a `dispatch` if it is at another machine.
+  `difficulty` if somebody has set it, a `dispatch` if it is at another machine, and
+  `steps` (`{"done": 2, "total": 5}`) if its agent has said how far it is.
 - `item show --json` returns `{ "item": ..., "events": [...] }`; events carry
   block/unblock notes and the full status history.
 - `sprint current --json` returns `{ "sprint": ..., "items": [...],
@@ -544,6 +545,20 @@ These stay with the user, also after they have confirmed the table:
 - **Changes to what they confirmed**: `item unqueue`, `item take-back`, `hub away`, another
   machine, another order.
 
+### Report your steps
+
+If your brief asks for it, divide the work into 3 to 8 steps at the start and report `0/N`,
+then again after each step, so that the user sees how far you are:
+
+```bash
+herdr-scrum item steps S-12 0/5
+herdr-scrum item steps S-12 1/5   # after the first step
+```
+
+Run the command as your brief spells it out. The total may change on the way. It only works while
+the item is In Progress, and every Rework begins without steps, so report them anew then. If the
+command fails, leave it at that and go on with the work.
+
 ### Report and clear a blocker
 
 ```bash
@@ -874,6 +889,7 @@ machine-readable view.
 | Start confirmed items, now or as soon as they can | `item start S-1 S-2 --queue --json` |
 | Create sprint + items | `plan --from plan.json --doc doc.md --json` |
 | Claim | `item move S-12 in-progress --json` |
+| Say how far you are | `item steps S-12 2/5` |
 | Block / unblock | `item block S-12 --reason "..."` / `item unblock S-12 --note "..."` |
 | Finish | `item move S-12 review --summary "..." --json` (`--follow-up "..."` for what is left for later) |
 | What agents left for later | `follow-up list --json` |

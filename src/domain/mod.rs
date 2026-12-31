@@ -24,6 +24,7 @@ pub mod machine_choice;
 pub mod machine_message;
 pub mod message;
 pub mod product_goal;
+pub mod progress;
 pub mod prompt;
 pub mod review;
 pub mod rework;
@@ -32,6 +33,7 @@ pub mod sprint;
 pub mod start_queue;
 pub mod state_machine;
 pub mod status;
+pub mod steps;
 pub mod turn;
 pub mod verdict;
 
@@ -65,6 +67,7 @@ pub use machine_message::{
 };
 pub use message::{Message, Value, Wording};
 pub use product_goal::{ProductGoal, ProductGoalState};
+pub use progress::{ProgressBar, ReviewStages, StageState};
 pub use prompt::{NOT_DELIVERED, NotDeliveredPayload, PROMPT, PromptPayload, Undeliverable};
 pub use review::{ItemReview, ReviewState, ReviewVerdict};
 pub use rework::{Rework, ReworkBy, automatic_reworks, reworks_since_acceptance};
@@ -76,5 +79,6 @@ pub use sprint::{
 pub use start_queue::{Destination, QueuedStart, StartState};
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;
+pub use steps::Steps;
 pub use turn::{Automation, TurnEvent};
 pub use verdict::{EntryVerdict, complete_verdicts, same_text};

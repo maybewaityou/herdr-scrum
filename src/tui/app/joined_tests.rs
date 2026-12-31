@@ -157,7 +157,7 @@ impl Busy {
 }
 
 /// Open the board in the clone on `mini`, as the shortcut does.
-fn open_here(both: &Joining, config: Config) -> App {
+pub(super) fn open_here(both: &Joining, config: Config) -> App {
     let path = both.mini.dir.path().join("scrum.db");
     let store = Store::open(&path).expect("open");
     let own = store.board_by_id(both.joined.board_id).expect("look up");
@@ -391,6 +391,8 @@ fn a_reload_does_nothing_for_the_board_of_another_machine() {
         app.view.agent_status.is_empty(),
         "the panes there are others"
     );
+    let kind = app.view.agent_kinds.developers.get(&agent.id);
+    assert_eq!(kind.map(String::as_str), Some("claude"));
     assert_eq!(app.view.event_prompt.as_ref().map(|it| it.event), None);
     assert_eq!(app.view.notice.to_string(), "");
     assert_eq!(busy.calls(), [""; 0]);

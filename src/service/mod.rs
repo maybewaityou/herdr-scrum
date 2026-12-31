@@ -57,6 +57,7 @@ pub mod release;
 mod repo_board;
 mod report_back;
 pub mod retro;
+mod review_stages;
 pub mod rework;
 mod rework_elsewhere;
 mod running_build;
@@ -71,6 +72,7 @@ pub mod sprint_events;
 pub mod standup;
 pub mod start;
 pub mod start_queue;
+mod steps;
 pub mod sync;
 pub mod take_back;
 mod unsaved;
@@ -98,11 +100,12 @@ pub use cancel::{CancelledReview, Round, cancel_merge, cancel_review, cancel_rou
 pub use cleanup::cleanup_finished_rounds;
 pub use config_file::edit_config_interactive;
 pub use delete_board::{Backups, delete_board, guard_unused};
-pub use diff::show_diff;
+pub use diff::{Changes, count_changes, is_elsewhere, show_diff};
 pub use dispatch::queued::{GivenUp, dispatch_queued, look_around, preview_dispatches};
 pub use dispatch::{
     DispatchOptions, DispatchOutcome, dispatch_planned, first_elsewhere, plan_starts,
 };
+pub use dod::work_commits;
 pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
 pub use focus::{FocusError, focus_item};
@@ -131,6 +134,7 @@ pub use repo_board::{
     RepoBoard, chosen_board, create_repo_board, find_repo_board, follow_repo, missing_repo,
     repo_root, unsaved_repo_board,
 };
+pub use review_stages::review_stages;
 pub use rework::{Recipient, ReworkOutcome, rework_item, rework_recipient, suggested_reason};
 pub use running_build::RunningBuild;
 #[cfg(test)]
@@ -148,8 +152,10 @@ pub use start_queue::{
     QueueFor, QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts,
     start_claimed,
 };
+pub use steps::report_steps;
 pub use sync::{
-    AgentChanges, AgentSync, agent_statuses, boards_of_agent, refresh_changed_badges, sync_agents,
+    AgentChanges, AgentKinds, AgentSync, agent_kinds, agent_statuses, boards_of_agent,
+    refresh_changed_badges, sync_agents,
 };
 pub use unsaved::{
     EditedText, KeptText, Unsaved, UnsavedText, edit_text_interactive, editor_command, retro_text,

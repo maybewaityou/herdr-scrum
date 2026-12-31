@@ -115,7 +115,9 @@ S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   an agent change…
   ▣ mini              machine that the item is assigned to
   ⚠ needs you         what needs you comes first
-  ● working           status of its agent
+  ✳ claude · working  its agent and what that is doing
+  ━━━━━━━──── 3/5     how far it is, only in In Progress and Review
+  +131 -36            lines added and removed, only in Review
   due 12-31           checks, review, merge, due date
 ```
 
@@ -126,6 +128,11 @@ overlay.
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items, `◎` for one
 that serves the Sprint Goal, and `▽` for an easy and `▲` for a hard one. A card says nothing
 about a medium [difficulty](commands.md#difficulty) or about none; the details name each.
+
+The priority has a colour, the warmer the more urgent: red for `P1`, orange for `P2`, blue for
+`P3`, cyan for `P4` and grey for `P5`. The points and the time next to it are always grey, and
+so is the priority in Done, Cancelled and Archived. The details, the form for a new item and
+the preview of a sprint plan use the same colours.
 
 An item that is [assigned to a machine](commands.md#machines) has the name of it below its
 title, also in Done. Each machine has a colour of its own, which stays the same for as long
@@ -139,6 +146,49 @@ in the start queue whose machine [the queue
 chooses](machines.md#let-the-queue-choose-the-machine), and `mini` the one that it would be now.
 The details always say whether the machine is online.
 
+In In Progress, Blocked and Review, a card names the kind of agent that works on the item:
+`✳` claude, `⬡` codex, `π` pi, `Ω` omp, `✦` gemini and agy, and `◇` any other. The name is that
+of the agent that was started last, also once its pane is closed, and on [another
+machine](machines.md#open-a-board-on-another-machine) that shows the board. For an item at
+another machine it is the agent that you dispatched it with. The board has no record of an agent
+that was linked with `item link` or started by an older version, so it only knows what Herdr says
+as long as the pane is there. After the name comes what the agent is doing, if that is known. The
+colour stands for that as well: green for `working`, yellow for `blocked`, which waits for you,
+and grey for the rest. While a review goes on, a line such as `π pi · reviewing` names the agent
+that reviews, which can be of another kind. In a narrow column the name and the status each have
+a line of their own.
+
+The bar says how far an item has come, and the number after it how many parts of how many are
+done. The part that is done has the colour of the priority. It is full only once everything is
+done.
+
+- In Progress, it has the
+  [steps that the agent reports](working-with-agents.md#how-far-an-agent-is). An empty bar without
+  a number means that nobody has said how far the work is: the agent has not reported any steps
+  yet, or it works on another machine.
+- In Review, it has the stages up to Done, and only those that this board has: the
+  [checks](review-and-merge.md#item-check), if the Definition of Done has an entry with a `check`;
+  the review, if [Automatic Review](review-and-merge.md#automatic-review) is on or you have
+  started one; and your acceptance with the merge. The last one is done only in Done, so an item
+  in Review has at most `2/3`.
+
+In Review, a stage counts once it has passed, for the commit that the item is at. After a new
+commit the checks and the review are open again from the next refresh on, and after a
+[Rework](review-and-merge.md#rework) everything begins anew. A stage that has failed is not done,
+and the lines below the bar say what went wrong. The details name the stage that comes next:
+`stage: 1/3 · next: review`. The [board of another
+machine](machines.md#open-a-board-on-another-machine) does not know the settings and the commits
+there: it counts a review only once there is one, checks only once they have run, and new commits
+not at all.
+
+An item in Review says how many lines it adds, in green, and removes, in red. It is about what
+[`D`](review-and-merge.md#looking-at-the-changes) shows by default: the commits on the item's own
+branch, without what is not committed and without what others have done on the Base Branch. No
+lines are counted of binary files. A new commit counts from the next refresh on. An item without
+a branch of its own does not have this line, nor does any on the [board of another
+machine](machines.md#open-a-board-on-another-machine). The details add the number of files:
+`changes: +131 -36 in 7 files`.
+
 The due date only has a year if that is not the current one. Once it is over it is yellow,
 as in `due 12-24 · overdue`.
 
@@ -151,7 +201,9 @@ when it was accepted.
 It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
-time is left out, and then the points. In its title a narrow column shortens the status and
+time is left out, and then the points. Changes of thousands of lines become `+1310-366` and then
+`+1k-366`. Where a bar would have fewer than four cells, only its number is left. In its title a
+narrow column shortens the status and
 keeps the number of items: `In Pr… (12)`.
 
 ### Cancelled and archived items

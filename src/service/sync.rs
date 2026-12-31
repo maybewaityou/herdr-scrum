@@ -14,7 +14,7 @@ use crate::herdr::{Agent, Herdr};
 use crate::service::live_connection;
 use crate::service::refresh_item_badges;
 use crate::service::sessions::gone_sessions;
-use crate::store::{AgentStateUpdate, AgentSyncChange, Store, StoreError};
+use crate::store::{AgentStateUpdate, AgentSyncChange, RecordedAgent, Store, StoreError};
 
 /// Herdr's agents at one moment, and what that changed on each board.
 pub struct AgentSync {
@@ -288,4 +288,39 @@ pub fn agent_statuses(
         panes.filter_map(|(item_id, pane)| Some((item_id, by_pane.get(&*pane)?.to_string())));
     let elsewhere = store.told_agent_statuses(board.id)?;
     Ok(here.chain(elsewhere).collect())
+}
+
+/// Of what kind the agents of a board are, such as `claude`, by the id of the item. One of
+/// which nobody knows it is not among them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentKinds {
+    /// The agents that the items are linked to, whether or not they are still there.
+    pub developers: HashMap<i64, String>,
+    /// The Reviewers that are at work.
+    pub reviewers: HashMap<i64, String>,
+}
+
+/// The kinds that were recorded when the agents were started. For the others, those of an
+/// older version and those that were linked by hand, it is what `agents`, those of this Herdr
+/// session, has for the same pane.
+pub fn agent_kinds(
+    store: &Store,
+    board: &Board,
+    agents: &[Agent],
+) -> Result<AgentKinds, StoreError> {
+    let kinds = |recorded: Vec<RecordedAgent>| {
+        let kinds = recorded.into_iter().filter_map(|recorded| {
+            let listed = |pane: String| {
+                let agent = agents.iter().find(|it| it.pane_id.as_ref() == Some(&pane));
+                agent?.agent.clone().filter(|kind| !kind.is_empty())
+            };
+            let kind = recorded.kind.or_else(|| listed(recorded.pane_id?))?;
+            Some((recorded.item_id, kind))
+        });
+        kinds.collect()
+    };
+    Ok(AgentKinds {
+        developers: kinds(store.recorded_agents(board.id)?),
+        reviewers: kinds(store.recorded_reviewers(board.id)?),
+    })
 }

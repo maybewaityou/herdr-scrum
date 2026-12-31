@@ -148,14 +148,15 @@ pub(super) fn run_in_another_session(store: &Store, item_id: i64) {
 }
 
 /// Pretend that the agent of an item was started in the Herdr session `socket`, or
-/// by a version that did not record the session.
+/// by a version that did not record the session, and nothing else about it either.
 pub fn link_in_session(store: &Store, item_id: i64, socket: Option<&str>) {
     let linked = store
         .conn
         .execute(
             "UPDATE item_event
              SET payload_json = CASE WHEN ?2 IS NOT NULL
-                                     THEN json_object('herdr_socket', ?2) END
+                                     THEN json_set(COALESCE(payload_json, '{}'),
+                                                   '$.herdr_socket', ?2) END
              WHERE item_id = ?1 AND kind IN ('started', 'linked')",
             params![item_id, socket],
         )
@@ -206,6 +207,7 @@ pub(super) fn start_test_review_for(
             board_id,
             key,
             reviewer_agent: "review-s-1",
+            agent_kind: "claude",
             reviewer_pane: Some("w10:p1"),
             reviewer_workspace: Some("w10"),
             reviewer_tab: Some("w10:t1"),

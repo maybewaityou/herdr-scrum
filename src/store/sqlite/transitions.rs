@@ -13,6 +13,7 @@ use super::now_rfc3339;
 use super::reviews::end_review_visit;
 use super::sprint_close::record_scope_event;
 use super::start_queue::{fail_dependents, leave_start_queue};
+use super::steps::{ends_steps, forget_steps};
 use super::told_agents::tell_impediment;
 use crate::domain::{BlockedBy, EventKind, Item, QueuedStart, Status, ensure_transition};
 
@@ -136,6 +137,9 @@ pub(super) fn apply_transition(
         end_finished_checks(tx, item.id)?;
     }
 
+    if ends_steps(item.status, to) {
+        forget_steps(tx, item.id)?;
+    }
     if item.status == Status::Ready && to != Status::Ready {
         leave_start_queue(tx, item.id)?;
     }

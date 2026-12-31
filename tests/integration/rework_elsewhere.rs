@@ -318,6 +318,7 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
         panic!("{:?}", machines.told_there(AGENT));
     };
     assert!(told.contains("\nthe numbers are wrong\n"), "{told}");
+    assert!(!told.contains("item steps"), "{told}");
     assert_eq!(status(&machines.mini, 1), "in_progress");
     assert_eq!(machines.last("rework")["by"], "human");
     assert_eq!(machines.last("rework")["head"], first);
@@ -342,6 +343,7 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
     for part in ["no tests", "the numbers are wrong", "git merge hub/main"] {
         assert!(brief.contains(part), "{part}: {brief}");
     }
+    assert!(!brief.contains("item steps"), "{brief}");
     machines.pass_on();
     assert_eq!(show(mac, 1)["item"]["agent_name"], json!(agent));
     assert_eq!(status(mac, 1), "in_progress");

@@ -72,6 +72,7 @@ Consequences for agents:
 | `item edit <key> [field flags] [--json]` | Edit fields (no flags opens `$EDITOR`) |
 | `item block <key> [--reason TEXT] [--json]` | Mark blocked and record a reason |
 | `item unblock <key> [--note TEXT] [--json]` | Return a blocked item to In Progress |
+| `item steps <key> <done/total> [--json]` | Say how far the work on an In Progress item is, such as `2/5` ([steps](#steps)) |
 | `item focus <key> [--json]` | **Human-only**: jump in Herdr to the agent working on the item |
 | `item link <key> [--workspace ID] [--tab ID] [--pane ID] [--agent NAME] [--json]` | Manual Herdr binding |
 | `item unlink <key> [--json]` | Clear the Herdr binding |
@@ -539,6 +540,23 @@ Any item can be the parent of another; no new `kind` is introduced.
 - Events are recorded as `parent_changed` on the child.
 - Backups carry `parent_id`; restore remaps the old ids to the restored board
   and validates the hierarchy for cycles.
+
+### Steps
+
+`item steps <key> 2/5` says that the work on an item is divided into five steps and two of them
+are done. It is what the agent itself says, neither points nor acceptance criteria.
+
+- Only for an item In Progress; for any other the error names its status. The total is 1 to 99,
+  and no more steps can be done than there are. A refused report leaves the last one as it was.
+- The total may change later, and fewer steps may be done than before.
+- `item start`, `item rework`, reopening and going back to Ready or Backlog clear the steps;
+  a block does not.
+- `item show --json` has `"steps": {"done": 2, "total": 5}`, and so does every item in
+  `item list --json` and `sprint current --json`. Without a report there is no such field.
+  `item steps --json` prints `{"key": "S-1", "steps": {"done": 2, "total": 5}}`.
+- Reports are not in the history, and backups leave the steps out.
+- The brief of `item start` and the message of `item rework` have the full command. They have
+  none for an item that another [machine](#machines) has dispatched to this computer.
 
 ### Completion Report
 

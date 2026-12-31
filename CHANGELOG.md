@@ -523,10 +523,31 @@ intends to follow [Semantic Versioning](https://semver.org/).
   at most, and otherwise says what was not handed over, how much of it is saved, and what
   disconnecting comes to. `hub back` without a name says that it is back. Update the main machine
   first: an older version does not know the message. The database moves to schema v55.
+- Agents say how far they have come. Their brief asks them to divide the work into 3 to 8 steps
+  and to report after each with the new command `item steps KEY 2/5`. The details, `item show` and
+  the JSON of `item show` and `item list` have the last report. Each round of work begins without
+  any steps, and they are not part of the history. A custom brief gets the request appended, or in
+  the place of `{steps_instructions}`. Agents that work for the board of another machine are not
+  asked. The database moves to schema v56.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
   list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
   database moves to schema v51.
+- Cards in In Progress, Blocked and Review name the kind of agent that works on the item, with a
+  mark of its own, and what it is doing, such as `✳ claude · working`. The colour stands for the
+  status. The kind is recorded when the agent is started, so it stays after the pane is closed
+  and is there on other machines that show the board; for an item at another machine it is the one
+  that you dispatched it with. For agents that were linked by hand or started before the update, it
+  is what Herdr says. While a review goes on, its line names the reviewing agent, such as `π pi ·
+  reviewing`. The details name the kind as well.
+- A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
+  on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
+  them in the background, and only again once the branch or its Base Branch has moved.
+- Cards in In Progress and Review have a bar that says how far the item is, such as
+  `━━━━━━━──── 3/5`, in the colour of its priority. In Progress it has the steps that the agent
+  reports, and is empty and without a number as long as there are none. In Review it has the stages
+  up to Done that the board has: the checks, the review, and the acceptance with the merge. The
+  details name the next one: `stage: 1/3 · next: review`.
 
 ### Changed
 
@@ -537,6 +558,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   follow-ups and the action items of the Retrospective. The text keeps its colours, such as
   the yellow of `your turn`, and `▸` marks the entry in the last two as well, which had `›`
   and no background.
+- Each priority has a colour of its own, from a warm red for P1 to grey for P5: on the cards,
+  in the details, in the form for a new item and in the preview of the planner. Items in Done,
+  Cancelled and Archived keep the grey that all of them had, and the points and the time do
+  everywhere.
 - `item list` says which items are in the start queue: the new column `START` has `queued`, or
   `starting` while the agent is being started, and every item in `--json` has the
   `queued_start` of `item show --json`, also in `sprint current --json`. `item list --ready`
@@ -609,9 +634,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Cards in the TUI take fewer lines and are easier to scan. The first line has the key,
   the marks, the points and the priority, in a shorter form if the column is narrow. The
   title follows, indented, on at most two lines; a longer one ends in `…`. Chinese titles
-  fill a line before they go on to the next. The agent has a line with its status, such
-  as `● working`; its name is only in the details now. What needs you (`⚠`) comes right
-  below the title, `⚠ not ready` included, and long lines are aligned when they wrap.
+  fill a line before they go on to the next. The agent has a line with its status; its
+  name is only in the details now. What needs you (`⚠`) comes right below the title,
+  `⚠ not ready` included, and long lines are aligned when they wrap.
 - The Done column of the TUI has the items completed last on top, and so has Done in the
   swimlanes. It went by priority and rank, so a finished item could end up far below. `[`
   and `]` do not reorder Done any more and say why. `item list` and `item rank` are as before.
