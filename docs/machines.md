@@ -446,6 +446,19 @@ lost its connection, everything is put back as it was, and it is tried again a m
 you have changed in the meantime is not touched. If a file cannot be put back either, the reason
 says that it is not a change of yours, and gives the command that puts it aside with `git stash`.
 
+<a id="interrupted"></a>**If the process is killed while it writes the files,** or the computer goes
+off, the next attempt puts back what was written and then follows as usual. You need not do
+anything. Until then, Git may refuse to commit in that checkout, because `index.lock` exists.
+
+- Files that you have changed after the interruption stay as they are. The reason names them,
+  because they can also hold parts of the new version. Commit, stash or undo the changes, and the
+  branch follows.
+- If you have gone to another commit in the meantime, no old file is written there. The reason
+  names what is left of the new version.
+- What an attempt is doing is in the file `scrum-follow` in the Git directory of the checkout, until
+  it is over. If that file is damaged or from another version, nothing is put back, and the reason
+  says so.
+
 **If Git gets stuck** while the branch is locked for this, it is stopped after 10 seconds, and
 nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a minute later.
 The files are put back only if the branch is still where it was. If it has got the new commits
@@ -455,7 +468,7 @@ files are from.
 
 An attempt can also take long because it waits for a merge in the same repository, or because
 Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub status` names its
-process and how to end it.
+process and how to end it. That does no harm: [the next attempt tidies up](#interrupted).
 
 **How far each machine is.** `hub status` on the main machine says it for all that have joined
 the board, as far as they have told:

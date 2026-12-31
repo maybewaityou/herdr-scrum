@@ -29,6 +29,7 @@ pub mod focus;
 pub mod follow;
 mod follow_up;
 mod held_branch;
+mod held_index;
 pub mod hub;
 mod incoming;
 pub mod increment;
