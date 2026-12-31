@@ -461,6 +461,25 @@ const IN_USE: &str = "scrum-in-use";
 /// The beginning of the name of a temporary directory of this program.
 const PREFIX: &str = "tmp_objdir-scrum-";
 
+/// `text` with the random part of the names of the temporary directories that [`directory_in`]
+/// makes. A Git error can name one, and it is different from one attempt to the next.
+pub(super) fn without_temporary_paths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(PREFIX) {
+        out.push_str(&rest[..at]);
+        out.push_str(PREFIX);
+        out.push('*');
+        rest = &rest[at + PREFIX.len()..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(rest.len());
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A temporary directory next to the `objects`, with a lock that says that a process uses it.
 /// If the process is killed, the lock goes away and the next attempt to follow can remove the
 /// directory, also if `git gc` has not done so yet.

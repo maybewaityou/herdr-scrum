@@ -626,6 +626,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_reason_of_more_than_one_line_stays_on_one_line_in_the_list() {
+        let view_with = |reason: &str| {
+            let mut view = picking("air", Some(HubLink::sample(now())));
+            let place = crate::service::base_branches::Place {
+                state: crate::service::base_branches::PlaceState::Behind(1),
+                has_arrived: true,
+                behind: Some(1),
+                not_followed: Some(crate::domain::NotFollowed {
+                    branch: "main".to_string(),
+                    code: "write_failed".to_string(),
+                    reason: reason.to_string(),
+                }),
+            };
+            view.machine_picker
+                .as_mut()
+                .expect("the list")
+                .branches
+                .insert(
+                    "air".to_string(),
+                    crate::tui::app::MachineBranch {
+                        branch: "main".to_string(),
+                        place,
+                    },
+                );
+            view
+        };
+        let multiline = view_with("error: first line\nfatal: second line");
+        let single_line = view_with("error: first line fatal: second line");
+        assert_eq!(list(&multiline), list(&single_line));
+        let screen = list(&multiline).join(" ");
+        let screen = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            screen.contains("error: first line fatal: second line"),
+            "{screen}"
+        );
+    }
+
     /// How it is about work that nobody has begun there, or that is over.
     #[test]
     fn a_card_only_says_that_its_machine_is_not_registered() {

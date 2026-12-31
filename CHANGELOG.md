@@ -864,6 +864,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A reason why a Base Branch did not follow is shown on one line in `hub status`, its
+  `--json` and the list of `M` on the board, even when a Git error has several lines.
+  Temporary directory names that change from one attempt to the next are left out of the
+  reason, so the same failure sends `has` again only when it changes.
+- Automatic Review now warns that uncommitted changes are gone when it creates a deleted
+  worktree again before starting a Reviewer, also on a board without Definition of Done
+  check commands.
 - An agent that runs `item check` and had to get approval for it no longer leaves the badges
   of its pane and workspace at `blocked`. The item was In Progress again, but the next sync
   found nothing to change and left the badges as they were; the command now refreshes them

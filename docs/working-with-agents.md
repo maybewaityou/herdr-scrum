@@ -207,12 +207,13 @@ Otherwise this mode never removes either: finish with `herdr worktree remove
 once the work is merged.
 
 Git still has a worktree on record when somebody has only deleted its directory.
-Starting or restarting the item, a Rework with a new agent, starting a Reviewer and
-the checks (including accepting and Automatic Review) then create it again at its old
-path, on the item's branch, and a warning says that uncommitted changes that were in
-it are gone. Only that worktree's registration is cleared; other worktrees stay, and
-a locked one (`git worktree lock`, for example because its disk is not mounted) is
-not cleared: the command refuses and says why. If the directory is still there, but
+Starting or restarting the item, a Rework with a new agent, starting a Reviewer (also when
+Automatic Review starts one on a board without check commands), and the checks (including
+accepting and Automatic Review) then create it again at its old path, on the item's branch,
+and a warning says that uncommitted changes that were in it are gone. Only that
+worktree's registration is cleared; other worktrees stay, and a locked one
+(`git worktree lock`, for example because its disk is not mounted) is not cleared:
+the command refuses and says why. If the directory is still there, but
 another branch or a detached HEAD is checked out in it, nothing is changed. The
 command refuses and gives the `git -C ... switch ...` command that switches the
 directory back to the item's branch; run it yourself, because somebody may be
