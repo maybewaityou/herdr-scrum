@@ -213,7 +213,7 @@ herdr-scrum boards leave
 - 这个仓库在这台电脑上已经有工作项时也会被拒绝,否则你就看不到它们了。命令会说明有几项,以及怎样腾出位置:归档或删除那块看板,或者把工作项转到别的看板。[从主机派发来的](#让-agent-在另一台机器上工作)工作项不算在内。
 - `boards leave` 删除副本,恢复原来的样子。主机还在等的 Agent 不会再启动。
 
-**在那里能做什么。** 什么都能看:详情、历史、过滤、泳道、报表和图表。会改动内容的按键和命令都会被拒绝,并说明要到哪台机器上去做。只读取的命令,例如 `item list`、`item show`、`standup` 和 `report`,会先取最新的副本再读。
+**在那里能做什么。** 什么都能看:详情、历史、过滤、泳道、报表和图表。会改动内容的按键和命令都会被拒绝,并说明要到哪台机器上去做。只读取的命令,例如 `item list`、`item show`、`standup` 和 `report`,会先取最新的副本再读。`f` 和 `item focus` 会跳到派发到这台电脑的工作项的 Agent;其他工作项的 Agent,它们会[请那台机器跳过去](#跳到另一台机器上的-agent)。副本里记的 Herdr 编号属于主机,在这里从不用来跳转。
 
 **在那里不会发生什么。** Agent、审核、合并和队列、冲刺到期、通知、提醒和备份,都只由主机负责。只有[替主机工作的](#让-agent-在另一台机器上工作) Agent 会在那里运行。按键、语言、颜色和 WIP 上限用的是你面前这台电脑的设置。
 
@@ -514,7 +514,7 @@ S-12: not delivered by mini, the agent is Waiting for Approval: 先提交再继�
 
 ### 查看那里的工作
 
-- **Agent。** `item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。
+- **Agent。** `item focus` 和 `f` 会[请那台机器在 Herdr 里跳到它](#跳到另一台机器上的-agent)。
 - **改动。** 提交随[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)一起回到主机。从那时起,`D` 和平时一样[显示它们](review-and-merge.zh-CN.md#查看改动)。在那之前,它会说明代码在哪台机器上。[主机上存下的进度](#没做完的也存在主机上)可以用 Git 查看,例如 `git diff main...refs/scrum/saved/s-12`。
 
 ### 跳到另一台机器上的 Agent
@@ -530,7 +530,7 @@ mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
 - **从哪里都可以。** 在主机上能到其他机器上的 Agent;在[已加入的看板](#在另一台机器上打开看板)上,能到主机和第三台机器上的 Agent。审核或合并进行中时,到的是那个 Agent,和在主机上一样。
 - **名称**是 `hub status` 里的机器名。侧边栏里显示的是你在 Herdr 里给它起的名称,可能不同。
 - **只移动焦点。** Agent 不会收到任何输入,工作项和它的历史也不变。
-- **一般要几秒钟**,看板在这期间照常使用。两台机器都要有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)。没有时,那台机器每分钟才取一次消息,多半赶不上。
+- **一般要几秒钟**,看板在这期间照常使用。被请求的机器要有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)。没有时,它每分钟才取一次消息,多半赶不上。
 - **不会过后才跳。** 那台机器有 30 秒的时间。过了以后请求就不起作用,所以你在那里做别的事时,焦点不会突然移动。
 
 没有跳时,提示会说明 Agent 在哪台机器上,以及原因:

@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::auto_review::tab::Alive;
 use super::boot::waiting_agent;
-use super::focus::FocusError;
+use super::focus::{FocusError, Seat};
 use super::live_connection;
 use crate::config::session_name;
 use crate::domain::dispatch::Dispatch;
@@ -79,10 +79,7 @@ pub fn show(store: &mut Store) -> anyhow::Result<()> {
 /// An item whose agent is to be shown here.
 struct Shown {
     item: Item,
-    /// A name, or the pane the agent is in.
-    agent: Option<String>,
-    /// The socket of the Herdr session that it is in, if that is another one.
-    elsewhere: Option<String>,
+    seat: Seat,
     /// The Main Machine has dispatched it to this computer.
     is_dispatched: bool,
     /// Another agent is about to start for it.
@@ -132,57 +129,22 @@ fn look_into(store: &mut Store, request: &FocusRequest) -> Result<Option<Shown>,
             }
         },
     };
-    Ok(match whereabouts(store, &item)? {
-        Whereabouts::Here { agent, elsewhere } => Some(Shown {
-            item,
-            agent,
-            elsewhere,
-            is_dispatched: shared.is_none(),
-            is_returned,
-        }),
-        Whereabouts::At(dispatch) => {
-            pass_on(store, request, &dispatch)?;
-            None
+    // The same one as for `f` on this computer.
+    let seat = match Seat::of(store, &item) {
+        Err(FocusError::Nowhere(nowhere)) if nowhere.is_elsewhere() => {
+            if let Some(dispatch) = store.open_dispatch(item.id)? {
+                pass_on(store, request, &dispatch)?;
+            }
+            return Ok(None);
         }
-    })
-}
-
-enum Whereabouts {
-    Here {
-        agent: Option<String>,
-        elsewhere: Option<String>,
-    },
-    At(Dispatch),
-}
-
-// TODO(S-194): replace by `Seat::of` once that is on main.
-fn whereabouts(store: &Store, item: &Item) -> Result<Whereabouts, FocusError> {
-    use crate::domain::{AgentRole, ItemFinalize, ItemReview};
-    let waiting = item.agent_wait().map(|wait| wait.role);
-    let is_wanted = |role| waiting.is_none_or(|waiting| waiting == role);
-    let finalize = store.current_finalize(item.id)?;
-    let finalize = finalize.filter(|_| is_wanted(AgentRole::Finalizer));
-    if let Some(finalize) = finalize.filter(ItemFinalize::is_pending) {
-        return Ok(Whereabouts::Here {
-            agent: Some(finalize.agent),
-            elsewhere: store.other_session_of_finalize(finalize.id)?,
-        });
-    }
-    let review = store.current_review(item.id)?;
-    let review = review.filter(|_| is_wanted(AgentRole::Reviewer));
-    if let Some(review) = review.filter(ItemReview::is_pending) {
-        return Ok(Whereabouts::Here {
-            agent: Some(review.reviewer_agent),
-            elsewhere: store.other_session_of_review(review.id)?,
-        });
-    }
-    if let Some(dispatch) = store.open_dispatch(item.id)? {
-        return Ok(Whereabouts::At(dispatch));
-    }
-    Ok(Whereabouts::Here {
-        agent: item.agent_name.clone().or_else(|| item.pane_id.clone()),
-        elsewhere: store.other_session_of_item(item.id)?,
-    })
+        seat => seat?,
+    };
+    Ok(Some(Shown {
+        item,
+        seat,
+        is_dispatched: shared.is_none(),
+        is_returned,
+    }))
 }
 
 /// Ask the Machine that works on the item, for as long as the first request is valid. Machines
@@ -257,13 +219,13 @@ fn move_focus(store: &Store, request: &FocusRequest, shown: &Shown) -> anyhow::R
     let mut herdr = Herdr::new();
     // Nothing goes on before that one has an answer.
     let waiting = waiting_agent(&herdr, &board, item).and_then(|agent| agent.name);
-    let agent = match (waiting, &shown.elsewhere) {
+    let agent = match (waiting, &shown.seat.elsewhere) {
         (Some(waiting), _) => Some(waiting),
         (None, elsewhere) => {
             if let Some(socket) = elsewhere {
                 herdr = Herdr::in_session(socket);
             }
-            shown.agent.clone()
+            shown.seat.agent.clone()
         }
     };
     if !request.is_valid(store.hub_time()?) {
@@ -283,7 +245,7 @@ fn not_moved(error: &HerdrError, shown: &Shown) -> NotFocused {
     if !error.is_not_running() {
         return NotFocused::new(FocusProblem::Failed, error.reason());
     }
-    match &shown.elsewhere {
+    match &shown.seat.elsewhere {
         Some(socket) => {
             let session = session_name(socket);
             let why = format!("the Herdr session {session}, where the agent was, has ended");

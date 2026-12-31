@@ -360,7 +360,10 @@ read-only · main machine mac offline 5m · as of 14:02
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
 and charts. Each key and command that would change something is refused and says on which
 machine to do it. Commands that only read, such as `item list`, `item show`, `standup` and
-`report`, get the newest copy and read that.
+`report`, get the newest copy and read that. `f` and `item focus` go to
+the agent of an item that this computer received, and [ask the other
+machine](#go-to-an-agent-on-another-machine) for that of any other item. The Herdr ids recorded in
+a copy belong to the main machine, and are never used here.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
 notifications, reminders and backups are up to the main machine alone. The only agents there are
@@ -895,9 +898,8 @@ middle of it. Look there before you send it again, because the agent may have it
 
 ### Look at the work there
 
-- **The agent.** `item focus` and `f` cannot take you to another computer. They say which one
-  it is, and the command that shows the agent there, such as `herdr agent focus
-  scrum-demo-s-12`.
+- **The agent.** `item focus` and `f` have that machine [show it in
+  Herdr](#go-to-an-agent-on-another-machine).
 - **The changes.** The commits come to the main machine with the [Completion
   Report](review-and-merge.md#completion-report). From then on `D` [shows
   them](review-and-merge.md#looking-at-the-changes) as for any other item. Until then it says on
@@ -922,9 +924,9 @@ mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
 - **The name** is that of the machine in `hub status`. In the sidebar it has the name that you have
   given it in Herdr, which may be another one.
 - **Only the focus moves.** The agent gets no input, and neither the item nor its history changes.
-- **It takes a few seconds**, and the board goes on meanwhile. Both machines need a [live
-  connection](facilitator-and-notifications.md#live-connection) for that. Without one, a machine
-  looks for messages only once a minute, which is too late most of the time.
+- **It takes a few seconds**, and the board goes on meanwhile. The machine that is asked
+  needs a [live connection](facilitator-and-notifications.md#live-connection) for that. Without
+  one, it looks for messages only once a minute, which is too late most of the time.
 - **It never happens later.** The other machine has 30 seconds. After that the request has no
   effect any more, so the focus does not move while you do something else there.
 

@@ -14,8 +14,8 @@ use crate::cli::{
     ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
-    Ctx, Place, as_of, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board,
-    resolve_board, resolve_board_of,
+    Ctx, Place, as_of, board_named, guard_own, look_up_board, look_up_board_of,
+    look_up_focus_board, resolve_board, resolve_board_of,
 };
 use crate::commands::follow_up::{print_follow_up, print_recorded};
 use crate::commands::hub::presence_text;
@@ -35,15 +35,15 @@ use crate::output;
 use crate::service::auto_review::{self, CheckRun, check_item};
 use crate::service::check_queue;
 use crate::service::dod::dod_status;
-use crate::service::focus::{FocusError, Nowhere};
+use crate::service::focus::FocusError;
 use crate::service::focus_elsewhere::{self, SeenOn};
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::saved_progress;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
-    EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn,
-    Undelivered, announce, arrived_reports, block_item, chosen_queue, copy_item,
+    CopyHere, EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome,
+    TakenIn, Undelivered, announce, arrived_reports, block_item, chosen_queue, copy_item,
     edit_item_interactive, focus_item, guard_new_item, move_many, move_one, planner_cwd,
     refresh_item_badges, refresh_workspace_summary, release_items, report_completion, report_steps,
     review_progress, rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now,
@@ -1413,20 +1413,33 @@ pub(super) fn read_text_file(path: &str) -> anyhow::Result<String> {
 }
 
 fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (mut store, board) = look_up_own_board(ctx)?;
-    let nowhere = match focus_item(&store, &Herdr::new(), &board, &args.key) {
-        Err(FocusError::Nowhere(
-            nowhere @ (Nowhere::AtMachine { .. } | Nowhere::OnItsWay { .. }),
-        )) => nowhere,
+    let mut place = look_up_focus_board(ctx)?;
+    let copy = place
+        .local
+        .as_ref()
+        .map(|(local, joined)| CopyHere { local, joined });
+    let focused = focus_item(
+        &place.store,
+        &Herdr::new(),
+        &place.board,
+        &args.key,
+        copy.as_ref(),
+    );
+    let nowhere = match focused {
+        Err(FocusError::Nowhere(nowhere)) if nowhere.is_elsewhere() => nowhere,
         focused => {
             let focused = focused?;
             return print_focused(args.json, &focused, &focused.message());
         }
     };
-    let asking = focus_elsewhere::ask(&mut store, SeenOn::OwnBoard(&board), nowhere)?;
+    let (store, seen_on) = match &mut place.local {
+        Some((local, joined)) => (local, SeenOn::Copy(joined)),
+        None => (&mut place.store, SeenOn::OwnBoard(&place.board)),
+    };
+    let asking = focus_elsewhere::ask(store, seen_on, nowhere)?;
     // It can take half a minute.
     eprintln!("{}", asking.message());
-    let shown = focus_elsewhere::wait(&mut store, ctx.config, &asking)?;
+    let shown = focus_elsewhere::wait(store, ctx.config, &asking)?;
     print_focused(args.json, &shown, &shown.message())
 }
 
