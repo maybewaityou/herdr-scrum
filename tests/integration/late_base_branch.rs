@@ -85,7 +85,7 @@ fn can_merge(machines: &Machines, agent: Agent, newest: &str) {
     let name = machines.started_there().pop();
     let brief = machines.told_there(name.as_deref().unwrap_or(AGENT));
     let brief = brief.last().expect("a brief");
-    assert!(brief.contains("`hub/main`"), "{brief}");
+    assert_eq!(brief.matches("`git merge hub/main`").count(), 1, "{brief}");
 }
 
 /// Nothing that comes later has anybody begin once more.

@@ -14,6 +14,15 @@ use crate::auto_review::{Board, succeeded};
 use crate::common::{git, list_agents};
 use crate::notifications::{everybody_syncs, finalize, finalizer, sent};
 
+/// The merge at the beginning takes the place of the one before the checks.
+fn merges_once(told: &str) {
+    assert_eq!(told.matches("`git merge main`").count(), 1, "{told}");
+    let rule = "do not merge and check again, even if `main` has new commits";
+    assert!(told.contains(rule), "{told}");
+}
+
+/// Without a check, nobody is told to merge before the checks.
+const CHECK: &str = "[dod]\nitems = [{ text = \"tests pass\", check = \"true\" }]\n";
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
 const NOTE: &str = "2 tests fail: `retry` was renamed on main";
 
@@ -144,7 +153,9 @@ fn an_item_that_has_to_change_to_be_merged_is_returned_and_merged_later() {
 
         // The Base Branch does not wait for the agent.
         let newest = board.commit("newer on main");
+        board.configure(&format!("{}{CHECK}", item.config));
         succeeded(board.run_tab());
+        board.configure(&item.config);
         assert_eq!(
             (status(board), board.step()),
             ("in_progress".into(), "".into())
@@ -162,6 +173,7 @@ fn an_item_that_has_to_change_to_be_merged_is_returned_and_merged_later() {
         ] {
             assert!(message.contains(part), "{part} in {message}");
         }
+        merges_once(message);
 
         // Everybody can see why it has come back.
         let history = history(board);
@@ -230,6 +242,7 @@ fn an_agent_that_is_gone_is_replaced() {
     let board = &item.board;
     list_agents(&board.log, &[]);
     succeeded(needs_rework(board, NOTE).output().expect("fail"));
+    board.configure(&format!("{}{CHECK}", item.config));
     succeeded(board.run_tab());
     assert_eq!(status(board), "in_progress");
     let agent = board.show()["item"]["agent_name"].clone();
@@ -239,6 +252,7 @@ fn an_agent_that_is_gone_is_replaced() {
     for part in [&reason, "First run `git merge main`"] {
         assert!(brief.contains(part), "{part} in {brief}");
     }
+    merges_once(&brief);
     let log = fs::read_to_string(&board.log).expect("log");
     assert!(!log.contains("agent prompt dev "), "{log}");
     assert_eq!(sent(board), [""; 0]);

@@ -806,10 +806,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   finish` if the Base Branch has no new commits, and tests as before if it has.
 - In `worktree` mode the task brief and the message about a Rework have the agent run the
   checks once per item instead of twice or more, if the Definition of Done has any: only the
-  tests of its changes while it works, then a merge of the Base Branch if a Finalizer is
-  set, and `item check` on the last commit. Automatic Review runs only what has not passed
-  on that commit, and asks a Reviewer at once if nothing is left. If the agent reports while
-  `item check` still runs, that run counts and no second one starts next to it.
+  tests of its changes while it works, then one merge of the Base Branch if a Finalizer is
+  set, and `item check` on the last commit. Once that has passed, the agent reports right
+  away and does not merge and check again, even if the Base Branch has new commits by then:
+  the Finalizer merges and tests the newest ones anyway. A conflict with them only shows at
+  the merge. After a failed check, the agent merges once more only if the cause is already
+  fixed on the Base Branch, or if the item says that it waits for what another item brings.
+  Automatic Review runs only what has not passed on that commit, and asks a Reviewer at once
+  if nothing is left. If the agent reports while `item check` still runs, that run counts and
+  no second one starts next to it.
 - The database moves to schema v27.
 - The TUI history shows the result of every check run.
 - The TUI details say why Automatic Review needs you directly under the title, and in

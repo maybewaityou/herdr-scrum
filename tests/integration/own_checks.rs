@@ -576,6 +576,18 @@ fn the_brief_and_a_rework_say_how_to_run_them_once() {
         ("en", "run only the tests"),
         ("zh", "只运行和改动有关的测试"),
     ] {
+        let once = match language {
+            "en" => "do not merge and check again, even if `main` has new commits",
+            _ => "即使 `main` 这期间又有了新提交，也不要再合并、再校验",
+        };
+        // The merge comes first, then the checks, and then the report.
+        let assert_once = |text: &str| {
+            assert_eq!(text.matches(merge).count(), 1, "{text}");
+            let parts = [merge, check, once, "item move S-1 review"];
+            let places =
+                parts.map(|part| text.find(part).unwrap_or_else(|| panic!("{part}: {text}")));
+            assert!(places.is_sorted(), "{places:?} in {text}");
+        };
         let board = Board::with_an_item("");
         // The language comes before every section.
         let configure = |config: String| {
@@ -586,15 +598,17 @@ fn the_brief_and_a_rework_say_how_to_run_them_once() {
         let text = brief();
         assert!(text.contains(check) && text.contains(few_tests), "{text}");
         assert!(!text.contains(merge), "nobody tests the merge: {text}");
+        assert!(!text.contains(once), "{text}");
         for mode in ["shared", "per-item"] {
             configure(settings(mode, language, finalizer));
             let text = brief();
             assert!(!text.contains(check) && !text.contains(few_tests), "{text}");
+            assert!(!text.contains(merge) && !text.contains(once), "{text}");
         }
 
         configure(settings("worktree", language, finalizer));
         let text = brief();
-        assert!(text.contains(check) && text.contains(merge), "{text}");
+        assert_once(&text);
         board.ok(&["item", "start", "S-1", "--agent", "claude"]);
         board.report();
         board.ok(&["item", "rework", "S-1", "no tests"]);
@@ -602,6 +616,6 @@ fn the_brief_and_a_rework_say_how_to_run_them_once() {
         let told = board.prompts(agent.as_str().expect("an agent")).pop();
         let told = told.expect("a message");
         assert!(told.contains("no tests"), "{told}");
-        assert!(told.contains(check) && told.contains(merge), "{told}");
+        assert_once(&told);
     }
 }

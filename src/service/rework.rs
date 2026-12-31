@@ -232,14 +232,22 @@ fn tell_linked_agent(
     let base = board.repo_root.as_deref().and_then(|repo| {
         started_base_branch(Path::new(repo), &before, options.base_branch.as_deref()).ok()
     });
-    let steps = finish_steps(board, &before, mode, base.as_deref(), options).concat();
+    let unmerged_base = rework.unmerged_base;
+    let steps = finish_steps(
+        board,
+        &before,
+        mode,
+        base.as_deref(),
+        unmerged_base,
+        options,
+    );
     let report_steps = steps_instructions(board, &before, Round::Again, options);
     let message = message(
         &before,
         &board.slug,
         rework,
         &report_steps,
-        &steps,
+        &steps.concat(),
         &options.language,
     );
     let herdr = Herdr::new();
@@ -437,7 +445,8 @@ pub(super) fn finalize_failure(
 /// What the agent has to do first with an item that could not be merged into `base`.
 ///
 /// It holds whether or not the Finalizer has undone its merge, and with new commits
-/// on the Base Branch since.
+/// on the Base Branch since. It takes the place of the merge at the end of the work, see
+/// [`Finish`](super::finish_steps::Finish).
 fn merge_first(base: &str, language: &AgentLanguage) -> String {
     if language.is_chinese() {
         format!(
@@ -446,7 +455,8 @@ fn merge_first(base: &str, language: &AgentLanguage) -> String {
 不管分支上有没有合并失败时留下的合并提交都要运行：`{base}` 可能又有了新提交。\
 如果 Git 说还有没完成的合并，先完成它，或者用 `git merge --abort` 撤销后重来。\n\
 - 有冲突时，保留双方改动的意图。不要变基，也不要改写已有的提交：它们审核过。\n\
-- 然后在合并后的代码上解决上面的问题并运行测试，把合并和修改都提交。\n"
+- 然后在合并后的代码上解决上面的问题并运行测试，把合并和修改都提交。\n\
+- 报告前只合并这一次，不用再追 `{base}` 之后的新提交；接下来按其余的步骤做。\n"
         )
     } else {
         format!(
@@ -458,7 +468,9 @@ have new commits. If Git says that a merge is unfinished, conclude it, or undo i
 - Resolve conflicts so that both sides keep doing what they were meant to. Do not rebase or \
 rewrite the commits that are there: they were reviewed.\n\
 - Then solve the problem above in the merged code, run the tests on it, and commit both the \
-merge and your changes.\n"
+merge and your changes.\n\
+- Merge `{base}` only this once before you report, and do not follow what is new there later. Go \
+on with the other steps.\n"
         )
     }
 }
@@ -752,6 +764,7 @@ mod tests {
             mode,
             dod: &[],
             merged_into: Some("main"),
+            is_merged_first: false,
         };
         finish
             .steps("herdr-scrum", "demo", "S-1", language)
@@ -1017,6 +1030,7 @@ mod tests {
                     "whether or not the merge that failed is still on the branch",
                     "run the tests",
                     "accepted and merged automatically",
+                    "Merge `main` only this once before you report",
                 ],
             ),
             (
@@ -1026,6 +1040,7 @@ mod tests {
                     "不管分支上有没有合并失败时留下的合并提交",
                     "运行测试",
                     "自动接受和合并",
+                    "报告前只合并这一次，不用再追 `main` 之后的新提交",
                 ],
             ),
         ] {

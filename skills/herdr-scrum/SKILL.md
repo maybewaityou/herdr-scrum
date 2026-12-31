@@ -620,19 +620,23 @@ move to Review. All its checks together keep the machine busy for minutes, so th
 
 1. While you work, run only the tests of what you change.
 2. Commit. If your brief says so, merge the Base Branch as well (`git merge main`) and
-   resolve conflicts.
+   resolve conflicts. Do that once, before the checks.
 3. Run `herdr-scrum item check S-12` once instead of the listed check commands. It runs
    them in the item's checkout and records the results for its commit. Raise the timeout
    of your tool: a run that is stopped has no result. If it says `waiting for other checks
    on this computer: 2 ahead`, let it wait: a run that is stopped loses its place.
-4. If it exits with an error, fix that, commit and run it again. If it warns that the
+4. If it exits with an error, fix that, commit and run it again, without another merge.
+   Merge the Base Branch once more in two cases only: the cause is already fixed there, or
+   the item says that it waits for what another item brings. If it warns that the
    results do not count, commit and run it again as well. If the error says that the checks
    `have no result`, somebody has moved or reported the item meanwhile: do what it says
    instead. If it says that the item's branch `has no worktree here`, you have left that
    branch: go back to it. If it says that its worktree is on another branch or a detached
    HEAD, run the `git -C ... switch ...` command it gives. If a deleted worktree was created
-   again and the warning says so, what was not committed is gone. Once it passes without a
-   warning, report.
+   again and the warning says so, what was not committed is gone.
+5. Once it passes without a warning, report right away. Do not merge and check again, even
+   if the Base Branch has new commits by then: the Finalizer merges the newest ones and
+   tests the result anyway, and a conflict is dealt with then.
 
 In `shared` and `per-item` mode, run each listed check command yourself instead: without a
 commit, a result cannot be recorded for later.
@@ -779,7 +783,8 @@ or a new agent gets a brief with every reason so far. Continue from the existing
 address each point, and report completion again with
 `item move S-12 review --summary "..."`. If the message says that the merge into the
 Base Branch failed, first merge that branch into the item's branch as it tells you, then
-solve the problem in the merged code and test it. If you work on another machine than the
+solve the problem in the merged code and test it. That is the one merge before your report,
+so leave it out of the steps above. If you work on another machine than the
 board's main one, the message may first tell you to run `git merge refs/scrum/incoming/s-12`:
 commit what you have, then do that. All reasons stay in the history:
 
