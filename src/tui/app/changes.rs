@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 
 use super::App;
 use crate::domain::Item;
-use crate::service::{Changes, count_changes, is_elsewhere, work_commits};
+use crate::service::{Counted, Tips, count_changes, is_elsewhere, work_commits};
 
 /// The count that is under way. There is one at a time, however often the board reloads.
 #[derive(Default)]
@@ -17,12 +17,14 @@ pub(super) struct Counting {
     thread: Option<JoinHandle<Found>>,
     /// Somebody has asked for another one since it began, which it may not know all about.
     again: bool,
+    /// See [`Counted::apart`].
+    apart: HashMap<i64, [String; 2]>,
 }
 
 /// What Git says about the items in Review, by their ids.
 #[derive(Default)]
 struct Found {
-    changes: HashMap<i64, Changes>,
+    counted: Counted,
     commits: HashMap<i64, String>,
 }
 
@@ -49,10 +51,18 @@ impl App {
         }
         let (board, config) = (self.board.clone(), self.config.clone());
         let base = self.config.base_branch_for(&board.slug);
-        let known = self.view.changes.clone();
-        let count = move || Found {
-            changes: count_changes(&board, &items, base.as_deref(), &known),
-            commits: work_commits(&config, &board, &items),
+        let known = Counted {
+            changes: self.view.changes.clone(),
+            apart: self.counting.apart.clone(),
+        };
+        let count = move || {
+            let Some(tips) = Tips::of(&board, &items, base.as_deref()) else {
+                return Found::default();
+            };
+            Found {
+                counted: count_changes(&board, &items, &tips, &known),
+                commits: work_commits(&config, &board, &items, &tips),
+            }
         };
         self.counting.thread = Some(thread::spawn(count));
     }
@@ -63,7 +73,9 @@ impl App {
         let Some(finished) = thread.take_if(|thread| thread.is_finished()) else {
             return false;
         };
-        let Found { changes, commits } = finished.join().unwrap_or_default();
+        let Found { counted, commits } = finished.join().unwrap_or_default();
+        let Counted { changes, apart } = counted;
+        self.counting.apart = apart;
         let is_new = self.view.changes != changes || self.view.commits != commits;
         self.view.changes = changes;
         self.view.commits = commits;
