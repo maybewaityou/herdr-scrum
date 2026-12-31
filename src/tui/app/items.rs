@@ -7,6 +7,7 @@ use super::forms::{
 use super::{App, KeyAction, SprintView, clean_option};
 use crate::domain::{NewItem, Status, can_transition};
 use crate::herdr::Herdr;
+use crate::service::focus::Nowhere;
 use crate::service::{
     EditedItem, EditedText, FocusError, Refusal, Unsaved, block_item, focus_item,
     refresh_item_badges, show_diff, unblock_item,
@@ -475,6 +476,9 @@ impl App {
     pub(super) fn focus_item(&mut self, key: &str) {
         match focus_item(&self.store, &Herdr::new(), &self.board, key) {
             Ok(focused) => self.view.info(StatusText::from(&focused.message())),
+            Err(FocusError::Nowhere(
+                reason @ (Nowhere::AtMachine { .. } | Nowhere::OnItsWay { .. }),
+            )) => self.focus_elsewhere(key, reason),
             Err(FocusError::Nowhere(reason)) => {
                 self.view.error(StatusText::from(&reason.message()));
             }

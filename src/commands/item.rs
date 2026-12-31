@@ -35,6 +35,8 @@ use crate::output;
 use crate::service::auto_review::{self, CheckRun, check_item};
 use crate::service::check_queue;
 use crate::service::dod::dod_status;
+use crate::service::focus::{FocusError, Nowhere};
+use crate::service::focus_elsewhere::{self, SeenOn};
 use crate::service::moves::readiness_problems;
 use crate::service::refine;
 use crate::service::saved_progress;
@@ -1411,15 +1413,29 @@ pub(super) fn read_text_file(path: &str) -> anyhow::Result<String> {
 }
 
 fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
-    let (store, board) = look_up_own_board(ctx)?;
-    let focused = focus_item(&store, &Herdr::new(), &board, &args.key)?;
+    let (mut store, board) = look_up_own_board(ctx)?;
+    let nowhere = match focus_item(&store, &Herdr::new(), &board, &args.key) {
+        Err(FocusError::Nowhere(
+            nowhere @ (Nowhere::AtMachine { .. } | Nowhere::OnItsWay { .. }),
+        )) => nowhere,
+        focused => {
+            let focused = focused?;
+            return print_focused(args.json, &focused, &focused.message());
+        }
+    };
+    let asking = focus_elsewhere::ask(&mut store, SeenOn::OwnBoard(&board), nowhere)?;
+    // It can take half a minute.
+    eprintln!("{}", asking.message());
+    let shown = focus_elsewhere::wait(&mut store, ctx.config, &asking)?;
+    print_focused(args.json, &shown, &shown.message())
+}
 
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&focused)?);
+fn print_focused(json: bool, focused: &impl Serialize, message: &Message) -> anyhow::Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(focused)?);
     } else {
-        println!("{}", focused.message());
+        println!("{message}");
     }
-
     Ok(())
 }
 

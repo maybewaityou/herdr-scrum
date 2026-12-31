@@ -101,7 +101,7 @@ enum Why {
     /// The Machine that was asked has not picked it up in time.
     NotPickedUp {
         /// It has no Live Connection, so it looks for messages only once a minute.
-        is_slow: bool,
+        is_late: bool,
     },
     NoAnswer,
     /// The Hub does not take the request.
@@ -119,10 +119,6 @@ impl Asking {
             "asking {} to show the agent of {}…",
             [machine.clone(), key.clone()],
         )
-    }
-
-    pub fn key(&self) -> &str {
-        &self.about.key
     }
 
     /// The id of the message.
@@ -165,12 +161,12 @@ impl NotShown {
                 "the agent of {} is on {}; the hub could not be reached in time to ask for it",
                 [key, machine],
             ),
-            Why::NotPickedUp { is_slow: true } => Message::new(
+            Why::NotPickedUp { is_late: true } => Message::new(
                 "the agent of {} is on {}; {} has no live connection and did not notice in time, \
                  so nothing has moved",
                 [key, machine, asked],
             ),
-            Why::NotPickedUp { is_slow: false } => Message::new(
+            Why::NotPickedUp { is_late: false } => Message::new(
                 "the agent of {} is on {}; {} did not react in time, so nothing has moved",
                 [key, machine, asked],
             ),
@@ -382,7 +378,7 @@ fn end_of(
                 .as_ref()
                 .and_then(|hub| hub.machine(&asking.about.asked));
             Why::NotPickedUp {
-                is_slow: machine.is_some_and(|machine| machine.without_live_since.is_some()),
+                is_late: machine.is_some_and(|machine| machine.without_live_since.is_some()),
             }
         }
         AskedState::Over(FocusEnd::Refused(why)) => Why::Refused(why.clone()),
@@ -432,5 +428,98 @@ impl Steps {
 impl Drop for Steps {
     fn drop(&mut self) {
         self.is_over.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What the Machines tell each other is in `messages/focus_tests.rs`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Which Machine it is about, and what to do there, has to be in each of them.
+    #[test]
+    fn the_human_hears_where_the_agent_is_whatever_went_wrong() {
+        let about = |asked: &str, agent: Option<&str>| Elsewhere {
+            nowhere: Nowhere::OnItsWay {
+                key: "S-12".to_string(),
+                machine: "mini".to_string(),
+            },
+            key: "S-12".to_string(),
+            machine: "mini".to_string(),
+            agent: agent.map(str::to_string),
+            asked: asked.to_string(),
+        };
+        let answered = |at: &str, code: &str, reason: &str| {
+            let (code, reason) = (code.to_string(), reason.to_string());
+            Why::Answered(Some(at.to_string()), NotFocused { code, reason })
+        };
+        let agent = Some("scrum-shop-s-12");
+        for (asked, agent, why, expected) in [
+            (
+                "mini",
+                agent,
+                Why::CannotAsk,
+                "S-12 has been dispatched to mini, where its agent has not started yet",
+            ),
+            (
+                "mini",
+                agent,
+                Why::NotPickedUp { is_late: false },
+                "the agent of S-12 is on mini; mini did not react in time, so nothing has moved",
+            ),
+            (
+                "mac",
+                agent,
+                Why::NotPickedUp { is_late: true },
+                "the agent of S-12 is on mini; mac has no live connection and did not notice in \
+                 time, so nothing has moved",
+            ),
+            (
+                "mini",
+                None,
+                Why::TooOld,
+                "the agent of S-12 is on mini; update herdr-scrum there to get to it from here",
+            ),
+            (
+                "mac",
+                agent,
+                Why::TooOld,
+                "the agent of S-12 is on mini; update herdr-scrum on mac, which is too old to \
+                 pass that on",
+            ),
+            (
+                "mac",
+                agent,
+                answered("mini", "too_old", "herdr-scrum there is too old for that"),
+                "the agent of S-12 is on mini; update herdr-scrum there, or run `herdr agent \
+                 focus scrum-shop-s-12` there",
+            ),
+            (
+                "mini",
+                agent,
+                answered("mini", "no_session", "Herdr is not running there"),
+                "the agent of S-12 is on mini, where Herdr is not running",
+            ),
+            // From a later version. The copy here was old as well.
+            (
+                "mac",
+                agent,
+                answered("air", "do_not_disturb", "somebody is typing there"),
+                "air could not show the agent of S-12: somebody is typing there",
+            ),
+        ] {
+            let about = about(asked, agent);
+            assert_eq!(NotShown { about, why }.to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn success_is_one_more_place_in_the_json() {
+        let shown = ShownElsewhere {
+            key: "S-12".to_string(),
+            machine: "mini".to_string(),
+        };
+        let expected = serde_json::json!({ "key": "S-12", "place": "machine", "target": "mini" });
+        assert_eq!(serde_json::to_value(shown).expect("json"), expected);
     }
 }
