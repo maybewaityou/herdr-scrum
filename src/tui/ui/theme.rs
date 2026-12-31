@@ -31,6 +31,8 @@ struct Theme {
     /// Those of the Machines. None looks like red, yellow or green, which stand for the
     /// state of an item.
     machines: [Color; 6],
+    /// Those of the priorities, from P1 to P5: the more urgent, the warmer.
+    priorities: [Color; 5],
 }
 
 impl Theme {
@@ -51,6 +53,13 @@ impl Theme {
                 Color::Rgb(0xa9, 0x8b, 0xfb),
                 Color::Rgb(0xdf, 0xb0, 0xff),
                 Color::Rgb(0xfb, 0x68, 0xea),
+            ],
+            priorities: [
+                Color::Rgb(0xff, 0x75, 0x7f),
+                Color::Rgb(0xff, 0xa6, 0x57),
+                Color::Rgb(0x6e, 0xa8, 0xff),
+                Color::Rgb(0x3f, 0xd6, 0xd0),
+                Color::Rgb(0xa3, 0xa7, 0xb3),
             ],
             ..Self::mono()
         }
@@ -85,6 +94,13 @@ impl Theme {
                 Color::Rgb(0x5b, 0x3a, 0x6e),
                 Color::Rgb(0x8a, 0x0a, 0x86),
             ],
+            priorities: [
+                Color::Rgb(0xaa, 0x00, 0x28),
+                Color::Rgb(0x8a, 0x3d, 0x00),
+                Color::Rgb(0x0a, 0x4c, 0xc0),
+                Color::Rgb(0x00, 0x4a, 0x55),
+                Color::Rgb(0x58, 0x52, 0x50),
+            ],
         }
     }
 
@@ -112,6 +128,13 @@ impl Theme {
                 Color::LightCyan,
                 Color::LightBlue,
                 Color::LightMagenta,
+            ],
+            priorities: [
+                Color::LightRed,
+                Color::LightYellow,
+                Color::LightBlue,
+                Color::Cyan,
+                Color::Gray,
             ],
         }
     }
@@ -244,6 +267,11 @@ pub(super) fn machine_colors() -> [Color; 6] {
     theme().machines
 }
 
+/// For the priority of an item, from 1 to 5. A Machine Priority has no colour.
+pub(super) fn priority_color(priority: u8) -> Color {
+    theme().priorities[usize::from(priority.clamp(1, 5)) - 1]
+}
+
 pub(super) fn status_color(status: Status) -> Color {
     match status {
         Status::Backlog => gray(),
@@ -263,11 +291,14 @@ mod tests {
     use ratatui::style::{Color, Modifier};
 
     use super::{
-        TEST_THEME, Theme, accent, hint_text, in_every_theme, is_light, muted_border, muted_text,
-        status_color,
+        TEST_THEME, Theme, accent, green, hint_text, in_every_theme, is_light, muted_border,
+        muted_text, on_accent, priority_color, red, status_color, yellow,
     };
     use crate::domain::Status;
-    use crate::tui::app::{BoardView, ItemDetailView, Modal, NewItemForm, SprintForm, SprintMode};
+    use crate::tui::app::{
+        BoardView, ItemDetailView, Modal, NewItemField, NewItemForm, PlannerPreview, SprintForm,
+        SprintMode,
+    };
     use crate::tui::ui::board::tests::busy_card;
     use crate::tui::ui::modal_hints::tests::{MODALS, opened};
     use crate::tui::ui::selection_tests::selection_lists;
@@ -320,7 +351,7 @@ mod tests {
             let contrast = contrast(color, NIGHT);
             assert!(contrast >= 4.5, "{name}: {contrast:.2}");
         }
-        for color in theme.machines {
+        for color in theme.machines.into_iter().chain(theme.priorities) {
             for background in [NIGHT, theme.selection_bg] {
                 let contrast = contrast(color, background);
                 assert!(contrast >= 4.5, "{color} on {background}: {contrast:.2}");
@@ -351,6 +382,7 @@ mod tests {
             blue,
             gray,
             machines,
+            priorities,
         } = Theme::light();
         let dimmed = dimmed.fg.expect("a colour for finished items");
         for (name, color) in [
@@ -369,6 +401,7 @@ mod tests {
         ]
         .into_iter()
         .chain(machines.map(|color| ("a machine", color)))
+        .chain(priorities.map(|color| ("a priority", color)))
         {
             for background in [DAY, selection_bg] {
                 let contrast = contrast(color, background);
@@ -406,6 +439,29 @@ mod tests {
                 !states.contains(&color) && !light.contains(&color),
                 "{color}"
             );
+        }
+    }
+
+    #[test]
+    fn every_priority_has_a_colour_of_its_own() {
+        in_every_theme(|theme| {
+            let colors = [1, 2, 3, 4, 5].map(priority_color);
+            for (index, color) in colors.into_iter().enumerate() {
+                assert!(!colors[..index].contains(&color), "{theme}: {color}");
+                let states = [red(), yellow(), green()];
+                assert!(!states.contains(&color), "{theme}: {color}");
+            }
+        });
+        // The reader has to tell the next one from it at a glance.
+        for theme in [Theme::dark(), Theme::light()] {
+            for pair in theme.priorities.windows(2) {
+                let [Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)] = *pair else {
+                    panic!("{pair:?}");
+                };
+                let differences = [r1.abs_diff(r2), g1.abs_diff(g2), b1.abs_diff(b2)];
+                let most = differences.into_iter().max();
+                assert!(most >= Some(0x28), "{pair:?}");
+            }
         }
     }
 
@@ -560,6 +616,7 @@ mod tests {
             blue,
             gray,
             machines,
+            priorities,
         } = Theme::mono();
         assert_eq!(dimmed.fg, None);
         for color in [
@@ -580,6 +637,7 @@ mod tests {
         ]
         .into_iter()
         .chain(machines)
+        .chain(priorities)
         {
             assert!(
                 !matches!(color, Color::Rgb(..) | Color::Indexed(_)),
@@ -630,6 +688,73 @@ mod tests {
         };
         assert_eq!(color_of(&detail, "(none)"), muted_text());
         assert_eq!(color_of(&detail, "Refresh"), footer);
+    }
+
+    #[test]
+    fn a_priority_has_its_colour_wherever_an_item_shows_it() {
+        let board = |priority| {
+            let mut board = sample_view();
+            board.selected_col = 1;
+            board.items[0].priority = priority;
+            board
+        };
+        let form = |priority, field| NewItemForm {
+            priority,
+            field,
+            ..NewItemForm::default()
+        };
+        in_every_theme(|theme| {
+            for priority in 1..=5 {
+                let panel = BoardView {
+                    show_details: true,
+                    ..board(priority)
+                };
+                let detail = BoardView {
+                    item_detail: Some(ItemDetailView {
+                        item: panel.items[0].clone(),
+                        events: Vec::new(),
+                        scroll: Default::default(),
+                    }),
+                    ..board(priority)
+                };
+                let plan = format!(r#"{{"items":[{{"title":"One","priority":{priority}}}]}}"#);
+                let preview = BoardView {
+                    planner_open: true,
+                    planner_preview: Some(PlannerPreview {
+                        plan: crate::service::parse_plan(&plan, 14).expect("plan"),
+                        scroll: Default::default(),
+                    }),
+                    ..board(priority)
+                };
+                let new_item = BoardView {
+                    new_item: Some(form(priority, NewItemField::Title)),
+                    ..board(priority)
+                };
+                let active = BoardView {
+                    new_item: Some(form(priority, NewItemField::Priority)),
+                    ..board(priority)
+                };
+                let choices = BoardView {
+                    dropdown: form(priority, NewItemField::Priority).dropdown(),
+                    ..board(priority)
+                };
+                let (label, value) = (format!("P{priority}"), format!("{priority} ▾"));
+                for (place, view, text) in [
+                    ("card", &board(priority), label.clone()),
+                    ("panel", &panel, format!("{label}  ·  3pt")),
+                    ("detail", &detail, format!("{label}  ·  3pt")),
+                    ("preview", &preview, format!("{label} -")),
+                    ("form", &new_item, value.clone()),
+                    ("choices", &choices, format!("{priority}  ✓")),
+                ] {
+                    let color = color_of(view, &text);
+                    let expected = priority_color(priority);
+                    assert_eq!(color, expected, "{theme}: {label} in {place}");
+                }
+                // The active field has a background that needs another colour.
+                assert_eq!(color_of(&active, &value), on_accent(), "{theme}");
+            }
+        });
     }
 
     /// A colour from elsewhere may be unreadable on a light or a dark background.

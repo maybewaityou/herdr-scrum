@@ -543,6 +543,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   follow-ups and the action items of the Retrospective. The text keeps its colours, such as
   the yellow of `your turn`, and `▸` marks the entry in the last two as well, which had `›`
   and no background.
+- Each priority has a colour of its own, from a warm red for P1 to grey for P5: on the cards,
+  in the details, in the form for a new item and in the preview of the planner. Items in Done,
+  Cancelled and Archived keep the grey that all of them had, and the points and the time do
+  everywhere.
 - `item list` says which items are in the start queue: the new column `START` has `queued`, or
   `starting` while the agent is being started, and every item in `--json` has the
   `queued_start` of `item show --json`, also in `sprint current --json`. `item list --ready`

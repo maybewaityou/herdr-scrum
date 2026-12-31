@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::i18n::{fill, tr};
 use super::machines::{MACHINE_MARK, machine_color};
-use super::theme::{accent, green, muted_text, red, yellow};
+use super::theme::{accent, green, muted_text, priority_color, red, yellow};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
 use super::{
     centered_rect, clear_popup, difficulty_label, discard_question, keep_in_range, max_scroll,
@@ -174,7 +174,11 @@ pub(super) fn draw_planner_preview(
                 Style::default().fg(accent()),
             ),
             Span::styled(
-                format!("P{} {points}  {difficulty}", item.priority),
+                format!("P{}", item.priority),
+                Style::default().fg(priority_color(item.priority)),
+            ),
+            Span::styled(
+                format!(" {points}  {difficulty}"),
                 Style::default().fg(muted_text()),
             ),
             Span::styled(reuse, Style::default().fg(yellow())),
