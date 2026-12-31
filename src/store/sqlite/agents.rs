@@ -15,6 +15,7 @@ use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::received::is_started;
 use super::rework::NewAgentLink;
 use super::start_queue::end_queued_start;
+use super::steps::forget_steps;
 use super::transitions::{apply_transition, await_linked_agent};
 use super::turns::mark_own;
 use super::{Store, now_rfc3339};
@@ -476,6 +477,7 @@ impl Store {
              WHERE id = ?6",
             params![workspace_id, pane_id, tab_id, agent_name, now, item.id],
         )?;
+        forget_steps(&tx, item.id)?;
         tx.execute(
             "INSERT INTO item_event
                (item_id, at, kind, from_status, to_status, note, payload_json)

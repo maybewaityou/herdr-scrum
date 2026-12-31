@@ -297,6 +297,7 @@ const CHANGES: &[&str] = &[
     "item unblock S-1",
     "item depend S-1 --on S-2",
     "item undepend S-1 --on S-2",
+    "item steps S-1 1/3",
     "item archive S-1",
     "item unarchive S-1",
     "item rank S-1 --top",

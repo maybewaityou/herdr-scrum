@@ -327,12 +327,13 @@ before, empty if nobody has, see [Earlier work](#earlier-work)), `{rework_reason
 so far, empty if it never was, see [Rework](review-and-merge.md#rework)),
 `{definition_of_done}` (see [Definition of Done](review-and-merge.md#definition-of-done)),
 `{commit_instructions}` (the steps before the report in `worktree` mode, empty in `shared`
-and `per-item`), and `{report_instructions}` (the commands to report completion or a
-blocker, see [Completion Report](review-and-merge.md#completion-report)). A custom
-`worktree` brief that omits `{commit_instructions}` still gets these steps appended, so the
-finalize merge cannot silently miss uncommitted work; `{earlier_work}`, `{rework_reasons}` and
-`{report_instructions}` are appended to every brief that omits them. Unset fields render
-as `(none)`. The built-in template is used when neither field is set.
+and `per-item`), `{steps_instructions}` (how to report the steps of the work, see
+[How far an agent is](#how-far-an-agent-is)), and `{report_instructions}` (the commands to
+report completion or a blocker, see [Completion Report](review-and-merge.md#completion-report)).
+A custom `worktree` brief that omits `{commit_instructions}` still gets these steps appended, so
+the finalize merge cannot silently miss uncommitted work; `{earlier_work}`, `{rework_reasons}`,
+`{steps_instructions}` and `{report_instructions}` are appended to every brief that omits them.
+Unset fields render as `(none)`. The built-in template is used when neither field is set.
 
 The steps before the report are to commit the work and, if the Definition of Done has an
 entry with a `check`, to get by with one full run of the checks per item: the agent runs
@@ -449,6 +450,28 @@ Approval at that moment, the item becomes Blocked and the command says so.
 The agent of an item can also be on [another
 machine](machines.md#while-an-agent-works-on-another-machine). That machine then says how it is,
 and `sync` on the main machine leaves the item alone.
+
+## How far an agent is
+
+The task brief asks the agent to divide its work into 3 to 8 steps at the start, and to report
+after each one how many are done:
+
+```bash
+herdr-scrum item steps S-1 0/5      # divided into five steps, none is done yet
+herdr-scrum item steps S-1 2/5
+```
+
+The details and `item show` then say `steps: 2/5`. This is what the agent itself says: it is
+neither points nor acceptance criteria, and the board checks nothing. The total can be 1 to 99
+and may change on the way, and fewer steps may be done than before.
+
+Steps can only be reported while the item is In Progress, and they are not part of its history.
+Each round of work begins without any, so starting an item, returning it for
+[Rework](review-and-merge.md#rework), reopening it and moving it back to Ready clear them. A
+block does not. The Rework message asks the agent to report anew.
+
+An item that this computer works on [for another machine](#items-from-another-machine) has no
+steps: its agent is not asked for them, because they would not reach the board of that machine.
 
 ## Several Herdr sessions
 

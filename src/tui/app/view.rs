@@ -24,7 +24,7 @@ use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
     DodStatus, FollowUp, HubLink, Item, ItemEvent, ItemFinalize, ItemReview, Machine, Message,
     Presence, QueuedStart, ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress,
-    SprintSnapshot, Status,
+    SprintSnapshot, Status, Steps,
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
@@ -541,6 +541,9 @@ pub struct BoardView {
     pub dispatches: HashMap<i64, Dispatch>,
     /// How far the work on these items has come at other Machines, as far as it is saved here.
     pub elsewhere: HashMap<i64, ProgressElsewhere>,
+    /// How many steps of its work the agent of an item says that it has done, and how many there
+    /// are, per item id. It has none before the agent has said so in this round of work.
+    pub steps: HashMap<i64, Steps>,
     /// Latest check round per item id, open or finished. Only items in Review
     /// have one.
     pub checks: HashMap<i64, CheckRound>,

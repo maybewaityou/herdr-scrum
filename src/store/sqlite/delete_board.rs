@@ -33,6 +33,7 @@ pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("received_prompt", ON_AN_ITEM),
     ("item_event", ON_AN_ITEM),
     ("follow_up", ON_AN_ITEM),
+    ("item_steps", ON_AN_ITEM),
     (
         "item_dependency",
         "blocked_id IN (SELECT id FROM item WHERE board_id = ?1)",
@@ -203,6 +204,7 @@ pub(super) mod tests {
                           (SELECT id FROM item WHERE board_id = {id} AND key = 'S-2')
                    FROM new_item;
                  INSERT INTO item_event (item_id, at, kind) SELECT id, '', 'moved' FROM new_item;
+                 INSERT INTO item_steps SELECT id, 2, 5 FROM new_item;
                  INSERT INTO item_check (item_id, requested_at, state)
                    SELECT id, '', 'passed' FROM new_item;
                  INSERT INTO item_finalize (item_id, agent, token, requested_at, state)

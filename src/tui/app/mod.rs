@@ -78,15 +78,15 @@ pub(super) mod test_support;
 
 pub use self::follow_ups::FollowUpsView;
 pub use self::forms::{
-    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, LinkField, LinkForm,
-    MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive, PendingUnplan,
-    PromptForm, RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField, SprintEditForm,
-    SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
+    BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, DropdownTarget, LinkField,
+    LinkForm, MovePicker, NewItemField, NewItemForm, NoteAction, NoteForm, PendingArchive,
+    PendingUnplan, PromptForm, RenameForm, ReworkField, ReworkForm, RoundDialog, SprintEditField,
+    SprintEditForm, SprintField, SprintForm, SprintMode, StartField, StartForm, StartMode,
 };
 // Only the UI tests name these directly.
 pub use self::away::AwayDialog;
 #[cfg(test)]
-pub use self::forms::{DropdownTarget, PlannedOutcome, PlannedStart, SprintChoice};
+pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
 pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::take_back::TakeBackDialog;
@@ -795,6 +795,10 @@ impl App {
             Ok(elsewhere) => self.view.elsewhere = elsewhere,
             Err(error) => problems.push(status_text!("saved progress: {}", error)),
         }
+        match self.store.steps(self.board.id) {
+            Ok(steps) => self.view.steps = steps,
+            Err(error) => problems.push(status_text!("steps: {}", error)),
+        }
         problems.extend(self.refresh_round_dialog());
         problems.extend(self.refresh_take_back());
         problems.extend(self.refresh_away());
@@ -897,7 +901,7 @@ mod tests {
 
     use crossterm::event::{KeyCode, KeyModifiers};
 
-    use crate::domain::{Completion, Status};
+    use crate::domain::{Completion, Status, Steps};
     use crate::herdr::client::TEST_READ_TIMEOUT;
     use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
@@ -1176,6 +1180,31 @@ mod tests {
 
         app.reload();
         assert_eq!(app.view.events.len(), 1, "reload drops the cache");
+    }
+
+    #[test]
+    fn a_reload_reads_the_steps_of_all_items() {
+        let mut app = test_app();
+        let board = app.board.id;
+        for key in ["S-1", "S-2"] {
+            let item = app.store.create_item(board, &sample_new_item("work"), None);
+            item.expect("item");
+            for status in [Status::Ready, Status::InProgress] {
+                app.store.move_item(board, key, status).expect("move");
+            }
+        }
+        app.reload();
+        assert!(app.view.steps.is_empty());
+
+        let steps = Steps { done: 2, total: 5 };
+        let item = app.store.report_steps(board, "S-1", steps).expect("report");
+        app.reload();
+        assert_eq!(app.view.steps, [(item.id, steps)].into());
+        app.store
+            .move_item(board, "S-1", Status::Ready)
+            .expect("move");
+        app.reload();
+        assert!(app.view.steps.is_empty());
     }
 
     #[test]

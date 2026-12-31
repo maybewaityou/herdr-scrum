@@ -4,6 +4,7 @@ use std::str::FromStr;
 use super::difficulty::Difficulty;
 use super::machine::machine_name;
 use super::status::{ParseStatusError, Status};
+use super::steps::Steps;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -250,4 +251,10 @@ pub enum DomainError {
     UnknownDifficulty,
     #[error("the name of a machine must be 1 to 32 lowercase letters, digits or hyphens")]
     InvalidMachineName,
+    #[error("the steps must be two numbers like 2/5: how many are done, and how many there are")]
+    NotSteps,
+    #[error("there must be 1 to {most} steps, not {0}", most = Steps::MOST)]
+    WrongNumberOfSteps(u32),
+    #[error("{done} steps cannot be done if there are only {total}")]
+    MoreStepsDoneThanThereAre { done: u32, total: u32 },
 }

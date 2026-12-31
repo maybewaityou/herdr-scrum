@@ -127,6 +127,11 @@ The marks are `✓` for a marked item, `⛓` for one that waits for unfinished i
 that serves the Sprint Goal, and `▽` for an easy and `▲` for a hard one. A card says nothing
 about a medium [difficulty](commands.md#difficulty) or about none; the details name each.
 
+The priority has a colour, the warmer the more urgent: red for `P1`, orange for `P2`, blue for
+`P3`, cyan for `P4` and grey for `P5`. The points and the time next to it are always grey, and
+so is the priority in Done, Cancelled and Archived. The details, the form for a new item and
+the preview of a sprint plan use the same colours.
+
 An item that is [assigned to a machine](commands.md#machines) has the name of it below its
 title, also in Done. Each machine has a colour of its own, which stays the same for as long
 as the board has the same machines; only from the seventh machine on do some share one. None
