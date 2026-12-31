@@ -154,9 +154,13 @@ written to `docs/`. Unknown locales fall back to English.
 `link`, `unlink`, `focus`, `plan`, `archive`, `rank_up`, `rank_down`, `mark`, `filter`,
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
 `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`, `toggle_cancelled`,
-`toggle_archived`, `toggle_details`, `burndown`, `cfd`, `swimlane`, `your_turn`,
-`depend`, `assign`, `follow_ups`, `boards`, `edit_config`. Arrows, Enter, Esc, Ctrl-* and the
-detail scroll keys stay fixed.
+`toggle_archived`, `toggle_details`, `toggle_expand`, `burndown`, `cfd`, `swimlane`,
+`your_turn`, `depend`, `assign`, `follow_ups`, `boards`, `edit_config`. Arrows, Enter, Esc,
+Ctrl-* and the detail scroll keys stay fixed.
+
+`toggle_expand` (`z`) expands the current column, or restores all columns; while one is
+expanded its neighbours keep their width and the other columns are hidden. See
+[Columns](board.md#columns).
 
 An entry has no effect if its name is no action, if its value is not a single character, or if
 another action has that key. The line above the columns names each of these entries with the
@@ -169,8 +173,8 @@ The key of an action that you move to another one is free: with `edit = "x"`, `n
 entries does not matter.
 
 Some actions came after version 0.3.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
-`toggle_details` (`i`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`), `follow_ups` (`O`),
-`assign` (`M`) and `edit_config` (`,`). If you bind another action to one of these keys, it is
+`toggle_details` (`i`), `toggle_expand` (`z`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`),
+`follow_ups` (`O`), `assign` (`M`) and `edit_config` (`,`). If you bind another action to one of these keys, it is
 yours, also after an update that brings such an action. The later action then has no key until
 you give it one; the help (`?`) shows it with `no key` and the name to set.
 

@@ -3,13 +3,13 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use jiff::{SignedDuration, Timestamp};
 
 use super::test_support::*;
-use super::view::{Modal, SprintView};
+use super::view::{BoardColumn, Modal, SprintView};
 use super::{App, KeyAction, Keymap};
 use crate::config::Config;
 use crate::domain::Incoming;
@@ -191,6 +191,7 @@ fn back_to_the_board(app: &mut App) {
     assert_eq!(app.view.active_modal(), None);
     app.view.clear_filter();
     app.view.marked.clear();
+    app.view.collapse_columns();
     app.view.clear_status();
     (app.should_quit, app.reload_requested) = (false, false);
 }
@@ -641,6 +642,48 @@ fn the_list_of_boards_has_the_numbers_of_the_copy_and_goes_there_and_back() {
         .find(|it| it.key == "S-2")
         .expect("S-2");
     assert_eq!(started.status, Status::InProgress);
+}
+
+#[test]
+fn a_column_of_the_copy_expands_like_any_other() {
+    let busy = Busy::new();
+    let mut app = open_here(&busy.both, Config::default());
+    app.select_item("S-3");
+    press(&mut app, KeyCode::Char('z'));
+    assert_eq!(
+        app.view.expanded_column(),
+        Some(BoardColumn::Status(Status::InProgress))
+    );
+    assert!(
+        app.view
+            .hidden_columns()
+            .iter()
+            .any(|(index, _)| *index == 5)
+    );
+
+    // The arrow keys move to the next column and expand it as well.
+    press(&mut app, KeyCode::Left);
+    assert_eq!(app.view.selected_col, 1);
+    assert_eq!(
+        app.view.expanded_column(),
+        Some(BoardColumn::Status(Status::Ready))
+    );
+
+    // A double click on the title of a column expands it.
+    let at = (20, 3);
+    let now = Instant::now();
+    click_on(&mut app, SCREEN, at, now);
+    click_on(&mut app, SCREEN, at, now + Duration::from_millis(100));
+    assert_eq!(
+        app.view.expanded_column(),
+        Some(BoardColumn::Status(Status::Backlog))
+    );
+
+    // Esc restores all columns before it quits.
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.view.expanded_column(), None);
+    assert!(!app.should_quit);
+    assert!(app.view.joined.is_some());
 }
 
 /// The ids of the Main Machine's Herdr may exist here too. Focus asks that machine instead of
