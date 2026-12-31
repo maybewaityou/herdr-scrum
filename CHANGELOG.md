@@ -544,7 +544,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   reviewing agent, such as `π pi · reviewing`. The details name the kind as well.
 - A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
   on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
-  them in the background, and only again once the branch or its Base Branch has moved.
+  them in the background, and only again once the branch or its Base Branch has moved. To find that
+  out, a refresh starts Git twice, however many items are in Review.
 - Cards in In Progress and Review have a bar that says how far the item is, such as
   `━━━━━━━──── 3/5`, in the colour of its priority. In Progress it has the steps that the agent
   reports, and is empty and without a number as long as there are none. In Review it has the stages
