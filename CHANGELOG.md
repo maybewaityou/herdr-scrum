@@ -547,7 +547,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `━━━━━━━──── 3/5`, in the colour of its priority. In Progress it has the steps that the agent
   reports, and is empty and without a number as long as there are none. In Review it has the stages
   up to Done that the board has: the checks, the review, and the acceptance with the merge. The
-  details name the next one: `stage: 1/3 · next: review`.
+  details and `item show` name the next one: `stage: 1/3 · next: review`. `item show --json` has it
+  in `stages`.
 - Cards say what kind of work an item is, before its title: `feature`, `fix`, `infra`, `task`,
   `spike` or `improve`. The details, the forms, the preview of a sprint plan and the swimlanes
   use the same names. The commands, JSON and the database keep `story`, `bug` and `improvement`,
