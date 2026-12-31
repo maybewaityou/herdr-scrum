@@ -10,7 +10,7 @@ use std::process::{Child, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
 use rusqlite::Connection;
-use rustix::process::{Pid, Signal, getsid, kill_process, setsid};
+use rustix::process::{Pid, Signal, kill_process, setsid};
 use serde_json::Value;
 
 use crate::auto_review::succeeded;
@@ -929,7 +929,14 @@ fn close_like_herdr(shell: Child) {
     let all = list.lines().filter_map(|pid| pid.trim().parse().ok());
     let its_own: Vec<Pid> = all
         .filter_map(Pid::from_raw)
-        .filter(|pid| getsid(Some(*pid)) == Ok(session))
+        .filter(|pid| {
+            // A kernel thread has session 0, and a process that has ended gives -1.
+            // `rustix` asserts that a session it returns is a pid, which ends the test on a
+            // host with kernel threads.
+            // SAFETY: asking for the session of a process has no preconditions.
+            let session_of = unsafe { libc::getsid(pid.as_raw_pid()) };
+            session_of == session.as_raw_pid()
+        })
         .collect();
     assert!(its_own.contains(&session), "{its_own:?}");
     for signal in [Signal::HUP, Signal::TERM, Signal::KILL] {
