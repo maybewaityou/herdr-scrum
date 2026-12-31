@@ -219,6 +219,7 @@ fn print_lines(lines: &[Queued<'_>]) {
         }
     }
     let mut waits = false;
+    let mut unmerged = Vec::new();
     for line in lines {
         if let Queued::Waits { key, queued_start } = line {
             if !is_first && !waits {
@@ -229,7 +230,19 @@ fn print_lines(lines: &[Queued<'_>]) {
             let chosen = chosen.map(|chosen| format!(" · {chosen}"));
             let standing = queued_start.standing();
             println!("{key}: {standing}{}", chosen.unwrap_or_default());
+            if !queued_start.waits_for_merge.is_empty() {
+                unmerged.push((key, queued_start));
+            }
         }
+    }
+    // One line is enough, however many there are.
+    let way_out = match unmerged[..] {
+        [] => None,
+        [(key, queued)] => queued.if_merged_unseen(key),
+        [(_, queued), ..] => queued.if_merged_unseen("KEY"),
+    };
+    if let Some(way_out) = way_out {
+        println!("{way_out}");
     }
     if waits {
         println!("each starts by itself; `item unqueue KEY` takes it out of the queue");

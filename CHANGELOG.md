@@ -8,6 +8,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `hub status` on the main machine, and `hub status --json`, now say why the Base Branch of
+  another machine did not follow: which machine, which branch, how far behind it is, the reason
+  and what to do there. The machine sends the reason and a code in `has` (`not_followed`)
+  whenever it appears, changes or goes away; the main machine translates known codes and shows
+  an unknown code's reason. An older machine still gets the old hint, an older main machine
+  ignores the new field, and `M` on the board shows the same reason and advice in English and
+  Chinese.
 - Boards can have their own `workspace_mode`, `[worktree]`, `[review]` and
   `[finalize]` settings under `[boards.<slug>]`. The sections are merged field
   by field over the global ones, and an empty string goes back to the default,
@@ -531,9 +538,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   appended, or in the place of `{steps_instructions}`. Agents that work for the board of another
   machine are not asked. The database moves to schema v56.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
-  in a plan and in the forms of the board. Cards mark easy (`▽`) and hard (`▲`) items, `item
-  list --difficulty` filters by it, and the planner, `item refine` and the skill judge it. The
-  database moves to schema v51.
+  in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`△`) and hard (`▲`)
+  items, and the details, the form and the preview of a sprint plan have the word next to the
+  mark. `item list --difficulty` filters by it, and the planner, `item refine` and the skill
+  judge it. The database moves to schema v51.
+- The help (`?`) explains the marks on the cards, such as `⛓`, `◎` and those of the agents, next
+  to the keys. To make room for them, some keys that belong together share a line.
 - Cards in In Progress, Blocked and Review name the kind of agent that works on the item, with a
   mark of its own, and what it is doing, such as `✳ claude · working`. The colour stands for the
   status. The kind is recorded when the agent is started, so it stays after the pane is closed
@@ -542,10 +552,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   does not start: the details then call it the `last agent`. For agents that were linked by hand or
   started before the update, it is what Herdr says. While a review goes on, its line names the
   reviewing agent, such as `π pi · reviewing`. The details name the kind as well.
-- A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
-  on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
-  them in the background, and only again once the branch or its Base Branch has moved. To find that
-  out, a refresh starts Git twice, however many items are in Review.
+- A card in Review says how much its item changes, such as `diff: +131 -36`: the lines that the
+  commits on its branch add and remove, as `D` shows them. The details add the number of files.
+  Git counts them in the background, and only again once the branch or its Base Branch has moved.
+  To find that out, a refresh starts Git twice, however many items are in Review.
 - Cards in In Progress and Review have a bar that says how far the item is, such as
   `━━━━━━━──── 3/5`, in the colour of its priority. In Progress it has the steps that the agent
   reports, and is empty and without a number as long as there are none. In Review it has the stages
@@ -851,6 +861,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   nothing saved so far` for an item that was dispatched to another machine and has started
   there. The copy does not have the Saved Progress of its Main Machine, so the line is left
   out there, as the details already did.
+- On a board without `[finalize] agent`, a queued item no longer starts while the branch of an
+  item that it depends on is Done but not merged. It started without that work, and nothing said
+  so. Now it stays in the Start Queue, and `item show`, the details and the dialog say which branch
+  has to be merged where, such as `queued to start · waits for the merge of scrum/demo/s-1 (S-1)
+  into main`; the card says `once S-1 is merged`. It starts by itself with the next sync after the
+  merge, also for another Machine. In `--json`, `queued_start` has `waits_for_merge` during that
+  time. After a squash or a cherry-pick, which Git cannot tell from a missing merge, `item start
+  KEY` starts the item. A plain `item start` never waits for a merge, and now reminds you once if
+  one is missing. Where a Finalizer merges, nothing changes.
 - An agent that runs `item check` in the background and ends its turn until the checks are
   through no longer counts as stopped. The item went to Review as having no Completion Report
   and became your turn, and the Start Queue started another item in its place, until the agent
@@ -1284,6 +1303,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   code that has nothing to do with the item. `item check` and accepting are refused now,
   Automatic Review stops and leaves the item to you, and all of them give the command that
   opens the worktree again. A Rework records the commit of the branch.
+- A worktree whose directory somebody deleted, while Git still has it on record, is created
+  again at its old path when the item is started or restarted, returned for Rework with a
+  new agent, a Reviewer starts, the work of another machine arrives, or the checks run
+  (including accepting and Automatic Review). A warning says that uncommitted changes that
+  were in it are gone. Only that worktree's registration is cleared, not those of others,
+  and a locked worktree (`git worktree lock`, for example on a disk that is not mounted) is
+  left alone with a refusal that says why. If the directory exists, but another branch or a
+  detached HEAD is checked out in it, nothing is changed: the refusal gives the `git -C ...
+  switch ...` command that switches it back to the item's branch.
 - Under `[keys]`, an action can have the key of another one that you move to a different key, as
   with `new_item = "e"` and `edit = "x"`, and two actions can change places. That only worked for
   some actions, and never for two that change places.

@@ -671,6 +671,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(queued) = &queued_start {
         println!("  start:       {} ({})", queued.standing(), queued.agent);
+        if let Some(way_out) = queued.if_merged_unseen(&item.key) {
+            println!("               {way_out}");
+        }
     }
     // The copy of a board of another Machine does not have the Saved Progress, which stays on
     // its Main Machine.
@@ -1083,12 +1086,16 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let CheckRun::Finished {
         results,
         void,
+        warning,
         alive,
     } = run
     else {
         eprintln!("{key}: this check round is over; `item check {key}` runs the checks by hand");
         return Ok(());
     };
+    if let Some(warning) = &warning {
+        eprintln!("warning: {warning}");
+    }
 
     let failed = results.iter().filter(|result| !result.passed).count();
     let commit = results.iter().find_map(|result| result.commit.as_deref());

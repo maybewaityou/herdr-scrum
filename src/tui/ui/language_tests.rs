@@ -284,10 +284,17 @@ fn in_the_queue() -> [ItemFinalize; 3] {
     [queued_finalize(1, 2), queued_finalize(1, 0), starting]
 }
 
-/// Every place in the Start Queue: it waits for items, for room, or is next, and its turn.
-fn waiting_to_start() -> [QueuedStart; 4] {
+/// Every place in the Start Queue: it waits for items, for a merge, for room, or is next, and its
+/// turn.
+fn waiting_to_start() -> [QueuedStart; 5] {
+    let mut unmerged = queued_behind(&["S-3", "S-4"], queued_start(1, &["S-2"], 0));
+    for work in &mut unmerged.waits_for_merge {
+        work.branch = "分支".to_string();
+        work.base_branch = "主干".to_string();
+    }
     [
         queued_start(1, &["S-2"], 0),
+        unmerged,
         queued_start(1, &[], 2),
         queued_start(1, &[], 0),
         starting(1),
@@ -1643,6 +1650,7 @@ const KEPT: &[&str] = &[
     "End",
     "Enter",
     "Esc",
+    "Git",
     "Herdr",
     "Home",
     "Markdown",
@@ -1654,9 +1662,12 @@ const KEPT: &[&str] = &[
     "Space",
     "Tab",
     "WIP",
+    "cherry",
     "herdr",
     "hjkl",
+    "pick",
     "setup",
+    "squash",
     "tag",
     "worktree",
 ];

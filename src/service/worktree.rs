@@ -6,7 +6,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 
 use super::dod::is_clean;
 use super::file_lock::FileLock;
@@ -104,10 +104,22 @@ pub fn item_worktree_path(board: &Board, item: &Item) -> Option<PathBuf> {
     find_worktree_path(&worktree_listing(repo)?, &branch)
 }
 
-/// Where the branch of an item is checked out.
+/// Where the branch of an item is checked out, or what stands in the way.
 pub(super) enum BranchCheckout {
     Worktree(PathBuf),
     Main,
+    /// Git still has the worktree of the branch on record at `path`, but its directory was
+    /// deleted. `locked` holds the lock's reason, if Git keeps it locked; an empty reason
+    /// means that it is locked without one.
+    Deleted {
+        path: PathBuf,
+        locked: Option<String>,
+    },
+    /// A directory that Herdr names for the branch exists, but another branch or a detached
+    /// HEAD is checked out in it. Nothing was changed; `switch` brings the branch back there.
+    Elsewhere {
+        switch: String,
+    },
     /// Nowhere, but the branch exists. The command checks it out in a worktree again.
     Missing {
         reopen: String,
@@ -129,33 +141,184 @@ pub(super) fn checkout_in(
     branch: &str,
     exists: impl FnOnce() -> bool,
 ) -> BranchCheckout {
-    let listed = find_worktree_path(listing, branch);
-    if let Some(path) = listed.clone().filter(|path| path.is_dir()) {
-        return BranchCheckout::Worktree(path);
+    let records = worktree_records(listing);
+    let linked = || records.iter().skip(1);
+    if let Some(record) = linked().find(|record| record.branch.as_deref() == Some(branch)) {
+        if record.path.is_dir() {
+            return BranchCheckout::Worktree(record.path.clone());
+        }
+        return BranchCheckout::Deleted {
+            path: record.path.clone(),
+            locked: record.locked.clone(),
+        };
     }
-    if main_checkout_branch(listing).as_deref() == Some(branch) {
+    if records.first().and_then(|record| record.branch.as_deref()) == Some(branch) {
         return BranchCheckout::Main;
     }
     if !exists() {
         return BranchCheckout::NoBranch;
     }
+    let expected = branch_worktree_name(branch);
+    if let Some(record) = linked().find(|record| {
+        record.path.is_dir()
+            && record
+                .path
+                .file_name()
+                .is_some_and(|name| name == OsStr::new(&expected))
+    }) {
+        return BranchCheckout::Elsewhere {
+            switch: switch_command(&record.path, branch),
+        };
+    }
     BranchCheckout::Missing {
-        reopen: reopen_command(repo, branch, listed.as_deref()),
+        reopen: reopen_command(repo, branch),
     }
 }
 
-/// `deleted` is where Git still has the worktree on record, if somebody has only deleted the
-/// directory. Herdr would create the new one in the same place, and Git refuses that.
-fn reopen_command(repo: &Path, branch: &str, deleted: Option<&Path>) -> String {
-    let quoted = |path: &Path| shell_quote(&path.to_string_lossy());
-    let (repo, branch) = (quoted(repo), shell_quote(branch));
-    match deleted {
-        Some(path) => {
-            let path = quoted(path);
-            format!("git -C {repo} worktree add --force {path} {branch}")
+/// One record of `git worktree list --porcelain`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorktreeRecord {
+    path: PathBuf,
+    branch: Option<String>,
+    /// `None` if it is not locked, `Some(reason)` if it is; the reason may be empty.
+    locked: Option<String>,
+}
+
+fn worktree_records(listing: &str) -> Vec<WorktreeRecord> {
+    let mut records = Vec::new();
+    let mut current: Option<WorktreeRecord> = None;
+    for line in listing.lines() {
+        if line.trim().is_empty() {
+            if let Some(record) = current.take() {
+                records.push(record);
+            }
+            continue;
         }
-        None => format!("herdr worktree create --cwd {repo} --branch {branch} --no-focus"),
+        if let Some(path) = line.strip_prefix("worktree ") {
+            if let Some(record) = current.take() {
+                records.push(record);
+            }
+            current = Some(WorktreeRecord {
+                path: PathBuf::from(path.trim()),
+                branch: None,
+                locked: None,
+            });
+            continue;
+        }
+        let Some(record) = current.as_mut() else {
+            continue;
+        };
+        if let Some(name) = line.strip_prefix("branch ") {
+            let name = name.trim();
+            record.branch = Some(name.strip_prefix("refs/heads/").unwrap_or(name).to_string());
+        } else if line == "detached" {
+            record.branch = None;
+        } else if line == "locked" {
+            record.locked = Some(String::new());
+        } else if let Some(reason) = line.strip_prefix("locked ") {
+            record.locked = Some(reason.trim().to_string());
+        }
     }
+    if let Some(record) = current.take() {
+        records.push(record);
+    }
+    records
+}
+
+/// How Herdr names the directory of a worktree: the branch with `/` replaced by `-`.
+fn branch_worktree_name(branch: &str) -> String {
+    branch.replace('/', "-")
+}
+
+/// The command that switches the worktree at `path` back to `branch`.
+fn switch_command(path: &Path, branch: &str) -> String {
+    let path = path.to_string_lossy();
+    format!(
+        "git -C {} switch {}",
+        shell_quote(&path),
+        shell_quote(branch)
+    )
+}
+
+/// The command that takes the lock off the worktree at `path`.
+pub(super) fn unlock_command(repo: &Path, path: &Path) -> String {
+    let (repo, path) = (repo.to_string_lossy(), path.to_string_lossy());
+    format!(
+        "git -C {} worktree unlock {}",
+        shell_quote(&repo),
+        shell_quote(&path)
+    )
+}
+
+/// Create the worktree of `branch` again at `path`, where Git still has it on record and
+/// its directory was deleted.
+///
+/// `git worktree add --force` clears only this worktree's registration, not those of
+/// others, and Git still refuses a locked one. Returns what the human has to know: what
+/// was not committed in it is gone with the directory.
+pub(super) fn recreate_deleted_worktree(
+    repo: &Path,
+    branch: &str,
+    path: &Path,
+    key: &str,
+    locked: Option<String>,
+) -> anyhow::Result<Message> {
+    if let Some(reason) = locked {
+        let reason = (!reason.is_empty()).then_some(reason);
+        let unlock = unlock_command(repo, path);
+        return Err(Refusal::WorktreeLocked {
+            key: key.to_string(),
+            path: path.display().to_string(),
+            reason,
+            unlock,
+        }
+        .into());
+    }
+    let path_text = path.to_string_lossy().into_owned();
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--force",
+            "--",
+            path_text.as_str(),
+            branch,
+        ],
+    )
+    .with_context(|| format!("recreate the worktree of {key} at {path_text}"))?;
+    Ok(super::warnings::worktree_recreated(key, path))
+}
+
+/// Refuse, without changing anything, when the worktree of `branch` is in a place that only
+/// a human may change: a directory on another branch or a detached HEAD, or a locked
+/// worktree whose directory is gone.
+pub(super) fn guard_worktree_place(repo: &Path, branch: &str, key: &str) -> anyhow::Result<()> {
+    match branch_checkout(repo, branch) {
+        BranchCheckout::Elsewhere { switch, .. } => Err(Refusal::WorktreeElsewhere {
+            key: key.to_string(),
+            switch,
+        }
+        .into()),
+        BranchCheckout::Deleted {
+            path,
+            locked: Some(reason),
+        } => Err(Refusal::WorktreeLocked {
+            key: key.to_string(),
+            path: path.display().to_string(),
+            reason: (!reason.is_empty()).then_some(reason),
+            unlock: unlock_command(repo, &path),
+        }
+        .into()),
+        _ => Ok(()),
+    }
+}
+
+/// Herdr creates the worktree of a branch in a directory that is named after it. Git refuses
+/// to do that in a place that exists already.
+fn reopen_command(repo: &Path, branch: &str) -> String {
+    let (repo, branch) = (shell_quote(&repo.to_string_lossy()), shell_quote(branch));
+    format!("herdr worktree create --cwd {repo} --branch {branch} --no-focus")
 }
 
 /// The commit that the item's branch is at.
@@ -567,6 +730,191 @@ branch refs/heads/scrum/demo/s-12
 
         git(repo, &["branch", "-q", "-D", "scrum/demo/s-1"]);
         assert_eq!(start(&item).as_deref(), Ok("develop"));
+    }
+
+    #[test]
+    fn reads_which_worktrees_are_locked_and_on_which_branch() {
+        let listing = "\
+worktree /repo
+HEAD 1111111
+branch refs/heads/main
+
+worktree /wt
+HEAD 2222222
+branch refs/heads/work
+locked on usb
+
+worktree /detached
+HEAD 3333333
+detached
+locked
+
+";
+        let records = worktree_records(listing);
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].branch.as_deref(), Some("main"));
+        assert_eq!(records[0].locked, None);
+        assert_eq!(records[1].branch.as_deref(), Some("work"));
+        assert_eq!(records[1].locked.as_deref(), Some("on usb"));
+        assert_eq!(records[2].branch, None);
+        assert_eq!(records[2].locked.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn recreating_one_deleted_worktree_leaves_the_others_on_record() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Git reports resolved paths; start from the resolved directory on systems where
+        // the temporary directory has a symbolic link in its path.
+        let root = std::fs::canonicalize(dir.path()).expect("canonical");
+        let repo = root.join("repo");
+        repository(&repo);
+        let mine = root.join("scrum-demo-s-1");
+        let other = root.join("other");
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "scrum/demo/s-1", path(&mine)],
+        );
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "other", path(&other)],
+        );
+        std::fs::remove_dir_all(&mine).expect("delete mine");
+        std::fs::remove_dir_all(&other).expect("delete other");
+
+        let BranchCheckout::Deleted {
+            path: listed,
+            locked,
+        } = branch_checkout(&repo, "scrum/demo/s-1")
+        else {
+            panic!("its worktree is on record");
+        };
+        assert_eq!(listed, mine);
+        assert_eq!(locked, None);
+        let warning = recreate_deleted_worktree(&repo, "scrum/demo/s-1", &listed, "S-1", locked)
+            .expect("back");
+        let warning = warning.to_string();
+        assert!(
+            warning.contains("S-1: the directory of its worktree"),
+            "{warning}"
+        );
+        assert!(warning.contains("uncommitted changes"), "{warning}");
+        assert!(warning.contains("are gone"), "{warning}");
+        assert!(mine.is_dir());
+        assert!(!other.exists(), "the other directory stays gone");
+
+        let records = worktree_records(&worktree_listing(&repo).expect("listing"));
+        let mine = records
+            .iter()
+            .find(|record| record.branch.as_deref() == Some("scrum/demo/s-1"));
+        assert!(mine.is_some_and(|record| record.path.is_dir()));
+        let other = records
+            .iter()
+            .find(|record| record.branch.as_deref() == Some("other"));
+        assert!(other.is_some_and(|record| !record.path.is_dir() && record.locked.is_none()));
+    }
+
+    #[test]
+    fn a_locked_deleted_worktree_stays_and_says_why() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = std::fs::canonicalize(dir.path()).expect("canonical");
+        let repo = root.join("repo");
+        repository(&repo);
+        let worktree = root.join("scrum-demo-s-1");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "scrum/demo/s-1",
+                path(&worktree),
+            ],
+        );
+        std::fs::remove_dir_all(&worktree).expect("delete");
+        git(
+            &repo,
+            &["worktree", "lock", "--reason", "on usb", path(&worktree)],
+        );
+        let BranchCheckout::Deleted {
+            path: listed,
+            locked,
+        } = branch_checkout(&repo, "scrum/demo/s-1")
+        else {
+            panic!("its worktree is on record");
+        };
+        assert_eq!(listed, worktree);
+        assert_eq!(locked.as_deref(), Some("on usb"));
+        let error = recreate_deleted_worktree(&repo, "scrum/demo/s-1", &listed, "S-1", locked)
+            .expect_err("locked");
+        let Refusal::WorktreeLocked {
+            path: locked_path,
+            reason,
+            unlock,
+            ..
+        } = error.downcast_ref::<Refusal>().expect("a refusal").clone()
+        else {
+            panic!("locked");
+        };
+        assert_eq!(locked_path, worktree.display().to_string());
+        assert_eq!(reason.as_deref(), Some("on usb"));
+        assert!(unlock.contains("worktree unlock"), "{unlock}");
+        assert!(error.to_string().contains("locked (on usb)"), "{error}");
+        assert!(!worktree.exists());
+        let records = worktree_records(&worktree_listing(&repo).expect("listing"));
+        assert!(records.iter().any(|record| {
+            record.branch.as_deref() == Some("scrum/demo/s-1")
+                && record.locked.as_deref() == Some("on usb")
+        }));
+
+        // Without a reason the message says so in its own words.
+        git(&repo, &["worktree", "unlock", path(&worktree)]);
+        recreate_deleted_worktree(&repo, "scrum/demo/s-1", &listed, "S-1", None).expect("unlocked");
+        std::fs::remove_dir_all(&worktree).expect("delete again");
+        git(&repo, &["worktree", "lock", path(&worktree)]);
+        let BranchCheckout::Deleted {
+            path: listed,
+            locked,
+        } = branch_checkout(&repo, "scrum/demo/s-1")
+        else {
+            panic!("its worktree is on record");
+        };
+        assert_eq!(locked.as_deref(), Some(""));
+        let error = recreate_deleted_worktree(&repo, "scrum/demo/s-1", &listed, "S-1", locked)
+            .expect_err("locked");
+        assert!(
+            error
+                .to_string()
+                .contains("is locked, so its registration stays"),
+            "{error}"
+        );
+        assert!(!worktree.exists());
+    }
+
+    #[test]
+    fn the_commands_quote_spaces_and_quotes() {
+        let path = Path::new("/tmp/it's odd/scrum-demo-s-1");
+        let quoted = "/tmp/it'\\''s odd/scrum-demo-s-1";
+        assert_eq!(
+            switch_command(path, "scrum/demo/s-1"),
+            format!("git -C '{quoted}' switch 'scrum/demo/s-1'")
+        );
+        assert_eq!(
+            unlock_command(Path::new("/tmp/it's odd"), path),
+            format!("git -C '/tmp/it'\\''s odd' worktree unlock '{quoted}'")
+        );
+    }
+
+    fn repository(repo: &Path) {
+        std::fs::create_dir(repo).expect("mkdir");
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["config", "user.email", "test@example.com"]);
+        git(repo, &["config", "user.name", "Test"]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    }
+
+    fn path(path: &Path) -> &str {
+        path.to_str().expect("UTF-8")
     }
 
     fn git(repo: &Path, args: &[&str]) {
