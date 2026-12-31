@@ -15,13 +15,14 @@ use super::error::StoreError;
 use super::events::events_of;
 use super::finalizer_tests::FinalizerTests;
 use super::items::query_item;
+use super::merge_ahead::use_ahead;
 use super::merge_queue::{drop_from_queue, guard_not_queued, leave_queue, queued_finalize};
 use super::reviews::{REVIEW_SETTLE_GRACE_SECS, pending_review};
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
     AgentStatus, AutoReview, ChosenAgent, EventKind, FinalizeState, Item, ItemChecks, ItemFinalize,
-    ShownItem, Status, automatic_acceptance, event_note,
+    MergeAhead, ShownItem, Status, automatic_acceptance, event_note,
 };
 
 /// SQL condition: nothing else on the board of the round `m` is merged at the moment
@@ -50,7 +51,14 @@ pub(super) const FINALIZE_COLUMNS: &str = concat!(
          AND m.id <> f.id
          AND ((m.state = 'queued' AND m.id < f.id) OR (",
     merges!(),
-    "))) END AS ahead"
+    "))) END AS ahead, \
+     CASE WHEN f.state = 'queued' THEN (
+       SELECT json_object('state', p.state, 'after', o.key, 'started_at', p.started_at,
+                          'agent', p.agent, 'note', p.note)
+       FROM merge_ahead p JOIN item_finalize b ON b.id = p.after_id
+                          JOIN item o ON o.id = b.item_id
+       WHERE p.finalize_id = f.id AND p.state IN ('starting','preparing','ready','failed')
+     ) END AS prepared_ahead"
 );
 
 /// How long it may take until a Finalizer has its brief. Herdr waits for the shell
@@ -75,6 +83,9 @@ pub struct NewFinalize<'a> {
     pub source_checkout: Option<&'a str>,
     /// The Automatic Review that accepts the item; `None` for a human.
     pub auto_review: Option<i64>,
+    /// What was Prepared Ahead for the queued round, if that counts. Its Finalizer goes on, or
+    /// is done already.
+    pub ahead: Option<&'a MergeAhead>,
 }
 
 /// The result of completing a finalize round.
@@ -260,6 +271,7 @@ pub(super) fn map_finalize(row: &Row<'_>) -> rusqlite::Result<ItemFinalize> {
     let kind: Option<String> = row.get("agent_kind")?;
     let args: Option<String> = row.get("agent_args")?;
     let args = args.and_then(|args| serde_json::from_str(&args).ok());
+    let prepared: Option<String> = row.get("prepared_ahead")?;
     Ok(ItemFinalize {
         id: row.get("id")?,
         item_id: row.get("item_id")?,
@@ -276,6 +288,7 @@ pub(super) fn map_finalize(row: &Row<'_>) -> rusqlite::Result<ItemFinalize> {
         briefed_at: row.get("briefed_at")?,
         state: FinalizeState::parse(&state).unwrap_or(FinalizeState::Cancelled),
         ahead: row.get("ahead")?,
+        prepared_ahead: prepared.and_then(|prepared| serde_json::from_str(&prepared).ok()),
         opened_at: row.get("opened_at")?,
         due_at: row.get("due_at")?,
         chosen_agent: kind.map(|kind| ChosenAgent {
@@ -346,6 +359,11 @@ impl Store {
                 this_server()
             ],
         )?;
+        if let Some(ahead) = request.ahead
+            && !use_ahead(&tx, ahead)?
+        {
+            return Err(StoreError::PreparedOtherwise(item.key.clone()));
+        }
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
              VALUES (?1, ?2, 'finalize_requested', 'review', 'review', ?3)",
@@ -1013,6 +1031,7 @@ mod tests {
                 worktree_path: None,
                 source_checkout: None,
                 auto_review: None,
+                ahead: None,
             })
             .expect_err("review must finish first");
         assert!(
@@ -1051,6 +1070,7 @@ mod tests {
                 key: &item.key,
                 reviewer_agent: "review-s-1",
                 agent_kind: "claude",
+                instead_of: None,
                 reviewer_pane: None,
                 reviewer_workspace: None,
                 reviewer_tab: None,

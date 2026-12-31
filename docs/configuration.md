@@ -42,9 +42,11 @@ of the computer that you are looking at.
 | `[worktree]` `base_branch` | where an item's work starts and is merged back | [Base Branch](working-with-agents.md#base-branch) |
 | `[worktree]` `setup`, `setup_timeout_secs` | what prepares a worktree | [Prepare a worktree](working-with-agents.md#prepare-a-worktree) |
 | `[review]` `agent` | the default Reviewer | [Agent review](review-and-merge.md#agent-review) |
+| `[review]` `fallback_agent` | who reviews while Codex is short of its quota | [When Codex is short of its quota](review-and-merge.md#fallback) |
 | `[review]` `auto`, `max_rework` | checks, reviews and Rework without you | [Automatic Review](review-and-merge.md#automatic-review) |
 | `[review]` `auto_done` | acceptance without you | [Automatic Acceptance](review-and-merge.md#automatic-acceptance) |
 | `[finalize]` `agent`, `merge_args` | tests, merge and cleanup of accepted items | [Accept and merge](review-and-merge.md#accept-and-merge) |
+| `[finalize]` `prepare_ahead` | whether the next merge is prepared while one is under way (default: `false`) | [Prepare the next merge ahead](review-and-merge.md#prepare-the-next-merge-ahead) |
 | `[dod]` `items`, `enforce`, `timeout_secs` | what every Done item has to meet | [Definition of Done](review-and-merge.md#definition-of-done) |
 | `[dod]` `max_running` | how many items this computer checks at the same time, of all boards together (default: no limit) | [Check Queue](review-and-merge.md#check-queue) |
 | `[dor]` `require_acceptance`, `require_points`, `require_description`, `require_dependencies_done`, `max_points`, `enforce` | what every Ready item has to have | [Definition of Ready](sprints.md#definition-of-ready-and-refinement) |

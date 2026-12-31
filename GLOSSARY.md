@@ -87,6 +87,10 @@ _Avoid_: Step (**Steps** are what a **Developer Agent** says), phase, gate
 A suggestion or limitation that a **Reviewer** or **Developer Agent** leaves on an item because it is worth handling later, but does not stand in the way of accepting the item. The human puts it into the Product Backlog as an item of its own or dismisses it. No work waits for that, so it is never **Your Turn**. In Chinese it is 遗留事项.
 _Avoid_: Suggestion, known issue, TODO
 
+**Fallback Reviewer**:
+The **Reviewer** of the kind that the settings name for the time in which the configured one is short of its quota: it has used 90% of it or more, or cannot work any more. The quota is looked up for every review, so nobody switches back. In Chinese it is 兜底审核者.
+_Avoid_: Backup agent, secondary reviewer, failover
+
 **Automatic Review**:
 The unattended cycle that checks an item in Review, has a **Reviewer** judge it and returns it for **Rework** a limited number of times. After an **Automatic Acceptance** it also returns an item that cannot be merged without a change. Acceptance is left to the human, unless the **Board** has **Automatic Acceptance**.
 _Avoid_: Autopilot, auto-accept
@@ -98,6 +102,10 @@ _Avoid_: Auto-merge, auto-done, autopilot
 **Merge Queue**:
 The accepted items of a **Board** that wait to be merged, in the order in which they were accepted, because the Board merges one item at a time. An item in it stays in Review, but it is not **Your Turn**: its **Finalizer** starts by itself when its turn comes. In Chinese it is 合并队列.
 _Avoid_: Merge train, merge lock, backlog of merges
+
+**Prepared Ahead**:
+Said of the next item in the **Merge Queue** if a **Finalizer** has merged and tested it on top of the item that is still being merged, in a checkout of its own. It only counts if the **Base Branch** becomes exactly what was tested; then nothing but the merge is left. Until that is known, it is no failure of the item if something goes wrong. In Chinese it is 提前准备.
+_Avoid_: Speculative merge, preparation (that is what makes a worktree ready), pre-merge
 
 **Start Queue**:
 The Ready items of a **Board** that a human wants done and whose agents start by themselves, each once everything it depends on is Done and merged into its **Base Branch**, and its **Machine** has room. If that is another one, it also has to be Online, and the item is dispatched to it. The human puts them there; the program never does. For an item without a Machine there may be a **Queue's Choice**. An item in it stays Ready, but it is not **Your Turn** unless its agent could not be started, which also takes it out of the queue. In Chinese it is 启动队列.

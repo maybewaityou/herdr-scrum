@@ -43,7 +43,12 @@ fn start(args: ReviewStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
-    let mut options = ReviewOptions::from_config(ctx.config, &board, args.agent);
+    // Arguments are for one kind of agent, so whoever gives some has chosen the configured one.
+    let mut options = if args.agent.is_none() && args.agent_args.is_empty() {
+        ReviewOptions::for_next(ctx.config, &board)
+    } else {
+        ReviewOptions::from_config(ctx.config, &board, args.agent)
+    };
     options.dry_run = args.dry_run;
     if !args.agent_args.is_empty() {
         options.agent_args = args.agent_args;
@@ -367,9 +372,12 @@ fn print_review(review: &ItemReview) {
         "  #{} {} · {} · {}",
         review.id,
         review.state.label(),
-        review.reviewer_agent,
+        review.reviewer(),
         review.requested_at
     );
+    if let Some(shortage) = &review.instead_of {
+        println!("     fallback: {}", shortage.message());
+    }
     if let Some(note) = &review.note {
         println!("     note: {note}");
     }

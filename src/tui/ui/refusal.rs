@@ -140,6 +140,8 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         StoreError::ItemNotCheckable { .. } | StoreError::CheckedElsewhere { .. } => return None,
         // `Refusal::MergeCancelled` says it.
         StoreError::LeftMergeQueue(_) => return None,
+        // The tab that merges the item looks again.
+        StoreError::PreparedOtherwise(_) => return None,
         // `Refusal::StartCancelled` says it.
         StoreError::LeftStartQueue(_) => return None,
         StoreError::BoardNotShared(key) => {

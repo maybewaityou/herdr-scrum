@@ -1244,8 +1244,8 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   Review and the human is notified. Reporting once more without a new commit does
   nothing. Outside of `worktree` mode, uncommitted changes count as new work.
 - `item show --json` → `auto_review` is `null` or an object with `step` (`checking`,
-  `asking` for a Reviewer, `reviewing`, `returning`, `accepting`, `approved` or
-  `stopped`), and when it stopped `stop_cause` (`no_new_commit`, `rework_limit`,
+  `asking` for a Reviewer, `reviewing`, `checking_quota`, `returning`, `accepting`,
+  `approved` or `stopped`), and when it stopped `stop_cause` (`no_new_commit`, `rework_limit`,
   `no_verdict`, `no_check_result`, `not_accepted`, `not_prepared` or `failed`) and `note`.
 - `item show --json` → `check_round` is `null` or an object with `state` (`pending`,
   `running`, `passed`, `failed`, or `cancelled` when the run was interrupted),
@@ -1399,6 +1399,18 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
   reviewer, it returns the item itself.
 - The token is never printed by `--json` and never appears in `item review
   show`; only the reviewer's prompt carries it.
+- <a id="fallback-reviewer"></a>With `[review] fallback_agent = "pi"`, that agent reviews while
+  Codex, the configured `agent`, has used 90% or more of its 5-hour or weekly quota or cannot
+  work any more. The quota is looked up for each review that starts, so `item review start`
+  without `--agent` and `--agent-arg` can take some seconds longer; with either of them, the
+  chosen agent reviews. An unknown quota changes nothing. If the quota runs out during an
+  automatic review (`auto_review.step` is `checking_quota` for a moment), the round is
+  cancelled and the fallback reviews the same commit, once and without the human.
+- A review in `item show --json` and `item review show --json` has `agent_kind`, `null` in some
+  old rounds, and `instead_of`: `null`, or for the fallback why the configured agent does not
+  review, with `agent_kind`, `used_up`, `used_percent`, `window_minutes` (300 or 10080) and
+  `resets_at`, the last three `null` if they are not known. The `review_requested` event says
+  it in words.
 - A pending review whose reviewer exits without a verdict is cancelled by
   `sync` / TUI reload after a short grace period. `item review cancel` clears
   it explicitly. After an approval that is about to be accepted automatically, it leaves
@@ -1423,6 +1435,7 @@ base_branch = "main"      # default: the main checkout's current branch
 [finalize]
 agent = "claude"          # unset: Done is immediate
 merge_args = ["--no-ff"]  # default; for the merge into the Base Branch
+prepare_ahead = false     # default; true tests the next item of the merge queue ahead
 ```
 
 `[finalize] base_branch` is the former name and still works; `[worktree]` wins if
@@ -1528,6 +1541,25 @@ change it. Items without a branch to merge (`shared` and `per-item` mode) do not
 - The history has `finalize_queued`, then `finalize_requested`, or `finalize_cancelled` with
   the reason. If the finalizer does not start at its turn, that is `finalize_failed`, or
   `auto_done_failed` if the item was accepted automatically.
+
+<a id="prepared-ahead"></a>With `[finalize] prepare_ahead = true`, the next item is prepared
+ahead: as soon as the first `item finalize test` of the current merge begins, a second finalizer
+merges and tests the next item on top of the commit of the current one, in a checkout of its own.
+
+- The round stays `queued`. Its `prepared_ahead` is `null` or has `state` (`starting`, `preparing`,
+  `ready` or `failed`), `after` (the key of the item that is merged first), `started_at`, `agent`
+  and `note`. In text it is `preparing ahead · S-1 is merged first`, `prepared ahead · waits until
+  S-1 is merged` or `could not be prepared ahead · counts once S-1 is merged`.
+- That finalizer calls the same commands with its own token. As long as the other item is not
+  merged, `finish` merges nothing and prints `<key> is prepared ahead; it is merged by itself once
+  S-1 is merged`, and `fail` is not a failure of the item yet. With `--json` both print the
+  `queued` round.
+- When the other item is merged and the Base Branch has nothing else that is new, a `ready` item is
+  merged at once without a test, a `failed` one fails, and a finalizer that is still at work goes on
+  and merges the item with `finish`. In every other case what was prepared is void and the item is
+  merged in the ordinary way. Its branch and worktree have not changed.
+- The history has `preparing_ahead`, then `prepared_ahead` or `prepare_ahead_failed`, and
+  `prepared_ahead_void` with the reason if it did not count.
 
 ### `sync`
 
@@ -1825,5 +1857,6 @@ TUI.
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
 | `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive or delete the board. |
 | `doctor` warns that something in `[keys]` has no effect | The board ignores that entry, and everything else in the file counts. Tell the user; change their keys only when they ask. |
+| `doctor` warns that `fallback_agent` has no effect, or that the quota is not known | Tell the user. Reviews go on with the configured `agent`. |
 | `doctor` warns that Git is too old | Tell the user to update Git. Until then, the [Base Branch](#hub-follow) of a board from another machine may not follow. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |

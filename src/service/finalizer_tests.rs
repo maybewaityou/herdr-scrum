@@ -13,7 +13,10 @@ use std::process::{Command, ExitStatus};
 use anyhow::{Context, anyhow};
 
 use super::auto_review::tab::Alive;
+use super::prepare_ahead;
+use crate::config::Config;
 use crate::domain::Board;
+use crate::herdr::Herdr;
 use crate::process;
 use crate::store::Store;
 
@@ -23,9 +26,12 @@ fn lock_name(test: i64) -> String {
 
 /// Run a test of the Finalizer that has the `token`, to its end. It has the input, the output and
 /// the directory of this process.
+///
+/// It is when the first one begins that the next item of the Merge Queue can be Prepared Ahead.
 pub fn run(
     store: &mut Store,
     board: &Board,
+    config: &Config,
     key: &str,
     token: &str,
     command: &[String],
@@ -36,6 +42,8 @@ pub fn run(
         .context("lock the test")?
         .ok_or_else(|| anyhow!("another process has the lock of this test"))?;
     store.begin_finalizer_test(test)?;
+    // The sandbox of the Finalizer may not allow that. Then it is up to the next sync.
+    let _ = prepare_ahead::prepare_next(store, &Herdr::new(), board, config);
     // `env` takes settings such as `RUST_TEST_THREADS=6` before the command, as a shell does.
     let status = process::status(Command::new("env").arg("--").args(command));
     // If this fails, the next sync finds that nobody has the lock.

@@ -5,19 +5,21 @@ use anyhow::{Context, anyhow};
 
 use crate::cli::{
     FinalizeCancelArgs, FinalizeCommand, FinalizeContinueArgs, FinalizeFailArgs,
-    FinalizeFinishArgs, FinalizeShowArgs, FinalizeStartArgs, FinalizeTestArgs,
+    FinalizeFinishArgs, FinalizePrepareArgs, FinalizeShowArgs, FinalizeStartArgs, FinalizeTestArgs,
 };
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::item::warn_left_open;
 use crate::commands::sync::print_notices;
 use crate::config::Config;
-use crate::domain::{AutoReviewStep, Board, ChosenAgent, ItemFinalize, ShownItem};
+use crate::domain::{
+    AutoReviewStep, Board, ChosenAgent, Item, ItemFinalize, MergeAhead, ShownItem,
+};
 use crate::herdr::Herdr;
 use crate::output;
 use crate::service::auto_review::fail_merge;
 use crate::service::{
     FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, close_workspace,
-    finalizer_tests, finish_finalize, merge_queue, queue, refresh_item_badges,
+    finalizer_tests, finish_finalize, merge_queue, prepare_ahead, queue, refresh_item_badges,
     refresh_workspace_summary, request_merge,
 };
 use crate::store::Store;
@@ -31,6 +33,7 @@ pub fn run(args: crate::cli::ItemFinalizeArgs, ctx: Ctx<'_>) -> anyhow::Result<(
         FinalizeCommand::Cancel(args) => cancel(args, ctx),
         FinalizeCommand::Show(args) => show(args, ctx),
         FinalizeCommand::Continue(args) => go_on(args, ctx),
+        FinalizeCommand::Prepare(args) => prepare(args, ctx),
     }
 }
 
@@ -138,15 +141,32 @@ fn go_on(args: FinalizeContinueArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
     let out = &mut output::stdout();
+    leave_worktree(&board);
     merge_queue::run_turn(&mut store, &board, ctx.config, &args.key, args.id, out)
+}
+
+/// What the tab of the next item in the Merge Queue runs that is Prepared Ahead.
+fn prepare(args: FinalizePrepareArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, ctx)?.board;
+    let out = &mut output::stdout();
+    leave_worktree(&board);
+    prepare_ahead::run(&mut store, &board, ctx.config, &args.key, args.id, out)
+}
+
+/// This may run in the worktree that is about to be removed.
+fn leave_worktree(board: &Board) {
+    if let Some(repo) = &board.repo_root {
+        let _ = std::env::set_current_dir(repo);
+    }
 }
 
 /// It prints nothing of its own and ends like the command, which could as well be run without it.
 fn test(args: FinalizeTestArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let command = &args.command;
-    let status = finalizer_tests::run(&mut store, &board, &args.key, &args.token, command)?;
+    let (key, token, command) = (&args.key, &args.token, &args.command);
+    let status = finalizer_tests::run(&mut store, &board, ctx.config, key, token, command)?;
     if status.success() {
         return Ok(());
     }
@@ -162,16 +182,19 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
 
-    // The finalizer runs this in the worktree that is about to be removed.
-    if let Some(repo) = &board.repo_root {
-        let _ = std::env::set_current_dir(repo);
+    let (token, note) = (&args.token, args.note.as_deref());
+    if let Some(ahead) = prepare_ahead::report_ready(&mut store, &board, &item, token, note)? {
+        let what = "is prepared ahead; it is merged by itself once";
+        return say_reported(&store, &item, &ahead, what, args.json);
     }
+
+    leave_worktree(&board);
     let finished = finish_finalize(
         &mut store,
         &board,
         &item,
-        &args.token,
-        args.note.as_deref(),
+        token,
+        note,
         &ctx.config.finalize_for(&board.slug).merge_args,
     );
     let herdr = Herdr::new();
@@ -214,6 +237,24 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Say what a Finalizer has reported that prepares an item ahead.
+fn say_reported(
+    store: &Store,
+    item: &Item,
+    ahead: &MergeAhead,
+    what: &str,
+    json: bool,
+) -> anyhow::Result<()> {
+    if json {
+        let round = store.finalize_by_id(ahead.finalize_id)?;
+        println!("{}", serde_json::to_string_pretty(&round)?);
+        return Ok(());
+    }
+    println!("{} {what} {} is merged", item.key, ahead.after);
+    println!("there is nothing left to do here");
+    Ok(())
+}
+
 /// This merge may be over, and the next item in the Merge Queue gets its turn. If the
 /// sandbox of the Finalizer keeps it from Herdr, that is up to the next sync.
 fn merge_next(store: &mut Store, herdr: &Herdr, board: &Board, config: &Config, json: bool) {
@@ -237,15 +278,21 @@ fn fail(args: FinalizeFailArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let item = store
         .get_item(board.id, &args.key)?
         .ok_or_else(|| anyhow!("item not found: {}", args.key))?;
+    let (token, note, needs_rework) = (&args.token, args.note.as_deref(), args.needs_rework);
+    let ahead = prepare_ahead::report_failed(&mut store, &board, &item, token, note, needs_rework)?;
+    if let Some(ahead) = ahead {
+        let what = "could not be prepared ahead; that only counts once";
+        return say_reported(&store, &item, &ahead, what, args.json);
+    }
     let failed = fail_merge(
         &mut store,
         &Herdr::new(),
         &board,
         ctx.config,
         &item,
-        &args.token,
-        args.note.as_deref(),
-        args.needs_rework,
+        token,
+        note,
+        needs_rework,
     )?;
     for warning in &failed.progress.warnings {
         eprintln!("warning: {warning}");
@@ -349,6 +396,16 @@ fn print_finalize(finalize: &ItemFinalize) {
     }
     if let Some(path) = &finalize.worktree_path {
         println!("     worktree: {path}");
+    }
+    if let Some(ahead) = finalize.waits_prepared() {
+        println!(
+            "     prepared by {} since {}",
+            ahead.agent.as_deref().unwrap_or("-"),
+            ahead.started_at
+        );
+        if let Some(note) = &ahead.note {
+            println!("     note: {note}");
+        }
     }
     if finalize.has_stopped() {
         println!("     note: {}", finalize.stopped_because());

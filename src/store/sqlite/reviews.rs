@@ -19,14 +19,16 @@ use super::turns::mark_own;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
     EntryVerdict, EventKind, FollowUp, FollowUpSource, Item, ItemReview, Message, ReviewState,
-    ReviewVerdict, ShownItem, Status, event_note,
+    ReviewVerdict, Shortage, ShownItem, Status, event_note,
 };
 
-const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, reviewer_pane, reviewer_workspace, \
+const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, agent_kind, instead_of_json, \
+                              reviewer_pane, reviewer_workspace, \
                               reviewer_tab, token, base_ref, head_ref, head_commit, \
                               requested_at, state, note, finished_at, dod_json, criteria_json";
 
-const REVIEW_COLUMNS_QUALIFIED: &str = "r.id, r.item_id, r.reviewer_agent, r.reviewer_pane, \
+const REVIEW_COLUMNS_QUALIFIED: &str = "r.id, r.item_id, r.reviewer_agent, r.agent_kind, \
+                                        r.instead_of_json, r.reviewer_pane, \
                                         r.reviewer_workspace, r.reviewer_tab, r.token, r.base_ref, \
                                         r.head_ref, r.head_commit, r.requested_at, r.state, \
                                         r.note, r.finished_at, r.dod_json, r.criteria_json";
@@ -39,6 +41,8 @@ pub struct NewReview<'a> {
     pub reviewer_agent: &'a str,
     /// Such as `claude`.
     pub agent_kind: &'a str,
+    /// Why it is the fallback, if it is.
+    pub instead_of: Option<&'a Shortage>,
     pub reviewer_pane: Option<&'a str>,
     pub reviewer_workspace: Option<&'a str>,
     pub reviewer_tab: Option<&'a str>,
@@ -207,10 +211,13 @@ fn latest_review(conn: &Connection, item_id: i64) -> Result<Option<ItemReview>, 
 
 fn map_review(row: &Row<'_>) -> rusqlite::Result<ItemReview> {
     let state: String = row.get("state")?;
+    let instead_of: Option<String> = row.get("instead_of_json")?;
     Ok(ItemReview {
         id: row.get("id")?,
         item_id: row.get("item_id")?,
         reviewer_agent: row.get("reviewer_agent")?,
+        agent_kind: row.get("agent_kind")?,
+        instead_of: instead_of.and_then(|json| serde_json::from_str(&json).ok()),
         reviewer_pane: row.get("reviewer_pane")?,
         reviewer_workspace: row.get("reviewer_workspace")?,
         reviewer_tab: row.get("reviewer_tab")?,
@@ -270,12 +277,13 @@ impl Store {
         leave_queue(&tx, item.id, event_note::UNQUEUED_BY_HUMAN)?;
 
         let now = now_rfc3339();
+        let instead_of = request.instead_of.map(serde_json::to_string).transpose()?;
         tx.execute(
             "INSERT INTO item_review
                (item_id, reviewer_agent, reviewer_pane, reviewer_workspace,
                 reviewer_tab, token, base_ref, head_ref, head_commit, requested_at, state,
-                herdr_socket, dod_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?11, ?12)",
+                herdr_socket, dod_json, agent_kind, instead_of_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?11, ?12, ?13, ?14)",
             params![
                 item.id,
                 request.reviewer_agent,
@@ -288,7 +296,9 @@ impl Store {
                 request.commit,
                 now,
                 this_server(),
-                EntryVerdicts::to_json(request.settled)?
+                EntryVerdicts::to_json(request.settled)?,
+                request.agent_kind,
+                instead_of
             ],
         )?;
         let review_id = tx.last_insert_rowid();
@@ -306,16 +316,15 @@ impl Store {
         } else {
             end_for_human(&tx, item.id)?;
         }
+        let note = match request.instead_of {
+            Some(shortage) => shortage.fallback(request.reviewer_agent, request.agent_kind),
+            None => Message::new(event_note::VERDICT, [request.reviewer_agent.to_string()]),
+        };
         tx.execute(
             "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note, payload_json)
              VALUES (?1, ?2, 'review_requested', 'review', 'review', ?3,
                      json_object('agent_kind', ?4))",
-            params![
-                item.id,
-                now,
-                format!("reviewer {}", request.reviewer_agent),
-                request.agent_kind
-            ],
+            params![item.id, now, note.to_string(), request.agent_kind],
         )?;
         tx.commit()?;
 
@@ -646,9 +655,9 @@ impl Store {
 
             let tx = self.write_tx()?;
             tx.execute(
-                "UPDATE item_review SET state = 'cancelled', note = 'reviewer exited', finished_at = ?1
+                "UPDATE item_review SET state = 'cancelled', note = ?3, finished_at = ?1
                  WHERE item_id = ?2 AND state = 'pending'",
-                params![now_text, item_id],
+                params![now_text, item_id, ItemReview::EXITED],
             )?;
             tx.execute(
                 "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note)
@@ -912,6 +921,7 @@ mod tests {
                 key: &item.key,
                 reviewer_agent: "scrum-s-1",
                 agent_kind: "claude",
+                instead_of: None,
                 reviewer_pane: Some("w11:p1"),
                 reviewer_workspace: Some("w11"),
                 reviewer_tab: None,
@@ -935,6 +945,7 @@ mod tests {
                 key: &item.key,
                 reviewer_agent: "review-s-1-2",
                 agent_kind: "claude",
+                instead_of: None,
                 reviewer_pane: Some("w11:p1"),
                 reviewer_workspace: Some("w11"),
                 reviewer_tab: None,
@@ -1092,6 +1103,7 @@ mod tests {
                 key: &item.key,
                 reviewer_agent: "review-s-1",
                 agent_kind: "claude",
+                instead_of: None,
                 reviewer_pane: None,
                 reviewer_workspace: None,
                 reviewer_tab: None,

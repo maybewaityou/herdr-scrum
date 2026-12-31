@@ -80,7 +80,7 @@ pub fn take_in(
             warnings.extend(move_branch(board, &item, repo, commit)?);
         }
     }
-    let (worktree, recreated) = ensure_worktree(board, &item, repo)?;
+    let (worktree, recreated) = ensure_worktree(store, board, &item, repo)?;
     warnings.extend(recreated);
     let setup = config.setup_for(&board.slug);
     let unprepared = make_ready(repo, &worktree, commit, &setup, &mut warnings)?;

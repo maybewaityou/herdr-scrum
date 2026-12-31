@@ -858,6 +858,14 @@ example uncommitted changes in the worktree or files in the main checkout that
 would be overwritten. Do not work around it; the item stays in Review for the
 human.
 
+Your brief may say that you prepare the item **ahead**: the item before it is still being
+merged. Then you work in a checkout made for that, on no branch, and merge the commit that the
+brief names instead of the Base Branch. Leave the item's own branch and worktree alone: the
+commits of the other item must not get there. `finish` and `fail` work the same. As long as the
+other item is not merged, `finish` only records that yours is ready; it is merged by itself later,
+and there is nothing left for you to do. A `fail` only counts once the other item is merged. If a
+command says that the item is not prepared ahead any more, stop there.
+
 Do not end your turn without `finish` or `fail`, except to ask the human a question or while
 an `item finalize test` runs.
 The board then tells them that you need them. After the answer go on as before: both
@@ -866,7 +874,8 @@ finalize or that the token does not match, the human went on without you. Then t
 nothing left to do; do not merge anything.
 
 Humans can inspect or bypass the gate. An item in the merge queue has the `state` `queued`
-and the number of items before it in `ahead`; it needs nobody, and its turn comes by itself:
+and the number of items before it in `ahead`; it needs nobody, and its turn comes by itself.
+With `prepared_ahead` it is already being tested on top of the item before it, which `after` names:
 
 ```bash
 herdr-scrum item finalize show S-12 --json

@@ -50,11 +50,13 @@ mod old_files;
 mod overview;
 pub mod planner;
 mod prepare;
+pub mod prepare_ahead;
 pub mod progress_back;
 #[cfg(test)]
 mod progress_tests;
 pub mod prompt;
 pub mod queue;
+pub mod quota;
 pub mod received;
 mod received_commits;
 pub mod received_rework;
@@ -89,6 +91,7 @@ mod unsaved;
 pub(crate) mod warnings;
 pub mod watch;
 mod wip_limits;
+mod workspaces;
 pub mod worktree;
 
 pub use arrived_reports::{

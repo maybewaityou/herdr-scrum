@@ -388,7 +388,7 @@ impl Store {
         )
     }
 
-    fn other_session(&self, query: &str, id: i64) -> Result<Option<String>, StoreError> {
+    pub(super) fn other_session(&self, query: &str, id: i64) -> Result<Option<String>, StoreError> {
         let session: Option<String> = self.conn.query_row(query, [id], |row| row.get(0))?;
         Ok(session.filter(|session| *session != this_server()))
     }

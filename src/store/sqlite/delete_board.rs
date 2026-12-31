@@ -22,6 +22,7 @@ pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("auto_review", ON_AN_ITEM),
     ("item_review", ON_AN_ITEM),
     ("finalizer_test", OF_A_MERGE),
+    ("merge_ahead", ON_AN_ITEM),
     ("item_finalize", ON_AN_ITEM),
     ("item_check", ON_AN_ITEM),
     ("hand_over", ON_AN_ITEM),
@@ -216,6 +217,10 @@ pub(super) mod tests {
                  INSERT INTO item_finalize (item_id, agent, token, requested_at, state)
                    SELECT id, 'merger', 'secret-merge', '', 'completed' FROM new_item;
                  INSERT INTO finalizer_test (finalize_id) VALUES (last_insert_rowid());
+                 INSERT INTO merge_ahead (item_id, finalize_id, after_id, started_from, built_on,
+                                          checkout, state, started_at, token)
+                   SELECT f.item_id, f.id, f.id, '', '', '', 'void', '', 'secret-ahead'
+                   FROM item_finalize f JOIN new_item ON new_item.id = f.item_id;
                  INSERT INTO item_review (item_id, reviewer_agent, token, requested_at, state)
                    SELECT id, 'reviewer', 'secret-review', '', 'approved' FROM new_item;
                  INSERT INTO auto_review (item_id, requested_at, step, review_id)

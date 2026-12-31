@@ -59,7 +59,8 @@ fn events(board: &Board, kind: &str) -> Vec<String> {
 /// Let the fake herdr list the agent `name` in `pane`, with the tokens of the pane.
 fn list_in(board: &Board, name: &str, pane: &str, status: &str) {
     let tokens = fs::read_to_string(herdr_state(board, "panes").join(pane)).expect("the pane");
-    let tokens: Value = serde_json::from_str(&format!("{{{tokens}}}")).expect("tokens");
+    let tokens = format!("{{{}}}", tokens.trim_start_matches(','));
+    let tokens: Value = serde_json::from_str(&tokens).expect("tokens");
     let agent = |name: &str, pane: &str, status: &str, tokens: Value| {
         serde_json::json!({
             "agent": "claude", "name": name, "pane_id": pane,

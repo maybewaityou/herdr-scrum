@@ -590,11 +590,7 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
-    pub(super) fn get_item_by_id(
-        &self,
-        board_id: i64,
-        id: i64,
-    ) -> Result<Option<Item>, StoreError> {
+    pub fn get_item_by_id(&self, board_id: i64, id: i64) -> Result<Option<Item>, StoreError> {
         Ok(self
             .conn
             .query_row(

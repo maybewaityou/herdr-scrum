@@ -14,6 +14,7 @@ use super::view::PromptPreview;
 use super::{App, KeyAction, Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{EventKind, Item, Message, QueuedStart, Status, short_commit};
 use crate::herdr::Herdr;
+use crate::service::quota;
 use crate::service::{
     DispatchOutcome, LeftOpen, MoveOptions, MoveOutcome, PassedOn, PreparationStep,
     PromptNotRecorded, PromptOutcome, Prompted, QueuedAgent, ReviewOptions, StartOptions,
@@ -460,6 +461,7 @@ impl App {
         self.view.start_form = Some(StartForm {
             item_keys: keys,
             agent_kind: agent.kind,
+            fallback: None,
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Start,
@@ -578,10 +580,11 @@ impl App {
         }
 
         let config = self.config.clone();
-        let agent_kind = config.review_for(&self.board.slug).agent;
+        let settings = config.review_for(&self.board.slug);
         self.view.start_form = Some(StartForm {
             item_keys: vec![key],
-            agent_kind,
+            fallback: quota::fallback_of(&settings).map(str::to_string),
+            agent_kind: settings.agent,
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Review,
@@ -888,8 +891,15 @@ impl App {
 
         self.mark_starting(&keys, SpawnKind::Review);
         let board = self.board.clone();
+        let config = self.config.clone();
+        let is_chosen = form.fallback.is_none();
         let mut report = self.worker_report(SpawnKind::Review);
         std::thread::spawn(move || {
+            // Only here: looking up a quota takes seconds.
+            let options = match is_chosen {
+                true => options,
+                false => ReviewOptions::for_next(&config, &board),
+            };
             for item in &items {
                 let store = Store::open_default().map_err(anyhow::Error::from);
                 let result =
@@ -2079,11 +2089,36 @@ mod tests {
     }
 
     #[test]
+    fn a_review_form_has_the_fallback_until_an_agent_is_chosen() {
+        let mut app = app_with_ready_items();
+        for status in [Status::InProgress, Status::Review] {
+            let moved = app.store.move_item(app.board.id, "S-1", status);
+            moved.expect("move");
+        }
+        load_all_items(&mut app);
+        let config = "[review]\nagent = \"codex\"\nfallback_agent = \"pi\"\n";
+        app.config = toml::from_str(config).expect("config");
+        app.select_item("S-1");
+        app.open_review_form();
+        let form = app.view.start_form.as_ref().expect("form");
+        assert_eq!(form.agent_kind, "codex");
+        assert_eq!(form.fallback.as_deref(), Some("pi"));
+
+        // Whoever picks an agent means it, even if it is the same.
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        let form = app.view.start_form.as_ref().expect("form");
+        assert_eq!(form.agent_kind, "codex");
+        assert_eq!(form.fallback, None);
+    }
+
+    #[test]
     fn start_form_picks_the_agent_from_a_dropdown() {
         let mut app = test_app();
         app.view.start_form = Some(StartForm {
             item_keys: vec!["S-1".to_string()],
             agent_kind: "claude".to_string(),
+            fallback: None,
             dry_run: false,
             field: StartField::Agent,
             mode: StartMode::Start,

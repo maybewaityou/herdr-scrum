@@ -92,6 +92,7 @@ fn start_review(app: &mut App, key: &str) {
             key,
             reviewer_agent: "reviewer",
             agent_kind: "claude",
+            instead_of: None,
             reviewer_pane: Some("w9:p9"),
             reviewer_workspace: None,
             reviewer_tab: None,
@@ -120,6 +121,7 @@ fn start_finalizer(app: &mut App, key: &str, queued: &ItemFinalize) {
             worktree_path: None,
             source_checkout: None,
             auto_review: None,
+            ahead: None,
         })
         .expect("start the Finalizer");
 }

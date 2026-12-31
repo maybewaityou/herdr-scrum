@@ -188,6 +188,7 @@ mod tests {
                 key: &self.key,
                 reviewer_agent: "reviewer",
                 agent_kind: "claude",
+                instead_of: None,
                 reviewer_pane: None,
                 reviewer_workspace: None,
                 reviewer_tab: None,
@@ -225,6 +226,7 @@ mod tests {
                 worktree_path: None,
                 source_checkout: None,
                 auto_review: None,
+                ahead: None,
             };
             self.store.start_finalize(finalize).expect("merge");
         }

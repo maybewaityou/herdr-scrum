@@ -160,7 +160,8 @@ fn remove(
         }
         let herdr = herdr_of(store, item)?;
         let place = path.to_string_lossy();
-        match remove_worktree(&herdr, board, Some(&place), Some(&branch), &mut Vec::new()) {
+        let (place, on) = (Some(&*place), Some(branch.as_str()));
+        match remove_worktree(store, &herdr, board, place, on, &mut Vec::new()) {
             Ok(Some(workspace)) => {
                 // At worst it stays open, without a directory.
                 let _ = close_workspace(&herdr, &workspace, Some(repo));

@@ -15,12 +15,13 @@ use super::test_support::*;
 use crate::domain::dispatch::{Dispatch, SavedProgress};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, AutoReview, AutoReviewStep, Away, BlockedBy, CfdPoint,
-    CheckRound, CheckState, Completion, DodCheckResult, DodItem, DodStatus, Enforce, EntryVerdict,
-    EventKind, FinalizeState, FollowUp, FollowUpState, GoalOutcome, GoalProgress, HubLink, HubStop,
-    Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, Message, OpenCheck, Presence, QueueChoice,
-    QueuedStart, ReviewStages, ReviewState, Rework, ReworkBy, ScrumEvent, Sprint, SprintProgress,
-    SprintSnapshot, SprintState, StageState, StartState, Status, Steps, StopCause, Value,
+    AGENT_CHECKING, AGENT_QUEUED, AheadState, AutoReview, AutoReviewStep, Away, BlockedBy,
+    CfdPoint, CheckRound, CheckState, Completion, DodCheckResult, DodItem, DodStatus, Enforce,
+    EntryVerdict, EventKind, FinalizeState, FollowUp, FollowUpState, GoalOutcome, GoalProgress,
+    HubLink, HubStop, Item, ItemEvent, ItemFinalize, ItemKind, ItemReview, Message, OpenCheck,
+    Presence, QueueChoice, QueuedStart, ReviewStages, ReviewState, Rework, ReworkBy, ScrumEvent,
+    Sprint, SprintProgress, SprintSnapshot, SprintState, StageState, StartState, Status, Steps,
+    StopCause, Value,
 };
 use crate::herdr::AGENT_KINDS;
 use crate::service::flow::Impediment;
@@ -113,6 +114,7 @@ fn change_overlay(overlay: &mut BoardView, view: &BoardView) {
     overlay.items = view.items.clone();
     overlay.now = view.now;
     overlay.hub = view.hub.clone();
+    overlay.cycle_times = view.cycle_times.clone();
     overlay.events = view.events.clone();
     overlay.agent_status = view.agent_status.clone();
     overlay.agent_kinds = view.agent_kinds.clone();
@@ -258,6 +260,8 @@ fn review(state: ReviewState) -> ItemReview {
     };
     ItemReview {
         reviewer_agent: "乙".to_string(),
+        agent_kind: None,
+        instead_of: None,
         note: text("缺少测试"),
         criteria: vec![
             verdict("会重试", true, None),
@@ -276,13 +280,29 @@ fn finalize(state: FinalizeState) -> ItemFinalize {
     }
 }
 
-/// Every place in the Merge Queue: some items ahead, none, and its turn.
-fn in_the_queue() -> [ItemFinalize; 3] {
+/// Every place in the Merge Queue: some items ahead, none, and its turn. The next one can also
+/// be Prepared Ahead.
+fn in_the_queue() -> [ItemFinalize; 7] {
     let starting = ItemFinalize {
         opened_at: text("2026-12-10 08:00"),
         ..queued_finalize(1, 0)
     };
-    [queued_finalize(1, 2), queued_finalize(1, 0), starting]
+    let prepared_ahead = |state| {
+        let mut round = prepared_ahead(1, state);
+        if let Some(prepared) = &mut round.prepared_ahead {
+            (prepared.agent, prepared.note) = (text("丙"), text("说明"));
+        }
+        round
+    };
+    [
+        queued_finalize(1, 2),
+        queued_finalize(1, 0),
+        starting,
+        prepared_ahead(AheadState::Starting),
+        prepared_ahead(AheadState::Preparing),
+        prepared_ahead(AheadState::Ready),
+        prepared_ahead(AheadState::Failed),
+    ]
 }
 
 /// Every place in the Start Queue: it waits for items, for a merge, for room, or is next, and its
@@ -626,6 +646,10 @@ fn items(screens: &mut Screens) {
             let_pass(view, minutes);
         });
     }
+    screens.item("done with a cycle time", |view| {
+        view.items[0].status = Status::Done;
+        view.cycle_times.insert(1, cycle(68));
+    });
     for by in [BlockedBy::Human, BlockedBy::Agent] {
         screens.item(format!("blocked by {}", by.as_str()), |view| {
             view.items[0].status = Status::Blocked;
@@ -898,6 +922,16 @@ fn items_in_review(screens: &mut Screens) {
             });
         }
     }
+    for minutes in [Some(300), Some(10_080), Some(60), None] {
+        in_review(format!("a fallback for {minutes:?}"), &|view| {
+            let round = ItemReview {
+                agent_kind: text("pi"),
+                instead_of: Some(shortage(minutes)),
+                ..review(ReviewState::Pending)
+            };
+            view.reviews.insert(1, round);
+        });
+    }
     for note in AutoReview::NOTES.iter().copied().map(filled) {
         for cause in [StopCause::Failed, StopCause::ReworkLimit] {
             in_review(format!("auto review {cause:?}: {note}"), &|view| {
@@ -1101,6 +1135,10 @@ fn forms(screens: &mut Screens) {
             form.item_keys = (1..=count).map(|id| format!("S-{id}")).collect();
         });
     }
+    screens.overlay(Modal::StartForm, "a review with a fallback", |view| {
+        let form = view.start_form.as_mut().unwrap();
+        (form.mode, form.fallback) = (StartMode::Review, text("pi"));
+    });
     // What Enter does depends on the field.
     for field in [NewItemField::Kind, NewItemField::Create] {
         screens.overlay(Modal::NewItem, &format!("{field:?}"), |view| {
@@ -1313,7 +1351,7 @@ fn dialogs(screens: &mut Screens) {
         prompt.wrote = text("docs/review/1.md");
     });
     for confirms in [false, true] {
-        let [queued, _, starting_merge] = in_the_queue();
+        let [queued, _, starting_merge, .., ready, _] = in_the_queue();
         let [waits, .., starts] = waiting_to_start();
         let [waits_there, ..] = waiting_for_another_machine();
         let [waits_for_any, _, starts_chosen, ..] = waiting_for_a_chosen_machine();
@@ -1322,6 +1360,7 @@ fn dialogs(screens: &mut Screens) {
             ("a review", Round::Review(review(ReviewState::Pending))),
             ("a merge", Round::Merge(finalize(FinalizeState::Pending))),
             ("a wait", Round::Merge(queued)),
+            ("a wait of what is ready", Round::Merge(ready)),
             ("a start", Round::Merge(starting_merge)),
             ("a wait to start", Round::Start(waits)),
             ("the start of an agent", Round::Start(starts)),

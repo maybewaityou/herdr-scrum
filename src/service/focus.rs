@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::boot::waiting_agent;
 use super::sessions::has_ended;
 use super::start::{item_label, worktree_branch};
+use super::workspaces::{OPENING_LIMIT, hold_workspaces, repository_workspace};
 use crate::config::session_name;
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
@@ -17,10 +18,9 @@ use crate::herdr::{Herdr, WorktreeEntry};
 use crate::store::{Store, StoreError};
 
 /// A Board Copy of another Machine's board, as this computer shows it.
-#[derive(Clone, Copy)]
 pub struct CopyHere<'a> {
     /// The database of this computer.
-    pub local: &'a Store,
+    pub local: &'a mut Store,
     /// The Joined Board whose copy is on the screen.
     pub joined: &'a JoinedBoard,
 }
@@ -99,6 +99,9 @@ pub enum FocusError {
 
     #[error(transparent)]
     Herdr(#[from] HerdrError),
+
+    #[error("{0:#}")]
+    Other(#[from] anyhow::Error),
 }
 
 impl From<Nowhere> for FocusError {
@@ -288,11 +291,11 @@ fn away(item: &Item, dispatch: Dispatch) -> Nowhere {
 /// With `copy`, `store` is the Board Copy of another Machine's board, and `copy` says what
 /// this computer has of the Joined Board.
 pub fn focus_item(
-    store: &Store,
+    store: &mut Store,
     herdr: &Herdr,
     board: &Board,
     key: &str,
-    copy: Option<&CopyHere<'_>>,
+    copy: Option<CopyHere<'_>>,
 ) -> Result<Focused, FocusError> {
     let item = store
         .get_item(board.id, key)?
@@ -300,7 +303,8 @@ pub fn focus_item(
     if let Some(copy) = copy {
         return focus_on_copy(store, herdr, &item, copy);
     }
-    focus_here(store, herdr, board, &item, Seat::of(store, &item)?)
+    let seat = Seat::of(store, &item)?;
+    focus_here(store, herdr, board, &item, seat)
 }
 
 /// Focus from a Board Copy. Everything that happened here is either on another Machine, whose
@@ -309,7 +313,7 @@ fn focus_on_copy(
     store: &Store,
     herdr: &Herdr,
     item: &Item,
-    copy: &CopyHere<'_>,
+    copy: CopyHere<'_>,
 ) -> Result<Focused, FocusError> {
     let main_machine = copy.joined.main_machine.clone();
     let waiting = item.agent_wait().map(|wait| wait.role);
@@ -373,7 +377,7 @@ fn focus_on_copy(
 
 /// Focus on what is recorded in `store`, which is this computer's board.
 fn focus_here(
-    store: &Store,
+    store: &mut Store,
     herdr: &Herdr,
     board: &Board,
     item: &Item,
@@ -437,7 +441,7 @@ fn focus_here(
             return focused(Place::Workspace(workspace.clone()));
         }
         if let Some(repo) = &board.repo_root {
-            herdr.worktree_open(Path::new(repo), &worktree.path, &item_label(item), true)?;
+            reopen(store, herdr, board, item, Path::new(repo), &worktree.path)?;
             return focused(Place::Worktree(worktree.path.clone()));
         }
     }
@@ -447,6 +451,22 @@ fn focus_here(
         return Err(Nowhere::SessionEnded { key, session }.into());
     }
     Err(nowhere(store, item, &seat)?.into())
+}
+
+/// Open the workspace of an item's worktree again, and take the human there.
+fn reopen(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    repo: &Path,
+    path: &str,
+) -> anyhow::Result<()> {
+    let _opening = hold_workspaces(store, OPENING_LIMIT)?;
+    let listed = herdr.worktree_list(repo)?;
+    let place = repository_workspace(store, herdr, board, repo, &listed)?;
+    herdr.worktree_open(place.parent(repo), path, &item_label(item), true)?;
+    Ok(())
 }
 
 /// `false` when what should have the focus no longer exists.
@@ -600,9 +620,9 @@ mod tests {
             (store, board)
         }
 
-        fn here(&self) -> CopyHere<'_> {
+        fn here(&mut self) -> CopyHere<'_> {
             CopyHere {
-                local: &self.mini,
+                local: &mut self.mini,
                 joined: &self.joined,
             }
         }
@@ -744,6 +764,7 @@ case "$1 $2" in
       {workspaces}) echo '{{"result":{{}}}}' ;;
       *) echo '{{"error":{{"code":"workspace_not_found","message":"workspace $3 not found"}}}}' >&2; exit 1 ;;
     esac ;;
+  "workspace list") echo '{{"result":{{"workspaces":[]}}}}' ;;
   "worktree list") cat '{worktrees_path}' ;;
   "worktree open") echo '{{"result":{{}}}}' ;;
   *) echo '{{"error":{{"code":"unexpected","message":"unexpected $*"}}}}' >&2; exit 1 ;;
@@ -797,11 +818,11 @@ esac
                 "mini-dev",
             )
             .expect("link here");
-        let (copy, board) = pair.copy();
-        let here = pair.here();
+        let (mut copy, board) = pair.copy();
 
         let (fake, herdr) = FakeHerdr::new(&["mini-dev"], &["w2:t1"], &["w2"], "");
-        let focused = focus_item(&copy, &herdr, &board, &key, Some(&here)).expect("focus");
+        let focused =
+            focus_item(&mut copy, &herdr, &board, &key, Some(pair.here())).expect("focus");
         assert_eq!(
             focused,
             Focused {
@@ -813,24 +834,27 @@ esac
 
         // The agent has exited, so the tab is next.
         let (_fake, herdr) = FakeHerdr::new(&[], &["w2:t1"], &["w2"], "");
-        let focused = focus_item(&copy, &herdr, &board, &key, Some(&here)).expect("focus tab");
+        let focused =
+            focus_item(&mut copy, &herdr, &board, &key, Some(pair.here())).expect("focus tab");
         assert_eq!(focused.place, Place::Tab("w2:t1".to_string()));
 
         // Then its workspace.
         let (_fake, herdr) = FakeHerdr::new(&[], &[], &["w2"], "");
-        let focused =
-            focus_item(&copy, &herdr, &board, &key, Some(&here)).expect("focus workspace");
+        let focused = focus_item(&mut copy, &herdr, &board, &key, Some(pair.here()))
+            .expect("focus workspace");
         assert_eq!(focused.place, Place::Workspace("w2".to_string()));
 
         // Then the worktree, which is opened again.
         let branch = start_of(&key).branch;
         let worktrees = format!(
-            r#"{{"result":{{"type":"worktree_list","worktrees":[
+            r#"{{"result":{{"type":"worktree_list",
+                "source":{{"source_workspace_id":"w1"}},"worktrees":[
                 {{"path":"/tmp/wt","branch":"{branch}","open_workspace_id":null,
                   "is_linked_worktree":true,"is_prunable":false}}]}}}}"#
         );
         let (fake, herdr) = FakeHerdr::new(&[], &[], &[], &worktrees);
-        let focused = focus_item(&copy, &herdr, &board, &key, Some(&here)).expect("focus worktree");
+        let focused =
+            focus_item(&mut copy, &herdr, &board, &key, Some(pair.here())).expect("focus worktree");
         assert_eq!(focused.place, Place::Worktree("/tmp/wt".to_string()));
         let last = fake.calls().pop().expect("a call");
         assert!(last.starts_with("worktree open "), "{last}");
@@ -858,14 +882,14 @@ esac
                 "main-dev",
             )
             .expect("start on mac");
-        let (copy, board) = pair.copy();
-        let here = pair.here();
+        let (mut copy, board) = pair.copy();
 
         // Here they exist too: mini's Herdr would answer `agent focus main-dev`, `tab focus
         // w1:t1` and `workspace focus w1` with success.
         let (fake, herdr) = FakeHerdr::new(&["main-dev"], &["w1:t1"], &["w1"], "");
-        let refused =
-            nowhere(focus_item(&copy, &herdr, &board, &key, Some(&here)).expect_err("nowhere"));
+        let refused = nowhere(
+            focus_item(&mut copy, &herdr, &board, &key, Some(pair.here())).expect_err("nowhere"),
+        );
         assert_eq!(
             refused,
             Nowhere::AtMachine {
@@ -902,6 +926,7 @@ esac
                 key: &review_key,
                 reviewer_agent: "review-dev",
                 agent_kind: "claude",
+                instead_of: None,
                 reviewer_pane: Some("w5:p1"),
                 reviewer_workspace: Some("w5"),
                 reviewer_tab: Some("w5:t1"),
@@ -943,11 +968,11 @@ esac
                 worktree_path: None,
                 source_checkout: None,
                 auto_review: None,
+                ahead: None,
             })
             .expect("finalizer");
 
-        let (copy, board) = pair.copy();
-        let here = pair.here();
+        let (mut copy, board) = pair.copy();
         let (fake, herdr) = FakeHerdr::new(
             &["review-dev", "final-dev"],
             &["w5:t1", "w6:t1"],
@@ -955,8 +980,9 @@ esac
             "",
         );
         for (key, agent) in [(&review_key, "review-dev"), (&finalize_key, "final-dev")] {
-            let refused =
-                nowhere(focus_item(&copy, &herdr, &board, key, Some(&here)).expect_err("nowhere"));
+            let refused = nowhere(
+                focus_item(&mut copy, &herdr, &board, key, Some(pair.here())).expect_err("nowhere"),
+            );
             assert_eq!(
                 refused,
                 Nowhere::AtMachine {
@@ -981,12 +1007,12 @@ esac
             .expect("started");
         let starting_key = ready_item(&mut pair.mac, pair.mac_board.id, "starting");
         dispatch(&mut pair.mac, pair.mac_board.id, &starting_key, "air");
-        let (copy, board) = pair.copy();
-        let here = pair.here();
+        let (mut copy, board) = pair.copy();
         let (fake, herdr) = FakeHerdr::new(&["air-dev"], &["w1:t1"], &["w1"], "");
 
-        let refused =
-            nowhere(focus_item(&copy, &herdr, &board, &away_key, Some(&here)).expect_err("away"));
+        let refused = nowhere(
+            focus_item(&mut copy, &herdr, &board, &away_key, Some(pair.here())).expect_err("away"),
+        );
         assert_eq!(
             refused,
             Nowhere::AtMachine {
@@ -996,7 +1022,8 @@ esac
             }
         );
         let refused = nowhere(
-            focus_item(&copy, &herdr, &board, &starting_key, Some(&here)).expect_err("on its way"),
+            focus_item(&mut copy, &herdr, &board, &starting_key, Some(pair.here()))
+                .expect_err("on its way"),
         );
         assert_eq!(
             refused,
@@ -1015,11 +1042,11 @@ esac
         let key = ready_item(&mut pair.mac, pair.mac_board.id, "coming");
         let dispatch = dispatch(&mut pair.mac, pair.mac_board.id, &key, "mini");
         receive(&mut pair.mini, &pair.joined, &dispatch, &key);
-        let (copy, board) = pair.copy();
-        let here = pair.here();
+        let (mut copy, board) = pair.copy();
         let (fake, herdr) = FakeHerdr::new(&[], &[], &[], "");
-        let refused =
-            nowhere(focus_item(&copy, &herdr, &board, &key, Some(&here)).expect_err("on its way"));
+        let refused = nowhere(
+            focus_item(&mut copy, &herdr, &board, &key, Some(pair.here())).expect_err("on its way"),
+        );
         assert_eq!(
             refused,
             Nowhere::OnItsWay {

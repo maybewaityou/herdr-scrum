@@ -946,6 +946,9 @@ pub struct StartConfig {
 /// `max_rework` times in a row at most. With both, no human sees an item between
 /// its Completion Report and its Base Branch (ADR 0003).
 ///
+/// `fallback_agent` reviews instead of `agent` while that has too little of its quota
+/// left. Nobody records that: the quota is looked up for every Reviewer that starts.
+///
 /// Every field is optional so `[boards.<slug>.review]` can override single
 /// settings; [`Config::review_for`] resolves the defaults.
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -954,6 +957,8 @@ pub struct ReviewConfig {
     /// Herdr agent kind pre-selected by the TUI review form and
     /// `item review start`.
     pub agent: Option<String>,
+    /// Default none.
+    pub fallback_agent: Option<String>,
     /// Default `false`.
     pub auto: Option<bool>,
     /// Default 2; with 0, Automatic Review never returns an item.
@@ -969,6 +974,9 @@ pub struct ReviewSettings {
     /// then `claude`. An explicit `--agent` on the CLI or the TUI dropdown
     /// overrides it.
     pub agent: String,
+    /// Who reviews while `agent` has too little of its quota left. An empty string in
+    /// `[boards.<slug>.review]` turns that off for the board.
+    pub fallback_agent: Option<String>,
     /// Whether Automatic Review judges what is reported.
     pub auto: bool,
     /// How often in a row Automatic Review may return an item for Rework.
@@ -1035,6 +1043,9 @@ pub struct FinalizeConfig {
     pub base_branch: Option<String>,
     /// Arguments for the `git merge` into the base branch. Default: `["--no-ff"]`.
     pub merge_args: Option<Vec<String>>,
+    /// Whether the next item of the Merge Queue is Prepared Ahead: merged and tested on top of
+    /// the one that is still being merged. Default: `false`.
+    pub prepare_ahead: Option<bool>,
 }
 
 /// The finalize policy in effect for one board.
@@ -1046,6 +1057,7 @@ pub struct FinalizeSettings {
     /// means the source checkout's current one.
     pub base_branch: Option<String>,
     pub merge_args: Vec<String>,
+    pub prepare_ahead: bool,
 }
 
 /// A setting with surrounding blanks removed; blank counts as unset.
@@ -1472,6 +1484,11 @@ impl Config {
             )
             .or_else(|| self.default_agent_kind.clone())
             .unwrap_or_else(|| "claude".to_string()),
+            fallback_agent: non_blank(
+                board
+                    .and_then(|board| board.fallback_agent.as_ref())
+                    .or(self.review.fallback_agent.as_ref()),
+            ),
             auto: board
                 .and_then(|board| board.auto)
                 .or(self.review.auto)
@@ -1503,6 +1520,10 @@ impl Config {
                 .or_else(|| self.finalize.merge_args.clone())
                 .filter(|args| !args.is_empty())
                 .unwrap_or_else(|| vec!["--no-ff".to_string()]),
+            prepare_ahead: board
+                .and_then(|board| board.prepare_ahead)
+                .or(self.finalize.prepare_ahead)
+                .unwrap_or(false),
         }
     }
 
@@ -2498,12 +2519,14 @@ mod tests {
             agent = "claude"
             base_branch = "main"
             merge_args = ["--no-ff", "--log"]
+            prepare_ahead = true
 
             [boards.docs.review]
             auto_done = false
 
             [boards.docs.finalize]
             merge_args = ["--ff-only"]
+            prepare_ahead = false
 
             [boards.quiet.review]
             agent = "pi"
@@ -2521,6 +2544,7 @@ mod tests {
         assert_eq!(docs.agent.as_deref(), Some("claude"));
         assert_eq!(docs.base_branch.as_deref(), Some("main"));
         assert_eq!(docs.merge_args, vec!["--ff-only"]);
+        assert!(!docs.prepare_ahead, "a board can turn it off again");
 
         let quiet = config.review_for("quiet");
         assert_eq!(quiet.agent, "pi");
@@ -2532,6 +2556,7 @@ mod tests {
         let other = config.finalize_for("other");
         assert_eq!(other.agent.as_deref(), Some("claude"));
         assert_eq!(other.merge_args, vec!["--no-ff", "--log"]);
+        assert!(other.prepare_ahead);
     }
 
     #[test]
@@ -2551,6 +2576,7 @@ mod tests {
         assert!(defaults.agent.is_none());
         assert!(defaults.base_branch.is_none());
         assert_eq!(defaults.merge_args, vec!["--no-ff"]);
+        assert!(!defaults.prepare_ahead);
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
@@ -2665,6 +2691,26 @@ mod tests {
         std::fs::write(&path, "[review]\nagent = \"  codex  \"\n").expect("write");
         let config = Config::load_from(&path).expect("config");
         assert_eq!(config.review_for("any").agent, "codex");
+    }
+
+    #[test]
+    fn a_board_can_have_its_own_fallback_for_the_reviewer_or_none() {
+        assert_eq!(Config::default().review_for("any").fallback_agent, None);
+        let config: Config = toml::from_str(
+            "[review]\nagent = \"codex\"\nfallback_agent = \" pi \"\n\
+             [boards.docs.review]\nfallback_agent = \"claude\"\n\
+             [boards.careful.review]\nfallback_agent = \"\"\n",
+        )
+        .expect("config");
+        for (slug, fallback) in [
+            ("any", Some("pi")),
+            ("docs", Some("claude")),
+            ("careful", None),
+        ] {
+            let review = config.review_for(slug);
+            assert_eq!(review.agent, "codex");
+            assert_eq!(review.fallback_agent.as_deref(), fallback, "{slug}");
+        }
     }
 
     #[test]

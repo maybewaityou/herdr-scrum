@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, succeeded};
-use crate::common::{end_session, git};
+use crate::common::{end_session, git, open_workspace, track_workspaces};
 use crate::test_hub::TestHub;
 
 pub const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
@@ -26,7 +26,8 @@ pub struct Queue {
 impl Queue {
     pub fn new(items: usize, config: &str) -> Self {
         let board = Board::with_an_item(&format!("{config}{WORKTREE}"));
-        fs::create_dir_all(state(&board).join("checkouts")).expect("checkouts");
+        track_workspaces(&board.log);
+        open_workspace(&board.herdr, &board.log, &board.project, "demo");
         for at in 2..=items {
             board.ok(&["item", "new", &format!("item {at}")]);
             board.ok(&["item", "move", &format!("S-{at}"), "ready"]);
@@ -749,7 +750,7 @@ fn worktrees_are_created_one_at_a_time_whoever_starts_the_items() {
     for start in starts {
         succeeded(start.wait_with_output().expect("wait"));
     }
-    let created = fs::read_dir(queue.state().join("checkouts")).expect("checkouts");
+    let created = fs::read_dir(queue.state().join("wt")).expect("worktrees");
     let created = created.count();
     assert_eq!(queue.started().len(), created);
     assert!((2..=4).contains(&created), "{created}");

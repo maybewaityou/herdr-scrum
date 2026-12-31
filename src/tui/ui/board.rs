@@ -14,7 +14,7 @@ use super::boards::work_elsewhere;
 use super::details::format_timestamp;
 use super::glide::{GlidingCard, mark_landed, take_gliding};
 use super::help::key_label;
-use super::i18n::{agent_status_label, fill, lasted_label, tr, translate};
+use super::i18n::{agent_status_label, cycle_label, fill, lasted_label, tr, translate};
 use super::joined::{joined_label, joined_problem};
 use super::machines::{chosen_on_card, machine_color, machine_on_card, offline_machines};
 use super::marks::{GOAL, MACHINE, MARKED, NEEDS_YOU, WAITS, agent_mark, difficulty_mark};
@@ -26,9 +26,9 @@ use super::wrap::{clamped_hanging, clamped_parts, hanging, wrapped};
 use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, CheckRound, CheckState, Completion, FinalizeState,
-    Item, ItemFinalize, ProgressBar, QueuedStart, ReviewState, SharedBoard, Sprint, SprintProgress,
-    SprintState, Status,
+    AGENT_CHECKING, AGENT_QUEUED, AgentStatus, AheadState, CheckRound, CheckState, Completion,
+    FinalizeState, Item, ItemFinalize, PreparedAhead, ProgressBar, QueuedStart, ReviewState,
+    SharedBoard, Sprint, SprintProgress, SprintState, Status,
 };
 use crate::tui::app::{
     BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
@@ -870,7 +870,7 @@ fn card_changes(
 }
 
 /// The first line of a card: its key, its marks, its points and priority, and for how
-/// long its current step has gone on.
+/// long its current step has gone on, or how long a Done item took in all.
 fn card_heading(
     view: &BoardView,
     item: &Item,
@@ -904,10 +904,26 @@ fn card_heading(
             (format!(" {bare_points}·"), time("·")),
         ]
     };
-    let time = view.lasted(item).map(lasted_label);
-    let timed = time.iter().flat_map(|time| forms(Some(time)));
+    // A Done item shows its whole cycle time, which no longer changes: with two units
+    // while there is room, then with the largest one only. Other cards show the time of
+    // their current step.
+    let timed: Vec<_> = match view.cycle_time(item) {
+        Some(cycle) => {
+            let full = cycle_label(cycle.minutes(), false);
+            let short = cycle_label(cycle.minutes(), true);
+            let short = (short != full).then(|| forms(Some(&short)));
+            let full = forms(Some(&full));
+            full.into_iter()
+                .chain(short.into_iter().flatten())
+                .collect()
+        }
+        None => {
+            let time = view.lasted(item).map(lasted_label);
+            time.iter().flat_map(|time| forms(Some(time))).collect()
+        }
+    };
     let only_priority = (" ".to_string(), String::new());
-    let meta = timed.chain(forms(None)).chain([only_priority]);
+    let meta = timed.into_iter().chain(forms(None)).chain([only_priority]);
     // Nobody has to look for what is urgent among items that are finished with.
     let is_over =
         item.archived_at.is_some() || matches!(item.status, Status::Done | Status::Cancelled);
@@ -1072,7 +1088,9 @@ fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, St
             _ => tr(round.label()).to_string(),
         };
         let color = match round.state {
-            FinalizeState::Queued if !round.is_starting() => muted_text(),
+            FinalizeState::Queued if !round.is_starting() && !is_prepared_now(round) => {
+                muted_text()
+            }
             _ => yellow(),
         };
         states.push(("", text, color));
@@ -1275,12 +1293,44 @@ fn merge_label(round: &ItemFinalize) -> String {
     merge_queue_label(round, usize::MAX)
 }
 
+/// Whether a Finalizer is at work for an item in the Merge Queue, although it is not its turn.
+fn is_prepared_now(round: &ItemFinalize) -> bool {
+    let prepared = round.waits_prepared().map(|prepared| prepared.state);
+    matches!(prepared, Some(AheadState::Starting | AheadState::Preparing))
+}
+
+/// [`PreparedAhead::standing`] in as many words as fit into `room` cells.
+fn prepared_ahead_label(prepared: &PreparedAhead, room: usize) -> String {
+    let after = [prepared.after.as_str()];
+    let forms = match prepared.state {
+        AheadState::Ready => [
+            fill("prepared ahead · waits for {}", &after),
+            fill("prepared · after {}", &after),
+            tr("prepared").to_string(),
+        ],
+        AheadState::Failed => [
+            fill("prepare failed · after {}", &after),
+            fill("prepare failed · {}", &after),
+            tr("prepare failed").to_string(),
+        ],
+        _ => [
+            fill("preparing ahead · after {}", &after),
+            fill("preparing ahead · {}", &after),
+            tr("preparing ahead").to_string(),
+        ],
+    };
+    fitting_form(room, forms)
+}
+
 /// What a Merge Queue card says in a column with `room` cells behind its indent: the
 /// full label if it fits, then shorter forms, such as `merge · 2 ahead` and `merge +2`
 /// (in Chinese `合并 · 前面 2 项` and `合并 +2`). No form cuts the number of items ahead.
 fn merge_queue_label(round: &ItemFinalize, room: usize) -> String {
     if round.is_starting() {
         return tr(round.label()).to_string();
+    }
+    if let Some(prepared) = round.waits_prepared() {
+        return prepared_ahead_label(prepared, room);
     }
     match round.ahead {
         Some(0) => fitting_form(
@@ -3010,6 +3060,68 @@ pub(super) mod tests {
         TEST_LOCALE.set(None);
     }
 
+    /// A card has 22 columns for it in a window that is 170 wide.
+    #[test]
+    fn a_card_says_how_far_its_item_is_prepared_ahead() {
+        let forms = |state| {
+            let round = prepared_ahead(1, state);
+            [60, 22, 15].map(|room| merge_queue_label(&round, room))
+        };
+        for (locale, state, expected) in [
+            (
+                Locale::En,
+                AheadState::Preparing,
+                [
+                    "preparing ahead · after S-9",
+                    "preparing ahead · S-9",
+                    "preparing ahead",
+                ],
+            ),
+            (
+                Locale::En,
+                AheadState::Ready,
+                [
+                    "prepared ahead · waits for S-9",
+                    "prepared · after S-9",
+                    "prepared",
+                ],
+            ),
+            (
+                Locale::En,
+                AheadState::Failed,
+                [
+                    "prepare failed · after S-9",
+                    "prepare failed · S-9",
+                    "prepare failed",
+                ],
+            ),
+            (
+                Locale::Zh,
+                AheadState::Preparing,
+                [
+                    "提前准备 · 前一项 S-9",
+                    "提前准备 · 前一项 S-9",
+                    "提前准备 · S-9",
+                ],
+            ),
+            (
+                Locale::Zh,
+                AheadState::Ready,
+                ["已提前准备好 · 等 S-9", "已提前准备好 · 等 S-9", "已准备好"],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            assert_eq!(forms(state), expected);
+        }
+        TEST_LOCALE.set(None);
+        // Once it is its turn, nobody prepares it any more.
+        let starting = ItemFinalize {
+            opened_at: Some("2026-12-10T00:00:00Z".to_string()),
+            ..prepared_ahead(1, AheadState::Ready)
+        };
+        assert_eq!(merge_queue_label(&starting, 60), starting.label());
+    }
+
     #[test]
     fn a_merge_queue_label_gets_shorter_and_never_cuts_a_number() {
         let mut view = sample_view();
@@ -3787,6 +3899,10 @@ pub(super) mod tests {
             (AutoReviewStep::Checking, None),
             (AutoReviewStep::Asking, Some("    starting a Reviewer")),
             (AutoReviewStep::Reviewing, None),
+            (
+                AutoReviewStep::CheckingQuota,
+                Some("    checking the quota"),
+            ),
             (AutoReviewStep::Returning, Some("    returning for Rework")),
             (AutoReviewStep::Accepting, Some("    accepting")),
             (AutoReviewStep::Approved, None),
@@ -4699,6 +4815,145 @@ pub(super) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_done_card_says_how_long_it_took() {
+        let mut view = two_cards();
+        view.items[0].status = Status::Done;
+        for (minutes, english, chinese) in [
+            (0, "<1m", "<1分钟"),
+            (1, "1m", "1分钟"),
+            (45, "45m", "45分钟"),
+            (59, "59m", "59分钟"),
+            (60, "1h", "1小时"),
+            (68, "1h8m", "1小时8分钟"),
+            (24 * 60 - 1, "23h59m", "23小时59分钟"),
+            (24 * 60, "1d", "1天"),
+            (2 * 24 * 60 + 3 * 60, "2d3h", "2天3小时"),
+            (2 * 24 * 60 + 3 * 60 + 55, "2d3h", "2天3小时"),
+            (100 * 24 * 60, "100d", "100天"),
+        ] {
+            view.cycle_times.insert(1, cycle(minutes));
+            TEST_LOCALE.set(Some(Locale::En));
+            assert_eq!(
+                heading(&view, 40),
+                format!("  S-5 ◎  5pt · P1 · {english}"),
+                "{minutes} minutes in English"
+            );
+            TEST_LOCALE.set(Some(Locale::Zh));
+            assert_eq!(
+                heading(&view, 40),
+                format!("  S-5 ◎  5点 · P1 · {chinese}"),
+                "{minutes} minutes in Chinese"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_done_item_that_was_working_shows_its_cycle_time() {
+        let mut view = two_cards();
+        view.cycle_times.insert(1, cycle(68));
+        // In Progress shows the time of its current step, not its cycle time.
+        let_pass(&mut view, 12);
+        TEST_LOCALE.set(Some(Locale::En));
+        assert_eq!(heading(&view, 40), "  S-5 ◎  5pt · P1 · 12m");
+        view.status_since.clear();
+
+        // Cancelled and archived items have none, and neither has a Done item that
+        // was never In Progress.
+        view.items[0].status = Status::Cancelled;
+        assert_eq!(heading(&view, 40), "  S-5 ◎  5pt · P1");
+        view.items[0].status = Status::Done;
+        view.items[0].archived_at = Some("2026-12-26T12:00:00Z".to_string());
+        assert_eq!(heading(&view, 40), "  S-5 ◎  5pt · P1");
+        view.items[0].archived_at = None;
+        view.cycle_times.clear();
+        assert_eq!(heading(&view, 40), "  S-5 ◎  5pt · P1");
+
+        // The cycle time does not move when the clock goes on.
+        view.cycle_times.insert(1, cycle(68));
+        view.items[1].status = Status::Done;
+        let before = heading(&view, 40);
+        assert!(!view.advance_to(view.now + SignedDuration::from_hours(1)));
+        assert_eq!(heading(&view, 40), before);
+    }
+
+    #[test]
+    fn a_done_card_shortens_its_cycle_time_before_leaving_it_out() {
+        let check = |locale: Locale, full: &str, short: &str, texts: &[(u16, &str)]| {
+            TEST_LOCALE.set(Some(locale));
+            let [mut view, without] = [(); 2].map(|()| {
+                let mut view = two_cards();
+                view.dependencies.insert(1, vec![view.items[1].id]);
+                view.marked.insert("S-5".to_string());
+                view.items[0].points = Some(13);
+                view.items[0].status = Status::Done;
+                view
+            });
+            view.cycle_times.insert(1, cycle(68));
+            for &(width, text) in texts {
+                assert_eq!(heading(&view, width), text, "{width}");
+            }
+            for width in 1..40 {
+                let text = heading(&view, width);
+                assert!(Span::raw(&text).width() <= usize::from(width), "{text}");
+                if !text.ends_with(full) && !text.ends_with(short) {
+                    assert_eq!(text, heading(&without, width), "{width}");
+                }
+            }
+        };
+        check(
+            Locale::En,
+            "1h8m",
+            "1h",
+            &[
+                (29, "  S-5 ✓ ⛓ ◎  13pt · P1 · 1h8m"),
+                (24, "  S-5 ✓ ⛓ ◎ 13pt·P1·1h8m"),
+                (22, "  S-5 ✓ ⛓ ◎ 13·P1·1h8m"),
+                (20, "  S-5 ✓ ⛓ ◎ 13·P1·1h"),
+                (19, "  S-5 ✓ ⛓ ◎ 13pt·P1"),
+                (17, "  S-5 ✓ ⛓ ◎ 13·P1"),
+                (14, "  S-5 ✓ ⛓ ◎ P1"),
+            ],
+        );
+        check(
+            Locale::Zh,
+            "1小时8分钟",
+            "1小时",
+            &[
+                (35, "  S-5 ✓ ⛓ ◎  13点 · P1 · 1小时8分钟"),
+                (30, "  S-5 ✓ ⛓ ◎ 13点·P1·1小时8分钟"),
+                (28, "  S-5 ✓ ⛓ ◎ 13·P1·1小时8分钟"),
+                (25, "  S-5 ✓ ⛓ ◎ 13点·P1·1小时"),
+                (23, "  S-5 ✓ ⛓ ◎ 13·P1·1小时"),
+                (22, "  S-5 ✓ ⛓ ◎  13点 · P1"),
+                (19, "  S-5 ✓ ⛓ ◎ 13点·P1"),
+                (17, "  S-5 ✓ ⛓ ◎ 13·P1"),
+                (14, "  S-5 ✓ ⛓ ◎ P1"),
+            ],
+        );
+    }
+
+    #[test]
+    fn an_expanded_done_column_has_room_for_the_whole_cycle_time() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let mut view = two_cards();
+        view.items[0].status = Status::Done;
+        view.cycle_times.insert(1, cycle(68));
+        let shown = |view: &BoardView| {
+            let cells = screen_cells(90, 40, |frame| draw(frame, view));
+            cells.concat().concat()
+        };
+        let narrow = shown(&view);
+        assert!(!narrow.contains("1h8m"), "{narrow}");
+        view.expand_column(5);
+        assert_eq!(
+            view.expanded_column(),
+            Some(BoardColumn::Status(Status::Done))
+        );
+        let expanded = shown(&view);
+        assert!(expanded.contains("  5pt · P1 · 1h8m"), "{expanded}");
     }
 
     #[test]

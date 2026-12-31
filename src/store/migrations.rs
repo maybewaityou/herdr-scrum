@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 64;
+pub const SCHEMA_VERSION: i64 = 66;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -378,6 +378,23 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 64 {
         add_columns(conn, SCHEMA_V64_COLUMNS)?;
         conn.pragma_update(None, "user_version", 64)?;
+    }
+
+    if version < 65 {
+        conn.execute_batch(SCHEMA_V65)?;
+        conn.pragma_update(None, "user_version", 65)?;
+    }
+
+    if version < 66 {
+        widen_check(
+            conn,
+            "auto_review",
+            "CHECK(step IN ('checking','asking','reviewing','returning','accepting','approved','stopped'))",
+            "CHECK(step IN ('checking','asking','reviewing','checking_quota','returning','accepting','approved','stopped'))",
+        )?;
+        add_columns(conn, SCHEMA_V66_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V66)?;
+        conn.pragma_update(None, "user_version", 66)?;
     }
 
     Ok(())
@@ -1776,3 +1793,65 @@ const SCHEMA_V64_COLUMNS: &[(&str, &str, &str)] = &[
     ("received_dispatch", "told_agent_at", "TEXT"),
     ("received_dispatch", "replaceable_message", "TEXT"),
 ];
+
+/// v65 (M17) records the items that are Prepared Ahead: the round `finalize_id` waits in the Merge
+/// Queue, and is merged and tested on top of the one that is being merged, `after_id`.
+///
+/// `started_from` is the commit of the item, and `built_on` that of the item before it, which the
+/// Base Branch does not have yet. Both are together in `checkout` only, on no branch. A round is
+/// not prepared on the same `built_on` twice, and nothing with one of them is merged before the
+/// Base Branch has it. `is_removed` says that nothing is left of it, neither the checkout nor a tab.
+///
+/// It is about checkouts and agents of one computer. So a backup and a copy for other Machines
+/// leave it out.
+const SCHEMA_V65: &str = r#"
+CREATE TABLE IF NOT EXISTS merge_ahead (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES item(id),
+  finalize_id INTEGER NOT NULL REFERENCES item_finalize(id),
+  after_id INTEGER NOT NULL REFERENCES item_finalize(id),
+  started_from TEXT NOT NULL,
+  built_on TEXT NOT NULL,
+  checkout TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('starting','preparing','ready','failed','used','void')),
+  started_at TEXT NOT NULL,
+  briefed_at TEXT,
+  agent TEXT,
+  pane_id TEXT,
+  workspace_id TEXT,
+  tab_id TEXT,
+  herdr_socket TEXT,
+  token TEXT,
+  start_tab_id TEXT,
+  note TEXT,
+  needs_rework INTEGER NOT NULL DEFAULT 0,
+  is_removed INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_merge_ahead_open
+  ON merge_ahead(finalize_id) WHERE state IN ('starting','preparing','ready','failed');
+CREATE INDEX IF NOT EXISTS idx_merge_ahead_item ON merge_ahead(item_id);
+CREATE INDEX IF NOT EXISTS idx_merge_ahead_after ON merge_ahead(after_id);
+"#;
+
+/// v66 (M17) lets a fallback review while the configured Reviewer is short of its quota.
+///
+/// `item_review.agent_kind` is the kind of the Reviewer, which only the history had so far.
+/// `instead_of_json` is why it is the fallback, as a `Shortage`. That has the numbers of one
+/// window of the quota and nothing about the account. The step `checking_quota` of an Automatic
+/// Review is for a Reviewer that has stopped without a verdict, maybe because of its quota.
+///
+/// Like the rest of a review round, all of it is not backed up or restored. The history is, and
+/// it says who has reviewed and why. A copy for other Machines has the columns.
+const SCHEMA_V66_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_review", "agent_kind", "TEXT"),
+    ("item_review", "instead_of_json", "TEXT"),
+];
+
+const SCHEMA_V66: &str = "
+UPDATE item_review AS r SET agent_kind = (
+  SELECT json_extract(e.payload_json, '$.agent_kind') FROM item_event e
+  WHERE e.item_id = r.item_id AND e.kind = 'review_requested' AND e.at = r.requested_at
+  ORDER BY e.id DESC LIMIT 1
+) WHERE r.agent_kind IS NULL;
+";

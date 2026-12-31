@@ -208,6 +208,7 @@ pub(super) fn start_test_review_for(
             key,
             reviewer_agent: "review-s-1",
             agent_kind: "claude",
+            instead_of: None,
             reviewer_pane: Some("w10:p1"),
             reviewer_workspace: Some("w10"),
             reviewer_tab: Some("w10:t1"),
@@ -237,6 +238,7 @@ pub(super) fn start_test_finalize(store: &mut Store, board_id: i64, key: &str) -
             worktree_path: Some("/tmp/wt-s-1"),
             source_checkout: Some("/tmp/repo"),
             auto_review: None,
+            ahead: None,
         })
         .expect("start finalize")
 }

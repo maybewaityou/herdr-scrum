@@ -11,8 +11,8 @@
 //! No process sees that through. Whoever moves the item, records a verdict or
 //! syncs finds in the database how far it has come ([`AutoReview`]), and takes
 //! it as far as it gets without waiting ([`Conductor::go_on`]). What takes long
-//! is done in a Herdr tab: the checks by `item check`, starting a Reviewer,
-//! returning the item and accepting it by `item review continue` ([`run_steps`]).
+//! is done in a Herdr tab: the checks by `item check`, starting a Reviewer, asking about its
+//! quota, returning the item and accepting it by `item review continue` ([`run_steps`]).
 //! An agent's sandbox may not let it reach Herdr; the tab is then opened by the
 //! next sync.
 
@@ -32,6 +32,7 @@ use super::dod::{
 use super::moves::{MoveOptions, move_one};
 use super::notify::{Undelivered, announce};
 use super::queue;
+use super::quota;
 use super::refusal::{Refusal, is_cancelled_merge};
 use super::release::LeftOpen;
 use super::rework::{failed_checks, finalize_failure, rejection, rework_item};
@@ -40,8 +41,8 @@ use super::start::{ReviewOptions, StartOptions, create_side_tab, item_label, req
 use crate::config::{Config, ReviewSettings};
 use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckState, Enforce, EventKind, FinalizeState, Item,
-    ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, Status, StopCause, automatic_reworks,
-    short_commit,
+    ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, Shortage, Status, StopCause,
+    automatic_reworks, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
@@ -68,12 +69,21 @@ pub enum Notice {
     Interrupted { key: String, note: String },
     /// A Reviewer is being started, by a tab.
     Asking { key: String, tab: String },
+    /// The Reviewer has no verdict, and a tab finds out whether its quota is used up.
+    CheckingQuota { key: String, tab: String },
     /// The item is being returned for Rework, by a tab.
     Returning { key: String, tab: String },
     /// The item is being accepted, by a tab.
     Accepting { key: String, tab: String },
     /// Its turn in the Merge Queue has come, and a tab starts its Finalizer.
     Merging { key: String, tab: String },
+    /// It is next in the Merge Queue, and a tab starts a Finalizer that prepares it ahead, on
+    /// top of the item that is being merged.
+    Preparing {
+        key: String,
+        after: String,
+        tab: String,
+    },
     /// Its turn in the Start Queue has come, and a tab starts its agent.
     Starting { key: String, tab: String },
     /// Its turn in the Start Queue has come, and it is on its way to another Machine.
@@ -125,6 +135,10 @@ impl fmt::Display for Notice {
                 )
             }
             Notice::Asking { key, tab } => write!(f, "{key}: starting a Reviewer from tab {tab}"),
+            Notice::CheckingQuota { key, tab } => write!(
+                f,
+                "{key}: its Reviewer has stopped without a verdict; checking its quota in tab {tab}"
+            ),
             Notice::Returning { key, tab } => {
                 write!(f, "{key}: returning it for Rework from tab {tab}")
             }
@@ -133,6 +147,13 @@ impl fmt::Display for Notice {
                 write!(
                     f,
                     "{key}: its turn to be merged; starting a Finalizer from tab {tab}"
+                )
+            }
+            Notice::Preparing { key, after, tab } => {
+                write!(
+                    f,
+                    "{key}: next after {after}; starting a Finalizer from tab {tab} \
+                     that prepares it ahead"
                 )
             }
             Notice::Starting { key, tab } => {
@@ -330,6 +351,19 @@ pub(super) fn may_merge(
     };
     conductor.stop(review, StopCause::NotAccepted, Some(&why))?;
     Ok(false)
+}
+
+/// The same as far as it can be told before its turn, and without any consequence: whatever is
+/// in the way may be gone by then.
+pub(super) fn is_mergeable(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+    review: &AutoReview,
+) -> anyhow::Result<bool> {
+    let settings = config.review_for(&board.slug);
+    Ok(settings.auto_done && obstacle(store, board, config, item, review)?.is_none())
 }
 
 /// Leave an item to the human whose Finalizer did not start although it was accepted by
@@ -732,6 +766,8 @@ struct Conductor<'a> {
     store: &'a mut Store,
     board: &'a Board,
     config: &'a Config,
+    /// Why the next Reviewer that this process starts is the fallback, if that is known already.
+    shortage: Option<Shortage>,
 }
 
 impl<'a> Conductor<'a> {
@@ -740,6 +776,7 @@ impl<'a> Conductor<'a> {
             store,
             board,
             config,
+            shortage: None,
         }
     }
 
@@ -832,7 +869,10 @@ impl<'a> Conductor<'a> {
     ) -> anyhow::Result<bool> {
         let claimed = matches!(caller, Caller::Worker);
         match review.step {
-            AutoReviewStep::Checking | AutoReviewStep::Asking | AutoReviewStep::Returning
+            AutoReviewStep::Checking
+            | AutoReviewStep::Asking
+            | AutoReviewStep::CheckingQuota
+            | AutoReviewStep::Returning
                 if self.store.leave_to_human(review)? =>
             {
                 Ok(true)
@@ -856,7 +896,21 @@ impl<'a> Conductor<'a> {
                     None => Ok(false),
                 }
             }
-            AutoReviewStep::Asking | AutoReviewStep::Returning | AutoReviewStep::Accepting => {
+            AutoReviewStep::CheckingQuota if self.is_judged(review)? => {
+                self.leave_reviewing(item, review, caller)
+            }
+            AutoReviewStep::CheckingQuota if claimed || review.is_waiting() => {
+                let can_go_on = self.may_fall_back(review)?.is_some()
+                    && checkout_dir(self.board, self.config, item).is_ok();
+                if can_go_on {
+                    return Ok(false);
+                }
+                self.stop_without_verdict(review)
+            }
+            AutoReviewStep::Asking
+            | AutoReviewStep::CheckingQuota
+            | AutoReviewStep::Returning
+            | AutoReviewStep::Accepting => {
                 let lock = lock_name(review.id);
                 let gone = Alive::was_killed(self.store, &lock)
                     || (tab::is_overdue(review.opened_at.as_deref())
@@ -867,6 +921,8 @@ impl<'a> Conductor<'a> {
                 Alive::forget(self.store, &lock);
                 let (cause, what) = match review.step {
                     AutoReviewStep::Asking => (StopCause::Failed, AutoReview::ASKING_INTERRUPTED),
+                    // Nobody knows more than before.
+                    AutoReviewStep::CheckingQuota => return self.stop_without_verdict(review),
                     AutoReviewStep::Returning => {
                         (StopCause::Failed, AutoReview::RETURNING_INTERRUPTED)
                     }
@@ -928,11 +984,7 @@ impl<'a> Conductor<'a> {
         review: &AutoReview,
         caller: Caller<'_>,
     ) -> anyhow::Result<bool> {
-        let round = match review.review_id {
-            Some(id) => self.store.review_by_id(id)?,
-            None => None,
-        };
-        let Some(round) = round else {
+        let Some(round) = self.round_of(review)? else {
             return Ok(false);
         };
         let agent = &round.reviewer_agent;
@@ -943,10 +995,12 @@ impl<'a> Conductor<'a> {
                     if has_stopped(&round, review, agents)
                         && self.store.other_session_of_review(round.id)?.is_none() =>
                 {
-                    self.stop(review, StopCause::NoVerdict, Some(agent))
+                    self.leave_without_verdict(review)
                 }
                 _ => Ok(false),
             },
+            ReviewState::Cancelled if round.has_exited() => self.leave_without_verdict(review),
+            // It gave up itself, which takes some of its quota.
             ReviewState::Cancelled => self.stop(review, StopCause::NoVerdict, Some(agent)),
             ReviewState::Approved => {
                 Ok(self
@@ -976,6 +1030,50 @@ impl<'a> Conductor<'a> {
                 self.decline(item, review, &reason, &summary, None, claimed)
             }
         }
+    }
+
+    /// The review round that `review` waits for, or acts on.
+    fn round_of(&self, review: &AutoReview) -> anyhow::Result<Option<ItemReview>> {
+        Ok(match review.review_id {
+            Some(id) => self.store.review_by_id(id)?,
+            None => None,
+        })
+    }
+
+    fn is_judged(&self, review: &AutoReview) -> anyhow::Result<bool> {
+        let state = self.round_of(review)?.map(|round| round.state);
+        Ok(matches!(
+            state,
+            Some(ReviewState::Approved | ReviewState::Rejected)
+        ))
+    }
+
+    /// The kind of the Reviewer that `review` waits for, if the fallback reviews once more in
+    /// case its quota is used up. That one has none: it would go on forever.
+    fn may_fall_back(&self, review: &AutoReview) -> anyhow::Result<Option<String>> {
+        let settings = self.config.review_for(&self.board.slug);
+        if quota::fallback_of(&settings).is_none() {
+            return Ok(None);
+        }
+        let round = self.round_of(review)?;
+        let round = round.filter(|round| round.instead_of.is_none());
+        let kind = round.and_then(|round| round.agent_kind);
+        Ok(kind.filter(|kind| *kind == settings.agent))
+    }
+
+    /// The Reviewer is gone, or has stopped, without a verdict. Whether that is because of its
+    /// quota takes seconds to find out. A sync must not wait for that, so a tab does.
+    fn leave_without_verdict(&mut self, review: &AutoReview) -> anyhow::Result<bool> {
+        if self.may_fall_back(review)?.is_none() {
+            return self.stop_without_verdict(review);
+        }
+        let next = NextStep::CheckingQuota;
+        Ok(self.store.step_auto_review(review, next, false)?)
+    }
+
+    fn stop_without_verdict(&mut self, review: &AutoReview) -> anyhow::Result<bool> {
+        let agent = self.round_of(review)?.map(|round| round.reviewer_agent);
+        self.stop(review, StopCause::NoVerdict, agent.as_deref())
     }
 
     /// The item is not good enough: return it, unless that was done often enough.
@@ -1017,6 +1115,7 @@ impl<'a> Conductor<'a> {
         let key = item.key.clone();
         let (what, label) = match review.step {
             AutoReviewStep::Asking => ("starts a Reviewer", "start review"),
+            AutoReviewStep::CheckingQuota => ("checks the quota of its Reviewer", "check quota"),
             AutoReviewStep::Returning => ("returns it for Rework", "rework"),
             _ => ("accepts it", "accept"),
         };
@@ -1036,6 +1135,7 @@ impl<'a> Conductor<'a> {
             match self.open_tab(herdr, item, review, label, warnings) {
                 Ok(tab) => match review.step {
                     AutoReviewStep::Asking => Notice::Asking { key, tab },
+                    AutoReviewStep::CheckingQuota => Notice::CheckingQuota { key, tab },
                     AutoReviewStep::Returning => Notice::Returning { key, tab },
                     _ => Notice::Accepting { key, tab },
                 },
@@ -1060,7 +1160,8 @@ impl<'a> Conductor<'a> {
             warnings.push(warning);
         }
         let label = format!("{} · {what}", item_label(item));
-        let target = create_side_tab(self.store, herdr, self.board, item, &dir, &label)?;
+        let mode = self.config.workspace_mode_for(&self.board.slug);
+        let target = create_side_tab(self.store, herdr, self.board, item, mode, &dir, &label)?;
         if let Some(old) = &review.tab_id
             && self.store.auto_review_tab_is_here(review.id)?
         {
@@ -1092,6 +1193,7 @@ impl<'a> Conductor<'a> {
             }
             let goes_on = match review.step {
                 AutoReviewStep::Asking => self.ask(&item, &review, out)?,
+                AutoReviewStep::CheckingQuota => self.check_quota(&review, out)?,
                 AutoReviewStep::Returning => self.give_back(&item, &review, out)?,
                 AutoReviewStep::Accepting => self.accept(&item, &review, out)?,
                 AutoReviewStep::Stopped if moved => {
@@ -1112,6 +1214,34 @@ impl<'a> Conductor<'a> {
         }
     }
 
+    /// Have the fallback review if the quota of the Reviewer is used up. Otherwise it has
+    /// stopped for another reason, which is for the human to see.
+    ///
+    /// One that is only short of its quota could still have gone on.
+    fn check_quota(&mut self, review: &AutoReview, out: &mut dyn Write) -> anyhow::Result<bool> {
+        let Some(kind) = self.may_fall_back(review)? else {
+            return self.stop_without_verdict(review);
+        };
+        let _ = writeln!(out, "\nchecking the quota of {kind}…");
+        let shortage = match quota::read(&kind) {
+            Some(Ok(quota)) => quota.shortage(&kind).filter(|shortage| shortage.used_up),
+            Some(Err(why)) => {
+                let _ = writeln!(out, "it is not known: {why}");
+                None
+            }
+            None => None,
+        };
+        let Some(shortage) = shortage else {
+            return self.stop_without_verdict(review);
+        };
+        let _ = writeln!(out, "{}", shortage.message());
+        // If it is too late for that, whoever was faster has decided what comes next.
+        if self.store.ask_another_reviewer(review, &kind)? {
+            self.shortage = Some(shortage);
+        }
+        Ok(true)
+    }
+
     fn ask(
         &mut self,
         item: &Item,
@@ -1119,9 +1249,13 @@ impl<'a> Conductor<'a> {
         out: &mut dyn Write,
     ) -> anyhow::Result<bool> {
         let _ = writeln!(out, "\nstarting a Reviewer for {}…", item.key);
+        let options = match self.shortage.take() {
+            Some(known) => ReviewOptions::with_shortage(self.config, self.board, Some(known)),
+            None => ReviewOptions::for_next(self.config, self.board),
+        };
         let options = ReviewOptions {
             auto_review: Some(review.id),
-            ..ReviewOptions::from_config(self.config, self.board, None)
+            ..options
         };
         let checkout = Checkout::of(self.board, self.config, item);
         let commit = checkout.ok().and_then(|checkout| checkout.commit);

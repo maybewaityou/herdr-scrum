@@ -232,10 +232,37 @@ can still override it per review.
 ```toml
 [review]
 agent = "codex"     # default reviewer; falls back to default_agent_kind, then claude
+# fallback_agent = "pi"  # who reviews while Codex is short of its quota; default: nobody
 auto = false        # true: check, review and return reported items without you (Automatic Review)
 max_rework = 2      # how often in a row Automatic Review may return an item
 auto_done = false   # true: accept what a Reviewer approves without you (Automatic Acceptance)
 ```
+
+### <a id="fallback"></a>When Codex is short of its quota
+
+With `fallback_agent` set, the quota of Codex is looked up each time a Reviewer starts. If
+90% or more of its 5-hour or its weekly quota is used, or it cannot work any more, the
+fallback reviews this time. Once the quota is renewed, the next review is by Codex again;
+you change nothing. A board can have its own `fallback_agent` under
+`[boards.<slug>.review]`; `""` turns it off there.
+
+- If the quota runs out during an [automatic review](#automatic-review), that round is
+  cancelled, and the fallback reviews the same commit at once. You are not notified, and it
+  does not count as a Rework. This happens once: if the fallback gives no verdict either,
+  the item needs you.
+- A review that goes on is never handed back to Codex because its quota is renewed.
+- If you choose an agent yourself, with `--agent` or in the form, that one reviews, whatever
+  is left. `--agent-arg` counts as a choice too, because arguments are for one kind of agent.
+- Looking it up uses nothing of the quota and takes about 3 seconds, 20 at most, in the tab
+  that starts the Reviewer. The board and other reviews do not wait. If it cannot be looked
+  up, because Codex is not installed, not logged in, too old or too slow, Codex reviews.
+- `item show`, `item review show`, the details and the history say which kind of agent
+  reviews, and for the fallback why and when the quota is renewed. `herdr-scrum doctor` says
+  who would review now.
+- Only the numbers of the window that is short are recorded, and nothing about your account.
+
+Only Codex can tell its quota so far. With another `agent`, `fallback_agent` has no effect,
+which `doctor` points out.
 
 ### What a Reviewer rejects
 
@@ -364,6 +391,7 @@ never decides that itself; it only performs the tests, merge and cleanup that fo
 [finalize]
 # agent = "claude"   # unset: Done is immediate; set: test/merge/cleanup before Done
 # merge_args = ["--no-ff"]  # default; for the `git merge` into the Base Branch
+# prepare_ahead = true      # default false; see "Prepare the next merge ahead"
 ```
 
 `merge_args` cannot influence how conflicts are resolved, because the agent does
@@ -374,10 +402,12 @@ item's branch has to be merged for real.
 is enabled. The TUI `d` confirmation runs the same background flow; cards show
 `merge queue` / `finalizing` / `finalize failed` / `⚠ needs you`.
 
-A finalizer prefers a tab in the item's own dedicated workspace (per-item/worktree mode)
-and falls back to the board's shared workspace when that workspace is shared or already
-closed. A `worktree` item's workspace closes as soon as the item is Done, and a
-finalizer in it closes too; what it reported stays in the item's event history.
+The Reviewer, the checks and the Finalizer of an item with a worktree run in tabs of [the item's
+own workspace](working-with-agents.md#one-workspace-per-item), which opens again if you have
+closed it. In `per-item` mode, the checks and the Finalizer are in the workspace of the agent,
+or in the board's shared one if that is closed. A `worktree` item's workspace closes as soon as
+the item is Done, and a finalizer in it closes too; what it reported stays in the item's event
+history.
 
 ### One merge at a time
 
@@ -415,6 +445,41 @@ because another one was faster.
 - Boards do not wait for each other, and items without a branch to merge, in `shared` and
   `per-item` mode, do not queue. With several Herdr sessions, see [where an item is
   merged](working-with-agents.md#several-herdr-sessions).
+
+### Prepare the next merge ahead
+
+In a crowd, nearly all the time of a merge goes into building and testing. With this setting
+the next item uses the time in which it would only wait:
+
+```toml
+[finalize]
+prepare_ahead = true  # default: false; a board can have its own value
+```
+
+As soon as the tests of one merge run, a second finalizer merges the next item with the
+commit of the first one and tests the result. If the first item is merged, and the Base
+Branch has nothing else that is new, the next item is merged right after it, without a
+build or a test. Items are still merged one at a time and in the same order, and only one
+item is prepared ahead.
+
+- The card, the details and `item show` say how far it is: `preparing ahead`, and then
+  `prepared ahead · waits until S-1 is merged`. In `--json` the round stays `queued`, and
+  `prepared_ahead` has the `state` (`starting`, `preparing`, `ready` or `failed`), the `agent`,
+  and in `after` the item that is merged first.
+- The first item may fail, be cancelled or be returned, or the Base Branch may get other
+  commits. Then what was prepared does not count, and the next item is merged as without this
+  setting. The history says why (`prepared_ahead_void`).
+- Commits of the first item never get onto the branch of the next one: it is prepared in a
+  checkout of its own, next to its worktree, with `-ahead-` in the name. The branch and the
+  worktree stay as you accepted them. The checkout is removed when it is not needed any more.
+- A conflict or a failed test in the preparation counts only once the first item is merged,
+  because it may be the fault of that one. You are not told before, and neither if the
+  finalizer stops or asks something: that is up to you when it is the turn of the item.
+- What `auto_done` accepted is still [checked again](#automatic-acceptance) when its turn
+  comes. An item that you return, move or take out of the queue is no longer prepared.
+- The price is a second build and test run at the same time, a new checkout that is built from
+  scratch, and the tokens of a finalizer whose work may not count. The checkout is [prepared
+  like a worktree](working-with-agents.md#prepare-a-worktree).
 
 ### The item's branch
 
@@ -473,7 +538,8 @@ starts this:
 1. The checks of the Definition of Done run in a Herdr tab next to the item's work,
    where you can watch them. Without any, or with `enforce = "off"`, this step is
    skipped.
-2. A Reviewer (`[review] agent`) judges the item, as after `item review start`. If a
+2. A Reviewer (`[review] agent`, or the [fallback](#fallback)) judges the item, as after
+   `item review start`. If a
    check failed, `enforce = "warn"` leaves it to the Reviewer, whose brief has the
    results; with `block` the item goes straight back.
 3. If the Reviewer approves, the item waits in Review for you, with what is worth handling
@@ -492,8 +558,8 @@ you`, `item show` and the top of the details say why, and with
 - The agent reported again without a new commit since the Rework. The same work is not
   judged twice. Outside of `worktree` mode agents are not told to commit, so there
   uncommitted changes count as new work.
-- The Reviewer exited or stopped without a verdict. No other one is started, and it
-  does not count as a Rework. If it only had a question, answer it: its verdict still
+- The Reviewer exited or stopped without a verdict. No other one is started, unless its
+  [quota is used up](#fallback), and it does not count as a Rework. If it only had a question, answer it: its verdict still
   counts. Or go on without it: return the item, accept it or ask for another review.
   That cancels the old review, and a verdict that comes later changes nothing.
 - The checks were interrupted, no Reviewer could be started, or the item could not be
@@ -516,7 +582,8 @@ Good to know:
 - An item whose checks are running or [queued](#check-queue) cannot be accepted, except with
   `--force` in the CLI.
   If their tab is closed before the end, the card says `checks interrupted`.
-- After an `item review start` of your own, a rejection waits for you.
+- After an `item review start` of your own, a rejection waits for you, and so does a
+  Reviewer that stops, also when its quota is used up.
 - With `auto_done` on as well, an approved item does not wait for you either, see
   [Automatic Acceptance](#automatic-acceptance).
 

@@ -5,13 +5,15 @@
 use super::auto_review::values_in;
 use super::{
     AgentRole, Assignment, AutoReview, CheckRound, Difficulty, EventKind, ItemFinalize, Message,
-    QueuedStart, StopCause, Undeliverable, Value, agent_sync,
+    QueuedStart, Shortage, StopCause, Undeliverable, Value, agent_sync,
 };
 
 pub const VERDICT: &str = "reviewer {}";
 pub const VERDICT_WITH_NOTE: &str = "reviewer {}: {}";
 pub const REVIEWER_EXITED: &str = "reviewer {} exited without a verdict";
 pub const REVIEW_CANCELLED: &str = "review cancelled";
+/// Why a Reviewer is cancelled for the fallback: the kind of its agent.
+pub const QUOTA_USED_UP: &str = "{} had used up its quota before a verdict";
 pub const REPORTED_AGAIN: &str = "the item was reported again";
 pub const TAKEN_OVER: &str = "a human went on without its verdict";
 pub const APPROVED: &str = "reviewer {} approved it";
@@ -24,6 +26,20 @@ pub const QUEUED: &str = "{} ahead";
 pub const UNQUEUED: &str = "taken out of the Merge Queue";
 pub const UNQUEUED_BY_HUMAN: &str = "a human went on with it before its turn";
 pub const UNQUEUED_BY_SETTINGS: &str = "it is not accepted automatically any more";
+/// The Finalizer, the item that is merged first, and the commit of that.
+pub const PREPARES_AHEAD: &str = "{} tests it on top of {}, at {}";
+/// The item that is merged first.
+pub const PREPARED_AHEAD: &str = "its tests have passed on top of {}";
+/// Why what was prepared ahead does not count. The values are the item that was to be merged
+/// first, or the branch that has changed.
+pub const AHEAD_NOT_MERGED: &str = "{} was not merged";
+pub const AHEAD_MOVED_ON: &str = "{} has new commits";
+pub const AHEAD_NOT_THE_SAME: &str = "{} is not what it was tested with";
+pub const AHEAD_NOT_QUEUED: &str = "it does not wait to be merged any more";
+pub const AHEAD_AGENT_GONE: &str = "its finalizer is gone";
+pub const AHEAD_INTERRUPTED: &str = "starting its finalizer was interrupted";
+pub const AHEAD_TOO_SLOW: &str = "its finalizer had not started when its turn came";
+pub const AHEAD_CHECKOUT_GONE: &str = "its checkout is gone";
 pub const WAITS_FOR_ITEMS: &str = "waits for {}";
 /// The items that are Done, and the Base Branch that lacks their work.
 pub const WAITS_FOR_MERGE: &str = "waits until {} is merged into {}";
@@ -153,7 +169,13 @@ impl EventKind {
             Self::AgentWaiting => AgentRole::ALL.map(AgentRole::waiting).to_vec(),
             Self::AgentWaitOver => AgentRole::ALL.map(AgentRole::wait_over).to_vec(),
             Self::ReviewApproved | Self::ReviewRejected => vec![VERDICT_WITH_NOTE, VERDICT],
+            Self::ReviewRequested => {
+                let mut notes = Shortage::FALLBACK.to_vec();
+                notes.push(VERDICT);
+                notes
+            }
             Self::ReviewCancelled => vec![
+                QUOTA_USED_UP,
                 Assignment::Review.waiting(),
                 REVIEW_CANCELLED,
                 REPORTED_AGAIN,
@@ -212,6 +234,18 @@ impl EventKind {
                 NOT_UNDERSTOOD,
             ],
             Self::FinalizeQueued => vec![QUEUED],
+            Self::PreparingAhead => vec![PREPARES_AHEAD],
+            Self::PreparedAhead => vec![PREPARED_AHEAD],
+            Self::PreparedAheadVoid => vec![
+                AHEAD_NOT_QUEUED,
+                AHEAD_AGENT_GONE,
+                AHEAD_INTERRUPTED,
+                AHEAD_TOO_SLOW,
+                AHEAD_CHECKOUT_GONE,
+                AHEAD_NOT_MERGED,
+                AHEAD_MOVED_ON,
+                AHEAD_NOT_THE_SAME,
+            ],
             Self::FinalizeStopped => vec![ItemFinalize::STOPPED],
             Self::FinalizeCancelled => vec![
                 Assignment::Finalize.waiting(),

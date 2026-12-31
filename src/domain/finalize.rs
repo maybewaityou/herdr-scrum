@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{EventKind, ItemEvent, Message};
+use super::{EventKind, ItemEvent, Message, PreparedAhead};
 
 /// Lifecycle of one finalize round (merge + cleanup before Done).
 ///
@@ -102,6 +102,9 @@ pub struct ItemFinalize {
     /// queued.
     #[serde(default)]
     pub ahead: Option<u32>,
+    /// How far it is Prepared Ahead, while it is queued.
+    #[serde(default)]
+    pub prepared_ahead: Option<Box<PreparedAhead>>,
     /// When some process set out to start the finalizer: it is the item's turn.
     #[serde(skip)]
     pub opened_at: Option<String>,
@@ -179,8 +182,18 @@ impl ItemFinalize {
         }
     }
 
-    /// The label, and for an item in the Merge Queue how long the queue is before it.
+    /// How far a queued item is Prepared Ahead, unless it is its turn already.
+    pub fn waits_prepared(&self) -> Option<&PreparedAhead> {
+        let waits = self.is_queued() && !self.is_starting();
+        self.prepared_ahead.as_deref().filter(|_| waits)
+    }
+
+    /// The label, and for an item in the Merge Queue how long the queue is before it, or how
+    /// far it is Prepared Ahead.
     pub fn standing(&self) -> Message {
+        if let Some(prepared) = self.waits_prepared() {
+            return prepared.standing();
+        }
         match self.ahead {
             Some(0) if !self.is_starting() => Message::new("queued to be merged · next", []),
             Some(ahead) if !self.is_starting() => {

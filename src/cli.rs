@@ -634,7 +634,8 @@ pub enum FinalizeCommand {
     Start(FinalizeStartArgs),
     /// Run a test of the merge, so that the board knows that its finalizer waits for it
     Test(FinalizeTestArgs),
-    /// Merge the tested work, clean up, and move the item to Done
+    /// Merge the tested work, clean up, and move the item to Done. One that is prepared ahead
+    /// is merged by itself once the item before it is
     Finish(FinalizeFinishArgs),
     /// Record a failed finalize and leave the item in Review
     Fail(FinalizeFailArgs),
@@ -645,6 +646,9 @@ pub enum FinalizeCommand {
     /// Start the finalizer of an item whose turn it is; run by the tab opened for it
     #[command(hide = true)]
     Continue(FinalizeContinueArgs),
+    /// Start the finalizer that prepares the next item ahead; run by the tab opened for it
+    #[command(hide = true)]
+    Prepare(FinalizePrepareArgs),
 }
 
 #[derive(Debug, Args)]
@@ -749,6 +753,16 @@ pub struct FinalizeContinueArgs {
     pub key: String,
 
     /// The finalize round the tab was opened for
+    #[arg(long)]
+    pub id: i64,
+}
+
+#[derive(Debug, Args)]
+pub struct FinalizePrepareArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// What the tab was opened for
     #[arg(long)]
     pub id: i64,
 }

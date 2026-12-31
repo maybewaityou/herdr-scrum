@@ -798,6 +798,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(queued) = queued {
         println!("  finalize:    {}", queued.standing());
+        if let Some(note) = queued.waits_prepared().and_then(|it| it.note.as_ref()) {
+            println!("               {note}");
+        }
     }
     if let Some(finalize) = finalize.filter(ItemFinalize::has_stopped) {
         let why = finalize.stopped_because();
@@ -859,7 +862,10 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         && review.state != ReviewState::Cancelled
     {
         let state = review.state.label();
-        println!("  review:      {state} · {}", review.reviewer_agent);
+        println!("  review:      {state} · {}", review.reviewer());
+        if let Some(shortage) = &review.instead_of {
+            println!("    fallback: {}", shortage.message());
+        }
         if let Some(note) = &review.note {
             println!("{}", indent(note));
         }
@@ -1423,14 +1429,14 @@ fn focus(args: ItemFocusArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut place = look_up_focus_board(ctx)?;
     let copy = place
         .local
-        .as_ref()
+        .as_mut()
         .map(|(local, joined)| CopyHere { local, joined });
     let focused = focus_item(
-        &place.store,
+        &mut place.store,
         &Herdr::new(),
         &place.board,
         &args.key,
-        copy.as_ref(),
+        copy,
     );
     let nowhere = match focused {
         Err(FocusError::Nowhere(nowhere)) if nowhere.is_elsewhere() => nowhere,

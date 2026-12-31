@@ -1,10 +1,11 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{
-    AGENT_CHECKING, AGENT_QUEUED, EventKind, ItemEvent, ItemFinalize, Message, Status, Value,
-    Wording,
+    AGENT_CHECKING, AGENT_QUEUED, EventKind, ItemEvent, ItemFinalize, Message, Shortage, Status,
+    Value, Wording,
 };
 use crate::tui::app::Lasted;
+use crate::tui::ui::details::format_timestamp;
 
 /// Localized label for a status, for use in TUI messages.
 pub fn status_label(status: Status) -> &'static str {
@@ -30,8 +31,10 @@ pub fn translate(message: &Message) -> String {
     let mut parts = tr(message.template).split("{}");
     let mut output = parts.next().unwrap_or_default().to_string();
     let mut values = message.values.iter();
+    let has_time = Shortage::says(message.template);
     for part in parts {
         match values.next() {
+            Some(Value::Text(text)) if has_time => output.push_str(&format_timestamp(text)),
             Some(Value::Text(text)) => output.push_str(text),
             Some(Value::Message(message)) => output.push_str(&translate(message)),
             Some(Value::Joined {
@@ -81,6 +84,44 @@ pub(super) fn lasted_label(lasted: Lasted) -> String {
         Locale::En => format!("{count}{english}"),
         Locale::Zh => format!("{count}{chinese}"),
     }
+}
+
+/// How long a Done item took, such as `45m`, `1h8m` or `2d3h`; under a minute is `<1m`.
+/// With `short`, only the largest unit, as in `1h`, for a narrow card. The Chinese has no
+/// blank before the unit, as in `3点`.
+pub(super) fn cycle_label(minutes: i64, short: bool) -> String {
+    let minutes = minutes.max(0);
+    let zh = locale() == Locale::Zh;
+    if minutes < 1 {
+        return if zh { "<1分钟" } else { "<1m" }.to_string();
+    }
+    let (count, unit, rest) = if minutes < 60 {
+        (minutes, if zh { "分钟" } else { "m" }, None)
+    } else if minutes < 1440 {
+        let rest = minutes % 60;
+        let unit = if zh { "分钟" } else { "m" };
+        (
+            minutes / 60,
+            if zh { "小时" } else { "h" },
+            Some((rest, unit)),
+        )
+    } else {
+        let rest = (minutes % 1440) / 60;
+        let unit = if zh { "小时" } else { "h" };
+        (
+            minutes / 1440,
+            if zh { "天" } else { "d" },
+            Some((rest, unit)),
+        )
+    };
+    let mut label = format!("{count}{unit}");
+    if !short
+        && let Some((rest, unit)) = rest
+        && rest > 0
+    {
+        label.push_str(&format!("{rest}{unit}"));
+    }
+    label
 }
 
 /// A status in the history, where the English is that of the CLI.
@@ -149,6 +190,10 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::ReworkRequested => "退回返工",
         EventKind::AutoReworkRequested => "自动退回返工",
         EventKind::FinalizeQueued => "排队等待合并",
+        EventKind::PreparingAhead => "开始提前准备",
+        EventKind::PreparedAhead => "提前准备好",
+        EventKind::PrepareAheadFailed => "提前准备失败",
+        EventKind::PreparedAheadVoid => "提前准备作废",
         EventKind::FinalizeRequested => "开始收尾",
         EventKind::FinalizeStopped => "收尾停下",
         EventKind::FinalizeCancelled => "收尾取消",
@@ -609,6 +654,7 @@ translations! {
         "the next sync starts them" => "由下一次同步启动",
         "Automatic Review" => "自动审核",
         "starting a Reviewer" => "正在启动审核者",
+        "checking the quota" => "正在查额度",
         "returning for Rework" => "正在退回返工",
         "accepting" => "正在接受",
         "needs you" => "需要你处理",
@@ -690,6 +736,11 @@ translations! {
         "queued to be merged" => "排队等待合并",
         "queued to be merged · next" => "排队等待合并 · 下一项",
         "queued to be merged · {} ahead" => "排队等待合并 · 前面 {} 项",
+        "preparing ahead · {} is merged first" => "提前准备 · 先合并 {}",
+        "prepared ahead · waits until {} is merged" => "已提前准备好 · 等 {} 合并",
+        "could not be prepared ahead · counts once {} is merged" => {
+            "提前准备失败 · {} 合并后才算数"
+        }
         "starting a Finalizer" => "正在启动收尾 Agent",
         "starting its agent" => "正在启动 Agent",
         "queued to start · waits for {}" => "排队等待启动 · 等 {}",
@@ -858,6 +909,15 @@ translations! {
         "merge queue · {} ahead" => "排队合并 · 前面 {} 项",
         "merge · {} ahead" => "合并 · 前面 {} 项",
         "merge +{}" => "合并 +{}",
+        "preparing ahead · after {}" => "提前准备 · 前一项 {}",
+        "preparing ahead · {}" => "提前准备 · {}",
+        "preparing ahead" => "提前准备",
+        "prepared ahead · waits for {}" => "已提前准备好 · 等 {}",
+        "prepared · after {}" => "已准备好 · 等 {}",
+        "prepared" => "已准备好",
+        "prepare failed · after {}" => "提前准备失败 · 前一项 {}",
+        "prepare failed · {}" => "提前准备失败 · {}",
+        "prepare failed" => "提前准备失败",
         "check queue · {} ahead" => "排队校验 · 前面 {} 项",
         "check · {} ahead" => "校验 · 前面 {} 项",
         "check +{}" => "校验 +{}",
@@ -936,6 +996,7 @@ translations! {
         "created" => "创建",
         "updated" => "更新",
         "completed" => "完成时间",
+        "cycle time" => "周期时间",
         // What the program writes into the history
         "agent working" => "Agent 正在工作",
         "agent blocked" => "Agent 等待确认",
@@ -943,6 +1004,28 @@ translations! {
         "agent exited without a Completion Report" => "Agent 没有报告完工就退出了",
         "reviewer {}" => "审核者 {}",
         "reviewer {}: {}" => "审核者 {}：{}",
+        "reviewer {} is {}, because {} has used {}% of its 5-hour quota, which is renewed at {}" => {
+            "审核者 {} 用的是 {}，因为 {} 的 5 小时额度已用 {}%，{} 恢复"
+        }
+        "reviewer {} is {}, because {} has used {}% of its weekly quota, which is renewed at {}" => {
+            "审核者 {} 用的是 {}，因为 {} 的每周额度已用 {}%，{} 恢复"
+        }
+        "reviewer {} is {}, because {} has used {}% of its quota, which is renewed at {}" => {
+            "审核者 {} 用的是 {}，因为 {} 的额度已用 {}%，{} 恢复"
+        }
+        "reviewer {} is {}, because {} has too little of its quota left" => {
+            "审核者 {} 用的是 {}，因为 {} 剩下的额度不够"
+        }
+        "{} has used {}% of its 5-hour quota, which is renewed at {}" => {
+            "{} 的 5 小时额度已用 {}%，{} 恢复"
+        }
+        "{} has used {}% of its weekly quota, which is renewed at {}" => {
+            "{} 的每周额度已用 {}%，{} 恢复"
+        }
+        "{} has used {}% of its quota, which is renewed at {}" => "{} 的额度已用 {}%，{} 恢复",
+        "{} has too little of its quota left" => "{} 剩下的额度不够",
+        "{} ({} if its quota is short)" => "{}（额度不够时用 {}）",
+        "{} had used up its quota before a verdict" => "{} 还没有给出结论，额度就用完了",
         "reviewer {} exited without a verdict" => "审核者 {} 没有给出结论就退出了",
         "the item was reported again" => "工作项又报告了完工",
         "{} ahead" => "前面 {} 项",
@@ -961,6 +1044,16 @@ translations! {
             "它等待的 {} 还没有完成就已转移到另一个看板"
         }
         "a human went on with it before its turn" => "还没有轮到，人就继续处理了",
+        "{} tests it on top of {}, at {}" => "{} 把它和 {} 合在一起测试，后者在提交 {}",
+        "its tests have passed on top of {}" => "和 {} 合在一起，测试已通过",
+        "{} was not merged" => "{} 没有合并",
+        "{} has new commits" => "{} 有了新提交",
+        "{} is not what it was tested with" => "{} 和测试时用的不一样",
+        "it does not wait to be merged any more" => "它不再等待合并",
+        "its finalizer is gone" => "它的完成者不在了",
+        "starting its finalizer was interrupted" => "启动它的完成者时被中断",
+        "its finalizer had not started when its turn came" => "轮到它时，它的完成者还没有启动",
+        "its checkout is gone" => "它的检出目录不在了",
         "it is not accepted automatically any more" => "不再自动接受它",
         "starting its Finalizer was interrupted" => "启动收尾 Agent 时被中断",
         "a human went on without its verdict" => "人没有等它的结论就继续了",
@@ -1760,6 +1853,7 @@ translations! {
         "finalizes: {}" => "收尾：{}",
         "start queue: {}" => "启动队列：{}",
         "check rounds: {}" => "校验：{}",
+        "cycle times: {}" => "周期时间：{}",
         "your turn: {}" => "轮到你：{}",
         "boards: {}" => "看板：{}",
         "completion reports: {}" => "完工报告：{}",

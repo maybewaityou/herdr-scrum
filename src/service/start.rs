@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
     Acceptance, Assignment, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-    EventKind, FollowUp, Item, Message, Rework, ReworkBy, Status, event_note,
+    EventKind, FollowUp, Item, Message, Rework, ReworkBy, Shortage, Status, event_note,
     reworks_since_acceptance, short_commit,
 };
 use crate::herdr::client::HerdrError;
@@ -29,6 +29,7 @@ use super::finalize::own_command;
 use super::finish_steps::Finish;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
+use super::quota;
 use super::refusal::{NotStartable, Refusal};
 use super::release::LeftOpen;
 use super::rework::{
@@ -38,6 +39,10 @@ use super::rework::{
 use super::steps::{Round, steps_instructions};
 use super::unmerged;
 use super::warnings as own_warnings;
+use super::workspaces::{
+    OPENING_LIMIT, OwnWorkspace, Place, ensure_shared_workspace, hold_workspaces, is_shared,
+    own_workspace, repository_workspace, shared_workspace_label, worktree_of,
+};
 use super::worktree::{
     BranchCheckout, CREATION_LIMIT, base_branch_for_start, branch_checkout, commit_for_start,
     configured_or_current_branch, guard_worktree_place, hold_worktrees, item_worktree_path,
@@ -544,10 +549,7 @@ fn launch(
     }
 
     let item_key = item.key.clone();
-    let (mut item, left_open) = clear_stale_link(store, &herdr, board, item, requested)?;
-    close_waiting(&herdr, board, &item);
-
-    let agent_name = unique_agent_name(&agent_name_base("scrum", board, &item), &herdr)?;
+    let (mut item, left_open, stale_tab) = unlink_stale(store, &herdr, board, item, requested)?;
 
     // Before the worktree exists: when the agent then fails to boot, the branch
     // stays behind, and the next start has to know what it was cut from.
@@ -558,7 +560,7 @@ fn launch(
         // Whoever reviews and merges it has to find the worktree as well.
         store.set_always_worktree(board.id, &item.key, true)?;
     }
-    let (mut target, target_warning) = create_target(
+    let opened = create_target(
         store,
         &herdr,
         board,
@@ -569,7 +571,20 @@ fn launch(
         &workspace_label,
         branch.as_deref(),
         from_commit.as_deref().or(base_branch.as_deref()),
-    )?;
+    );
+    // Not before: a workspace closes with its last tab, and the item would get another one.
+    if let Some(tab) = &stale_tab {
+        let _ = close_tab(&herdr, tab);
+    }
+    close_waiting(&herdr, board, &item);
+    let (mut target, target_warning) = opened?;
+    let agent_name = match unique_agent_name(&agent_name_base("scrum", board, &item), &herdr) {
+        Ok(agent_name) => agent_name,
+        Err(error) => {
+            close_start_target(&herdr, &target);
+            return Err(error);
+        }
+    };
 
     // What goes wrong at the turn of an item gets into the history with that it has left
     // the Start Queue.
@@ -786,9 +801,26 @@ pub(super) fn clear_stale_link(
     item: &Item,
     mode: WorkspaceMode,
 ) -> anyhow::Result<(Item, LeftOpen)> {
+    let (item, left_open, stale_tab) = unlink_stale(store, herdr, board, item, mode)?;
+    if let Some(tab) = &stale_tab {
+        let _ = close_tab(herdr, tab);
+    }
+    Ok((item, left_open))
+}
+
+/// [`clear_stale_link`], but the tab that the agent has left behind is still open. The caller
+/// closes it.
+fn unlink_stale(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    mode: WorkspaceMode,
+) -> anyhow::Result<(Item, LeftOpen, Option<String>)> {
     let mut left_open = LeftOpen::default();
+    let mut stale_tab = None;
     if item.agent_name.is_none() && item.pane_id.is_none() && item.tab_id.is_none() {
-        return Ok((item.clone(), left_open));
+        return Ok((item.clone(), left_open, stale_tab));
     }
     if let Some(socket) = store.other_session_of_item(item.id)? {
         // Over there it may even be alive. It is not asked, and its tab stays.
@@ -804,12 +836,10 @@ pub(super) fn clear_stale_link(
             .into());
         }
         clear_item_badges(herdr, store, item, mode);
-        if let Some(tab_id) = item.tab_id.as_deref() {
-            // Shared mode leaves the tab behind when its agent exits.
-            let _ = close_tab(herdr, tab_id);
-        }
+        stale_tab = item.tab_id.clone();
     }
-    Ok((store.unlink_item(board.id, &item.key)?, left_open))
+    let item = store.unlink_item(board.id, &item.key)?;
+    Ok((item, left_open, stale_tab))
 }
 
 /// Prepare the worktree that `target` was opened for. The Earlier Work comes first: the setup
@@ -888,6 +918,8 @@ pub(crate) struct StartTarget {
 #[derive(Debug, Clone)]
 pub struct ReviewOptions {
     pub agent_kind: String,
+    /// Why that is the fallback and not the agent of the settings, if it is.
+    pub instead_of: Option<Shortage>,
     pub agent_args: Vec<String>,
     pub dry_run: bool,
     /// That of the board, as in [`StartOptions::workspace_mode`].
@@ -910,6 +942,7 @@ impl Default for ReviewOptions {
     fn default() -> Self {
         Self {
             agent_kind: "claude".to_string(),
+            instead_of: None,
             agent_args: Vec::new(),
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
@@ -932,6 +965,7 @@ impl ReviewOptions {
         Self {
             agent_args: config.agent_args_for(&agent_kind),
             agent_kind,
+            instead_of: None,
             dry_run: false,
             workspace_mode: config.workspace_mode_for(&board.slug),
             base_branch: config.base_branch_for(&board.slug),
@@ -940,6 +974,24 @@ impl ReviewOptions {
             auto_review: None,
             auto_done: settings.auto_done,
             finalizer: config.finalize_for(&board.slug).agent.is_some(),
+        }
+    }
+
+    /// The same for a Reviewer that starts now and that nobody has chosen: the fallback, if the
+    /// configured one is short of its quota. With a fallback in the settings this takes seconds.
+    pub fn for_next(config: &Config, board: &Board) -> Self {
+        let shortage = quota::shortage(&config.review_for(&board.slug));
+        Self::with_shortage(config, board, shortage)
+    }
+
+    /// The same when it is known already whether the configured Reviewer has a `shortage`.
+    pub fn with_shortage(config: &Config, board: &Board, shortage: Option<Shortage>) -> Self {
+        let settings = config.review_for(&board.slug);
+        let fallback = quota::fallback_of(&settings).filter(|_| shortage.is_some());
+        let instead_of = shortage.filter(|_| fallback.is_some());
+        Self {
+            instead_of,
+            ..Self::from_config(config, board, fallback.map(str::to_string))
         }
     }
 }
@@ -984,6 +1036,11 @@ pub fn request_review(
         .as_deref()
         .and_then(|_| started_base_branch(repo, item, options.base_branch.as_deref()).ok());
     let herdr = Herdr::new();
+    // Whoever has not chosen the agent has to know that it is not the one of the settings.
+    let fallback = |reviewer: &str| {
+        let shortage = options.instead_of.as_ref()?;
+        Some(shortage.fallback(reviewer, &options.agent_kind))
+    };
     let token = agent_token();
     let mut record = ReviewRecord::load(store, item)?;
     // Only in the item's own checkout. One that items share may hold another item's
@@ -1005,12 +1062,14 @@ pub fn request_review(
             base_branch.as_deref(),
             options,
         );
+        let agent_name = agent_name_base("review", board, item);
         return Ok(StartOutcome {
             key: item.key.clone(),
             workspace_id: None,
             tab_id: None,
             pane_id: None,
-            agent_name: agent_name_base("review", board, item),
+            warning: join_warnings([warning, fallback(&agent_name)]),
+            agent_name,
             workspace_label,
             tab_label,
             workspace_mode: effective_mode.as_str().to_string(),
@@ -1023,7 +1082,6 @@ pub fn request_review(
             dry_run: true,
             prompt_error: None,
             earlier_work: None,
-            warning,
             left_open: LeftOpen::default(),
         });
     }
@@ -1091,6 +1149,7 @@ pub fn request_review(
         key: &item.key,
         reviewer_agent: &reviewer_agent,
         agent_kind: &options.agent_kind,
+        instead_of: options.instead_of.as_ref(),
         reviewer_pane: Some(&target.pane_id),
         reviewer_workspace: Some(&target.workspace_id),
         reviewer_tab: target.tab_id.as_deref(),
@@ -1145,6 +1204,7 @@ pub fn request_review(
         workspace_id: Some(target.workspace_id),
         tab_id: target.tab_id,
         pane_id: Some(target.pane_id),
+        warning: join_warnings([warning, fallback(&reviewer_agent), target_warning]),
         agent_name: reviewer_agent,
         workspace_label,
         tab_label,
@@ -1158,7 +1218,6 @@ pub fn request_review(
         dry_run: false,
         prompt_error: None,
         earlier_work: None,
-        warning: join_warnings([warning, target_warning]),
         left_open: LeftOpen::default(),
     })
 }
@@ -1810,7 +1869,8 @@ fn create_target(
         }
         WorkspaceMode::Worktree => {
             let branch = branch.expect("worktree mode always has a branch");
-            worktree_target(herdr, item, repo, branch, start_point, workspace_label)
+            let label = workspace_label;
+            worktree_target(store, herdr, board, item, repo, branch, start_point, label)
         }
     }
 }
@@ -1849,181 +1909,128 @@ enum StartCleanup {
     Workspace,
 }
 
-struct SharedWorkspace {
-    workspace_id: String,
-    /// Root tab of a workspace created by this call. Reusing it avoids the
-    /// empty default tab that `workspace create` leaves behind.
-    root_tab: Option<SeedTab>,
-}
-
-struct SeedTab {
-    tab_id: String,
-    pane_id: String,
-}
-
-/// Bind the board to a single workspace, creating it on first use.
-///
-/// `claim_board_workspace` makes the slot atomic across CLI processes and TUI
-/// workers: when two starts race, the loser closes its duplicate workspace and
-/// reuses the winner's.
-fn ensure_shared_workspace(
-    store: &mut Store,
-    herdr: &Herdr,
-    board: &Board,
-    repo: &Path,
-) -> anyhow::Result<SharedWorkspace> {
-    let label = shared_workspace_label(board);
-    let workspaces = herdr.workspaces().context("list herdr workspaces")?;
-
-    // Re-read the board: another start may have claimed the slot already.
-    let current = store
-        .board_by_id(board.id)?
-        .ok_or_else(|| anyhow!("board {} disappeared", board.slug))?;
-    if let Some(workspace_id) = current.workspace_id.as_deref() {
-        if let Some(workspace) = workspaces
-            .workspaces
-            .iter()
-            .find(|workspace| workspace.workspace_id == workspace_id)
-        {
-            // An older version did not record which session it is in.
-            store.claim_board_workspace(board.id, workspace_id)?;
-            // Keep the label in sync if the board was renamed.
-            if workspace.label.as_deref() != Some(label.as_str()) {
-                let _ = herdr.workspace_rename(workspace_id, &label);
-            }
-            return Ok(SharedWorkspace {
-                workspace_id: workspace_id.to_string(),
-                root_tab: None,
-            });
-        }
-        // The user closed the shared workspace; start a fresh one.
-        store.set_board_workspace(board.id, None)?;
-    }
-
-    // Reuse a workspace left by an earlier start whose DB write was lost. The one of
-    // another board with the same name has the same label.
-    let boards = store.list_boards()?;
-    let is_free = |id: &str| {
-        let mut bound = boards.iter().filter_map(|it| it.workspace_id.as_deref());
-        bound.all(|other| other != id)
-    };
-    if let Some(workspace_id) = workspaces
-        .workspaces
-        .iter()
-        .find(|workspace| {
-            workspace.label.as_deref() == Some(label.as_str()) && is_free(&workspace.workspace_id)
-        })
-        .map(|workspace| workspace.workspace_id.clone())
-    {
-        if store.claim_board_workspace(board.id, &workspace_id)? {
-            return Ok(SharedWorkspace {
-                workspace_id,
-                root_tab: None,
-            });
-        }
-        return Ok(SharedWorkspace {
-            workspace_id: claimed_workspace(store, board.id)?,
-            root_tab: None,
-        });
-    }
-
-    let created = herdr
-        .workspace_create(repo, &label)
-        .with_context(|| format!("create shared workspace for {}", board.slug))?;
-    let workspace_id = created.workspace.workspace_id;
-    if workspace_id.is_empty() {
-        return Err(anyhow!("herdr returned an empty workspace id"));
-    }
-    if store.claim_board_workspace(board.id, &workspace_id)? {
-        let tab_id = created
-            .tab
-            .map(|tab| tab.tab_id)
-            .filter(|tab_id| !tab_id.is_empty())
-            .or_else(|| created.root_pane.tab_id.clone())
-            .filter(|tab_id| !tab_id.is_empty());
-        let pane_id = created.root_pane.pane_id;
-        let root_tab = match (tab_id, pane_id.is_empty()) {
-            (Some(tab_id), false) => Some(SeedTab { tab_id, pane_id }),
-            _ => None,
-        };
-        return Ok(SharedWorkspace {
-            workspace_id,
-            root_tab,
-        });
-    }
-
-    // Lost the race: keep the winner's workspace and drop ours.
-    let _ = herdr.workspace_close(&workspace_id);
-    Ok(SharedWorkspace {
-        workspace_id: claimed_workspace(store, board.id)?,
-        root_tab: None,
-    })
-}
-
-fn claimed_workspace(store: &Store, board_id: i64) -> anyhow::Result<String> {
-    store
-        .board_by_id(board_id)?
-        .and_then(|board| board.workspace_id)
-        .ok_or_else(|| anyhow!("could not claim a shared workspace for board {board_id}"))
-}
-
 /// Ensure the board's shared workspace exists and open one tab in `cwd`.
-///
-/// Used by orchestration agents (review/finalize) that should not create a
-/// new workspace or worktree of their own.
-pub(crate) fn create_shared_tab(
+fn create_shared_tab(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
     cwd: &Path,
     label: &str,
 ) -> anyhow::Result<StartTarget> {
-    let shared = ensure_shared_workspace(store, herdr, board, cwd)?;
-    if let Some(seed) = shared.root_tab {
-        // The workspace was created for this call; reuse its empty root tab.
-        let _ = herdr.tab_rename(&seed.tab_id, label);
-        return Ok(StartTarget {
-            workspace_id: shared.workspace_id,
-            tab_id: Some(seed.tab_id),
-            pane_id: seed.pane_id,
-            worktree_path: None,
-            cleanup: StartCleanup::Tab,
-        });
-    }
-    open_tab(herdr, &shared.workspace_id, cwd, label, None)
+    let repo = repository_or(board, cwd);
+    let _opening = hold_workspaces(store, OPENING_LIMIT)?;
+    let shared = ensure_shared_workspace(store, herdr, board, repo)?;
+    tab_in(herdr, shared, repo, cwd, label, None)
 }
 
-/// Create a tab for something that works on an item besides its agent: the
-/// finalizer or the Definition of Done checks.
+/// The repository of the board, which is where its workspaces belong, whatever directory a tab
+/// is for.
+fn repository_or<'a>(board: &'a Board, cwd: &'a Path) -> &'a Path {
+    board.repo_root.as_deref().map_or(cwd, Path::new)
+}
+
+/// Open a tab in a workspace in `repo`. If that was opened for it, its empty root tab is used.
+fn tab_in(
+    herdr: &Herdr,
+    place: Place,
+    repo: &Path,
+    cwd: &Path,
+    label: &str,
+    worktree_path: Option<String>,
+) -> anyhow::Result<StartTarget> {
+    // Herdr takes a workspace for that of a worktree if it has no tab anywhere else.
+    let Some(root) = place.root_tab.filter(|_| cwd == repo) else {
+        return open_tab(herdr, &place.workspace_id, cwd, label, worktree_path);
+    };
+    let _ = herdr.tab_rename(&root.tab_id, label);
+    Ok(StartTarget {
+        workspace_id: place.workspace_id,
+        tab_id: Some(root.tab_id),
+        pane_id: root.pane_id,
+        worktree_path,
+        cleanup: StartCleanup::Tab,
+    })
+}
+
+/// Create a tab for something that works on an item besides its agent: the finalizer, the
+/// Definition of Done checks, or a command that starts one of the agents. `configured` is the
+/// mode of the board.
 ///
-/// Prefer the item's own workspace when it is dedicated and still open, so
-/// it runs next to the implementation instead of in the shared board
-/// workspace. Shared-mode items already use the board workspace, and a closed
-/// dedicated workspace falls back to the shared one.
+/// It goes to the item's own workspace: that of its worktree, which is opened again if it is
+/// closed, or in `per-item` mode the one of its agent. In `worktree` mode, an item without a
+/// worktree has none yet, and the tab goes to the workspace of the repository. Everything else is
+/// in the shared one.
 pub(crate) fn create_side_tab(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
     item: &Item,
+    configured: WorkspaceMode,
     cwd: &Path,
     label: &str,
 ) -> anyhow::Result<StartTarget> {
+    let repo = repository_or(board, cwd);
+    let mode = configured.for_item(item);
+    {
+        let _opening = hold_workspaces(store, OPENING_LIMIT)?;
+        let listed = match herdr.worktree_list(repo) {
+            Ok(listed) => Some(listed),
+            Err(error) if error.is_not_git() || mode != WorkspaceMode::Worktree => None,
+            Err(error) => return Err(worktree_list_failure(repo, error)),
+        };
+        if let Some(listed) = &listed
+            && let Some(worktree) = worktree_of(listed, board, item)
+        {
+            return match own_workspace(store, herdr, listed, worktree)? {
+                OwnWorkspace::Open(workspace) => open_tab(herdr, &workspace, cwd, label, None),
+                OwnWorkspace::Closed => {
+                    let place = repository_workspace(store, herdr, board, repo, listed)?;
+                    let target = open_worktree(herdr, &place, repo, &worktree.path, item)?;
+                    if let Some(tab) = &target.tab_id {
+                        let _ = herdr.tab_rename(tab, label);
+                    }
+                    Ok(target)
+                }
+                OwnWorkspace::Occupied => {
+                    let place = repository_workspace(store, herdr, board, repo, listed)?;
+                    tab_in(herdr, place, repo, cwd, label, None)
+                }
+            };
+        }
+        if mode == WorkspaceMode::Worktree
+            && let Some(listed) = &listed
+        {
+            let place = repository_workspace(store, herdr, board, repo, listed)?;
+            return tab_in(herdr, place, repo, cwd, label, None);
+        }
+    }
     if let Some(workspace_id) = item.workspace_id.as_deref()
         && Some(workspace_id) != board.workspace_id.as_deref()
         && store.is_in_this_session(item.id)?
-        && let Ok(workspaces) = herdr.workspaces()
-        && workspaces
-            .workspaces
-            .iter()
-            .any(|workspace| workspace.workspace_id == workspace_id)
+        && let Ok(open) = herdr.workspaces()
+        && let mut open = open.workspaces.iter()
+        && let Some(workspace) = open.find(|it| it.workspace_id == workspace_id)
+        && !is_shared(store, workspace)?
+        // It may have closed just now.
+        && let Ok(target) = open_tab(herdr, workspace_id, cwd, label, None)
     {
-        // A worktree workspace may reject a cwd outside its checkout; fall
-        // through to the shared workspace instead of failing.
-        if let Ok(target) = open_tab(herdr, workspace_id, cwd, label, None) {
-            return Ok(target);
-        }
+        return Ok(target);
     }
     create_shared_tab(store, herdr, board, cwd, label)
+}
+
+/// Open the workspace of an item's worktree, which has none.
+fn open_worktree(
+    herdr: &Herdr,
+    repository: &Place,
+    repo: &Path,
+    path: &str,
+    item: &Item,
+) -> anyhow::Result<StartTarget> {
+    let opened = herdr
+        .worktree_open(repository.parent(repo), path, &item_label(item), false)
+        .with_context(|| format!("open worktree {path} for {}", item.key))?;
+    target_from_worktree(herdr, opened, Some(path.to_string()))
 }
 
 pub(crate) fn close_start_target(herdr: &Herdr, target: &StartTarget) {
@@ -2099,9 +2106,10 @@ fn worktree_list_failure(repo: &Path, error: HerdrError) -> anyhow::Error {
 }
 
 /// The worktree of an item whose branch exists. If it has none yet, Herdr creates one, in the
-/// same place as for a start. Nobody works in it for now, so nothing stays open. Returns the
-/// warning if the worktree was created again because its directory had been deleted.
+/// same place as for a start. Its workspace stays open: that is where the item goes on. Returns
+/// the warning if the worktree was created again because its directory had been deleted.
 pub(super) fn ensure_worktree(
+    store: &mut Store,
     board: &Board,
     item: &Item,
     repo: &Path,
@@ -2112,8 +2120,13 @@ pub(super) fn ensure_worktree(
     }
     let herdr = Herdr::new();
     let branch = worktree_branch(board, item);
-    let (target, warning) = worktree_target(&herdr, item, repo, &branch, None, &item_label(item))?;
-    close_start_target(&herdr, &target);
+    let label = item_label(item);
+    let (target, warning) =
+        worktree_target(store, &herdr, board, item, repo, &branch, None, &label)?;
+    if let StartCleanup::Tab = target.cleanup {
+        // The workspace was open already, and nobody needs another tab in it.
+        close_start_target(&herdr, &target);
+    }
     let path =
         existing().ok_or_else(|| anyhow!("Herdr has not created a worktree for {}", item.key))?;
     Ok((path, warning))
@@ -2121,8 +2134,11 @@ pub(super) fn ensure_worktree(
 
 /// Create, reopen or reuse the worktree workspace for an item. One at a time gets to do
 /// that in a repository.
+#[allow(clippy::too_many_arguments)]
 fn worktree_target(
+    store: &mut Store,
     herdr: &Herdr,
+    board: &Board,
     item: &Item,
     repo: &Path,
     branch: &str,
@@ -2148,6 +2164,7 @@ fn worktree_target(
         }
         _ => {}
     }
+    let opening = hold_workspaces(store, OPENING_LIMIT)?;
     let listed = match herdr.worktree_list(repo) {
         Ok(listed) => listed,
         Err(error) => {
@@ -2156,18 +2173,18 @@ fn worktree_target(
     };
     if let Some(existing) = listed
         .worktrees
-        .into_iter()
+        .iter()
         .find(|worktree| worktree.branch.as_deref() == Some(branch))
     {
         if !existing.is_linked_worktree {
             return Err(Refusal::InMainCheckout {
                 key: item.key.clone(),
                 branch: branch.to_string(),
-                checkout: existing.path,
+                checkout: existing.path.clone(),
             }
             .into());
         }
-        let path = existing.path;
+        let path = existing.path.clone();
         if !Path::new(&path).is_dir()
             && warning.is_none()
             && let BranchCheckout::Deleted {
@@ -2183,22 +2200,25 @@ fn worktree_target(
                 locked,
             )?);
         }
-        if let Some(workspace_id) = existing
-            .open_workspace_id
-            .filter(|workspace_id| !workspace_id.is_empty())
-        {
+        let own = own_workspace(store, herdr, &listed, existing)?;
+        let cwd = Path::new(&path);
+        let target = match own {
             // Reuse the workspace but give this start a fresh shell pane; the
             // previous tab may still hold a finished agent.
-            let cwd = path.clone();
-            return open_tab(herdr, &workspace_id, Path::new(&cwd), label, Some(path))
-                .map(|target| (target, warning))
-                .with_context(|| format!("open worktree {cwd} for {}", item.key));
-        }
-
-        let opened = herdr
-            .worktree_open(repo, &path, label, false)
-            .with_context(|| format!("open worktree {path} for {}", item.key))?;
-        return target_from_worktree(herdr, opened, Some(path)).map(|target| (target, warning));
+            OwnWorkspace::Open(workspace) => {
+                open_tab(herdr, &workspace, cwd, label, Some(path.clone()))
+                    .with_context(|| format!("open worktree {path} for {}", item.key))
+            }
+            OwnWorkspace::Closed => {
+                let place = repository_workspace(store, herdr, board, repo, &listed)?;
+                open_worktree(herdr, &place, repo, &path, item)
+            }
+            OwnWorkspace::Occupied => {
+                let place = repository_workspace(store, herdr, board, repo, &listed)?;
+                tab_in(herdr, place, repo, cwd, label, Some(path.clone()))
+            }
+        };
+        return target.map(|target| (target, warning));
     }
 
     // Herdr may no longer list a worktree whose directory was deleted, but Git still does.
@@ -2206,18 +2226,20 @@ fn worktree_target(
         BranchCheckout::Worktree(path) => Some(path),
         _ => None,
     });
+    let place = repository_workspace(store, herdr, board, repo, &listed)?;
     if let Some(path) = recovered {
         let path = path.display().to_string();
-        let opened = herdr
-            .worktree_open(repo, &path, label, false)
-            .with_context(|| format!("open worktree {path} for {}", item.key))?;
-        return target_from_worktree(herdr, opened, Some(path)).map(|target| (target, warning));
+        let target = open_worktree(herdr, &place, repo, &path, item)?;
+        return Ok((target, warning));
     }
 
+    // That can take minutes in a large repository, and others only need the lock for a moment.
+    // Until then the other lock keeps the workspace of the repository open.
+    drop(opening);
     // Herdr checks out a branch that already exists; only a new one has a base.
     let base = start_point.filter(|_| !local_branch_exists(repo, branch));
     let created = herdr
-        .worktree_create(repo, branch, base, label)
+        .worktree_create(place.parent(repo), branch, base, label)
         .with_context(|| format!("create worktree {branch} for {}", item.key))?;
     target_from_worktree(herdr, created, None).map(|target| (target, warning))
 }
@@ -2328,10 +2350,6 @@ pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<Str
 
     let base = base.to_string();
     Err(Refusal::NoFreeAgentName { base }.into())
-}
-
-fn shared_workspace_label(board: &Board) -> String {
-    format!("{} · scrum", board.name)
 }
 
 pub(super) fn item_label(item: &Item) -> String {
@@ -3584,7 +3602,7 @@ mod tests {
             let script = r#"#!/bin/sh
 echo "$*" >> "${0%/*}/calls"
 case "$1 $2" in
-  "worktree list") echo '{"result":{"worktrees":[]}}' ;;
+  "worktree list") echo '{"result":{"source":{"source_workspace_id":"w1"},"worktrees":[]}}' ;;
   "worktree create")
     new="${0%/*}/worktree"
     case "$7" in

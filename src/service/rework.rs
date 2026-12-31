@@ -700,6 +700,7 @@ mod tests {
                     key,
                     reviewer_agent: "review-demo-s-1",
                     agent_kind: "claude",
+                    instead_of: None,
                     reviewer_pane: None,
                     reviewer_workspace: None,
                     reviewer_tab: None,
@@ -732,6 +733,7 @@ mod tests {
                     worktree_path: None,
                     source_checkout: None,
                     auto_review: None,
+                    ahead: None,
                 })
                 .expect("start finalize");
             self.store

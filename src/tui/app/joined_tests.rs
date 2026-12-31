@@ -737,6 +737,7 @@ fn an_expanded_card_on_the_copy_shows_what_the_board_has_and_nothing_more() {
             key: &reviewed.key,
             reviewer_agent: "reviewer-on-mac",
             agent_kind: "claude",
+            instead_of: None,
             reviewer_pane: None,
             reviewer_workspace: None,
             reviewer_tab: None,
@@ -960,4 +961,29 @@ esac"#,
         calls.lines().any(|line| line == "agent focus mini-dev"),
         "{calls}"
     );
+}
+
+/// The cycle time of a Done item is in the copy, so the board of another Machine shows it as
+/// its Main Machine does, on the card and in the details.
+#[test]
+fn a_done_item_of_the_copy_shows_its_cycle_time() {
+    let busy = Busy::new();
+    let mut app = open_here(&busy.both, Config::default());
+    let done = app
+        .view
+        .items
+        .iter()
+        .find(|item| item.title == "over")
+        .expect("the done item")
+        .clone();
+    assert_eq!(done.status, Status::Done);
+    let cycle = app.view.cycle_time(&done).expect("a cycle time");
+    assert!(cycle.minutes() >= 0);
+    let board = shown(&app);
+    assert!(board.contains("  3pt · P3 · <1m"), "{board}");
+    app.select_item(&done.key);
+    press(&mut app, KeyCode::Enter);
+    let details = shown(&app).replace(' ', "");
+    assert!(details.contains("cycletime"), "{details}");
+    assert!(details.contains("<1m·"), "{details}");
 }

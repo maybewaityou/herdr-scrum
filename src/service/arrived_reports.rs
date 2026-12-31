@@ -167,7 +167,7 @@ fn begin_one(store: &mut Store, config: &Config, message: &Incoming) -> anyhow::
     let Some(attempt) = store.begin_report_attempt(item.id, &message.id)? else {
         return Ok(());
     };
-    if let Err(error) = open_tab(store, &board, &item, message, attempt) {
+    if let Err(error) = open_tab(store, config, &board, &item, message, attempt) {
         // Whoever has failed to run a command in a tab has closed it.
         store.forget_report_attempt(attempt)?;
         let tells = config.notifications.enabled;
@@ -200,6 +200,7 @@ fn end_interrupted(store: &Store, item: &Item) -> anyhow::Result<bool> {
 
 fn open_tab(
     store: &mut Store,
+    config: &Config,
     board: &Board,
     item: &Item,
     message: &Incoming,
@@ -212,7 +213,8 @@ fn open_tab(
     }
     let herdr = Herdr::new();
     let label = format!("{} · take in", item_label(item));
-    let target = create_side_tab(store, &herdr, board, item, repo, &label)?;
+    let mode = config.workspace_mode_for(&board.slug);
+    let target = create_side_tab(store, &herdr, board, item, mode, repo, &label)?;
     let tab = target.tab_id.as_deref();
     store.set_report_attempt_tab(attempt, &target.workspace_id, tab)?;
     let command = format!("item take-in {} --attempt {attempt}", item.key);

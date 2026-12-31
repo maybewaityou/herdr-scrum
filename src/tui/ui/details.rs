@@ -11,7 +11,7 @@ use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{
-    agent_status_label, event_label, fill, history_status, lasted_label, tr, translate,
+    agent_status_label, cycle_label, event_label, fill, history_status, lasted_label, tr, translate,
 };
 use super::joined::clock;
 use super::machines::{machine_color, machine_state};
@@ -249,6 +249,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
                 .map(|minutes| minutes.map_or("-".to_string(), |minutes| minutes.to_string()));
             let time = fill("estimate {} min · spent {} min", &minutes);
             lines.extend(field("time", &time, plain));
+        }
+        if let Some(cycle) = cycle_text(view, item) {
+            lines.extend(field("cycle time", &cycle, plain));
         }
         if item.column() == Status::Blocked {
             lines.extend(field("blocked", &blocked_by_text(item), warning));
@@ -494,6 +497,9 @@ pub(super) fn draw_item_detail(
     if let Some(completed_at) = &item.completed_at {
         lines.extend(field("completed", &format_timestamp(completed_at)));
     }
+    if let Some(cycle) = cycle_text(view, item) {
+        lines.extend(field("cycle time", &cycle));
+    }
 
     detail_section(&mut lines, "History");
     if detail.events.is_empty() {
@@ -669,12 +675,16 @@ fn changes_text(view: &BoardView, item: &Item) -> Option<String> {
     })
 }
 
-/// How the review of an item stands and who does it, and the Reviewer's note.
+/// How the review of an item stands, who does it and why it is the fallback, and the Reviewer's
+/// note.
 fn review_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>)> {
     let cancelled = |review: &&ItemReview| review.state == ReviewState::Cancelled;
     let review = view.review(item_id).filter(|review| !cancelled(review))?;
     let state = tr(review.state.label());
-    let verdict = format!("{state} · {}", review.reviewer_agent);
+    let mut verdict = format!("{state} · {}", review.reviewer());
+    if let Some(shortage) = &review.instead_of {
+        verdict = format!("{verdict} · {}", translate(&shortage.message()));
+    }
     Some((verdict, review.note.as_deref()))
 }
 
@@ -683,11 +693,16 @@ fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>
     let cancelled = |finalize: &&ItemFinalize| finalize.state == FinalizeState::Cancelled;
     let finalize = view.finalize(item_id).filter(|it| !cancelled(it))?;
     let mut outcome = translate(&finalize.standing());
-    // It has none before its turn, or if that did not come to anything.
-    if !finalize.agent.is_empty() {
-        outcome.push_str(&format!(" · {}", finalize.agent));
+    // It has none before its turn unless it is Prepared Ahead, or if that did not come to
+    // anything.
+    let prepared = finalize.waits_prepared();
+    let agent = prepared.and_then(|prepared| prepared.agent.as_ref());
+    let agent = agent.unwrap_or(&finalize.agent);
+    if !agent.is_empty() {
+        outcome.push_str(&format!(" · {agent}"));
     }
-    Some((outcome, finalize.note.as_deref()))
+    let note = prepared.map_or(&finalize.note, |prepared| &prepared.note);
+    Some((outcome, note.as_deref()))
 }
 
 /// An outcome and its note as the text of one field.
@@ -721,15 +736,27 @@ fn detail_section(lines: &mut Vec<Line<'static>>, title: &'static str) {
     )));
 }
 
+/// How long a Done item took, with when it started and when it was completed.
+fn cycle_text(view: &BoardView, item: &Item) -> Option<String> {
+    let cycle = view.cycle_time(item)?;
+    let lasted = cycle_label(cycle.minutes(), false);
+    let started = format_time(cycle.started_at);
+    let finished = format_time(cycle.finished_at);
+    Some(format!("{lasted} · {started} → {finished}"))
+}
+
+/// A time in the reader's local time zone.
+fn format_time(at: Timestamp) -> String {
+    at.to_zoned_datetime(TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
 /// Show stored RFC 3339 timestamps in the reader's local time zone.
 pub(super) fn format_timestamp(value: &str) -> String {
     value
         .parse::<Timestamp>()
-        .map(|at| {
-            at.to_zoned_datetime(TimeZone::system())
-                .strftime("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(format_time)
         .unwrap_or_else(|_| value.to_string())
 }
 
@@ -865,14 +892,15 @@ mod tests {
 
     use super::{
         auto_review_text, check_text, draw_details, draw_item_detail, format_timestamp, note_text,
-        panel_label,
+        panel_label, review_text,
     };
     use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        AgentRole, Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion,
-        DodCheckResult, DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message,
-        OpenCheck, ReviewStages, ReviewState, StageState, Status, Steps, StopCause, Waiting,
+        AgentRole, AheadState, Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState,
+        Completion, DodCheckResult, DodItem, DodStatus, Enforce, EventKind, FinalizeState,
+        ItemEvent, ItemReview, Message, OpenCheck, ReviewStages, ReviewState, StageState, Status,
+        Steps, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -1449,6 +1477,71 @@ mod tests {
     }
 
     #[test]
+    fn a_done_item_shows_its_cycle_time_in_both_detail_views() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Done;
+        view.selected_col = 5;
+        view.show_details = true;
+        view.cycle_times.insert(1, cycle(68));
+        let time = cycle(68);
+        let started = format_timestamp(&time.started_at.to_string());
+        let finished = format_timestamp(&time.finished_at.to_string());
+        for (locale, label, lasted) in [
+            (Locale::En, "cycle time:", "1h8m"),
+            (Locale::Zh, "周期时间:", "1小时8分钟"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let text = format!("{lasted} · {started} → {finished}");
+            let rows = panel(&view);
+            assert!(
+                rows.iter()
+                    .any(|row| row.contains(label) && row.contains(&text)),
+                "{locale:?}: {rows:#?}"
+            );
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 60);
+            let squeezed = overlay.replace(' ', "");
+            let expected = text.replace(' ', "");
+            assert!(
+                squeezed.contains(&label.trim_end_matches(':').replace(' ', "")),
+                "{locale:?}: {overlay}"
+            );
+            assert!(squeezed.contains(&expected), "{locale:?}: {overlay}");
+            view.item_detail = None;
+        }
+
+        // Only a Done item that is not archived and went through In Progress has it.
+        TEST_LOCALE.set(Some(Locale::En));
+        for (status, archived, with_time) in [
+            (Status::Cancelled, false, true),
+            (Status::Done, true, true),
+            (Status::Done, false, false),
+        ] {
+            view.items[0].status = status;
+            view.items[0].archived_at = archived.then(|| "2026-12-26T12:00:00Z".to_string());
+            if !with_time {
+                view.cycle_times.clear();
+            }
+            assert!(!panel(&view).concat().contains("cycle time"), "{status:?}");
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 60);
+            assert!(
+                !overlay.contains("cycle time"),
+                "{status:?}, {archived}: {overlay}"
+            );
+            view.item_detail = None;
+        }
+    }
+
+    #[test]
     fn an_item_in_review_without_a_link_names_its_last_agent_in_both_detail_views() {
         let mut view = sample_view();
         view.agent_kinds.developers.insert(1, "claude".to_string());
@@ -1548,6 +1641,43 @@ mod tests {
                 assert!(!squeeze(shown).contains(&nobody), "{shown}");
             }
         }
+    }
+
+    #[test]
+    fn how_far_an_item_is_prepared_ahead_is_in_both_detail_views() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        for (state, locale, text) in [
+            (
+                AheadState::Preparing,
+                Locale::En,
+                "preparing ahead · S-9 is merged first · finalize-s-1",
+            ),
+            (
+                AheadState::Ready,
+                Locale::En,
+                "prepared ahead · waits until S-9 is merged",
+            ),
+            (AheadState::Preparing, Locale::Zh, "提前准备 · 先合并 S-9"),
+            (AheadState::Ready, Locale::Zh, "已提前准备好 · 等 S-9 合并"),
+            (AheadState::Failed, Locale::Zh, "S-9 合并后才算数"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            view.finalizes.insert(1, prepared_ahead(1, state));
+            view.item_detail = None;
+            let rows = panel(&view).concat();
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = render(&view, 90);
+            let squeeze = |text: &str| text.replace(' ', "");
+            for shown in [&rows, &overlay] {
+                assert!(squeeze(shown).contains(&squeeze(text)), "{text}: {shown}");
+            }
+        }
+        TEST_LOCALE.set(None);
     }
 
     #[test]
@@ -2100,6 +2230,59 @@ mod tests {
                 assert!(text.contains(part), "{part}: {text}");
             }
         }
+    }
+
+    #[test]
+    fn a_fallback_is_shown_with_its_reason_and_the_local_time_of_the_renewal() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let shortage = shortage(Some(300));
+        let at = format_timestamp(shortage.resets_at.as_deref().expect("a time"));
+        let note = shortage.fallback("review-1", "pi").to_string();
+        let requested = ItemEvent {
+            id: 1,
+            item_id: 1,
+            at: "2026-12-31T10:00:00Z".to_string(),
+            kind: EventKind::ReviewRequested.to_string(),
+            from_status: None,
+            to_status: None,
+            note: Some(note.clone()),
+        };
+        view.reviews.insert(
+            1,
+            ItemReview {
+                agent_kind: Some("pi".to_string()),
+                instead_of: Some(shortage),
+                ..finished_review(ReviewState::Pending)
+            },
+        );
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: vec![requested.clone()],
+            scroll: Default::default(),
+        });
+
+        let why = format!("codex has used 93% of its 5-hour quota, which is renewed at {at}");
+        let pane = panel(&view).join("\n");
+        assert!(pane.contains(&format!("reviewer (pi) · {why}")), "{pane}");
+        // Its lines are shorter.
+        let overlay = render(&view, 60);
+        for part in ["reviewer (pi) · codex has used 93%", &at] {
+            assert!(overlay.contains(part), "{part}: {overlay}");
+        }
+        assert_eq!(
+            note_text(&requested, &note),
+            format!("reviewer review-1 is pi, because {why}")
+        );
+        in_chinese(|| {
+            let why = format!("codex 的 5 小时额度已用 93%，{at} 恢复");
+            let (text, _) = review_text(&view, 1).expect("a review");
+            assert_eq!(text, format!("审核中 · reviewer (pi) · {why}"));
+            assert_eq!(
+                note_text(&requested, &note),
+                format!("审核者 review-1 用的是 pi，因为 {why}")
+            );
+        });
     }
 
     #[test]

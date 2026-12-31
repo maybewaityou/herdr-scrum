@@ -39,6 +39,7 @@ mod joined_boards;
 mod machine_choice;
 mod machine_commits;
 mod machines;
+mod merge_ahead;
 mod merge_queue;
 mod messages;
 mod metrics;
@@ -80,9 +81,10 @@ pub use self::focus_requests::FocusedDispatch;
 pub use self::hand_over::{HandOver, NotThere, WentOn, WorkGoesOn};
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
 pub use self::joined_boards::NewJoin;
+pub use self::merge_ahead::{AheadAgent, BuiltOn, NewMergeAhead};
 pub use self::merge_queue::NewMerge;
 pub use self::messages::Handling;
-pub use self::metrics::ItemTiming;
+pub use self::metrics::{CycleTime, ItemTiming};
 pub use self::prompts::ReceivedPrompt;
 pub use self::relations::ItemDependency;
 pub use self::restore::RestorePayload;
@@ -104,6 +106,16 @@ pub use self::test_support::{
 
 /// How long to wait for another process that holds the database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The tab of a finished step of an item, which nobody uses any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusedTab {
+    /// What the tab was opened for.
+    pub id: i64,
+    pub item_id: i64,
+    pub workspace_id: Option<String>,
+    pub tab_id: String,
+}
 
 pub struct Store {
     conn: Connection,
@@ -511,6 +523,7 @@ mod tests {
             )
             .expect("strand");
         forbid_infra(&store);
+        forbid(&store, "auto_review", "'checking_quota',");
         store
             .conn
             .pragma_update(None, "user_version", 14)
@@ -574,17 +587,64 @@ mod tests {
 
     /// Go back to v56, which has no kind `infra`.
     fn forbid_infra(store: &Store) {
-        let old = "UPDATE sqlite_schema SET sql = replace(sql, ?1, ?2) WHERE name = 'item'";
+        forbid(store, "item", "'infra',");
+        let version = store.conn.pragma_update(None, "user_version", 56);
+        version.expect("downgrade");
+    }
+
+    /// Take a `value` out of the constraint of a `table`, as it was before some version.
+    fn forbid(store: &Store, table: &str, value: &str) {
+        let old = "UPDATE sqlite_schema SET sql = replace(sql, ?1, '')
+                   WHERE name = ?2 AND instr(sql, ?1)";
         store
             .conn
             .execute_batch("PRAGMA writable_schema = ON")
             .expect("allow it");
-        let changed = store.conn.execute(old, ["'infra',", ""]);
+        let changed = store.conn.execute(old, [value, table]);
         assert_eq!(changed.expect("the old constraint"), 1);
         store
             .conn
-            .execute_batch("PRAGMA writable_schema = RESET; PRAGMA user_version = 56;")
+            .execute_batch("PRAGMA writable_schema = RESET")
             .expect("downgrade");
+    }
+
+    #[test]
+    fn migration_v66_adds_the_kind_of_every_reviewer_there_was() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("open");
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        let asking = store.start_auto_review(item.id, Some("abc"), FirstStep::Asking);
+        let asking = asking.expect("start");
+        let round = start_test_review_for(&mut store, board.id, &item.key, Some(asking.id));
+        forbid(&store, "auto_review", "'checking_quota',");
+        store
+            .conn
+            .execute_batch(
+                "ALTER TABLE item_review DROP COLUMN agent_kind;
+                 ALTER TABLE item_review DROP COLUMN instead_of_json;
+                 PRAGMA user_version = 63;",
+            )
+            .expect("downgrade");
+        let check_quota = "UPDATE auto_review SET step = 'checking_quota'";
+        store.conn.execute(check_quota, []).expect_err("not in v63");
+        drop(store);
+
+        let store = Store::open(&path).expect("upgrade");
+
+        let upgraded = store.review_by_id(round.id).expect("look up");
+        let upgraded = upgraded.expect("kept");
+        assert_eq!(upgraded.agent_kind.as_deref(), Some("claude"));
+        assert_eq!(upgraded.instead_of, None);
+        let review = store.current_auto_review(item.id).unwrap().expect("kept");
+        assert_eq!(review.commit.as_deref(), Some("abc"));
+        store.conn.execute(check_quota, []).expect("a step of v66");
+        let second = store.conn.execute(
+            "INSERT INTO auto_review (item_id, requested_at) VALUES (?1, '')",
+            [item.id],
+        );
+        second.expect_err("only one is current");
     }
 
     #[test]
@@ -655,6 +715,7 @@ mod tests {
             .expect("table");
         let old = table
             .replacen("auto_review", "auto_review_old", 1)
+            .replace("'checking_quota',", "")
             .replace("'accepting',", "");
         assert_ne!(old, table.replacen("auto_review", "auto_review_old", 1));
         store
