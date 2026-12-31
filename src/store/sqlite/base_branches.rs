@@ -7,12 +7,18 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::error::StoreError;
 use super::messages::{Handling, send_in_tx};
 use super::{Store, now_rfc3339, parse_rfc3339, rfc3339};
-use crate::domain::{NewMessage, ReceivedBase, SentBase};
+use crate::domain::{MachineCommits, NewMessage, NotFollowed, ReceivedBase, SentBase};
 
 /// The commits in a column that has them as a JSON array.
 fn commits(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<Vec<String>>> {
     let text: Option<String> = row.get(column)?;
     // Without them, everything is sent once more.
+    Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+}
+
+/// The `not_followed` in a column that has it as JSON.
+fn not_followed(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<NotFollowed>> {
+    let text: Option<String> = row.get(column)?;
     Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
@@ -35,22 +41,26 @@ fn map_received(row: &Row<'_>) -> rusqlite::Result<ReceivedBase> {
         file: row.get("file")?,
         message: row.get("message_id")?,
         told: commits(row, "told")?,
+        told_not_followed: not_followed(row, "told_not_followed")?,
         problem: row.get("problem")?,
     })
 }
 
 /// Take down whether a Machine that says it has these `commits`, a JSON array, has got what
-/// was sent to it last.
+/// was sent to it last. `not_followed` is the code that it says its branch did not follow for,
+/// if any: then it lacks commits whenever that is `not_arrived`.
 pub(super) fn is_told_of_sent_base(
     conn: &Connection,
     hub_board_id: &str,
     machine_id: &str,
     commits: &str,
+    not_followed: Option<&str>,
 ) -> Result<(), StoreError> {
     conn.execute(
-        "UPDATE sent_base SET unsure = head NOT IN (SELECT value FROM json_each(?3))
+        "UPDATE sent_base SET unsure = (head NOT IN (SELECT value FROM json_each(?3))
+             OR COALESCE(?4, '') = 'not_arrived')
          WHERE hub_board_id = ?1 AND machine_id = ?2",
-        [hub_board_id, machine_id, commits],
+        params![hub_board_id, machine_id, commits, not_followed],
     )?;
     Ok(())
 }
@@ -94,17 +104,22 @@ impl Handling<'_> {
 
 /// On the Main Machine.
 impl Store {
-    /// The Machines that have told which commits of a board they have, with these commits.
+    /// The Machines that have told which commits of a board they have, with these commits and
+    /// why their branch did not follow, if it did not.
     pub fn commits_of_machines(
         &self,
         hub_board_id: &str,
-    ) -> Result<Vec<(String, Vec<String>)>, StoreError> {
+    ) -> Result<Vec<MachineCommits>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT machine_id, commits FROM machine_commits WHERE hub_board_id = ?1
-             ORDER BY machine_id",
+            "SELECT machine_id, commits, not_followed FROM machine_commits
+             WHERE hub_board_id = ?1 ORDER BY machine_id",
         )?;
         let machines = stmt.query_map([hub_board_id], |row| {
-            Ok((row.get(0)?, commits(row, "commits")?.unwrap_or_default()))
+            Ok(MachineCommits {
+                machine_id: row.get(0)?,
+                commits: commits(row, "commits")?.unwrap_or_default(),
+                not_followed: not_followed(row, "not_followed")?,
+            })
         })?;
         Ok(machines.collect::<rusqlite::Result<_>>()?)
     }
@@ -118,7 +133,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.record_joined(hub_board_id, machine_ids)?;
         let known = self.commits_of_machines(hub_board_id)?;
-        if known.iter().all(|(id, _)| machine_ids.contains(id)) {
+        if known.iter().all(|it| machine_ids.contains(&it.machine_id)) {
             return Ok(());
         }
         let machine_ids = serde_json::to_string(machine_ids)?;
@@ -242,17 +257,47 @@ impl Store {
     }
 
     /// Record what has become of the message `base` here, which the Main Machine was then told
-    /// with the commits in it. The next attempt is at `try_at`; `None` if none is needed.
-    /// `false` if another message has replaced it meanwhile.
+    /// with the commits in it and why the branch did not follow. The next attempt is at
+    /// `try_at`; `None` if none is needed. `false` if another message has replaced it meanwhile.
     pub fn record_followed_base(
         &mut self,
         base: &ReceivedBase,
         try_at: Option<Timestamp>,
     ) -> Result<bool, StoreError> {
         let told = base.told.as_ref().map(serde_json::to_string).transpose()?;
+        let not_followed = base
+            .told_not_followed
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         let recorded = self.conn.execute(
-            "UPDATE received_base SET try_at = ?2, told = ?3, problem = ?4 WHERE message_id = ?1",
-            params![base.message, try_at.map(rfc3339), told, base.problem],
+            "UPDATE received_base
+             SET try_at = ?2, told = ?3, told_not_followed = ?4, problem = ?5
+             WHERE message_id = ?1",
+            params![
+                base.message,
+                try_at.map(rfc3339),
+                told,
+                not_followed,
+                base.problem
+            ],
+        )?;
+        Ok(recorded > 0)
+    }
+
+    /// Record what this computer has told the Main Machine about the newest `base`, without
+    /// changing what becomes of the branch itself. `false` if another message has replaced it
+    /// meanwhile.
+    pub fn record_told_base(&mut self, base: &ReceivedBase) -> Result<bool, StoreError> {
+        let told = base.told.as_ref().map(serde_json::to_string).transpose()?;
+        let not_followed = base
+            .told_not_followed
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let recorded = self.conn.execute(
+            "UPDATE received_base SET told = ?2, told_not_followed = ?3 WHERE message_id = ?1",
+            params![base.message, told, not_followed],
         )?;
         Ok(recorded > 0)
     }
@@ -282,13 +327,73 @@ mod tests {
     fn has(store: &mut Store, machine: &str, commits: &[&str]) {
         let commits: Vec<String> = commits.iter().map(ToString::to_string).collect();
         let handling = Handling(store.write_tx().expect("a transaction"));
-        let recorded = handling.record_commits("b_1", machine, &commits);
+        let recorded = handling.record_commits("b_1", machine, &commits, None);
         recorded.expect("record");
         handling.0.commit().expect("commit");
     }
 
     fn sent(store: &Store, machine: &str) -> Option<SentBase> {
         store.sent_base("b_1", machine).expect("read")
+    }
+
+    fn has_with(
+        store: &mut Store,
+        machine: &str,
+        commits: &[&str],
+        not_followed: Option<&NotFollowed>,
+    ) {
+        let commits: Vec<String> = commits.iter().map(ToString::to_string).collect();
+        let handling = Handling(store.write_tx().expect("a transaction"));
+        let recorded = handling.record_commits("b_1", machine, &commits, not_followed);
+        recorded.expect("record");
+        handling.0.commit().expect("commit");
+    }
+
+    #[test]
+    fn what_a_machine_says_about_not_following_is_kept_until_its_next_has() {
+        let mut store = store();
+        let reason = NotFollowed {
+            branch: "main".to_string(),
+            code: "uncommitted_changes".to_string(),
+            reason: "/code/shop has uncommitted changes".to_string(),
+        };
+        has_with(&mut store, "m_mini", &["c1"], Some(&reason));
+        assert_eq!(
+            store.commits_of_machines("b_1").expect("list"),
+            [MachineCommits {
+                machine_id: "m_mini".to_string(),
+                commits: vec!["c1".to_string()],
+                not_followed: Some(reason.clone()),
+            }]
+        );
+        // Its next `has` without one takes it away again.
+        has_with(&mut store, "m_mini", &["c1"], None);
+        assert_eq!(
+            store.commits_of_machines("b_1").expect("list"),
+            [MachineCommits {
+                machine_id: "m_mini".to_string(),
+                commits: vec!["c1".to_string()],
+                not_followed: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_base_that_has_not_arrived_is_sent_again_even_if_its_head_is_named() {
+        let mut store = store();
+        let to_mini = message("m_mini");
+        let built_on = ["c1".to_string()];
+        store
+            .send_base(&to_mini, "main", "c2", &built_on)
+            .expect("write");
+        assert!(!sent(&store, "m_mini").expect("sent").is_unsure);
+        let reason = NotFollowed {
+            branch: "main".to_string(),
+            code: "not_arrived".to_string(),
+            reason: "this repository lacks c0".to_string(),
+        };
+        has_with(&mut store, "m_mini", &["c2", "c1"], Some(&reason));
+        assert!(sent(&store, "m_mini").expect("sent").is_unsure);
     }
 
     #[test]
@@ -335,7 +440,14 @@ mod tests {
         assert_eq!(sent(&store, "m_mini"), None);
         assert!(sent(&store, "m_air").is_some());
         let told = store.commits_of_machines("b_1").expect("list");
-        assert_eq!(told, [("m_air".to_string(), vec!["c1".to_string()])]);
+        assert_eq!(
+            told,
+            [MachineCommits {
+                machine_id: "m_air".to_string(),
+                commits: vec!["c1".to_string()],
+                not_followed: None,
+            }]
+        );
     }
 
     #[test]
@@ -357,6 +469,7 @@ mod tests {
             file: None,
             message: message.to_string(),
             told: None,
+            told_not_followed: None,
             problem: None,
         };
         let receive = |store: &mut Store, base: &ReceivedBase| {

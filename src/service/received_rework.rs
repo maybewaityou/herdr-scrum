@@ -152,9 +152,14 @@ pub fn go_on(
             };
             let why = format!("{error:#}");
             answer(store, &|handling| match &lacking {
-                Some((lacks, here)) => {
+                Some((lacks, (commits, not_followed))) => {
                     let main_machine = (received.board.as_str(), received.main_machine.as_str());
-                    let has = has(main_machine, here, Some(&received.id));
+                    let has = has(
+                        main_machine,
+                        commits,
+                        Some(&received.id),
+                        not_followed.as_ref(),
+                    );
                     match rework.rework.may_wait() {
                         true => handling.rework_waits(received, lacks, &has),
                         false => handling.rework_lacks_commits(received, &has),
@@ -168,9 +173,16 @@ pub fn go_on(
     result.map(Some)
 }
 
-fn commits_here(store: &Store, rework: &ReceivedRework) -> anyhow::Result<Vec<String>> {
+fn commits_here(
+    store: &Store,
+    rework: &ReceivedRework,
+) -> anyhow::Result<(Vec<String>, Option<crate::domain::NotFollowed>)> {
     let board = board_of(store, &rework.item)?;
-    commits_of(repository(&board)?, &rework.received.start.base.branch)
+    let repo = repository(&board)?;
+    let commits = commits_of(repo, &rework.received.start.base.branch)?;
+    let not_followed =
+        crate::service::base_branches::not_followed_now(store, &rework.received.board, repo);
+    Ok((commits, not_followed))
 }
 
 /// The board of this computer that the item is on.

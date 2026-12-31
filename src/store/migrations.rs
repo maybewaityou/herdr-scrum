@@ -346,6 +346,13 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 58)?;
     }
 
+    // v59 (M17) records why a Machine's Base Branch did not follow, as it tells the Main
+    // Machine, and what this computer told the Main Machine last about it.
+    if version < 59 {
+        add_columns(conn, SCHEMA_V59_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 59)?;
+    }
+
     if version < 60 {
         add_columns(conn, SCHEMA_V60_COLUMNS)?;
         conn.pragma_update(None, "user_version", 60)?;
@@ -1613,12 +1620,27 @@ const SCHEMA_V58_COLUMNS: &[(&str, &str, &str)] = &[
     ("item_dependency", "unmerged_base", "TEXT"),
 ];
 
+/// v59 (M17) adds why the Base Branch of a Machine did not follow, as the Machine tells its Main
+/// Machine in `has`.
+///
+/// `machine_commits.not_followed` is the last `not_followed` object of that Machine, as JSON, or
+/// NULL if its last `has` had none. `received_base.told_not_followed` is what this computer last
+/// told its Main Machine, so that it says it again only when it changes.
+///
+/// Like the messages, this is between the computer and the Hub, so it is not backed up or
+/// restored, and a copy for other Machines does not have it.
+const SCHEMA_V59_COLUMNS: &[(&str, &str, &str)] = &[
+    ("machine_commits", "not_followed", "TEXT"),
+    ("received_base", "told_not_followed", "TEXT"),
+];
+
 /// v60 (M17) has a Rework wait on the other Machine for the commits that its agent has to merge.
 ///
 /// `received_dispatch.rework_message` is the id of the last `rework` message, also once its Rework
 /// has begun: the Main Machine may repeat it, and no agent may get it twice. `rework_lacks` is a
 /// JSON array of the commits that the Rework waits for, NULL if it does not. The Main Machine has
-/// been told of that, so it stays there until the Rework begins.
+/// been told of that, so it stays there until the Rework begins. It is empty if what the Main
+/// Machine was told for an earlier Rework counts for this one.
 ///
 /// `dispatch.rework_problem` says why the second message has gone without its Bundle, for the
 /// human if the Machine still lacks commits then.

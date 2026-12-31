@@ -177,6 +177,7 @@ mod tests {
                 (&received.board, &received.main_machine),
                 &[],
                 Some(&received.id),
+                None,
             );
             let lacks = ["4c1e9a7b2d5f8036e1a4c7b0d3f6928e5b1a4c7d".to_string()];
             let wait = |handling: &Handling<'_>| handling.rework_waits(&received, &lacks, &has);
