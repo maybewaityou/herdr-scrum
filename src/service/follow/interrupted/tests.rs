@@ -15,6 +15,10 @@ use crate::test_script::write_script;
 /// The repository where [`a_process_that_follows`] is to follow.
 const FOLLOWS_IN: &str = "SCRUM_TEST_FOLLOWS_IN";
 
+/// Only keeps a broken test from waiting forever; the process writes the file as soon as it
+/// gets there, which can take a while on a busy machine.
+const HANG_GUARD: Duration = Duration::from_secs(120);
+
 /// Not a test of its own, but the process that the others kill.
 #[test]
 fn a_process_that_follows() {
@@ -107,7 +111,7 @@ exec "$git" "$@"
     follow.env(FOLLOWS_IN, &machines.here);
     follow.stdout(Stdio::null()).stderr(Stdio::null());
     let mut follow = process::spawn(&mut follow).expect("run this program");
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + HANG_GUARD;
     while !stopped.exists() {
         let ended = follow.try_wait().expect("wait");
         assert!(ended.is_none(), "{moment:?}: it did not stop");
@@ -451,7 +455,7 @@ fn no_old_files_are_written_if_the_branch_was_moved_after_the_interruption() {
         );
         // The Git that is still there keeps the branch until it has noticed.
         let branch = here.join(".git/refs/heads/main.lock");
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + HANG_GUARD;
         while branch.exists() {
             assert!(Instant::now() < deadline, "it is still locked");
             thread::sleep(Duration::from_millis(10));

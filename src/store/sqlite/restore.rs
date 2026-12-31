@@ -9,8 +9,8 @@ use super::error::StoreError;
 use super::relations::ItemDependency;
 use super::{Store, now_rfc3339};
 use crate::domain::{
-    BlockedBy, Board, Difficulty, FollowUp, FollowUpState, GoalOutcome, Item, ItemEvent,
-    ProductGoal, ProductGoalState, Sprint, SprintState, Status,
+    AgentRole, BlockedBy, Board, Difficulty, EventKind, FollowUp, FollowUpState, GoalOutcome, Item,
+    ItemEvent, ProductGoal, ProductGoalState, Sprint, SprintState, Status, WaitsInHistory,
 };
 use crate::store::migrations::BY_HUMAN_BEFORE_V29;
 
@@ -292,6 +292,21 @@ impl Store {
                         ],
                     )?;
                 }
+                // A backup may have been written while an agent was Waiting for Approval. The
+                // agent is not on the restored board, so its wait ends with the restore.
+                for (role, agent) in open_waits(events) {
+                    tx.execute(
+                        "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note,
+                                                 announced_at, by_human)
+                         VALUES (?1, ?2, ?3, NULL, NULL, ?4, ?2, 0)",
+                        params![
+                            item_id,
+                            now,
+                            EventKind::AgentWaitOver.as_str(),
+                            role.wait_over_note(&agent)
+                        ],
+                    )?;
+                }
             }
         }
         if payload.events_by_human.is_none() {
@@ -383,4 +398,28 @@ impl Store {
         self.board_by_id(board_id)?
             .ok_or_else(|| StoreError::BoardNotFound(payload.board_slug.clone()))
     }
+}
+
+/// The waits that `events` leave open, each with the agent that waits.
+fn open_waits(events: &[ItemEvent]) -> Vec<(AgentRole, String)> {
+    let mut waits = WaitsInHistory::default();
+    for event in events {
+        waits.follow(event);
+    }
+    let mut open = Vec::new();
+    for role in waits.open_roles() {
+        let agent = events
+            .iter()
+            .rev()
+            .filter(|event| event.event_kind() == Some(EventKind::AgentWaiting))
+            .find_map(|event| {
+                let waiting = AgentRole::of_event(event)?;
+                (waiting == role)
+                    .then(|| AgentRole::waiting_agent(event))
+                    .flatten()
+            })
+            .unwrap_or_else(|| "-".to_string());
+        open.push((role, agent));
+    }
+    open
 }

@@ -470,7 +470,7 @@ mod tests {
     use std::process::Command;
 
     use crate::domain::DodItem;
-    use crate::process::with_enough_time;
+    use crate::process::{assert_gone, pid_in, with_enough_time};
     use crate::service::moves::tests::new_item;
 
     fn dod(entries: &[(&str, Option<&str>)], timeout_secs: u64) -> DodConfig {
@@ -592,24 +592,31 @@ mod tests {
 
     #[test]
     fn a_slow_check_times_out() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        with_enough_time(|limit| {
+        let (pid, dir) = with_enough_time(|limit| {
+            let dir = tempfile::tempdir().expect("tempdir");
             let secs = limit.as_secs();
-            let started = Instant::now();
-            // The shell waits for `sleep` here instead of becoming it.
-            let dod = dod(&[("slow", Some("echo begun; sleep 60; true"))], secs);
+            let finished = dir.path().join("finished");
+            // The check would pass, and write the marker, if the program waited for it instead
+            // of stopping it.
+            let command = format!(
+                "echo $$ >pid; echo begun; sleep 60; touch '{}'",
+                finished.display()
+            );
+            let dod = dod(&[("slow", Some(&command))], secs);
             let (results, _) = run(&mut work_item(), &dod, dir.path());
             assert!(!results[0].passed);
             assert_eq!(results[0].exit_code, None);
-            assert!(started.elapsed() < limit + Duration::from_secs(30));
             let why = format!("timed out after {secs}s\n");
             let output = results[0].output.strip_prefix(&why).expect("says why");
             if output.is_empty() {
                 return None;
             }
             assert_eq!(output, "begun");
-            Some(())
+            let pid = pid_in(&dir.path().join("pid"))?;
+            Some((pid, dir))
         });
+        assert_gone(pid);
+        assert!(!dir.path().join("finished").exists(), "it was waited for");
     }
 
     #[test]

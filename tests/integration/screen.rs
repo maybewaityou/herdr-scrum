@@ -181,6 +181,7 @@ impl Screen {
             if is_shown(&shown) {
                 break;
             }
+            // PATIENCE only keeps a board that never shows this from hanging the test.
             assert!(start.elapsed() < PATIENCE, "not {what}:\n{shown}");
             sleep(Duration::from_millis(5));
         }
@@ -197,6 +198,7 @@ impl Screen {
         let start = Instant::now();
         while !self.output().contains(text) {
             let output = self.output();
+            // PATIENCE only keeps a board that never writes this from hanging the test.
             assert!(start.elapsed() < PATIENCE, "no {text:?}: {output:?}");
             sleep(Duration::from_millis(5));
         }

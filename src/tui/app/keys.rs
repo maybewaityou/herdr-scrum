@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::App;
+use super::drafts;
 use super::forms::NoteAction;
 use super::keymap::KeyAction;
 use super::retro::ExistingDocument;
@@ -511,12 +512,17 @@ impl App {
         let Some(view) = &mut self.view.sprint_review else {
             return;
         };
+        let sprint_id = view.review.sprint.id;
         if let Some(input) = &mut view.feedback_input {
             match code {
-                KeyCode::Esc => view.feedback_input = None,
+                KeyCode::Esc => {
+                    view.feedback_input = None;
+                    self.discard_draft(&drafts::sprint_review_key(sprint_id));
+                }
                 KeyCode::Enter => {
                     let text = input.trim().to_string();
                     view.feedback_input = None;
+                    self.discard_draft(&drafts::sprint_review_key(sprint_id));
                     if !text.is_empty() {
                         self.add_review_feedback(&text);
                     }

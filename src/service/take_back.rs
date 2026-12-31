@@ -71,7 +71,7 @@ impl TakeBack {
         let is_online = self.presence == Presence::Online;
         let there = match self.presence {
             Presence::Online => Message::new(
-                match item.status {
+                match item.column() {
                     Status::Ready => "{} is online, and the agent there is about to start.",
                     Status::Blocked => "{} is online, and the agent there is blocked.",
                     Status::Review => "{} is online, and the agent there has ended its work.",
@@ -217,7 +217,7 @@ pub(super) fn guard_nothing_elsewhere(
             format!(
                 "{} ({}, on {})",
                 item.key,
-                item.status.label(),
+                item.column().label(),
                 dispatch.machine
             )
         });

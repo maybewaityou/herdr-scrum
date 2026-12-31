@@ -22,7 +22,9 @@ use crate::service::live_connection::End;
 use crate::test_hub::{Fault, Message, TestHub};
 use crate::test_script::write_script;
 
-/// More than any machine needs.
+/// More than any machine needs. It is only the limit of a wait for something that has to
+/// happen: a busy machine can take long, and a program that does nothing fails instead of
+/// waiting forever.
 const LONG: Duration = Duration::from_secs(60);
 
 /// `mac` shares the board `demo`, and `mini` has joined it.
@@ -350,6 +352,7 @@ fn with_live_connection(computer: &Computer, test: impl FnOnce()) {
 fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
     let begun = Instant::now();
     while !is_so() {
+        // LONG only keeps a wait for something that never comes from hanging the test.
         assert!(begun.elapsed() < LONG, "not {what}");
         thread::sleep(Duration::from_millis(10));
     }

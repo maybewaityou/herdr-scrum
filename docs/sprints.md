@@ -303,7 +303,10 @@ else for the active or last closed one.
 kept unless `--force`). Only Done items that meet the Definition of Done are part of the
 Increment; Done items whose DoD failed, or that were forced past the gate, are listed
 separately under *Not in the Increment*. Each entry shows the merged branch and the
-base-branch commit recorded by the finalize gate. `--feedback "..."` (repeatable) turns
+base-branch commit recorded by the finalize gate. Unfinished items and feedback show the
+status of their [column](working-with-agents.md#when-an-agent-waits-for-you-in-review),
+as on the board: Blocked while one of the item's agents waits in Review. `--feedback
+"..."` (repeatable) turns
 each piece of stakeholder feedback into a Product Backlog story (`external_ref =
 review:<sprint>`, label `feedback`). *Follow-ups* lists what agents left for later on the
 items of the sprint and you have not [decided about](review-and-merge.md#follow-ups). The
@@ -349,6 +352,8 @@ Retrospective action items are tracked work, not checkboxes in a document.
 Product Backlog (priority 2 by default, `external_ref = retro:<sprint>`);
 `retro actions` lists the open ones (`--all` includes finished ones).
 `retro write` lists open actions from earlier retrospectives first and the
-sprint's own actions under *Action items*. The sprint planner sees open
+sprint's own actions under *Action items*; they show the status of their
+[column](working-with-agents.md#when-an-agent-waits-for-you-in-review), as on the board.
+The sprint planner sees open
 improvements and recommends pulling at least one into the next sprint.
 `improvement` is also a regular [kind](commands.md#kind) for `item new --kind`.
