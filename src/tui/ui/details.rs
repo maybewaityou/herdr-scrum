@@ -16,7 +16,7 @@ use super::i18n::{
 use super::joined::clock;
 use super::machines::{machine_color, machine_state};
 use super::refusal::joined;
-use super::theme::{accent, gray, muted_text, yellow};
+use super::theme::{accent, gray, muted_text, priority_color, yellow};
 use super::wrap::{blanks, hanging, wrapped};
 use super::{
     centered_rect_fixed, clear_popup, difficulty_label, keep_in_range, max_scroll, padded,
@@ -52,12 +52,15 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
             ),
             Span::styled(
                 format!(
-                    "[{}]  {}  ·  {}  ·  {}",
+                    "[{}]  {}  ·  ",
                     tr(item.kind.as_str()),
-                    tr(item.status.label()),
-                    item.priority_label(),
-                    points_label(item.points)
+                    tr(item.status.label())
                 ),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            priority_span(item),
+            Span::styled(
+                format!("  ·  {}", points_label(item.points)),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             difficulty_span(item),
@@ -87,6 +90,9 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
         }
         if let Some(text) = progress_text(view, item) {
             lines.extend(field("progress", &text, plain));
+        }
+        if let Some(steps) = view.steps.get(&item.id) {
+            lines.extend(field("steps", &steps.to_string(), plain));
         }
         if item.archived_at.is_some() {
             lines.extend(field("archived", tr("yes · Space + A restores"), muted));
@@ -283,6 +289,11 @@ pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     frame.render_widget(text.scroll((offset, 0)), area);
 }
 
+fn priority_span(item: &Item) -> Span<'static> {
+    let style = Style::default().fg(priority_color(item.priority));
+    Span::styled(item.priority_label(), style.add_modifier(Modifier::BOLD))
+}
+
 /// What the first line says behind the points, if anybody has said how hard the item is.
 fn difficulty_span(item: &Item) -> Span<'static> {
     let label = item.difficulty.map(difficulty_label);
@@ -320,12 +331,15 @@ pub(super) fn draw_item_detail(
         ),
         Span::styled(
             format!(
-                "[{}]  {}  ·  {}  ·  {}",
+                "[{}]  {}  ·  ",
                 tr(item.kind.as_str()),
-                tr(item.status.label()),
-                item.priority_label(),
-                points_label(item.points)
+                tr(item.status.label())
             ),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        priority_span(item),
+        Span::styled(
+            format!("  ·  {}", points_label(item.points)),
             Style::default().add_modifier(Modifier::BOLD),
         ),
         difficulty_span(item),
@@ -463,6 +477,9 @@ pub(super) fn draw_item_detail(
     }
     if let Some(base) = &item.base_branch {
         lines.extend(field("base branch", base));
+    }
+    if let Some(steps) = view.steps.get(&item.id) {
+        lines.extend(field("steps", &steps.to_string()));
     }
     if let Some(changes) = changes_text(view, item) {
         lines.extend(field("changes", &changes));
@@ -801,7 +818,7 @@ mod tests {
     use crate::domain::{
         Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState, Completion, DodCheckResult,
         DodItem, DodStatus, Enforce, EventKind, FinalizeState, ItemEvent, Message, ReviewState,
-        Status, StopCause, Waiting,
+        Status, Steps, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
@@ -2015,6 +2032,34 @@ mod tests {
                 assert!(row(&view).is_some(), "{label}: {}", shown(&view));
             }
             view.item_detail = None;
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn both_detail_views_show_the_steps_once_there_are_any() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.item_detail = Some(ItemDetailView {
+            item: view.items[0].clone(),
+            events: Vec::new(),
+            scroll: Cell::default(),
+        });
+        for (locale, label) in [(Locale::En, "steps"), (Locale::Zh, "步骤")] {
+            TEST_LOCALE.set(Some(locale));
+            let shown = |view: &BoardView| {
+                let overlay = screen_cells(120, 60, |frame| draw(frame, view));
+                let overlay = overlay.iter().map(|row| row.concat()).collect();
+                [panel(view), overlay].map(|rows: Vec<String>| {
+                    let row = rows.into_iter().find(|row| row.contains(label));
+                    row.map(|row| row.replace([' ', '│'], ""))
+                })
+            };
+            view.steps.clear();
+            assert_eq!(shown(&view), [None, None]);
+            view.steps.insert(1, Steps { done: 2, total: 5 });
+            let expected = [format!("{label}:2/5"), format!("{label}2/5")];
+            assert_eq!(shown(&view), expected.map(Some));
         }
         TEST_LOCALE.set(None);
     }

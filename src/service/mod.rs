@@ -71,6 +71,7 @@ pub mod sprint_events;
 pub mod standup;
 pub mod start;
 pub mod start_queue;
+mod steps;
 pub mod sync;
 pub mod take_back;
 mod unsaved;
@@ -148,6 +149,7 @@ pub use start_queue::{
     QueueFor, QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts,
     start_claimed,
 };
+pub use steps::report_steps;
 pub use sync::{
     AgentChanges, AgentSync, agent_statuses, boards_of_agent, refresh_changed_badges, sync_agents,
 };
