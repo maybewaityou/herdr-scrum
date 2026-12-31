@@ -834,6 +834,9 @@ S-12 is In Progress again; mini gets the reason and goes on with it
   base branch into it, go along. The branch there moves to them before the agent goes on. If the
   agent has something that would be lost by that, because it has not committed or not reported
   it, nothing moves: the agent is told to merge them itself, from `refs/scrum/incoming/s-12`.
+- After a [merge that has failed](review-and-merge.md#unmerged), the agent gets the reason only
+  once the newest commits of the [base branch](#the-base-branch-on-every-machine) are there,
+  because it has to merge them first. Usually they are there within seconds.
 - If you have [sent that machine away](#take-a-machine-with-you), another one does the Rework. The
   item is Ready again and first in the start queue, and its next agent gets the reason.
 - The next report is taken in like the first one. If the agent has rewritten its commits, the
@@ -844,8 +847,9 @@ S-12 is In Progress again; mini gets the reason and goes on with it
 turn](board.md#your-turn), and you are [told once](facilitator-and-notifications.md#notifications)
 why: the agent is Waiting for Approval, for example, the setup has failed, the computer was
 switched off in the middle of it, or the hub has lost the commits. Return the item once more when
-you have seen to that. Only if the other machine lacks commits that the Rework builds on, they are
-sent once more without you.
+you have seen to that. Only if the other machine lacks commits that the Rework needs, they are
+sent once more without you. If that is not enough, or not possible, it is your turn as well: the
+agent does not begin later by itself.
 
 ### Write to an agent there
 

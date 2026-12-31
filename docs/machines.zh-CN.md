@@ -481,10 +481,11 @@ S-12 is In Progress again; mini gets the reason and goes on with it
 - 命令不等那台机器。它离线时命令会说明,等它恢复以后再收到原因。
 - 那里的 Agent 还在运行时,直接把原因发给它。已经退出时,在同一个 worktree 里启动同一种新的 Agent,任务简报附上历次退回原因。`--agent` 和 `--agent-arg` 不起作用。
 - 分支上只有主机才有的提交会一起送去,例如你把基础分支合并了进去。那里的分支先移到这些提交,Agent 再继续。如果这样会丢掉 Agent 没有提交或没有报告的内容,分支就不动,而是让 Agent 自己从 `refs/scrum/incoming/s-12` 合并。
+- [合并失败](review-and-merge.zh-CN.md#unmerged)以后,Agent 要先合并[基础分支](#每台机器上的基础分支)的最新提交,所以这些提交到了那里,它才会收到原因。通常只要几秒。
 - 你已经让那台机器[离开](#带走一台机器)时,由另一台机器返工:工作项回到 Ready,排在启动队列最前面,下一个 Agent 会收到原因。
 - 下一份报告和第一份一样接收。Agent 改写了自己的提交时,主机上的分支会跟上。主机的 worktree 有未提交的改动时,报告和上面说的一样先等待,改动不会丢。
 
-**那里没有人继续时**,工作项回到 Review,[轮到你](board.zh-CN.md#轮到你),并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因:例如 Agent 处于 Waiting for Approval、setup 失败、电脑中途关机,或者同步服务上的提交已经不在。解决以后再退回一次。只有那台机器缺少返工所依赖的提交时,才会自动补发一次。
+**那里没有人继续时**,工作项回到 Review,[轮到你](board.zh-CN.md#轮到你),并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因:例如 Agent 处于 Waiting for Approval、setup 失败、电脑中途关机,或者同步服务上的提交已经不在。解决以后再退回一次。只有那台机器缺少返工需要的提交时,才会自动补发一次。补发以后仍然不够,或者没法补发时,同样轮到你:Agent 不会过后自己开始。
 
 ### 给那里的 Agent 发消息
 

@@ -1,6 +1,6 @@
 //! What each kind of message does here.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::away::away;
 use super::base::{self, BASE};
@@ -8,7 +8,7 @@ use super::commits::HAS;
 use super::not_started::{not_started, start_not_understood};
 use super::progress::progress;
 use super::report::report;
-use super::rework::rework;
+use super::rework;
 use super::started::started;
 use super::stop::{let_go, stop};
 use super::{Handler, agents, prompts, start};
@@ -17,8 +17,7 @@ use crate::domain::dispatch::{
     NOT_STARTED, PROGRESS, REWORK, START, START_WITH_CONTINUE, STARTED, STOP,
 };
 use crate::domain::{
-    AWAY, Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, NewMessage, Outcome, PROMPT,
-    REPORT,
+    AWAY, Incoming, MESSAGE_FORMAT, NOT_DELIVERED, NOT_UNDERSTOOD, Outcome, PROMPT, REPORT,
 };
 use crate::service::arrived_reports;
 use crate::service::base_branches::begin_to_follow;
@@ -83,7 +82,7 @@ impl Handler for Handlers {
             STARTED => started(message, handling),
             NOT_STARTED => not_started(message, handling),
             STOP => stop(message, handling),
-            REWORK => rework(message, handling),
+            REWORK => rework::rework(message, handling),
             AWAY => away(message, handling),
             NOT_UNDERSTOOD => not_understood(message, handling),
             PROMPT => prompts::received(message, handling),
@@ -94,7 +93,11 @@ impl Handler for Handlers {
     }
 
     fn has_no_effect(&self, store: &Store, message: &Incoming) -> Result<bool, StoreError> {
-        Ok(message.kind == PROGRESS && !store.is_progress_wanted(message)?)
+        match message.kind.as_str() {
+            PROGRESS => Ok(!store.is_progress_wanted(message)?),
+            REWORK => rework::has_no_effect(store, message),
+            _ => Ok(false),
+        }
     }
 
     fn has_lost_its_file(
@@ -102,24 +105,13 @@ impl Handler for Handlers {
         message: &Incoming,
         why: &str,
         handling: &Handling<'_>,
-    ) -> Result<(), StoreError> {
-        if !matches!(message.kind.as_str(), START | REWORK) {
-            return Ok(());
+    ) -> Result<Outcome, StoreError> {
+        match message.kind.as_str() {
+            REWORK => return rework::has_lost_its_file(message, why, handling),
+            START => rework::not_started(message, why, handling)?,
+            _ => {}
         }
-        let payload = json!({
-            "format": MESSAGE_FORMAT,
-            "key": message.key(),
-            "dispatch": message.dispatch(),
-            "reason": why,
-        });
-        handling.send(&NewMessage {
-            board: &message.board,
-            to: &message.from,
-            kind: NOT_STARTED,
-            payload,
-            file: None,
-        })?;
-        Ok(())
+        Ok(Outcome::Done)
     }
 
     fn begin_work(&self, store: &mut Store, config: &Config) {

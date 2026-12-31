@@ -9,6 +9,7 @@ use super::follow_ups::record_follow_ups;
 use super::goals::insert_dod_check;
 use super::items::query_item;
 use super::merge_queue::leave_queue;
+use super::rework_elsewhere::is_reported_meanwhile;
 use super::saved_progress::report_replaces_progress;
 use super::sent_progress::progress_is_reported;
 use super::transitions::move_in_tx;
@@ -230,6 +231,7 @@ impl Store {
                 params![dispatch, message.payload["commit"].as_str()],
             )?;
             progress_is_reported(&handling.0, dispatch, message.payload["commit"].as_str())?;
+            is_reported_meanwhile(&handling.0, dispatch)?;
             let by_agent = is_own_agent(&item, caller_pane);
             record_report(&handling.0, &item, summary.into(), by_agent)?;
             handling.send(message)?;
