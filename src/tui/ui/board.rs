@@ -524,7 +524,11 @@ fn card_lines(
         hanging(first, further, &text, style, width)
     };
     let room = width.saturating_sub(indent.len());
-    let states = machine.into_iter().chain(card_states(view, item, room));
+    let states = machine
+        .into_iter()
+        .chain(card_warnings(view, item))
+        .chain(card_now(view, item, room))
+        .chain(card_agent(view, item, room));
     lines.extend(states.flat_map(state));
     lines.extend(card_bar(view, item, selected, style, width));
     let indent = Span::styled(indent, style);
@@ -715,10 +719,9 @@ fn agent_lines(
     Some(lines)
 }
 
-/// What a card says below its title, down to how its agent is doing: a mark, the text and
-/// its colour. What needs the human comes first, where a long card is least likely to be
-/// cut off. `room` is what a line has for all of that.
-fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
+/// What a card says right below its title, before anything else: what needs the
+/// human, where a long card is least likely to be cut off.
+fn card_warnings(view: &BoardView, item: &Item) -> Vec<(&'static str, String, Color)> {
     const WARNING: &str = NEEDS_YOU.symbol;
     let mut states = Vec::new();
 
@@ -746,7 +749,79 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     if view.not_ready.contains_key(&item.id) {
         states.push((WARNING, tr("not ready").to_string(), yellow()));
     }
+    states
+}
 
+/// What a card in Review is doing or waiting for now: its review, the merge or the
+/// merge queue, the step that this board is starting, the checks, or what Automatic
+/// Review is doing. It comes right below what needs the human, and before the agent,
+/// so that a card cut off at the bottom still shows it. Completed checks and a verdict
+/// stay at the end of [`card_rounds`], where the bar already shows them.
+///
+/// Another kind of waiting line, such as queued checks, belongs here as a branch of
+/// its own. `room` is what a line has behind its indent.
+fn card_now(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
+    if !item.is_in_review() {
+        return Vec::new();
+    }
+    let mut states = Vec::new();
+
+    let review = view.review(item.id);
+    if let Some(review) = review.filter(|round| round.state == ReviewState::Pending) {
+        let label = tr(review.state.label());
+        let reviewer = view.agent_kinds.reviewers.get(&item.id);
+        let reviewer = reviewer.and_then(|kind| agent_lines(kind, Some(label), room));
+        let lines = reviewer.unwrap_or_else(|| vec![("", label.to_string())]);
+        states.extend(lines.into_iter().map(|(mark, text)| (mark, text, yellow())));
+    }
+    let finalize = view.finalize(item.id);
+    if let Some(round) = finalize.filter(|round| round.is_open()) {
+        let text = match round.state {
+            FinalizeState::Queued => merge_queue_label(round, room),
+            _ => tr(round.label()).to_string(),
+        };
+        let color = match round.state {
+            FinalizeState::Queued if !round.is_starting() => muted_text(),
+            _ => yellow(),
+        };
+        states.push(("", text, color));
+    }
+    // Worker operation in flight for this item, shown before SQLite knows
+    // about it (herdr may take seconds to create the tab and boot the agent).
+    if let Some(pending) = view.pending.get(&item.key) {
+        // Once SQLite records the open review/finalize round, its own badge
+        // already says the same thing, or more. Keep the optimistic line only until
+        // then, so the card never shows "finalizing" twice.
+        let already_shown = match pending.kind {
+            SpawnKind::Finalize => finalize.is_some_and(ItemFinalize::is_open),
+            SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
+            SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => false,
+        };
+        if !already_shown {
+            states.push(("", pending_label(pending), yellow()));
+        }
+    }
+    // Its agent waits for them, and the line about that says so already.
+    if let Some(round) = view
+        .checks
+        .get(&item.id)
+        .filter(|_| !waits_for_checks(view, item))
+        .filter(|round| matches!(round.state, CheckState::Pending | CheckState::Running))
+    {
+        let text = tr(round.state.label()).to_string();
+        states.push(("", text, check_color(round.state)));
+    }
+    let auto_review = view.auto_review(item);
+    if let Some(review) = auto_review.filter(|review| review.needs_process()) {
+        states.push(("", tr(review.step.label()).to_string(), yellow()));
+    }
+    states
+}
+
+/// The agent of an item and what it is doing. While the item waits in the Merge Queue
+/// its `idle` says no more than the line above, and is left out.
+fn card_agent(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str, String, Color)> {
+    let mut states = Vec::new();
     // Its name is in the details: it repeats the board and the key.
     let status = view.agent_status.get(&item.id).map(String::as_str);
     let color = match status.map(AgentStatus::parse) {
@@ -755,6 +830,10 @@ fn card_states(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
         Some(AgentStatus::Blocked) => yellow(),
         Some(AgentStatus::Done | AgentStatus::Idle | AgentStatus::Other(_)) | None => gray(),
     };
+    let queued_merge =
+        item.is_in_review() && view.finalize(item.id).is_some_and(ItemFinalize::is_queued);
+    let status =
+        status.filter(|status| !(queued_merge && AgentStatus::parse(status) == AgentStatus::Idle));
     let is_worked_on = item.archived_at.is_none()
         && matches!(
             item.status,
@@ -795,6 +874,7 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     if let Some(review) = review
         && item.status == Status::Review
         && review.state != ReviewState::Cancelled
+        && !(item.is_in_review() && review.state == ReviewState::Pending)
     {
         let color = match review.state {
             ReviewState::Pending => yellow(),
@@ -813,6 +893,7 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     let finalize = view.finalize(item.id);
     if let Some(finalize) = finalize
         && finalize.state != FinalizeState::Cancelled
+        && !(item.is_in_review() && finalize.is_open())
     {
         let color = match finalize.state {
             FinalizeState::Queued => gray(),
@@ -844,7 +925,7 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
             SpawnKind::Review => review.is_some_and(|review| review.state == ReviewState::Pending),
             SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => false,
         };
-        if !already_shown {
+        if !already_shown && !item.is_in_review() {
             states.push(("", pending_label(pending), yellow()));
         }
     }
@@ -860,11 +941,16 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
     // Its agent waits for them, and the line about that says so already.
     let round = view.checks.get(&item.id);
     if let Some(round) = round.filter(|_| !waits_for_checks(view, item)) {
-        let text = tr(round.state.label()).to_string();
-        states.push(("", text, check_color(round.state)));
+        let active = matches!(round.state, CheckState::Pending | CheckState::Running);
+        if !(item.is_in_review() && active) {
+            let text = tr(round.state.label()).to_string();
+            states.push(("", text, check_color(round.state)));
+        }
     }
     let auto_review = view.auto_review(item);
-    if let Some(review) = auto_review.filter(|review| review.needs_process()) {
+    if let Some(review) = auto_review.filter(|review| review.needs_process())
+        && !item.is_in_review()
+    {
         states.push(("", tr(review.step.label()).to_string(), yellow()));
     }
     states
@@ -873,11 +959,52 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<(&'static str,
 /// [`ItemFinalize::standing`] in fewer words. In a window that is 170 columns wide, a card
 /// has 22 of them for a state. This and the next two fit into one line there.
 fn merge_label(round: &ItemFinalize) -> String {
-    match round.ahead.filter(|_| !round.is_starting()) {
-        Some(0) => tr("merge queue · next").to_string(),
-        Some(ahead) => fill("merge queue · {} ahead", &[ahead.to_string()]),
+    merge_queue_label(round, usize::MAX)
+}
+
+/// What a Merge Queue card says in a column with `room` cells behind its indent: the
+/// full label if it fits, then shorter forms, such as `merge · 2 ahead` and `merge +2`
+/// (in Chinese `合并 · 前面 2 项` and `合并 +2`). No form cuts the number of items ahead.
+fn merge_queue_label(round: &ItemFinalize, room: usize) -> String {
+    if round.is_starting() {
+        return tr(round.label()).to_string();
+    }
+    match round.ahead {
+        Some(0) => fitting_form(
+            room,
+            [
+                tr("merge queue · next").to_string(),
+                tr("merge · next").to_string(),
+                tr("merge next").to_string(),
+                tr("merge").to_string(),
+            ],
+        ),
+        Some(ahead) => {
+            let ahead = ahead.to_string();
+            fitting_form(
+                room,
+                [
+                    fill("merge queue · {} ahead", &[ahead.as_str()]),
+                    fill("merge · {} ahead", &[ahead.as_str()]),
+                    fill("merge +{}", &[ahead.as_str()]),
+                ],
+            )
+        }
         None => tr(round.label()).to_string(),
     }
+}
+
+/// The first of `forms` that fits into `room` columns, or the shortest if none does.
+/// The forms go from the longest to the shortest, and none cuts a number.
+fn fitting_form(room: usize, forms: impl IntoIterator<Item = String>) -> String {
+    let mut last = String::new();
+    for form in forms {
+        if Span::raw(&form).width() <= room {
+            return form;
+        }
+        last = form;
+    }
+    last
 }
 
 /// [`QueuedStart::standing`] in fewer words.
@@ -1880,6 +2007,349 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_card_in_review_says_what_it_does_now_right_below_what_needs_the_human() {
+        for (locale, warning, now, agent, approved, passed) in [
+            (
+                Locale::En,
+                "⚠ no report",
+                "merge queue · 2 ahead",
+                "✳ claude · working",
+                "agent approved",
+                "checks passed",
+            ),
+            (
+                Locale::Zh,
+                "⚠ 未报告完工",
+                "排队合并 · 前面 2 项",
+                "✳ claude · 工作中",
+                "Agent 已通过",
+                "校验已通过",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = two_cards();
+            view.items.truncate(1);
+            view.items[0].status = Status::Review;
+            view.items[0].title = "T".to_string();
+            view.agent_kinds.developers.insert(1, "claude".to_string());
+            view.agent_status.insert(1, "working".to_string());
+            view.completions.insert(1, Completion::Missing);
+            view.reviews
+                .insert(1, finished_review(ReviewState::Approved));
+            view.finalizes.insert(1, queued_finalize(1, 2));
+            view.checks
+                .insert(1, check_round(CheckState::Passed, "2026-12-26T00:00:00Z"));
+            let lines = card(&view);
+            let at = |text: &str| {
+                lines
+                    .iter()
+                    .position(|line| line.contains(text))
+                    .unwrap_or_else(|| panic!("{text} in {lines:#?}"))
+            };
+            assert_eq!(at(warning) + 1, at(now), "{lines:#?}");
+            assert_eq!(at(now) + 1, at(agent), "{lines:#?}");
+            let bar = lines.iter().position(|line| is_bar(line)).expect("a bar");
+            assert!(at(agent) < bar, "{lines:#?}");
+            assert!(bar < at(approved), "{lines:#?}");
+            assert!(bar < at(passed), "{lines:#?}");
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_card_in_review_names_each_state_that_it_is_under_way_or_starting() {
+        type Change = fn(&mut BoardView);
+        let cases: [(&str, &str, Change); 12] = [
+            (
+                "merge queue · 2 ahead",
+                "排队合并 · 前面 2 项",
+                |view| {
+                    view.finalizes.insert(1, queued_finalize(1, 2));
+                },
+            ),
+            ("finalizing", "收尾中", |view| {
+                view.finalizes.insert(1, pending_finalize(1));
+            }),
+            ("starting a Finalizer", "正在启动收尾 Agent", |view| {
+                view.finalizes.insert(
+                    1,
+                    ItemFinalize {
+                        opened_at: Some("2026-12-10T00:05:00Z".to_string()),
+                        ..queued_finalize(1, 0)
+                    },
+                );
+            }),
+            ("reviewing", "审核中", |view| {
+                view.reviews
+                    .insert(1, finished_review(ReviewState::Pending));
+            }),
+            ("π pi · reviewing", "π pi · 审核中", |view| {
+                view.agent_kinds.reviewers.insert(1, "pi".to_string());
+                view.reviews
+                    .insert(1, finished_review(ReviewState::Pending));
+            }),
+            ("checking", "校验中", |view| {
+                view.checks
+                    .insert(1, check_round(CheckState::Running, "2026-12-26T00:00:00Z"));
+            }),
+            ("reviewing…", "审核中…", |view| {
+                view.pending
+                    .insert("S-1".to_string(), SpawnKind::Review.into());
+            }),
+            ("finalizing…", "收尾中…", |view| {
+                view.pending
+                    .insert("S-1".to_string(), SpawnKind::Finalize.into());
+            }),
+            ("starting a Reviewer", "正在启动审核者", |view| {
+                view.auto_reviews
+                    .insert(1, auto_review(1, AutoReviewStep::Asking));
+            }),
+            ("returning for Rework", "正在退回返工", |view| {
+                view.auto_reviews
+                    .insert(1, auto_review(1, AutoReviewStep::Returning));
+            }),
+            ("accepting", "正在接受", |view| {
+                view.auto_reviews
+                    .insert(1, auto_review(1, AutoReviewStep::Accepting));
+            }),
+            ("checking", "校验中", |view| {
+                view.checks
+                    .insert(1, check_round(CheckState::Pending, "2026-12-26T00:00:00Z"));
+            }),
+        ];
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            for (english, chinese, change) in cases {
+                let mut view = sample_view();
+                view.items[0].status = Status::Review;
+                change(&mut view);
+                let expected = if locale == Locale::En {
+                    english
+                } else {
+                    chinese
+                };
+                assert_eq!(states(&view), [format!("    {expected}")], "{expected}");
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_card_in_another_column_keeps_its_states_after_the_bar() {
+        for (locale, pending, checking) in [
+            (Locale::En, "reviewing…", "checking"),
+            (Locale::Zh, "审核中…", "校验中"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sample_view();
+            view.items[0].status = Status::InProgress;
+            view.pending
+                .insert("S-1".to_string(), SpawnKind::Review.into());
+            view.checks
+                .insert(1, check_round(CheckState::Running, "2026-12-26T00:00:00Z"));
+            let lines = card(&view);
+            let at = |text: &str| {
+                lines
+                    .iter()
+                    .position(|line| line.contains(text))
+                    .unwrap_or_else(|| panic!("{text} in {lines:#?}"))
+            };
+            let bar = lines.iter().position(|line| is_bar(line)).expect("a bar");
+            assert!(bar < at(pending), "{lines:#?}");
+            assert!(at(pending) < at(checking), "{lines:#?}");
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_merge_queue_card_is_readable_in_every_theme_and_mono() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        view.finalizes.insert(1, queued_finalize(1, 2));
+        for (locale, expected) in [
+            (Locale::En, "merge queue · 2 ahead"),
+            (Locale::Zh, "排队合并 · 前面 2 项"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            for selected in [false, true] {
+                view.selected_col = if selected { 4 } else { 0 };
+                in_every_theme(|theme| {
+                    let lines = card_lines(&view, 4, 0, &view.items[0], 60);
+                    let line = lines
+                        .iter()
+                        .find(|line| line.to_string().contains(expected))
+                        .unwrap_or_else(|| panic!("{expected} in {lines:#?}"));
+                    let text = line.to_string();
+                    assert!(text.contains(expected), "{theme}: {text}");
+                    let styled = line
+                        .spans
+                        .iter()
+                        .filter(|span| !span.content.trim().is_empty());
+                    let styled: Vec<_> = styled.collect();
+                    assert!(!styled.is_empty(), "{theme}: {text}");
+                    let modifier = if selected {
+                        Modifier::BOLD
+                    } else {
+                        Modifier::empty()
+                    };
+                    for span in styled {
+                        assert_eq!(span.style.fg, Some(muted_text()), "{theme}: {text}");
+                        assert_eq!(span.style.add_modifier, modifier, "{theme}: {text}");
+                    }
+                    if theme == "mono" {
+                        // No colour sets it apart; its words have to.
+                        assert!(text.contains(expected), "{theme}: {text}");
+                    }
+                });
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_merge_queue_card_does_not_repeat_that_its_agent_is_idle() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        view.finalizes.insert(1, queued_finalize(1, 2));
+        view.agent_kinds.developers.insert(1, "claude".to_string());
+        view.agent_status.insert(1, "idle".to_string());
+        for (locale, now, agent, idle) in [
+            (Locale::En, "merge queue · 2 ahead", "✳ claude", "idle"),
+            (Locale::Zh, "排队合并 · 前面 2 项", "✳ claude", "空闲"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let text = card(&view).join("\n");
+            assert!(text.contains(now), "{text}");
+            assert!(text.contains(agent), "{text}");
+            assert!(!text.contains(idle), "{text}");
+        }
+        // Without a known kind the whole line of an idle agent is gone.
+        view.agent_kinds.developers.clear();
+        TEST_LOCALE.set(Some(Locale::En));
+        let text = card(&view).join("\n");
+        assert!(!text.contains("idle"), "{text}");
+        assert!(!text.contains('●'), "{text}");
+        // When it is not waiting to be merged, the card still says that it is idle.
+        view.finalizes.clear();
+        let text = card(&view).join("\n");
+        assert!(text.contains("● idle"), "{text}");
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_merge_queue_label_gets_shorter_and_never_cuts_a_number() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Review;
+        view.finalizes.insert(1, queued_finalize(1, 2));
+        let shown = |view: &BoardView, width: u16| {
+            let lines = card_lines(view, 4, 0, &view.items[0], width);
+            lines
+                .into_iter()
+                .map(|line| line.to_string())
+                .find(|line| line.contains("merge") || line.contains("合并"))
+        };
+        for (locale, forms, next) in [
+            (
+                Locale::En,
+                [
+                    (40, "    merge queue · 2 ahead"),
+                    (20, "    merge · 2 ahead"),
+                    (11, "  merge +2"),
+                ],
+                (40, "    merge queue · next", 11, "  merge"),
+            ),
+            (
+                Locale::Zh,
+                [
+                    (40, "    排队合并 · 前面 2 项"),
+                    (20, "    合并 · 前面 2 项"),
+                    (11, "  合并 +2"),
+                ],
+                (40, "    排队合并 · 下一项", 11, "  合并"),
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            view.finalizes.insert(1, queued_finalize(1, 2));
+            for (width, expected) in forms {
+                assert_eq!(shown(&view, width).as_deref(), Some(expected), "{width}");
+            }
+            for width in 11..=40 {
+                let line = shown(&view, width).expect("a queue line");
+                assert!(
+                    Span::raw(&line).width() <= usize::from(width),
+                    "{width}: {line}"
+                );
+                assert!(line.contains('2'), "{width}: {line}");
+            }
+            // A number is never cut, however many digits it has.
+            view.finalizes.insert(1, queued_finalize(1, 1234));
+            let lines: Vec<String> = card_lines(&view, 4, 0, &view.items[0], 11)
+                .iter()
+                .map(Line::to_string)
+                .collect();
+            let text = lines.join("\n");
+            assert!(text.contains("+1234"), "{text:#?}");
+            let queue: Vec<_> = lines
+                .iter()
+                .filter(|line| line.contains("merge") || line.contains("合并"))
+                .collect();
+            assert!(!queue.is_empty(), "{lines:#?}");
+            assert!(queue.iter().all(|line| !line.contains('…')), "{lines:#?}");
+            view.finalizes.insert(1, queued_finalize(1, 12));
+            for width in 11..=40 {
+                let line = shown(&view, width).expect("a queue line");
+                assert!(
+                    Span::raw(&line).width() <= usize::from(width),
+                    "{width}: {line}"
+                );
+                assert!(line.contains("12"), "{width}: {line}");
+            }
+            let (width, expected, compact_width, compact) = next;
+            view.finalizes.insert(1, queued_finalize(1, 0));
+            assert_eq!(shown(&view, width).as_deref(), Some(expected), "{width}");
+            assert_eq!(shown(&view, compact_width).as_deref(), Some(compact));
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_now_line_of_a_review_card_stays_visible_when_its_column_cuts_it_off() {
+        for (locale, label) in [(Locale::En, "merge +2"), (Locale::Zh, "合并 +2")] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = sample_view();
+            let template = view.items[0].clone();
+            view.items = (1..=3)
+                .map(|id| {
+                    let mut item = template.clone();
+                    item.id = id;
+                    item.key = format!("S-{id}");
+                    item.title = format!("item {id}");
+                    item.status = Status::Review;
+                    item
+                })
+                .collect();
+            view.finalizes = (1..=3).map(|id| (id, queued_finalize(id, 2))).collect();
+            view.selected_col = 4;
+            view.selected_row = 0;
+            let cells = screen_cells(120, 13, |frame| draw(frame, &view));
+            let rows: Vec<String> = cells.iter().map(|row| row.concat()).collect();
+            let screen = rows.join("\n");
+            let key = rows
+                .iter()
+                .position(|row| row.contains("S-2"))
+                .unwrap_or_else(|| panic!("S-2 in {screen}"));
+            assert!(
+                rows[key..].iter().any(|row| row.contains(label)),
+                "{screen}"
+            );
+            // The rest of the card is below the border, and the next one is out of sight.
+            assert!(!screen.contains("S-3"), "{screen}");
+            assert!(screen.contains("S-2"), "{screen}");
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
     fn a_card_says_what_its_item_waits_for_before_it_starts() {
         let mut view = sample_view();
         view.items[0].status = Status::Ready;
@@ -2808,13 +3278,22 @@ pub(super) mod tests {
         let kinds = &mut view.agent_kinds;
         kinds.developers.insert(1, "claude".to_string());
         kinds.reviewers.insert(1, "pi".to_string());
-        for (state, text) in [
-            (ReviewState::Pending, "    π pi · reviewing"),
-            (ReviewState::Approved, "    agent approved"),
-            (ReviewState::Rejected, "    agent rejected"),
+        for (state, expected) in [
+            (
+                ReviewState::Pending,
+                ["    π pi · reviewing", "    ✳ claude"],
+            ),
+            (
+                ReviewState::Approved,
+                ["    ✳ claude", "    agent approved"],
+            ),
+            (
+                ReviewState::Rejected,
+                ["    ✳ claude", "    agent rejected"],
+            ),
         ] {
             view.reviews.insert(1, finished_review(state));
-            assert_eq!(states(&view), ["    ✳ claude", text]);
+            assert_eq!(states(&view), expected);
         }
 
         view.reviews
@@ -2823,9 +3302,9 @@ pub(super) mod tests {
         let lines = card_lines(&view, 4, 1, &view.items[0], 11);
         let rows: Vec<String> = lines.iter().map(Line::to_string).collect();
         let bar = "    ───────";
-        assert_eq!(rows[3..], ["  ✳ claude", bar, "  π pi", "  reviewing"]);
+        assert_eq!(rows[3..], ["  π pi", "  reviewing", "  ✳ claude", bar]);
         view.agent_kinds.reviewers.clear();
-        assert_eq!(states(&view), ["    ✳ claude", "    reviewing"]);
+        assert_eq!(states(&view), ["    reviewing", "    ✳ claude"]);
     }
 
     #[test]

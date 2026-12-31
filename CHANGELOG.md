@@ -568,6 +568,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A card in Review says right below what needs you what it does or waits for now, such as
+  `merge queue · 2 ahead`, `finalizing`, `reviewing` or `checking`, before the bar and the
+  rest of the card, so it stays visible when a column cuts the card off. Completed stages
+  such as `checks passed` stay at the end. A card in the Merge Queue no longer repeats that
+  its agent is `idle`, and a narrow column shortens `merge queue · 2 ahead` to `merge · 2 ahead`
+  and then `merge +2` without cutting the number.
 - `standup`, its `--json` and `t` on the board name the Machine of an item that another
   Machine works on, such as `Blocked (on mini)`, in both languages. Items worked on here
   say nothing; `machine` in `--json` is `null` for them.
