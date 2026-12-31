@@ -1,9 +1,14 @@
-//! Whether the board still has its terminal.
+//! Whether the board still has its terminal, and how it gets it back.
 //!
 //! The terminal goes when its window is closed, SSH loses the connection or the pane
 //! disappears. Usually the system tells that with a SIGHUP, but only the first process of a
 //! terminal and the ones in its foreground. Whoever else only notices it when reading: from
 //! then on, there is always the end of the input to read.
+//!
+//! A SIGTERM ends the board in the same way as a lost terminal: it tidies up and gives the
+//! terminal back. A SIGTSTP stops the process in the background. Before it stops, it gives the
+//! terminal back like it does for an editor, and it takes the terminal again once the process
+//! goes on after a SIGCONT.
 
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -11,25 +16,80 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use signal_hook::consts::SIGHUP;
+use rustix::io::Errno;
+use rustix::process::{Signal, getpid, kill_process};
+use rustix::stdio::{stdin, stdout};
+use rustix::termios::{OptionalActions, Termios, tcgetattr, tcsetattr};
+use signal_hook::consts::{SIGHUP, SIGTERM, SIGTSTP};
 
-/// Whether there was a SIGHUP. Not set in a command that does not [`watch`].
-static HANGUP: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+/// Whether there was a SIGHUP or a SIGTERM. Not set in a command that does not [`watch`].
+static GONE: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 
-/// From now on, a SIGHUP does not kill this process, and [`is_gone`] has to be asked again and
-/// again. What this process starts still gets the signal as usual.
-pub fn watch() -> io::Result<()> {
-    let hangup = HANGUP.get_or_init(Arc::default);
-    signal_hook::flag::register(SIGHUP, hangup.clone())?;
+/// The sequences that take the screen from the shell and give it back.
+struct Screen {
+    enter: Box<[u8]>,
+    leave: Box<[u8]>,
+}
+
+static SCREEN: OnceLock<Screen> = OnceLock::new();
+/// The modes of the terminal before the board took it, and its modes while the board has it.
+static ORIGINAL: OnceLock<Termios> = OnceLock::new();
+static RAW: OnceLock<Termios> = OnceLock::new();
+/// Whether the board has the terminal in raw mode and on its screen. The handler of SIGTSTP
+/// reads it.
+static ON_SCREEN: AtomicBool = AtomicBool::new(false);
+/// Whether the board has just come back from the background, so it has to draw again.
+static RESUMED: AtomicBool = AtomicBool::new(false);
+
+/// From now on, a SIGHUP or a SIGTERM does not kill this process, and [`is_gone`] has to be
+/// asked again and again. A SIGTSTP gives the terminal back and stops the process until a
+/// SIGCONT; then [`take_resumed`] says that the board has to draw again. What this process
+/// starts still gets the signals as usual.
+///
+/// `enter` and `leave` are the sequences that [`screen_on`] and [`screen_off`] stand for, to
+/// be written straight to the terminal while no other code can run.
+pub fn watch(enter: Vec<u8>, leave: Vec<u8>) -> io::Result<()> {
+    let original = tcgetattr(stdin())?;
+    let mut raw = original.clone();
+    raw.make_raw();
+    let _ = ORIGINAL.set(original);
+    let _ = RAW.set(raw);
+    let _ = SCREEN.set(Screen {
+        enter: enter.into_boxed_slice(),
+        leave: leave.into_boxed_slice(),
+    });
+    let gone = GONE.get_or_init(Arc::default);
+    signal_hook::flag::register(SIGHUP, gone.clone())?;
+    signal_hook::flag::register(SIGTERM, gone.clone())?;
+    // SAFETY: the handler reads only statics that are set before and never change, and
+    // writes, restores modes and stops the process with direct system calls. It neither
+    // allocates nor takes a lock nor panics.
+    unsafe {
+        signal_hook::low_level::register(SIGTSTP, stop_and_resume)?;
+    }
     Ok(())
+}
+
+/// From now on, the board has the terminal in raw mode and its screen, until [`screen_off`].
+pub fn screen_on() {
+    ON_SCREEN.store(true, Ordering::Release);
+}
+
+/// From now on, the board does not have the terminal, for example because an editor has it.
+pub fn screen_off() {
+    ON_SCREEN.store(false, Ordering::Release);
+}
+
+/// Whether the board has just come back from the background. Clears it.
+pub fn take_resumed() -> bool {
+    RESUMED.swap(false, Ordering::AcqRel)
 }
 
 /// Whether the terminal is gone for good, or this process was told so. Always `false` in a
 /// command that does not [`watch`]: its input may be a pipe, which ends without any harm.
 pub fn is_gone() -> bool {
-    HANGUP
-        .get()
-        .is_some_and(|hangup| hangup.load(Ordering::Relaxed) || has_hung_up(io::stdin().as_fd()))
+    GONE.get()
+        .is_some_and(|gone| gone.load(Ordering::Relaxed) || has_hung_up(io::stdin().as_fd()))
 }
 
 fn has_hung_up(terminal: BorrowedFd<'_>) -> bool {
@@ -37,6 +97,48 @@ fn has_hung_up(terminal: BorrowedFd<'_>) -> bool {
     let mut fds = [PollFd::from_borrowed_fd(terminal, PollFlags::HUP)];
     let asked = poll(&mut fds, Some(&Timespec::default()));
     asked.is_ok() && fds[0].revents().contains(PollFlags::HUP)
+}
+
+/// Gives the terminal back, stops until a SIGCONT, and takes the terminal again. Without the
+/// terminal, as while an editor has it, it only stops.
+fn stop_and_resume() {
+    if !ON_SCREEN.load(Ordering::Acquire) {
+        stop();
+        return;
+    }
+    set_modes(ORIGINAL.get());
+    if let Some(screen) = SCREEN.get() {
+        write(&screen.leave);
+    }
+    stop();
+    set_modes(RAW.get());
+    if let Some(screen) = SCREEN.get() {
+        write(&screen.enter);
+    }
+    RESUMED.store(true, Ordering::Release);
+}
+
+fn stop() {
+    // SIGSTOP cannot be caught, so it stops this process where it is, until a SIGCONT.
+    let _ = kill_process(getpid(), Signal::STOP);
+}
+
+fn set_modes(modes: Option<&Termios>) {
+    if let Some(modes) = modes {
+        let _ = tcsetattr(stdin(), OptionalActions::Now, modes);
+    }
+}
+
+/// Write all of `bytes` to the terminal, also from a signal handler.
+fn write(mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        match rustix::io::write(stdout(), bytes) {
+            Ok(0) => break,
+            Ok(written) => bytes = &bytes[written..],
+            Err(Errno::INTR) => {}
+            Err(_) => break,
+        }
+    }
 }
 
 #[cfg(test)]

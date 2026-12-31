@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
+use super::drafts::{self, FormDraft};
 use super::forms::{
     Dropdown, DropdownTarget, PlannedOutcome, PlannedStart, PromptForm, StartField, StartForm,
     StartMode,
@@ -1046,7 +1047,15 @@ impl App {
             return;
         }
 
-        let text = self.prompt_drafts.get(&key).cloned().unwrap_or_default();
+        let mut text = self.prompt_drafts.get(&key).cloned().unwrap_or_default();
+        if let Some(FormDraft::Prompt {
+            item_key,
+            text: saved,
+        }) = self.saved_draft(&drafts::prompt_key(&key))
+            && item_key == key
+        {
+            text = saved;
+        }
         self.view.prompt_form = Some(PromptForm::new(key, text));
         self.view.info(status_text!("prompt: type a message"));
     }
@@ -1068,6 +1077,7 @@ impl App {
             return;
         };
         self.prompt_drafts.insert(key.clone(), form.text.clone());
+        self.discard_draft(&drafts::prompt_key(&key));
 
         // It can take Herdr up to 90s to say whether the message arrived.
         self.starting.insert(key.clone(), SpawnKind::Prompt);

@@ -891,6 +891,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Ending the board with `kill PID` (SIGTERM) now restores the terminal and tidies up like `q`:
+  helpers and the pane are let go, and an open editor is told to end, so what it wrote is saved
+  or kept. What you typed into a built-in form is kept as a draft under `unsaved/` and restored
+  when the form opens again, also when the board ends with `q`, `Ctrl-C` or a lost terminal;
+  submitting or discarding the form removes it. Before, the signal killed it at once, without
+  restoring the terminal. When the board is stopped with SIGTSTP, it gives the terminal back to
+  the shell first, and when it comes back with `fg` (SIGCONT) it enters raw mode and its screen
+  again, redraws and uses the current terminal size; before, keys needed Enter and the screen
+  stayed as it was.
 - An item in Review whose agent is Waiting for Approval now shows as Blocked wherever its
   status is printed, as on the board: in the unfinished items and feedback of `sprint
   review`, the action items of `retro write`, the JSON of `export` (with the agent in

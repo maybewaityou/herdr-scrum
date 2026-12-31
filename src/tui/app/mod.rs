@@ -41,6 +41,7 @@ mod changes;
 mod dependencies;
 #[cfg(test)]
 mod dispatch_tests;
+mod drafts;
 #[cfg(test)]
 mod elsewhere_tests;
 mod focus_elsewhere;
