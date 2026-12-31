@@ -306,7 +306,9 @@ that only ends it on this computer, and the hub keeps the copy until you revoke 
 ## Messages between machines
 
 What one machine has to tell another about a shared board goes through the hub as a message.
-This happens by itself, and no command waits for it.
+This happens by itself, and no command waits for it. Only [going to an agent on another
+machine](#go-to-an-agent-on-another-machine) is different: it waits for the answer, and what has
+none after 30 seconds is given up and does not arrive later.
 
 - **None gets lost.** A message stays in the database until the hub has it, and the hub keeps
   it for up to 30 days until the other machine has it. If one of them is off, messages wait
