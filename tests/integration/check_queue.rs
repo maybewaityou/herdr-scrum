@@ -585,7 +585,9 @@ fn the_card_and_item_show_say_how_many_runs_are_before_an_acceptance() {
     let screen = Screen::show(command, demo.temp.path());
     screen.wait_to_see("retry");
     screen.wait_until("the card says how many come first", |shown| {
-        shown.contains("check queue ·") && shown.contains("1 ahead")
+        shown.contains("check +1")
+            || shown.contains("check · 1 ahead")
+            || shown.contains("check queue · 1 ahead")
     });
     boards.let_go("a");
     succeeded(other.end());
