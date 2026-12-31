@@ -902,6 +902,41 @@ middle of it. Look there before you send it again, because the agent may have it
   which machine the code is. Git shows what [is saved here](#unfinished-work-is-saved-here), for
   example with `git diff main...refs/scrum/saved/s-12`.
 
+### Go to an agent on another machine
+
+`f` on the board and `item focus` also reach an agent on another machine. This computer asks that
+machine, whose Herdr then moves its focus to the agent. What is left for you is to select the
+machine in Herdr's sidebar:
+
+```text
+$ herdr-scrum item focus S-12
+asking mini to show the agent of S-12…
+mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
+```
+
+- **It works from everywhere.** From the main machine you get to the agents on the others, and
+  from a [joined board](#open-a-board-on-another-machine) to those on the main machine and on a
+  third one. While a review or a merge goes on, you get to that agent, as on the main machine.
+- **The name** is that of the machine in `hub status`. In the sidebar it has the name that you have
+  given it in Herdr, which may be another one.
+- **Only the focus moves.** The agent gets no input, and neither the item nor its history changes.
+- **It takes a few seconds**, and the board goes on meanwhile. Both machines need a [live
+  connection](facilitator-and-notifications.md#live-connection) for that. Without one, a machine
+  looks for messages only once a minute, which is too late most of the time.
+- **It never happens later.** The other machine has 30 seconds. After that the request has no
+  effect any more, so the focus does not move while you do something else there.
+
+If nothing moves, the message says on which machine the agent is, and why:
+
+- That machine is offline, or no Herdr session is open there.
+- The agent has exited, or has not started yet.
+- The herdr-scrum there is too old. Update it. Until then, run the command from the message there,
+  such as `herdr agent focus scrum-demo-s-12`.
+- On a joined board, the main machine passes on what is for a third one. So it has to be online,
+  and up to date, as well.
+- `no answer came` means that the other machine has got the request and may have moved its focus.
+  Look there.
+
 ### When the item is finished
 
 Once the item is Done or cancelled on the main machine, the other one cleans up by itself, as

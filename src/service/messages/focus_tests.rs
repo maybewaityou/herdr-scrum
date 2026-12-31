@@ -21,9 +21,6 @@ use crate::test_dispatch::{AGENT, TestDispatch, dispatched, received};
 use crate::test_hub::{Fault, Message, TestHub};
 use crate::test_script::write_script;
 
-/// The names of the Machines. The first one is the Main Machine.
-const NAMES: [&str; 3] = ["mac", "mini", "air"];
-
 /// It takes down what it is asked for, except for who is there, and says what is in the file
 /// `error`, if there is one.
 const HERDR: &str = r#"#!/bin/sh
@@ -46,7 +43,7 @@ struct Team {
     demo: Board,
 }
 
-/// Where something happens, as an index into [`NAMES`].
+/// The computers of a [`Team`]. The first one is the Main Machine.
 const MAC: usize = 0;
 const MINI: usize = 1;
 const AIR: usize = 2;
@@ -71,7 +68,7 @@ impl Team {
         let (mini, air) = (join("mini"), join("air"));
         let computers = [mac, mini, air];
         for computer in &computers {
-            write_script(&computer.dir.path().join("herdr"), HERDR);
+            write_script(computer.dir.path().join("herdr"), HERDR);
         }
         let mut team = Self {
             hub,
@@ -630,7 +627,7 @@ fn a_request_waits_for_no_other_message_of_its_item_and_none_for_it() {
     for is_request_stuck in [false, true] {
         let (mut team, dispatch) = Team::with_dispatch();
         let mini = team.hub.machine_id("mini");
-        let mut write = |team: &mut Team| {
+        let write = |team: &mut Team| {
             let message = NewMessage {
                 board: &dispatch.board,
                 to: &mini,

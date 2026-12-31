@@ -517,6 +517,30 @@ S-12: not delivered by mini, the agent is Waiting for Approval: 先提交再继�
 - **Agent。** `item focus` 和 `f` 不能带你到另一台电脑上。它们会说明是哪台机器,以及在那里显示这个 Agent 的命令,例如 `herdr agent focus scrum-demo-s-12`。
 - **改动。** 提交随[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)一起回到主机。从那时起,`D` 和平时一样[显示它们](review-and-merge.zh-CN.md#查看改动)。在那之前,它会说明代码在哪台机器上。[主机上存下的进度](#没做完的也存在主机上)可以用 Git 查看,例如 `git diff main...refs/scrum/saved/s-12`。
 
+### 跳到另一台机器上的 Agent
+
+在看板上按 `f`,或运行 `item focus`,也能到另一台机器上的 Agent。这台电脑请那台机器帮忙,那里的 Herdr 把焦点移到这个 Agent。然后你只要在 Herdr 的侧边栏选择那台机器:
+
+```text
+$ herdr-scrum item focus S-12
+asking mini to show the agent of S-12…
+mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
+```
+
+- **从哪里都可以。** 在主机上能到其他机器上的 Agent;在[已加入的看板](#在另一台机器上打开看板)上,能到主机和第三台机器上的 Agent。审核或合并进行中时,到的是那个 Agent,和在主机上一样。
+- **名称**是 `hub status` 里的机器名。侧边栏里显示的是你在 Herdr 里给它起的名称,可能不同。
+- **只移动焦点。** Agent 不会收到任何输入,工作项和它的历史也不变。
+- **一般要几秒钟**,看板在这期间照常使用。两台机器都要有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)。没有时,那台机器每分钟才取一次消息,多半赶不上。
+- **不会过后才跳。** 那台机器有 30 秒的时间。过了以后请求就不起作用,所以你在那里做别的事时,焦点不会突然移动。
+
+没有跳时,提示会说明 Agent 在哪台机器上,以及原因:
+
+- 那台机器离线,或者那里没有打开的 Herdr 会话。
+- Agent 已经退出,或者还没有启动。
+- 那里的 herdr-scrum 太旧。请更新它;在那之前,到那里运行提示里的命令,例如 `herdr agent focus scrum-demo-s-12`。
+- 在已加入的看板上,给第三台机器的请求由主机转告,所以主机也要在线,版本也要够新。
+- 没有收到回答(`no answer came`),说明那台机器已经收到请求,焦点可能已经移动。请到那里看一下。
+
 ### 工作项完成以后
 
 工作项在主机上 Done 或取消以后,另一台机器得知后会自己清理:结束 Agent、移除 worktree、删除分支。
