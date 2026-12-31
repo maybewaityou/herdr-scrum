@@ -1077,9 +1077,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   other Machines, and the confirmations before archiving or returning to the Product
   Backlog. Before, some of them still said Review.
 - The warning of `item archive` now says `blocked` for an item that waits in Review, as the
-  board shows it, instead of `review`. `item refine --json` and the `reused` items of `plan
-  --json` print the item as `item show --json` does, with `status` `blocked` and the waiting
-  agent in `waiting`.
+  board shows it, instead of `review`. `item refine --apply --json` and the `reused` items of
+  `plan --json` print the item as `item show --json` does, with `status` `blocked` and the
+  waiting agent in `waiting`.
 - A backup written while an agent was Waiting for Approval in Review no longer leaves an
   open blocked period after restore. `report impediments` showed one that never ended,
   because the history had the beginning of the wait without its end. Restore now ends a
