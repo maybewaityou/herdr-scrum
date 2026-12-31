@@ -34,7 +34,41 @@ pub fn pack(repo: &Path, branch: &str, theirs: &[String], to: &Path) -> anyhow::
     pack_reference(repo, &format!("refs/heads/{branch}"), theirs, to)
 }
 
-/// The same for any `reference`, by its full name.
+/// The same with all that the other Machine lacks of the branch `base`, which it has to merge.
+/// Returns where that is as well.
+///
+/// The Bundle still says only where `branch` is, because earlier versions take no other. If the
+/// other Machine has all of that branch, Git leaves it out, and the Bundle says where `base` is.
+pub fn pack_with_base(
+    repo: &Path,
+    branch: &str,
+    base: &str,
+    theirs: &[String],
+    to: &Path,
+) -> anyhow::Result<(Packed, String)> {
+    let [branch, base] = [branch, base].map(|name| format!("refs/heads/{name}"));
+    let (head, base_commit) = (tip(repo, &branch)?, tip(repo, &base)?);
+    let without = without(theirs);
+    if is_lacking(repo, &head, &without)? {
+        let packed = write(repo, &[&branch, &base_commit], &without, to)?;
+        return Ok((packed, base_commit));
+    }
+    if is_lacking(repo, &base_commit, &without)? {
+        let Packed { commit, sha256 } = write(repo, &[&base], &without, to)?;
+        let commit_of_item = Packed {
+            commit: head,
+            sha256,
+        };
+        return Ok((commit_of_item, commit));
+    }
+    let nothing = Packed {
+        commit: head,
+        sha256: None,
+    };
+    Ok((nothing, base_commit))
+}
+
+/// The same as [`pack`] for any `reference`, by its full name.
 ///
 /// `theirs` are commits that the other Machine has. Those that this repository does not know
 /// say nothing about what is missing there, so they are left out.
@@ -44,27 +78,48 @@ pub fn pack_reference(
     theirs: &[String],
     to: &Path,
 ) -> anyhow::Result<Packed> {
-    let commit = line_of(&git(repo, &["show-ref", "--verify", "--hash", reference])?);
-    // Anything else could be an option, or the name of a branch here. The id of another object
-    // than a commit counts as unknown too: without that, Git would leave out the object.
-    let theirs = theirs.iter().filter(|commit| is_commit_id(commit));
-    let without: Vec<String> = theirs.map(|id| format!("^{id}^{{commit}}")).collect();
-    let without: Vec<&str> = without.iter().map(String::as_str).collect();
-
-    // Git refuses to make an empty Bundle, but says so only in the language of the user.
-    let list = ["rev-list", "--max-count=1", "--ignore-missing", &commit];
-    if git(repo, &[&list, &without[..]].concat())?.is_empty() {
+    let commit = tip(repo, reference)?;
+    let without = without(theirs);
+    if !is_lacking(repo, &commit, &without)? {
         return Ok(Packed {
             commit,
             sha256: None,
         });
     }
+    write(repo, &[reference], &without, to)
+}
 
+fn tip(repo: &Path, reference: &str) -> anyhow::Result<String> {
+    let output = git(repo, &["show-ref", "--verify", "--hash", reference])?;
+    Ok(line_of(&output))
+}
+
+/// The arguments with which Git leaves out what `theirs` contain.
+fn without(theirs: &[String]) -> Vec<String> {
+    // Anything else could be an option, or the name of a branch here. The id of another object
+    // than a commit counts as unknown too: without that, Git would leave out the object.
+    let theirs = theirs.iter().filter(|commit| is_commit_id(commit));
+    theirs.map(|id| format!("^{id}^{{commit}}")).collect()
+}
+
+/// Whether there is anything to pack for `commit`. Git refuses to make an empty Bundle, but says
+/// so only in the language of the user.
+fn is_lacking(repo: &Path, commit: &str, without: &[String]) -> anyhow::Result<bool> {
+    let mut list = vec!["rev-list", "--max-count=1", "--ignore-missing", commit];
+    list.extend(without.iter().map(String::as_str));
+    Ok(!git(repo, &list)?.is_empty())
+}
+
+/// Write a Bundle with everything that `what` contains. The first of these has to be a reference,
+/// and the others commits: a Bundle only says where references are.
+fn write(repo: &Path, what: &[&str], without: &[String], to: &Path) -> anyhow::Result<Packed> {
     let directory = to.parent().context("a Bundle needs a file name")?;
     let file = tempfile::NamedTempFile::new_in(directory)
         .with_context(|| format!("create a file in {}", directory.display()))?;
-    let create = ["bundle", "create", "-", "--ignore-missing", reference];
-    let mut create = command(repo, &[&create, &without[..]].concat());
+    let mut create = vec!["bundle", "create", "-", "--ignore-missing"];
+    create.extend(what);
+    create.extend(without.iter().map(String::as_str));
+    let mut create = command(repo, &create);
     create
         .stdin(Stdio::null())
         .stdout(file.reopen()?)
@@ -187,35 +242,66 @@ pub(super) fn take_out(
     commit: &str,
     keep: Keep,
 ) -> Result<(), BundleError> {
+    take_out_all(repo, bundle, &[commit], keep)
+}
+
+/// The same for several commits. The Bundle says of one of them that it brings that, and can have
+/// the others as well.
+///
+/// If [`BundleError::MissingCommits`] says that the Bundle builds on commits that are not here,
+/// more can turn out to be missing once these are.
+pub(super) fn take_out_all(
+    repo: &Path,
+    bundle: Option<Bundle<'_>>,
+    commits: &[&str],
+    keep: Keep,
+) -> Result<(), BundleError> {
     let header = match bundle {
-        Some(bundle) => Some((bundle, bundle.checked(commit)?)),
+        Some(bundle) => Some((bundle, bundle.checked(commits)?)),
         None => None,
     };
     // This also fails if `repo` is not a repository. After that, a commit that Git cannot
     // read is one that is missing.
     let objects = objects_of(repo)?;
 
-    if !has(repo, commit)? {
-        let Some((bundle, header)) = header else {
-            return Err(BundleError::MissingCommits(vec![commit.to_string()]));
-        };
-        let mut missing = Vec::new();
-        for needed in header.needs {
-            if !has(repo, &needed)? {
-                missing.push(needed);
-            }
+    let mut missing = lacking(repo, commits)?;
+    if let (false, Some((bundle, header))) = (missing.is_empty(), header) {
+        let needs: Vec<&str> = header.needs.iter().map(String::as_str).collect();
+        let needs = lacking(repo, &needs)?;
+        if !needs.is_empty() {
+            return Err(BundleError::MissingCommits(needs));
         }
-        if !missing.is_empty() {
-            return Err(BundleError::MissingCommits(missing));
+        for commit in &header.brings {
+            unpack(repo, &objects, bundle.file, commit, keep)?;
         }
-        unpack(repo, &objects, bundle.file, commit, keep)?;
+        // Unpacking has made sure of what it brings.
+        let others = missing
+            .iter()
+            .filter(|commit| !header.brings.contains(commit));
+        let others: Vec<&str> = others.map(String::as_str).collect();
+        missing = lacking(repo, &others)?;
+    }
+    if !missing.is_empty() {
+        return Err(BundleError::MissingCommits(missing));
     }
     Ok(())
 }
 
+/// Those of the `commits` that are not here.
+fn lacking(repo: &Path, commits: &[&str]) -> anyhow::Result<Vec<String>> {
+    let mut lacking = Vec::new();
+    for commit in commits {
+        if !has(repo, commit)? {
+            lacking.push(commit.to_string());
+        }
+    }
+    Ok(lacking)
+}
+
 impl Bundle<'_> {
-    /// Whether it is what the message says, as far as this can be told without a repository.
-    fn checked(&self, commit: &str) -> Result<Header, BundleError> {
+    /// Whether it is what the message says, as far as this can be told without a repository: it
+    /// brings one of the `commits`.
+    fn checked(&self, commits: &[&str]) -> Result<Header, BundleError> {
         let context = || format!("read {}", self.file.display());
         let found = sha256_of(self.file).with_context(context)?;
         if found != self.sha256 {
@@ -226,9 +312,9 @@ impl Bundle<'_> {
         }
         let header = Header::read(self.file).with_context(context)?;
         let header = header.ok_or(BundleError::NotABundle)?;
-        if header.brings != [commit] {
+        if !matches!(&header.brings[..], [one] if commits.contains(&one.as_str())) {
             return Err(BundleError::OtherCommit {
-                expected: commit.to_string(),
+                expected: commits.join(" or "),
                 found: header.brings.join(", "),
             });
         }
@@ -807,6 +893,115 @@ pub(super) mod tests {
         let sent = machines.pack(&[&machines.first], "enough");
         sent.receive(there, MAIN).expect("receive");
         assert_eq!(at(there, "refs/remotes/hub/main"), third);
+    }
+
+    /// Pack the branch `item` with what they lack of `main`.
+    fn pack_both(machines: &Machines, theirs: &[&str], name: &str) -> (Packed, String, PathBuf) {
+        let file = machines.file(name);
+        let theirs: Vec<String> = theirs.iter().map(ToString::to_string).collect();
+        let packed = pack_with_base(&machines.here, "item", "main", &theirs, &file);
+        let (packed, base) = packed.expect("pack");
+        (packed, base, file)
+    }
+
+    fn take_both(repo: &Path, packed: &Packed, base: &str, file: &Path) -> Result<(), BundleError> {
+        let sha256 = packed.sha256.as_deref();
+        let bundle = sha256.map(|sha256| Bundle { file, sha256 });
+        take_out_all(repo, bundle, &[&packed.commit, base], Keep::AsPack)
+    }
+
+    #[test]
+    fn what_has_to_be_merged_comes_with_the_branch() {
+        let machines = Machines::new();
+        let (here, there) = (&machines.here, &machines.there);
+        let first = machines.first.as_str();
+        git(here, &["checkout", "-q", "-b", "item"]);
+        let done = commit(here, "done");
+        git(here, &["checkout", "-q", "main"]);
+        let newest = commit(here, "newest");
+
+        let (packed, base, file) = pack_both(&machines, &[first], "both");
+        assert_eq!((&packed.commit, &base), (&done, &newest));
+        // An earlier version takes only a file that says where the branch is, and nothing else.
+        let header = Header::read(&file).expect("read").expect("a bundle");
+        assert_eq!(header.brings, [done.as_str()]);
+        let old = Sent {
+            sha256: packed.sha256.clone().expect("something new"),
+            commit: packed.commit.clone(),
+            file: file.clone(),
+        };
+        let earlier = machines.file("earlier");
+        git(&machines.files, &["clone", "-q", path(there), "earlier"]);
+        old.receive(&earlier, ITEM).expect("receive");
+        assert_eq!(at(&earlier, "refs/scrum/incoming/s-12"), done);
+
+        take_both(there, &packed, &base, &file).expect("take out");
+        for commit in [&done, &newest] {
+            assert!(has(there, commit).expect("look"), "{commit}");
+        }
+        git(there, &["fsck", "--strict"]);
+    }
+
+    #[test]
+    fn what_has_to_be_merged_comes_alone_if_the_branch_is_there() {
+        let machines = Machines::new();
+        let (here, there) = (&machines.here, &machines.there);
+        git(here, &["branch", "item"]);
+        let newest = commit(here, "newest");
+
+        let (packed, base, file) = pack_both(&machines, &[&machines.first], "base");
+        assert_eq!((&packed.commit, &base), (&machines.first, &newest));
+        let header = Header::read(&file).expect("read").expect("a bundle");
+        assert_eq!(header.brings, [newest.as_str()]);
+        take_both(there, &packed, &base, &file).expect("take out");
+        assert!(has(there, &newest).expect("look"));
+
+        // They have the branch as well as what it has to be merged with.
+        let (packed, base, file) = pack_both(&machines, &[&newest], "nothing");
+        assert_eq!((&packed.commit, &base), (&machines.first, &newest));
+        assert_eq!(packed.sha256, None);
+        assert!(!file.exists());
+        take_both(there, &packed, &base, &file).expect("nothing to take out");
+    }
+
+    #[test]
+    fn everything_that_is_needed_and_not_there_is_named() {
+        let machines = Machines::new();
+        let (here, there) = (&machines.here, &machines.there);
+        git(here, &["checkout", "-q", "-b", "item"]);
+        let done = commit(here, "done");
+        git(here, &["checkout", "-q", "main"]);
+        let newest = commit(here, "newest");
+        let missing = |result: Result<(), BundleError>| match result {
+            Err(BundleError::MissingCommits(missing)) => missing,
+            other => panic!("{other:?}"),
+        };
+
+        let nothing = Packed {
+            commit: done.clone(),
+            sha256: None,
+        };
+        let file = machines.file("item");
+        let lacks = missing(take_both(there, &nothing, &newest, &file));
+        assert_eq!(lacks, [done.clone(), newest.clone()]);
+
+        // The first message brings only the branch. What it brings stays.
+        let packed = pack_for(here, "item", &[&machines.first], &file);
+        let lacks = missing(take_both(there, &packed, &newest, &file));
+        assert_eq!(lacks, [newest.as_str()]);
+        assert!(has(there, &done).expect("look"));
+
+        // A file that brings neither of the two is not for this message.
+        let other = commit(here, "other");
+        let sent = machines.pack(&[&newest], "other");
+        let result = take_out_all(there, Some(sent.bundle()), &[&done, &newest], Keep::AsPack);
+        match result {
+            Err(BundleError::OtherCommit { expected, found }) => {
+                assert_eq!(expected, format!("{done} or {newest}"));
+                assert_eq!(found, other);
+            }
+            result => panic!("{result:?}"),
+        }
     }
 
     #[test]

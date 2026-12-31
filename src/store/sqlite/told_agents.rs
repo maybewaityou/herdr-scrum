@@ -178,13 +178,17 @@ impl Store {
 
 /// What the Main Machine was told last about the agent of each item that it has dispatched to
 /// this computer, by the id of the item.
+///
+/// Those are left out whose Rework has yet to begin, because the Main Machine takes it from any
+/// news that it has. It hears how the agent is as soon as that is so.
 fn told_before(
     conn: &Connection,
     board_id: i64,
 ) -> Result<HashMap<i64, Option<ToldStatus>>, StoreError> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT r.item_id, r.told_status FROM received_dispatch r
-         JOIN item i ON i.id = r.item_id WHERE i.board_id = ?1 AND {HEARD}"
+         JOIN item i ON i.id = r.item_id
+         WHERE i.board_id = ?1 AND r.rework IS NULL AND {HEARD}"
     ))?;
     let told = stmt.query_map([board_id], |row| {
         let status: Option<String> = row.get(1)?;
@@ -564,6 +568,26 @@ mod tests {
         let again = "UPDATE received_dispatch SET step = 'reported', superseded_at = NULL";
         store.conn.execute(again, []).expect("set");
         assert!(sync(&mut store, &board, Some("working")));
+    }
+
+    /// Otherwise the Main Machine would take the agent of the earlier attempt for one that has
+    /// the reason and has stopped.
+    #[test]
+    fn nothing_is_told_about_an_agent_that_has_yet_to_get_the_reason() {
+        let (mut store, board, dispatch) = mini();
+        let set = |store: &Store, rework: Option<&str>| {
+            let sql = "UPDATE received_dispatch SET rework = ?1, step = 'reported'";
+            store.conn.execute(sql, [rework]).expect("set");
+        };
+        set(&store, Some("{}"));
+        for agent in [Some("idle"), Some("working"), Some("done"), None] {
+            settle(&store);
+            assert!(!sync(&mut store, &board, agent), "{agent:?}");
+        }
+        assert_eq!(told(&store, &dispatch), []);
+        set(&store, None);
+        assert!(sync(&mut store, &board, Some("working")));
+        assert_eq!(told(&store, &dispatch), [status("working")]);
     }
 
     #[test]

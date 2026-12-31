@@ -569,7 +569,7 @@ fn pack_missing(
 /// Have `pack` write what `machine` lacks, which gets the commits that are there. That can take a
 /// while in a large repository, and nothing else in the step that the `exchange` belongs to may
 /// wait for that long.
-fn pack_meanwhile<T: Send>(
+pub(super) fn pack_meanwhile<T: Send>(
     store: &mut Store,
     exchange: Option<&mut Exchange<'_>>,
     board: &Board,
@@ -840,6 +840,30 @@ pub(super) fn pack(
     keep_bundle(files, too_large, |path| {
         bundle::pack(repo, branch, theirs, path)
     })
+}
+
+/// The same with what `machine` lacks of the branch `base`. Returns where that is as well.
+pub(super) fn pack_with_base(
+    files: &Files,
+    repo: &Path,
+    (branch, base): (&str, &str),
+    theirs: &[String],
+    machine: &str,
+) -> anyhow::Result<(Packed, String)> {
+    let too_large = |size, limit| {
+        format!(
+            "the commits of {branch} and {base} that {machine} lacks are {size} MB, and the hub \
+             takes {limit} MB at most; update the clone over there and run `herdr-scrum boards \
+             join` in it again"
+        )
+    };
+    let mut base_commit = String::new();
+    let packed = keep_bundle(files, too_large, |path| {
+        let (packed, commit) = bundle::pack_with_base(repo, branch, base, theirs, path)?;
+        base_commit = commit;
+        Ok(packed)
+    })?;
+    Ok((packed, base_commit))
 }
 
 /// Keep the Bundle that `pack` writes, unless the Hub would not take it. `too_large` says so, with

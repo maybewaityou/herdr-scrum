@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 57;
+pub const SCHEMA_VERSION: i64 = 59;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -339,6 +339,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             "CHECK(kind IN ('story','task','bug','infra','spike','improvement'))",
         )?;
         conn.pragma_update(None, "user_version", 57)?;
+    }
+
+    if version < 59 {
+        add_columns(conn, SCHEMA_V59_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 59)?;
     }
 
     Ok(())
@@ -1591,3 +1596,20 @@ CREATE TABLE IF NOT EXISTS item_steps (
   CHECK(total BETWEEN 1 AND 99 AND done BETWEEN 0 AND total)
 );
 "#;
+
+/// v59 (M17) has a Rework wait on the other Machine for the commits that its agent has to merge.
+///
+/// `received_dispatch.rework_message` is the id of the last `rework` message, also once its Rework
+/// has begun: the Main Machine may repeat it, and no agent may get it twice. `rework_lacks` is a
+/// JSON array of the commits that the Rework waits for, NULL if it does not. The Main Machine has
+/// been told of that, so it stays there until the Rework begins.
+///
+/// `dispatch.rework_problem` says why the second message has gone without its Bundle, for the
+/// human if the Machine still lacks commits then.
+///
+/// As for both tables, a backup leaves it out.
+const SCHEMA_V59_COLUMNS: &[(&str, &str, &str)] = &[
+    ("received_dispatch", "rework_message", "TEXT"),
+    ("received_dispatch", "rework_lacks", "TEXT"),
+    ("dispatch", "rework_problem", "TEXT"),
+];

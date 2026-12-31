@@ -86,7 +86,7 @@ pub use self::relations::ItemDependency;
 pub use self::restore::RestorePayload;
 pub use self::reviews::{EntryVerdicts, NewReview, REVIEW_SETTLE_GRACE_SECS};
 pub use self::rework::{NewAgentLink, NewRework};
-pub use self::rework_elsewhere::{OpenRework, ReceivedRework};
+pub use self::rework_elsewhere::{LastRework, OpenRework, ReceivedRework};
 pub use self::said_away::{ItemHere, Told};
 pub use self::saved_progress::{ArrivedProgress, ProgressElsewhere};
 pub use self::sent_progress::{DueProgress, KnownProgress};

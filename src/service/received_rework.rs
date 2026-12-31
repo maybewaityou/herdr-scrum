@@ -5,6 +5,12 @@
 //! work gets the reason if it is still there, or else a new one starts in the same worktree.
 //! Before that, the branch gets what the Main Machine has added to it.
 //!
+//! After a merge that has failed, the agent has to merge the newest Base Branch, whose commits
+//! come with a message of their own. If they are not here yet, the Rework waits, and so does one
+//! whose Bundle builds on them: every step looks whether they have come, however that was. The
+//! Main Machine is told as well, and sends the Rework once more with all that is lacking. If that
+//! is not enough either, this computer waits no longer, and the Main Machine tells the human.
+//!
 //! Whatever keeps an agent from going on is told to the Main Machine, where the item is up to
 //! the human then. That includes an interruption: nobody knows whether the agent has got the
 //! reason already, and it must not get it twice.
@@ -15,7 +21,7 @@ use std::path::Path;
 use anyhow::{Context, anyhow, bail};
 
 use super::auto_review::tab::Alive;
-use super::bundle::{self, Bundle, BundleError, Destination};
+use super::bundle::{self, Bundle, BundleError, Destination, Keep};
 use super::finalize::{branch_is_merged, rev_parse};
 use super::incoming::move_branch;
 use super::live_connection;
@@ -28,8 +34,9 @@ use super::refusal::Refusal;
 use super::rework::{ReworkOutcome, rework_item};
 use super::start::{StartOptions, worktree_branch};
 use super::start_queue::repository;
+use super::worktree::{CREATION_LIMIT, hold_worktrees};
 use crate::config::{AgentLanguage, Config};
-use crate::domain::dispatch::{ReceivedDispatch, ReturnedBy, ReworkPayload};
+use crate::domain::dispatch::{Base, ReceivedDispatch, ReturnedBy, ReworkPayload};
 use crate::domain::{Board, Item, ReworkBy, Status};
 use crate::process;
 use crate::store::{Handling, NewRework, ReceivedRework, Store, StoreError};
@@ -55,21 +62,22 @@ pub(super) fn is_at_it(store: &Store, received: &ReceivedDispatch) -> bool {
 }
 
 /// Start a process for every Rework that has arrived, and end those that were interrupted.
-/// Every step calls this. It does not wait for them.
+/// Every step calls this. It does not wait for them. One that waits for commits begins once these
+/// are here, which takes Git a moment to find out.
 ///
 /// What cannot be read or written now can be at the next step.
 pub(super) fn begin(store: &mut Store) {
-    for ReceivedRework {
-        received, begun_at, ..
-    } in store.reworks_to_begin().unwrap_or_default()
-    {
-        let lock = lock_name(&received);
+    for rework in store.reworks_to_begin().unwrap_or_default() {
+        let ReceivedRework {
+            received, begun_at, ..
+        } = &rework;
+        let lock = lock_name(received);
         let failed = if begun_at.is_some() {
             is_gone(store, &lock, begun_at.as_deref()).then(|| {
                 Alive::forget(store, &lock);
                 INTERRUPTED.to_string()
             })
-        } else if store.claim_rework(&received).unwrap_or(false) {
+        } else if !still_lacks(store, &rework) && store.claim_rework(received).unwrap_or(false) {
             // In a unit test, this is not the program. The tests call `go_on` themselves.
             let started = match cfg!(test) {
                 true => Ok(()),
@@ -81,13 +89,33 @@ pub(super) fn begin(store: &mut Store) {
         };
         if let Some(why) = failed {
             let _ =
-                store.in_one_transaction(|handling| handling.rework_is_not_begun(&received, &why));
+                store.in_one_transaction(|handling| handling.rework_is_not_begun(received, &why));
         }
     }
 }
 
+/// Whether any of the commits is still not here that the Rework waits for.
+fn still_lacks(store: &Store, rework: &ReceivedRework) -> bool {
+    if rework.lacks.is_empty() {
+        return false;
+    }
+    // If that cannot be told now, the next step looks again.
+    let has_all = || -> anyhow::Result<bool> {
+        let board = board_of(store, &rework.item)?;
+        let repo = repository(&board)?;
+        for commit in &rework.lacks {
+            if !bundle::has(repo, commit)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    !has_all().unwrap_or(false)
+}
+
 /// Begin the Rework that has come for the Dispatch `id`, and tell the Main Machine how that
-/// went. `None` if there is nothing to do any more, or if another process does it.
+/// went. `None` if there is nothing to do any more, or if another process does it. If commits are
+/// lacking, that is an error, also if the Rework waits for them.
 pub fn go_on(
     store: &mut Store,
     config: &Config,
@@ -101,6 +129,10 @@ pub fn go_on(
     let Some(_alive) = hold(store, received)? else {
         return Ok(None);
     };
+    // Without that, another message could take its place meanwhile.
+    if rework.begun_at.is_none() && !store.claim_rework(received)? {
+        return Ok(None);
+    }
     let result = give_to_agent(store, config, &rework);
     let answer = |store: &mut Store, answer: &dyn Fn(&Handling<'_>) -> Result<(), StoreError>| {
         store.in_one_transaction(|handling| answer(handling))
@@ -111,16 +143,22 @@ pub fn go_on(
             answer(store, &|handling| handling.rework_is_begun(received, new))?;
         }
         Err(error) => {
-            let here = match error.downcast_ref() {
-                Some(BundleError::MissingCommits(_)) => commits_here(store, &rework).ok(),
+            let lacking = match error.downcast_ref() {
+                Some(BundleError::MissingCommits(lacks)) => {
+                    let here = commits_here(store, &rework).ok();
+                    here.map(|here| (lacks, here))
+                }
                 _ => None,
             };
             let why = format!("{error:#}");
-            answer(store, &|handling| match &here {
-                Some(commits) => {
+            answer(store, &|handling| match &lacking {
+                Some((lacks, here)) => {
                     let main_machine = (received.board.as_str(), received.main_machine.as_str());
-                    let has = has(main_machine, commits, Some(&received.id));
-                    handling.rework_lacks_commits(received, &has)
+                    let has = has(main_machine, here, Some(&received.id));
+                    match rework.rework.may_wait() {
+                        true => handling.rework_waits(received, lacks, &has),
+                        false => handling.rework_lacks_commits(received, &has),
+                    }
                 }
                 None => handling.rework_is_not_begun(received, &why),
             })?;
@@ -170,7 +208,10 @@ fn give_to_agent(
         None => rework.reason.clone(),
     };
     into_review(store, &board, item)?;
-    let base = Destination::Branch(&received.start.base.branch).reference();
+    // An earlier version of the Main Machine does not say which commit it has to be.
+    let is_unmerged = rework.base.is_some() || rework.by == ReturnedBy::Merge;
+    let base = rework.base.as_ref().unwrap_or(&received.start.base);
+    let base = Destination::Branch(&base.branch).reference();
     let base = base.strip_prefix("refs/remotes/").unwrap_or(&base);
     let new = NewRework {
         by: match rework.by {
@@ -179,7 +220,7 @@ fn give_to_agent(
         },
         reason: &reason,
         commit: None,
-        unmerged_base: (rework.by == ReturnedBy::Merge).then_some(base),
+        unmerged_base: is_unmerged.then_some(base),
     };
     rework_item(
         store,
@@ -193,7 +234,8 @@ fn give_to_agent(
 }
 
 /// Have the commits of the Main Machine here, and the branch of the item where it should be.
-/// Returns what is left for the agent to merge into it.
+/// Returns what is left for the agent to merge into it. Nothing changes as long as something is
+/// lacking.
 ///
 /// The branch only moves if nothing is lost by that. Its agent may have gone on after the last
 /// report, or have rewritten what it reported.
@@ -213,7 +255,14 @@ fn take_in(
         None => None,
     };
     let bundle = file.as_ref().map(|(file, sha256)| Bundle { file, sha256 });
-    bundle::receive(repo, bundle, head, to)?;
+    let base = rework.base.as_ref();
+    let mut needed = vec![head];
+    needed.extend(base.map(|base| base.commit.as_str()));
+    bundle::take_out_all(repo, bundle, &needed, Keep::AsPack)?;
+    bundle::point(repo, to, head)?;
+    if let Some(base) = base {
+        have_base_branch(repo, base)?;
+    }
 
     let branch = worktree_branch(board, item);
     let Some(tip) = rev_parse(repo, &format!("refs/heads/{branch}")) else {
@@ -239,6 +288,22 @@ fn take_in(
         }
     }
     Ok(Some(to.reference()))
+}
+
+/// Have what the agent merges contain the commit of `base`, which is here. The own branch of the
+/// human with that name stays where it is.
+fn have_base_branch(repo: &Path, base: &Base) -> anyhow::Result<()> {
+    let to = Destination::Branch(&base.branch);
+    // The message `base` may be dealt with at the same time.
+    let _alone = hold_worktrees(repo, CREATION_LIMIT)?;
+    // A newer one may have been here first, and what is there must not go back.
+    if let Some(newest) = rev_parse(repo, &to.reference())
+        && branch_is_merged(repo, &base.commit, &newest)?
+    {
+        return Ok(());
+    }
+    bundle::point(repo, to, &base.commit)?;
+    Ok(())
 }
 
 /// What the agent has to do before anything else if the branch could not be moved.
