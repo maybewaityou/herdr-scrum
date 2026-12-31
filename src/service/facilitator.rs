@@ -5,8 +5,6 @@
 //! the notices to send. Per ADR 0001 it never changes an item's status,
 //! order, points or Sprint scope, and never messages an agent.
 
-use std::collections::HashMap;
-
 use anyhow::Context;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -24,7 +22,7 @@ use crate::store::{ItemFilter, SprintFilter, Store};
 
 use super::away;
 use super::flow::overdue_message;
-use super::standup::{StandupReport, attach_sprint_goal, build_standup_report};
+use super::standup::{StandupReport, attach_sprint_goal, build_standup_report, machines_elsewhere};
 use super::sync::agent_statuses;
 
 /// One message for the human.
@@ -285,27 +283,17 @@ fn standup_digest(
     let events = store.events_for_board(board.id)?;
     let cutoff = now.checked_sub(jiff::SignedDuration::from_hours(24))?;
     let agent_status = agent_statuses(store, board, agents)?;
-    let mut report = build_standup_report(&items, &events, &agent_status, now, cutoff);
-    attach_sprint_goal(&mut report, sprint, &items, &agent_status);
+    let machines = machines_elsewhere(store, board.id)?;
+    let mut report = build_standup_report(&items, &events, &agent_status, &machines, now, cutoff);
+    attach_sprint_goal(&mut report, sprint, &items, &agent_status, &machines);
     let review = items
         .iter()
         .filter(|item| item.status == Status::Review)
         .count();
-    let dispatches = store.open_dispatches(board.id)?;
-    let elsewhere = items.iter().filter_map(|item| {
-        let there = dispatches.get(&item.id)?;
-        Some((item.key.as_str(), there.machine.as_str()))
-    });
-    Ok(render_digest(sprint, &report, review, &elsewhere.collect()))
+    Ok(render_digest(sprint, &report, review))
 }
 
-/// `elsewhere` has the Machine of each item that is at another one, by its key.
-fn render_digest(
-    sprint: Option<&Sprint>,
-    report: &StandupReport,
-    review: usize,
-    elsewhere: &HashMap<&str, &str>,
-) -> String {
+fn render_digest(sprint: Option<&Sprint>, report: &StandupReport, review: usize) -> String {
     let mut parts = Vec::new();
     match (&report.sprint_goal, sprint) {
         (Some(goal), _) => {
@@ -321,10 +309,12 @@ fn render_digest(
                     .take(3)
                     .map(|item| {
                         let key = item.key.as_str();
-                        match elsewhere.get(key) {
-                            _ if item.status != Status::Blocked => key.to_string(),
-                            Some(machine) => format!("{key} (blocked, on {machine})"),
-                            None => format!("{key} (blocked)"),
+                        match (item.status, item.machine.as_deref()) {
+                            (Status::Blocked, Some(machine)) => {
+                                format!("{key} (blocked, on {machine})")
+                            }
+                            (Status::Blocked, None) => format!("{key} (blocked)"),
+                            _ => key.to_string(),
                         }
                     })
                     .collect();
