@@ -959,6 +959,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With `[finalize] prepare_ahead = true`, when the Finalizer of the first item stopped without
+  a result or waited for you, the history of the next item said `main has new commits` even
+  though the first item was simply not merged. It now says which item was not merged, as in
+  `S-1 was not merged`. `main has new commits` is only written when the Base Branch really got
+  other commits than the first item brought.
 - On Linux, a change that was not committed yet could be left out when an item went on from
   earlier work, on another machine for example: the file was as long as before and was written in
   the same second in which Git had last noted it. The next agent then went on without that
