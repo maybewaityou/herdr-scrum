@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ExitStatus};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -18,7 +19,7 @@ use crate::screen::shown;
 /// A board with the item S-1, in a terminal that a test can take away.
 /// [`Screen`](crate::screen::Screen) keeps its terminal to the end.
 struct Board {
-    root: tempfile::TempDir,
+    root: Arc<tempfile::TempDir>,
     process: Child,
     /// The end of the user. Without it the terminal is gone.
     user: Option<File>,
@@ -42,7 +43,7 @@ impl Board {
     fn open(start: Start, editor: &str, planner: &str) -> Self {
         let root = tempfile::tempdir().expect("tempdir");
         let path = |name: &str| root.path().join(name);
-        let (herdr, log) = fake_herdr(root.path());
+        fake_herdr(root.path());
         for name in ["project", "tmp"] {
             fs::create_dir_all(path(name)).expect("a directory");
         }
@@ -56,7 +57,18 @@ impl Board {
         );
         let new = ["item", "new", "first", "--json"];
         scrum_json(&path("state"), &path("config"), &path("project"), &new);
+        Self::launch(Arc::new(root), start)
+    }
 
+    /// Start the board again on what the same directory holds, as after it ended.
+    fn reopen(&self, start: Start) -> Self {
+        Self::launch(Arc::clone(&self.root), start)
+    }
+
+    fn launch(root: Arc<tempfile::TempDir>, start: Start) -> Self {
+        let path = |name: &str| root.path().join(name);
+        let herdr = path("herdr");
+        let log = path("herdr.log");
         let mut command = match start {
             Start::First | Start::Untold => herdr_scrum(),
             Start::InShell => with_git("sh"),
@@ -195,14 +207,42 @@ impl Board {
 
     /// The title of S-1 in the database.
     fn title(&self) -> String {
+        self.item()["title"].as_str().expect("a title").to_string()
+    }
+
+    /// The status of S-1 in the database.
+    fn status(&self) -> String {
+        self.item()["status"]
+            .as_str()
+            .expect("a status")
+            .to_string()
+    }
+
+    fn item(&self) -> serde_json::Value {
         let [state, config, project] = ["state", "config", "project"].map(|name| self.path(name));
-        let item = scrum_json(
+        scrum_json(
             &state,
             &config,
             &project,
             &["item", "show", "S-1", "--json"],
-        );
-        item["item"]["title"].as_str().expect("a title").to_string()
+        )["item"]
+            .clone()
+    }
+
+    /// The size of the terminal, which changes what the board draws.
+    fn resize(&mut self, rows: u16, cols: u16) {
+        let size = Winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        tcsetwinsize(self.user(), size).expect("change the size");
+    }
+
+    /// The modes that the terminal has while the board does not hold it in raw mode.
+    fn modes(&mut self) -> LocalModes {
+        tcgetattr(self.user()).expect("its modes").local_modes
     }
 }
 
@@ -253,10 +293,38 @@ fn a_hangup_ends_the_board_and_leaves_the_terminal_in_order() {
 }
 
 #[test]
+fn a_termination_signal_ends_the_board_and_leaves_the_terminal_in_order() {
+    for start in [Start::First, Start::Untold] {
+        let mut board = Board::open(start, "", "");
+        board.signal(Signal::TERM);
+        let status = board.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+        assert_eq!(board.title(), "first", "{start:?}");
+        board.read_until("back on the first screen", |board| {
+            String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
+        });
+        if cfg!(target_os = "macos") {
+            // There, the terminal has no modes any more without a program in it.
+            continue;
+        }
+        let modes = board.modes();
+        assert!(
+            modes.contains(LocalModes::ICANON | LocalModes::ECHO),
+            "{start:?}"
+        );
+    }
+}
+
+#[test]
 fn the_planner_ends_with_the_board() {
     // Its own child has to end as well.
     let planner = "sleep 1000 & echo $! > \"$DIR/pid\"; wait";
-    for way in ["a hangup", "a lost terminal", "Ctrl-C"] {
+    for way in [
+        "a hangup",
+        "a lost terminal",
+        "Ctrl-C",
+        "a termination signal",
+    ] {
         let mut board = Board::open(Start::Untold, "", planner);
         board.press("G");
         board.wait_to_see("describe requirements");
@@ -268,6 +336,10 @@ fn the_planner_ends_with_the_board() {
             "a lost terminal" => board.lose_terminal(),
             "a hangup" => {
                 board.signal(Signal::HUP);
+                board.read_to_the_end()
+            }
+            "a termination signal" => {
+                board.signal(Signal::TERM);
                 board.read_to_the_end()
             }
             _ => {
@@ -331,6 +403,32 @@ fn files_in(dir: &std::path::Path) -> Vec<PathBuf> {
     files.flatten().collect()
 }
 
+/// What the editor writes when the board has to end while it is open.
+fn editor_writing_the_title() -> &'static str {
+    r#"file=$1
+    write() {
+        sed 's/^title: .*/title: second/' "$file" > "$DIR/new"
+        cat "$DIR/new" > "$file"
+    }
+    trap 'write; exit 0' HUP
+    echo $$ > "$DIR/pid"
+    while [ -d "$DIR" ]; do sleep 0.1; done"#
+}
+
+#[test]
+fn a_termination_signal_lets_the_editor_save_what_it_wrote() {
+    for start in [Start::Untold, Start::First] {
+        let mut board = Board::open(start, editor_writing_the_title(), "");
+        board.press("e");
+        let pid = board.wait_for_pid();
+        board.signal(Signal::TERM);
+        let status = board.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+        assert_eq!(board.title(), "second", "{start:?}");
+        wait_until("the editor ends", || !is_running(&pid));
+    }
+}
+
 #[test]
 fn a_board_that_is_still_in_use_goes_on() {
     let mut board = Board::open(Start::First, "echo $$ > \"$DIR/pid\"", "");
@@ -358,14 +456,59 @@ fn a_board_that_is_still_in_use_goes_on() {
 }
 
 #[test]
+fn ctrl_z_undoes_the_move_and_does_not_stop_the_board() {
+    let mut board = Board::open(Start::First, "", "");
+    board.press("m");
+    board.wait_to_see("Move S-1");
+    board.press("\r");
+    board.wait_to_see("S-1 -> Ready");
+    assert_eq!(board.status(), "ready");
+
+    board.output.clear();
+    board.press("\x1a");
+    board.read_until("the move undone", |board| board.status() == "backlog");
+    board.wait_to_see("undid S-1 -> Backlog");
+    assert!(
+        board.process.try_wait().expect("ask").is_none(),
+        "the board did not stop"
+    );
+    assert!(
+        !String::from_utf8_lossy(&board.output).contains("\x1b[?1049l"),
+        "the board kept its screen"
+    );
+    board.output.clear();
+    board.press("?");
+    board.read_until("in the help", |board| {
+        String::from_utf8_lossy(&board.output).contains("Navigate")
+    });
+    board.press("q");
+    board.wait_to_see("▸ S-1");
+    board.press("q");
+    let status = board.read_to_the_end();
+    assert!(status.success(), "{status}");
+}
+
+#[test]
 fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
     let mut board = Board::open(Start::InShell, "", "");
     let pid = board.wait_for_pid();
     let number = fs::read_to_string(&pid).expect("its id");
     let id = Pid::from_raw(number.trim().parse().expect("a number")).expect("an id");
+    // A move that undo would take back, so that suspending must not undo it.
+    board.press("m");
+    board.wait_to_see("Move S-1");
+    board.press("\r");
+    board.wait_to_see("S-1 -> Ready");
+    assert_eq!(board.status(), "ready");
 
-    // Ctrl-Z is a key of the board, so it takes this.
+    // Ctrl-Z is a key of the board, so a test sends SIGTSTP like kill -TSTP.
+    board.output.clear();
     kill_process(id, Signal::TSTP).expect("stop it");
+    board.read_until("back on the first screen", |board| {
+        String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
+    });
+    board.resize(24, 70);
+
     let mut type_in_shell = |line: &str, answer: &str| {
         board.output.clear();
         board.press(line);
@@ -377,14 +520,130 @@ fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
     type_in_shell("echo in program $((1 + 1))\n", "in program 2");
     // From then on, the shell reads nothing before the board ends.
     type_in_shell("echo on to $((2 + 1)); fg\n", "on to 3");
+    board.wait_to_see("▸ S-1");
+    assert_eq!(board.status(), "ready", "suspending did not undo the move");
+    let frame = shown(&String::from_utf8_lossy(&board.output));
+    for (row, line) in frame.lines().enumerate() {
+        if row >= 24 {
+            assert!(line.trim().is_empty(), "row {row}: {line:?}");
+            continue;
+        }
+        assert!(
+            line.chars().skip(70).all(|it| it == ' '),
+            "row {row}: {line:?}"
+        );
+    }
     board.output.clear();
-    // The shell has set the terminal back to whole lines.
-    board.press("?\n");
+    // The board has the terminal again in raw mode, so a key needs no Enter.
+    board.press("?");
     board.read_until("in the help", |board| {
-        String::from_utf8_lossy(&board.output).contains("Ctrl-C")
+        String::from_utf8_lossy(&board.output).contains("Navigate")
     });
     assert!(is_running(&pid));
 
     board.lose_terminal();
     wait_until("the board ends with its shell", || !is_running(&pid));
+}
+
+#[test]
+fn a_suspended_board_gives_the_terminal_back_and_draws_again() {
+    for start in [Start::First, Start::Untold] {
+        let mut board = Board::open(start, "", "");
+        board.output.clear();
+        board.signal(Signal::TSTP);
+        board.read_until("back on the first screen", |board| {
+            String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
+        });
+        let modes = board.modes();
+        assert!(
+            modes.contains(LocalModes::ICANON | LocalModes::ECHO),
+            "{start:?}: {modes:?}"
+        );
+
+        board.resize(24, 70);
+        board.output.clear();
+        board.signal(Signal::CONT);
+        board.wait_to_see("▸ S-1");
+        let modes = board.modes();
+        assert!(!modes.contains(LocalModes::ICANON), "{start:?}: {modes:?}");
+
+        let frame = shown(&String::from_utf8_lossy(&board.output));
+        let rows: Vec<&str> = frame.lines().collect();
+        for (row, line) in rows.iter().enumerate() {
+            if row >= 24 {
+                assert!(line.trim().is_empty(), "{start:?}, row {row}: {line:?}");
+                continue;
+            }
+            assert!(
+                line.chars().skip(70).all(|it| it == ' '),
+                "{start:?}, row {row}: {line:?}"
+            );
+        }
+
+        board.output.clear();
+        board.press("?");
+        board.read_until("in the help", |board| {
+            String::from_utf8_lossy(&board.output).contains("Navigate")
+        });
+        board.press("q");
+        board.wait_to_see("▸ S-1");
+        board.press("q");
+        let status = board.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+    }
+}
+
+#[test]
+fn a_termination_signal_keeps_what_was_written_in_a_form() {
+    for start in [Start::First, Start::Untold] {
+        let mut board = Board::open(start, "", "");
+        board.press("n");
+        board.press("half written");
+        board.wait_to_see("half written");
+        board.signal(Signal::TERM);
+        let status = board.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+        board.read_until("back on the first screen", |board| {
+            String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
+        });
+        let drafts = |board: &Board| -> Vec<String> {
+            files_in(&board.path("state/unsaved"))
+                .into_iter()
+                .filter_map(|path| fs::read_to_string(path).ok())
+                .collect()
+        };
+        let kept = drafts(&board);
+        assert!(
+            kept.iter().any(|text| text.contains("half written")),
+            "{start:?}: {kept:?}"
+        );
+
+        let mut again = board.reopen(start);
+        again.press("n");
+        again.wait_to_see("half written");
+        again.press("\x1b");
+        again.wait_to_see("Press again to discard what you entered");
+        again.press("\x1b");
+        again.read_until("closed", |board| {
+            !shown(&String::from_utf8_lossy(&board.output)).contains("half written")
+        });
+        let kept = drafts(&again);
+        assert!(
+            !kept.iter().any(|text| text.contains("half written")),
+            "{start:?}: {kept:?}"
+        );
+
+        again.press("n");
+        again.press("kept on quit");
+        again.wait_to_see("kept on quit");
+        again.press("\x03");
+        let status = again.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+        let mut third = again.reopen(start);
+        third.press("n");
+        third.wait_to_see("kept on quit");
+        third.press("\x03");
+        let status = third.read_to_the_end();
+        assert!(status.success(), "{start:?}: {status}");
+    }
 }

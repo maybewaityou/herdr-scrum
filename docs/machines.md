@@ -306,7 +306,9 @@ that only ends it on this computer, and the hub keeps the copy until you revoke 
 ## Messages between machines
 
 What one machine has to tell another about a shared board goes through the hub as a message.
-This happens by itself, and no command waits for it.
+This happens by itself, and no command waits for it. Only [going to an agent on another
+machine](#go-to-an-agent-on-another-machine) is different: it waits for the answer, and what has
+none after 30 seconds is given up and does not arrive later.
 
 - **None gets lost.** A message stays in the database until the hub has it, and the hub keeps
   it for up to 30 days until the other machine has it. If one of them is off, messages wait
@@ -358,9 +360,10 @@ read-only · main machine mac offline 5m · as of 14:02
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
 and charts. Each key and command that would change something is refused and says on which
 machine to do it. Commands that only read, such as `item list`, `item show`, `standup` and
-`report`, get the newest copy and read that. `f` and `item focus` follow an item that this
-computer received to its agent here; for every other item, they say on which machine its agent
-is. The Herdr ids recorded in a copy belong to the main machine, and are never used here.
+`report`, get the newest copy and read that. `f` and `item focus` go to
+the agent of an item that this computer received, and [ask the other
+machine](#go-to-an-agent-on-another-machine) for that of any other item. The Herdr ids recorded in
+a copy belong to the main machine, and are never used here.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
 notifications, reminders and backups are up to the main machine alone. The only agents there are
@@ -477,19 +480,26 @@ anything. Until then, Git may refuse to commit in that checkout, because `index.
 - The files `scrum-half-written-<commit>` and `scrum-interrupted-<commit>` there name what is left
   for a commit. Once the branch has followed, those of other commits are removed; one for the
   commit that the branch is at stays as long as its files still differ.
-- A killed attempt may also leave a directory `tmp_objdir-scrum-*` in `.git/objects`. The next
-  attempt removes it when no process uses it any more, without waiting for `git gc`. Other
-  directories stay.
+- A killed attempt may also leave a directory `tmp_objdir-scrum-*` in `.git/objects`. Once it is
+  a day old, the next attempt removes it when no process uses it any more, without waiting for
+  `git gc`. Younger ones stay, because a process of this program may have just made it before
+  locking it, and an older version uses it without a lock. Other directories stay.
 
 **If Git gets stuck** while the branch is locked for this, it is given up after 10 seconds.
 `hub follow` and `hub status` say so, and it is tried again a minute later. Git is then told to
-end. A Git that still holds the lock on the branch gets up to 60 more seconds to remove its
+end. A Git that still holds a lock for the update gets up to 60 more seconds to remove its
 locks, because a busy computer may not get to that at once, and is killed only after that. If it
-has to be killed then, its lock on the branch is removed when it still holds the new commit. So
-nothing stays locked. The files are put back only if the branch is still where it was. If it has
-got the new commits after all, the new files stay, also if you have already committed something
-on top of them. If the branch is anywhere else, they stay as well, and the reason says where it
-is and which commit the files are from.
+has to be killed then, the locks it left are removed when Git confirmed that this update holds
+them: the lock on the branch, `HEAD.lock` of the checkout when it is on that branch, and in a
+repository whose references use reftable `reftable/tables.list.lock`, also in the Git directory
+of a linked worktree. Locks of another process stay. Should a lock of this update remain anyway,
+for example because Git was killed before it answered `prepare`, it can be removed once no Git
+is running: `HEAD.lock` in the Git directory of the checkout, the lock file of the branch under
+`refs/heads/`, or `reftable/tables.list.lock` in the common Git directory and in that of a
+linked worktree. The files are put back only if the branch is still where it was. If it has got
+the new commits after all, the new files stay, also if you have already committed something on
+top of them. If the branch is anywhere else, they stay as well, and the reason says where it is
+and which commit the files are from.
 
 An attempt can also take long because it waits for a merge in the same repository, or because
 Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub status` names its
@@ -898,15 +908,48 @@ middle of it. Look there before you send it again, because the agent may have it
 
 ### Look at the work there
 
-- **The agent.** On the main machine, `item focus` and `f` cannot take you to another computer.
-  They say which one it is, and the command that shows the agent there, such as `herdr agent
-  focus scrum-demo-s-12`. On a joined board, they jump to the agent of an item that this computer
-  received, and say on which machine the agent of any other item is.
+- **The agent.** `item focus` and `f` have that machine [show it in
+  Herdr](#go-to-an-agent-on-another-machine).
 - **The changes.** The commits come to the main machine with the [Completion
   Report](review-and-merge.md#completion-report). From then on `D` [shows
   them](review-and-merge.md#looking-at-the-changes) as for any other item. Until then it says on
   which machine the code is. Git shows what [is saved here](#unfinished-work-is-saved-here), for
   example with `git diff main...refs/scrum/saved/s-12`.
+
+### Go to an agent on another machine
+
+`f` on the board and `item focus` also reach an agent on another machine. This computer asks that
+machine, whose Herdr then moves its focus to the agent. What is left for you is to select the
+machine in Herdr's sidebar:
+
+```text
+$ herdr-scrum item focus S-12
+asking mini to show the agent of S-12…
+mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
+```
+
+- **It works from everywhere.** From the main machine you get to the agents on the others, and
+  from a [joined board](#open-a-board-on-another-machine) to those on the main machine and on a
+  third one. While a review or a merge goes on, you get to that agent, as on the main machine.
+- **The name** is that of the machine in `hub status`. In the sidebar it has the name that you have
+  given it in Herdr, which may be another one.
+- **Only the focus moves.** The agent gets no input, and neither the item nor its history changes.
+- **It takes a few seconds**, and the board goes on meanwhile. The machine that is asked
+  needs a [live connection](facilitator-and-notifications.md#live-connection) for that. Without
+  one, it looks for messages only once a minute, which is too late most of the time.
+- **It never happens later.** The other machine has 30 seconds. After that the request has no
+  effect any more, so the focus does not move while you do something else there.
+
+If nothing moves, the message says on which machine the agent is, and why:
+
+- That machine is offline, or no Herdr session is open there.
+- The agent has exited, or has not started yet.
+- The herdr-scrum there is too old. Update it. Until then, run the command from the message there,
+  such as `herdr agent focus scrum-demo-s-12`.
+- On a joined board, the main machine passes on what is for a third one. So it has to be online,
+  and up to date, as well.
+- `no answer came` means that the other machine has got the request and may have moved its focus.
+  Look there.
 
 ### When the item is finished
 

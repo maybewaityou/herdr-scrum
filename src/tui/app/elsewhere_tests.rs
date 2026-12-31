@@ -1,11 +1,13 @@
 //! `p`, `f`, `D` and `w` on an item that another machine works on.
 
 use crossterm::event::{KeyCode, KeyModifiers};
+use jiff::{SignedDuration, Timestamp};
 
 use super::test_support::*;
 use super::{App, WorkerUpdate};
 use crate::domain::dispatch::{DispatchEnd, StopReason};
-use crate::domain::{Presence, Status, Undeliverable};
+use crate::domain::{Machine, Presence, Status, Undeliverable};
+use crate::service::focus_elsewhere::ShownElsewhere;
 use crate::service::{PassedOn, Recipient};
 use crate::store::dispatched_to_mini;
 use crate::test_dispatch::TestDispatch;
@@ -167,4 +169,71 @@ fn a_message_is_on_its_way_and_comes_back_if_the_agent_does_not_get_it() {
     app.view.clear_status();
     app.reload();
     assert_eq!(app.view.status, "");
+}
+
+/// `mini` was heard from `ago`.
+fn hear_from_mini(app: &mut App, ago: SignedDuration) {
+    let now = Timestamp::now();
+    let machines = ["mac", "mini"].map(|name| Machine {
+        id: format!("m_{name}"),
+        name: name.to_string(),
+        online: ago < SignedDuration::from_mins(2),
+        last_seen_at: Some(now - ago),
+        ..Machine::default()
+    });
+    let heard = app
+        .store
+        .record_hub_contact("m_mac", "mac", true, &machines);
+    assert!(heard.expect("record"));
+}
+
+/// What the other Machine does is in `tests/integration/focus_elsewhere.rs`.
+#[test]
+fn the_other_machine_is_asked_once_and_the_board_goes_on_until_it_answers() {
+    let (mut app, _) = board();
+    hear_from_mini(&mut app, SignedDuration::from_mins(200));
+    assert_eq!(
+        refused(&mut app, 'f'),
+        [
+            "the agent of S-1 is on mini, which has been offline for 3h 20m",
+            "S-1 的 Agent 在机器 mini 上，它已离线 3h 20m",
+        ]
+    );
+    assert!(app.store.outgoing_messages().expect("list").is_empty());
+
+    hear_from_mini(&mut app, SignedDuration::ZERO);
+    let asked = |app: &App| app.store.outgoing_messages().expect("list").len();
+    let mut results = vec![
+        Err(anyhow::anyhow!("no such table")),
+        Ok(ShownElsewhere {
+            key: "S-1".to_string(),
+            machine: "mini".to_string(),
+        }),
+    ];
+    for (count, text, is_error) in [
+        (
+            1,
+            "机器 mini 已经跳到 S-1 的 Agent；请在 Herdr 的侧边栏选择这台机器",
+            false,
+        ),
+        (2, "跳转：no such table", true),
+    ] {
+        for _ in 0..2 {
+            app.view.clear_status();
+            press(&mut app, 'f');
+            assert_eq!(app.view.status, "asking mini to show the agent of S-1…");
+            assert!(!app.view.status_is_error);
+            assert_eq!(asked(&app), count);
+        }
+        // The item is as free as before.
+        assert!(!app.guard_busy("S-1"));
+        let update = WorkerUpdate::FocusedElsewhere {
+            key: "S-1".to_string(),
+            result: results.pop().expect("a result"),
+        };
+        app.start_tx.send(update).expect("send");
+        ui::in_chinese(|| app.poll_start_results());
+        assert_eq!(app.view.status, text);
+        assert_eq!(app.view.status_is_error, is_error);
+    }
 }

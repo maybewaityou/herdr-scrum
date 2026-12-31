@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::App;
+use super::drafts;
 use super::forms::NoteAction;
 use super::keymap::KeyAction;
 use super::retro::ExistingDocument;
@@ -20,7 +21,7 @@ impl App {
 
     fn run_key_action(&mut self, action: KeyAction) {
         let is_refused = match action {
-            // The changes are on the other Machine; focus says where its agent is.
+            // The changes are on the other Machine. Focus asks that one to show the agent.
             KeyAction::Diff => self.guard_work_is_here(),
             // On a Board Copy, `service::focus` jumps here only to what this computer has.
             KeyAction::Focus => false,
@@ -511,12 +512,17 @@ impl App {
         let Some(view) = &mut self.view.sprint_review else {
             return;
         };
+        let sprint_id = view.review.sprint.id;
         if let Some(input) = &mut view.feedback_input {
             match code {
-                KeyCode::Esc => view.feedback_input = None,
+                KeyCode::Esc => {
+                    view.feedback_input = None;
+                    self.discard_draft(&drafts::sprint_review_key(sprint_id));
+                }
                 KeyCode::Enter => {
                     let text = input.trim().to_string();
                     view.feedback_input = None;
+                    self.discard_draft(&drafts::sprint_review_key(sprint_id));
                     if !text.is_empty() {
                         self.add_review_feedback(&text);
                     }

@@ -3,6 +3,7 @@
 use crossterm::event::KeyCode;
 
 use super::App;
+use super::drafts::{self, FormDraft};
 use super::forms::{
     DropdownTarget, LinkField, NewItemField, NoteAction, NoteForm, ReworkField, SprintEditField,
     SprintField, StartField,
@@ -179,11 +180,23 @@ impl App {
                 }
 
                 if let Some(action) = note_action_for_move(picker.from, target) {
-                    self.view.note_form = Some(NoteForm {
-                        item_key: picker.item_key.clone(),
+                    let key = picker.item_key.clone();
+                    let mut form = NoteForm {
+                        item_key: key.clone(),
                         action,
                         text: String::new(),
-                    });
+                    };
+                    if let Some(FormDraft::Note {
+                        item_key,
+                        action: saved,
+                        text,
+                    }) = self.saved_draft(&drafts::note_key(&key, action))
+                        && item_key == key
+                        && saved == action
+                    {
+                        form.text = text;
+                    }
+                    self.view.note_form = Some(form);
                     self.view.info(match action {
                         NoteAction::Block => status_text!("block: type a reason"),
                         NoteAction::Unblock => status_text!("unblock: type a note"),
@@ -209,7 +222,7 @@ impl App {
                             to: item.status,
                         });
                         let mut message =
-                            status_text!("{} -> {}", item.key, ui::status_label(item.status));
+                            status_text!("{} -> {}", item.key, ui::status_label(item.column()));
                         for warning in &outcome.warnings {
                             message.push(StatusText::from(warning));
                         }
@@ -310,7 +323,15 @@ impl App {
     pub(super) fn key_link_form(&mut self, code: KeyCode) {
         match code {
             KeyCode::Esc => {
+                let key = self
+                    .view
+                    .link_form
+                    .as_ref()
+                    .map(|form| drafts::link_key(&form.item_key));
                 self.view.link_form = None;
+                if let Some(key) = key {
+                    self.discard_draft(&key);
+                }
                 self.view.info(status_text!("link cancelled"));
             }
             KeyCode::Tab | KeyCode::Down => {
@@ -351,14 +372,23 @@ impl App {
     }
 
     pub(super) fn key_rework_form(&mut self, code: KeyCode) {
+        if code == KeyCode::Esc {
+            let key = self
+                .view
+                .rework_form
+                .as_ref()
+                .map(|form| drafts::rework_key(&form.item_key));
+            self.view.rework_form = None;
+            if let Some(key) = key {
+                self.discard_draft(&key);
+            }
+            self.view.info(status_text!("rework cancelled"));
+            return;
+        }
         let Some(form) = &mut self.view.rework_form else {
             return;
         };
         match (code, form.field) {
-            (KeyCode::Esc, _) => {
-                self.view.rework_form = None;
-                self.view.info(status_text!("rework cancelled"));
-            }
             (KeyCode::Tab | KeyCode::BackTab, _) => form.switch_field(),
             (KeyCode::Up, _) => form.scroll_by(-1),
             (KeyCode::Down, _) => form.scroll_by(1),
@@ -375,7 +405,15 @@ impl App {
     pub(super) fn key_prompt_form(&mut self, code: KeyCode) {
         match code {
             KeyCode::Esc => {
+                let key = self
+                    .view
+                    .prompt_form
+                    .as_ref()
+                    .map(|form| drafts::prompt_key(&form.item_key));
                 self.view.prompt_form = None;
+                if let Some(key) = key {
+                    self.discard_draft(&key);
+                }
                 self.view.info(status_text!("prompt cancelled"));
             }
             KeyCode::Enter => self.submit_prompt(),
@@ -396,7 +434,15 @@ impl App {
     pub(super) fn key_note_form(&mut self, code: KeyCode) {
         match code {
             KeyCode::Esc => {
+                let key = self
+                    .view
+                    .note_form
+                    .as_ref()
+                    .map(|form| drafts::note_key(&form.item_key, form.action));
                 self.view.note_form = None;
+                if let Some(key) = key {
+                    self.discard_draft(&key);
+                }
                 self.view.info(status_text!("note cancelled"));
             }
             KeyCode::Enter => self.submit_note(),
@@ -418,6 +464,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.rename_form = None;
+                self.discard_draft(drafts::rename_key());
                 self.view.info(status_text!("rename cancelled"));
             }
             KeyCode::Enter => self.submit_rename(),
@@ -440,6 +487,7 @@ impl App {
             KeyCode::Esc => {
                 self.view.new_item = None;
                 self.view.dropdown = None;
+                self.discard_draft(drafts::new_item_key());
                 self.view.info(status_text!("new item cancelled"));
             }
             KeyCode::Enter => {
@@ -506,6 +554,7 @@ impl App {
         match code {
             KeyCode::Esc => {
                 self.view.sprint_form = None;
+                self.discard_draft(drafts::sprint_key());
                 self.view.info(status_text!("start sprint cancelled"));
             }
             KeyCode::Enter => {
@@ -565,7 +614,15 @@ impl App {
     pub(super) fn key_sprint_edit_form(&mut self, code: KeyCode) {
         match code {
             KeyCode::Esc => {
+                let key = self
+                    .view
+                    .sprint_edit_form
+                    .as_ref()
+                    .map(|form| drafts::sprint_edit_key(form.sprint_id));
                 self.view.sprint_edit_form = None;
+                if let Some(key) = key {
+                    self.discard_draft(&key);
+                }
                 self.view.info(status_text!("sprint edit cancelled"));
             }
             KeyCode::Enter => {

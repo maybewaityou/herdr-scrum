@@ -455,9 +455,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   computer is switched off in between. If the agent cannot get one, because it is Waiting for
   Approval, has exited or its Herdr session is not open, the board and a notification say so,
   the history has the reason (`prompt_not_delivered`), and `p` brings the text back; it is not
-  sent again by itself. `item focus` and `f` say on which machine the agent is and how to get to
-  it there, and `D` that the code is still there until its commits have come. For agents on this
-  computer nothing changes. The database moves to schema v47.
+  sent again by itself. `D` says that the code is still there until its commits have come. For
+  agents on this computer nothing changes. The database moves to schema v47.
+- `f` and `item focus` also show an agent that works on another machine: Herdr moves its focus to
+  the agent there, and the board says which machine to select in Herdr's sidebar. This works on
+  the main machine and on every machine that has joined the board, also for an agent on a third
+  one. If that machine is offline, has an older version or no open Herdr session, or if the agent
+  has exited, they say so. The board does not wait for it, and what is not answered within 30
+  seconds does not move the focus later. All machines involved need this version.
+  `docs/machines.md` has the details. The database moves to schema v62.
 - `item take-back KEY`, or `M` on the board, takes an item back from the machine that works on it,
   also while that one is offline. The item is Ready and not assigned, so it can start here or go
   to another machine. The other machine stops the agent once it hears of it, and keeps the
@@ -885,6 +891,25 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Ending the board with `kill PID` (SIGTERM) now restores the terminal and tidies up like `q`:
+  helpers and the pane are let go, and an open editor is told to end, so what it wrote is saved
+  or kept. What you typed into a built-in form is kept as a draft under `unsaved/` and restored
+  when the form opens again, also when the board ends with `q`, `Ctrl-C` or a lost terminal;
+  submitting or discarding the form removes it. Before, the signal killed it at once, without
+  restoring the terminal. When the board is stopped with SIGTSTP, it gives the terminal back to
+  the shell first, and when it comes back with `fg` (SIGCONT) it enters raw mode and its screen
+  again, redraws and uses the current terminal size; before, keys needed Enter and the screen
+  stayed as it was.
+- An item in Review whose agent is Waiting for Approval now shows as Blocked wherever its
+  status is printed, as on the board: in the unfinished items and feedback of `sprint
+  review`, the action items of `retro write`, the JSON of `export` (with the agent in
+  `waiting`), the messages of `item move`, `item rework`, `item start`, taking back and
+  other Machines, and the confirmations before archiving or returning to the Product
+  Backlog. Before, some of them still said Review.
+- A backup written while an agent was Waiting for Approval in Review no longer leaves an
+  open blocked period after restore. `report impediments` showed one that never ended,
+  because the history had the beginning of the wait without its end. Restore now ends a
+  wait that the backup left open, and backups from older versions still restore.
 - A reason why a Base Branch did not follow is shown on one line in `hub status`, its
   `--json` and the list of `M` on the board, even when a Git error has several lines.
   Temporary directory names that change from one attempt to the next are left out of the
@@ -895,7 +920,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - On a board that another machine shares, `f` and `item focus` now jump to the agent of an item
   that this computer received; if its agent has exited, they try its tab, workspace and worktree
   as on the main machine. For an item worked on by the main machine or a third machine, including
-  one in review or merge, they say on which machine the agent is instead of using the Herdr ids
+  one in review or merge, they ask that machine to show the agent instead of using the Herdr ids
   recorded in the copy, which may mean another pane, tab or workspace here.
 - The board quits by itself when its terminal is gone, for example because the window was closed
   or SSH lost the connection. If the system did not tell it with a signal, it stayed and kept a
@@ -925,6 +950,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   from following until somebody removed it by hand. Git now gets the time it needs to remove
   its locks after it was told to end, before it is killed; if it still has to be killed, its
   lock on the branch is removed.
+- If `git update-ref` still has to be killed while it updates a Base Branch, the `HEAD.lock` it
+  left and, in a repository that uses reftable references, `reftable/tables.list.lock` are
+  removed as well when Git confirmed that this update holds them. They also kept the checkout
+  and the branch locked until somebody removed them by hand. Locks of another process stay.
 - An agent that runs `item check` in the background and ends its turn until the checks are
   through no longer counts as stopped. The item went to Review as having no Completion Report
   and became your turn, and the Start Queue started another item in its place, until the agent
@@ -967,8 +996,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   your own.
 - The next attempt to follow removes temporary directories `tmp_objdir-scrum-*` in `.git/objects`
   that killed attempts have left and that no process uses any more, instead of waiting for
-  `git gc` and losing the space of large Git LFS files. Directories in use and everything else
-  stay.
+  `git gc` and losing the space of large Git LFS files. A directory without a lock is removed
+  only once it is a day old, so one that an older version is still using or a process has just
+  made before locking it stays. Directories in use and everything else stay.
 - Once the branch has followed, the notes `scrum-half-written-*` and `scrum-interrupted-*` in the
   Git directories of its checkouts for other commits are removed. One for the commit that the
   branch is at stays while its files still differ.

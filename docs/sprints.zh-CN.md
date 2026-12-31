@@ -172,7 +172,7 @@ TUI 开着时,冲刺一关闭(包括由 CLI 或自动关闭),看板就会询问�
 
 ### Sprint Review
 
-`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。*Follow-ups* 一节列出这个冲刺的工作项上你还没有[处理](review-and-merge.zh-CN.md#遗留事项follow-up)的遗留事项。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。配置
+`sprint review [--sprint NAME]` 把冲刺的增量汇总到 `docs/review/<sprint>.md`(`--out PATH`,或 `--print` 输出到标准输出;已有文件除非 `--force` 否则保留)。只有满足完成定义的 Done 项才属于增量;DoD 未通过或被 `--force` 跳过门禁的 Done 项单独列在 *Not in the Increment* 中。每一项会显示合并的分支以及 finalize 门禁记录的 base 分支 commit。未完成的工作项与反馈会显示它在看板[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)的状态:有 Agent 在 Review 里等待时是 Blocked。`--feedback "..."`(可重复)把每条反馈变成一个 Product Backlog 故事(`external_ref = review:<sprint>`,标签 `feedback`)。*Follow-ups* 一节列出这个冲刺的工作项上你还没有[处理](review-and-merge.zh-CN.md#遗留事项follow-up)的遗留事项。TUI 中按 `I` 打开同样的评审视图,`a` 添加反馈,`w` 写入文档(已有文档时先询问)。配置
 
 ```toml
 [sprint_review]
@@ -190,4 +190,4 @@ tag = true             # 关闭冲刺时给 base 分支打 tag
 
 TUI 中按 `T` 可以做同样的事:`d` 在后台起草,`e` 在编辑器中打开笔记,`Tab` 和 `Space` 选择行动项,`w` 写入。草稿必须先经过编辑器,`w` 才会写入。文档已存在时,由你选择覆盖还是保留。退出看板之前,尚未写入的笔记可以再按 `T` 恢复。
 
-回顾行动项是可跟踪的工作,而不是文档里的勾选框。`retro add-action [--sprint NAME] "..."` 会在 Product Backlog 中创建一个 `improvement` 类型的工作项(默认优先级 2,`external_ref = retro:<sprint>`);`retro actions` 列出未完成的行动项(`--all` 包含已完成的)。`retro write` 会先列出往期回顾中仍未完成的行动项,并在 *Action items* 中列出本冲刺的行动项。冲刺规划器能看到未完成的改进项,并建议至少纳入一项到新冲刺。`improvement` 也是 `item new --kind` 可以用的[类型](commands.zh-CN.md#类型)。
+回顾行动项是可跟踪的工作,而不是文档里的勾选框。`retro add-action [--sprint NAME] "..."` 会在 Product Backlog 中创建一个 `improvement` 类型的工作项(默认优先级 2,`external_ref = retro:<sprint>`);`retro actions` 列出未完成的行动项(`--all` 包含已完成的)。`retro write` 会先列出往期回顾中仍未完成的行动项,并在 *Action items* 中列出本冲刺的行动项;它们会显示看板[所在列](working-with-agents.zh-CN.md#agent-在-review-里等你)的状态。冲刺规划器能看到未完成的改进项,并建议至少纳入一项到新冲刺。`improvement` 也是 `item new --kind` 可以用的[类型](commands.zh-CN.md#类型)。

@@ -449,11 +449,10 @@ in, then to its workspace. If the workspace is closed as well but the item's
 worktree still exists, the worktree is opened again. When there is nowhere to go,
 the message says why: the item has not been started, for example, its worktree
 was removed after the merge, or it is worked on in
-[another Herdr session](#several-herdr-sessions) or on [another
-machine](machines.md#look-at-the-work-there). On a
-[joined board](machines.md#open-a-board-on-another-machine), an item that this computer received
-is followed to its agent here; for every other item, the message says on which machine its
-agent is, without using the Herdr ids that the copy has.
+[another Herdr session](#several-herdr-sessions).
+
+If the agent is on another machine, that one is asked to show it, and you select the machine in
+Herdr: see [Go to an agent on another machine](machines.md#go-to-an-agent-on-another-machine).
 
 ## How an item follows its agent
 
@@ -507,6 +506,9 @@ leaves Review and stays Blocked until somebody takes that back.
 
 `item list --status blocked`, `item show` and `standup` have such an item among the blocked
 ones, and `item list --status review` lacks it. With `--json`, `waiting` names the agent.
+Everything that shows an item by status goes by the column, as on the board, such as `sprint
+review`, `retro write`, `export` and the messages of commands. A backup keeps the status
+itself, without the wait.
 
 ## How far an agent is
 

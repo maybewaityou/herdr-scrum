@@ -1,5 +1,6 @@
 //! Item actions: creating, editing, renaming, linking and notes.
 
+use super::drafts::{self, FormDraft};
 use super::forms::{
     LinkForm, NewItemForm, NoteAction, NoteForm, RenameForm, SprintChoice, TextEditRequest,
     TextTarget,
@@ -88,14 +89,22 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        self.view.new_item = Some(NewItemForm::default());
+        let form = match self.saved_draft(drafts::new_item_key()) {
+            Some(FormDraft::NewItem(form)) => form,
+            _ => NewItemForm::default(),
+        };
+        self.view.new_item = Some(form);
         self.view.dropdown = None;
         self.long_text_request = None;
         self.view.info(status_text!("new item: type a title"));
     }
 
     pub(super) fn open_rename_form(&mut self) {
-        self.view.rename_form = Some(RenameForm::new(&self.board.name));
+        let mut form = RenameForm::new(&self.board.name);
+        if let Some(FormDraft::Rename { text }) = self.saved_draft(drafts::rename_key()) {
+            form.text = text;
+        }
+        self.view.rename_form = Some(form);
         self.view.info(status_text!("rename board: type a name"));
     }
 
@@ -114,6 +123,7 @@ impl App {
                 self.board = board.clone();
                 self.view.board_name = board.name.clone();
                 self.view.rename_form = None;
+                self.discard_draft(drafts::rename_key());
                 self.view
                     .info(status_text!("board renamed to {}", board.name));
             }
@@ -203,6 +213,7 @@ impl App {
         match self.store.create_item(self.board.id, &new, sprint_id) {
             Ok(item) => {
                 self.view.new_item = None;
+                self.discard_draft(drafts::new_item_key());
                 self.view.clear_filter();
                 self.view
                     .info(status_text!("created {} {}", item.key, item.title));
@@ -301,7 +312,24 @@ impl App {
             &item.agent_name,
         ];
         let known = link.map(|id| id.clone().filter(|_| is_here));
-        self.view.link_form = Some(LinkForm::new(item.key.clone(), known));
+        let mut form = LinkForm::new(item.key.clone(), known);
+        if let Some(FormDraft::Link {
+            item_key,
+            workspace,
+            tab,
+            pane,
+            agent,
+            field,
+        }) = self.saved_draft(&drafts::link_key(&item.key))
+            && item_key == item.key
+        {
+            form.workspace = workspace;
+            form.tab = tab;
+            form.pane = pane;
+            form.agent = agent;
+            form.field = field;
+        }
+        self.view.link_form = Some(form);
     }
 
     pub(super) fn open_unlink(&mut self) {
@@ -351,6 +379,7 @@ impl App {
                 refresh_item_badges(&Herdr::new(), &self.store, &item, mode);
                 self.view.info(status_text!("{} link updated", item.key));
                 self.view.link_form = None;
+                self.discard_draft(&drafts::link_key(&item.key));
                 self.pending_select = Some(item.key);
                 self.reload_requested = true;
             }
@@ -404,11 +433,22 @@ impl App {
                 status_text!("unblock: type a note")
             }
         };
-        self.view.note_form = Some(NoteForm {
+        let mut form = NoteForm {
             item_key: key,
             action,
             text: String::new(),
-        });
+        };
+        if let Some(FormDraft::Note {
+            item_key,
+            action: saved,
+            text,
+        }) = self.saved_draft(&drafts::note_key(&form.item_key, action))
+            && item_key == form.item_key
+            && saved == form.action
+        {
+            form.text = text;
+        }
+        self.view.note_form = Some(form);
         self.view.info(prompt);
     }
 
@@ -450,6 +490,7 @@ impl App {
             Ok(message) => {
                 self.view.info(message);
                 self.view.note_form = None;
+                self.discard_draft(&drafts::note_key(&form.item_key, form.action));
                 self.pending_select = Some(form.item_key);
                 self.reload_requested = true;
             }
@@ -479,6 +520,9 @@ impl App {
         };
         match result {
             Ok(focused) => self.view.info(StatusText::from(&focused.message())),
+            Err(FocusError::Nowhere(reason)) if reason.is_elsewhere() => {
+                self.focus_elsewhere(key, reason);
+            }
             Err(FocusError::Nowhere(reason)) => {
                 self.view.error(StatusText::from(&reason.message()));
             }

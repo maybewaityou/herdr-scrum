@@ -15,11 +15,12 @@ use super::{Store, now_rfc3339, parse_rfc3339, rfc3339};
 use crate::domain::dispatch::PROGRESS;
 use crate::domain::{
     Failure, Incoming, LARGEST_PAYLOAD, MessageStatus, NewMessage, Outcome, Outgoing,
+    is_about_focus,
 };
 
 /// For how long it is known which messages were handled, which has to be longer than one can
 /// have an effect. The protocol wants 31 days at least.
-const REMEMBERED_FOR: SignedDuration = SignedDuration::from_hours(32 * 24);
+pub(super) const REMEMBERED_FOR: SignedDuration = SignedDuration::from_hours(32 * 24);
 
 /// For how long the file of a message stays after that was handled.
 const FILES_KEPT_FOR: SignedDuration = SignedDuration::from_hours(7 * 24);
@@ -96,7 +97,8 @@ pub(super) fn send_written_at(
 }
 
 /// Forget what was to be sent for a board, or for all, what other Machines have said about it,
-/// how its Base Branch gets to them, and that this computer has told its Main Machine to be away.
+/// how its Base Branch gets to them, that this computer has told its Main Machine to be away, and
+/// all Focus Requests.
 pub(super) fn forget_messages(
     tx: &Transaction<'_>,
     hub_board_id: Option<&str>,
@@ -107,6 +109,8 @@ pub(super) fn forget_messages(
         ("sent_base", ""),
         ("received_base", ""),
         ("said_away", ""),
+        ("asked_focus", ""),
+        ("received_focus", ""),
         ("incoming_message", "state = 'waiting' AND"),
     ] {
         let delete = format!("DELETE FROM {table} WHERE {those} (?1 IS NULL OR hub_board_id = ?1)");
@@ -126,6 +130,15 @@ pub(super) fn failure(row: &Row<'_>, text: &str, at: &str) -> rusqlite::Result<O
     Ok(text
         .zip(times)
         .map(|(text, (at, retry_at))| Failure { text, at, retry_at }))
+}
+
+/// Messages of a kind for which this is less go before others.
+fn in_turn(kind: &str) -> u8 {
+    match kind {
+        kind if is_about_focus(kind) => 0,
+        PROGRESS => 2,
+        _ => 1,
+    }
 }
 
 fn map_outgoing(row: &Row<'_>) -> rusqlite::Result<Outgoing> {
@@ -181,14 +194,17 @@ impl Store {
         Ok(id)
     }
 
-    /// Those that the Hub does not have yet, in the order in which they were written. How far the
-    /// work on an item has come goes last, because nothing else is to wait for it.
+    /// Those that the Hub does not have yet, in the order in which they were written. What is
+    /// about a Focus Request goes first, because a human waits for it. How far the work on an item
+    /// has come goes last, because nothing else is to wait for it.
     pub fn outgoing_messages(&self) -> Result<Vec<Outgoing>, StoreError> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT * FROM outgoing_message WHERE NOT refused ORDER BY kind = ?1, seq",
-        )?;
-        let messages = stmt.query_map([PROGRESS], map_outgoing)?;
-        Ok(messages.collect::<rusqlite::Result<_>>()?)
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT * FROM outgoing_message WHERE NOT refused ORDER BY seq")?;
+        let messages = stmt.query_map([], map_outgoing)?;
+        let mut messages = messages.collect::<rusqlite::Result<Vec<_>>>()?;
+        messages.sort_by_key(|message| in_turn(&message.kind));
+        Ok(messages)
     }
 
     /// Record that the Hub has the message.
@@ -258,13 +274,15 @@ impl Store {
     }
 
     /// Those that have arrived and were not handled yet, in the order in which they came, and
-    /// with the same exception.
+    /// with the same exceptions.
     pub fn waiting_messages(&self) -> Result<Vec<Incoming>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT * FROM incoming_message WHERE state = 'waiting' ORDER BY kind = ?1, seq",
+            "SELECT * FROM incoming_message WHERE state = 'waiting' ORDER BY seq",
         )?;
-        let messages = stmt.query_map([PROGRESS], map_incoming)?;
-        Ok(messages.collect::<rusqlite::Result<_>>()?)
+        let messages = stmt.query_map([], map_incoming)?;
+        let mut messages = messages.collect::<rusqlite::Result<Vec<_>>>()?;
+        messages.sort_by_key(|message| in_turn(&message.kind));
+        Ok(messages)
     }
 
     /// Have a waiting message take effect, and record in the same transaction that it has.

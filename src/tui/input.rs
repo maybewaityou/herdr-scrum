@@ -85,6 +85,11 @@ impl Input {
         self.wait_for_answer(deadline)
     }
 
+    /// The board was stopped in the background, so time went on without it.
+    pub fn resumed(&mut self) {
+        self.empty_at = None;
+    }
+
     /// Call this before another program gets the terminal.
     pub fn hand_over(&mut self) {
         if let Some(question) = &self.question {
