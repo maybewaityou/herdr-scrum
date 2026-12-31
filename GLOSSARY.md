@@ -174,7 +174,7 @@ A **Board** that the human has chosen to show on other **Machines**. Any other b
 _Avoid_: Remote board, team board, public board
 
 **Board Copy**:
-A **Shared Board** as it was at one moment, which its **Main Machine** signs and gives to the **Hub** so that the other **Machines** can show it. Nothing in it can be changed. The interface just says copy. In Chinese it is 副本.
+A **Shared Board** as it was at one moment, which its **Main Machine** signs and gives to the **Hub** so that the other **Machines** can show it. Nothing in it can be changed. As long as one of them looks at the board and nothing changes, the **Main Machine** confirms that its last copy is still the newest. The interface just says copy. In Chinese it is 副本, and to confirm is 确认.
 _Avoid_: Snapshot, replica, mirror
 
 **Replaced Copy**:

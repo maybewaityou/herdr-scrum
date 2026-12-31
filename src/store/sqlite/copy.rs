@@ -1,13 +1,16 @@
 //! A copy of one board, for the other Machines that show it: a database of its own, with
 //! everything that belongs to the board and nothing else.
 
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 use rusqlite::{Connection, MAIN_DB};
 
 use super::Store;
 use super::delete_board::ROWS_OF_A_BOARD;
 use super::error::StoreError;
 use super::upgrade_backup::copy_into;
-use crate::domain::HubLink;
+use crate::domain::{HubLink, SharedBoard};
 use crate::store::migrations::{SCHEMA_VERSION, schema_version};
 
 /// How the copies themselves get to the Hub, and from it, how often this computer has tried to
@@ -31,6 +34,18 @@ pub struct BoardCopy {
     /// An SQLite file. The same content always makes the same bytes.
     pub database: Vec<u8>,
     pub schema_version: i64,
+}
+
+/// What a store remembers about the copies of the Shared Boards, by the ids of these. Another one
+/// for the same database knows nothing of it, so it can only save work.
+#[derive(Debug, Default)]
+pub(super) struct Remembered {
+    /// Where the database was when the board was last as in its copy.
+    copied: HashMap<i64, Position>,
+    /// Which copy the board was found to differ from.
+    changed: HashMap<i64, Option<String>>,
+    /// When the last step began that confirmed copies.
+    confirmed_at: Option<Instant>,
 }
 
 /// Where a database was at some time. As long as it is still there, nobody has written.
@@ -125,7 +140,7 @@ impl Store {
             others: self.data_version()?,
             own: self.own_writes(),
         };
-        Ok(self.copied.get(&board_id) != Some(&now))
+        Ok(self.copies.copied.get(&board_id) != Some(&now))
     }
 
     /// How many rows this store has written so far.
@@ -140,7 +155,31 @@ impl Store {
             others: version,
             own: self.own_writes(),
         };
-        self.copied.insert(board_id, position);
+        self.copies.copied.insert(board_id, position);
+        self.copies.changed.remove(&board_id);
+    }
+
+    /// Remember that the board is not as in its last copy any more. Until there is another one,
+    /// nobody has to look again.
+    pub fn remember_change(&mut self, board: &SharedBoard) {
+        let copy = board.copied_sha256.clone();
+        self.copies.changed.insert(board.board_id, copy);
+    }
+
+    /// Whether [`Self::remember_change`] was called for the board since its last copy.
+    pub fn has_known_change(&self, board: &SharedBoard) -> bool {
+        self.copies.changed.get(&board.board_id) == Some(&board.copied_sha256)
+    }
+
+    /// Whether the step that began at `step` is to confirm the copies that are still the newest:
+    /// not if the last one that did so, for this store, began less than `pause` before.
+    pub fn begin_confirmations(&mut self, step: Instant, pause: Duration) -> bool {
+        let last = &mut self.copies.confirmed_at;
+        let is_due = last.is_none_or(|last| step.saturating_duration_since(last) >= pause);
+        if is_due {
+            *last = Some(step);
+        }
+        is_due
     }
 }
 
@@ -291,5 +330,33 @@ mod tests {
         other.rename_board(board.id, "late").expect("rename");
         store.remember_copy(board.id, version);
         assert!(may_differ(&store));
+    }
+
+    #[test]
+    fn a_change_is_known_until_there_is_another_copy() {
+        let mut store = store();
+        let of = |sha256: &str| SharedBoard {
+            board_id: 1,
+            copied_sha256: Some(sha256.to_string()),
+            ..SharedBoard::default()
+        };
+        assert!(!store.has_known_change(&of("old")));
+        store.remember_change(&of("old"));
+        assert!(store.has_known_change(&of("old")));
+        // Another process may have handed it over.
+        assert!(!store.has_known_change(&of("new")));
+        store.remember_copy(1, 0);
+        assert!(!store.has_known_change(&of("old")), "it is as before again");
+    }
+
+    #[test]
+    fn copies_are_not_confirmed_more_often_than_wanted() {
+        let mut store = store();
+        let (step, second) = (Instant::now(), Duration::from_secs(1));
+        let mut confirms = |seconds| store.begin_confirmations(step + second * seconds, second * 3);
+        assert_eq!(
+            [0, 2, 3, 5, 6].map(&mut confirms),
+            [true, false, true, false, true]
+        );
     }
 }

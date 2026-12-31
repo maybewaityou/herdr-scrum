@@ -42,6 +42,7 @@ pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError>
             program_version: row.get("program_version")?,
             last_seen_at: time(row, "last_seen_at")?,
             online: row.get("online")?,
+            is_live: None,
             without_live_since: time(row, "without_live_since")?,
             away: match time(row, "away_since")? {
                 Some(since) => Some(Away {
