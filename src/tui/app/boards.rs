@@ -144,6 +144,9 @@ impl App {
 
     /// Put `next` in this window, and return what was in it before.
     pub(super) fn replace_board(&mut self, mut next: Self) -> Self {
+        // An expanded column belongs to the board that was open, not to the window.
+        next.view.expanded = None;
+        self.view.expanded = None;
         // These belong to the window and not to a board.
         next.config = self.config.clone();
         next.config_path = self.config_path.clone();
@@ -554,6 +557,8 @@ mod tests {
         press(&mut app, " ");
         press(&mut app, "/retry\n");
         app.view.show_cancelled = true;
+        press(&mut app, "z");
+        assert!(app.view.expanded_column().is_some());
 
         go_to(&mut app, "web");
         let titles = |app: &App| {
@@ -565,6 +570,7 @@ mod tests {
         assert_eq!(titles(&app), ["a new page"]);
         assert!(app.view.filter.is_empty() && app.view.marked.is_empty());
         assert!(!app.view.show_cancelled);
+        assert_eq!(app.view.expanded_column(), None);
         // The same key is another item here.
         app.select_item("S-1");
         press(&mut app, " ");
@@ -576,6 +582,8 @@ mod tests {
         assert_eq!(app.view.filter, "retry");
         assert_eq!(app.view.marked, ["S-1".to_string()].into());
         assert!(app.view.show_cancelled);
+        // An expanded column belongs to the board that was open.
+        assert_eq!(app.view.expanded_column(), None);
 
         go_to(&mut app, "web");
         assert!(app.view.marked.is_empty());

@@ -8,6 +8,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A column of the board can be expanded with `z`, or by a double click on its title or where
+  it has no card: the board then shows only it and its two neighbours, which keep the width
+  of a column, while it takes the rest, and the line above the columns names the hidden
+  columns with their item counts. `h`/`l` and the arrow keys move to the next column and
+  expand it, `Esc` restores all columns after the marks and the filter, and `y`, the filter
+  or an item that changes status expands the column of the card it selects. The expanded
+  column belongs to the open board and is not saved; `[keys] toggle_expand = "..."` changes
+  the key.
 - `hub status` on the main machine, and `hub status --json`, now say why the Base Branch of
   another machine did not follow: which machine, which branch, how far behind it is, the reason
   and what to do there. The machine sends the reason and a code in `has` (`not_followed`)

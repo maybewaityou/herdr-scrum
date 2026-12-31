@@ -77,16 +77,24 @@ fn hints(view: &BoardView) -> Vec<Hint> {
         hints.extend(hint(view, KeyAction::Boards, "Boards"));
     }
     hints.extend(hint(view, KeyAction::Reload, "Reload"));
+    hints.extend(hint(view, KeyAction::ToggleExpand, "Expand"));
     hints
 }
 
 /// What `Esc` clears before it quits: one thing at a time, in this order.
 fn esc_clears(view: &BoardView) -> Option<&'static str> {
-    match (!view.marked.is_empty(), !view.filter.is_empty()) {
-        (true, true) => Some("Clear marks, filter"),
-        (true, false) => Some("Clear"),
-        (false, true) => Some("Clear filter"),
-        (false, false) => None,
+    let marks = !view.marked.is_empty();
+    let filter = !view.filter.is_empty();
+    let columns = view.expanded_column().is_some();
+    match (marks, filter, columns) {
+        (true, true, true) => Some("Clear marks, filter, columns"),
+        (true, true, false) => Some("Clear marks, filter"),
+        (true, false, true) => Some("Clear marks, columns"),
+        (true, false, false) => Some("Clear"),
+        (false, true, true) => Some("Clear filter, columns"),
+        (false, true, false) => Some("Clear filter"),
+        (false, false, true) => Some("Restore columns"),
+        (false, false, false) => None,
     }
 }
 
@@ -252,9 +260,9 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                 ("J / K  PgDn / PgUp", &[], "scroll details (when shown)"),
                 ("Home / End", &[], "details top / bottom (when shown)"),
                 (
-                    "{} / {}",
-                    &[ToggleCancelled, ToggleArchived],
-                    "show / hide the Cancelled / Archived column",
+                    "{} / {} / {}",
+                    &[ToggleCancelled, ToggleArchived, ToggleExpand],
+                    "show / hide Cancelled / Archived, expand a column",
                 ),
                 (
                     "{} / {}",
@@ -373,7 +381,11 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     "reload board / edit the settings of this computer",
                 ),
                 ("Ctrl-Z", &[], "undo the last single-item move"),
-                ("Esc", &[], "clear the marks, then the filter, then quit"),
+                (
+                    "Esc",
+                    &[],
+                    "clear marks, filter, expanded column, then quit",
+                ),
                 ("{}  Ctrl-C", &[Quit], "quit"),
             ],
         ),
@@ -387,7 +399,7 @@ const MOUSE_HELP: OverlayHelp = (
     &[
         ("Wheel", &[], "scroll"),
         ("Click", &[], "choose"),
-        ("Double-click", &[], "open / select"),
+        ("Double-click", &[], "open / expand"),
     ],
 );
 
@@ -801,7 +813,7 @@ mod tests {
                 footer(&view_of(status), 200),
                 format!(
                     "{keys}⏎ Full details  • i Details  • n New  • / Filter  • hjkl Navigate  \
-                     • r Reload  • ? Help  • q Quit"
+                     • r Reload  • z Expand  • ? Help  • q Quit"
                 )
             );
         }
@@ -831,7 +843,7 @@ mod tests {
             assert_eq!(
                 footer(&view, 200),
                 "⏎ Full details  • i Details  • / Filter  • hjkl Navigate  • r Reload  \
-                 • ? Help  • q Quit"
+                 • z Expand  • ? Help  • q Quit"
             );
         }
     }
@@ -842,7 +854,7 @@ mod tests {
         view.selected_col = 0;
         assert_eq!(
             footer(&view, 200),
-            "n New  • / Filter  • hjkl Navigate  • r Reload  • ? Help  • q Quit"
+            "n New  • / Filter  • hjkl Navigate  • r Reload  • z Expand  • ? Help  • q Quit"
         );
     }
 
@@ -961,6 +973,44 @@ mod tests {
                 let line = footer(&view, 80);
                 assert!(line.starts_with(&format!("{clear_filter}  • ")), "{line}");
             }
+        }
+    }
+
+    #[test]
+    fn an_expanded_column_brings_the_key_that_restores_it() {
+        for (locale, restore, with_filter, all) in [
+            (
+                Locale::En,
+                "Esc Restore columns",
+                "Esc Clear filter, columns",
+                "Esc Clear marks, filter, columns",
+            ),
+            (
+                Locale::Zh,
+                "Esc 恢复全部列",
+                "Esc 先清除过滤，再恢复全部列",
+                "Esc 先清除标记，再清除过滤，再恢复全部列",
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = view_of(Status::Review);
+            view.select_column(4);
+            view.toggle_expand();
+            let line = footer(&view, 300);
+            assert!(
+                line.contains("z Expand") || line.contains("z 展开"),
+                "{line}"
+            );
+            let line = footer(&view, 80);
+            assert!(line.starts_with(&format!("{restore}  • ")), "{line}");
+
+            view.filter = "render".to_string();
+            let line = footer(&view, 80);
+            assert!(line.starts_with(&format!("{with_filter}  • ")), "{line}");
+
+            view.marked.insert("S-1".to_string());
+            let line = footer(&view, 300);
+            assert!(line.contains(&format!("  • {all}  • ")), "{line}");
         }
     }
 
@@ -1269,7 +1319,7 @@ mod tests {
         assert_eq!(
             footer(&view, 200),
             "v Agent review  • d Accept  • f Focus  • p Prompt  • D Move  • ⏎ Full details  \
-             • n New  • / Filter  • hjkl Navigate  • r Reload  • ? Help  • q Quit"
+             • n New  • / Filter  • hjkl Navigate  • r Reload  • z Expand  • ? Help  • q Quit"
         );
         view.keymap = bound(&[("help", "\t")]);
         assert!(footer(&view, 1).ends_with("q Quit"));
@@ -1405,9 +1455,9 @@ mod tests {
         for (locale, texts) in [
             (
                 Locale::En,
-                ["MouseWheelscroll", "Clickchoose", "Double-clickopen/select"],
+                ["MouseWheelscroll", "Clickchoose", "Double-clickopen/expand"],
             ),
-            (Locale::Zh, ["鼠标滚轮滚动", "单击选择", "双击打开/确定"]),
+            (Locale::Zh, ["鼠标滚轮滚动", "单击选择", "双击打开/展开"]),
         ] {
             TEST_LOCALE.set(Some(locale));
             let with = help(&mouse_view(), 160, 45).0.concat();
