@@ -183,7 +183,7 @@ fn unfinished(
     Ok(found)
 }
 
-fn item_by_id(conn: &Connection, id: i64) -> Result<Item, StoreError> {
+pub(super) fn item_by_id(conn: &Connection, id: i64) -> Result<Item, StoreError> {
     let select = format!("SELECT {ITEM_COLUMNS_QUALIFIED} FROM item WHERE item.id = ?1");
     Ok(conn.query_row(&select, [id], map_item)?)
 }

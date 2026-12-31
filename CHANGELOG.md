@@ -455,9 +455,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   computer is switched off in between. If the agent cannot get one, because it is Waiting for
   Approval, has exited or its Herdr session is not open, the board and a notification say so,
   the history has the reason (`prompt_not_delivered`), and `p` brings the text back; it is not
-  sent again by itself. `item focus` and `f` say on which machine the agent is and how to get to
-  it there, and `D` that the code is still there until its commits have come. For agents on this
-  computer nothing changes. The database moves to schema v47.
+  sent again by itself. `D` says that the code is still there until its commits have come. For
+  agents on this computer nothing changes. The database moves to schema v47.
+- `f` and `item focus` also show an agent that works on another machine: Herdr moves its focus to
+  the agent there, and the board says which machine to select in Herdr's sidebar. This works on
+  the main machine and on every machine that has joined the board, also for an agent on a third
+  one. If that machine is offline, has an older version or no open Herdr session, or if the agent
+  has exited, they say so. The board does not wait for it, and what is not answered within 30
+  seconds does not move the focus later. All machines involved need this version.
+  `docs/machines.md` has the details. The database moves to schema v62.
 - `item take-back KEY`, or `M` on the board, takes an item back from the machine that works on it,
   also while that one is offline. The item is Ready and not assigned, so it can start here or go
   to another machine. The other machine stops the agent once it hears of it, and keeps the
@@ -904,7 +910,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - On a board that another machine shares, `f` and `item focus` now jump to the agent of an item
   that this computer received; if its agent has exited, they try its tab, workspace and worktree
   as on the main machine. For an item worked on by the main machine or a third machine, including
-  one in review or merge, they say on which machine the agent is instead of using the Herdr ids
+  one in review or merge, they ask that machine to show the agent instead of using the Herdr ids
   recorded in the copy, which may mean another pane, tab or workspace here.
 - The board quits by itself when its terminal is gone, for example because the window was closed
   or SSH lost the connection. If the system did not tell it with a signal, it stayed and kept a

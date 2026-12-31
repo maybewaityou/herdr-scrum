@@ -306,7 +306,9 @@ that only ends it on this computer, and the hub keeps the copy until you revoke 
 ## Messages between machines
 
 What one machine has to tell another about a shared board goes through the hub as a message.
-This happens by itself, and no command waits for it.
+This happens by itself, and no command waits for it. Only [going to an agent on another
+machine](#go-to-an-agent-on-another-machine) is different: it waits for the answer, and what has
+none after 30 seconds is given up and does not arrive later.
 
 - **None gets lost.** A message stays in the database until the hub has it, and the hub keeps
   it for up to 30 days until the other machine has it. If one of them is off, messages wait
@@ -358,9 +360,10 @@ read-only · main machine mac offline 5m · as of 14:02
 **What you can do there.** Look at everything: the details, history, filter, swimlanes, reports
 and charts. Each key and command that would change something is refused and says on which
 machine to do it. Commands that only read, such as `item list`, `item show`, `standup` and
-`report`, get the newest copy and read that. `f` and `item focus` follow an item that this
-computer received to its agent here; for every other item, they say on which machine its agent
-is. The Herdr ids recorded in a copy belong to the main machine, and are never used here.
+`report`, get the newest copy and read that. `f` and `item focus` go to
+the agent of an item that this computer received, and [ask the other
+machine](#go-to-an-agent-on-another-machine) for that of any other item. The Herdr ids recorded in
+a copy belong to the main machine, and are never used here.
 
 **What does not happen there.** The agents, reviews, merges and queues, the end of the sprint,
 notifications, reminders and backups are up to the main machine alone. The only agents there are
@@ -898,15 +901,48 @@ middle of it. Look there before you send it again, because the agent may have it
 
 ### Look at the work there
 
-- **The agent.** On the main machine, `item focus` and `f` cannot take you to another computer.
-  They say which one it is, and the command that shows the agent there, such as `herdr agent
-  focus scrum-demo-s-12`. On a joined board, they jump to the agent of an item that this computer
-  received, and say on which machine the agent of any other item is.
+- **The agent.** `item focus` and `f` have that machine [show it in
+  Herdr](#go-to-an-agent-on-another-machine).
 - **The changes.** The commits come to the main machine with the [Completion
   Report](review-and-merge.md#completion-report). From then on `D` [shows
   them](review-and-merge.md#looking-at-the-changes) as for any other item. Until then it says on
   which machine the code is. Git shows what [is saved here](#unfinished-work-is-saved-here), for
   example with `git diff main...refs/scrum/saved/s-12`.
+
+### Go to an agent on another machine
+
+`f` on the board and `item focus` also reach an agent on another machine. This computer asks that
+machine, whose Herdr then moves its focus to the agent. What is left for you is to select the
+machine in Herdr's sidebar:
+
+```text
+$ herdr-scrum item focus S-12
+asking mini to show the agent of S-12…
+mini shows the agent of S-12 now; select that machine in the sidebar of Herdr
+```
+
+- **It works from everywhere.** From the main machine you get to the agents on the others, and
+  from a [joined board](#open-a-board-on-another-machine) to those on the main machine and on a
+  third one. While a review or a merge goes on, you get to that agent, as on the main machine.
+- **The name** is that of the machine in `hub status`. In the sidebar it has the name that you have
+  given it in Herdr, which may be another one.
+- **Only the focus moves.** The agent gets no input, and neither the item nor its history changes.
+- **It takes a few seconds**, and the board goes on meanwhile. The machine that is asked
+  needs a [live connection](facilitator-and-notifications.md#live-connection) for that. Without
+  one, it looks for messages only once a minute, which is too late most of the time.
+- **It never happens later.** The other machine has 30 seconds. After that the request has no
+  effect any more, so the focus does not move while you do something else there.
+
+If nothing moves, the message says on which machine the agent is, and why:
+
+- That machine is offline, or no Herdr session is open there.
+- The agent has exited, or has not started yet.
+- The herdr-scrum there is too old. Update it. Until then, run the command from the message there,
+  such as `herdr agent focus scrum-demo-s-12`.
+- On a joined board, the main machine passes on what is for a third one. So it has to be online,
+  and up to date, as well.
+- `no answer came` means that the other machine has got the request and may have moved its focus.
+  Look there.
 
 ### When the item is finished
 
