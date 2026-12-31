@@ -388,6 +388,28 @@ mod tests {
         changed | app.reload_if_changed()
     }
 
+    /// What has moved on a board while another one was open has moved when the human is back.
+    #[test]
+    fn no_card_glides_when_the_human_comes_back_to_a_board() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_with(dir.path(), &["one", "two"]);
+        let board = app.board.id;
+        let key = add_item(&mut app.store, board, "work", Status::Ready);
+        app.reload();
+        let glides = |app: &App| shown(app).contains('┏');
+        assert!(!glides(&app));
+        go_to(&mut app, "two");
+        assert!(!glides(&app));
+        let mut other = Store::open(&dir.path().join("scrum.db")).expect("store");
+        other.move_item(board, &key, Status::InProgress).unwrap();
+        go_to(&mut app, "one");
+        assert!(!glides(&app));
+
+        other.move_item(board, &key, Status::Review).unwrap();
+        assert!(tick(&mut app));
+        assert!(glides(&app));
+    }
+
     #[test]
     fn the_list_has_the_numbers_that_each_board_shows_once_it_is_open() {
         let dir = tempfile::tempdir().expect("tempdir");

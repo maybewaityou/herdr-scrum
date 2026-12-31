@@ -43,7 +43,7 @@
 | `[notifications]` `enabled`、`command` | 桌面通知 | [通知](facilitator-and-notifications.zh-CN.md#通知) |
 | `[backup]` `dir`、`interval_hours`、`keep` | 自动备份 | [备份与恢复](commands.zh-CN.md#备份与恢复) |
 | `[ui]` `diff_command` | 按 `D` 时运行什么 | [查看改动](review-and-merge.zh-CN.md#查看改动) |
-| `[ui]` `theme`、`locale`、`columns`、`details`、`mouse`、`refresh_secs` | 看板在屏幕上的样子 | [看板的外观](#看板的外观) |
+| `[ui]` `theme`、`locale`、`columns`、`details`、`animations`、`mouse`、`refresh_secs` | 看板在屏幕上的样子 | [看板的外观](#看板的外观) |
 | `[keys]` | 看板的按键 | [按键](#按键) |
 | `[boards.<slug>]` | 只用于一个看板的设置 | [单个看板的设置](#单个看板的设置) |
 
@@ -81,10 +81,11 @@ theme = "default"   # 随终端背景;或 "dark"、"light"、"mono"
 locale = "en"       # 或 "zh"
 columns = ["backlog", "ready", "in-progress", "blocked", "review", "done"]
 details = false     # true:打开看板就显示详情面板
+animations = true   # false:卡片直接跳到另一列
 diff_command = "git diff {base}...{branch}"   # 按 `D` 时运行的命令
 ```
 
-`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。[`details`](board.zh-CN.md#详情)、[`mouse` 和 `refresh_secs`](board.zh-CN.md#鼠标撤销与刷新) 在看板一页说明。
+`[ui] columns` 设置列的显示子集与顺序;未知或重复名称会被忽略,空列表恢复默认六列。[`details`](board.zh-CN.md#详情)、[`animations`](board.zh-CN.md#换列的卡片)、[`mouse` 和 `refresh_secs`](board.zh-CN.md#鼠标撤销与刷新) 在看板一页说明。
 
 ### 配色
 

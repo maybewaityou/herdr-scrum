@@ -8,6 +8,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- When an item goes to another column, its card glides there on a flat curve in about half a
+  second and is highlighted for a second, whoever has moved it: you, an agent, Automatic Review,
+  another machine, or a new copy of a joined board. Keys, clicks and the selection go by the new
+  places at once. At most three cards glide at the same time. `[ui] animations = false` turns it
+  off without reopening the board. The board draws more often only while a card is on its way,
+  and terminals that know synchronized output show each frame as a whole.
 - A column of the board can be expanded with `z`, or by a double click on its title or where
   it has no card: the board then shows only it and its two neighbours, which keep the width
   of a column, while it takes the rest, and the line above the columns names the hidden

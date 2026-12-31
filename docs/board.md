@@ -127,6 +127,28 @@ is never out of sight. The expanded column belongs to the open board and is not 
 config: closing the board or switching to another one restores all columns. It is the
 column that is remembered and not its place, so it stays the same after `C` or `H`.
 
+### Cards that change columns
+
+When an item goes to another column, its card glides there on a flat curve, in a heavy border
+and over everything else, for about half a second. Then it has a heavy bar on both sides and a
+background of its own for a second, unlike the selected card and the marked ones. It makes no
+difference who has moved the item: you, an agent, Automatic Review, another machine, or the main
+machine of a board that is [shown here](machines.md#open-a-board-on-another-machine).
+
+Nothing waits for that. The items, the selection, the keys and the mouse are at the new places
+at once, and the place of the card stays free until it arrives. If several items move at the same
+time, up to three cards glide, and the others are only highlighted where they are now. A card
+that moves again on its way goes on from where it is. If one of its two places is out of sight,
+because the column is scrolled or hidden, the card comes from the edge of that column or of the
+screen, or goes there.
+
+Cards are at their new places right away, without any of this, if something else has changed on
+the screen as well: when the board opens or you come to it from another one, with another sprint,
+filter, set of columns or window size, while an overlay is open, and after `$EDITOR` or a stay in
+the background. Another order within a column does not count either.
+
+`[ui] animations = false` turns it all off. That counts at once, without reopening the board.
+
 ### Cards
 
 A card shows what you need to scan the board; the details have the rest:

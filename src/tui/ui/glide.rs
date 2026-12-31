@@ -140,11 +140,11 @@ fn lay_over(buffer: &mut Buffer, card: &Buffer, x: i32, y: i32) {
 /// Highlight the card at `area` as one that has just come here: with a heavy bar at each side,
 /// in the frame of the column, and a background that a selected card has another one instead of.
 pub(super) fn mark_landed(frame: &mut Frame, view: &BoardView, item_id: i64, area: Rect) {
-    let item = view.items.iter().find(|item| item.id == item_id);
+    let Some(item) = view.items.iter().find(|item| item.id == item_id) else {
+        return;
+    };
     let bar = Style::default()
-        .fg(item.map_or(ratatui::style::Color::Reset, |item| {
-            priority_color(item.priority)
-        }))
+        .fg(priority_color(item.priority))
         .add_modifier(Modifier::BOLD);
     let buffer = frame.buffer_mut();
     buffer.set_style(area, Style::default().bg(landed_bg()));

@@ -2295,12 +2295,25 @@ mod tests {
     }
 
     #[test]
+    fn cards_glide_unless_the_config_says_otherwise() {
+        for (toml, expected) in [
+            ("", true),
+            ("animations = true", true),
+            ("animations = false", false),
+        ] {
+            let ui: UiConfig = toml::from_str(toml).expect("config");
+            assert_eq!(ui.animations_enabled(), expected, "{toml}");
+        }
+    }
+
+    #[test]
     fn what_waits_until_the_board_opens_again_is_named() {
         let ui = |toml: &str| toml::from_str::<UiConfig>(toml).expect("config");
         let opened_with = ui("theme = \"dark\"\n");
         for (now, waiting) in [
             ("theme = \"dark\"\nlocale = \"en\"\nmouse = true", vec![]),
             ("theme = \"dark\"\ndiff_command = \"delta\"", vec![]),
+            ("theme = \"dark\"\nanimations = false", vec![]),
             ("", vec!["theme"]),
             (
                 "locale = \"zh\"\nmouse = false\ncolumns = [\"ready\"]\ndetails = true\n\
