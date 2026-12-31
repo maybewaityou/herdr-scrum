@@ -8,10 +8,10 @@
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
@@ -20,6 +20,7 @@ use tempfile::TempDir;
 
 use super::bundle::{command, directory_in, finished, git, line_of, objects_of, without_hooks};
 use super::finalize::{rev_parse, shell_quote, take_turn};
+use super::held_branch::{HeldBranch, NoAnswer};
 use super::old_files::{OldFiles, PutBack, WRITTEN, taken_place};
 use super::received_commits::{OwnCommits, ReceivedCommits};
 use crate::process;
@@ -110,10 +111,11 @@ fn list(files: &[PathBuf]) -> String {
 /// Move `branch` to what has arrived for it from the Main Machine, together with the files
 /// and the index of every checkout that is on it.
 ///
-/// It fails if nothing has arrived yet, if Git cannot write one of the files, or if somebody
-/// else keeps it from doing so for two seconds. Nothing has changed then either, or the error
-/// names what could not be put back. Before that, it waits for as long as a merge or the
-/// creation of a Worktree takes in this repository.
+/// It fails if nothing has arrived yet, if Git cannot write one of the files, if somebody else
+/// keeps it from doing so for two seconds, or if Git does not say for ten seconds whether it
+/// has locked or moved the branch. Nothing has changed then either, or the error names what
+/// could not be put back. Before that, it waits for as long as a merge or the creation of a
+/// Worktree takes in this repository.
 pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
     // A Finalizer moves the same branch, in the same checkout.
     let _turn = take_turn(repo)?;
@@ -135,8 +137,11 @@ pub fn fast_forward(repo: &Path, branch: &str) -> anyhow::Result<FastForward> {
         step.rehearse(&directories)?;
         match step.take(&directories) {
             Ok(()) => return Ok(FastForward::Advanced(step.commits)),
-            // If the human has just done something here, the next look tells what.
-            Err(Failure::Refused(_)) if attempt < ATTEMPTS => thread::sleep(PAUSE),
+            // If the human has just done something here, the next look tells what. But a Git
+            // that is stuck has taken long enough.
+            Err(Failure::Refused(error)) if attempt < ATTEMPTS && !error.is::<NoAnswer>() => {
+                thread::sleep(PAUSE);
+            }
             Err(Failure::Refused(error) | Failure::Left(error)) => return Err(error),
             // Not again at once: whoever watches the files sees them change back and forth.
             Err(Failure::PutBack(error)) => {
@@ -426,7 +431,7 @@ impl Step {
             run(&mut self.command(checkout, &refresh))?;
         }
 
-        let branch = HeldBranch::take(self)?;
+        let branch = self.hold_branch()?;
         if on_branch(worktrees(&self.repo)?, &self.reference) != self.checkouts {
             return Err(anyhow!("somebody is switching to {} now", self.reference).into());
         }
@@ -446,13 +451,32 @@ impl Step {
             let written = run(&mut self.write_files(checkout));
             written.map_err(|error| self.put_back(&old, finished, error))?;
         }
-        let released = branch.release();
-        released.map_err(|error| self.put_back(&old, old.len(), error))?;
+        // Git may have moved it and then not said so.
+        if let Err(error) = branch.release()
+            && rev_parse(&self.repo, &self.reference).as_ref() != Some(&self.new)
+        {
+            return Err(self.put_back(&old, old.len(), error));
+        }
         for note in &self.notes {
             // Most of the time there is none.
             let _ = fs::remove_file(note);
         }
         Ok(())
+    }
+
+    /// Fails if the branch is not at the old commit any more.
+    fn hold_branch(&self) -> anyhow::Result<HeldBranch> {
+        // In a checkout that is on the branch, Git also writes the log of its HEAD, and
+        // nobody can switch it to another branch until then.
+        let place = self.checkouts.first().unwrap_or(&self.repo);
+        let update = [
+            "update-ref",
+            "-m",
+            "fast-forwarded through the hub",
+            "--stdin",
+        ];
+        let update = self.command(place, &update);
+        HeldBranch::take(update, &self.reference, [&self.old, &self.new])
     }
 
     /// Put back what was in these checkouts, after the `error`. In the first ones, as many as
@@ -515,75 +539,6 @@ impl Step {
     }
 }
 
-/// A branch that no other Git process can move until this is dropped. It is still at the
-/// old commit then, unless [`HeldBranch::release`] has moved it.
-struct HeldBranch {
-    /// `git update-ref --stdin`. It gives everything up when its input ends early, so
-    /// nothing stays locked if this process is killed.
-    git: Child,
-    answers: BufReader<ChildStdout>,
-}
-
-impl HeldBranch {
-    /// Fails if the branch is not at the old commit any more.
-    fn take(step: &Step) -> anyhow::Result<Self> {
-        // In a checkout that is on the branch, Git also writes the log of its HEAD, and
-        // nobody can switch it to another branch until then.
-        let place = step.checkouts.first().unwrap_or(&step.repo);
-        let update = [
-            "update-ref",
-            "-m",
-            "fast-forwarded through the hub",
-            "--stdin",
-        ];
-        let mut update = step.command(place, &update);
-        update.stdin(Stdio::piped()).stdout(Stdio::piped());
-        update.stderr(Stdio::piped());
-        let mut git = process::spawn(&mut update).context("run git update-ref")?;
-        let answers = git.stdout.take().context("git update-ref has no output")?;
-        let answers = BufReader::new(answers);
-        let mut held = Self { git, answers };
-        let Step {
-            reference,
-            old,
-            new,
-            ..
-        } = step;
-        let prepare = format!("start\nupdate {reference} {new} {old}\nprepare\n");
-        held.ask(&prepare, "prepare: ok")?;
-        Ok(held)
-    }
-
-    /// Move the branch to the new commit.
-    fn release(mut self) -> anyhow::Result<()> {
-        self.ask("commit\n", "commit: ok")
-    }
-
-    fn ask(&mut self, request: &str, answer: &str) -> anyhow::Result<()> {
-        if let Some(input) = &mut self.git.stdin {
-            // If Git has ended, what it says about that follows below.
-            let _ = input.write_all(request.as_bytes());
-        }
-        for line in self.answers.by_ref().lines() {
-            if line.context("read from git update-ref")? == answer {
-                return Ok(());
-            }
-        }
-        let mut reason = String::new();
-        if let Some(mut errors) = self.git.stderr.take() {
-            errors.read_to_string(&mut reason).unwrap_or_default();
-        }
-        Err(anyhow!("git update-ref failed: {}", reason.trim()))
-    }
-}
-
-impl Drop for HeldBranch {
-    fn drop(&mut self) {
-        // This closes its input first.
-        let _ = self.git.wait();
-    }
-}
-
 /// The same command with an index of its own in `directory`, and with the files in `files`
 /// instead of the checkout. There Git also looks for the attributes, and then in that index.
 fn elsewhere(mut command: Command, directory: &Path, files: &Path) -> Command {
@@ -632,8 +587,27 @@ fn worktrees(repo: &Path) -> anyhow::Result<Vec<Worktree>> {
     }
     // Git also lists those whose directory was deleted. One that is locked may be on a
     // drive that comes back. If that is on the branch, Git fails there, and the branch stays.
-    worktrees.retain(|it| it.path.is_dir() || (it.is_locked && it.branch.is_some()));
+    worktrees.retain(|it| {
+        let is_locked = || it.is_locked || is_locked(repo, &it.path);
+        it.path.is_dir() || (it.branch.is_some() && is_locked())
+    });
     Ok(worktrees)
+}
+
+/// Whether the linked worktree at `path` is locked. Git before 2.31 does not list that, but the
+/// file has always been there.
+fn is_locked(repo: &Path, path: &Path) -> bool {
+    let Ok(directory) = git(repo, &["rev-parse", "--git-common-dir"]) else {
+        return false;
+    };
+    let directory = OsStr::from_bytes(directory.strip_suffix(b"\n").unwrap_or(&directory));
+    let all = fs::read_dir(repo.join(directory).join("worktrees"));
+    let mut all = all.into_iter().flatten().flatten().map(|it| it.path());
+    let file = path.join(".git");
+    all.any(|own| {
+        let belongs_to = fs::read(own.join("gitdir")).unwrap_or_default();
+        belongs_to.trim_ascii_end() == file.as_os_str().as_bytes() && own.join("locked").exists()
+    })
 }
 
 fn on_branch(worktrees: Vec<Worktree>, reference: &str) -> Vec<PathBuf> {
@@ -899,6 +873,7 @@ mod tests {
 
     use crate::service::bundle::tests::{commit, everything_in, git, identify, path};
     use crate::service::bundle::{Bundle, Destination, pack, receive};
+    use crate::service::held_branch::tests::{use_an_old_git, use_git};
     use crate::test_script::write_script;
 
     /// The Main Machine, and another one whose `main` is to follow the one there.
@@ -1375,7 +1350,12 @@ mod tests {
                 fails(checkout, &["rebase", "-q", "--update-refs", "clash"]);
             }),
         ];
-        for (index, (name, begin)) in begun.into_iter().enumerate() {
+        // Before version 2.38, Git cannot do the last one.
+        let usage = process::output(Command::new("git").args(["rebase", "-h"])).expect("run git");
+        let usage = [usage.stdout, usage.stderr].concat();
+        let has_all = String::from_utf8_lossy(&usage).contains("update-refs");
+        let count = begun.len() - usize::from(!has_all);
+        for (index, (name, begin)) in begun.into_iter().take(count).enumerate() {
             let machines = Machines::new();
             let here = &machines.here;
             git(here, &["switch", "-q", "-c", "side"]);
@@ -1521,6 +1501,59 @@ mod tests {
         // They try again.
         commit(here, "mine");
         assert_eq!(git(here, &["rev-parse", "main~1"]), new);
+    }
+
+    /// Git before 2.34 does not say when it has locked the branch, and all is to be as safe.
+    #[test]
+    fn a_git_that_answers_only_at_the_end_makes_no_difference() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let _git = use_an_old_git(dir.path());
+        the_branch_follows_wherever_it_is_checked_out();
+        several_checkouts_of_the_branch_move_together_or_not_at_all();
+        a_name_that_stands_for_the_branch_moves_what_is_checked_out();
+        the_hooks_and_settings_of_the_user_make_no_difference();
+    }
+
+    #[test]
+    fn nobody_can_move_the_branch_with_a_git_that_answers_only_at_the_end_either() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let _git = use_an_old_git(dir.path());
+        nobody_can_commit_while_the_files_are_written();
+        a_commit_right_after_the_look_is_kept();
+        what_changes_right_after_the_look_is_kept();
+        a_failure_in_the_middle_leaves_everything_as_it_was();
+    }
+
+    #[test]
+    fn a_commit_is_never_lost_with_a_git_that_answers_only_at_the_end_either() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let _git = use_an_old_git(dir.path());
+        a_commit_at_the_same_time_is_never_lost();
+    }
+
+    /// The branch is where it should be, so the files must not be put back.
+    #[test]
+    fn a_git_that_has_moved_the_branch_and_does_not_say_so_is_believed() {
+        let machines = Machines::new();
+        let here = &machines.here;
+        let new = machines.merge_there();
+        // It says nothing when it fails to do that in time, and then the branch is not moved.
+        let script = "#!/bin/sh\ngit \"$@\" >/dev/null 2>&1\nexec sleep 600\n";
+        process::with_enough_time(|limit| {
+            let _git = use_git(machines.dir.path(), script, limit);
+            match fast_forward(here, "main") {
+                Ok(outcome) => assert_eq!(outcome, FastForward::Advanced(2)),
+                Err(error) => {
+                    assert!(error.is::<NoAnswer>(), "{error:#}");
+                    assert_eq!(at(here, "main"), machines.first);
+                    assert_eq!(status(here), "");
+                    return None;
+                }
+            }
+            Some(())
+        });
+        assert_eq!(at(here, "main"), new);
+        assert_eq!(status(here), "");
     }
 
     /// Such as with Git LFS, whose files do not come with the commits.

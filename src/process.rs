@@ -2,11 +2,13 @@
 //!
 //! The rest of the code starts every process through this module; [`spawn`] says why.
 
-use std::io::{self, Read};
+use std::io::{self, PipeReader, PipeWriter, Read};
 use std::os::unix::process::CommandExt;
-use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
+use std::process::{
+    Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
+};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -21,11 +23,22 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, wa
 ///
 /// Others wait until the process has been started, not until it ends.
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
-    static STARTING: Mutex<()> = Mutex::new(());
-    let _starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _alone = nothing_starts();
     #[cfg(test)]
     leave_out_own_git_settings(command);
     command.spawn()
+}
+
+/// A pipe that no process gets by mistake, see [`spawn`].
+pub fn pipe() -> io::Result<(PipeReader, PipeWriter)> {
+    let _alone = nothing_starts();
+    io::pipe()
+}
+
+/// Until this is dropped, no other thread starts a process.
+fn nothing_starts() -> MutexGuard<'static, ()> {
+    static STARTING: Mutex<()> = Mutex::new(());
+    STARTING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Have Git work the same on every computer, for all that a test runs and whatever that
@@ -121,6 +134,14 @@ impl Running {
         self.child.stdin.take()
     }
 
+    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.child.stdout.take()
+    }
+
+    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.child.stderr.take()
+    }
+
     /// `None` if it is still running after `limit`.
     pub fn wait_for(&mut self, limit: Duration) -> io::Result<Option<ExitStatus>> {
         if let Some(ended) = &self.ended {
@@ -150,6 +171,16 @@ impl Running {
     pub fn kill(&mut self) {
         let _ = self.child.kill();
         let _ = self.wait();
+    }
+
+    /// Tell it and all that it has started to end. Unlike [`Self::kill_group`], this lets them
+    /// tidy up first, and does not wait. It has to have a process group of its own.
+    pub fn end_group(&self) {
+        let group = Pid::from_child(&self.child);
+        // One that was stopped only hears of the first signal once it goes on.
+        for signal in [Signal::TERM, Signal::CONT] {
+            let _ = kill_process_group(group, signal);
+        }
     }
 
     /// Kill it with all that it has started. It has to have a process group of its own.

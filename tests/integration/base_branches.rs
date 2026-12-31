@@ -3,10 +3,14 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use jiff::{SignedDuration, Timestamp};
+use rusqlite::Connection;
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
 use crate::common::*;
@@ -304,20 +308,26 @@ fn the_status_says_why_a_branch_stays_as_it_is() {
     assert!(reason.starts_with("the history was rewritten"), "{reason}");
 }
 
+/// The path of Git, for a script that stands in for it.
+fn real_git() -> String {
+    let real = with_git("sh").args(["-c", "command -v git"]).output();
+    let real = String::from_utf8(real.expect("run sh").stdout).expect("utf-8");
+    real.trim().to_string()
+}
+
 /// Neither for one that is only here, nor for one that is shared but that nobody has joined.
 #[test]
 fn a_board_that_no_other_machine_has_is_not_read_at_all() {
     let machines = Machines::new();
     let Machines { mac, mini, .. } = &machines;
-    let real = with_git("sh").args(["-c", "command -v git"]).output();
-    let real = String::from_utf8(real.expect("run sh").stdout).expect("utf-8");
+    let real = real_git();
     for home in [mac, mini] {
         let git = home.path("bin/git");
         let calls = home.path("git-calls");
         let script = format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
             calls.display(),
-            real.trim()
+            real
         );
         fs::write(&git, script).expect("write");
         fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).expect("make it run");
@@ -347,4 +357,226 @@ fn a_board_that_no_other_machine_has_is_not_read_at_all() {
     );
     let refused = mini.run(&["hub", "follow", "demo"]);
     assert!(!refused.status.success());
+}
+
+/// `mini` has all of `mac`, and gets what is new there only with [`Behind::get`].
+struct Behind {
+    machines: Machines,
+}
+
+impl Behind {
+    fn new() -> Self {
+        let machines = Machines::new();
+        let live = machines.live();
+        machines.join();
+        let behind = Self { machines };
+        wait_until("it has heard of `main`", || {
+            behind.line() == "main is up to date"
+        });
+        drop(live);
+        // Nobody else is at it any more after this.
+        behind.mini().ok(&["hub", "follow"]);
+        behind
+    }
+
+    fn mini(&self) -> &Home {
+        &self.machines.mini
+    }
+
+    /// Have `mini` hold branches with a Git that keeps its answers to itself until its input
+    /// ends, as it was before version 2.34. As long as there is the file `stuck`, it gets the
+    /// locks and then does nothing more.
+    fn use_an_old_git(&self) {
+        let script = format!(
+            r#"#!/bin/sh
+case " $* " in
+  *" update-ref "*" --stdin "*) ;;
+  *) exec '{git}' "$@" ;;
+esac
+if [ -e '{stuck}' ]; then
+  exec 3<&0
+  {{ head -n 3 <&3; exec sleep 600; }} | '{git}' "$@" >/dev/null &
+  wait
+fi
+answers=$('{git}' "$@")
+code=$?
+[ -z "$answers" ] || echo "$answers"
+exit $code
+"#,
+            git = real_git(),
+            stuck = self.stuck().display(),
+        );
+        write_script(self.mini().path("bin/git"), script);
+    }
+
+    fn stuck(&self) -> PathBuf {
+        self.mini().path("stuck")
+    }
+
+    /// Run it on `mini`, which does not wait long for Git. Only for a Git that is stuck: any
+    /// other may take that long on a busy computer.
+    fn run_impatiently(&self, args: &[&str]) -> Output {
+        let mut command = self.mini().command(args);
+        command.env("HERDR_SCRUM_TEST_GIT_LIMIT_MS", "1000");
+        command.output().expect("run herdr-scrum")
+    }
+
+    /// Commit a file on `mac`, which sends it. Returns where `main` was.
+    fn send(&self, name: &str) -> String {
+        let before = head(&self.machines.mac);
+        commit(&self.machines.mac, name);
+        self.machines.mac.run(&["watch", "run"]);
+        before
+    }
+
+    /// Have `mini` get what is new, and begin to follow.
+    fn get(&self) {
+        self.mini().run(&["watch", "run"]);
+    }
+
+    /// The line of `hub status` about `main`. It is empty if there is none.
+    fn line(&self) -> String {
+        let shown = self.mini().ok(&["hub", "status"]);
+        let line = shown.lines().map(str::trim);
+        let mut line = line.filter(|line| line.starts_with("main "));
+        line.next().unwrap_or_default().to_string()
+    }
+
+    fn locks(&self) -> [bool; 2] {
+        let git = self.mini().path("demo/.git");
+        ["HEAD.lock", "refs/heads/main.lock"].map(|lock| git.join(lock).exists())
+    }
+
+    /// The file that says which process follows now.
+    fn follow_lock(&self) -> PathBuf {
+        let files = fs::read_dir(self.mini().path("state")).expect("the state");
+        let files = files.map(|file| file.expect("a file").path());
+        let is_lock = |file: &PathBuf| file.to_string_lossy().contains(".hub-follow-");
+        files.into_iter().find(is_lock).expect("it has followed")
+    }
+
+    fn assert_follows(&self) {
+        wait_until("it has followed", || self.line() == "main is up to date");
+        assert_eq!(head(self.mini()), head(&self.machines.mac));
+        let demo = self.mini().path("demo");
+        assert_eq!(git(&demo, &["status", "--porcelain"]), "");
+        assert_eq!(self.locks(), [false; 2]);
+    }
+}
+
+#[test]
+fn a_git_that_is_stuck_is_given_up_until_it_works_again() {
+    let behind = Behind::new();
+    behind.use_an_old_git();
+    behind.send("one");
+    behind.get();
+    behind.assert_follows();
+
+    fs::write(behind.stuck(), "").expect("write");
+    let before = behind.send("two");
+    behind.run_impatiently(&["watch", "run"]);
+    let problem = "`git update-ref` did not answer within 1s";
+    wait_until("it has given up", || {
+        base_here(behind.mini())["problem"] == problem
+    });
+    let line = format!(
+        "main is 1 commit behind and follows within a minute; the last attempt failed: {problem}"
+    );
+    assert_eq!(behind.line(), line);
+    assert_eq!(behind.locks(), [false; 2]);
+    let by_hand = behind.run_impatiently(&["hub", "follow"]);
+    assert!(!by_hand.status.success());
+    let said = String::from_utf8_lossy(&by_hand.stderr);
+    let expected = format!("demo: main could not follow: {problem}\n");
+    assert!(said.contains(&expected), "{said}");
+    assert_eq!(behind.locks(), [false; 2]);
+    assert_eq!(head(behind.mini()), before);
+
+    // The next attempt comes by itself, a minute later.
+    fs::remove_file(behind.stuck()).expect("remove");
+    let store = Connection::open(behind.mini().path("state/scrum.db")).expect("open");
+    let due = "UPDATE received_base SET try_at = '2020-01-01T00:00:00Z' WHERE try_at IS NOT NULL";
+    assert_eq!(store.execute(due, []).expect("write"), 1);
+    behind.get();
+    behind.assert_follows();
+}
+
+/// Whoever has locked the branch gives it up when nobody is there any more to tell it more.
+#[test]
+fn a_process_that_is_killed_leaves_no_locks() {
+    for is_old in [false, true] {
+        let behind = Behind::new();
+        let demo = behind.mini().path("demo");
+        if is_old {
+            behind.use_an_old_git();
+        }
+        // It stands still while Git writes the file in the checkout.
+        let [writes, may_end] = ["writes", "may-end"].map(|name| behind.mini().path(name));
+        let filter = behind.mini().path("bin/filter");
+        let script = format!(
+            "#!/bin/sh\n[ \"$(pwd -P)\" = '{}' ] || exec cat\ntouch '{}'\n\
+             until [ -e '{}' ]; do sleep 0.05; done\ncat\n",
+            demo.canonicalize().expect("the clone").display(),
+            writes.display(),
+            may_end.display(),
+        );
+        write_script(&filter, script);
+        let filter = filter.display().to_string();
+        git_run(&demo, &["config", "filter.wait.smudge", &filter]);
+        fs::write(demo.join(".git/info/attributes"), "one filter=wait\n").expect("write");
+        let before = behind.send("one");
+        behind.get();
+        wait_until("it writes the files", || writes.exists());
+        assert_eq!(behind.locks(), [true; 2]);
+
+        let follows = fs::read_to_string(behind.follow_lock()).expect("read");
+        let (process, _) = follows.split_once(' ').expect("a process");
+        let process = Pid::from_raw(process.parse().expect("a number")).expect("a process");
+        kill_process(process, Signal::KILL).expect("kill it");
+
+        wait_until("the locks are gone", || behind.locks() == [false; 2]);
+        assert_eq!(head(behind.mini()), before);
+        fs::write(&may_end, "").expect("write");
+    }
+}
+
+/// Have another process be at it for this long: this one.
+fn hold(lock: &Path, minutes: i64) -> fs::File {
+    let file = fs::File::create(lock).expect("open");
+    file.lock().expect("lock");
+    let since = Timestamp::now() - SignedDuration::from_mins(minutes);
+    fs::write(lock, format!("4711 {since}\n")).expect("write");
+    file
+}
+
+#[test]
+fn the_status_says_when_a_process_has_been_at_it_for_minutes() {
+    let behind = Behind::new();
+    let lock = behind.follow_lock();
+    let held = hold(&lock, 1);
+    assert_eq!(behind.line(), "main is up to date");
+    assert_eq!(base_here(behind.mini())["problem"], Value::Null);
+    drop(held);
+
+    // Half an hour later it would still be the same text.
+    let held = hold(&lock, 51 * 60);
+    behind.send("one");
+    behind.get();
+    let stuck = "process 4711 has been at it for 2d 3h, and the branch does not follow until it \
+                 ends; it may be waiting for a merge in this repository, and if it is stuck, \
+                 `kill 4711` ends it";
+    let line = "main is behind; the commits of mac are not here yet";
+    assert_eq!(behind.line(), format!("{line}; {stuck}"));
+    assert_eq!(base_here(behind.mini())["problem"], stuck);
+    let by_hand = behind.mini().run(&["hub", "follow"]);
+    assert!(!by_hand.status.success());
+    let said = String::from_utf8_lossy(&by_hand.stderr);
+    assert!(said.contains(&format!("demo: {stuck}\n")), "{said}");
+
+    drop(held);
+    assert_eq!(
+        behind.mini().ok(&["hub", "follow"]),
+        "demo: main got 1 commit\n"
+    );
+    behind.assert_follows();
 }

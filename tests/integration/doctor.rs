@@ -75,6 +75,45 @@ fn doctor_reports_a_broken_config_and_an_old_herdr() {
     assert!(stdout.contains("requires >= 0.9.5"), "stdout: {stdout}");
 }
 
+#[test]
+fn doctor_shows_the_version_of_git_and_warns_if_it_is_too_old() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let git = temp.path().join("git");
+    let line = |script: &str| {
+        write_script(&git, script);
+        let output = herdr_scrum()
+            .arg("doctor")
+            .env("PATH", temp.path())
+            .env("HERDR_BIN_PATH", "/nonexistent/herdr")
+            .env("HERDR_PLUGIN_CONFIG_DIR", temp.path().join("config"))
+            .env("HERDR_PLUGIN_STATE_DIR", temp.path().join("state"))
+            .output()
+            .expect("run doctor");
+        assert!(output.status.success(), "doctor must not fail: {output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut lines = stdout.lines().filter(|it| it.starts_with("git version"));
+        lines.next().expect("a line about Git").to_string()
+    };
+    for version in ["2.30.0", "2.30.2", "2.54.0 (Apple Git-157)"] {
+        let said = line(&format!("#!/bin/sh\necho 'git version {version}'\n"));
+        assert_eq!(said, format!("git version: {version}"));
+    }
+    for version in ["2.9.5", "2.29.3"] {
+        let said = line(&format!("#!/bin/sh\necho 'git version {version}'\n"));
+        assert_eq!(
+            said,
+            format!(
+                "git version: {version} (WARNING: requires >= 2.30.0; with this one, the base \
+                 branch of a board from another machine may not follow, and other things can fail)"
+            )
+        );
+    }
+    assert_eq!(
+        line("#!/bin/sh\necho 'no tools' >&2\nexit 1\n"),
+        "git version: ERROR no tools"
+    );
+}
+
 /// A section at the start of the file takes in the settings that were at the top of it.
 #[test]
 fn doctor_and_the_warning_of_a_command_say_where_a_misplaced_setting_belongs() {

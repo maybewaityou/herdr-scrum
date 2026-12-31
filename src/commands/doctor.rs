@@ -1,3 +1,6 @@
+use std::process::Command;
+use std::time::Duration;
+
 use jiff::Timestamp;
 
 use super::hub::{clock_warning, late_text, settings_text, timer_warning};
@@ -6,6 +9,7 @@ use crate::cli;
 use crate::config;
 use crate::domain::{Board, HubLink};
 use crate::herdr::{Herdr, PluginContext};
+use crate::process::output_within;
 use crate::service::hub::{self, PROTOCOL};
 use crate::service::missing_repo;
 use crate::service::watch::{BackgroundTimer, TimerStatus, has_watcher};
@@ -100,20 +104,15 @@ pub fn run() -> anyhow::Result<()> {
         Err(error) => println!("database: ERROR {error}"),
     }
 
+    report_git();
     let herdr = Herdr::new();
 
     match herdr.version() {
-        Ok(version) => {
-            let minimum = version_tuple(config::MIN_HERDR_VERSION);
-            let installed = version_tuple(&version);
-            match (installed, minimum) {
-                (Some(installed), Some(minimum)) if installed < minimum => println!(
-                    "herdr version: {version} (WARNING: requires >= {})",
-                    config::MIN_HERDR_VERSION
-                ),
-                _ => println!("herdr version: {version}"),
-            }
-        }
+        Ok(version) if is_older(&version, config::MIN_HERDR_VERSION) => println!(
+            "herdr version: {version} (WARNING: requires >= {})",
+            config::MIN_HERDR_VERSION
+        ),
+        Ok(version) => println!("herdr version: {version}"),
         Err(error) => println!("herdr version: ERROR {error}"),
     }
 
@@ -128,6 +127,36 @@ pub fn run() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// The version of Git, and what does not work if it is too old.
+fn report_git() {
+    // More than enough for this, also on a busy computer.
+    let limit = Duration::from_secs(10);
+    let version = match output_within(Command::new("git").arg("--version"), limit) {
+        Ok(Some(output)) if output.status.success() => {
+            let said = String::from_utf8_lossy(&output.stdout);
+            let said = said.trim();
+            said.strip_prefix("git version ")
+                .unwrap_or(said)
+                .to_string()
+        }
+        Ok(Some(output)) => {
+            let problem = String::from_utf8_lossy(&output.stderr);
+            return println!("git version: ERROR {}", problem.trim());
+        }
+        Ok(None) => return println!("git version: ERROR no answer within {limit:?}"),
+        Err(error) => return println!("git version: ERROR {error}"),
+    };
+    let minimum = config::MIN_GIT_VERSION;
+    if is_older(&version, minimum) {
+        println!(
+            "git version: {version} (WARNING: requires >= {minimum}; with this one, the base \
+             branch of a board from another machine may not follow, and other things can fail)"
+        );
+    } else {
+        println!("git version: {version}");
+    }
 }
 
 /// Ask the Hub, if this computer is connected to one. Otherwise there is nothing to say.
@@ -396,6 +425,12 @@ fn report_idle_facilitator(config: &config::Config) {
     }
 }
 
+/// Whether `version` is older than `minimum`. It is not if nobody can tell.
+fn is_older(version: &str, minimum: &str) -> bool {
+    let versions = version_tuple(version).zip(version_tuple(minimum));
+    versions.is_some_and(|(version, minimum)| version < minimum)
+}
+
 /// Extract the first `major.minor.patch` run of digits from a version string.
 /// Handles `herdr 0.9.5`, `v0.10.0`, and `0.9.5-beta`.
 fn version_tuple(text: &str) -> Option<(u64, u64, u64)> {
@@ -422,6 +457,10 @@ mod tests {
         assert_eq!(version_tuple("v0.10.0"), Some((0, 10, 0)));
         assert_eq!(version_tuple("0.9.5-beta.1"), Some((0, 9, 5)));
         assert_eq!(version_tuple("no version here"), None);
+        let git = |version: &str| version_tuple(&format!("git version {version}"));
+        assert_eq!(git("2.30.2"), Some((2, 30, 2)));
+        assert_eq!(git("2.54.0 (Apple Git-157)"), Some((2, 54, 0)));
+        assert_eq!(git("2.45.1.windows.1"), Some((2, 45, 1)));
     }
 
     #[test]

@@ -31,6 +31,11 @@ systemd=true
 
 Install Herdr, herdr-scrum and your agents inside WSL, and keep the repositories there.
 
+**Every machine needs Git 2.30 or newer**, which Debian 11 has, for example. With an older one,
+the [base branch](#the-base-branch-on-every-machine) of a board from another machine may not
+follow, and nobody has tried the rest. `herdr-scrum doctor` prints the version and warns if it is
+too old.
+
 ## Connect the first machine
 
 1. On the computer that runs the hub, register the first machine with the command
@@ -440,6 +445,12 @@ git update-index --no-assume-unchanged config.local
 lost its connection, everything is put back as it was, and it is tried again a minute later. What
 you have changed in the meantime is not touched. If a file cannot be put back either, the reason
 says that it is not a change of yours, and gives the command that puts it aside with `git stash`.
+
+**If Git gets stuck** while the branch is locked for this, it is stopped after 10 seconds, and
+nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a minute later.
+An attempt can also take long because it waits for a merge in the same repository, or because
+Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub status` names its
+process and how to end it.
 
 **How far each machine is.** `hub status` on the main machine says it for all that have joined
 the board, as far as they have told:

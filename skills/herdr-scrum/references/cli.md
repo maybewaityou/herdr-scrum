@@ -986,7 +986,7 @@ in one SQLite transaction.
 | `boards join [SLUG] [--json]` | Show the shared board of another machine in this clone of its repository; only when the user asks |
 | `boards leave [SLUG] [--json]` | End that, and delete the copy here; only when the user asks |
 | `boards delete <SLUG\|ID> [--yes] [--with-backups] [--json]` | Delete a board and all its data, after a last backup if `[backup] dir` is set; only when the user asks |
-| `doctor` | Print Herdr/plugin diagnostics (read-only); the first line is that of `--version` |
+| `doctor` | Print Herdr/plugin diagnostics, with the versions of Herdr and Git (read-only); the first line is that of `--version` |
 | `--version` | Version and commit of this build, such as `herdr-scrum 0.3.0 (6f2e672)`; only the number without Git information, `(debug)` for a debug build |
 | `board [--overlay]` | **Interactive TUI**; agents must not run it. `--overlay` shows it in its one Herdr pane, which it moves to the pane with the focus |
 | `startup` | Herdr startup hook; agents must not run it |
@@ -1550,6 +1550,8 @@ takes nothing away from the user. Otherwise it stays as it is, and the commits a
 `hub/BRANCH` (`refs/remotes/hub/BRANCH`). Do not reset the branch or discard changes to make it
 follow; tell the user the reason. It can name uncommitted changes that `git status` does not show,
 or files that are left from a failed attempt, with the `git stash` command that puts them aside.
+If it names a process that has been at it for minutes, that one may be waiting for a merge: tell the
+user, and do not kill it by yourself.
 
 Only `hub status --json` has `base_branch`; other commands that print the fields of a shared or
 joined board leave it out.
@@ -1565,7 +1567,8 @@ its branch is) and `state`:
 
 On the other machine, `base_branch` in `joined_boards` has `branch`, `commit` (where it is on
 the main machine), `state`, `behind`, `reason` (why the branch stays as it is, or `null`) and
-`problem` (what went wrong the last time, or `null`). `state` can be `not_arrived` as well: the
+`problem` (what went wrong the last time, or which process has been at it for more than 3 minutes,
+or `null`). `state` can be `not_arrived` as well: the
 commits are not here yet, and `behind` is `null`.
 
 ### `watch`
@@ -1674,4 +1677,5 @@ TUI.
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
 | `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive or delete the board. |
 | `doctor` warns that something in `[keys]` has no effect | The board ignores that entry, and everything else in the file counts. Tell the user; change their keys only when they ask. |
+| `doctor` warns that Git is too old | Tell the user to update Git. Until then, the [Base Branch](#hub-follow) of a board from another machine may not follow. |
 | `doctor` reports a Herdr problem | Report it to the user; do not try to repair the database. |
