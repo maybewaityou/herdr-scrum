@@ -142,7 +142,9 @@ exec "$git" "$@"
                 all.extend(children_of(parent));
                 next += 1;
             }
-            for pid in all {
+            // Children first: without its parent, the process group of a stopped Git is orphaned, so
+            // the system wakes it with SIGHUP and SIGCONT, and Git would still remove its locks.
+            for pid in all.into_iter().rev() {
                 let _ = kill_process(pid, Signal::KILL);
             }
         }
