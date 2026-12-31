@@ -961,6 +961,10 @@ impl App {
             Ok(reasons) => self.view.blocked_reasons = reasons,
             Err(error) => problems.push(status_text!("blocked reasons: {}", error)),
         }
+        match self.store.current_reworks(self.board.id) {
+            Ok(reworks) => self.view.reworks = reworks,
+            Err(error) => problems.push(status_text!("reworks: {}", error)),
+        }
         // What the cards of an expanded column show comes from all that is read above, so
         // that drawing reads nothing more.
         self.view.refresh_card_more();

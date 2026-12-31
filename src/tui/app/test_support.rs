@@ -157,6 +157,7 @@ pub(super) fn blocked_view() -> BoardView {
             to_status: Some(Status::Backlog),
             // Created events duplicate the title, so they are hidden.
             note: Some("block me".to_string()),
+            rework: None,
         },
         ItemEvent {
             id: 2,
@@ -166,6 +167,7 @@ pub(super) fn blocked_view() -> BoardView {
             from_status: Some(Status::InProgress),
             to_status: Some(Status::Blocked),
             note: Some("need API key".to_string()),
+            rework: None,
         },
     ];
 

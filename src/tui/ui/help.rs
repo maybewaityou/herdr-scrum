@@ -763,7 +763,9 @@ pub(super) fn draw_help(frame: &mut Frame, view: &BoardView, area: Rect) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{AgentRole, Completion, Status};
+    use crate::domain::{
+        AgentRole, Completion, CurrentRework, Rework, ReworkBy, ReworkKind, Status,
+    };
     use crate::tui::app::{BoardView, Keymap};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
@@ -1382,7 +1384,7 @@ mod tests {
                 Locale::En,
                 [
                     "Marksonthecards✓marked·⛓waitsforotheritems·◎servestheSprintGoal",
-                    "▽easy·◐medium·▲hard·▣machine·⚠needsyou",
+                    "▽easy·◐medium·▲hard·▣machine·⚠needsyou·↩returnedforRework",
                     "✳claude·⬡codex·πpi·Ωomp·✦gemini·✦agy·◇otheragents",
                 ],
             ),
@@ -1390,7 +1392,7 @@ mod tests {
                 Locale::Zh,
                 [
                     "卡片上的标记✓已标记·⛓等待其他工作项·◎服务于冲刺目标",
-                    "▽简单·◐中等·▲困难·▣机器·⚠需要你处理",
+                    "▽简单·◐中等·▲困难·▣机器·⚠需要你处理·↩被退回返工",
                     "✳claude·⬡codex·πpi·Ωomp·✦gemini·✦agy·◇其他Agent",
                 ],
             ),
@@ -1418,6 +1420,19 @@ mod tests {
             view.completions.insert(1, Completion::Missing);
             view.items[0].goal_item = true;
             view.items[0].machine = Some("mini".to_string());
+            view.reworks.insert(
+                1,
+                CurrentRework {
+                    latest: Rework {
+                        at: "2026-12-10T00:00:00Z".to_string(),
+                        by: ReworkBy::Human,
+                        kind: Some(ReworkKind::Human),
+                        agent_kind: None,
+                        reason: "no tests".to_string(),
+                    },
+                    count: 1,
+                },
+            );
             let mut blocker = sample_view().items.remove(0);
             (blocker.id, blocker.key) = (2, "S-2".to_string());
             view.items.push(blocker);

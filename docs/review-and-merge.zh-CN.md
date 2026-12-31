@@ -185,6 +185,8 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 [自动审核](#自动审核automatic-review)也这样退回工作项,历史中记为 `auto_rework_requested` 事件。因为[合并失败](#unmerged)而退回时,事件和发给 Agent 的消息都会写明。
 
+每次返工都在事件的 `payload_json` 里记下它是怎么退回的:审核者驳回是 `review`(同时记下审核 Agent 的种类),校验没有通过是 `checks`,合并失败是 `merge`,你退回的是 `human`。[卡片和详情](board.zh-CN.md#卡片)以及 `item show` 都会显示,另一台机器上的看板也从副本里显示同样的记录。`item show --json` 里的 `rework` 是上次被接受以后最近的一次退回,没有时是 `null`:包含 `at`、`by`(审核 Agent 的种类、`checks`、`finalizer`、`human`,审核 Agent 的种类未知时是 `reviewer`)、`kind`(`review`、`checks`、`merge`、`human`)、`reason`,以及 `count`(这以后一共退回了几次)。旧版本留下的记录没有种类,只显示成被退回,不会从原因的文字去猜。用 `item move` 移回 In Progress 不算返工。
+
 还有待处理的审核([自动审核](#自动审核automatic-review)因为没有结论而停下时除外)或 finalize([收尾 Agent 没有结果就停下](#收尾-agent-没有结果就停下)时除外)、原因无法送达,或新 Agent 没能启动时,工作项也会留在 Review。未完成的依赖会像阻止启动一样阻止返工,在 CLI 中可用 `--force` 跳过该检查。
 
 在 TUI 中,对 Review 工作项按 `w` 会打开预填了原因的表单:审核者的意见和未满足的完成定义条目、没有通过的校验,或者合并失败的原因,以最晚的为准。直接输入可在末尾补充,按 Enter 在 `$EDITOR` 中编辑,再按 Tab 和 Enter 发送。发送失败时,下次按 `w` 会恢复你写的内容。用 `m` 移动到 In Progress 仍然只改状态。

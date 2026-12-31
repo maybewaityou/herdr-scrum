@@ -8,7 +8,9 @@ use rusqlite::{Connection, Row, params};
 
 use super::error::StoreError;
 use super::{Store, now_rfc3339, parse_rfc3339};
-use crate::domain::{EventKind, ItemEvent, Status};
+use crate::domain::{
+    CurrentRework, EventKind, ItemEvent, Rework, ReworkDetail, Status, reworks_since_acceptance,
+};
 
 fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
     let from_status = row
@@ -17,22 +19,32 @@ fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
     let to_status = row
         .get::<_, Option<String>>("to_status")?
         .and_then(|value| Status::from_str(&value).ok());
+    let kind: String = row.get("kind")?;
+    let payload: Option<String> = row.get("payload_json")?;
+    let rework = match EventKind::parse(&kind) {
+        Some(EventKind::ReworkRequested | EventKind::AutoReworkRequested) => payload
+            .as_deref()
+            .and_then(|payload| serde_json::from_str::<ReworkDetail>(payload).ok())
+            .filter(|detail| detail.kind.is_some() || detail.agent_kind.is_some()),
+        _ => None,
+    };
 
     Ok(ItemEvent {
         id: row.get("id")?,
         item_id: row.get("item_id")?,
         at: row.get("at")?,
-        kind: row.get("kind")?,
+        kind,
         from_status,
         to_status,
         note: row.get("note")?,
+        rework,
     })
 }
 
 /// Every event of an item, oldest first.
 pub(super) fn events_of(conn: &Connection, item_id: i64) -> Result<Vec<ItemEvent>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, item_id, at, kind, from_status, to_status, note
+        "SELECT id, item_id, at, kind, from_status, to_status, note, payload_json
          FROM item_event WHERE item_id = ?1 ORDER BY id ASC",
     )?;
     let rows = stmt.query_map([item_id], map_event)?;
@@ -72,6 +84,7 @@ impl Store {
             from_status: None,
             to_status: None,
             note: note.map(str::to_string),
+            rework: None,
         })
     }
 
@@ -84,7 +97,8 @@ impl Store {
         board_id: i64,
     ) -> Result<HashMap<i64, Vec<ItemEvent>>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note
+            "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note,
+                    e.payload_json
              FROM item_event e
              JOIN item i ON i.id = e.item_id
              WHERE i.board_id = ?1
@@ -104,7 +118,8 @@ impl Store {
     /// left out. One query for the whole board.
     pub fn blocked_reasons(&self, board_id: i64) -> Result<HashMap<i64, ItemEvent>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note
+            "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note,
+                    e.payload_json
              FROM item i
              JOIN item_event e ON e.id = (
                  SELECT MAX(t.id) FROM item_event t
@@ -126,6 +141,54 @@ impl Store {
             }
         }
         Ok(reasons)
+    }
+
+    /// The latest Rework since each item of the board was last accepted, and how many
+    /// there were, by item id, for cards that say that the item is being worked on
+    /// again. An item that has been in Review since its latest Rework is left out:
+    /// that round is over, also if it was moved back with `item move`. One query for
+    /// the whole board, since the cards read it on every refresh.
+    pub fn current_reworks(
+        &self,
+        board_id: i64,
+    ) -> Result<HashMap<i64, CurrentRework>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT e.id, e.item_id, e.at, e.kind, e.from_status, e.to_status, e.note,
+                    e.payload_json
+             FROM item i
+             JOIN item_event e ON e.item_id = i.id
+             WHERE i.board_id = ?1
+               AND (e.kind IN ('rework_requested', 'auto_rework_requested')
+                    OR e.to_status IN ('done', 'review'))
+             ORDER BY e.id ASC",
+        )?;
+        let rows = stmt.query_map([board_id], map_event)?;
+        let mut events: HashMap<i64, Vec<ItemEvent>> = HashMap::new();
+        for row in rows {
+            let event = row?;
+            events.entry(event.item_id).or_default().push(event);
+        }
+        let mut current = HashMap::new();
+        for (item_id, events) in events {
+            let reworks: Vec<Rework> = reworks_since_acceptance(&events);
+            let Some(rework) = CurrentRework::of(&reworks) else {
+                continue;
+            };
+            let latest = events
+                .iter()
+                .rev()
+                .find(|event| Rework::from_event(event).is_some());
+            let back_in_review = latest.is_some_and(|latest| {
+                let later = events.iter().filter(|event| event.id > latest.id);
+                later
+                    .into_iter()
+                    .any(|event| event.to_status == Some(Status::Review))
+            });
+            if !back_in_review {
+                current.insert(item_id, rework);
+            }
+        }
+        Ok(current)
     }
 
     /// Since when every item that is In Progress, Blocked or in Review has had that

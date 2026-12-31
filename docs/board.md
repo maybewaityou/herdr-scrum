@@ -195,8 +195,9 @@ selected entry of a list in an overlay looks the same, with a background as wide
 overlay.
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items, `◎` for one
-that serves the Sprint Goal, and for the [difficulty](commands.md#difficulty) `▽` easy, `◐`
-medium and `▲` hard. An item whose difficulty nobody has said has none of these three. The
+that serves the Sprint Goal, `↩` for one that was returned for Rework, and for the
+[difficulty](commands.md#difficulty) `▽` easy, `◐` medium and `▲` hard. An item whose
+difficulty nobody has said has none of these three. The
 details, the form for a new item and the preview of a sprint plan have the word next to the
 mark, such as `◐ medium`. `?` explains all marks of the cards, also those of the machines and
 the agents.
@@ -222,6 +223,19 @@ is being started there](machines.md#start-an-item-on-another-machine). `▣ any 
 in the start queue whose machine [the queue
 chooses](machines.md#let-the-queue-choose-the-machine), and `mini` the one that it would be now.
 The details always say whether the machine is online.
+
+An item that was returned for [Rework](review-and-merge.md#rework) and is being worked on again
+has a red line below its machine, above its agent: `↩ returned · review`, `↩ returned · checks`,
+`↩ returned · merge` or `↩ returned · by you`, and from the second return on
+`↩ returned 2× · merge`. In Chinese it is `↩ 已退回 · 审核未通过`, `↩ 已退回 · 校验未通过`,
+`↩ 已退回 · 合并失败`, `↩ 已退回 · 你退回的`, and `↩ 第 2 次退回 · 合并失败`. It is red like
+`agent rejected`, not yellow, because the agent is working on the item again and nothing is asked
+of you; it does not start the light on the progress bar. It stays in In Progress and Blocked while
+the item is being worked on again, also once its agent has started and while it is Blocked, and it
+is gone once the item is in Review again. An item that was moved back to In Progress with
+`item move` has no such line. A record from before kinds were kept says only `↩ returned`
+(`↩ 已退回`); nothing is guessed from its reason. In a narrow column the reason is left out
+first, then the words get shorter, and the count is never cut.
 
 In In Progress, Blocked and Review, a card names the kind of agent that works on the item:
 `✳` claude, `⬡` codex, `π` pi, `Ω` omp, `✦` gemini and agy, and `◇` any other. The name is that
@@ -326,16 +340,18 @@ never cut, and what a narrow column shortens or leaves out is written in full.
 | Column | What a card shows in addition |
 |---|---|
 | Backlog, Ready, Cancelled, Archived | the beginning of the description, the labels, the unfinished items it waits for |
-| In Progress | the step that is being done, such as `step 3 of 5` after the agent reported `2/5`, and how many acceptance criteria are met, such as `acceptance: 2/3` |
-| Blocked | why it is blocked, in at most three lines |
+| In Progress | the first line of the reason it was returned, such as `rework: Tests are missing.`, the step that is being done, such as `step 3 of 5` after the agent reported `2/5`, and how many acceptance criteria are met, such as `acceptance: 2/3` |
+| Blocked | the first line of the reason it was returned, such as `rework: Tests are missing.`, then why it is blocked, in at most two lines more |
 | Review | the beginning of the Completion Report and of the Reviewer's note |
 | Done | the beginning of the Completion Report and when it was completed |
 
 A row without anything to say takes no room, and nothing that the card already says is
-repeated. The description, the Completion Report and the Reviewer's note are Markdown: the
-card shows the first paragraph that has something in it, without the marks of headings, lists
-and code, on one line that ends in `…` when it does not fit. A blocked reason wraps onto at
-most three lines and ends in `…` when it is longer. The details have all of it.
+repeated. A returned item adds the first line of its latest reason, in Chinese `退回：…`. The
+description, the Completion Report and the Reviewer's note are Markdown: the card shows the
+first paragraph that has something in it, without the marks of headings, lists and code, on one
+line that ends in `…` when it does not fit. A blocked reason wraps onto at most three lines
+(one fewer when the reason of a return is there) and ends in `…` when it is longer. The details
+have all of it.
 
 ### Cancelled and archived items
 
@@ -598,6 +614,14 @@ except that an async review or finalize round changing state refreshes it once i
 of the description, the Completion Report and the notes of the Reviewer and the Finalizer,
 and align long lines when they wrap. So do the standup, the Sprint Review, the
 Retrospective and the planner.
+
+While an item has been returned for [Rework](review-and-merge.md#rework) since it was last
+accepted, the panel and the popup show it right after the title, before the description: the
+kind when the record has one, who returned it (the kind of the Reviewer agent, `automatic
+checks`, the `Finalizer` or `you`), the local time, which time it was, and then the whole reason
+of the latest return, with its line breaks. Earlier returns stay in the history. It is still
+there when the item is in Review again, and it is gone once the item is Done. A record from
+before kinds were kept says who returned it without claiming a kind.
 
 For a Done item that went through In Progress, the panel and the popup add a `cycle time`
 line: the total, then the start and end in local time, such as

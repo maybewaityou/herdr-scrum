@@ -934,6 +934,8 @@ mod tests {
             unmerged_base: None,
             by: ReworkBy::Human,
             reason: "no tests",
+            kind: None,
+            agent_kind: None,
         };
         demo.store
             .rework_item(board, &key, rework, None)
@@ -966,6 +968,8 @@ mod tests {
                 reason: "no tests\nno docs",
                 commit: None,
                 unmerged_base: None,
+                kind: None,
+                agent_kind: None,
             };
             let mut options = StartOptions {
                 language: language.clone(),
@@ -1016,10 +1020,14 @@ mod tests {
             reason,
             commit: None,
             unmerged_base: Some("main"),
+            kind: None,
+            agent_kind: None,
         };
         let recorded = Rework {
             at: "2026-12-27T10:00:00Z".to_string(),
             by: rework.by,
+            kind: None,
+            agent_kind: None,
             reason: reason.to_string(),
         };
         for (language, parts) in [

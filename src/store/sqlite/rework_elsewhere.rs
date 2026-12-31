@@ -620,6 +620,8 @@ mod tests {
         reason: "no tests",
         commit: None,
         unmerged_base: None,
+        kind: None,
+        agent_kind: None,
     };
 
     fn payload(dispatch: &TestDispatch) -> ReworkPayload {
