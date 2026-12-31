@@ -1,4 +1,4 @@
-//! The key hint footer and the key binding help overlay.
+//! The key hint footer, and the help overlay with the key bindings and the marks of the cards.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::i18n::{fill, tr};
+use super::marks::all_marks;
 use super::modal_hints::modal_hints;
 use super::theme::{accent, hint_key, hint_text};
 use super::wrap::{blanks, hanging, hanging_lines, wrapped};
@@ -265,11 +266,10 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
         (
             "Items",
             &[
-                ("{}", &[NewItem], "new item"),
                 (
-                    "{} / {}",
-                    &[Edit, Rename],
-                    "edit item in $EDITOR / only its title",
+                    "{} / {} / {}",
+                    &[NewItem, Edit, Rename],
+                    "new item / edit it in $EDITOR / only its title",
                 ),
                 ("{}", &[Mark], "mark / unmark for batch actions"),
                 ("{}", &[Move], "move item (or marked items)"),
@@ -295,10 +295,16 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     &[Start],
                     "start Ready item (or marked items) or queue it",
                 ),
-                ("{}", &[Prompt], "prompt the item's linked agent"),
-                ("{}", &[Focus], "jump to the item's agent, tab or worktree"),
-                ("{}", &[Diff], "show the item's changes in a pane"),
-                ("{}", &[Review], "request an independent agent review"),
+                (
+                    "{} / {}",
+                    &[Prompt, Focus],
+                    "prompt the agent / jump to it, its tab or its worktree",
+                ),
+                (
+                    "{} / {}",
+                    &[Diff, Review],
+                    "show the changes in a pane / request an agent review",
+                ),
                 (
                     "{}",
                     &[Rework],
@@ -339,15 +345,21 @@ const BOARD_HELP: &[(&str, &[HelpEntry])] = {
                     &[SprintHistory],
                     "view current work, all items or one sprint",
                 ),
-                ("{}", &[Planner], "requirements → sprint planner"),
-                ("{}", &[Standup], "daily standup"),
+                (
+                    "{} / {}",
+                    &[Planner, Standup],
+                    "requirements → sprint planner / daily standup",
+                ),
                 (
                     "{} / {} / {}",
                     &[Burndown, Cfd, Swimlane],
                     "burndown / cumulative flow / swimlanes",
                 ),
-                ("{}", &[SprintReview], "sprint review: increment + feedback"),
-                ("{}", &[Retro], "retrospective: what happened + your notes"),
+                (
+                    "{} / {}",
+                    &[SprintReview, Retro],
+                    "sprint review + feedback / retrospective + your notes",
+                ),
                 ("{}", &[FollowUps], "follow-ups: what agents left for later"),
             ],
         ),
@@ -540,6 +552,9 @@ const OVERLAY_HELP: &[(&str, &[OverlayHelp])] = {
     ]
 };
 
+/// Before "General", so that both columns are about as long in a window of 160 by 45.
+const MARKS_AT: usize = BOARD_HELP.len() - 1;
+
 /// Wide enough for the keys of nearly every entry, and for the names of the overlays.
 const KEY_WIDTH: usize = 18;
 /// A longer line is hard to read, and a narrower one has too little room behind the keys.
@@ -599,15 +614,11 @@ fn overlay_keys(keymap: &Keymap, (keys, actions, _): HelpEntry) -> String {
 
 /// `entries` behind each other in lines of at most `width` columns. One that does not fit
 /// any more starts a line.
-fn flowing(keymap: &Keymap, entries: &[HelpEntry], width: usize) -> Vec<Line<'static>> {
+fn flowing(entries: impl IntoIterator<Item = Line<'static>>, width: usize) -> Vec<Line<'static>> {
     const SEPARATOR: &str = " · ";
     let between = Span::raw(SEPARATOR).width();
     let mut rows: Vec<Line<'static>> = Vec::new();
     for entry in entries {
-        let entry = Line::from(vec![
-            Span::styled(overlay_keys(keymap, *entry), key_style()),
-            Span::raw(format!(" {}", tr(entry.2))),
-        ]);
         match rows.last_mut() {
             Some(row) if row.width() + between + entry.width() <= width => {
                 row.push_span(SEPARATOR);
@@ -632,7 +643,13 @@ fn help_sections(view: &BoardView, width: usize) -> Vec<Vec<Line<'static>>> {
     let named = |(name, entries): OverlayHelp| {
         let name = first(tr(name), bold);
         let further = blanks(&name);
-        let entries = flowing(keymap, entries, width.saturating_sub(name.width()));
+        let entries = entries.iter().map(|entry| {
+            Line::from(vec![
+                Span::styled(overlay_keys(keymap, *entry), key_style()),
+                Span::raw(format!(" {}", tr(entry.2))),
+            ])
+        });
+        let entries = flowing(entries, width.saturating_sub(name.width()));
         hanging_lines(name, further, entries, width)
     };
     let board = BOARD_HELP.iter().map(|(name, entries)| {
@@ -653,7 +670,23 @@ fn help_sections(view: &BoardView, width: usize) -> Vec<Vec<Line<'static>>> {
         let entries = overlays.iter().flat_map(|overlay| named(*overlay));
         [title(name)].into_iter().chain(entries).collect()
     });
-    board.chain(overlays).collect()
+    let mut sections: Vec<_> = board.chain(overlays).collect();
+    sections.insert(MARKS_AT, mark_lines(width));
+    sections
+}
+
+/// The section about the marks of a card.
+fn mark_lines(width: usize) -> Vec<Line<'static>> {
+    let indent = Span::raw("  ");
+    let mut lines = vec![Line::styled(tr("Marks on the cards"), key_style())];
+    for marks in all_marks() {
+        let marks = marks
+            .into_iter()
+            .map(|mark| Line::from_iter(mark.explained()));
+        let marks = flowing(marks, width.saturating_sub(indent.width()));
+        lines.extend(hanging_lines(indent.clone(), indent.clone(), marks, width));
+    }
+    lines
 }
 
 /// `sections` below each other, with a blank line between them.
@@ -700,7 +733,7 @@ pub(super) fn draw_help(frame: &mut Frame, view: &BoardView, area: Rect) -> bool
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(format!(" {} ", tr("Help · key bindings")));
+        .title(format!(" {} ", tr("Help · keys and marks")));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
@@ -718,11 +751,13 @@ pub(super) fn draw_help(frame: &mut Frame, view: &BoardView, area: Rect) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{AgentRole, Status};
+    use crate::domain::{AgentRole, Completion, Status};
     use crate::tui::app::{BoardView, Keymap};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE};
+    use crate::tui::ui::marks::{MACHINE, Mark};
     use crate::tui::ui::test_support::*;
+    use crate::tui::ui::theme::{in_every_theme, machine_colors};
 
     /// The sample item in `status`, selected and linked to an agent.
     fn view_of(status: Status) -> BoardView {
@@ -1072,7 +1107,12 @@ mod tests {
             let overlays = overlays.iter().flat_map(named);
             [tr(title).to_string()].into_iter().chain(overlays)
         });
-        let all = board.chain(named(&MOUSE_HELP)).chain(overlays);
+        let marks = all_marks().concat().into_iter().map(Mark::label);
+        let marks = [tr("Marks on the cards").to_string()]
+            .into_iter()
+            .chain(marks);
+        let all = board.chain(named(&MOUSE_HELP)).chain(marks);
+        let all = all.chain(overlays);
         all.map(|text| squeezed(&text)).collect()
     }
 
@@ -1132,7 +1172,7 @@ mod tests {
             "xmark/unmark",
             "Space/cfilteritems",
             "sstartReady",
-            "e/Redititem",
+            "n/e/Rnewitem/edititin$EDITOR",
         ] {
             assert!(shown.contains(text), "{text}: {shown}");
         }
@@ -1283,6 +1323,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_help_says_what_the_marks_mean() {
+        for (locale, texts) in [
+            (
+                Locale::En,
+                [
+                    "Marksonthecards✓marked·⛓waitsforotheritems·◎servestheSprintGoal",
+                    "▽easy·△medium·▲hard·▣machine·⚠needsyou",
+                    "✳claude·⬡codex·πpi·Ωomp·✦gemini·✦agy·◇otheragents",
+                ],
+            ),
+            (
+                Locale::Zh,
+                [
+                    "卡片上的标记✓已标记·⛓等待其他工作项·◎服务于冲刺目标",
+                    "▽简单·△中等·▲困难·▣机器·⚠需要你处理",
+                    "✳claude·⬡codex·πpi·Ωomp·✦gemini·✦agy·◇其他Agent",
+                ],
+            ),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let shown = help(&mouse_view(), 160, 44).0.concat();
+            for text in texts {
+                assert!(shown.contains(text), "{text}: {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_marks_in_the_help_are_on_cards_and_have_the_same_colours() {
+        in_every_theme(|theme| {
+            let color = |draw: &dyn Fn(&mut Frame), symbol: &str| {
+                let buffer = frame_buffer(Rect::new(0, 0, 200, 44), draw);
+                let mut cells = buffer.content().iter();
+                cells
+                    .find(|cell| cell.symbol() == symbol)
+                    .map(|cell| cell.fg)
+            };
+            let mut view = view_of(Status::InProgress);
+            view.marked.insert("S-1".to_string());
+            view.completions.insert(1, Completion::Missing);
+            view.items[0].goal_item = true;
+            view.items[0].machine = Some("mini".to_string());
+            let mut blocker = sample_view().items.remove(0);
+            (blocker.id, blocker.key) = (2, "S-2".to_string());
+            view.items.push(blocker);
+            view.dependencies.insert(1, vec![2]);
+
+            for mark in all_marks().concat() {
+                // Each has the kinds and the difficulties to itself.
+                view.items[0].difficulty = mark.meaning.parse().ok();
+                let kind = mark.meaning.to_string();
+                view.agent_kinds.developers.insert(1, kind);
+
+                let symbol = mark.symbol.trim_end();
+                let on_card = color(&|frame| draw(frame, &view), symbol);
+                let in_help = color(
+                    &|frame| {
+                        draw_help(frame, &view, frame.area());
+                    },
+                    symbol,
+                );
+                assert!(on_card.is_some(), "{theme}: {symbol} on a card");
+                // Each machine has a colour of its own.
+                if symbol == MACHINE.symbol.trim_end() {
+                    for color in [on_card, in_help] {
+                        assert!(machine_colors().map(Some).contains(&color), "{theme}");
+                    }
+                } else {
+                    assert_eq!(in_help, on_card, "{theme}: {symbol}");
+                }
+            }
+        });
     }
 
     #[test]

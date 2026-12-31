@@ -25,6 +25,8 @@ pub const UNQUEUED: &str = "taken out of the Merge Queue";
 pub const UNQUEUED_BY_HUMAN: &str = "a human went on with it before its turn";
 pub const UNQUEUED_BY_SETTINGS: &str = "it is not accepted automatically any more";
 pub const WAITS_FOR_ITEMS: &str = "waits for {}";
+/// The items that are Done, and the Base Branch that lacks their work.
+pub const WAITS_FOR_MERGE: &str = "waits until {} is merged into {}";
 pub const WAITS_FOR_ROOM: &str = "waits until In Progress has room";
 /// An item in the Start Queue for another Machine: that is Offline, or takes it as soon as it
 /// has room.
@@ -168,6 +170,7 @@ impl EventKind {
             }
             Self::StartQueued => vec![
                 WAITS_FOR_ITEMS,
+                WAITS_FOR_MERGE,
                 WAITS_FOR_ROOM,
                 WAITS_FOR_MACHINE,
                 QUEUED_FOR_ANY,

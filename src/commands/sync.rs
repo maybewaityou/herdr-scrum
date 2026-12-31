@@ -15,6 +15,7 @@ use crate::service::auto_review::{self, Notice};
 use crate::service::facilitator::facilitate;
 use crate::service::flow::{TimeboxOutcome, enforce_timebox, timebox_reminder_due};
 use crate::service::notify::{Undelivered, announce, notification_title, notify};
+use crate::service::warnings as own_warnings;
 use crate::service::watch::hold_watcher;
 use crate::service::{
     AgentChanges, AgentSync, auto_backup, cleanup_finished_rounds, queue, refresh_board_badges,
@@ -197,7 +198,7 @@ fn finish_sync(
     // Release tabs of rounds that just reached a terminal state. Done before
     // badge refresh so an emptied shared workspace is not written to again.
     if let Err(error) = cleanup_finished_rounds(store, &herdr, board) {
-        warnings.push(Message::verbatim(format!("round cleanup: {error:#}")));
+        warnings.push(own_warnings::round_cleanup_failed(&format!("{error:#}")));
     }
     let mut progress = auto_review::advance(store, &herdr, board, config, agents)?;
     progress.append(queue::advance(store, &herdr, board, config));
@@ -209,7 +210,7 @@ fn finish_sync(
     let timebox = match enforce_timebox(store, board, config, ZonedDateTime::now().date()) {
         Ok(timebox) => timebox,
         Err(error) => {
-            warnings.push(Message::verbatim(format!("timebox: {error:#}")));
+            warnings.push(own_warnings::timebox_failed(&format!("{error:#}")));
             None
         }
     };
@@ -240,7 +241,7 @@ fn finish_received(
     let mode = config.workspace_mode_for(&board.slug);
     let mut warnings = review_warnings(store, board, &changes.items, mode);
     if let Err(error) = cleanup_finished_rounds(store, &Herdr::new(), board) {
-        warnings.push(Message::verbatim(format!("round cleanup: {error:#}")));
+        warnings.push(own_warnings::round_cleanup_failed(&format!("{error:#}")));
     }
     let badged = refresh_board_badges(store, board, mode)?;
     Ok(SyncOutcome {

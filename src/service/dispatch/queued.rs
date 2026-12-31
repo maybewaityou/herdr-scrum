@@ -1,9 +1,9 @@
 //! Dispatching items out of the Start Queue (ADR 0004).
 //!
-//! An item for another Machine waits until what it depends on is Done, that Machine is Online,
-//! and it has room for one more. It belongs to no Herdr session. So whoever moves the queues on
-//! may dispatch it, and so does every step that deals with the Hub: that learns first which
-//! Machines are back, and what has become of the items that took up the room.
+//! An item for another Machine waits until what it depends on is Done and merged, that Machine is
+//! Online, and it has room for one more. It belongs to no Herdr session. So whoever moves the
+//! queues on may dispatch it, and so does every step that deals with the Hub: that learns first
+//! which Machines are back, and what has become of the items that took up the room.
 //!
 //! Some items have no Machine, and the queue chooses one of those that it could dispatch them to now
 //! ([`machine_choice`]). If it chooses this computer, the item stays in the queue until a sync
@@ -34,6 +34,8 @@ use crate::service::auto_review::{Notice, Progress};
 use crate::service::machine_choice::{self, machine_rules};
 use crate::service::messages::Exchange;
 use crate::service::refusal::Refusal;
+use crate::service::unmerged::{self, Waiting};
+use crate::service::warnings as own_warnings;
 use crate::store::{StartAt, Store, StoreError};
 
 /// Refuse items that may not be queued to start `at` that place. All of them may be, or none.
@@ -81,6 +83,30 @@ pub(in crate::service) fn guard_queueable(
         }
     }
     not_startable(problems.into_iter())
+}
+
+/// Take down which work those items depend on that is not merged yet, which are about to be queued
+/// to start `at` that place, and the same for the queue: see [`unmerged`]. A preview does so too.
+/// It decides nothing, and is only what Git says at the moment.
+pub(in crate::service) fn look_for_unmerged(
+    store: &mut Store,
+    board: &Board,
+    config: &Config,
+    keys: &[String],
+    at: StartAt<'_>,
+) -> Result<(), StoreError> {
+    let places = Places::in_the_queue(store, board, config, at)?;
+    let mut about_to = Vec::with_capacity(keys.len());
+    for key in keys {
+        if let Some(item) = store.get_item(board.id, key)? {
+            let may_start_elsewhere = !matches!(places.of(&item), Place::Here);
+            about_to.push(Waiting {
+                item,
+                may_start_elsewhere,
+            });
+        }
+    }
+    unmerged::look(store, board, config, about_to)
 }
 
 /// Learn from the Hub how the other Machines are at the moment. If it cannot be reached, what it
@@ -174,11 +200,7 @@ pub fn dispatch_queued(
     if done.results.iter().any(|(_, result)| result.is_ok()) {
         done.warnings = send_dispatched(store, config);
     } else if waits_for_machine(store, board, config)? && !somebody_listens(store) {
-        done.warnings.push(
-            "nothing on this computer listens to the hub, so what waits for another machine is \
-             not started until `herdr-scrum watch install` has set that up"
-                .to_string(),
-        );
+        done.warnings.push(own_warnings::no_listener_to_hub());
     }
     // It may have given the item up as well, and the Hub may have refused it just now.
     for (item, _) in elsewhere() {
@@ -221,6 +243,8 @@ fn given_up(store: &Store, item: &Item) -> Result<Option<GivenUp>, StoreError> {
             EventKind::QueuedStartFailed | EventKind::DispatchFailed
         );
         let read = || kind.read_note(&note);
+        // Anything that no template reads was written by an error or an older version, in
+        // its own words; it stays that way.
         is_failure.then(|| read().unwrap_or_else(|| Message::verbatim(&note)))
     });
     Ok(why.map(GivenUp))
@@ -272,7 +296,7 @@ pub(in crate::service) fn advance(
     let mut done = Dispatched::default();
     let mut progress = Progress::default();
     if let Err(error) = dispatch_due(store, board, config, exchange, &mut done) {
-        let warning = super::super::warnings::start_queue_failed(&format!("{error:#}"));
+        let warning = own_warnings::start_queue_failed(&format!("{error:#}"));
         progress.warnings.push(warning);
     }
     for (key, result) in done.results {
@@ -282,7 +306,7 @@ pub(in crate::service) fn advance(
         };
         let warning = outcome
             .warning
-            .map(|warning| Message::verbatim(format!("{key}: {warning}")));
+            .map(|warning| own_warnings::with_key(&key, warning));
         progress.warnings.extend(warning);
         let machine = outcome.machine;
         progress.notices.push(Notice::Dispatched { key, machine });
@@ -300,13 +324,22 @@ fn dispatch_due(
     done: &mut Dispatched,
 ) -> anyhow::Result<()> {
     give_up_unreachable(store, board, config, done)?;
+    let queue = machine_choice::start_queue(store, board, config)?;
+    if !queue.iter().any(|(_, it)| it.may_start_elsewhere()) {
+        return Ok(());
+    }
     let mut parcels = Parcels {
         exchange,
         ..Parcels::default()
     };
     let rules = machine_rules(store, board, config)?;
     let mut tried = Vec::new();
-    while let Some(next) = next(store, board, config, &rules, &tried)? {
+    loop {
+        // Every time: packing the one before may have taken minutes.
+        unmerged::look(store, board, config, Vec::new())?;
+        let Some(next) = next(store, board, config, &rules, &tried)? else {
+            return Ok(());
+        };
         let Next {
             key,
             queued,
@@ -334,7 +367,6 @@ fn dispatch_due(
             }
         }
     }
-    Ok(())
 }
 
 /// An item whose turn it is, with the Machine that gets it.

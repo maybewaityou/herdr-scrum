@@ -684,6 +684,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
     if let Some(queued) = &queued_start {
         println!("  start:       {} ({})", queued.standing(), queued.agent);
+        if let Some(way_out) = queued.if_merged_unseen(&item.key) {
+            println!("               {way_out}");
+        }
     }
     // The copy of a board of another Machine leaves this out, and has no connection to the Hub.
     if store.hub()?.is_some()

@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 58;
+pub const SCHEMA_VERSION: i64 = 60;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -343,8 +343,13 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 
     if version < 58 {
         add_columns(conn, SCHEMA_V58_COLUMNS)?;
-        conn.execute_batch(SCHEMA_V58)?;
         conn.pragma_update(None, "user_version", 58)?;
+    }
+
+    if version < 60 {
+        add_columns(conn, SCHEMA_V60_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V60)?;
+        conn.pragma_update(None, "user_version", 60)?;
     }
 
     Ok(())
@@ -1598,16 +1603,27 @@ CREATE TABLE IF NOT EXISTS item_steps (
 );
 "#;
 
-/// v58 (M17) records since when the Developer Agent of an item is Waiting for Approval while the
+/// v58 (M17) records for a dependency which branch still has to be merged into which Base Branch,
+/// see [`crate::domain::UnmergedWork`]. Both are `NULL` if there is none, or if nobody has looked.
+///
+/// Only Git knows that, and whoever moves the Start Queue on looks first. It is in the database so
+/// that everybody who shows the queue says the same, also with a copy on another Machine, which
+/// has no such branch. A backup leaves it out, like the queue: it is about one repository now.
+const SCHEMA_V58_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_dependency", "unmerged_branch", "TEXT"),
+    ("item_dependency", "unmerged_base", "TEXT"),
+];
+
+/// v60 (M17) records since when the Developer Agent of an item is Waiting for Approval while the
 /// item is in Review. Reviewers and Finalizers have had that in their rounds since v25. The
 /// agents of this computer are seen with the next sync. One at another Machine has said it
 /// already and does not repeat it, so its item takes it over from the Dispatch.
 ///
 /// It is about an agent that is there now, so it is not backed up or restored. A copy for other
 /// Machines has it, because the board there shows the item in the same column.
-const SCHEMA_V58_COLUMNS: &[(&str, &str, &str)] = &[("item", "agent_waiting_since", "TEXT")];
+const SCHEMA_V60_COLUMNS: &[(&str, &str, &str)] = &[("item", "agent_waiting_since", "TEXT")];
 
-const SCHEMA_V58: &str = "
+const SCHEMA_V60: &str = "
 UPDATE item SET agent_waiting_since = (
   SELECT strftime('%Y-%m-%dT%H:%M:%SZ', d.agent_status_at) FROM dispatch d
   WHERE d.item_id = item.id AND d.ended_at IS NULL AND d.agent_status = 'blocked'

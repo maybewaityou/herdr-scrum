@@ -87,6 +87,7 @@ mod take_back;
 mod theme;
 mod told_agents;
 mod unmerged;
+mod unmerged_dependencies;
 mod unread_output;
 mod unsaved;
 mod version;
