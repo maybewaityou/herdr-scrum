@@ -199,7 +199,12 @@ pub(super) fn json_elsewhere(store: &Store, board: &SharedBoard, config: &Config
 pub(super) fn line_here(store: &Store, board: &JoinedBoard) -> Option<String> {
     let base = match base_here(store, board) {
         Ok(base) => base?,
-        Err(error) => return Some(format!("WARNING the base branch: {error:#}")),
+        Err(error) => {
+            return Some(format!(
+                "WARNING the base branch: {}",
+                one_line_reason(&format!("{error:#}"))
+            ));
+        }
     };
     let BaseHere {
         branch,
@@ -244,7 +249,7 @@ pub(super) fn json_here(store: &Store, board: &JoinedBoard) -> Value {
                 "state": null,
                 "behind": null,
                 "reason": null,
-                "problem": format!("{error:#}"),
+                "problem": one_line_reason(&format!("{error:#}")),
             });
         }
     };

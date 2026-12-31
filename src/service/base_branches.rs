@@ -318,10 +318,26 @@ fn not_followed_of(branch: &str, code: &str, reason: String) -> NotFollowed {
 
 /// A reason on one line, without the random names of temporary directories. Git errors can
 /// have several lines and name the temporary directory of an attempt, which changes from one
-/// attempt to the next.
+/// attempt to the next. Only line breaks and the whitespace around them become one space;
+/// whitespace within a line stays as it is, so that paths in commands keep their spaces.
 pub fn one_line_reason(reason: &str) -> String {
     let reason = bundle::without_temporary_paths(reason);
-    reason.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(reason.len());
+    let mut rest = reason.as_str();
+    while !rest.is_empty() {
+        let whitespace = rest.starts_with(|c: char| c.is_whitespace());
+        let end = rest
+            .find(|c: char| c.is_whitespace() != whitespace)
+            .unwrap_or(rest.len());
+        let run = &rest[..end];
+        if whitespace && (run.contains('\n') || run.contains('\r')) {
+            out.push(' ');
+        } else {
+            out.push_str(run);
+        }
+        rest = &rest[end..];
+    }
+    out.trim().to_string()
 }
 
 fn not_followed_of_result(
