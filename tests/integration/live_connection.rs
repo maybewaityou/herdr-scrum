@@ -6,12 +6,12 @@ use std::io::Read;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
-use crate::common::{herdr_scrum, wait_until, write_script};
+use crate::common::{herdr_scrum, wait_until, without_own_steps, write_script};
 use crate::screen::Screen;
 use crate::test_hub::{Fault, TestHub};
 use crate::watch::Home;
@@ -391,10 +391,8 @@ fn it_ends_when_the_link_leads_to_another_build() {
         fs::remove_file(link).expect("remove");
         symlink(build, link).expect("link");
     };
-    let started = Instant::now();
     point_to(&update);
     wait_until("the end", || process.has_ended());
-    assert!(started.elapsed() < Duration::from_secs(60));
     assert!(process.0.wait().expect("wait").success());
     let log = process.output();
     assert!(log.contains("this build was replaced"), "{log}");
@@ -432,21 +430,18 @@ fn an_open_board_shows_within_seconds_who_is_online() {
     ok(&["hub", "connect", &hub.first_code("mac")]);
     ok(&["hub", "invite", "mini"]);
     hub.last_seen("mini", SignedDuration::from_mins(12));
-    let _process = Process::start(command(&["hub", "run"]));
+    // The live connection does not wait for the next minute: it is an hour away here.
+    let mut live = command(&["hub", "run"]);
+    without_own_steps(&mut live);
+    let _process = Process::start(live);
     ok(&["item", "edit", "S-1", "--machine", "mini"]);
     board.wait_to_see("▣ mini");
     // The details say where the machine is.
     board.send("\r");
     board.wait_to_see("mini · offline 12m");
 
-    // Long before the next minute.
-    let seconds = Duration::from_secs(30);
-    let started = Instant::now();
     hub.last_seen("mini", SignedDuration::ZERO);
     board.wait_to_see("mini · online");
-    assert!(started.elapsed() < seconds, "{:?}", started.elapsed());
-    let started = Instant::now();
     hub.last_seen("mini", SignedDuration::from_mins(3));
     board.wait_to_see("mini · offline 3m");
-    assert!(started.elapsed() < seconds, "{:?}", started.elapsed());
 }

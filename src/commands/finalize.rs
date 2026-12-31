@@ -10,7 +10,7 @@ use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::item::warn_left_open;
 use crate::commands::sync::print_notices;
 use crate::config::Config;
-use crate::domain::{AutoReviewStep, Board, ChosenAgent, ItemFinalize};
+use crate::domain::{AutoReviewStep, Board, ChosenAgent, ItemFinalize, ShownItem};
 use crate::herdr::Herdr;
 use crate::output;
 use crate::service::auto_review::fail_merge;
@@ -294,7 +294,7 @@ fn show(args: FinalizeShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
-                "item": item,
+                "item": ShownItem(&item),
                 "current": current,
                 "finalizes": finalizes,
             }))?
@@ -302,7 +302,7 @@ fn show(args: FinalizeShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("{} {} · {}", item.key, item.title, item.status.label());
+    println!("{} {} · {}", item.key, item.title, item.column().label());
     if finalizes.is_empty() {
         println!("no finalize rounds");
         return Ok(());

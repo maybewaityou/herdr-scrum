@@ -133,6 +133,8 @@ pub(super) fn event_label(event: &ItemEvent) -> &str {
         EventKind::Blocked => "阻塞",
         EventKind::Unblocked => "解除阻塞",
         EventKind::AgentSync => "同步 Agent",
+        EventKind::AgentWaiting => "Agent 等待确认",
+        EventKind::AgentWaitOver => "Agent 等待结束",
         EventKind::AgentOutput => "Agent 输出",
         EventKind::CompletionReported => "报告完工",
         EventKind::Prompted => "发送消息",
@@ -631,6 +633,17 @@ translations! {
          answer it (`f` on the board), then accept the item again (`d`)" => {
             "收尾 Agent {} 正在 {} 等待你确认；请先回答它（看板上按 `f`），再重新接受工作项（`d`）"
         }
+        "{} waits for you: {}" => "等你确认：{}（{}）",
+        "{} waits for you" => "等你确认：{}",
+        "{} goes on once its {} has an answer; {} takes you there" => {
+            "{} 在等人回答它的{}；按 {} 跳过去，回答后会自动继续"
+        }
+        "the Developer Agent {} is Waiting for Approval" => "实现 Agent {} 正在等待你确认",
+        "the Reviewer {} is Waiting for Approval" => "审核者 {} 正在等待你确认",
+        "the Finalizer {} is Waiting for Approval" => "收尾 Agent {} 正在等待你确认",
+        "the Developer Agent {} is not waiting any more" => "实现 Agent {} 不再等待",
+        "the Reviewer {} is not waiting any more" => "审核者 {} 不再等待",
+        "the Finalizer {} is not waiting any more" => "收尾 Agent {} 不再等待",
         "{} waits for you in {}: f, then {}" => "{} 在 {} 等你确认：先按 f，再按 {}",
         "starting a Reviewer was interrupted" => "启动审核者时被中断",
         "returning it for Rework was interrupted" => "退回返工时被中断",

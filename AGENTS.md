@@ -50,6 +50,7 @@ CI also builds with Rust 1.89, the minimum version, so use only APIs that exist 
 
 - **Vocabulary**: name things in code, UI and docs with the terms in `GLOSSARY.md`, and add new domain terms there.
 - **Accountability stays with the human.** Read `docs/adr/` before changing the Facilitator, or anything that moves, orders or accepts items automatically.
+- **Status and column**: what shows, lists or counts items goes by `Item::column`, what decides about them goes by `status`. `docs/adr/0006-a-wait-in-review-changes-the-column-only.md` says why.
 - **One path per operation**: the CLI and the TUI share guards and side effects through `src/service`. Put new behaviour there, so that both get it.
 - **Layers**: `domain` depends on no other layer; `service`, `store`, `herdr` and `hub` never depend on `commands` or `tui`. Only `service` uses `hub`.
 - **Hub protocol**: what is sent to the Hub is defined in `docs/protocol.md` of the project herdr-scrum-hub. A change starts there, never here. `src/test_hub.rs` is the stand-in for tests; extend it as the protocol says. `src/test_dispatch.rs` gives both unit and integration tests an item that another Machine works on, as the databases of the two computers have it.

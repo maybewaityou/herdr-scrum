@@ -165,7 +165,7 @@ impl ProgressBar {
         stages: Option<&ReviewStages>,
         now: Option<&str>,
     ) -> Option<Self> {
-        let known = match item.status {
+        let known = match item.column() {
             _ if item.archived_at.is_some() => return None,
             Status::InProgress => steps.map(|Steps { done, total }| (done, total)),
             Status::Review => stages.map(|stages| (stages.passed(now), stages.total())),
@@ -193,6 +193,7 @@ impl ProgressBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{AgentRole, AgentWait};
 
     use crate::domain::ItemKind;
 
@@ -325,6 +326,15 @@ mod tests {
             item.archived_at = Some("2026-12-30T00:00:00Z".to_string());
             assert_eq!(bar(&item), None, "archived, {status}");
         }
+        // It is in Blocked meanwhile.
+        let mut waiting = item(Status::Review);
+        waiting.waiting = Some(AgentWait {
+            role: AgentRole::Reviewer,
+            agent: None,
+            since: String::new(),
+            machine: None,
+        });
+        assert_eq!(ProgressBar::of(&waiting, None, Some(&stages), None), None);
     }
 
     #[test]

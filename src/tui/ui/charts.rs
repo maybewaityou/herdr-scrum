@@ -830,7 +830,7 @@ fn swimlane_groups(items: &[Item], group_by: SwimlaneGroup) -> Vec<(String, Vec<
         let is_last = group_by == SwimlaneGroup::Machine && item.machine.is_none();
         let status_index = Status::BOARD
             .iter()
-            .position(|status| *status == item.status)
+            .position(|status| *status == item.column())
             .unwrap_or(0);
         for key in keys {
             grouped

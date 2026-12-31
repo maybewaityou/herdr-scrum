@@ -91,7 +91,8 @@ From top to bottom, the columns have:
 
 An item that is returned from Review comes to the end of In Progress, because it counts from its
 return. A card moves by itself as soon as its state changes, and the selection stays on the same
-item. So the item that is being merged is always the first one in Review.
+item. While an agent waits for an answer from you, the card is in Blocked, [also from
+Review](working-with-agents.md#when-an-agent-waits-for-you-in-review). So the item that is being merged is always the first one in Review.
 
 `[` and `]` move an item in Backlog. In Ready they move one whose start failed among the others
 that are your turn, and one that is not queued among the others that are not. In In Progress,
@@ -227,7 +228,7 @@ an item that has waited for a day stand out. It counts from the last change of t
 or from the start of the checks, the review or the merge while one of them is under way. For
 an item that [waits to be merged](review-and-merge.md#one-merge-at-a-time) it counts from
 when it was accepted.
-It goes on by itself.
+While an agent waits for you, it says for how long. It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
 time is left out, and then the points. `diff: +1310 -366` becomes `diff: +1310-366`, then
@@ -552,4 +553,12 @@ workers. After you confirm, the card immediately shows `starting…`, `reviewing
 `returning…`, `finalizing…` or `messaging…`, before herdr has created the tab, booted
 the agent or delivered the message; a second such action for the same item is rejected
 while it runs. Quitting the board does not wait for them: a message that was being sent
-may have arrived without being in the item's history.
+may have arrived without being in the item's history. The planner is stopped, because nobody
+would read its answer.
+
+When its terminal is gone, the board quits by itself within seconds, in the same way: after
+you close the window, SSH loses the connection or the pane disappears. An open editor is told
+to end, and what it has written to the file of an item is saved or [kept](#your-editor) as
+usual. An editor that goes on, for example in a window of its own, keeps its file, and the
+next edit of the item goes on from there. The text of a form that is open in the editor stays
+in `herdr-scrum-text-….md` in the directory for temporary files.

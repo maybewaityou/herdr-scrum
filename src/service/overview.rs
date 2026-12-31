@@ -49,8 +49,8 @@ pub fn board_overview(
     });
     Ok(BoardOverview {
         sprint: sprint.transpose()?,
-        in_progress: store.count_items_in_status(board.id, Status::InProgress)?,
-        blocked: store.count_items_in_status(board.id, Status::Blocked)?,
+        in_progress: store.count_items_in_column(board.id, Status::InProgress)?,
+        blocked: store.count_items_in_column(board.id, Status::Blocked)?,
         your_turns: your_turns(store, &board, config)?,
         shared: store.shared_board(board.id)?,
         joined: None,

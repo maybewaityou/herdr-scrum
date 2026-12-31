@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use super::error::StoreError;
+use super::waiting::waits;
 use super::{Store, parse_rfc3339};
 use crate::domain::{CfdPoint, Sprint, SprintProgress, SprintSnapshot, Status};
 
@@ -236,14 +237,16 @@ impl Store {
         Ok(timings)
     }
 
-    /// Count non-archived items in one status (used for WIP warnings).
-    pub fn count_items_in_status(&self, board_id: i64, status: Status) -> Result<u32, StoreError> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM item
-             WHERE board_id = ?1 AND status = ?2 AND archived_at IS NULL",
-            params![board_id, status.as_str()],
-            |row| row.get(0),
-        )?;
+    /// Count the items in one [column](crate::domain::Item::column) of a board.
+    pub fn count_items_in_column(&self, board_id: i64, column: Status) -> Result<u32, StoreError> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT COUNT(*) FROM item i
+             WHERE i.board_id = ?1 AND i.archived_at IS NULL
+               AND ?2 = CASE WHEN i.status = 'review' AND i.id IN (SELECT item_id FROM ({}))
+                             THEN 'blocked' ELSE i.status END",
+            waits!()
+        ))?;
+        let count: i64 = stmt.query_row(params![board_id, column.as_str()], |row| row.get(0))?;
         Ok(count.max(0) as u32)
     }
 

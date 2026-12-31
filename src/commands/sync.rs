@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::cli::SyncArgs;
 use crate::commands::context::{Ctx, resolve_board};
 use crate::config::{Config, WorkspaceMode};
-use crate::domain::{Board, EventKind, Message, Status};
+use crate::domain::{AgentRole, Board, EventKind, Message, Status};
 use crate::herdr::{Agent, Herdr};
 use crate::output;
 use crate::service::auto_review::{self, Notice};
@@ -265,7 +265,7 @@ pub(super) fn review_warnings(
 ) -> Vec<Message> {
     changes
         .iter()
-        .filter(|change| change.to == Status::Review)
+        .filter(|change| change.to == Status::Review && change.waiting.is_none())
         .filter_map(|change| store.get_item(board.id, &change.key).ok().flatten())
         .filter_map(|item| {
             uncommitted_review_warning(board, &item, Status::Review, mode.for_item(&item))
@@ -522,8 +522,11 @@ fn capture_changed(store: &mut Store, board: &Board, changes: &[AgentSyncChange]
         return;
     }
     let herdr = Herdr::new();
-    // The output of an agent at another Machine cannot be read here.
-    for change in changes.iter().filter(|change| change.machine.is_none()) {
+    // The output of an agent at another Machine cannot be read here, and that of a Reviewer or
+    // Finalizer is not about the work.
+    let is_developer = |role: Option<AgentRole>| matches!(role, None | Some(AgentRole::Developer));
+    let changes = changes.iter().filter(|change| change.machine.is_none());
+    for change in changes.filter(|change| is_developer(change.waiting)) {
         let Ok(Some(item)) = store.get_item(board.id, &change.key) else {
             continue;
         };
@@ -559,10 +562,14 @@ pub(super) fn print_changes(changes: &AgentChanges, label: Option<&str>) {
     for change in &changes.items {
         let machine = change.machine.as_ref().map(|it| format!(" on {it}"));
         println!(
-            "{prefix}{}: {} -> {} (agent {}{}){}",
+            "{prefix}{}: {} -> {} ({} {}{}){}",
             change.key,
             change.from.label(),
             change.to.label(),
+            match change.waiting {
+                None | Some(AgentRole::Developer) => "agent",
+                Some(role) => role.as_str(),
+            },
             change.agent_status,
             machine.unwrap_or_default(),
             no_report_suffix(change)
@@ -588,7 +595,7 @@ pub(super) fn print_notices(notices: &[Notice], label: Option<&str>, json: bool)
 /// The sync only moves an item to Review when its agent stopped without a
 /// Completion Report; a reader must not take that for finished work.
 fn no_report_suffix(change: &AgentSyncChange) -> &'static str {
-    if change.to == Status::Review {
+    if change.to == Status::Review && change.waiting.is_none() {
         " · no Completion Report"
     } else {
         ""
