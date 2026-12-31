@@ -4721,39 +4721,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_done_card_shortens_its_cycle_time_before_leaving_it_out() {
-        let cases: [(Locale, &str, &str, &[(u16, &str)]); 2] = [
-            (
-                Locale::En,
-                "1h8m",
-                "1h",
-                &[
-                    (29, "  S-5 ✓ ⛓ ◎  13pt · P1 · 1h8m"),
-                    (24, "  S-5 ✓ ⛓ ◎ 13pt·P1·1h8m"),
-                    (22, "  S-5 ✓ ⛓ ◎ 13·P1·1h8m"),
-                    (20, "  S-5 ✓ ⛓ ◎ 13·P1·1h"),
-                    (19, "  S-5 ✓ ⛓ ◎ 13pt·P1"),
-                    (17, "  S-5 ✓ ⛓ ◎ 13·P1"),
-                    (14, "  S-5 ✓ ⛓ ◎ P1"),
-                ],
-            ),
-            (
-                Locale::Zh,
-                "1小时8分钟",
-                "1小时",
-                &[
-                    (35, "  S-5 ✓ ⛓ ◎  13点 · P1 · 1小时8分钟"),
-                    (30, "  S-5 ✓ ⛓ ◎ 13点·P1·1小时8分钟"),
-                    (28, "  S-5 ✓ ⛓ ◎ 13·P1·1小时8分钟"),
-                    (25, "  S-5 ✓ ⛓ ◎ 13点·P1·1小时"),
-                    (23, "  S-5 ✓ ⛓ ◎ 13·P1·1小时"),
-                    (22, "  S-5 ✓ ⛓ ◎  13点 · P1"),
-                    (19, "  S-5 ✓ ⛓ ◎ 13点·P1"),
-                    (17, "  S-5 ✓ ⛓ ◎ 13·P1"),
-                    (14, "  S-5 ✓ ⛓ ◎ P1"),
-                ],
-            ),
-        ];
-        for (locale, full, short, texts) in cases {
+        let check = |locale: Locale, full: &str, short: &str, texts: &[(u16, &str)]| {
             TEST_LOCALE.set(Some(locale));
             let [mut view, without] = [(); 2].map(|()| {
                 let mut view = two_cards();
@@ -4774,7 +4742,37 @@ pub(super) mod tests {
                     assert_eq!(text, heading(&without, width), "{width}");
                 }
             }
-        }
+        };
+        check(
+            Locale::En,
+            "1h8m",
+            "1h",
+            &[
+                (29, "  S-5 ✓ ⛓ ◎  13pt · P1 · 1h8m"),
+                (24, "  S-5 ✓ ⛓ ◎ 13pt·P1·1h8m"),
+                (22, "  S-5 ✓ ⛓ ◎ 13·P1·1h8m"),
+                (20, "  S-5 ✓ ⛓ ◎ 13·P1·1h"),
+                (19, "  S-5 ✓ ⛓ ◎ 13pt·P1"),
+                (17, "  S-5 ✓ ⛓ ◎ 13·P1"),
+                (14, "  S-5 ✓ ⛓ ◎ P1"),
+            ],
+        );
+        check(
+            Locale::Zh,
+            "1小时8分钟",
+            "1小时",
+            &[
+                (35, "  S-5 ✓ ⛓ ◎  13点 · P1 · 1小时8分钟"),
+                (30, "  S-5 ✓ ⛓ ◎ 13点·P1·1小时8分钟"),
+                (28, "  S-5 ✓ ⛓ ◎ 13·P1·1小时8分钟"),
+                (25, "  S-5 ✓ ⛓ ◎ 13点·P1·1小时"),
+                (23, "  S-5 ✓ ⛓ ◎ 13·P1·1小时"),
+                (22, "  S-5 ✓ ⛓ ◎  13点 · P1"),
+                (19, "  S-5 ✓ ⛓ ◎ 13点·P1"),
+                (17, "  S-5 ✓ ⛓ ◎ 13·P1"),
+                (14, "  S-5 ✓ ⛓ ◎ P1"),
+            ],
+        );
     }
 
     #[test]
