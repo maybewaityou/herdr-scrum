@@ -18,6 +18,7 @@ use crate::output;
 use crate::service::away::{ItemThere, SendAway, call_back, send_away};
 use crate::service::deliver_prompts;
 use crate::service::finished_elsewhere::{self, CleanedUp, Kept};
+use crate::service::focus_requests;
 use crate::service::hub::{self, HubStatus, NotStopped};
 use crate::service::joined_boards::JoinedStatus;
 use crate::service::live_connection::{self, End, LiveState, LiveStatus};
@@ -50,6 +51,7 @@ pub fn run(args: HubArgs) -> anyhow::Result<()> {
         HubCommand::Rework(args) => rework(&args),
         HubCommand::Run => stay_connected(),
         HubCommand::Deliver(args) => deliver_prompts(&mut open()?, args.item),
+        HubCommand::ShowAgent => focus_requests::show(&mut open()?),
     }
 }
 
