@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
+use crate::terminal;
+
 // These have the names of the standard library's macros, and are used instead of those in
 // every module that comes after this one in `main.rs`.
 macro_rules! print {
@@ -116,7 +118,7 @@ impl Stream {
             Self::Stderr => "stderr",
         };
         match self.loss().get() {
-            Some(error) if error.kind() != ErrorKind::BrokenPipe => {
+            Some(error) if error.kind() != ErrorKind::BrokenPipe && !terminal::is_gone() => {
                 Err(error).with_context(|| format!("could not write to {name}"))
             }
             _ => Ok(()),

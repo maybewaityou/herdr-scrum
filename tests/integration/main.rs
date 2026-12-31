@@ -46,6 +46,7 @@ mod late_base_branch;
 mod leaving;
 mod live_board;
 mod live_connection;
+mod lost_terminal;
 mod machine_choice;
 mod machines;
 mod merge_queue;
@@ -94,6 +95,7 @@ mod unread_output;
 mod unsaved;
 mod version;
 mod waiting_at_start;
+mod waits_in_review;
 mod watch;
 
 #[path = "../../src/test_dispatch.rs"]

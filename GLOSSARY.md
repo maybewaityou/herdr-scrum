@@ -120,7 +120,7 @@ What somebody has done on an item before it is started again: the commits on its
 _Avoid_: Progress, partial work, checkpoint, WIP
 
 **Your Turn**:
-When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, its **Reviewer** or **Finalizer** is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance**, the merge or a start from the **Start Queue** could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
+When an item cannot go on until the human acts: it waits to be accepted, its agent is stuck or has stopped, one of its agents is **Waiting for Approval**, or **Automatic Review**, **Automatic Acceptance**, the merge or a start from the **Start Queue** could not finish. What the human did themselves, such as blocking the item, does not make it their turn. The human is notified of each such event once; the board counts the items for as long as they wait.
 _Avoid_: Attention needed, alert, action required
 
 ### Machines
@@ -174,7 +174,7 @@ A **Board** that the human has chosen to show on other **Machines**. Any other b
 _Avoid_: Remote board, team board, public board
 
 **Board Copy**:
-A **Shared Board** as it was at one moment, which its **Main Machine** signs and gives to the **Hub** so that the other **Machines** can show it. Nothing in it can be changed. The interface just says copy. In Chinese it is 副本.
+A **Shared Board** as it was at one moment, which its **Main Machine** signs and gives to the **Hub** so that the other **Machines** can show it. Nothing in it can be changed. As long as one of them looks at the board and nothing changes, the **Main Machine** confirms that its last copy is still the newest. The interface just says copy. In Chinese it is 副本, and to confirm is 确认.
 _Avoid_: Snapshot, replica, mirror
 
 **Replaced Copy**:
@@ -232,7 +232,7 @@ A blocker someone declared on an item, with a reason, that stops its progress un
 _Avoid_: Blocked by human
 
 **Waiting for Approval**:
-The state of a **Developer Agent**, **Reviewer** or **Finalizer** halted at an approval or question prompt, unable to continue until a human answers it.
+The state of a **Developer Agent**, **Reviewer** or **Finalizer** halted at an approval or question prompt, unable to continue until a human answers it. The item is in the Blocked column for that long, and then where it was. In Review only its column changes and not its status, so nothing about its **Review Stages** is lost.
 _Avoid_: Blocked by agent, agent blocked
 
 **Background Timer**:

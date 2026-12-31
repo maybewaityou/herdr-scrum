@@ -38,5 +38,5 @@ TUI 中按 `W` 打开泳道图:行为泳道、列为六种状态,格子内是该
 
 ## 停留时长与障碍
 
-- **WIP 老化**:`report aging [--hours 48] [--stale]` 按在当前状态停留的时长列出 In Progress、Blocked 与 Review 中的工作项。
+- **WIP 老化**:`report aging [--hours 48] [--stale]` 按在当前状态停留的时长列出 In Progress、Blocked 与 Review 中的工作项。Agent [在 Review 里等你](working-with-agents.zh-CN.md#agent-在-review-里等你)的工作项在这里算 Blocked,从它开始等的时候算起;在下面的障碍日志里也算一次阻塞。
 - **障碍日志**:`report impediments [--sprint NAME]` 把每次阻塞与解除配对:原因、由谁提出(人/Agent)、持续时长与解决说明。`standup` 会显示每个未解除阻塞的原因与时长,`retro write` 会增加本冲刺的 *Impediments* 小节。

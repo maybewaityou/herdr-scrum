@@ -424,7 +424,7 @@ fn current(args: SprintCurrentArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     let mut counts: HashMap<Status, usize> = HashMap::new();
     for item in &items {
-        *counts.entry(item.status).or_default() += 1;
+        *counts.entry(item.column()).or_default() += 1;
     }
     let summary = Status::BOARD
         .iter()

@@ -646,7 +646,13 @@ fn a_rework_notices_an_agent_that_starts_before_the_prompt_returns() {
         let rework = ["item", "rework", "S-1", "no tests"].map(String::from);
         let rework = board.pause_at("agent prompt", &mut board.command(&rework));
         board.agent_changes_to(started_as);
-        assert_eq!(board.status(), "review");
+        // It is not back in progress yet, but an agent that waits is shown at once.
+        let shown = if started_as == "blocked" {
+            "blocked"
+        } else {
+            "review"
+        };
+        assert_eq!(board.status(), shown);
         rework.finish();
         assert_eq!(board.status(), status);
 

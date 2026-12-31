@@ -7,7 +7,7 @@ use crate::cli::{RetroActionsArgs, RetroAddActionArgs, RetroArgs, RetroCommand, 
 use crate::commands::context::{Ctx, look_up_board, look_up_own_board, resolve_board};
 use crate::commands::item::read_text_file;
 use crate::config::{Config, unsaved_dir};
-use crate::domain::{Board, Sprint};
+use crate::domain::{Board, ShownItem, Sprint};
 use crate::output;
 use crate::service::retro::{
     NewAction, RetroNotes, action_origin, add_action, build_retro, draft_system_prompt,
@@ -59,7 +59,10 @@ fn actions(args: RetroActionsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         items.retain(is_open);
     }
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&items)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&items.iter().map(ShownItem).collect::<Vec<_>>())?
+        );
         return Ok(());
     }
     if items.is_empty() {
@@ -70,7 +73,7 @@ fn actions(args: RetroActionsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         println!(
             "{:<6} {:<12} {} {}",
             item.key,
-            item.status.label(),
+            item.column().label(),
             padded(action_origin(item).unwrap_or("-"), 20),
             item.title
         );
