@@ -16,7 +16,7 @@ use crate::test_hub::Fault;
 use crate::watch::Home;
 
 /// The board itself works in the main checkout. Whatever is approved is merged.
-const AUTOMATIC: &str = "[boards.demo]\nworkspace_mode = \"shared\"\n\
+pub const AUTOMATIC: &str = "[boards.demo]\nworkspace_mode = \"shared\"\n\
                          [review]\nauto = true\nauto_done = true\n\
                          [finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
 /// Where `mini` keeps the commits that `mac` has sent for S-1.
@@ -38,7 +38,7 @@ impl Machines {
 
     /// `mini` has S-1, and its agent has reported `file`, which is in Review on `mac` now.
     /// Returns the commit.
-    fn in_review(config: &str, file: &str) -> (Self, String) {
+    pub fn in_review(config: &str, file: &str) -> (Self, String) {
         let machines = Self::with_agent(config);
         let commit = machines.commit(1, file);
         machines.reported(&commit);
@@ -46,7 +46,7 @@ impl Machines {
     }
 
     /// The agent reports, and `mac` takes `commit` in.
-    fn reported(&self, commit: &str) {
+    pub fn reported(&self, commit: &str) {
         succeeded(self.report(1));
         self.pass_on();
         let take_in = self.take_ins().pop().expect("a tab that takes it in");
@@ -59,29 +59,29 @@ impl Machines {
     }
 
     /// Herdr on `mini` lists the agent that has done the work, and nobody else.
-    fn agent_is(&self, status: &str) {
+    pub fn agent_is(&self, status: &str) {
         list_agent(&log(&self.mini), AGENT, PANE, status);
     }
 
-    fn agent_has_exited(&self) {
+    pub fn agent_has_exited(&self) {
         list_agents(&log(&self.mini), &[]);
     }
 
     /// Return S-1 as the human does. Returns what the command says.
-    fn return_it(&self, reason: &str) -> String {
+    pub fn return_it(&self, reason: &str) -> String {
         let said = self.mac.ok(&["item", "rework", "S-1", reason]);
         assert_eq!(status(&self.mac, 1), "in_progress");
         said
     }
 
     /// `mini` hears of a Rework and does what it can about it.
-    fn mini_takes_it_up(&self) {
+    pub fn mini_takes_it_up(&self) {
         succeeded(self.mac.tick());
         succeeded(self.mini.tick());
         self.mini_is_done_with_it();
     }
 
-    fn mini_is_done_with_it(&self) {
+    pub fn mini_is_done_with_it(&self) {
         wait_until("mini has dealt with the rework", || {
             let rework = "SELECT count(*) FROM received_dispatch WHERE rework IS NOT NULL";
             let rework = database(&self.mini).query_row(rework, [], |row| row.get::<_, i64>(0));
@@ -89,15 +89,42 @@ impl Machines {
         });
     }
 
+    /// Somebody commits `file` on `main` of `mac`, and the Finalizer of S-1 finds that the work
+    /// does not fit to that. Returns the commit.
+    pub fn merge_fails(&self, file: &str) -> String {
+        let mac = &self.mac;
+        let main = self.commit_on_mac(&mac.path("demo"), file);
+        decide(mac, "approved", "fine");
+        let token = token_for(mac, "item finalize finish");
+        let fail = ["item", "finalize", "fail", "S-1", "--needs-rework"];
+        let note = format!("it does not fit to {file}");
+        let note = ["--note", &note, "--token", &token];
+        mac.ok(&[&fail[..], &note[..]].concat());
+        run_last_tab(mac);
+        assert_eq!(status(mac, 1), "in_progress");
+        main
+    }
+
+    /// `mini` hears of a Rework that needs commits which are not there, and says so.
+    pub fn mini_waits(&self) {
+        succeeded(self.mini.tick());
+        wait_until("mini has seen that commits are lacking", || {
+            let waits = "SELECT count(*) FROM received_dispatch WHERE rework_lacks IS NOT NULL";
+            let waits = database(&self.mini).query_row(waits, [], |row| row.get::<_, i64>(0));
+            waits.expect("read") == 1
+        });
+        succeeded(self.mini.tick());
+    }
+
     /// What agents on `mini` were told so far, all of it.
-    fn told_there(&self, name: &str) -> Vec<String> {
+    pub fn told_there(&self, name: &str) -> Vec<String> {
         let log = fs::read_to_string(log(&self.mini)).unwrap_or_default();
         let start = format!("agent prompt {name} ");
         let told = log.split(&start).skip(1);
         told.map(str::to_string).collect()
     }
 
-    fn started_there(&self) -> Vec<String> {
+    pub fn started_there(&self) -> Vec<String> {
         let log = fs::read_to_string(log(&self.mini)).unwrap_or_default();
         let started = log.lines().filter_map(|it| it.strip_prefix("agent start "));
         started
@@ -106,7 +133,7 @@ impl Machines {
     }
 
     /// The commit on the branch of S-1 on `mini`.
-    fn on_mini(&self) -> String {
+    pub fn on_mini(&self) -> String {
         git(&self.worktree(1), &["rev-parse", "HEAD"])
     }
 
@@ -129,7 +156,7 @@ impl Machines {
     }
 
     /// The Rework has failed on `mini`, and the item is as if it had never been returned.
-    fn is_the_humans_turn(&self, why: &str) {
+    pub fn is_the_humans_turn(&self, why: &str) {
         let shown = show(&self.mac, 1);
         assert_eq!(shown["item"]["status"], "review", "{shown}");
         let failed = events(&self.mac, 1, "dispatch_failed");
@@ -148,7 +175,7 @@ impl Machines {
     }
 
     /// The last message of this kind, whoever has sent it.
-    fn last(&self, kind: &str) -> Value {
+    pub fn last(&self, kind: &str) -> Value {
         let messages = self.hub.messages().into_iter().rev();
         let last = { messages }.find(|message| message.kind == kind);
         let last = last.unwrap_or_else(|| panic!("no {kind}"));
@@ -156,7 +183,7 @@ impl Machines {
     }
 
     /// Commit a file on `main` of `mac`, as somebody does who works on something else.
-    fn commit_on_mac(&self, at: &Path, file: &str) -> String {
+    pub fn commit_on_mac(&self, at: &Path, file: &str) -> String {
         fs::write(at.join(file), "from mac\n").expect("write");
         git_run(at, &["add", "."]);
         git_run(at, &["commit", "-q", "-m", file]);
@@ -177,7 +204,7 @@ fn log(home: &Home) -> std::path::PathBuf {
     home.path("herdr.log")
 }
 
-fn is_ancestor(repo: &Path, commit: &str, of: &str) -> bool {
+pub fn is_ancestor(repo: &Path, commit: &str, of: &str) -> bool {
     let mut is = with_git("git");
     is.current_dir(repo);
     is.args(["merge-base", "--is-ancestor", commit, of]);
@@ -185,7 +212,7 @@ fn is_ancestor(repo: &Path, commit: &str, of: &str) -> bool {
 }
 
 /// The token in the newest brief that has this `command`.
-fn token_for(home: &Home, command: &str) -> String {
+pub fn token_for(home: &Home, command: &str) -> String {
     let told = fs::read_to_string(log(home)).expect("the log");
     let lines = told.lines().rev().filter(|line| line.contains(command));
     let token = { lines }.find_map(|line| line.split_once("--token "));
@@ -194,7 +221,7 @@ fn token_for(home: &Home, command: &str) -> String {
 }
 
 /// A Reviewer comes to this `verdict` about S-1.
-fn decide(mac: &Home, verdict: &str, note: &str) {
+pub fn decide(mac: &Home, verdict: &str, note: &str) {
     run_last_tab(mac);
     let token = token_for(mac, "item review finish");
     let docs = r#"[{"text": "docs are up to date", "met": true}]"#;
@@ -350,25 +377,17 @@ fn whoever_returns_an_item_the_machine_that_has_it_goes_on_with_it() {
     let third = machines.commit(1, "tests");
     machines.reported(&third);
 
-    // Somebody has changed the same on `main` since.
-    let main = machines.commit_on_mac(&mac.path("demo"), "other");
-    decide(mac, "approved", "fine");
-    let token = token_for(mac, "item finalize finish");
-    let fail = ["item", "finalize", "fail", "S-1", "--needs-rework"];
-    let note = ["--note", "it does not fit to other", "--token", &token];
-    mac.ok(&[&fail[..], &note[..]].concat());
-    run_last_tab(mac);
-    assert_eq!(status(mac, 1), "in_progress");
+    // Somebody has changed the same on `main` since. The Base Branch only goes to those that have
+    // joined the board, so `mini` has to say that it lacks something.
+    let main = machines.merge_fails("other");
+    succeeded(mac.tick());
+    machines.mini_waits();
     machines.mini_takes_it_up();
     assert_eq!(machines.last("rework")["by"], "merge");
     let brief = machines.told_there(machines.started_there().last().expect("an agent"));
     let brief = brief.last().expect("a brief");
     assert!(brief.contains("it does not fit to other"), "{brief}");
     assert!(brief.contains("`hub/main`"), "{brief}");
-    // The Base Branch comes with a message of its own, which has its own tests.
-    let from = text(&mac.path("demo")).to_string();
-    let fetch = ["fetch", "-q", &from, "main:refs/remotes/hub/main"];
-    git_run(&machines.mini.path("demo"), &fetch);
     git_run(
         &machines.worktree(1),
         &["merge", "-q", "--no-edit", "hub/main"],

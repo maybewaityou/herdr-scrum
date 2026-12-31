@@ -636,6 +636,10 @@ On the main machine:
   check ran, and is missing if that was this computer. What has passed there on the commit is not run
   again. `check_failure` of a check that failed there has the `machine` as well, and
   `exit_code` is `null`.
+- After a failed merge, the agent there gets the Rework once the newest Base Branch commits are
+  there. If they do not get there after a second attempt, the item is in Review again and the
+  event `dispatch_failed` says why; it does not begin later by itself, so it has to be returned
+  once more.
 - After a Rework, the branch goes to the commits of the new report, also if the agent has
   rewritten the earlier ones. While the worktree has uncommitted changes, `problem` says so and
   nothing moves.

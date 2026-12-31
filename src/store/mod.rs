@@ -4,7 +4,7 @@ pub mod sqlite;
 pub use sqlite::{
     AgentStateUpdate, AgentSyncChange, ArrivedProgress, DueProgress, EntryVerdicts, FirstStep,
     HandOver, Handling, IncomingReport, ItemDependency, ItemEdit, ItemElsewhere, ItemFilter,
-    ItemHere, ItemTiming, KnownProgress, NewAgentLink, NewFinalize, NewJoin, NewMerge,
+    ItemHere, ItemTiming, KnownProgress, LastRework, NewAgentLink, NewFinalize, NewJoin, NewMerge,
     NewQueuedStart, NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere, OpenRework,
     ProgressElsewhere, REVIEW_SETTLE_GRACE_SECS, ReceivedPrompt, ReceivedRework, RecordedAgent,
     RecordedReport, ReorderTarget, RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit,

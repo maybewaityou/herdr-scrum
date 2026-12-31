@@ -1340,6 +1340,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - Under `[keys]`, an action can have the key of another one that you move to a different key, as
   with `new_item = "e"` and `edit = "x"`, and two actions can change places. That only worked for
   some actions, and never for two that change places.
+- When an item that was done on another machine is returned because its merge has failed, the
+  agent there gets the reason only once it can merge the newest Base Branch. Until now it could
+  get it before those commits were there. It then merged the old ones, and the next merge failed
+  for the same reason. If the commits do not get there, the item is in Review again and you are
+  told why. Both machines need this version for that; with an older one it is as before. The
+  database moves to schema v60 to record what a Rework waits for.
 
 ## [0.3.0] - 2026-12-26
 
