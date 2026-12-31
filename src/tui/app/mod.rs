@@ -395,7 +395,11 @@ impl App {
     /// Take over where the runs of this board are in the Check Queue now, and return whether
     /// that has changed. The database does not tell when a run before them was killed.
     fn follow_check_queue(&mut self) -> bool {
-        // A copy of another Machine's board does not say, and here nobody runs its checks.
+        // A copy of another Machine's board has what that has written down, and here nobody runs its
+        // checks.
+        if self.store.is_copy() {
+            return false;
+        }
         let Ok(queue) = CheckQueue::read(&self.store, &self.config) else {
             return false;
         };
@@ -988,7 +992,7 @@ mod tests {
     use crate::herdr::client::TEST_READ_TIMEOUT;
     use crate::service::{MoveOptions, install_plugin, move_one};
     use crate::store::Store;
-    use crate::test_script::write_script;
+    use crate::test_script::{for_at_most, while_test_runs, write_script};
     use crate::tui::app::keymap::KeyAction;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::SprintView;
@@ -1903,11 +1907,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         // Herdr answers the call that follows the last read of the items only
         // once the other connection has written.
-        let script = r#"cd "$(dirname "$0")"
+        let script = format!(
+            r#"cd "$(dirname "$0")"
             case "$*" in *report-metadata*) [ -e hold ] || exit 0;; *) exit 0;; esac
             touch waiting
-            while [ -e hold ]; do sleep 0.01; done"#;
-        let (mut app, path) = app_on_disk(dir.path(), script);
+            while [ -e hold ] && {test_runs}; do sleep 0.01; done"#,
+            test_runs = while_test_runs(dir.path()),
+        );
+        let (mut app, path) = app_on_disk(dir.path(), &script);
         app.store
             .create_item(app.board.id, &sample_new_item("own"), None)
             .expect("item");
@@ -1950,21 +1957,26 @@ mod tests {
     /// An app that runs an installed plugin, and a Herdr without agents that lists
     /// the plugin as [`install`] left it. Files in `dir` change how Herdr answers.
     fn app_with_a_plugin(dir: &Path) -> App {
-        let script = r#"cd "$(dirname "$0")"
+        let slow = for_at_most(30, dir);
+        let script = format!(
+            r#"cd "$(dirname "$0")"
             case "$*" in
                 "agent list")
                     touch agents-asked
-                    [ -e agents-hang ] && exec sleep 30
+                    [ -e agents-hang ] && {{ {slow}; exit 0; }}
                     [ -e agents-fail ] && exit 1
-                    while [ -e together ] && [ ! -e plugin-asked ]; do sleep 0.01; done
-                    echo '{"result":{"agents":[]}}';;
+                    while [ -e together ] && [ ! -e plugin-asked ] && {test_runs}; do sleep 0.01; done
+                    echo '{{"result":{{"agents":[]}}}}';;
                 "plugin list"*)
                     touch plugin-asked
-                    [ -e plugin-hangs ] && exec sleep 30
-                    while [ -e together ] && [ ! -e agents-asked ]; do sleep 0.01; done
+                    [ -e plugin-hangs ] && {{ {slow}; exit 0; }}
+                    while [ -e together ] && [ ! -e agents-asked ] && {test_runs}; do sleep 0.01; done
                     cat plugins.json;;
-            esac"#;
-        let (mut app, _) = app_on_disk(dir, script);
+            esac"#,
+            test_runs = while_test_runs(dir),
+            slow = slow,
+        );
+        let (mut app, _) = app_on_disk(dir, &script);
         app.running_build = Some(install(dir, "7-0", "one"));
         std::fs::remove_file(dir.join("agents-asked")).expect("asked before");
         app

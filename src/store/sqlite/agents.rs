@@ -80,6 +80,11 @@ pub(super) const LINK_SERVER: &str = "(SELECT json_extract(e.payload_json, '$.he
                             WHERE e.item_id = i.id AND e.kind IN ('created', 'started', 'linked')
                             ORDER BY e.id DESC LIMIT 1)";
 
+/// SQL: the event that has linked the item `i` to its agent, by which one link can be told from
+/// the next.
+pub(super) const LINK: &str = "(SELECT MAX(e.id) FROM item_event e
+                            WHERE e.item_id = i.id AND e.kind IN ('created', 'started', 'linked'))";
+
 /// The Herdr server that this process asks and starts agents on, also when it runs
 /// outside Herdr.
 pub(super) fn this_server() -> String {

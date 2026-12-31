@@ -56,6 +56,7 @@ mod saved_progress;
 mod sent_progress;
 mod sessions;
 mod shared_boards;
+mod shown_agents;
 mod sprint_close;
 mod sprint_plan;
 mod sprints;
@@ -122,6 +123,8 @@ pub struct Store {
     conn: Connection,
     path: Option<PathBuf>,
     copies: copy::Remembered,
+    /// See [`Self::is_copy`].
+    is_copy: bool,
 }
 
 fn parse_rfc3339(value: &str) -> Option<Timestamp> {
@@ -222,6 +225,7 @@ impl Store {
             conn,
             path: Some(path),
             copies: copy::Remembered::default(),
+            is_copy: false,
         }))
     }
 
@@ -243,7 +247,14 @@ impl Store {
             conn,
             path,
             copies: copy::Remembered::default(),
+            is_copy: false,
         })
+    }
+
+    /// Whether this is a copy of the board of another Machine. That one has written down what only
+    /// its Herdr and its processes know, and those of this computer say nothing about the board.
+    pub fn is_copy(&self) -> bool {
+        self.is_copy
     }
 
     /// Open a write transaction that takes the write lock up front.

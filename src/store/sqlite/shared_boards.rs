@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::error::StoreError;
 use super::machine_choice::stay_here;
 use super::messages::forget_messages;
+use super::shown_agents::forget_seen_agents;
 use super::{Store, parse_rfc3339};
 use crate::domain::{Failure, SharedBoard};
 
@@ -62,8 +63,13 @@ impl Store {
     /// it can arrive any more.
     pub fn share_board(&mut self, board_id: i64, hub_id: &str) -> Result<(), StoreError> {
         let tx = self.write_tx()?;
-        if let Some(before) = shared_board(&tx, board_id)?.filter(|it| it.hub_id != hub_id) {
-            forget_messages(&tx, Some(&before.hub_id))?;
+        match shared_board(&tx, board_id)? {
+            Some(before) if before.hub_id != hub_id => {
+                forget_messages(&tx, Some(&before.hub_id))?;
+            }
+            Some(_) => {}
+            // Nobody has looked after them since it was shared last.
+            None => forget_seen_agents(&tx, board_id)?,
         }
         tx.execute(
             "INSERT INTO shared_board (board_id, hub_board_id) VALUES (?1, ?2)

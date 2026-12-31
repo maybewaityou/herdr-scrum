@@ -159,16 +159,16 @@ darker. With the theme `mono`, in GNU Screen, and in a terminal that does not sa
 or `TERM` that it shows all colours, it only has two steps, and the bar uses colours of the
 terminal's palette, so that the light can be seen with 256 or 16 colours too.
 
-The light goes by what the card says. It moves while the agent is `working`, and while the checks,
-the review or the merge are under way or being started. It does not move
+The light goes by what the card says, also on the board of [another
+machine](machines.md#open-a-board-on-another-machine). It moves while the agent is `working`, and
+while the checks, the review or the merge are under way or being started. It does not move
 
 - while the item waits in the start, check or merge queue, also if it is [prepared
   ahead](review-and-merge.md#prepare-the-next-merge-ahead) there,
 - while the card says that the agent or something else waits for you,
 - when the agent has stopped or is gone, or nobody knows how it is,
 - when the machine where the agent works is [offline](machines.md#while-a-machine-is-offline), and
-- on the board of [another machine](machines.md#open-a-board-on-another-machine), when no new copies
-  of it come in.
+- on the board of another machine, when no new copies of it come in.
 
 The board is drawn ten times a second for this, but only while such a bar is on the screen and no
 overlay covers it. `[ui] animations = false` turns the light off as well.
@@ -196,9 +196,10 @@ overlay.
 
 The marks are `✓` for a marked item, `⛓` for one that waits for unfinished items, `◎` for one
 that serves the Sprint Goal, `↩` for one that was returned for Rework, and for the
-[difficulty](commands.md#difficulty) `▽` easy, `△` medium and `▲` hard. An item whose difficulty nobody has said has none of these three. The
+[difficulty](commands.md#difficulty) `▽` easy, `◐` medium and `▲` hard. An item whose
+difficulty nobody has said has none of these three. The
 details, the form for a new item and the preview of a sprint plan have the word next to the
-mark, such as `△ medium`. `?` explains all marks of the cards, also those of the machines and
+mark, such as `◐ medium`. `?` explains all marks of the cards, also those of the machines and
 the agents.
 
 Before the title stands the [kind](commands.md#kind) of the item: `feature`, `fix`, `infra`,

@@ -416,6 +416,46 @@ fn it_does_not_move_on_a_copy_that_is_not_updated() {
     );
 }
 
+/// The copy says how it is, and the card says the same as there.
+#[test]
+fn it_moves_on_a_copy_for_the_agents_of_the_main_machine() {
+    let joined = |agent: &str| {
+        let mut view = with_agent(Status::InProgress, agent);
+        show_joined(&mut view, "mac");
+        // Its age would change in the header.
+        view.joined.as_mut().expect("joined").made_at = None;
+        view.hub = view.joined.as_ref().expect("joined").hub.clone();
+        view
+    };
+    for agent in ["working", AGENT_CHECKING] {
+        assert!(moves(joined(agent)), "{agent}");
+        // The human has chosen that Machine for it.
+        let mut view = joined(agent);
+        view.items[0].machine = Some("mac".to_string());
+        assert!(moves(view), "{agent}, on mac");
+
+        let mut view = joined(agent);
+        view.joined.as_mut().expect("joined").live.state = LiveState::Disconnected;
+        assert!(!moves(view), "{agent}, disconnected");
+        let mut view = joined(agent);
+        let seen = view.now - SignedDuration::from_mins(5);
+        let hub = view.joined.as_mut().expect("joined").hub.as_mut();
+        let mac = &mut hub.expect("a hub").machines[0];
+        (mac.online, mac.last_seen_at) = (false, Some(seen));
+        assert!(!moves(view), "{agent}, the main machine is offline");
+    }
+    for agent in [AGENT_QUEUED, "blocked", "idle", "done", "unknown"] {
+        assert!(!moves(joined(agent)), "{agent}");
+    }
+    let mut exited = joined("working");
+    exited.agent_status.clear();
+    assert!(!moves(exited), "it has exited");
+    // It waits for its checks itself, and these wait for their turn.
+    let mut view = joined("working");
+    view.checks.insert(1, checks(CheckState::Pending, Some(2)));
+    assert!(!moves(view), "check queue");
+}
+
 #[test]
 fn it_does_not_move_without_animations() {
     let mut view = working();

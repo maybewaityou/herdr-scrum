@@ -95,7 +95,7 @@ fn a_card_follows_an_item_from_its_first_step_through_review() {
 /// The colours that `output` has for `symbol`, such as `38;5;215` for one of the terminal's palette
 /// and `38;2;255;166;87` for one that is given as RGB. The cells of a frame that have the same
 /// colour as the one before do not name it again.
-fn colors_of(symbol: char, output: &str) -> BTreeSet<String> {
+pub fn colors_of(symbol: char, output: &str) -> BTreeSet<String> {
     let mut color = String::new();
     let mut colors = BTreeSet::new();
     // What comes before the first sequence is the rest of another one.

@@ -27,7 +27,7 @@ items = [{ text = "tests pass", check = "echo test >> ../ran" }]
 /// A check that goes on while `hold` exists.
 const HELD: &str = r#"
 [dod]
-items = [{ text = "tests pass", check = "echo test >> ../ran; while test -f ../hold; do sleep 0.02; done" }]
+items = [{ text = "tests pass", check = "echo test >> ../ran; while test -f ../hold && kill -0 \"$(cat ../hold)\" 2>/dev/null; do sleep 0.02; done" }]
 "#;
 /// Long enough for everything that is given time to settle.
 const SETTLED: u32 = 60;
@@ -369,7 +369,7 @@ const NEXT: [Step; 5] = [
         config: &[AUTO, HELD],
         prepare: |board| {
             let hold = board.temp.path().join("hold");
-            fs::write(&hold, "").expect("hold the check");
+            fs::write(&hold, std::process::id().to_string()).expect("hold the check");
             let mut checks = Session::work(board).here(board.command(&["item", "check", "S-1"]));
             let checks = checks.stdout(Stdio::null()).stderr(Stdio::null());
             let mut checks = checks.spawn().expect("item check");

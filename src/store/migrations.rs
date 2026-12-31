@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 67;
+pub const SCHEMA_VERSION: i64 = 68;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -407,6 +407,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         add_columns(conn, SCHEMA_V67_COLUMNS)?;
         conn.execute_batch(SCHEMA_V67)?;
         conn.pragma_update(None, "user_version", 67)?;
+    }
+
+    if version < 68 {
+        add_columns(conn, SCHEMA_V68_COLUMNS)?;
+        conn.execute_batch(SCHEMA_V68)?;
+        conn.pragma_update(None, "user_version", 68)?;
     }
 
     Ok(())
@@ -1883,3 +1889,36 @@ const SCHEMA_V67_COLUMNS: &[(&str, &str, &str)] = &[(
 const SCHEMA_V67: &str = "
 CREATE INDEX IF NOT EXISTS idx_finalizer_test_review ON finalizer_test(review_id);
 ";
+
+/// v68 (M18) has the copies of a board say how the agents on its Main Machine are.
+///
+/// `seen_agent` is how each one was when a sync last looked, by the session that it is in.
+/// `shown_agent` is what the copies say, since `at`, when `last_event` was the last one in the
+/// history of the item. In both, `link` is the event that has linked the item to the agent, and
+/// what they say only counts for that link. `status` is in the words of Herdr, or `gone`.
+///
+/// `item_check.shown_ahead` is what the copies say about the place of a round in the Check Queue,
+/// and `shown_ahead_at` since when. It only counts while the round waits.
+///
+/// It is about agents and processes that are there now, so it is not backed up or restored. The
+/// copies have all of it but `seen_agent`, which changes more often than they are to be sent.
+const SCHEMA_V68_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_check", "shown_ahead", "INTEGER"),
+    ("item_check", "shown_ahead_at", "TEXT"),
+];
+
+const SCHEMA_V68: &str = r#"
+CREATE TABLE IF NOT EXISTS seen_agent (
+  item_id INTEGER PRIMARY KEY REFERENCES item(id),
+  link INTEGER,
+  herdr_socket TEXT NOT NULL,
+  status TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shown_agent (
+  item_id INTEGER PRIMARY KEY REFERENCES item(id),
+  link INTEGER,
+  status TEXT NOT NULL,
+  at TEXT NOT NULL,
+  last_event INTEGER NOT NULL
+);
+"#;

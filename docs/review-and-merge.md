@@ -478,9 +478,12 @@ item is prepared ahead.
   `prepared ahead · waits until S-1 is merged`. In `--json` the round stays `queued`, and
   `prepared_ahead` has the `state` (`starting`, `preparing`, `ready` or `failed`), the `agent`,
   and in `after` the item that is merged first.
-- The first item may fail, be cancelled or be returned, or the Base Branch may get other
-  commits. Then what was prepared does not count, and the next item is merged as without this
-  setting. The history says why (`prepared_ahead_void`).
+- The first item may fail, be cancelled or be returned, its Finalizer may stop without a
+  result or wait for you, or the Base Branch may get other commits. Then what was prepared
+  does not count, and the next item is merged as without this setting. The history says why
+  (`prepared_ahead_void`): when the first item was not merged, it names that item, as in
+  `S-1 was not merged`; `main has new commits` is written only when the Base Branch really got
+  commits that the first item did not bring.
 - Commits of the first item never get onto the branch of the next one: it is prepared in a
   checkout of its own, next to its worktree, with `-ahead-` in the name. The branch and the
   worktree stay as you accepted them. The checkout is removed when it is not needed any more.

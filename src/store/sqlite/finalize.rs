@@ -559,6 +559,19 @@ impl Store {
         blocking_finalize(&self.conn, item_id)
     }
 
+    /// Whether the Finalizer of a pending round has given up its place without a result: it
+    /// has stopped, or it waits for the human. Its result may still come, but the merge queue
+    /// does not wait for it.
+    pub fn finalizer_gave_up(&self, finalize_id: i64) -> Result<bool, StoreError> {
+        let query = "SELECT EXISTS (
+                       SELECT 1 FROM item_finalize
+                       WHERE id = ?1 AND state = 'pending'
+                         AND (stopped_at IS NOT NULL OR waiting_since IS NOT NULL))";
+        Ok(self
+            .conn
+            .query_row(query, [finalize_id], |row| row.get(0))?)
+    }
+
     /// A human goes on with an item without whoever has stopped before saying what
     /// became of it, be it a Reviewer (see [`Store::take_over_review`]) or a
     /// Finalizer. What either of them says from now on comes too late. An item in the
@@ -1188,6 +1201,25 @@ mod tests {
             }
             assert_eq!(other.data_version().unwrap(), version);
         }
+    }
+
+    #[test]
+    fn a_finalizer_that_stopped_or_waits_for_a_human_has_given_up() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = finalizing(&mut store, board.id);
+        let round = store.current_finalize(item.id).unwrap().unwrap().id;
+        assert!(!store.finalizer_gave_up(round).unwrap());
+        let blocked = finalizer("blocked");
+        store.record_waiting_agents(board.id, &blocked).unwrap();
+        assert!(store.finalizer_gave_up(round).unwrap());
+        let working = finalizer("working");
+        store.record_waiting_agents(board.id, &working).unwrap();
+        assert!(!store.finalizer_gave_up(round).unwrap());
+
+        let rounds = store.record_stopped_finalizers(board.id, &finalizer("idle"));
+        assert_eq!(rounds.unwrap().len(), 1);
+        assert!(store.finalizer_gave_up(round).unwrap());
     }
 
     #[test]
