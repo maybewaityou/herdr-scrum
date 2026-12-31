@@ -462,7 +462,7 @@ fn reopen(
     repo: &Path,
     path: &str,
 ) -> anyhow::Result<()> {
-    let _opening = hold_workspaces(repo, OPENING_LIMIT)?;
+    let _opening = hold_workspaces(store, OPENING_LIMIT)?;
     let listed = herdr.worktree_list(repo)?;
     let place = repository_workspace(store, herdr, board, repo, &listed)?;
     herdr.worktree_open(place.parent(repo), path, &item_label(item), true)?;

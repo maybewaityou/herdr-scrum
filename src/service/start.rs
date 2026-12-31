@@ -1888,7 +1888,7 @@ fn create_shared_tab(
     label: &str,
 ) -> anyhow::Result<StartTarget> {
     let repo = repository_or(board, cwd);
-    let _opening = hold_workspaces(repo, OPENING_LIMIT)?;
+    let _opening = hold_workspaces(store, OPENING_LIMIT)?;
     let shared = ensure_shared_workspace(store, herdr, board, repo)?;
     tab_in(herdr, shared, repo, cwd, label, None)
 }
@@ -1942,7 +1942,7 @@ pub(crate) fn create_side_tab(
     let repo = repository_or(board, cwd);
     let mode = configured.for_item(item);
     {
-        let _opening = hold_workspaces(repo, OPENING_LIMIT)?;
+        let _opening = hold_workspaces(store, OPENING_LIMIT)?;
         let listed = match herdr.worktree_list(repo) {
             Ok(listed) => Some(listed),
             Err(error) if error.is_not_git() || mode != WorkspaceMode::Worktree => None,
@@ -2134,7 +2134,7 @@ fn worktree_target(
         }
         _ => {}
     }
-    let opening = hold_workspaces(repo, OPENING_LIMIT)?;
+    let opening = hold_workspaces(store, OPENING_LIMIT)?;
     let listed = match herdr.worktree_list(repo) {
         Ok(listed) => listed,
         Err(error) => {

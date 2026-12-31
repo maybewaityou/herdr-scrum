@@ -34,20 +34,23 @@ const SHELL_TAB: &str = "shell";
 /// How many lines of a pane to look at.
 const LINES: u32 = 200;
 
-/// Keep others, also other processes, from opening or closing a workspace for the repository
-/// until the lock is dropped. `None` if there is nothing to lock.
+/// Keep others, also other processes, from opening or closing a workspace until the lock is
+/// dropped. `None` if there is nobody else.
 ///
 /// Two at once would each open one for the same item. And one that is just being opened looks as
 /// if nobody needed it.
-pub(super) fn hold_workspaces(repo: &Path, limit: Duration) -> anyhow::Result<Option<FileLock>> {
-    let Ok(directory) = File::open(repo) else {
+pub(super) fn hold_workspaces(store: &Store, limit: Duration) -> anyhow::Result<Option<FileLock>> {
+    // The directory of the repository is no good for that: whoever runs checks in there locks it.
+    let path = store
+        .path()
+        .map(|path| path.with_extension("workspaces.lock"));
+    let Some(file) = path.and_then(|path| File::create(path).ok()) else {
         return Ok(None);
     };
-    match FileLock::exclusive_within(directory, limit) {
+    match FileLock::exclusive_within(file, limit) {
         Ok(lock) => Ok(Some(lock)),
         Err(TryLockError::WouldBlock) => Err(anyhow!(
-            "another process is still opening a Herdr workspace for {}",
-            repo.display()
+            "another process is still opening a Herdr workspace"
         )),
         // Not every file system has locks.
         Err(TryLockError::Error(_)) => Ok(None),
@@ -495,7 +498,7 @@ pub(super) fn close_unused(
     // Somebody may be about to open something in it, or to group a worktree with it.
     let locks = (
         hold_worktrees(repo, Duration::ZERO),
-        hold_workspaces(repo, Duration::ZERO),
+        hold_workspaces(store, Duration::ZERO),
     );
     let (Ok(_worktrees), Ok(_workspaces)) = locks else {
         return Ok(false);
