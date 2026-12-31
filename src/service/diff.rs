@@ -3,17 +3,20 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context, anyhow};
 
-use super::finalize::{git, rev_parse, shell_quote};
+use super::finalize::{git, shell_quote};
 use super::refusal::Refusal;
 use super::start::{expand_prompt_template, worktree_branch};
-use super::worktree::{item_worktree_path, local_branch_exists, started_base_branch};
+use super::tips::Tips;
+use super::worktree::item_worktree_path;
 use crate::config::{Config, DEFAULT_DIFF_COMMAND};
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{Board, EventKind, Item, ItemFinalize, Status};
 use crate::herdr::Herdr;
+use crate::process;
 use crate::store::Store;
 
 /// Tells `scripts/show-diff.sh` what to run.
@@ -57,7 +60,9 @@ fn diff_command(
                 return Err(Refusal::CodeElsewhere { key, machine }.into());
             }
             let configured = config.base_branch_for(&board.slug);
-            branches(board, repo, item, configured.as_deref())?
+            let items = std::slice::from_ref(item);
+            let tips = Tips::in_repository(repo, board, items, configured.as_deref());
+            branches(&tips, board, item)?
         }
     };
 
@@ -97,20 +102,15 @@ pub fn is_elsewhere(dispatch: &Dispatch) -> bool {
 }
 
 /// The Base Branch of an item that is not merged yet, and the branch with its work.
-fn branches(
-    board: &Board,
-    repo: &Path,
-    item: &Item,
-    configured: Option<&str>,
-) -> anyhow::Result<(String, String)> {
+fn branches(tips: &Tips, board: &Board, item: &Item) -> anyhow::Result<(String, String)> {
     let branch = worktree_branch(board, item);
-    if !local_branch_exists(repo, &branch) {
+    if tips.branch(&branch).is_none() {
         return Err(anyhow!(
             "{} has no branch {branch}; only items started in worktree mode have changes of their own",
             item.key
         ));
     }
-    Ok((started_base_branch(repo, item, configured)?, branch))
+    Ok((tips.base_branch(item)?, branch))
 }
 
 /// How much an item changes, as `git diff --numstat` counts it.
@@ -124,33 +124,51 @@ pub struct Changes {
     pub tips: [String; 2],
 }
 
-/// How much each of `items` changes, by its id: what [`show_diff`] shows by default for an item
-/// that is not merged yet. `configured` is the Base Branch in the settings.
+/// What Git has counted, by the ids of the items.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counted {
+    pub changes: HashMap<i64, Changes>,
+    /// The tips of the items that have no history in common with their Base Branch. Git cannot
+    /// compare those, however often somebody asks.
+    pub apart: HashMap<i64, [String; 2]>,
+}
+
+/// How much each of `items` changes: what [`show_diff`] shows by default for an item that is not
+/// merged yet. `tips` has to be about all of them.
 ///
 /// What is `known` is not counted again as long as both branches are where they were. An item
 /// without a branch of its own is left out, and so is one for which Git fails. Git can take as
 /// long as it likes, so nobody should call this who has something else to do.
-pub fn count_changes(
-    board: &Board,
-    items: &[Item],
-    configured: Option<&str>,
-    known: &HashMap<i64, Changes>,
-) -> HashMap<i64, Changes> {
-    let Some(repo) = board.repo_root.as_deref().map(Path::new) else {
-        return HashMap::new();
+pub fn count_changes(board: &Board, items: &[Item], tips: &Tips, known: &Counted) -> Counted {
+    let ends = |item: &Item| {
+        let (base, branch) = branches(tips, board, item).ok()?;
+        Some([&base, &branch].map(|name| tips.commit(name).map(str::to_string)))
     };
-    let count = |item: &Item| {
-        let (base, branch) = branches(board, repo, item, configured).ok()?;
-        let tips = [rev_parse(repo, &base)?, rev_parse(repo, &branch)?];
-        match known.get(&item.id).filter(|known| known.tips == tips) {
-            Some(known) => Some(known.clone()),
-            None => changes_between(repo, tips).ok(),
+    let mut counted = Counted::default();
+    for item in items {
+        let Some([Some(base), Some(work)]) = ends(item) else {
+            continue;
+        };
+        let (id, ends) = (item.id, [base, work]);
+        if let Some(changes) = known.changes.get(&id).filter(|known| known.tips == ends) {
+            counted.changes.insert(id, changes.clone());
+        } else if known.apart.get(&id) == Some(&ends) {
+            counted.apart.insert(id, ends);
+        } else if let Ok(changes) = changes_between(tips.repo(), ends.clone()) {
+            counted.changes.insert(id, changes);
+        } else if are_apart(tips.repo(), &ends) {
+            counted.apart.insert(id, ends);
         }
-    };
-    let counted = items
-        .iter()
-        .filter_map(|item| Some((item.id, count(item)?)));
-    counted.collect()
+    }
+    counted
+}
+
+/// Whether two commits certainly have no history in common. Git may also have failed for a
+/// reason that is gone the next time.
+fn are_apart(repo: &Path, commits: &[String; 2]) -> bool {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(repo).arg("merge-base").args(commits);
+    process::output(&mut command).is_ok_and(|output| output.status.code() == Some(1))
 }
 
 fn changes_between(repo: &Path, tips: [String; 2]) -> anyhow::Result<Changes> {
@@ -344,8 +362,14 @@ mod tests {
 
         /// What the item changes, if it was counted with this `known`.
         fn count(&self, known: &HashMap<i64, Changes>) -> Option<Changes> {
+            let known = Counted {
+                changes: known.clone(),
+                ..Counted::default()
+            };
             let items = std::slice::from_ref(&self.item);
-            count_changes(&self.board, items, None, known).remove(&self.item.id)
+            let tips = Tips::of(&self.board, items, None)?;
+            let mut counted = count_changes(&self.board, items, &tips, &known);
+            counted.changes.remove(&self.item.id)
         }
 
         /// Commit `file` on `main`.

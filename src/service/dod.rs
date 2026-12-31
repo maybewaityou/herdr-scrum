@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::finalize::git;
 use super::start::worktree_branch;
+use super::tips::Tips;
 use super::worktree::{BranchCheckout, branch_checkout, branch_tip};
 use super::{Refusal, shell};
 use crate::config::{Config, DodConfig, WorkspaceMode};
@@ -47,6 +48,17 @@ pub fn check_dir(
     item: &Item,
     mode: WorkspaceMode,
 ) -> Result<Option<PathBuf>, Refusal> {
+    check_dir_by(board, item, mode, branch_checkout)
+}
+
+/// [`check_dir`] for whoever finds out in another way where a branch of the repository has its
+/// `checkout`.
+fn check_dir_by(
+    board: &Board,
+    item: &Item,
+    mode: WorkspaceMode,
+    checkout: impl FnOnce(&Path, &str) -> BranchCheckout,
+) -> Result<Option<PathBuf>, Refusal> {
     let Some(repo) = board.repo_root.as_deref().map(PathBuf::from) else {
         return Ok(None);
     };
@@ -55,7 +67,7 @@ pub fn check_dir(
     }
     let key = || item.key.clone();
     if mode == WorkspaceMode::Worktree {
-        match branch_checkout(&repo, &worktree_branch(board, item)) {
+        match checkout(&repo, &worktree_branch(board, item)) {
             BranchCheckout::Worktree(path) => return Ok(Some(path)),
             BranchCheckout::Main => return Ok(Some(repo)),
             BranchCheckout::Missing { reopen } => {
@@ -73,16 +85,31 @@ pub fn check_dir(
 /// The commit that the work on an item is at: that of the checkout in which its checks run,
 /// or of its branch if that is not checked out.
 pub(super) fn work_commit(board: &Board, item: &Item, mode: WorkspaceMode) -> Option<String> {
-    match check_dir(board, item, mode) {
-        Ok(dir) => head(&dir?),
-        Err(_) => branch_tip(board, item),
-    }
+    let tips = Tips::of(board, std::slice::from_ref(item), None)?;
+    work_commit_in(&tips, board, item, mode)
 }
 
-/// [`work_commit`] of each of `items`, by its id, as far as this computer knows it. This asks
-/// Git, which can take as long as it likes.
-pub fn work_commits(config: &Config, board: &Board, items: &[Item]) -> HashMap<i64, String> {
-    let commit = |item: &Item| work_commit(board, item, config.workspace_mode_of(board, item));
+/// [`work_commit`] of an item that `tips` is about.
+fn work_commit_in(tips: &Tips, board: &Board, item: &Item, mode: WorkspaceMode) -> Option<String> {
+    let commit = match check_dir_by(board, item, mode, |_, branch| tips.checkout(branch)) {
+        Ok(None) => None,
+        Ok(Some(dir)) if dir == tips.repo() => tips.commit("HEAD"),
+        // Its worktree is on the branch.
+        Ok(Some(_)) | Err(_) => tips.branch(&worktree_branch(board, item)),
+    };
+    commit.map(str::to_string)
+}
+
+/// [`work_commit`] of each of `items`, by its id, as far as this computer knows it. `tips` has
+/// to be about all of them.
+pub fn work_commits(
+    config: &Config,
+    board: &Board,
+    items: &[Item],
+    tips: &Tips,
+) -> HashMap<i64, String> {
+    let commit =
+        |item: &Item| work_commit_in(tips, board, item, config.workspace_mode_of(board, item));
     let commits = items
         .iter()
         .filter_map(|item| Some((item.id, commit(item)?)));
