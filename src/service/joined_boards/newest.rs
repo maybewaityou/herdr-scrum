@@ -1,9 +1,13 @@
 //! What a command does before it reads the boards of other Machines: it gets their newest
 //! copies, and finds out whether these have everything.
 //!
-//! A Main Machine only hands over copies while somebody asks for them. So what the Hub has is
-//! the newest if this computer has been asking for a while. Otherwise the first question only
-//! has the Main Machine send one, and that takes a moment.
+//! A Main Machine only looks after its copies while somebody asks for them. Every two seconds or
+//! so, it then hands over a new one, or confirms that the last one is still the newest. The Hub
+//! says as of when that is. If it is not before the first question of a command, then nothing is
+//! missing that was there when the command began, see [`Answers`].
+//!
+//! A Main Machine or a Hub from before that says nothing of the kind. Then the copy is taken for the
+//! newest if this computer has been asking for a while, see [`Asked`].
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,15 +33,16 @@ const POLL: Duration = Duration::from_millis(250);
 /// this long.
 const WANTED_FOR: SignedDuration = SignedDuration::from_secs(150);
 
-/// If there is no new copy this long after the first question, nothing has changed. The Main
-/// Machine needs a second or two for one.
+/// If there is no new copy this long after the first question, an old Main Machine has nothing
+/// new. It needs a second or two for a copy.
 const ENOUGH: SignedDuration = SignedDuration::from_secs(3);
 
 /// The same if the time of the command is up before that, because the network is slow.
 const JUST_ENOUGH: SignedDuration = SignedDuration::from_secs(2);
 
 /// While copies are wanted, a Main Machine with a Live Connection talks to the Hub every two
-/// seconds. One that has been silent for longer only does so once a minute.
+/// seconds, unless it is busy. An old Hub does not say who has one, but whoever has been silent
+/// for longer probably only does so once a minute.
 const SILENT: SignedDuration = SignedDuration::from_secs(10);
 
 /// Why the copy here may not have everything that is on the Main Machine.
@@ -64,6 +69,13 @@ pub enum CopyDoubt {
         machine: String,
         lasted: SignedDuration,
     },
+
+    /// It is connected, but has not looked since the command began.
+    #[error(
+        "{machine} has not said in time whether anything has changed there, and may be busy; run \
+         the command again in a few seconds"
+    )]
+    MainHasNotAnswered { machine: String },
 
     #[error(
         "a new copy takes longer than a command waits for it; run the command again in a few \
@@ -93,6 +105,35 @@ impl From<anyhow::Error> for CopyDoubt {
 
 type Verdict = Result<(), CopyDoubt>;
 
+/// What the Hub has said to one command about the copy of a board. Its times are by its own clock,
+/// so they are only compared with each other.
+#[derive(Debug, Default)]
+pub(super) struct Answers {
+    /// When it got the first question that it had a copy for.
+    first_asked_at: Option<Timestamp>,
+    /// The copy in its last answer.
+    file: Option<String>,
+    /// All that was on the board before this is in that copy. `None` if the Hub does not know it.
+    as_of: Option<Timestamp>,
+}
+
+impl Answers {
+    fn add(&mut self, offered: Option<&OfferedCopy>) {
+        let asked_at = offered.and_then(|offered| offered.asked_at);
+        self.first_asked_at = self.first_asked_at.or(asked_at);
+        self.file = offered.map(|offered| offered.file.clone());
+        self.as_of = offered.and_then(|offered| offered.as_of);
+    }
+
+    /// Whether the last copy has all that was on the board when the command began. The Main
+    /// Machine may have looked long before that, and has said nothing then about what came after.
+    fn has_everything(&self) -> bool {
+        self.first_asked_at
+            .zip(self.as_of)
+            .is_some_and(|(asked_at, as_of)| as_of >= asked_at)
+    }
+}
+
 /// Since when this computer asks for the copies of a board without a longer pause, both for the
 /// open board and for commands. Every answer of the Hub is recorded, so that commands that run
 /// at the same time or one after the other know what the others have begun.
@@ -108,6 +149,9 @@ pub(super) struct Asked {
     first: Option<String>,
     /// The one that it had last.
     latest: Option<String>,
+    /// Whether it said as of when that was the newest. Then this says nothing about it any more.
+    #[serde(default)]
+    is_dated: bool,
 }
 
 impl Asked {
@@ -130,6 +174,7 @@ impl Asked {
                 last,
                 first: offered.clone(),
                 latest: offered,
+                is_dated: false,
             },
         }
     }
@@ -154,14 +199,16 @@ impl Asked {
         self.has_new_copy() || self.lasted(now) >= ENOUGH
     }
 
-    /// Whether the last copy has everything, according to `machines` as the Hub has just listed
-    /// them.
+    /// Why the last copy may not have everything, according to `machines` as the Hub has just
+    /// listed them. If `is_dated`, the Main Machine would have said so if it did. Otherwise that is
+    /// concluded from how long this computer has asked.
     fn verdict(
         &self,
         joined: &JoinedBoard,
         machines: &[Machine],
         me: &str,
         now: Timestamp,
+        is_dated: bool,
     ) -> Verdict {
         let seen = |id: &str| {
             let machine = machines.iter().find(|machine| machine.id == id)?;
@@ -180,8 +227,11 @@ impl Asked {
         }
         // It has to have learned that a copy is wanted.
         let has_heard = self.has_new_copy() || lasted <= self.lasted(now);
-        if lasted > SILENT || !has_heard {
-            return Err(CopyDoubt::MainIsSilent { machine, lasted });
+        if is_dated || lasted > SILENT || !has_heard {
+            return Err(match main.is_live {
+                Some(true) => CopyDoubt::MainHasNotAnswered { machine },
+                _ => CopyDoubt::MainIsSilent { machine, lasted },
+            });
         }
         if self.latest.is_none() || !(self.has_new_copy() || self.lasted(now) >= JUST_ENOUGH) {
             return Err(CopyDoubt::NotInTime);
@@ -196,17 +246,21 @@ impl Files {
         serde_json::from_str(&text).ok()
     }
 
-    /// Ask the Hub which copy it has now, and take that down. This has the Main Machine send new
-    /// ones for a while.
+    /// Ask the Hub which copy it has now, and take that down, also in `answers`. This has the Main
+    /// Machine send new ones for a while.
     pub(super) fn ask(
         &self,
         hub: &Hub,
         joined: &JoinedBoard,
+        answers: &mut Answers,
     ) -> Result<Option<OfferedCopy>, HubError> {
         let begun = Timestamp::now();
         let offered = hub.copy(&joined.hub_id)?;
-        let file = offered.as_ref().map(|offered| offered.file.clone());
-        let asked = Asked::after(self.asked(), begun, Timestamp::now(), file);
+        answers.add(offered.as_ref());
+        let asked = Asked {
+            is_dated: answers.as_of.is_some(),
+            ..Asked::after(self.asked(), begun, Timestamp::now(), answers.file.clone())
+        };
         if let Ok(contents) = serde_json::to_vec(&asked) {
             // At worst, commands wait for a copy that does not come.
             let _ = write(&self.asked, &contents);
@@ -214,14 +268,15 @@ impl Files {
         Ok(offered)
     }
 
-    /// Whether the copy here is the one that the Hub had last, if it had any.
-    fn has_latest(&self, asked: &Asked) -> bool {
+    /// Whether the copy here is this one, if there is any.
+    fn has(&self, latest: Option<&str>) -> bool {
         let here = || Head::of_file(&self.copy).map(|here| here.file);
-        asked.latest.is_none() || here() == asked.latest
+        latest.is_none() || here().as_deref() == latest
     }
 
     /// The verdict without a question, if the Live Connection gets every new copy at once because
-    /// the board is open. `None` if it does not, or if that is not certain.
+    /// the board is open. `None` if it does not, or if that is not certain. It is not if the Main
+    /// Machine confirms its copies: only a question brings to light when it did so last.
     fn followed(&self, joined: &JoinedBoard, link: &HubLink) -> Option<Verdict> {
         let now = Timestamp::now();
         let asked = self.asked()?;
@@ -229,15 +284,16 @@ impl Files {
             && link.is_current(now)
             && asked.is_wanted(now)
             && asked.is_enough(now)
+            && !asked.is_dated
             && asked.latest.is_some()
-            && self.has_latest(&asked);
+            && self.has(asked.latest.as_deref());
         if !is_followed {
             return None;
         }
         if let Some(trouble) = self.trouble() {
             return Some(Err(trouble.into()));
         }
-        match asked.verdict(joined, &link.machines, &link.machine_id, now) {
+        match asked.verdict(joined, &link.machines, &link.machine_id, now, false) {
             // The list of the Machines may be from before the board was opened. Until then, the
             // Main Machine had no reason to talk to the Hub more than once a minute.
             Err(CopyDoubt::MainIsSilent { .. }) => None,
@@ -252,6 +308,14 @@ impl Files {
 /// This waits for a Main Machine that has to make a copy first, but for no more than three
 /// seconds in total, and not at all if that is of no use.
 pub fn get_newest(store: &mut Store, boards: &[JoinedBoard]) -> Vec<Option<CopyDoubt>> {
+    get_newest_within(LIMIT, store, boards)
+}
+
+fn get_newest_within(
+    limit: Duration,
+    store: &mut Store,
+    boards: &[JoinedBoard],
+) -> Vec<Option<CopyDoubt>> {
     // Only a database in memory has no files, and that is never connected.
     let mut boards: Vec<Sought> = boards
         .iter()
@@ -260,12 +324,13 @@ pub fn get_newest(store: &mut Store, boards: &[JoinedBoard]) -> Vec<Option<CopyD
             Some(Sought {
                 joined,
                 files,
+                answers: Answers::default(),
                 verdict: None,
             })
         })
         .collect();
     // What stands in the way of one stands in the way of all that are left.
-    let all = seek(store, &mut boards).err();
+    let all = seek(limit, store, &mut boards).err();
     let doubt = |board: Sought| match board.verdict {
         Some(verdict) => verdict.err(),
         None => all.clone(),
@@ -277,6 +342,7 @@ pub fn get_newest(store: &mut Store, boards: &[JoinedBoard]) -> Vec<Option<CopyD
 struct Sought<'a> {
     joined: &'a JoinedBoard,
     files: Files,
+    answers: Answers,
     /// `None` as long as it is worth waiting.
     verdict: Option<Verdict>,
 }
@@ -285,7 +351,8 @@ impl Sought<'_> {
     /// Get the copy that the Hub has now. An error is about the Hub or this computer, and so
     /// about all boards.
     fn fetch(&mut self, hub: &Hub, key: &Secret) -> Result<(), CopyDoubt> {
-        let trouble = match fetch(&self.files, hub, key, self.joined, &mut || {}) {
+        let answers = &mut self.answers;
+        let trouble = match fetch(&self.files, hub, key, self.joined, answers, &mut || {}) {
             Ok(()) => None,
             // The Hub may be one that deletes a copy as soon as there is another one.
             Err(Failed::NotThrough | Failed::Hub(HubError::FileGone)) => {
@@ -307,6 +374,9 @@ impl Sought<'_> {
         })?;
         if let Some(trouble) = trouble {
             self.verdict = Some(Err(trouble.into()));
+        } else if self.answers.has_everything() && self.files.has(self.answers.file.as_deref()) {
+            // Whatever has become of the Main Machine since.
+            self.verdict = Some(Ok(()));
         }
         Ok(())
     }
@@ -320,25 +390,32 @@ impl Sought<'_> {
             return;
         };
         // The time may have been up while a new one was on its way.
-        let is_here = self.files.has_latest(&asked);
+        let is_here = self.files.has(asked.latest.as_deref());
+        let is_dated = self.answers.as_of.is_some();
         let verdict = if is_here {
-            asked.verdict(self.joined, machines, me, now)
+            asked.verdict(self.joined, machines, me, now, is_dated)
         } else {
             Err(CopyDoubt::NotInTime)
         };
-        let is_offline = matches!(verdict, Err(CopyDoubt::MainIsOffline { .. }));
-        if !may_wait || is_offline || (is_here && asked.is_enough(now)) {
+        let is_over = match &verdict {
+            Err(CopyDoubt::MainIsOffline { .. }) => true,
+            // Once it is not busy any more, it says whether there is anything new.
+            Err(CopyDoubt::MainHasNotAnswered { .. }) if is_dated => false,
+            _ => is_here && asked.is_enough(now),
+        };
+        if is_over || !may_wait {
             self.verdict = Some(verdict);
         }
     }
 }
 
-/// Reach a verdict on each of these boards. An error counts for all that have none yet.
-fn seek(store: &mut Store, boards: &mut [Sought<'_>]) -> Result<(), CopyDoubt> {
+/// Reach a verdict on each of these boards within `limit`. An error counts for all that have none
+/// yet.
+fn seek(limit: Duration, store: &mut Store, boards: &mut [Sought<'_>]) -> Result<(), CopyDoubt> {
     if boards.is_empty() {
         return Ok(());
     }
-    let deadline = Instant::now() + LIMIT;
+    let deadline = Instant::now() + limit;
     let credentials = match Standing::of(store)? {
         Standing::Connected(credentials) => credentials,
         Standing::Stopped(stop) => return Err(HubError::from(stop).into()),
@@ -353,7 +430,7 @@ fn seek(store: &mut Store, boards: &mut [Sought<'_>]) -> Result<(), CopyDoubt> {
         }
     }
 
-    let hub = hub::hub(&credentials).within(LIMIT).without_retries();
+    let hub = hub::hub(&credentials).within(limit).without_retries();
     // The Machines as the last round has found them, and when.
     let mut known: Option<(Vec<Machine>, Timestamp)> = None;
     loop {
@@ -413,6 +490,7 @@ mod tests {
 
     use std::fs::File;
 
+    use crate::config::Config;
     use crate::service::file_lock::FileLock;
     use crate::service::joined_boards::tests::Joining;
     use crate::service::shared_boards::tests::{add_item, let_a_minute_pass};
@@ -481,7 +559,7 @@ mod tests {
             };
             // The clock of the Hub is another one.
             let machines = [machine("m_mac", 5000 - silent), machine("m_mini", 5000)];
-            asked.verdict(&joined, &machines, "m_mini", at(seconds))
+            asked.verdict(&joined, &machines, "m_mini", at(seconds), false)
         };
         let machine = || "mac".to_string();
         let silent_for = |seconds| {
@@ -511,6 +589,20 @@ mod tests {
         // Without a Live Connection, it only comes by once a minute.
         assert_eq!(verdict(&changed, 60, 40, true), silent_for(40));
         assert_eq!(verdict(&changed, 60, 10, true), Ok(()));
+        // The Hub knows better whether it has one than how long it has been silent.
+        let machines = [("m_mac", 4960, Some(true)), ("m_mini", 5000, None)];
+        let machines = machines.map(|(id, seen, is_live)| Machine {
+            id: id.to_string(),
+            name: id.trim_start_matches("m_").to_string(),
+            last_seen_at: Some(at(seen)),
+            online: true,
+            is_live,
+            ..Machine::default()
+        });
+        assert_eq!(
+            changed.verdict(&joined, &machines, "m_mini", at(60), false),
+            Err(CopyDoubt::MainHasNotAnswered { machine: machine() })
+        );
         let offline = CopyDoubt::MainIsOffline {
             machine: machine(),
             lasted: SignedDuration::from_mins(5),
@@ -531,6 +623,7 @@ mod tests {
     #[test]
     fn a_main_machine_that_has_not_heard_of_the_question_is_not_taken_for_one_without_news() {
         let mut both = Joining::new();
+        both.hub.forget_times_of_copies();
         both.watch = None;
         add_item(&mut both.mac.store, &both.demo, "one");
         let begun = Instant::now();
@@ -556,9 +649,11 @@ mod tests {
     }
 
     /// `mini` has a copy, and nobody has asked for another one for long. Returns the next one,
-    /// with the item `one`, which the Hub only has once the test offers it.
+    /// with the item `one`, which the Hub only has once the test offers it. `mac` is too old to say
+    /// as of when they are.
     fn with_the_next_copy() -> (Joining, Copy) {
         let mut both = Joining::new();
+        both.hub.have_old_main_machines();
         both.check_in();
         both.watch = None;
         let last = |both: &Joining| both.hub.copies("demo").pop().expect("a copy");
@@ -656,8 +751,18 @@ mod tests {
     }
 
     #[test]
-    fn nobody_asks_for_the_copy_of_an_open_board_that_the_live_connection_gets() {
+    fn nobody_asks_an_old_main_machine_for_what_the_live_connection_gets() {
+        for make_old in [
+            TestHub::forget_times_of_copies,
+            TestHub::have_old_main_machines,
+        ] {
+            assert_nobody_asks_for_an_open_board(make_old);
+        }
+    }
+
+    fn assert_nobody_asks_for_an_open_board(make_old: fn(&TestHub)) {
         let mut both = Joining::new();
+        make_old(&both.hub);
         both.check_in();
         let ask = |both: &mut Joining| {
             let before = questions(&both.hub);
@@ -681,6 +786,156 @@ mod tests {
 
         both.watch = None;
         assert_eq!(ask(&mut both), (None, 1));
+    }
+
+    /// More than any machine needs. Whoever waits for something in vain only fails after that.
+    const LONG: Duration = Duration::from_secs(60);
+
+    fn wait_until(is_so: impl Fn() -> bool) {
+        let begun = Instant::now();
+        while !is_so() {
+            assert!(begun.elapsed() < LONG, "in vain");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// `mini` has the newest copy of `mac`, which has a Live Connection and was asked for copies.
+    fn with_the_newest_copy() -> Joining {
+        let mut both = Joining::new();
+        both.check_in();
+        both.hub.pretend_live("mac", true);
+        both
+    }
+
+    #[test]
+    fn a_command_goes_on_as_soon_as_the_main_machine_has_confirmed_the_copy() {
+        let mut both = with_the_newest_copy();
+        let (hub, joined) = (&both.hub, std::slice::from_ref(&both.joined));
+        let (mini, mac) = (&mut both.mini.store, &mut both.mac);
+        let copies = hub.copies("demo").len();
+        let before = questions(hub);
+        let doubt = thread::scope(|scope| {
+            let command = scope.spawn(|| get_newest_within(LONG, mini, joined).remove(0));
+            // That it was the newest before the command began says nothing.
+            wait_until(|| questions(hub) >= before + 2);
+            hub.hold("boards.getCopy");
+            wait_until(|| hub.holds("boards.getCopy"));
+            assert!(!command.is_finished());
+            mac.check_in().expect("check in");
+            // It gets the answer to this question, and none to any other.
+            hub.let_through("boards.getCopy");
+            command.join().expect("no panic")
+        });
+        assert_eq!(doubt, None);
+        assert_eq!(hub.copies("demo").len(), copies);
+        assert_eq!(hub.times("boards.confirmCopy").len(), 1);
+    }
+
+    /// The Main Machine has read its database, and then something changes before the Hub has heard
+    /// what came of it: a new copy, or that the last one is still right.
+    #[test]
+    fn what_changes_after_the_main_machine_has_looked_is_not_taken_for_known() {
+        for (procedure, titles) in [
+            ("boards.setCopy", &["one", "late"][..]),
+            ("boards.confirmCopy", &["late"]),
+        ] {
+            let mut both = with_the_newest_copy();
+            let (hub, demo) = (&both.hub, &both.demo);
+            let joined = std::slice::from_ref(&both.joined);
+            let database = both.mac.dir.path().join("scrum.db");
+            let [mut board, mut live] = [(); 2].map(|()| Store::open(&database).expect("open"));
+            let look = |live: &mut Store| {
+                hub::check_in(live, &Config::default()).expect("check in");
+            };
+            let_a_minute_pass(&both.mac);
+            // Without this, there is nothing to hand over.
+            if procedure == "boards.setCopy" {
+                add_item(&mut board, demo, "one");
+            }
+            hub.hold(procedure);
+            let mini = &mut both.mini.store;
+            let doubt = thread::scope(|scope| {
+                let looks = scope.spawn(|| look(&mut live));
+                wait_until(|| hub.holds(procedure));
+                add_item(&mut board, demo, "late");
+                let before = questions(hub);
+                let command = scope.spawn(|| get_newest_within(LONG, mini, joined).remove(0));
+                wait_until(|| questions(hub) > before);
+                hub.stop_holding(procedure);
+                looks.join().expect("no panic");
+                // Now it learns what the Main Machine has seen before the change.
+                let before = questions(hub);
+                wait_until(|| questions(hub) >= before + 2);
+                assert!(!command.is_finished(), "{procedure}");
+                let_a_minute_pass(&both.mac);
+                look(&mut Store::open(&database).expect("open"));
+                command.join().expect("no panic")
+            });
+            assert_eq!(doubt, None, "{procedure}");
+            assert_eq!(both.titles().expect("a copy"), titles);
+        }
+    }
+
+    /// Nothing changes and `mac` was heard from, for longer than any copy takes. That is all it
+    /// would need from an old one.
+    #[test]
+    fn a_copy_that_was_not_confirmed_is_never_called_the_newest() {
+        let mut both = with_the_newest_copy();
+        let asked_for_long = |both: &Joining| {
+            let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
+            let mut asked = files.asked().expect("a question");
+            asked.since -= 60_000;
+            write(&files.asked, &serde_json::to_vec(&asked).expect("json")).expect("write");
+        };
+        let ask = |both: &mut Joining| {
+            asked_for_long(both);
+            let before = questions(&both.hub);
+            let joined = std::slice::from_ref(&both.joined);
+            let limit = Duration::from_secs(1);
+            let doubt = get_newest_within(limit, &mut both.mini.store, joined).remove(0);
+            (doubt.expect("a doubt"), questions(&both.hub) - before)
+        };
+        let busy = CopyDoubt::MainHasNotAnswered {
+            machine: "mac".to_string(),
+        };
+        for silent in [0, 40] {
+            // It may take long to hand over a large board.
+            both.hub.last_seen("mac", SignedDuration::from_secs(silent));
+            assert_eq!(ask(&mut both).0, busy, "{silent}");
+        }
+
+        // Without a Live Connection, it is of no use to wait.
+        both.hub.pretend_live("mac", false);
+        let (doubt, questions) = ask(&mut both);
+        assert!(matches!(doubt, CopyDoubt::MainIsSilent { .. }), "{doubt:?}");
+        assert_eq!(questions, 1);
+        both.hub.last_seen("mac", SignedDuration::from_mins(5));
+        let (doubt, _) = ask(&mut both);
+        assert!(
+            matches!(doubt, CopyDoubt::MainIsOffline { .. }),
+            "{doubt:?}"
+        );
+    }
+
+    /// The Live Connection gets every new copy there, but does not hear of a confirmation.
+    #[test]
+    fn a_command_asks_for_itself_although_the_board_is_open() {
+        let both = with_the_newest_copy();
+        let link = both.mini.store.hub().expect("hub").expect("a link");
+        let files = Files::of(&both.mini.store, both.joined.board_id).expect("files");
+        let mut asked = files.asked().expect("a question");
+        assert!(asked.is_dated && files.is_open());
+        let mut followed = |is_dated| {
+            asked = Asked {
+                since: asked.since - 60_000,
+                is_dated,
+                ..asked.clone()
+            };
+            write(&files.asked, &serde_json::to_vec(&asked).expect("json")).expect("write");
+            files.followed(&both.joined, &link)
+        };
+        assert_eq!(followed(true), None);
+        assert_eq!(followed(false), Some(Ok(())), "an old main machine");
     }
 
     #[test]
