@@ -94,6 +94,7 @@ mod unread_output;
 mod unsaved;
 mod version;
 mod waiting_at_start;
+mod waits_in_review;
 mod watch;
 
 #[path = "../../src/test_dispatch.rs"]

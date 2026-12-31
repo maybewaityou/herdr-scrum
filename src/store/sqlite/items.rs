@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::str::FromStr;
 
 use jiff::civil::Date;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::agents::{clear_link, link_payload};
 use super::dispatches::{NOT_RECEIVED, guard_may_leave_board};
@@ -17,21 +17,39 @@ use super::sprints::SprintFilter;
 use super::start_queue::{fail_dependents, leave_start_queue};
 use super::steps::forget_steps;
 use super::transitions::{closed_sprint_name, is_terminal, move_in_tx};
+use super::waiting::{waits, waits_after_move};
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    BlockedBy, Difficulty, DomainError, EventKind, Item, ItemKind, NewItem, QueuedStart, Status,
+    AgentRole, AgentWait, BlockedBy, Difficulty, DomainError, EventKind, Item, ItemKind, NewItem,
+    QueuedStart, Status,
 };
 
-pub(super) const ITEM_COLUMNS: &str = "id, board_id, key, kind, title, description, acceptance, status, \
+/// SQL: the agent that has been Waiting for Approval for the longest while the item is in Review,
+/// as [`map_wait`] reads it. The table has to be called `item`.
+macro_rules! waiting {
+    () => {
+        concat!(
+            "CASE WHEN item.status = 'review' THEN (
+               SELECT json_array(wait.role, wait.agent, wait.since, wait.machine)
+               FROM (",
+            waits!(),
+            ") wait WHERE wait.item_id = item.id ORDER BY wait.since LIMIT 1
+             ) END AS waiting"
+        )
+    };
+}
+
+pub(super) const ITEM_COLUMNS: &str = concat!("id, board_id, key, kind, title, description, acceptance, status, \
                             priority, points, sprint_id, workspace_id, pane_id, tab_id, agent_name, \
                             blocked_by, labels, external_ref, created_at, updated_at, completed_at, \
                             archived_at, rank, parent_id, due_on, estimate_minutes,
                             spent_minutes, awaiting_agent_work, goal_item, base_branch, machine,
-                            always_worktree, branch, difficulty";
+                            always_worktree, branch, difficulty, ", waiting!());
 
 /// Qualified form for queries that join another table with overlapping column
 /// names (for example `item_dependency.created_at`).
-pub(super) const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.key, item.kind, item.title, \
+pub(super) const ITEM_COLUMNS_QUALIFIED: &str = concat!(
+    "item.id, item.board_id, item.key, item.kind, item.title, \
                                       item.description, item.acceptance, item.status, \
                                       item.priority, item.points, item.sprint_id, \
                                       item.workspace_id, item.pane_id, item.tab_id, \
@@ -41,7 +59,9 @@ pub(super) const ITEM_COLUMNS_QUALIFIED: &str = "item.id, item.board_id, item.ke
                                       item.parent_id, item.due_on, item.estimate_minutes, \
                                       item.spent_minutes, item.awaiting_agent_work, \
                                       item.goal_item, item.base_branch, item.machine, \
-                                      item.always_worktree, item.branch, item.difficulty";
+                                      item.always_worktree, item.branch, item.difficulty, ",
+    waiting!()
+);
 
 /// Where an item should move inside its status + priority group.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +137,33 @@ pub(super) fn map_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         machine: row.get("machine")?,
         always_worktree: row.get("always_worktree")?,
         branch: row.get("branch")?,
+        waiting: row
+            .get::<_, Option<String>>("waiting")?
+            .and_then(|wait| map_wait(&wait)),
     })
+}
+
+fn map_wait(wait: &str) -> Option<AgentWait> {
+    let (role, agent, since, machine): (String, _, _, _) = serde_json::from_str(wait).ok()?;
+    Some(AgentWait {
+        role: AgentRole::parse(&role)?,
+        agent,
+        since,
+        machine,
+    })
+}
+
+/// A human moves an item.
+fn move_by_hand(
+    tx: &Transaction<'_>,
+    board_id: i64,
+    key: &str,
+    to: Status,
+    kind: EventKind,
+) -> Result<(), StoreError> {
+    let before = query_item(tx, board_id, key)?;
+    move_in_tx(tx, board_id, key, to, kind)?;
+    before.map_or(Ok(()), |before| waits_after_move(tx, &before))
 }
 
 pub(super) fn validate_due_on(value: Option<&str>) -> Result<Option<String>, StoreError> {
@@ -426,7 +472,7 @@ impl Store {
         kind: EventKind,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
-        move_in_tx(&tx, board_id, key, to, kind)?;
+        move_by_hand(&tx, board_id, key, to, kind)?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -447,7 +493,7 @@ impl Store {
         let mut seen = HashSet::new();
         for key in keys {
             if seen.insert(key.as_str()) {
-                move_in_tx(&tx, board_id, key, to, EventKind::Moved)?;
+                move_by_hand(&tx, board_id, key, to, EventKind::Moved)?;
             }
         }
         tx.commit()?;

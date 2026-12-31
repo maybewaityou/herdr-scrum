@@ -30,8 +30,8 @@ standup_at = "off"
 不管 `[notifications] enabled` 是否开启,它都会发出自己的[通知](#通知)。
 
 - **Escalation(障碍升级)**:Agent 处于 Waiting for Approval 满 10 分钟时升级,每段等待只通知一次
-  (Agent 恢复后重新计时)。它可以是 Developer Agent(工作项这时是 Blocked),也可以是审核者或
-  Finalizer(工作项一直在 Review)。Impediment(`item block --reason`)满 4 小时升级,此后每 24 小时
+  (Agent 恢复后重新计时)。它可以是 Developer Agent、审核者或 Finalizer,工作项这时
+  [在 Blocked 列](working-with-agents.zh-CN.md#agent-在-review-里等你)。Impediment(`item block --reason`)满 4 小时升级,此后每 24 小时
   最多一次。每次升级记为 `escalated` 工作项事件,`report impediments` 与 `retro write` 会统计。
   Developer Agent 在另一台机器上时,提醒会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时)。
 - **机器离线**:一台[机器](machines.zh-CN.md#机器离线时)离线满 30 分钟,而看板上有工作项正在它上面进行
@@ -74,12 +74,13 @@ standup_at = "off"
 | [退回给另一台机器](machines.zh-CN.md#退回返工)的工作项,那里没有人继续 | `[notifications] enabled` |
 | 其他机器的工作项[已经完成](machines.zh-CN.md#工作项完成以后),但它的 worktree 或分支留在这台电脑上 | `[notifications] enabled` |
 | 你[发给另一台机器上的 Agent](machines.zh-CN.md#给那里的-agent-发消息) 的消息没有送到 | `[notifications] enabled` |
+| 看板没有开启 Facilitator,Agent、审核者或 Finalizer 进入 Waiting for Approval | `[notifications] enabled` |
 | Agent、审核者或 Finalizer 处于 Waiting for Approval 太久 | `[facilitator] enabled` |
 | Impediment 持续太久、该开 Scrum 事件或每日站会、冲刺超期 | `[facilitator] enabled` |
 | 有工作项正在进行或等着启动的机器离线满 30 分钟 | `[facilitator] enabled` |
 
 - 两个开关默认都关闭。`[facilitator]` 可以按看板设置,并且需要[有东西定期同步](#facilitator推动者)。
-- 看板没有开启 Facilitator 时,Developer Agent 一进入 Waiting for Approval,`[notifications] enabled` 就会通知你;审核者和 Finalizer 的则没有人通知。
+- Agent 处于 Waiting for Approval 时,每次等待只通知一次:开启 Facilitator 时等它持续一段时间才通知,没有开启时马上通知,例如 `S-1 needs you: its Reviewer is Waiting for Approval`。
 - 同一件事只通知一次,不管最先发现它的是事件钩子、后台定时任务、TUI 还是 `sync`,也不管在哪个 Herdr 会话里。Agent 的沙箱不让它的命令发通知时,由下一次同步发出。
 - 需要你到另一台机器上处理时,通知会[写明那台机器](machines.zh-CN.md#agent-在另一台机器上工作时)。
 - `sync --notify` 相当于只对这一次 `sync` 设置 `[notifications] enabled = true`。

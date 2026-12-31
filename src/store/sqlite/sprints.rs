@@ -724,14 +724,14 @@ mod tests {
         }
         assert_eq!(
             store
-                .count_items_in_status(board.id, Status::InProgress)
+                .count_items_in_column(board.id, Status::InProgress)
                 .expect("count"),
             2
         );
         store.archive_item(board.id, "S-1").expect("archive");
         assert_eq!(
             store
-                .count_items_in_status(board.id, Status::InProgress)
+                .count_items_in_column(board.id, Status::InProgress)
                 .expect("count"),
             1,
             "archived items do not count toward WIP"
