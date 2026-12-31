@@ -52,7 +52,8 @@ Consequences for agents:
     the last day), `days_overdue` (`null` in time) and `progress`, which is `{ "unit":
     "points", "done": 12, "total": 40 }`. Without any points in the sprint, `unit` is
     `items`.
-  - `in_progress` and `blocked`: how many items have this status, in the sprint or not.
+  - `in_progress` and `blocked`: how many items `item list` has under this status, in the sprint
+    or not.
   - `your_turn`: how many items wait for the human, which is not for an agent to act on.
 
   `shared` is `null`, or has the fields of `shared_boards` in [`hub status --json`](#hub), and
@@ -779,7 +780,8 @@ that; archiving is the way to merely hide a board.
 
 ### `item list` filters
 
-- `--status backlog|ready|in-progress|blocked|review|done|cancelled`
+- `--status backlog|ready|in-progress|blocked|review|done|cancelled`; an item in Review whose
+  agent [waits for the human](#an-agent-that-waits-in-review) is among the blocked ones
 - `--sprint all|current|backlog` (default `all`)
 - `--ready` only Ready items that are free to be claimed: no open blockers, not in the
   [start queue](#start-queue) and not assigned to another [machine](#machines) (overrides
@@ -833,6 +835,30 @@ and note are recorded as events.
 agent. If that agent is Waiting for Approval, the item ends up `blocked` with
 `blocked_by: "agent"`, and a warning on stderr says so. Check `status` in the
 `--json` output instead of assuming `in_progress`.
+
+### An agent that waits in Review
+
+While the Developer Agent, the Reviewer or the Finalizer of an item in Review is Waiting for
+Approval, every command says that the item is `blocked`, and it is `review` again once the agent
+has an answer, has stopped or has exited:
+
+```json
+"status": "blocked",
+"blocked_by": "agent",
+"waiting": { "role": "reviewer", "agent": "review-demo-s-1", "since": "2026-12-31T09:12:00Z" }
+```
+
+- `role` is `developer`, `reviewer` or `finalizer`. `machine` is there too if the agent is on
+  another [machine](#machines). Any other item has no `waiting`.
+- Nothing about the item changes: its checks, review, acceptance and place in the merge queue
+  stay, and `item review finish`, `item finalize finish` and a Completion Report work as in
+  Review. So do the moves that are legal from `review`.
+- `item unblock` fails and says so: only the human can answer the agent, after `item focus <key>`.
+  Do not answer it for them.
+- `sync` reports `Review -> Blocked (reviewer blocked)` and `Blocked -> Review (reviewer
+  working)`, with `waiting` set to the role in `--json`. The events are `agent_waiting` and
+  `agent_wait_over`.
+- Backups and `export --format json` have the status itself, which is `review`.
 
 ## Sprint commands
 
@@ -1176,7 +1202,8 @@ event to completion.
 
 `yesterday` = items that reached Review or Done inside the window; `today` =
 items currently In Progress; `blockers` = every Blocked item, with a note
-saying whether a human or an agent owns the block. `agent_status` is what the
+saying whether a human or an agent owns the block, also while an
+agent [waits in Review](#an-agent-that-waits-in-review). `agent_status` is what the
 item's agent is doing now, such as `working` or `blocked`, or `checking` if it has ended
 its turn until the checks of the item are through, or `queued` while these wait for
 [their turn](#check-queue). It is `null`, and the
@@ -1492,6 +1519,7 @@ Review`; an item never goes straight to Done. An item that `sync` moves to Revie
 is marked as having no Completion Report, because its agent only stopped. An agent
 that ends its turn while `item check` runs for its item has not stopped: the item stays
 In Progress until a minute after the checks have ended. So it is while they are queued.
+In Review, a blocked agent [only changes where the item is shown](#an-agent-that-waits-in-review).
 `--json` returns the list of changes (empty when nothing changed).
 
 If the agent of an item is on another [machine](#machines), that machine says how it is, and
@@ -1540,7 +1568,7 @@ more, also while idle, and with exit status 1 once its board is deleted; with `-
 it goes on with the others. Agents should not run `--watch` and should not poll `sync` in a loop.
 
 With `notifications.enabled`, the human gets a desktop notification when an item needs
-them: it was approved, its agent is blocked or stopped, Automatic Review stopped, or the
+them: it was approved, one of its agents is blocked or stopped, Automatic Review stopped, or the
 merge failed and the item is not returned for it; and when it was reported, if Automatic
 Review is off. Whichever command or sync finds out first sends it, once. `sync --notify`
 does the same without that setting.

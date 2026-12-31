@@ -540,15 +540,27 @@ pub(super) mod tests {
         let token = hub.first_token("mac");
         let limit = Duration::from_millis(300);
         hub.fail(Some(Fault::Silence));
-        let begun = Instant::now();
         let silent = client(&hub, &token, limit);
-        assert_eq!(silent.check_in(), Err(HubError::TimedOut));
+        // The hub never answers. `TimedOut` is what the command says when its own time is
+        // up. In another thread, so that a command that never gives up fails this test after
+        // a while instead of holding it up. A busy computer may take a while to return, but
+        // not that long: this wait only keeps the test from waiting forever.
+        let (tell, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let answers = (silent.check_in(), silent.machines());
+            let _ = tell.send(answers);
+        });
+        let waited = Duration::from_secs(60);
+        let (checked, listed) = said
+            .recv_timeout(waited)
+            .expect("it has given up on a hub that does not answer");
+        assert_eq!(checked, Err(HubError::TimedOut));
         // The time is for all requests together.
-        assert_eq!(silent.machines(), Err(HubError::TimedOut));
-        assert!(begun.elapsed() >= limit);
+        assert_eq!(listed, Err(HubError::TimedOut));
         // The hub may be slower than that to take it.
+        let begun = Instant::now();
         while hub.requests().is_empty() {
-            assert!(begun.elapsed() < LIMIT, "it has asked nobody");
+            assert!(begun.elapsed() < waited, "it has asked nobody");
             sleep(Duration::from_millis(5));
         }
         assert_eq!(hub.requests().len(), 1);

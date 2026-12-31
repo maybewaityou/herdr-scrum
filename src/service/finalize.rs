@@ -8,7 +8,8 @@ use serde::Serialize;
 
 use crate::config::{AgentLanguage, Config, FinalizeSettings};
 use crate::domain::{
-    Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, Status, short_commit,
+    Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, ShownItem, Status,
+    short_commit,
 };
 use crate::herdr::{Herdr, WRITE_TIMEOUT, WorktreeEntry};
 use crate::process;
@@ -121,6 +122,7 @@ impl FinalizeTarget {
 #[derive(Debug, Clone, Serialize)]
 pub struct FinalizeFinish {
     pub finalize: ItemFinalize,
+    #[serde(serialize_with = "ShownItem::of")]
     pub item: Item,
     /// Non-fatal cleanup problems, for example closing an already-gone tab.
     pub warnings: Vec<String>,

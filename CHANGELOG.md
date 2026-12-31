@@ -586,6 +586,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- An item goes to Blocked for as long as one of its agents waits for an approval or an answer,
+  also from Review: its Developer Agent, its Reviewer or its Finalizer, here or on another
+  machine. The card says which one waits and which key leads there, and once you have answered,
+  the item is back in Review. Its checks, review, acceptance and place in the merge queue stay as
+  they were, and a result that comes meanwhile counts. Until now such an item stayed in Review
+  and only counted as your turn. `item list --status`, `item show`, `standup`, the reports and
+  `--json` say the same, with the agent in `waiting`; a script that reads `status` gets `blocked`
+  meanwhile. Without the Facilitator, `[notifications] enabled` now also tells you at once, and
+  once, that a Reviewer or Finalizer waits; before, nobody did. The database moves to schema v61.
 - `standup`, its `--json` and `t` on the board name the Machine of an item that another
   Machine works on, such as `Blocked (on mini)`, in both languages. Items worked on here
   say nothing; `machine` in `--json` is `null` for them.
@@ -881,6 +890,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   time. After a squash or a cherry-pick, which Git cannot tell from a missing merge, `item start
   KEY` starts the item. A plain `item start` never waits for a merge, and now reminds you once if
   one is missing. Where a Finalizer merges, nothing changes.
+- When `git update-ref` is given up while it holds the lock of a Base Branch on a very busy
+  computer, it no longer leaves `refs/heads/<branch>.lock` behind. That lock kept the branch
+  from following until somebody removed it by hand. Git now gets the time it needs to remove
+  its locks after it was told to end, before it is killed; if it still has to be killed, its
+  lock on the branch is removed.
 - An agent that runs `item check` in the background and ends its turn until the checks are
   through no longer counts as stopped. The item went to Review as having no Completion Report
   and became your turn, and the Start Queue started another item in its place, until the agent
@@ -896,7 +910,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   that, its brief has it run each test with the new `item finalize test KEY --token T --
   COMMAND`; a running `item check` of the item counts as well. A Finalizer that is Waiting for
   Approval or has exited still gives up its place at once. What a test leaves running, such as a
-  server, does not count, nor does a test after an hour. The database moves to schema v61. If
+  server, does not count, nor does a test after an hour. The database moves to schema v62. If
   your agent may only run certain commands, allow it this one.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned

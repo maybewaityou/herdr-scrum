@@ -21,7 +21,7 @@ use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
     AgentStatus, AutoReview, ChosenAgent, EventKind, FinalizeState, Item, ItemChecks, ItemFinalize,
-    Status, automatic_acceptance, event_note,
+    ShownItem, Status, automatic_acceptance, event_note,
 };
 
 /// SQL condition: nothing else on the board of the round `m` is merged at the moment
@@ -81,6 +81,7 @@ pub struct NewFinalize<'a> {
 #[derive(Debug, Clone, Serialize)]
 pub struct FinalizeOutcome {
     pub finalize: ItemFinalize,
+    #[serde(serialize_with = "ShownItem::of")]
     pub item: Item,
 }
 

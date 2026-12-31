@@ -362,10 +362,9 @@ impl App {
         if self.guard_read_only() {
             return;
         }
-        let Some((key, status)) = self
-            .view
-            .selected_item()
-            .map(|item| (item.key.clone(), item.status))
+        let selected = self.view.selected_item();
+        let Some((key, status, wait)) =
+            selected.map(|item| (item.key.clone(), item.status, item.agent_wait().cloned()))
         else {
             self.view.error(status_text!("no item selected"));
             return;
@@ -385,6 +384,15 @@ impl App {
                 status_text!("block: type a reason")
             }
             NoteAction::Unblock => {
+                if let Some(wait) = wait {
+                    self.view.error(status_text!(
+                        "{} goes on once its {} has an answer; {} takes you there",
+                        key,
+                        ui::tr(wait.role.label()),
+                        self.view.keymap.label(KeyAction::Focus)
+                    ));
+                    return;
+                }
                 if status != Status::Blocked {
                     self.view.error(status_text!(
                         "{} is {}; only Blocked items can be unblocked",
@@ -505,8 +513,9 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::domain::{Difficulty, Status};
+    use crate::domain::{AgentStatus, Difficulty, Status};
     use crate::service::{sync_agents, your_turns};
+    use crate::store::AgentStateUpdate;
     use crate::tui::app::forms::{NoteAction, RenameForm};
     use crate::tui::app::test_support::*;
     use crate::tui::app::{NewItemField, SpawnKind};
@@ -767,6 +776,34 @@ mod tests {
         assert_eq!(next_turn(&mut app), "S-5");
         let hidden = "what needs you is in a column that is not shown";
         assert_eq!(app.view.status, hidden);
+    }
+
+    /// Its agent has to have an answer, and there is a key that leads there.
+    #[test]
+    fn unblocking_an_item_in_review_whose_agent_waits_leads_to_the_agent() {
+        let mut app = app_with_turns();
+        let board = app.board.id;
+        let waits = [AgentStateUpdate {
+            pane_id: Some("w2:p1".to_string()),
+            agent_name: None,
+            status: AgentStatus::Blocked,
+        }];
+        app.store.apply_agent_states(board, &waits).unwrap();
+        app.load_items().unwrap();
+        app.view.your_turns = your_turns(&app.store, &app.board, &app.config).unwrap();
+        // It needs the human now, and is with the others that are blocked.
+        for expected in ["S-2", "S-4", "S-1"] {
+            assert_eq!(next_turn(&mut app), expected);
+        }
+
+        app.select_item("S-2");
+        app.open_note_form(NoteAction::Unblock);
+        assert!(app.view.note_form.is_none());
+        assert!(app.view.status_is_error);
+        let why = "S-2 goes on once its Developer Agent has an answer; f takes you there";
+        assert_eq!(app.view.status, why);
+        let item = app.store.get_item(board, "S-2").unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
     }
 
     #[test]

@@ -385,9 +385,10 @@ because another one was faster.
   Review, but it is not [your turn](board.md#your-turn) and you are not notified.
 - The next item follows when a merge is done, has failed or was cancelled. A merge that
   waits for you gives up its place as well: its finalizer has [stopped without a
-  result](#when-a-finalizer-stops-without-a-result), waits for an approval or is gone. It
-  can go on later all the same; `finish` then checks for new commits as always. A finalizer
-  that only [waits for its tests](#finalizer-tests) keeps the place.
+  result](#when-a-finalizer-stops-without-a-result), [waits for an
+  approval](working-with-agents.md#when-an-agent-waits-for-you-in-review) or is gone. It
+  can go on later all the same; `finish` then checks for new commits as always.
+  A finalizer that only [waits for its tests](#finalizer-tests) keeps the place.
 - To take an item out of the queue, press `d` on it, then `c` and `y`, or run `item finalize
   cancel`. It stays in Review, and the merge that is under way goes on. `item review cancel`
   does the same for an item that `auto_done` accepted. It does not take back what you

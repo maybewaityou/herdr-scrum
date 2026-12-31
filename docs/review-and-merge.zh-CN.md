@@ -205,7 +205,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 同一个看板一次只合并一项。这期间接受的其他工作项进入合并队列,按接受的先后排队,轮到时自动开始;是你接受的还是由 [`auto_done`](#自动接受automatic-acceptance) 接受的,没有区别。这样每一项都在前面各项的基础上合并和测试,不会因为别的工作项先合并完而重来。
 
 - 详情、`item show` 和 `item finalize show` 显示「排队等待合并 · 前面 2 项」或「排队等待合并 · 下一项」(命令行里是 `queued to be merged · 2 ahead` 和 `· next`)。卡片上地方小,显示「排队合并 · 前面 2 项」。`--json` 里这一轮的 `state` 是 `queued`,`ahead` 是前面还有几项。工作项留在 Review,但不算[轮到你](board.zh-CN.md#轮到你),也不发通知。
-- 前一项合并完成、失败或被取消后,轮到下一项。正在合并的一项停下来等你时也让出位置:收尾 Agent [没有结果就停下](#收尾-agent-没有结果就停下)、停在审批上,或者已经不在。它之后仍然可以继续,`finish` 会照常检查基础分支有没有新提交。收尾 Agent 只是在[等自己的测试](#finalizer-tests)时,保留位置。
+- 前一项合并完成、失败或被取消后,轮到下一项。正在合并的一项停下来等你时也让出位置:收尾 Agent [没有结果就停下](#收尾-agent-没有结果就停下)、[停在审批上](working-with-agents.zh-CN.md#agent-在-review-里等你),或者已经不在。它之后仍然可以继续,`finish` 会照常检查基础分支有没有新提交。收尾 Agent 只是在[等自己的测试](#finalizer-tests)时,保留位置。
 - 要取消排队,在工作项上按 `d`,再按 `c` 和 `y`,或者运行 `item finalize cancel`。它留在 Review,正在进行的合并不受影响。由 `auto_done` 接受的工作项也可以用 `item review cancel` 取消排队;你自己接受的,这个命令不会撤销,只会报错并提示改用 `item finalize cancel`。工作项被退回、移走、归档、重新请人审核,或者它的 Agent 再次报告完工时,也会离开队列。
 - 你接受的工作项,轮到时是什么样就合并什么。`auto_done` 接受的会先[再检查一次](#自动接受automatic-acceptance)。
 - 收尾 Agent 启动失败时,工作项留在 Review,历史里写明原因,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),后面的一项接着开始。

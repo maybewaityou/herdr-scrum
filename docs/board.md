@@ -91,7 +91,8 @@ From top to bottom, the columns have:
 
 An item that is returned from Review comes to the end of In Progress, because it counts from its
 return. A card moves by itself as soon as its state changes, and the selection stays on the same
-item. So the item that is being merged is always the first one in Review.
+item. While an agent waits for an answer from you, the card is in Blocked, [also from
+Review](working-with-agents.md#when-an-agent-waits-for-you-in-review). So the item that is being merged is always the first one in Review.
 
 `[` and `]` move an item in Backlog. In Ready they move one whose start failed among the others
 that are your turn, and one that is not queued among the others that are not. In In Progress,
@@ -211,7 +212,7 @@ an item that has waited for a day stand out. It counts from the last change of t
 or from the start of the checks, the review or the merge while one of them is under way. For
 an item that [waits to be merged](review-and-merge.md#one-merge-at-a-time) it counts from
 when it was accepted.
-It goes on by itself.
+While an agent waits for you, it says for how long. It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
 time is left out, and then the points. `diff: +1310 -366` becomes `diff: +1310-366`, then
