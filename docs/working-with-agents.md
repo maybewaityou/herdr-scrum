@@ -194,8 +194,8 @@ separately.
 
 Set `workspace_mode = "worktree"` to give every item an isolated Git checkout.
 The first start creates (or checks out) a branch named
-`scrum/<board-slug>/<item-key>`, opens the worktree as a dedicated Herdr
-workspace grouped with the repository workspace, and runs the agent there; the
+`scrum/<board-slug>/<item-key>`, opens the worktree as [a Herdr workspace of its
+own](#one-workspace-per-item), and runs the agent there; the
 task brief's `{repo_root}` points at the worktree path. Restarting the same
 item reuses its worktree by branch instead of creating another checkout, so the
 new agent [goes on with what is there](#earlier-work), and a
@@ -225,6 +225,36 @@ with `herdr-scrum boards archive <slug>` to get the repository's board. If the
 board's `repo_root` is not inside a Git work tree (for example a workspace
 directory holding several repositories), the start falls back to the default
 `shared` mode and reports a warning instead of failing.
+
+### One workspace per item
+
+An item with a worktree has one Herdr workspace on a computer, from its start to its merge.
+Everything that works on it there gets a tab in it: its agent, the agent of a Rework, the
+checks, the Reviewer and the Finalizer. If you close the workspace, the next of them opens it
+again. When a step has ended and nothing else is open in there, a tab named `shell` keeps the
+workspace open for the next one.
+
+It is grouped with the workspace of the repository, which also gets the tabs of an item that has
+no worktree yet, for example while its commits arrive from [another
+machine](machines.md#what-another-machine-has-finished). Which one that is:
+
+- A workspace that you have open in the repository. If there are several, it is the one in which
+  you run the command or have the board open, and otherwise the oldest.
+- If there is none, the board opens one named `<board name> · scrum`. That is also so if you have
+  the repository open only in a later tab of a workspace that began somewhere else, because Herdr
+  goes by the first tab.
+
+The next sync closes a workspace that the board has opened for the repository as soon as no
+worktree is open any more. It stays if you use it: if you have renamed it, opened a tab or pane in
+it, run a command there, or are looking at it.
+
+The workspace of an item closes with everything in it when the Finalizer has merged the item. In
+`worktree` mode it also closes when you cancel the item, but the worktree stays. If you have opened
+a tab of your own in there or cancel the item from there, the workspace stays as well.
+
+An older version may have opened the shared workspace of a board in the worktree of an item. It is
+not used any more, and you can close it when nothing in it is running. Until then, this
+one item cannot have a workspace of its own, and new tabs for it are in that of the repository.
 
 ### Commits
 

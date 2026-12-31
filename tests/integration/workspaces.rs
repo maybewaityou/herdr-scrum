@@ -266,8 +266,8 @@ fn of_several_workspaces_the_one_that_the_human_works_in_gets_the_worktrees() {
         let mut start = desk.0.command(&["item", "start", &key]);
         succeeded(start.env("HERDR_PANE_ID", pane).output().expect("start"));
         let log = desk.log();
-        let created = log.lines().filter(|it| it.starts_with("worktree create "));
-        created.last().expect("a worktree").to_string()
+        let mut created = log.lines().filter(|it| it.starts_with("worktree create "));
+        created.next_back().expect("a worktree").to_string()
     };
 
     assert!(start(1, "w3:p1").contains(" --workspace w3 "));
