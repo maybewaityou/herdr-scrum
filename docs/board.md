@@ -207,9 +207,9 @@ It goes on by itself.
 
 A narrow column shortens the first line, to `5·P1·12m`. If that does not fit either, the
 time is left out, and then the points. `diff: +1310 -366` becomes `diff: +1310-366`, then
-`+1310 -366` without the label, `+1310-366` and at last `+1k-366`. Where a bar would have fewer than four cells, only its number is left. A kind that
-does not fit into one line is left out. In its title a narrow column shortens the status and
-keeps the number of items: `In Pr… (12)`.
+`+1310 -366` without the label, `+1310-366` and at last `+1k-366`. Where a bar would have fewer
+than four cells, only its number is left. A kind that does not fit into one line is left out. In
+its title a narrow column shortens the status and keeps the number of items: `In Pr… (12)`.
 
 ### Cancelled and archived items
 
