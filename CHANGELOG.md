@@ -586,6 +586,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- On a narrow card, such as at 80 columns with a three-digit key, the difficulty mark now
+  gives way to the priority when both do not fit on the first line. Where the priority fits
+  next to the mark, or where not even the mark's space is enough for the priority, the card
+  looks as before. The key is never cut, and `✓`, `⛓` and `◎` keep their order.
 - A card in Review says right below what needs you what it does or waits for now, such as
   `merge queue · 2 ahead`, `check queue · 2 ahead`, `finalizing`, `reviewing` or `checking`,
   before the bar and the rest of the card, so it stays visible when a column cuts the card
