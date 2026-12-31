@@ -9,7 +9,8 @@ anyhow = "1.0.105"
 base64 = "0.23.1"
 jiff = "1.1"
 clap = { version = "4.6.10", features = ["derive"] }
-crossterm = "0.29.0"
+# Without `use-dev-tty`, crossterm reads on and on once the terminal is gone, and never returns.
+crossterm = { version = "0.29.0", features = ["use-dev-tty"] }
 miniz_oxide = "0.9.1"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 ring = "0.17.14"
@@ -20,6 +21,7 @@ rustix = { version = "1.1.6", features = ["event", "process", "termios"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+signal-hook = "0.3.18"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 toml = "1.2.3"
