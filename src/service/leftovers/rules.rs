@@ -22,7 +22,7 @@ use crate::herdr::AGENT_KINDS;
 use crate::process_list::{Launch, Process, is_orphan, with_ancestors, with_descendants};
 
 /// The name of this program, whose processes are the board's own.
-pub(super) const OWN_NAME: &str = "herdr-scrum";
+const OWN_NAME: &str = "herdr-scrum";
 
 /// Programs that go on in the background and work for whoever asks them.
 const SERVICES: [&str; 18] = [
@@ -130,10 +130,10 @@ pub(super) fn judge(all: &[Seen], case: &Case) -> Judged {
         .collect();
     let mut never = with_ancestors(case.own_pid, &processes);
     never.extend(&above);
-    never.extend(with_descendants(
-        pids(&|seen| case.is_own(seen)),
-        &processes,
-    ));
+    // Not what one of them has started above the panes, such as Herdr itself: the agents are
+    // among that.
+    let own = pids(&|seen| case.is_own(seen) && !above.contains(&seen.pid()));
+    never.extend(with_descendants(own, &processes));
     // Not those that the panes run in: all that the agents have started comes from them.
     let services = pids(&|seen| {
         let pid = seen.pid();
@@ -234,10 +234,9 @@ impl Case {
     /// Whether it is a process of the board, and not one that an agent has built for a try.
     fn is_own(&self, seen: &Seen) -> bool {
         let program = seen.launch.program.as_path();
-        let is_named = seen.process.name == OWN_NAME
-            || program.file_name().is_some_and(|name| name == OWN_NAME);
         let is_built = { self.place.as_deref() }.is_some_and(|it| is_in(Some(program), it));
-        is_named && (!is_built || self.own_program.as_deref() == Some(program))
+        is_named_like_this_program(&seen.process, &seen.launch)
+            && (!is_built || self.own_program.as_deref() == Some(program))
     }
 
     /// Whether it was started in this pane of this Herdr session, by what its environment says.
@@ -267,6 +266,11 @@ impl Case {
         let place = self.place.as_deref();
         place.is_some_and(|place| is_in(seen.directory.as_deref(), place))
     }
+}
+
+pub(super) fn is_named_like_this_program(process: &Process, launch: &Launch) -> bool {
+    let file = launch.program.file_name();
+    process.name == OWN_NAME || file.is_some_and(|name| name == OWN_NAME)
 }
 
 /// Whether others may count on a program that has lost its parent, even though an agent was the
@@ -464,6 +468,19 @@ mod tests {
         ]);
         assert_eq!(ended(&all, &case()), [110, 111]);
         assert_eq!(ended(&all, &closed()), [111]);
+    }
+
+    /// The checks of an item run its tests, and these can start a Herdr of their own.
+    #[test]
+    fn a_process_of_the_board_above_herdr_does_not_make_the_agents_programs_its_own() {
+        let mut all = with([
+            process(10, 1, OWN_NAME).at("/"),
+            process(110, AGENT, "node"),
+            process(111, 110, OWN_NAME).in_session(SHELL),
+            process(112, 111, "cargo").in_session(SHELL),
+        ]);
+        all[0].process.parent = 10;
+        assert_eq!(ended(&all, &case()), [110]);
     }
 
     #[test]

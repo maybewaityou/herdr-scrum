@@ -8,11 +8,11 @@ use rustix::process::Signal;
 
 use super::super::auto_review::tab::Alive;
 use super::super::notify::{notification_title, notify};
-use super::rules::OWN_NAME;
+use super::rules::is_named_like_this_program;
 use super::{Group, Order, Program};
 use crate::config::Config;
 use crate::domain::{Board, EventKind, Message, event_note};
-use crate::process_list::{self, Process, is_running, signal, with_descendants};
+use crate::process_list::{self, Launch, Process, is_running, signal, with_descendants};
 use crate::store::Store;
 
 /// How long to wait for what.
@@ -164,16 +164,21 @@ fn wait_for(programs: &[Program], limit: Duration) {
 fn add_started(programs: &mut Vec<Program>, all: &[Process]) {
     let is_known = |process: &&Process| programs.iter().any(|it| it.id == process.id);
     let known: HashSet<u32> = all.iter().filter(is_known).map(Process::pid).collect();
-    let own = all.iter().filter(|it| it.name == OWN_NAME);
-    let own = with_descendants(own.map(Process::pid).collect(), all);
     let started = with_descendants(known.clone(), all);
-    for process in all {
-        let pid = process.pid();
-        if started.contains(&pid) && !known.contains(&pid) && !own.contains(&pid) {
-            let name = process_list::launch(pid).and_then(|launch| launch.name());
+    let started: Vec<(&Process, Launch)> = all
+        .iter()
+        .filter(|it| started.contains(&it.pid()))
+        .map(|it| (it, process_list::launch(it.pid()).unwrap_or_default()))
+        .collect();
+    // One above the programs says nothing about them.
+    let own = started.iter();
+    let own = own.filter(|(process, launch)| is_named_like_this_program(process, launch));
+    let own = with_descendants(own.map(|(process, _)| process.pid()).collect(), all);
+    for (process, launch) in started {
+        if !known.contains(&process.pid()) && !own.contains(&process.pid()) {
             programs.push(Program {
                 id: process.id,
-                name: name.unwrap_or_else(|| process.name.clone()),
+                name: launch.name().unwrap_or_else(|| process.name.clone()),
             });
         }
     }
@@ -315,6 +320,34 @@ mod tests {
         // The child ignores the signal as well.
         assert_eq!(counted(&outcome.ended), "server (2), sleep (1)");
         assert!(!is_running(child) && read(stopped.0.id()).is_none());
+    }
+
+    #[test]
+    fn what_a_process_of_the_board_has_started_is_only_left_out_below_the_programs() {
+        // No system gives such numbers to a process.
+        let process = |pid: u32, parent: u32, name: &str| Process {
+            id: ProcessId { pid, began: 0 },
+            began_at: jiff::Timestamp::UNIX_EPOCH,
+            parent,
+            session: pid,
+            has_terminal: false,
+            had_terminal: false,
+            name: name.to_string(),
+        };
+        let [above, server, child, own, its_own] = [1, 2, 3, 4, 5].map(|it| 1_000_000_000 + it);
+        let all = [
+            process(above, 1, "herdr-scrum"),
+            process(server, above, "server"),
+            process(child, server, "node"),
+            process(own, server, "herdr-scrum"),
+            process(its_own, own, "cargo"),
+        ];
+        let mut programs = vec![program("server", server)];
+        add_started(&mut programs, &all);
+        assert_eq!(
+            programs,
+            [program("server", server), program("node", child)]
+        );
     }
 
     #[test]
