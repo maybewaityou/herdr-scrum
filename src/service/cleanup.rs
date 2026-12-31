@@ -13,15 +13,18 @@
 //! run *inside* the very tab that must be closed. The one exception is the
 //! workspace of a removed worktree: `item finalize finish` closes it itself, as
 //! its last step.
+//!
+//! The workspace of a worktree stays open until then, even if the last tab in it goes.
 
 use anyhow::Context;
 use jiff::Timestamp;
 
 use super::auto_review::{forget_runner, is_at_work, is_running};
-use super::{arrived_reports, board_pane, merge_queue, saved_progress, start_queue};
+use super::workspaces::{OpenWorkspaces, close_unused};
+use super::{arrived_reports, merge_queue, saved_progress, start_queue};
 use crate::domain::{Board, CheckState};
 use crate::herdr::Herdr;
-use crate::store::Store;
+use crate::store::{Store, UnusedTab};
 
 /// A round that just finished may still be printing its result in the tab.
 /// Give it a moment before closing the pane from another process.
@@ -41,6 +44,12 @@ pub fn cleanup_finished_rounds(
     let now = Timestamp::now();
     let mut closed = 0;
     let mut touched_workspaces = Vec::new();
+    let mut open = OpenWorkspaces::new(herdr);
+    // What comes next for an item goes to the same workspace.
+    let goes_on = |store: &Store, item: i64| {
+        let item = store.get_item_by_id(board.id, item).ok().flatten();
+        item.is_some_and(|item| item.status.is_in_flight() && item.archived_at.is_none())
+    };
 
     for review in store
         .reviews_with_open_tabs(board.id)
@@ -49,10 +58,10 @@ pub fn cleanup_finished_rounds(
         if !old_enough(review.finished_at.as_deref(), now) {
             continue;
         }
-        if let Some(workspace) = review.reviewer_workspace.clone() {
-            touched_workspaces.push(workspace);
-        }
-        if close_tab(herdr, review.reviewer_tab.as_deref()) {
+        let (workspace, tab) = (&review.reviewer_workspace, &review.reviewer_tab);
+        touched_workspaces.extend(workspace.clone());
+        let goes_on = || goes_on(store, review.item_id);
+        if open.close_tab(store, workspace.as_deref(), tab.as_deref(), goes_on) {
             store
                 .clear_review_tab(review.id)
                 .context("clear reviewer tab")?;
@@ -67,10 +76,10 @@ pub fn cleanup_finished_rounds(
         if !old_enough(finalize.finished_at.as_deref(), now) {
             continue;
         }
-        if let Some(workspace) = finalize.workspace_id.clone() {
-            touched_workspaces.push(workspace);
-        }
-        if close_tab(herdr, finalize.tab_id.as_deref()) {
+        let (workspace, tab) = (&finalize.workspace_id, &finalize.tab_id);
+        touched_workspaces.extend(workspace.clone());
+        let goes_on = || goes_on(store, finalize.item_id);
+        if open.close_tab(store, workspace.as_deref(), tab.as_deref(), goes_on) {
             store
                 .clear_finalize_tab(finalize.id)
                 .context("clear finalizer tab")?;
@@ -78,52 +87,52 @@ pub fn cleanup_finished_rounds(
         }
     }
 
-    for (round, workspace, tab) in store
+    for unused in store
         .unused_start_tabs(board.id)
         .context("list the tabs of the Merge Queue")?
     {
-        if merge_queue::is_starting(store, round) {
+        if merge_queue::is_starting(store, unused.id) {
             continue;
         }
-        touched_workspaces.extend(workspace);
-        if close_tab(herdr, Some(&tab)) {
+        if close_unused_tab(store, &mut open, &unused, goes_on) {
             store
-                .clear_start_tab(round)
+                .clear_start_tab(unused.id)
                 .context("clear the tab of the Merge Queue")?;
             closed += 1;
         }
+        touched_workspaces.extend(unused.workspace_id);
     }
 
-    for (entry, workspace, tab) in store
+    for unused in store
         .unused_queued_start_tabs(board.id)
         .context("list the tabs of the Start Queue")?
     {
-        if start_queue::is_starting(store, entry) {
+        if start_queue::is_starting(store, unused.id) {
             continue;
         }
-        touched_workspaces.extend(workspace);
-        if close_tab(herdr, Some(&tab)) {
+        if close_unused_tab(store, &mut open, &unused, goes_on) {
             store
-                .clear_queued_start_tab(entry)
+                .clear_queued_start_tab(unused.id)
                 .context("clear the tab of the Start Queue")?;
             closed += 1;
         }
+        touched_workspaces.extend(unused.workspace_id);
     }
 
-    for (attempt, workspace, tab) in store
+    for unused in store
         .unused_report_tabs(board.id)
         .context("list the tabs that took in reports")?
     {
-        if arrived_reports::is_at_work(store, attempt) {
+        if arrived_reports::is_at_work(store, unused.id) {
             continue;
         }
-        touched_workspaces.extend(workspace);
-        if close_tab(herdr, Some(&tab)) {
+        if close_unused_tab(store, &mut open, &unused, goes_on) {
             store
-                .forget_report_attempt(attempt)
+                .forget_report_attempt(unused.id)
                 .context("forget the tab that took in a report")?;
             closed += 1;
         }
+        touched_workspaces.extend(unused.workspace_id);
     }
 
     for check in store
@@ -138,8 +147,10 @@ pub fn cleanup_finished_rounds(
         if finished && is_running(store, check.id) {
             continue;
         }
-        touched_workspaces.extend(check.workspace_id.clone());
-        if close_tab(herdr, check.tab_id.as_deref()) {
+        let (workspace, tab) = (&check.workspace_id, &check.tab_id);
+        touched_workspaces.extend(workspace.clone());
+        let goes_on = || goes_on(store, check.item_id);
+        if open.close_tab(store, workspace.as_deref(), tab.as_deref(), goes_on) {
             store.clear_check_tab(check.id).context("clear check tab")?;
             // The checks may still have been running in it.
             forget_runner(store, check.id);
@@ -154,8 +165,10 @@ pub fn cleanup_finished_rounds(
         if is_at_work(store, &review) {
             continue;
         }
-        touched_workspaces.extend(review.workspace_id.clone());
-        if close_tab(herdr, review.tab_id.as_deref()) {
+        let (workspace, tab) = (&review.workspace_id, &review.tab_id);
+        touched_workspaces.extend(workspace.clone());
+        let goes_on = || goes_on(store, review.item_id);
+        if open.close_tab(store, workspace.as_deref(), tab.as_deref(), goes_on) {
             store
                 .clear_auto_review_tab(review.id)
                 .context("clear the tab of Automatic Review")?;
@@ -165,6 +178,8 @@ pub fn cleanup_finished_rounds(
 
     saved_progress::remove(store).context("remove the saved progress of finished items")?;
 
+    // A start may have bound the board to a workspace after `board` was read.
+    let board = store.board_by_id(board.id)?.unwrap_or(board.clone());
     // The board's shared workspace is usually the one that ends up empty after
     // the round tabs go away. Only close it when Herdr reports no tabs left:
     // user-created tabs or another item's in-flight tab keep it alive.
@@ -178,13 +193,12 @@ pub fn cleanup_finished_rounds(
         return Ok(closed);
     }
     // A failed listing is not fatal; leave everything for the next pass.
-    let Ok(workspaces) = herdr.workspaces() else {
+    let Some(workspaces) = open.list() else {
         return Ok(closed);
     };
 
     for workspace_id in touched_workspaces {
         let Some(workspace) = workspaces
-            .workspaces
             .iter()
             .find(|workspace| workspace.workspace_id == workspace_id)
         else {
@@ -208,8 +222,24 @@ pub fn cleanup_finished_rounds(
             }
         }
     }
+    // It was opened because the repository had none. If Herdr cannot tell whether anybody needs
+    // it, the next pass tries again.
+    if close_unused(store, herdr, &board, workspaces).unwrap_or(false) {
+        closed += 1;
+    }
 
     Ok(closed)
+}
+
+fn close_unused_tab(
+    store: &Store,
+    open: &mut OpenWorkspaces<'_>,
+    unused: &UnusedTab,
+    goes_on: impl Fn(&Store, i64) -> bool,
+) -> bool {
+    let workspace = unused.workspace_id.as_deref();
+    let goes_on = || goes_on(store, unused.item_id);
+    open.close_tab(store, workspace, Some(&unused.tab_id), goes_on)
 }
 
 fn old_enough(finished_at: Option<&str>, now: Timestamp) -> bool {
@@ -219,17 +249,5 @@ fn old_enough(finished_at: Option<&str>, now: Timestamp) -> bool {
     match finished_at.parse::<Timestamp>() {
         Ok(at) => now.duration_since(at).as_secs() >= CLOSE_GRACE_SECS,
         Err(_) => true,
-    }
-}
-
-/// Returns true when the tab is gone (closed now, or already absent), so the
-/// caller can forget its id. Other errors keep the row for a later retry.
-fn close_tab(herdr: &Herdr, tab_id: Option<&str>) -> bool {
-    let Some(tab_id) = tab_id else {
-        return false;
-    };
-    match board_pane::close_tab(herdr, tab_id) {
-        Ok(()) => true,
-        Err(error) => error.to_string().to_ascii_lowercase().contains("not found"),
     }
 }

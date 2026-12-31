@@ -10,7 +10,10 @@ use ring::digest;
 use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
-use crate::common::{git, git_run, list_agent, list_agents, wait_until, with_git, write_config};
+use crate::common::{
+    by_hand, git, git_run, list_agent, list_agents, track_workspaces, wait_until, with_git,
+    write_config,
+};
 use crate::dispatches::{database, item};
 use crate::joined_boards::Machines;
 use crate::messages::signed;
@@ -57,7 +60,7 @@ impl Mini {
             repo,
             log,
         };
-        fs::create_dir_all(this.herdr().join("checkouts")).expect("a directory");
+        this.home().has_workspace_in(&this.repo);
         this
     }
 
@@ -296,6 +299,37 @@ fn a_computer_that_starts_nothing_itself_works_for_others() {
     assert!(said.contains(" works on S-1"), "{said}");
     mini.step();
     assert_eq!(mini.answers(), ["started 1"]);
+}
+
+/// The tab that starts the agent is not in the worktree yet, and its workspace is the only one.
+#[test]
+fn a_dispatched_item_has_one_workspace_and_the_repository_none_that_nobody_uses() {
+    for is_open in [true, false] {
+        let mini = Mini::new("");
+        if !is_open {
+            let close = ["workspace", "close", "w1"];
+            by_hand(&mini.home().path("bin/herdr"), &mini.log, &close);
+        }
+        mini.send(&mini.start(1, "S-1"));
+        mini.step();
+        mini.run_tab();
+        for _ in 0..2 {
+            mini.step();
+        }
+        assert_eq!(mini.answers(), ["started 1"]);
+
+        assert_eq!(mini.calls("worktree create ").len(), 1);
+        assert_eq!(mini.calls("worktree open "), [""; 0]);
+        let opened = usize::from(!is_open);
+        assert_eq!(mini.calls("workspace create ").len(), opened);
+        assert_eq!(mini.calls("workspace close "), [""; 0]);
+        assert_eq!(mini.own("S-1", "workspace_id"), "w2");
+        let list = ["workspace", "list"];
+        let open = by_hand(&mini.home().path("bin/herdr"), &mini.log, &list);
+        let open = open["workspaces"].as_array().expect("a list").iter();
+        let is_linked = open.map(|it| it["worktree"]["is_linked_worktree"].clone());
+        assert_eq!(is_linked.collect::<Vec<_>>(), [false, true]);
+    }
 }
 
 /// `mini` has a board `demo` of its own, so this one is `demo-2` there.
@@ -562,7 +596,7 @@ fn a_dispatch_starts_one_agent_and_a_new_one_takes_its_place() {
     // The agent of an earlier Dispatch does not go on next to a new one.
     let pane = mini.own("S-1", "pane_id");
     let pane = pane.as_str().expect("a pane");
-    crate::common::add_pane(&mini.log, pane, "w11:t1", "");
+    crate::common::add_pane(&mini.log, pane, "w2:t1", "");
     fs::write(mini.worktree(BRANCH).join("draft"), "").expect("write");
     mini.send(&mini.start(3, "S-1"));
     mini.step();
@@ -729,11 +763,11 @@ fn an_interrupted_start_is_told_and_leaves_no_agent_behind() {
     tab.kill().expect("kill");
     tab.wait().expect("wait");
     fs::remove_file(&slow).expect("remove");
-    list_agent(&mini.log, "scrum-demo-s-1", "w11:p1", "idle");
-    crate::common::add_pane(&mini.log, "w11:p1", "w11:t1", "");
+    list_agent(&mini.log, "scrum-demo-s-1", "w2:p1", "idle");
+    crate::common::add_pane(&mini.log, "w2:p1", "w2:t1", "");
     mini.step();
     assert_eq!(mini.answers(), ["not_started 1", "not_started 2"]);
-    assert_eq!(mini.calls("pane close "), ["w11:p1"]);
+    assert_eq!(mini.calls("pane close "), ["w2:p1"]);
     assert_eq!(mini.own("S-1", "agent_name"), Value::Null);
 
     fs::remove_file(mini.herdr().join("agents.json")).expect("remove");
@@ -1078,7 +1112,7 @@ fn an_item_that_comes_back_to_a_machine_goes_on_with_what_is_there() {
     let take_in = take_in.expect("an attempt");
     let mut take_in = mac.command(&take_in.split(' ').collect::<Vec<_>>());
     let log = mac.path("herdr.log");
-    fs::create_dir_all(mac.path("herdr.log.state/checkouts")).expect("a directory");
+    track_workspaces(&log);
     succeeded(take_in.env("FAKE_HERDR_LOG", log).output().expect("run"));
     assert_eq!(mini.shown_on_mac()["item"]["status"], "review");
     let repo = mac.path("demo");

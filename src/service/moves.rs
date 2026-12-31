@@ -36,6 +36,7 @@ use super::start::StartOutcome;
 use super::sync::HandBack;
 use super::warnings as own_warnings;
 use super::wip_limits::{ExceededLimit, exceeded_by_move, exceeded_by_work};
+use super::workspaces::close_cancelled;
 use super::worktree::uncommitted_review_warning;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -440,7 +441,7 @@ pub(super) fn settle_move(
         let herdr = Herdr::new();
         let mode = config.workspace_mode_of(board, &after);
         let left_open = &mut outcome.left_open;
-        apply_link_side_effects(&herdr, store, Some(&before), &after, mode, left_open);
+        apply_link_side_effects(&herdr, store, board, Some(&before), &after, mode, left_open);
         refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }
     tell_its_machine(store, &after);
@@ -539,7 +540,7 @@ pub fn move_many(
             let mode = config.workspace_mode_of(board, item);
             let previous = before.iter().find(|candidate| candidate.key == item.key);
             let left_open = &mut outcome.left_open;
-            apply_link_side_effects(&herdr, store, previous, item, mode, left_open);
+            apply_link_side_effects(&herdr, store, board, previous, item, mode, left_open);
         }
         refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }
@@ -802,10 +803,12 @@ fn is_unlinked(before: &Item, after: &Item) -> bool {
         || before.pane_id != after.pane_id
 }
 
-/// Refresh badges for a moved item and close a shared tab the move released.
+/// Refresh badges for a moved item and close a shared tab the move released. A cancelled item
+/// does not need the workspace of its worktree any more either.
 fn apply_link_side_effects(
     herdr: &Herdr,
     store: &Store,
+    board: &Board,
     before: Option<&Item>,
     after: &Item,
     configured: WorkspaceMode,
@@ -819,6 +822,11 @@ fn apply_link_side_effects(
             }
         }
         None => refresh_item_badges(herdr, store, after, configured),
+    }
+    let is_cancelled = after.status == Status::Cancelled
+        && before.is_none_or(|before| before.status != Status::Cancelled);
+    if is_cancelled && configured == WorkspaceMode::Worktree {
+        close_cancelled(herdr, store, board, after);
     }
 }
 

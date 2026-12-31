@@ -91,7 +91,7 @@ fn try_advance(
         }
         progress
             .notices
-            .extend(launch(store, herdr, board, &item, round)?);
+            .extend(launch(store, herdr, board, config, &item, round)?);
         return Ok(());
     }
     Ok(())
@@ -133,6 +133,7 @@ fn launch(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
+    config: &Config,
     item: &Item,
     round: &ItemFinalize,
 ) -> anyhow::Result<Option<Notice>> {
@@ -140,20 +141,23 @@ fn launch(
         return Ok(None);
     }
     let key = item.key.clone();
-    Ok(Some(match open_tab(store, herdr, board, item, round) {
-        Ok(tab) => Notice::Merging { key, tab },
-        Err(error) => {
-            store.release_merge(round.id)?;
-            let (what, reason) = ("starts its Finalizer", format!("{error:#}"));
-            Notice::Waiting { key, what, reason }
-        }
-    }))
+    Ok(Some(
+        match open_tab(store, herdr, board, config, item, round) {
+            Ok(tab) => Notice::Merging { key, tab },
+            Err(error) => {
+                store.release_merge(round.id)?;
+                let (what, reason) = ("starts its Finalizer", format!("{error:#}"));
+                Notice::Waiting { key, what, reason }
+            }
+        },
+    ))
 }
 
 fn open_tab(
     store: &mut Store,
     herdr: &Herdr,
     board: &Board,
+    config: &Config,
     item: &Item,
     round: &ItemFinalize,
 ) -> anyhow::Result<String> {
@@ -167,7 +171,8 @@ fn open_tab(
         .find(|dir| dir.is_dir())
         .ok_or_else(|| anyhow!("the board has no repository checkout"))?;
     let label = format!("{} · start merge", item_label(item));
-    let target = create_side_tab(store, herdr, board, item, dir, &label)?;
+    let mode = config.workspace_mode_for(&board.slug);
+    let target = create_side_tab(store, herdr, board, item, mode, dir, &label)?;
     store.set_start_tab(round.id, &target.workspace_id, target.tab_id.as_deref())?;
     let command = format!("item finalize continue {} --id {}", item.key, round.id);
     tab::run(herdr, board, &target, &command)?;
