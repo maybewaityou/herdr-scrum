@@ -843,6 +843,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When `git update-ref` is given up while it holds the lock of a Base Branch on a very busy
+  computer, it no longer leaves `refs/heads/<branch>.lock` behind. That lock kept the branch
+  from following until somebody removed it by hand. Git now gets the time it needs to remove
+  its locks after it was told to end, before it is killed; if it still has to be killed, its
+  lock on the branch is removed.
 - An agent that runs `item check` in the background and ends its turn until the checks are
   through no longer counts as stopped. The item went to Review as having no Completion Report
   and became your turn, and the Start Queue started another item in its place, until the agent
