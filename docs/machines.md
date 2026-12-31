@@ -448,6 +448,11 @@ says that it is not a change of yours, and gives the command that puts it aside 
 
 **If Git gets stuck** while the branch is locked for this, it is stopped after 10 seconds, and
 nothing stays locked. `hub follow` and `hub status` say so, and it is tried again a minute later.
+The files are put back only if the branch is still where it was. If it has got the new commits
+after all, the new files stay, also if you have already committed something on top of them. If the
+branch is anywhere else, they stay as well, and the reason says where it is and which commit the
+files are from.
+
 An attempt can also take long because it waits for a merge in the same repository, or because
 Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub status` names its
 process and how to end it.
