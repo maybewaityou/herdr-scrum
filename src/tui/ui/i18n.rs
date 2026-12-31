@@ -1,7 +1,8 @@
 //! TUI translations, chosen once before the first draw.
 
 use crate::domain::{
-    AGENT_CHECKING, EventKind, ItemEvent, ItemFinalize, Message, Status, Value, Wording,
+    AGENT_CHECKING, AGENT_QUEUED, EventKind, ItemEvent, ItemFinalize, Message, Status, Value,
+    Wording,
 };
 use crate::tui::app::Lasted;
 
@@ -50,7 +51,8 @@ pub fn translate(message: &Message) -> String {
 /// For the reports that the service writes: the TUI shows them in its own language.
 pub(super) const WORDING: Wording = Wording::new(translate);
 
-/// The state of an agent, as Herdr names it, or that it waits for the checks of its item.
+/// The state of an agent, as Herdr names it, or that it waits for the checks of its item or for
+/// their turn.
 pub(super) fn agent_status_label(status: &str) -> &str {
     if locale() == Locale::En {
         return status;
@@ -62,6 +64,7 @@ pub(super) fn agent_status_label(status: &str) -> &str {
         "idle" => "空闲",
         "unknown" => "未知",
         AGENT_CHECKING => tr(AGENT_CHECKING),
+        AGENT_QUEUED => "排队中",
         _ => status,
     }
 }
@@ -588,7 +591,11 @@ translations! {
             "接受时会运行在当前提交上尚未通过的校验"
         }
         "the checks are running; accept once they are done" => "校验正在运行；请等它们结束后再接受",
+        "the checks are waiting for their turn; accept once they are done" => {
+            "校验还在排队；请等它们结束后再接受"
+        }
         "checking" => "校验中",
+        "queued to be checked" => "排队校验",
         "checks passed" => "校验已通过",
         "checks failed" => "校验未通过",
         "checks interrupted" => "校验被中断",
@@ -824,6 +831,7 @@ translations! {
         "due {} overdue" => "截止 {} 已超期",
         "merge queue · next" => "排队合并 · 下一项",
         "merge queue · {} ahead" => "排队合并 · 前面 {} 项",
+        "check queue · {} ahead" => "排队校验 · 前面 {} 项",
         "starts after {}" => "排队启动 · 等 {}",
         "once {} is merged" => "等 {} 合并",
         "start queue · next" => "排队启动 · 下一项",
@@ -1735,6 +1743,9 @@ translations! {
         "the DoD checks of {} are running; accept it once they are done" => {
             "{} 的完成定义校验正在运行；请等它们结束后再接受"
         }
+        "the DoD checks of {} are waiting for their turn; accept it once they are done" => {
+            "{} 的完成定义校验还在排队；请等它们结束后再接受"
+        }
         "the agent of {} is in the Herdr session {}; go on there" => {
             "{} 的 Agent 在 Herdr 会话 {} 里；请到那里操作"
         }
@@ -2166,6 +2177,22 @@ translations! {
         }
         "{} cannot be checked: its branch has no worktree here; open it again with `{}`" => {
             "无法校验 {}：它的分支在这里没有 worktree；用这条命令开回来：`{}`"
+        }
+        "{}: its worktree is on another branch or a detached HEAD; switch back to the item's \
+         branch in it with `{}`" => {
+            "{}：它的 worktree 在别的分支或没有检出分支的状态；请在它的目录里用这条命令切回工作项的分支：`{}`"
+        }
+        "{}: its worktree {} is locked ({}), so its registration stays; unlock it with `{}` if \
+         the directory is gone" => {
+            "{} 的 worktree {} 被锁住了（{}），所以没有清除它的登记；如果目录确实已经不在，用这条命令解锁：`{}`"
+        }
+        "{}: its worktree {} is locked, so its registration stays; unlock it with `{}` if the \
+         directory is gone" => {
+            "{} 的 worktree {} 被锁住了，所以没有清除它的登记；如果目录确实已经不在，用这条命令解锁：`{}`"
+        }
+        "{}: the directory of its worktree {} was deleted; the worktree was created again at \
+         the same place, and uncommitted changes that were in it are gone" => {
+            "{}：它的 worktree 目录 {} 被删除了；已在原位置重新开出 worktree，其中没有提交的改动已经没有了"
         }
         "{} has no worktree on this machine, so there is nothing to check or to report here" => {
             "{} 在这台机器上没有 worktree，这里没有可以校验或报告的内容"

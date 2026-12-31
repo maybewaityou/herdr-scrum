@@ -233,6 +233,26 @@ impl<'a> OldFiles<'a> {
         paths.collect()
     }
 
+    /// The paths at which the checkout still has what Git has written for the new commit, as
+    /// they are in [`WRITTEN`]. What the human has changed in the meantime is not among them.
+    pub(super) fn as_written(&self) -> Vec<PathBuf> {
+        let paths = self.places.iter().map(|place| place.path);
+        paths
+            .filter(|path| {
+                let written = self.directory.join(WRITTEN).join(path);
+                let same_length = match (
+                    self.checkout.join(path).symlink_metadata(),
+                    written.symlink_metadata(),
+                ) {
+                    (Ok(found), Ok(expected)) => found.len() == expected.len(),
+                    _ => false,
+                };
+                self.is_as_written(path) && same_length
+            })
+            .map(PathBuf::from)
+            .collect()
+    }
+
     /// Put back what was there, once. A file only changes if it is what Git has written: what
     /// the human has changed in the meantime stays.
     ///

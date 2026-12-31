@@ -13,13 +13,15 @@ use anyhow::anyhow;
 
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{
-    AutoReview, Board, DodCheckResult, Enforce, EventKind, Item, ItemFinalize, Message, Status,
+    AutoReview, Board, CheckState, DodCheckResult, Enforce, EventKind, Item, ItemFinalize, Message,
+    Status,
 };
 use crate::herdr::Herdr;
 use crate::store::{IncomingReport, NewReport, Store, StoreError};
 
 use super::auto_review::{self, Notice};
 use super::badges::{refresh_after_link_change, refresh_item_badges, refresh_workspace_summary};
+use super::check_queue::{self, Runner};
 use super::dod::{Checks, PassedChecks};
 use super::finalize::{FinalizeOptions, Merge, request_finalize};
 use super::live_connection;
@@ -48,6 +50,9 @@ pub struct MoveOptions {
     /// For a move to Done: the Automatic Review that accepts the item. Without
     /// one, a human does.
     pub accepting: Option<i64>,
+    /// Told how many other runs of checks come first while the DoD gate waits for its turn,
+    /// whenever that has changed.
+    pub say_ahead: Option<fn(u32)>,
 }
 
 /// What a move did, for a front end to render.
@@ -640,9 +645,9 @@ pub(crate) fn guard_blockers(
 ///
 /// Entries the current reviewer marked unmet and entries whose `check` fails
 /// count as failures. A check that has passed on the commit in the checkout, or on that of
-/// the item's branch while it is not checked out, does not run again. `warn` turns them into
-/// warnings; `block` rejects the move. `force` skips the checks and records a `dod_bypassed`
-/// event.
+/// the item's branch while it is not checked out, does not run again. The others wait for their
+/// turn in the Check Queue. `warn` turns them into warnings; `block` rejects the move. `force`
+/// skips the checks and records a `dod_bypassed` event.
 fn dod_gate(
     store: &mut Store,
     board: &Board,
@@ -669,9 +674,13 @@ fn dod_gate(
     if let Some(round) = store.current_check(item.id)?
         && auto_review::running_place(store, &round).is_some()
     {
-        return Err(Refusal::ChecksRunning {
-            key: item.key.clone(),
-            tab: round.tab_id,
+        let key = item.key.clone();
+        return Err(match round.state {
+            CheckState::Pending => Refusal::ChecksQueued { key },
+            _ => Refusal::ChecksRunning {
+                key,
+                tab: round.tab_id,
+            },
         }
         .into());
     }
@@ -687,26 +696,56 @@ fn dod_gate(
     }
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
-        match super::dod::check_dir(board, item, config.workspace_mode_of(board, item)) {
-            Err(refusal) => match PassedChecks::on_branch(store, &dod.items, board, item)? {
+        match super::dod::check_dir_ready(board, item, config.workspace_mode_of(board, item)) {
+            Err(error) => match PassedChecks::on_branch(store, &dod.items, board, item)? {
                 // Nothing is left to run, so it does not matter where that could be done.
                 Some(PassedChecks { results, .. }) => {
                     store.record_dod_check(board.id, &item.key, &results)?;
                     outcome.dod_checks.push((item.key.clone(), results));
                 }
-                None if dod.enforce == Enforce::Block => return Err(refusal.into()),
-                None => outcome.warn([match refusal {
-                    Refusal::NoWorktree { key } => own_warnings::dod_no_worktree(&key),
-                    Refusal::WorktreeGone { key, reopen } => Refusal::worktree_gone(&key, &reopen),
-                    refusal => return Err(refusal.into()),
-                }]),
+                None if dod.enforce == Enforce::Block => return Err(error),
+                None => {
+                    let warning = match error.downcast_ref::<Refusal>() {
+                        Some(Refusal::NoWorktree { key }) => own_warnings::dod_no_worktree(key),
+                        Some(Refusal::WorktreeGone { key, reopen }) => {
+                            Refusal::worktree_gone(key, reopen)
+                        }
+                        Some(Refusal::WorktreeElsewhere { key, switch }) => {
+                            Refusal::worktree_elsewhere(key, switch)
+                        }
+                        Some(Refusal::WorktreeLocked {
+                            key,
+                            path,
+                            reason,
+                            unlock,
+                        }) => Refusal::worktree_locked(key, path, reason.as_deref(), unlock),
+                        _ => return Err(error),
+                    };
+                    outcome.warn([warning]);
+                }
             },
-            Ok(Some(dir)) => {
-                let checks = Checks::plan(store, dod, item, dir)?;
+            Ok(Some((dir, warning))) => {
+                if let Some(warning) = warning {
+                    outcome.warn([warning]);
+                }
+                let mut checks = Checks::plan(store, dod, item, dir.clone())?;
                 // A human may take over while the checks of Automatic Review run.
                 let mut wanted = || match options.accepting {
                     Some(id) => store.is_accepting(id).unwrap_or(true),
                     None => true,
+                };
+                // Automatic Review has waited for its turn already: it has the checkout for
+                // itself by now, for which another run may be waiting.
+                let _turn = if options.accepting.is_none() && !checks.all_passed() {
+                    let runner = Runner::Acceptance(item.id);
+                    let mut say = |ahead| options.say_ahead.into_iter().for_each(|say| say(ahead));
+                    let turn =
+                        check_queue::take_turn(store, config, runner, &mut wanted, &mut say)?;
+                    // It may hold something else by now.
+                    checks = Checks::plan(store, dod, item, dir)?;
+                    turn
+                } else {
+                    None
                 };
                 let results = checks
                     .run(&mut std::io::sink(), &mut wanted)
@@ -867,6 +906,7 @@ pub(super) mod tests {
                 ],
                 enforce,
                 timeout_secs: Some(10),
+                max_running: None,
             },
             ..Config::default()
         }
@@ -881,6 +921,7 @@ pub(super) mod tests {
         undo: false,
         skip_herdr: true,
         accepting: None,
+        say_ahead: None,
     };
 
     #[test]

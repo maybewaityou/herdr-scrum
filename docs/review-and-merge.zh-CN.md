@@ -71,6 +71,7 @@ items = [
 ]
 enforce = "warn"     # off | warn(默认)| block
 # timeout_secs = 600 # 每条校验命令的超时
+# max_running = 1    # 这台电脑最多同时校验几个工作项,见「校验队列」
 
 # 看板级覆盖(替换全局 DoD):
 [boards.my-repo.dod]
@@ -81,7 +82,7 @@ enforce = "block"
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。校验[已经通过](#passed-checks)的条目可以不写。
 - 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
-- <a id="gone-worktree"></a>`worktree` 模式下,主检出里没有工作项的代码时,不会在那里校验:工作项的分支还在、却没有 worktree 时,`item check` 和接受都会被拒绝,并给出把 worktree 开回来的命令。`enforce = "warn"` 时照样接受,只给出警告。在分支当前的提交上已经通过的校验仍然有效。这条命令不会[准备 worktree](working-with-agents.zh-CN.md#准备-worktree),校验需要时请在里面自己运行 `setup`。主检出就在工作项的分支上,或者工作项没有分支时,校验在主检出里运行。
+- <a id="gone-worktree"></a>`worktree` 模式下,主检出里没有工作项的代码时,不会在那里校验:工作项的分支还在、却没有 worktree 时,`item check` 和接受都会被拒绝,并给出把 worktree 开回来的命令。如果只是目录被删、Git 仍登记着 worktree,会先在原来的位置重新开出它,并警告其中没有提交的改动已经没有了;只清除这一个登记,被[锁住](working-with-agents.zh-CN.md#worktree)的不会清除,拒绝会说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:拒绝会给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令。`enforce = "warn"` 时照样接受,只给出警告。在分支当前的提交上已经通过的校验仍然有效。重新开出 worktree 不会[准备 worktree](working-with-agents.zh-CN.md#准备-worktree),校验需要时请在里面自己运行 `setup`。主检出就在工作项的分支上,或者工作项没有分支时,校验在主检出里运行。
 - 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](working-with-agents.zh-CN.md#setup-和校验用哪个-path)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
 - <a id="passed-checks"></a>`worktree` 模式下,工作项的提交通过了全部校验之后,审核者和收尾 Agent 也不再重复运行。审核简报会列出这些结果,并请审核者把时间用在读代码、运行与验收标准有关的测试和实际试用上。审核者没有写到的条目按校验结果补上,在 `--json` 中带有 `checked_commit`;它写了不满足时以它为准。合并带来新提交时,收尾 Agent 仍然要测试。
@@ -89,6 +90,25 @@ enforce = "block"
 - `doctor` 会报告空条目、重复条目,以及 `block` 却没有任何校验命令。
 
 启用 DoD 校验时 TUI 会拒绝批量 Done,确保校验总是在后台逐个运行。
+
+### 校验队列(Check Queue)
+
+几个工作项的校验可以同时运行。电脑忙不过来时,可以设置最多同时运行几份:
+
+```toml
+[dod]
+max_running = 1
+```
+
+已经有这么多份在运行时,后来的先排队,先来后到:
+
+- 整台电脑只有一个队列,所有看板的校验都在里面:Agent 或你运行的 `item check`、自动审核运行的,以及接受工作项时还要补做的。每台电脑用自己的设置,[别的机器](machines.zh-CN.md#在另一台机器上启动工作项)交给它的工作项也一样。`doctor` 会显示上限。
+- 排队时卡片显示「排队校验 · 前面 2 项」,详情也写在排队校验、前面几项,`item show` 写 `queued to be checked · 2 ahead`。正在运行的也算在前面。工作项留在原来的列,等校验的 Agent [不算停下](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。
+- 排队的时间不算进 `timeout_secs`。
+- 按 Ctrl-C,或者排队、校验的进程被杀时,后面的马上接上。重新开始的排到最后,所以给 Agent 工具设的超时要把排队的时间也算进去。
+- 在当前提交上已经全部通过的,不用排队。
+- 收尾 Agent 自己运行的测试不排队,其他不通过 `herdr-scrum` 运行的也不排队,例如 `shared` 和 `per-item` 模式里 Agent 自己运行的校验命令。
+- 改了上限以后,只对之后开始的校验有效。
 
 ### 其他机器上的校验
 
@@ -227,7 +247,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 - Agent 没有报告、只是停下的工作项不会自动处理,因为它可能只是有问题要问。
 - Agent 或审核者所在的沙箱可能访问不到 Herdr。这时由下一次同步接着做,事件钩子、TUI 和 `sync` 都会同步。
 - 标签页用完自动关闭;有校验失败或其他步骤出错的会一直开着,直到工作项离开 Review 或重新报告完工。
-- 校验正在运行的工作项不能接受,除非在 CLI 中加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
+- 校验正在运行或者[在排队](#校验队列check-queue)的工作项不能接受,除非在 CLI 中加 `--force`。标签页在校验结束前被关掉时,卡片显示「校验被中断」。
 - 你自己用 `item review start` 请的审核者驳回后,由你决定下一步。
 - 同时开启 `auto_done` 时,审核通过的工作项也不用等你,见[自动接受](#自动接受automatic-acceptance)。
 
@@ -235,9 +255,11 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 - `worktree` 模式的[任务简报](working-with-agents.zh-CN.md#任务简报)会让 Agent 在最后一次提交之后运行一次。之后报告完工时,只运行在这个提交上还没有通过的校验;全部通过时直接请审核者。
 - 结果对应到提交。检出里有未提交的改动(包括新文件)时,命令会说明这次的结果在报告后不算数。
+- 设置了上限时,它可能要先在[校验队列](#校验队列check-queue)里等,并说明前面还有几项。
 - 命令还在运行时 Agent 就报告完工,自动审核会等这一次的结果,不会再开始一次。它在结束前被中断时,校验会在标签页里重新运行。报告的是另一个提交时,等当前这次停下后再为它运行。
 - 命令运行期间工作项被移走,或者报告了另一个提交时,这一次没有结果。即使校验都通过了,命令也以错误退出,并说明原因和下一步该做什么。
 - 在 Review 中,结果不会触发后续动作;只有自动审核还在等校验结果时,它才会用你这次的结果继续。
+- 工作项只是因为它的 Agent 要运行这条命令而等待你批准才 Blocked 时,校验照常进行,工作项回到 In Progress,徽章也马上更新。
 
 ## 自动接受(Automatic Acceptance)
 

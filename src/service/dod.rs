@@ -12,7 +12,9 @@ use super::tips::Tips;
 use super::worktree::{BranchCheckout, branch_checkout, branch_tip};
 use super::{Refusal, shell};
 use crate::config::{Config, DodConfig, WorkspaceMode};
-use crate::domain::{Board, DodCheckResult, DodItem, DodStatus, EntryVerdict, Item, same_text};
+use crate::domain::{
+    Board, DodCheckResult, DodItem, DodStatus, EntryVerdict, Item, Message, same_text,
+};
 use crate::store::Store;
 
 /// Definition of Done state for one item: configured entries merged with the
@@ -43,6 +45,9 @@ pub fn dod_status(store: &Store, dod: &DodConfig, item: &Item) -> anyhow::Result
 /// it is refused if the branch exists and is not checked out. Without a branch, the item is
 /// worked on in the main checkout, unless it always has a worktree: then another Machine may
 /// be at work on it.
+///
+/// A directory that was deleted, with its worktree still on record in Git, is returned at
+/// the path where it belongs; [`check_dir_ready`] creates it again before the checks run.
 pub fn check_dir(
     board: &Board,
     item: &Item,
@@ -70,6 +75,21 @@ fn check_dir_by(
         match checkout(&repo, &worktree_branch(board, item)) {
             BranchCheckout::Worktree(path) => return Ok(Some(path)),
             BranchCheckout::Main => return Ok(Some(repo)),
+            BranchCheckout::Deleted { path, locked } => {
+                if let Some(reason) = locked {
+                    let unlock = super::worktree::unlock_command(&repo, &path);
+                    return Err(Refusal::WorktreeLocked {
+                        key: key(),
+                        path: path.display().to_string(),
+                        reason: (!reason.is_empty()).then_some(reason),
+                        unlock,
+                    });
+                }
+                return Ok(Some(path));
+            }
+            BranchCheckout::Elsewhere { switch, .. } => {
+                return Err(Refusal::WorktreeElsewhere { key: key(), switch });
+            }
             BranchCheckout::Missing { reopen } => {
                 return Err(Refusal::WorktreeGone { key: key(), reopen });
             }
@@ -80,6 +100,50 @@ fn check_dir_by(
         return Err(Refusal::NoWorktree { key: key() });
     }
     Ok(Some(repo))
+}
+
+/// Where the checks of `item` run, creating the worktree again at its old place if its
+/// directory was deleted. Returns the warning that uncommitted changes are gone then.
+pub(super) fn check_dir_ready(
+    board: &Board,
+    item: &Item,
+    mode: WorkspaceMode,
+) -> anyhow::Result<Option<(PathBuf, Option<Message>)>> {
+    let Some(repo) = board.repo_root.as_deref().map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if !repo.is_dir() {
+        return Ok(None);
+    }
+    let key = || item.key.clone();
+    if mode == WorkspaceMode::Worktree {
+        let branch = worktree_branch(board, item);
+        match branch_checkout(&repo, &branch) {
+            BranchCheckout::Worktree(path) => return Ok(Some((path, None))),
+            BranchCheckout::Main => return Ok(Some((repo, None))),
+            BranchCheckout::Deleted { path, locked } => {
+                let warning = super::worktree::recreate_deleted_worktree(
+                    &repo,
+                    &branch,
+                    &path,
+                    &key(),
+                    locked,
+                )?;
+                return Ok(Some((path, Some(warning))));
+            }
+            BranchCheckout::Elsewhere { switch, .. } => {
+                return Err(Refusal::WorktreeElsewhere { key: key(), switch }.into());
+            }
+            BranchCheckout::Missing { reopen } => {
+                return Err(Refusal::WorktreeGone { key: key(), reopen }.into());
+            }
+            BranchCheckout::NoBranch => {}
+        }
+    }
+    if item.always_worktree {
+        return Err(Refusal::NoWorktree { key: key() }.into());
+    }
+    Ok(Some((repo, None)))
 }
 
 /// The commit that the work on an item is at: that of the checkout in which its checks run,
@@ -403,6 +467,8 @@ pub(super) fn head(dir: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    use std::process::Command;
+
     use crate::domain::DodItem;
     use crate::process::with_enough_time;
     use crate::service::moves::tests::new_item;
@@ -610,11 +676,11 @@ mod tests {
 
     #[test]
     fn a_branch_without_a_worktree_is_only_checked_where_it_is_checked_out() {
-        let (dir, repo) = repository();
+        let (temp, repo) = repository();
         // The command has to work in a shell.
-        let odd = dir.path().join("it's odd");
+        let odd = temp.path().join("it's odd");
         std::fs::rename(&repo, &odd).expect("rename");
-        let repo = odd;
+        let repo = std::fs::canonicalize(&odd).expect("canonical");
         let (_, board, item) = work_item();
         let board = Board {
             repo_root: Some(repo.display().to_string()),
@@ -622,6 +688,7 @@ mod tests {
         };
         let branch = worktree_branch(&board, &item);
         let dir = |mode| check_dir(&board, &item, mode);
+        let ready = |mode| check_dir_ready(&board, &item, mode);
         let tip = || work_commit(&board, &item, WorkspaceMode::Worktree);
         let main = Ok(Some(repo.clone()));
         assert_eq!(dir(WorkspaceMode::Worktree), main, "there is no branch");
@@ -634,27 +701,114 @@ mod tests {
 
         git_ok(&repo, &["switch", "-q", "-"]);
         let quoted = repo.display().to_string().replace('\'', r"'\''");
-        let gone = |reopen: String| {
-            let key = item.key.clone();
-            Err(Refusal::WorktreeGone { key, reopen })
-        };
         let create =
             format!("herdr worktree create --cwd '{quoted}' --branch 'scrum/demo/s-1' --no-focus");
-        assert_eq!(dir(WorkspaceMode::Worktree), gone(create));
+        let gone = Refusal::WorktreeGone {
+            key: item.key.clone(),
+            reopen: create,
+        };
+        assert_eq!(dir(WorkspaceMode::Worktree), Err(gone.clone()));
+        assert_eq!(
+            ready(WorkspaceMode::Worktree)
+                .expect_err("gone")
+                .downcast_ref::<Refusal>(),
+            Some(&gone)
+        );
         for mode in [WorkspaceMode::Shared, WorkspaceMode::PerItem] {
             assert_eq!(dir(mode), main, "{mode:?}");
         }
         assert_eq!(tip().as_ref(), Some(&work), "not {base}");
 
-        // Git keeps the place of a worktree whose directory somebody has deleted.
+        // Git keeps the place of a worktree whose directory somebody has deleted. It is
+        // created again when the checks run.
         let worktree = repo.with_file_name("worktree");
         let path = worktree.display().to_string();
         git_ok(&repo, &["worktree", "add", "--quiet", &path, &branch]);
-        let on_record = git_ok(&worktree, &["rev-parse", "--show-toplevel"]);
         std::fs::remove_dir_all(&worktree).expect("delete");
-        let add = format!("git -C '{quoted}' worktree add --force '{on_record}' 'scrum/demo/s-1'");
-        assert_eq!(dir(WorkspaceMode::Worktree), gone(add));
-        assert_eq!(tip(), Some(work));
+        assert_eq!(dir(WorkspaceMode::Worktree), Ok(Some(worktree.clone())));
+        assert_eq!(tip(), Some(work.clone()));
+        let (recreated, warning) = ready(WorkspaceMode::Worktree)
+            .expect("ready")
+            .expect("a checkout");
+        assert_eq!(
+            std::fs::canonicalize(&recreated).ok(),
+            std::fs::canonicalize(&worktree).ok()
+        );
+        let warning = warning.expect("a warning").to_string();
+        assert!(warning.contains("uncommitted changes"), "{warning}");
+        assert!(warning.contains("are gone"), "{warning}");
+        assert!(worktree.is_dir());
+        assert_eq!(dir(WorkspaceMode::Worktree), Ok(Some(worktree.clone())));
+
+        // A locked worktree is not cleared, and says why.
+        std::fs::remove_dir_all(&worktree).expect("delete again");
+        git_ok(&repo, &["worktree", "lock", "--reason", "on usb", &path]);
+        let unlock = format!(
+            "git -C '{quoted}' worktree unlock '{}'",
+            path.replace('\'', r"'\''")
+        );
+        let refusal = Refusal::WorktreeLocked {
+            key: item.key.clone(),
+            path: path.clone(),
+            reason: Some("on usb".to_string()),
+            unlock,
+        };
+        assert_eq!(dir(WorkspaceMode::Worktree).expect_err("locked"), refusal);
+        assert_eq!(
+            ready(WorkspaceMode::Worktree)
+                .expect_err("locked")
+                .downcast_ref::<Refusal>(),
+            Some(&refusal)
+        );
+        assert!(!worktree.exists());
+        git_ok(&repo, &["worktree", "unlock", &path]);
+        ready(WorkspaceMode::Worktree)
+            .expect("ready")
+            .expect("a checkout");
+
+        // The directory is there, but another branch or a detached HEAD is checked out.
+        let elsewhere = repo
+            .parent()
+            .expect("parent")
+            .join("wt 'odd'")
+            .join("scrum-demo-s-1");
+        std::fs::create_dir_all(elsewhere.parent().expect("parent")).expect("mkdir");
+        let elsewhere_text = elsewhere.display().to_string();
+        git_ok(&repo, &["worktree", "move", &path, &elsewhere_text]);
+        git_ok(&elsewhere, &["switch", "-q", "-c", "other"]);
+        let quoted_elsewhere = elsewhere_text.replace('\'', r"'\''");
+        let switch = format!("git -C '{quoted_elsewhere}' switch 'scrum/demo/s-1'");
+        let refusal = Refusal::WorktreeElsewhere {
+            key: item.key.clone(),
+            switch: switch.clone(),
+        };
+        assert_eq!(
+            dir(WorkspaceMode::Worktree).expect_err("elsewhere"),
+            refusal
+        );
+        assert_eq!(
+            ready(WorkspaceMode::Worktree)
+                .expect_err("elsewhere")
+                .downcast_ref::<Refusal>(),
+            Some(&refusal)
+        );
+        assert_eq!(
+            git_ok(&elsewhere, &["branch", "--show-current"]),
+            "other",
+            "nothing was switched"
+        );
+        git_ok(&elsewhere, &["checkout", "-q", "--detach"]);
+        assert_eq!(dir(WorkspaceMode::Worktree).expect_err("detached"), refusal);
+        assert_eq!(
+            git_ok(&elsewhere, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            "HEAD"
+        );
+        // The command that it gives works in a shell, with spaces and quotes in the path.
+        let status = crate::process::status(Command::new("sh").arg("-c").arg(&switch))
+            .expect("run the command");
+        assert!(status.success());
+        assert_eq!(git_ok(&elsewhere, &["branch", "--show-current"]), branch);
+        assert_eq!(dir(WorkspaceMode::Worktree), Ok(Some(elsewhere)));
     }
 
     #[test]
