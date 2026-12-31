@@ -11,6 +11,7 @@ use super::metrics::SprintWork;
 use super::reviews::end_review_visit;
 use super::sprints::map_sprint;
 use super::start_queue::leave_start_queue;
+use super::steps::forget_steps;
 use super::take_back::take_back_if_dispatched;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{EventKind, GoalOutcome, Item, Sprint, SprintState, Status};
@@ -253,6 +254,7 @@ impl Store {
                 end_checks(&tx, item_id, "closed by sprint close")?;
             }
             leave_start_queue(&tx, item_id)?;
+            forget_steps(&tx, item_id)?;
             carryover_keys.push(key);
         }
 

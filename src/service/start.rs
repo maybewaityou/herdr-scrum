@@ -35,6 +35,7 @@ use super::rework::{
     brief_section as rework_brief_section, failed_check, guard_rework, mode_of_the_work,
     review_brief_section,
 };
+use super::steps::{Round, steps_instructions};
 use super::worktree::{
     CREATION_LIMIT, base_branch_for_start, commit_for_start, configured_or_current_branch,
     hold_worktrees, item_worktree_path, local_branch_exists, started_base_branch,
@@ -463,6 +464,7 @@ fn launch(
     let wanted = options.from_commit.as_deref();
     let from_commit = commit_for_start(repo, item, branch.as_deref(), wanted)?;
     let steps = finish_steps(board, item, effective_mode, base_branch.as_deref(), options);
+    let report_steps = steps_instructions(board, item, Round::New, options);
     let what_was_done = earlier_work.as_ref().zip(base_branch.as_deref());
     let what_was_done = what_was_done.map_or_else(String::new, |(earlier, base)| {
         // What the agent merges in the end, see `finish_steps`.
@@ -513,6 +515,7 @@ fn launch(
                 &options.dod,
                 &what_was_done,
                 &rework_section(store, item, rework, options)?,
+                &report_steps,
             ),
             agent_args: options.agent_args.clone(),
             dry_run: true,
@@ -619,6 +622,7 @@ fn launch(
         &options.dod,
         &what_was_done,
         &reworks,
+        &report_steps,
     );
 
     let boot = Boot {
@@ -2289,7 +2293,7 @@ Acceptance criteria:\n{acceptance}\n\n\
 {earlier_work}{rework_reasons}{definition_of_done}\
 Instructions:\n\
 - Implement the item in this repository.\n\
-- Run the relevant tests.\n\
+{steps_instructions}- Run the relevant tests.\n\
 {commit_instructions}- Do not mark the item done yourself; a human will review and accept it.\n\
 {report_instructions}";
 
@@ -2305,7 +2309,7 @@ pub const DEFAULT_PROMPT_TEMPLATE_ZH: &str = "\
 {earlier_work}{rework_reasons}{definition_of_done}\
 要求：\n\
 - 在本仓库中实现该工作项。\n\
-- 运行相关测试。\n\
+{steps_instructions}- 运行相关测试。\n\
 {commit_instructions}- 不要自行把工作项标记为完成；由人工审核并接受。\n\
 {report_instructions}";
 
@@ -2331,6 +2335,7 @@ const PROMPT_PLACEHOLDERS: &[&str] = &[
     "earlier_work",
     "rework_reasons",
     "definition_of_done",
+    "steps_instructions",
     "report_instructions",
 ];
 
@@ -2382,6 +2387,7 @@ fn build_prompt_with_dod(
     dod: &[DodItem],
     earlier_work: &str,
     rework_section: &str,
+    report_steps: &str,
 ) -> String {
     let none = if language.is_chinese() {
         "（无）"
@@ -2412,6 +2418,7 @@ fn build_prompt_with_dod(
         ("earlier_work", earlier_work.to_string()),
         ("rework_reasons", rework_section.to_string()),
         ("definition_of_done", dod_brief_section(dod, language)),
+        ("steps_instructions", report_steps.to_string()),
         ("report_instructions", report.clone()),
     ];
     let mut prompt = expand_prompt_template(template, &values);
@@ -2444,6 +2451,15 @@ fn build_prompt_with_dod(
             "\nCommit requirement:\n"
         });
         prompt.push_str(&left_out);
+    }
+    // Nobody else can say how far the agent has come.
+    if !prompt.contains(report_steps) {
+        prompt.push_str(if language.is_chinese() {
+            "\n步骤：\n"
+        } else {
+            "\nSteps:\n"
+        });
+        prompt.push_str(report_steps);
     }
     // Without these steps the board could not tell a finished agent from one
     // that stopped to ask a question.
@@ -2572,6 +2588,7 @@ mod tests {
             ..StartOptions::default()
         };
         let steps = finish_steps(&board(), item, mode, None, &options);
+        let report_steps = steps_instructions(&board(), item, Round::New, &options);
         build_prompt_with_dod(
             item,
             "demo",
@@ -2582,6 +2599,7 @@ mod tests {
             &[],
             "",
             "",
+            &report_steps,
         )
     }
 
@@ -2706,7 +2724,7 @@ mod tests {
                 let brief = |steps: &[String]| {
                     let (item, dod) = (item(), &options.dod);
                     build_prompt_with_dod(
-                        &item, "demo", "/repo", template, steps, &language, dod, "", "",
+                        &item, "demo", "/repo", template, steps, &language, dod, "", "", "",
                     )
                 };
                 let prompt = brief(&worktree);
@@ -2746,6 +2764,55 @@ mod tests {
         );
         assert_eq!(zh.matches(command).count(), 1, "{zh}");
         assert!(!zh.contains("报告要求"), "{zh}");
+    }
+
+    #[test]
+    fn every_brief_says_once_how_to_report_steps_unless_nobody_would_see_them() {
+        for (language, heading) in [
+            (AgentLanguage::English, "\nSteps:\n"),
+            (AgentLanguage::Chinese, "\n步骤：\n"),
+        ] {
+            let built_in = default_prompt_template(&language);
+            for (template, appended) in [
+                (built_in, false),
+                ("Do {key}.\n{steps_instructions}Thanks.", false),
+                ("Do {key}.", true),
+            ] {
+                let brief = |hub_base: Option<&str>| {
+                    let options = StartOptions {
+                        language: language.clone(),
+                        hub_base: hub_base.map(str::to_string),
+                        ..StartOptions::default()
+                    };
+                    let steps = steps_instructions(&board(), &item(), Round::New, &options);
+                    build_prompt_with_dod(
+                        &item(),
+                        "demo",
+                        "/repo",
+                        template,
+                        &[],
+                        &language,
+                        &[],
+                        "",
+                        "",
+                        &steps,
+                    )
+                };
+                let prompt = brief(None);
+                let command = "--board herdr-scrum item steps S-12 0/N\n";
+                assert_eq!(prompt.matches(command).count(), 1, "{prompt}");
+                assert_eq!(prompt.contains(heading), appended, "{prompt}");
+                let report = prompt.find("item move S-12 review").expect("the report");
+                assert!(prompt.find(command) < Some(report), "{prompt}");
+
+                // It came from another Machine.
+                let prompt = brief(Some("main"));
+                assert!(!prompt.contains("item steps"), "{prompt}");
+                assert!(!prompt.contains(heading), "{prompt}");
+                assert!(!prompt.contains("{steps_instructions}"), "{prompt}");
+            }
+        }
+        assert!(unknown_prompt_placeholders("{steps_instructions}").is_empty());
     }
 
     #[test]
@@ -3257,6 +3324,7 @@ mod tests {
                 &[],
                 section,
                 "",
+                "",
             )
         };
         for (language, there, here) in [
@@ -3313,6 +3381,7 @@ mod tests {
                 &[],
                 "",
                 &rework_brief_section(reworks, None, language),
+                "",
             )
         };
         for (language, count, human, automatic) in [

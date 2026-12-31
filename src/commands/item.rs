@@ -10,7 +10,8 @@ use crate::cli::{
     ItemArchiveArgs, ItemArgs, ItemBlockArgs, ItemCheckArgs, ItemCommand, ItemDependArgs,
     ItemEditArgs, ItemEstimateArgs, ItemFocusArgs, ItemLinkArgs, ItemListArgs, ItemMoveArgs,
     ItemNewArgs, ItemPromptArgs, ItemRankArgs, ItemRefineArgs, ItemReworkArgs, ItemShowArgs,
-    ItemTakeBackArgs, ItemTakeInArgs, ItemTransferArgs, ItemUnblockArgs, ItemUnlinkArgs, SprintArg,
+    ItemStepsArgs, ItemTakeBackArgs, ItemTakeInArgs, ItemTransferArgs, ItemUnblockArgs,
+    ItemUnlinkArgs, SprintArg,
 };
 use crate::commands::context::{
     Ctx, as_of, board_named, guard_own, look_up_board, look_up_board_of, look_up_own_board,
@@ -26,7 +27,7 @@ use crate::domain::dispatch::Dispatch;
 use crate::domain::facilitator::format_lasted;
 use crate::domain::{
     Acceptance, AcceptancePart, Board, Completion, Difficulty, Item, ItemEvent, ItemFinalize,
-    ItemKind, Message, NewItem, Presence, QueuedStart, ReviewState, ReworkBy, Status,
+    ItemKind, Message, NewItem, Presence, QueuedStart, ReviewState, ReworkBy, Status, Steps,
     automatic_acceptance, hanging, short_commit,
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
@@ -41,8 +42,9 @@ use crate::service::{
     EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome, TakenIn,
     Undelivered, announce, arrived_reports, block_item, chosen_queue, copy_item,
     edit_item_interactive, focus_item, guard_new_item, move_many, move_one, planner_cwd,
-    refresh_item_badges, refresh_workspace_summary, release_items, report_completion, rework_item,
-    send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item, update_item,
+    refresh_item_badges, refresh_workspace_summary, release_items, report_completion, report_steps,
+    rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item,
+    update_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -69,6 +71,7 @@ pub fn run(args: ItemArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ItemCommand::Edit(args) => edit(args, ctx),
         ItemCommand::Block(args) => block(args, ctx),
         ItemCommand::Unblock(args) => unblock(args, ctx),
+        ItemCommand::Steps(args) => steps(args, ctx),
         ItemCommand::Depend(args) => depend(args, ctx, true),
         ItemCommand::Undepend(args) => depend(args, ctx, false),
         ItemCommand::Archive(args) => archive(args, ctx, true),
@@ -353,14 +356,23 @@ pub(super) struct Listed<'a> {
     /// The other Machine that it is at, or on its way to. Few items have one.
     #[serde(skip_serializing_if = "Option::is_none")]
     dispatch: Option<&'a Dispatch>,
+    /// How far its agent has come, if that has said so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    steps: Option<Steps>,
 }
 
 impl<'a> Listed<'a> {
-    pub(super) fn all(items: &'a [Item], starts: &'a Starts) -> Vec<Self> {
+    /// `steps` are those of [`Store::steps`].
+    pub(super) fn all(
+        items: &'a [Item],
+        starts: &'a Starts,
+        steps: &HashMap<i64, Steps>,
+    ) -> Vec<Self> {
         let listed = items.iter().map(|item| Self {
             item,
             queued_start: starts.queue.get(&item.id),
             dispatch: starts.dispatches.get(&item.id),
+            steps: steps.get(&item.id).copied(),
         });
         listed.collect()
     }
@@ -480,7 +492,8 @@ fn list_items(args: ItemListArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         items.truncate(limit);
     }
 
-    let listed = Listed::all(&items, &starts);
+    let steps = store.steps(board.id)?;
+    let listed = Listed::all(&items, &starts, &steps);
     if args.json {
         println!("{}", serde_json::to_string_pretty(&listed)?);
         return Ok(());
@@ -559,6 +572,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let queued_start = queue.find(|queued| queued.item_id == item.id);
     let dispatch = store.open_dispatch(item.id)?;
     let elsewhere = store.progress_elsewhere_of(item.id)?;
+    let steps = store.steps_of_item(item.id)?;
     let completion = store.completion(&item)?;
     let review = store.current_review(item.id)?;
     let follow_ups = store.follow_ups_of_item(item.id)?;
@@ -575,7 +589,7 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
 
     if args.json {
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "item": item,
             "completion_report": completion,
             "arrived_report": arrived,
@@ -602,6 +616,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
                 "children": children.iter().map(|item| &item.key).collect::<Vec<_>>(),
             },
         });
+        if let Some(steps) = steps {
+            payload["steps"] = serde_json::to_value(steps)?;
+        }
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
@@ -649,6 +666,9 @@ fn show_item(args: ItemShowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         && let Some(standing) = saved_progress::standing(&elsewhere, dispatch.as_ref(), as_of)
     {
         println!("  progress:    {standing}");
+    }
+    if let Some(steps) = steps {
+        println!("  steps:       {steps}");
     }
     if let Some(dispatch) = dispatch.filter(Dispatch::is_starting) {
         let lasted = Timestamp::now().duration_since(dispatch.dispatched_at);
@@ -1803,6 +1823,21 @@ fn unblock(args: ItemUnblockArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             Some(note) => println!("{} unblocked: {note}", item.key),
             None => println!("{} unblocked", item.key),
         }
+    }
+
+    Ok(())
+}
+
+fn steps(args: ItemStepsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let (board, _) = resolve_board_of(&mut store, ctx, &args.key)?;
+    let item = report_steps(&mut store, &board, &args.key, args.steps)?;
+
+    if args.json {
+        let reported = serde_json::json!({ "key": item.key, "steps": args.steps });
+        println!("{}", serde_json::to_string_pretty(&reported)?);
+    } else {
+        println!("{} steps: {}", item.key, args.steps);
     }
 
     Ok(())

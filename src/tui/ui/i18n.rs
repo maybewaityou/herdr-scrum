@@ -855,6 +855,8 @@ translations! {
         "link" => "关联",
         "base branch" => "基础分支",
         "machine" => "机器",
+        "steps" => "步骤",
+        "steps: {}" => "步骤：{}",
         "accepted" => "接受",
         "automatically" => "自动",
         "created" => "创建",
