@@ -141,8 +141,10 @@ Agent [在另一台机器上](#让-agent-在另一台机器上工作)的工作�
 - 工作项按同样的规则[跟随 Agent](working-with-agents.zh-CN.md#工作项怎样跟随-agent)。卡片、详情、`standup` 和[轮到你的数量](board.zh-CN.md#轮到你)都以此为准。
 - 那里的 Agent 需要你时,通知会写明在哪台机器上:`S-12 needs you: its agent on mini is Waiting for Approval`;它运行了 `item block` 时是 `S-12 needs you: blocked (on mini) · which key?`。[Facilitator](facilitator-and-notifications.zh-CN.md#facilitator推动者) 的提醒也一样,每日站会里写作 `S-12 (blocked, on mini)`。要到那台机器的 Herdr 里答复它。在主机上就能处理的事(例如合并失败)不写机器;[收回](#收回工作项)以后的工作项也不再写。
 - 只以那台机器说的为准。主机的 Herdr 里没有这个 Agent,不说明任何问题。那台机器说 Agent 已经退出时,工作项才会进入 Review,并标明没有完工报告。
-- 那里的 Agent 在等工作项的校验时,主机的看板上写`工作中`:只有那台机器知道校验在运行,还是在那里[排队](review-and-merge.zh-CN.md#校验队列check-queue)。
-- 那台机器离线时,工作项保持原样。它一恢复,工作项就会跟上那里发生的事。迟到的消息不会推翻更晚的消息。
+- 卡片、详情和 `item show` 显示 Agent 在那里报告的[步骤](working-with-agents.zh-CN.md#agent-做到了第几步)。工作项在那里校验时写`校验中`,在[那台机器的校验队列](review-and-merge.zh-CN.md#校验队列check-queue)里等时写`排队校验 · 前面 2 项`。[打开了这块看板](#在另一台机器上打开看板)的每台机器都显示一样的内容。
+- 有实时连接时,步骤和校验也可能晚十秒:不论变得多快,那台机器到时只发最后的状态。退回返工时,主机马上清掉步骤,Agent 以前报告的不会再回来。
+- 两台机器里有一台是旧版本时,没有步骤,校验在运行或排队时 Agent 写作`工作中`,其他都不变。
+- 那台机器离线时,工作项保持原样,步骤也是最后知道的。它一恢复,工作项就会跟上那里发生的事。迟到的消息不会推翻更晚的消息。
 
 ## 共享看板
 

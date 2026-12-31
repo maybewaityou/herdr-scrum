@@ -541,8 +541,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the JSON of `item show` and `item list` have the last report. Each round of work begins without
   any steps, and they are not part of the history. A report for which the agent had to get approval
   is not lost: it takes the item from Blocked back to In Progress. A custom brief gets the request
-  appended, or in the place of `{steps_instructions}`. Agents that work for the board of another
-  machine are not asked. The database moves to schema v56.
+  appended, or in the place of `{steps_instructions}`. The database moves to schema v56.
+- An item at another machine has the steps of its agent as well: the brief and the Rework message
+  there ask for them, and the main machine and all that show its board have the bar, the details,
+  `item show` and `--json` as for an agent of their own. While the checks run there, they say
+  `checking` instead of `working`, and `check queue · 2 ahead` while these wait in the Check Queue of
+  that machine; `item show --json` has it in `dispatch.check`. However fast the steps change, the
+  machine sends at most one message in ten seconds because of them. If one of the two machines has
+  an older version, the item looks as before. The database moves to schema v64.
 - An item can say how hard it is to get right: `easy`, `medium` or `hard`, with `--difficulty`,
   in a plan and in the forms of the board. Cards mark easy (`▽`), medium (`△`) and hard (`▲`)
   items, and the details, the form and the preview of a sprint plan have the word next to the

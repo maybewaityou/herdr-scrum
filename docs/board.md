@@ -194,8 +194,8 @@ done.
 
 - In Progress, it has the
   [steps that the agent reports](working-with-agents.md#how-far-an-agent-is). An empty bar without
-  a number means that nobody has said how far the work is: the agent has not reported any steps
-  yet, or it works on another machine.
+  a number means that the agent has not reported any steps yet. For an item at another machine,
+  they [come from there](machines.md#while-an-agent-works-on-another-machine).
 - In Review, it has the stages up to Done, and only those that this board has: the
   [checks](review-and-merge.md#item-check), if the Definition of Done has an entry with a `check`;
   the review, if [Automatic Review](review-and-merge.md#automatic-review) is on or you have
