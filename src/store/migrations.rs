@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 60;
+pub const SCHEMA_VERSION: i64 = 61;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -356,6 +356,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version < 60 {
         add_columns(conn, SCHEMA_V60_COLUMNS)?;
         conn.pragma_update(None, "user_version", 60)?;
+    }
+
+    if version < 61 {
+        conn.execute_batch(SCHEMA_V61)?;
+        conn.pragma_update(None, "user_version", 61)?;
     }
 
     Ok(())
@@ -1651,3 +1656,22 @@ const SCHEMA_V60_COLUMNS: &[(&str, &str, &str)] = &[
     ("received_dispatch", "rework_lacks", "TEXT"),
     ("dispatch", "rework_problem", "TEXT"),
 ];
+
+/// v61 (M17) records the tests that a Finalizer runs with `item finalize test`. While one goes on,
+/// a Finalizer that has ended its turn waits for it and has not stopped.
+///
+/// `started_at` is NULL until the process that runs the test can be told from one that is gone,
+/// and `ended_at` until the test has ended or that process is gone.
+///
+/// They only count for a merge that goes on, on the computer where they run. So a backup and a
+/// copy for other Machines leave them out.
+const SCHEMA_V61: &str = r#"
+CREATE TABLE IF NOT EXISTS finalizer_test (
+  id INTEGER PRIMARY KEY,
+  finalize_id INTEGER NOT NULL REFERENCES item_finalize(id),
+  started_at TEXT,
+  ended_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_finalizer_test_round ON finalizer_test(finalize_id);
+"#;

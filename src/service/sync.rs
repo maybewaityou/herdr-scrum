@@ -14,6 +14,7 @@ use crate::domain::{
 };
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review;
+use crate::service::finalizer_tests;
 use crate::service::live_connection;
 use crate::service::refresh_item_badges;
 use crate::service::sessions::gone_sessions;
@@ -217,6 +218,7 @@ fn apply(
     store.record_waiting_agents(board.id, updates)?;
     // After the agents were read: one that has ended its turn has started its checks before.
     auto_review::end_abandoned(store, board)?;
+    finalizer_tests::end_abandoned(store, board)?;
     let mut changes = AgentChanges {
         items: store.apply_agent_states(board.id, updates)?,
         // A reviewer that exits without a verdict must not lock the item out of

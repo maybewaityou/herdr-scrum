@@ -632,6 +632,8 @@ pub enum FinalizeCommand {
     /// Accept an item in Review and start its finalizer agent, or queue it if another
     /// item of the board is being merged
     Start(FinalizeStartArgs),
+    /// Run a test of the merge, so that the board knows that its finalizer waits for it
+    Test(FinalizeTestArgs),
     /// Merge the tested work, clean up, and move the item to Done
     Finish(FinalizeFinishArgs),
     /// Record a failed finalize and leave the item in Review
@@ -664,6 +666,20 @@ pub struct FinalizeStartArgs {
 
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FinalizeTestArgs {
+    /// Item key, for example S-12
+    pub key: String,
+
+    /// One-time token printed in the finalizer's brief
+    #[arg(long)]
+    pub token: String,
+
+    /// The test command and its arguments, after `--`; its exit code is passed on
+    #[arg(last = true, required = true, value_name = "COMMAND")]
+    pub command: Vec<String>,
 }
 
 #[derive(Debug, Args)]

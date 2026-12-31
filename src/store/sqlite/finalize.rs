@@ -13,14 +13,15 @@ use super::agents::{
 use super::auto_review::{Unmerged, accepted_by, end_for_human, forget_acceptance, return_next};
 use super::error::StoreError;
 use super::events::events_of;
+use super::finalizer_tests::FinalizerTests;
 use super::items::query_item;
 use super::merge_queue::{drop_from_queue, guard_not_queued, leave_queue, queued_finalize};
 use super::reviews::{REVIEW_SETTLE_GRACE_SECS, pending_review};
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    AgentStatus, AutoReview, ChosenAgent, EventKind, FinalizeState, Item, ItemFinalize, Status,
-    automatic_acceptance, event_note,
+    AgentStatus, AutoReview, ChosenAgent, EventKind, FinalizeState, Item, ItemChecks, ItemFinalize,
+    Status, automatic_acceptance, event_note,
 };
 
 /// SQL condition: nothing else on the board of the round `m` is merged at the moment
@@ -165,6 +166,20 @@ fn settles_in(finalize: &ItemFinalize) -> Option<SignedDuration> {
     Some(Timestamp::now().duration_until(settled)).filter(SignedDuration::is_positive)
 }
 
+/// The pending round of an item, for whoever shows with the `token` that they are its Finalizer.
+pub(super) fn merge_of(
+    tx: &Transaction<'_>,
+    item: &Item,
+    token: &str,
+) -> Result<ItemFinalize, StoreError> {
+    let finalize = pending_finalize(tx, item.id)?
+        .ok_or_else(|| StoreError::FinalizeNotFound(item.key.clone()))?;
+    if finalize.token != token {
+        return Err(StoreError::FinalizeTokenMismatch(item.key.clone()));
+    }
+    Ok(finalize)
+}
+
 /// End the pending round of an item, whose Finalizer has the `token`, as failed.
 /// Returns its id.
 fn record_failure(
@@ -173,12 +188,7 @@ fn record_failure(
     token: &str,
     note: Option<&str>,
 ) -> Result<i64, StoreError> {
-    let finalize = pending_finalize(tx, item.id)?
-        .ok_or_else(|| StoreError::FinalizeNotFound(item.key.clone()))?;
-    if finalize.token != token {
-        return Err(StoreError::FinalizeTokenMismatch(item.key.clone()));
-    }
-
+    let finalize = merge_of(tx, item, token)?;
     let now = now_rfc3339();
     let note = clean_text(note);
     tx.execute(
@@ -376,11 +386,7 @@ impl Store {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        let finalize = pending_finalize(&tx, item.id)?
-            .ok_or_else(|| StoreError::FinalizeNotFound(key.to_string()))?;
-        if finalize.token != token {
-            return Err(StoreError::FinalizeTokenMismatch(key.to_string()));
-        }
+        let finalize = merge_of(&tx, &item, token)?;
         if item.status != Status::Review {
             return Err(StoreError::ItemNotInReview(item.status));
         }
@@ -726,6 +732,9 @@ impl Store {
     /// it may have a question, or have forgotten to record one. Returns those rounds
     /// with the keys of their items.
     ///
+    /// One that has ended its turn only until its tests are through has not stopped, and
+    /// neither has one whose tests have only just ended, see [`ItemChecks`].
+    ///
     /// The round stays pending, because the result can still come. Once the Finalizer
     /// goes on, it does not need the human until it stops again. This writes only if
     /// one has stopped or gone on.
@@ -735,16 +744,22 @@ impl Store {
         live: &[AgentStateUpdate],
     ) -> Result<Vec<(String, ItemFinalize)>, StoreError> {
         let mut stopped = Vec::new();
+        let now = Timestamp::now();
+        let tests = FinalizerTests::load(&self.conn, board_id, now)?;
         for (key, finalize) in self.pending_finalizes(board_id, Agents::Here(live))? {
             let Some(agent) = live.iter().find(|agent| agent.is_finalizer_of(&finalize)) else {
                 continue;
             };
+            let tests = tests.of(&finalize);
             if finalize.has_stopped() {
-                if agent.status == AgentStatus::Working {
+                // Its turn may be over again before anybody has seen it at work.
+                let waits = agent.status.is_at_rest() && tests == ItemChecks::Running;
+                if waits || agent.status == AgentStatus::Working {
                     self.finalizer_goes_on(&finalize)?;
                 }
             } else if agent.status.is_at_rest()
                 && settles_in(&finalize).is_none()
+                && tests.excuse_for(now).is_none()
                 && self.finalizer_stops(&finalize)?
             {
                 stopped.push((key, finalize));
@@ -791,7 +806,7 @@ impl Store {
     }
 
     /// How long to wait before looking again whether the Finalizer in `pane_id` has
-    /// stopped, if it seems to have: no event will follow then.
+    /// stopped, if it seems to have: no event will follow then, nor when its tests are through.
     pub fn finalizer_settles_in(
         &self,
         board_id: i64,
@@ -805,15 +820,20 @@ impl Store {
                     && agent.status.is_at_rest()
             })
         };
+        // One that is still being started normally gets its brief long before the limit.
+        let grace = SignedDuration::from_secs(REVIEW_SETTLE_GRACE_SECS);
+        let now = Timestamp::now();
+        let tests = FinalizerTests::load(&self.conn, board_id, now)?;
         let longest = self
             .pending_finalizes(board_id, Agents::Here(live))?
             .iter()
             .filter(|(_, finalize)| !finalize.has_stopped() && rests(finalize))
-            .filter_map(|(_, finalize)| settles_in(finalize))
+            .filter_map(|(_, finalize)| {
+                let settles = settles_in(finalize).map(|wait| wait.min(grace));
+                settles.max(tests.of(finalize).excuse_for(now))
+            })
             .max();
-        // One that is still being started normally gets its brief long before the limit.
-        let grace = SignedDuration::from_secs(REVIEW_SETTLE_GRACE_SECS);
-        Ok(longest.map(|wait| wait.min(grace)))
+        Ok(longest)
     }
 
     pub fn finalize_by_id(&self, id: i64) -> Result<Option<ItemFinalize>, StoreError> {

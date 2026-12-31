@@ -1,10 +1,11 @@
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 
 use anyhow::{Context, anyhow};
 
 use crate::cli::{
     FinalizeCancelArgs, FinalizeCommand, FinalizeContinueArgs, FinalizeFailArgs,
-    FinalizeFinishArgs, FinalizeShowArgs, FinalizeStartArgs,
+    FinalizeFinishArgs, FinalizeShowArgs, FinalizeStartArgs, FinalizeTestArgs,
 };
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::item::warn_left_open;
@@ -16,14 +17,15 @@ use crate::output;
 use crate::service::auto_review::fail_merge;
 use crate::service::{
     FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, close_workspace,
-    finish_finalize, merge_queue, queue, refresh_item_badges, refresh_workspace_summary,
-    request_merge,
+    finalizer_tests, finish_finalize, merge_queue, queue, refresh_item_badges,
+    refresh_workspace_summary, request_merge,
 };
 use crate::store::Store;
 
 pub fn run(args: crate::cli::ItemFinalizeArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     match args.command {
         FinalizeCommand::Start(args) => start(args, ctx),
+        FinalizeCommand::Test(args) => test(args, ctx),
         FinalizeCommand::Finish(args) => finish(args, ctx),
         FinalizeCommand::Fail(args) => fail(args, ctx),
         FinalizeCommand::Cancel(args) => cancel(args, ctx),
@@ -137,6 +139,20 @@ fn go_on(args: FinalizeContinueArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let board = resolve_board(&mut store, ctx)?.board;
     let out = &mut output::stdout();
     merge_queue::run_turn(&mut store, &board, ctx.config, &args.key, args.id, out)
+}
+
+/// It prints nothing of its own and ends like the command, which could as well be run without it.
+fn test(args: FinalizeTestArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let mut store = Store::open_default().context("open scrum database")?;
+    let board = resolve_board(&mut store, ctx)?.board;
+    let command = &args.command;
+    let status = finalizer_tests::run(&mut store, &board, &args.key, &args.token, command)?;
+    if status.success() {
+        return Ok(());
+    }
+    // As a shell says it.
+    let killed = status.signal().map(|signal| 128 + signal);
+    std::process::exit(status.code().or(killed).unwrap_or(1));
 }
 
 fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {

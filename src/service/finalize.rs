@@ -1161,6 +1161,29 @@ Reviewer has seen. If the tests only pass with a change to the code, record the 
     };
 
     let key = &item.key;
+    let test = format!(
+        "{scrum} --board {} item finalize test {key} --token {token} --",
+        board.slug
+    );
+    // An agent can end its turn until a command in the background has ended.
+    let how_to_test = if language.is_chinese() {
+        format!(
+            "每条测试或构建命令都这样运行，放在后台也一样：\n  \
+{test} <命令>\n  \
+这样看板知道你在等它，等它时结束这一轮也不算停下。否则看板会当成你停下了：告诉人，并开始合并下一项。\
+它的输出和退出码就是那条命令的。管道等 shell 语法写成 `sh -c '...'`。\
+自己不会结束的命令（例如开发服务器）不要这样运行。"
+        )
+    } else {
+        format!(
+            "Run each test or build command like this, also in the background:\n  \
+{test} <command>\n  \
+The board then knows that you wait for it, even if you end your turn meanwhile. Otherwise it \
+takes you for stopped, tells the human and starts to merge the next item. Output and exit code \
+are those of the command. Write shell syntax such as a pipe as `sh -c '...'`. Do not run \
+anything like this that does not end by itself, such as a server."
+        )
+    };
     let fail = format!("{scrum} --board {} item finalize fail {key}", board.slug);
     // The plain command comes last: it is the one for everything else.
     let on_failure = match (
@@ -1218,9 +1241,10 @@ the item in Review and record why:\n  \
 - 只在本地合并。不要推送、不要改写历史、不要强制合并。\n\
 - 如果合并冲突，只在解决方式显然时解决并提交，否则用 `git merge --abort` 撤销并记录失败。\n\
 - {run_tests}\n\
+- {how_to_test}\n\
 {only_merge}\
 - 不要提交或删除不是你产生的未提交改动，应停止并记录失败。\n\
-- 绝不要打印或分享 token；只在下面的命令中使用它。\n\n\
+- 绝不要打印或分享 token；只在这里给出的命令中使用它。\n\n\
 成功时，照抄以下命令记录完成：\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 {on_failure}\n\n\
@@ -1255,9 +1279,10 @@ Rules:\n\
 - If the merge conflicts, resolve and commit it only when the resolution is obvious. Otherwise \
 undo it with `git merge --abort` and record the failure.\n\
 - {run_tests}\n\
+- {how_to_test}\n\
 {only_merge}\
 - Do not commit or delete uncommitted changes that are not yours. Stop and record the failure.\n\
-- Never print or share the token; use it only in the commands below.\n\n\
+- Never print or share the token; use it only in the commands given here.\n\n\
 On success, record completion with this exact command:\n\
   {scrum} --board {board} item finalize finish {key} --note \"...\" --token {token}\n\n\
 {on_failure}\n\n\

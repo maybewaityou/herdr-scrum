@@ -11,6 +11,8 @@ use crate::domain::Board;
 
 const ON_THE_BOARD: &str = "board_id = ?1";
 const ON_AN_ITEM: &str = "item_id IN (SELECT id FROM item WHERE board_id = ?1)";
+const OF_A_MERGE: &str = "finalize_id IN (SELECT f.id FROM item_finalize f
+     JOIN item i ON i.id = f.item_id WHERE i.board_id = ?1)";
 const ABOUT_A_RECEIVED_ONE: &str = "dispatch IN (SELECT r.id FROM received_dispatch r
      JOIN item i ON i.id = r.item_id WHERE i.board_id = ?1)";
 
@@ -19,6 +21,7 @@ const ABOUT_A_RECEIVED_ONE: &str = "dispatch IN (SELECT r.id FROM received_dispa
 pub(super) const ROWS_OF_A_BOARD: &[(&str, &str)] = &[
     ("auto_review", ON_AN_ITEM),
     ("item_review", ON_AN_ITEM),
+    ("finalizer_test", OF_A_MERGE),
     ("item_finalize", ON_AN_ITEM),
     ("item_check", ON_AN_ITEM),
     ("hand_over", ON_AN_ITEM),
@@ -210,6 +213,7 @@ pub(super) mod tests {
                    SELECT id, '', 'passed' FROM new_item;
                  INSERT INTO item_finalize (item_id, agent, token, requested_at, state)
                    SELECT id, 'merger', 'secret-merge', '', 'completed' FROM new_item;
+                 INSERT INTO finalizer_test (finalize_id) VALUES (last_insert_rowid());
                  INSERT INTO item_review (item_id, reviewer_agent, token, requested_at, state)
                    SELECT id, 'reviewer', 'secret-review', '', 'approved' FROM new_item;
                  INSERT INTO auto_review (item_id, requested_at, step, review_id)
