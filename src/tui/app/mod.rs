@@ -89,6 +89,8 @@ pub use self::away::AwayDialog;
 #[cfg(test)]
 pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice};
 pub use self::keymap::{KeyAction, Keymap};
+#[cfg(test)]
+pub use self::machines::MachineBranch;
 pub use self::machines::{MachineChoice, MachinePicker};
 pub use self::take_back::TakeBackDialog;
 pub use self::targets::{FormField, Target};

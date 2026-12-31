@@ -474,16 +474,25 @@ Git LFS is slow. No other can begin until it is over, so after 3 minutes `hub st
 process and how to end it. That does no harm: [the next attempt tidies up](#interrupted).
 
 **How far each machine is.** `hub status` on the main machine says it for all that have joined
-the board, as far as they have told:
+the board, as far as they have told, and `--json` has the same. When a branch did not follow, it
+names the machine and the branch, says how far behind it is, why it did not follow and what to do
+there, which it translates from the code that the machine sent:
 
 ```console
   shared boards:
     demo  last copy 12m ago
           main on air: up to date
-          main on mini: 1 commit behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on mini says why
+          main on mini: 1 commit behind; the checkout has uncommitted changes: /Users/me/demo has uncommitted changes; commit, stash or undo them on mini
 ```
 
-The reason is only known on the other machine, so ask there:
+`hub status --json` has `behind` and, in `not_followed`, `branch`, `code`, `reason` and `advice`,
+or `null` when the branch followed or the other machine is an older version that does not say
+why. Then it keeps the old hint, main on mini: 1 commit behind; what it lacks has arrived, but
+the branch stays as it is, and `herdr-scrum hub status` on mini says why, and you ask there. The
+list of `M` on the board shows `main does not follow` and the same reason and advice in its
+language. An older main machine ignores the reason and shows what it did before.
+
+The joined machine itself shows the reason too:
 
 ```console
   joined boards:
@@ -561,8 +570,9 @@ herdr-scrum item start S-20 S-21 S-22 --queue             # each where it is ass
 herdr-scrum item start S-21 S-22 --on mini --queue        # assigns them to mini first
 ```
 
-An item is sent once everything it depends on is Done, its machine is online, and that machine
-has room. It begins at the commit that the base branch here is at by then, so its worktree there
+An item is sent once everything it depends on is Done and
+[merged](working-with-agents.md#items-that-start-by-themselves), its machine is online, and that
+machine has room. It begins at the commit that the base branch here is at by then, so its worktree there
 has the merged work it depends on, wherever that was done.
 
 - **Room** is counted for [each machine by itself](sprints.md#capacity-and-wip-limits). An item

@@ -36,6 +36,7 @@ use super::rework::{
     review_brief_section,
 };
 use super::steps::{Round, steps_instructions};
+use super::unmerged;
 use super::warnings as own_warnings;
 use super::worktree::{
     BranchCheckout, CREATION_LIMIT, base_branch_for_start, branch_checkout, commit_for_start,
@@ -479,8 +480,16 @@ fn launch(
     let goes_on = earlier_work
         .as_ref()
         .map(|earlier| earlier.message(&item.key));
-    let warning = join_messages([
+    let reminder = match (occasion, base_branch.as_deref()) {
+        // The queue has seen to it, and where a Finalizer merges, whatever is Done is in there.
+        (Occasion::ByHand, Some(base)) if !options.finalizer => {
+            unmerged::reminder(store, board, item, repo, base)?
+        }
+        _ => None,
+    };
+    let warning = join_warnings([
         warning,
+        reminder,
         earlier_work.as_ref().and_then(|earlier| {
             let other = earlier.other()?;
             Some(own_warnings::other_work_not_begun(&item.key, other))
@@ -716,7 +725,7 @@ fn launch(
         dry_run: false,
         prompt_error,
         earlier_work: goes_on,
-        warning: join_messages([warning, target_warning, prepared.warning.take()]),
+        warning: join_warnings([warning, target_warning, prepared.warning.take()]),
         left_open,
     })
 }
@@ -760,8 +769,8 @@ fn find_earlier_work(
     Ok(find().unwrap_or_default())
 }
 
-fn join_messages<const N: usize>(messages: [Option<Message>; N]) -> Option<Message> {
-    own_warnings::combine(messages.into_iter().flatten().collect())
+pub(super) fn join_warnings<const N: usize>(warnings: [Option<Message>; N]) -> Option<Message> {
+    own_warnings::combine(warnings.into_iter().flatten().collect())
 }
 
 /// Unlink `item` from an earlier agent, so that it can be started again. Refused if that is
@@ -1149,7 +1158,7 @@ pub fn request_review(
         dry_run: false,
         prompt_error: None,
         earlier_work: None,
-        warning: join_messages([warning, target_warning]),
+        warning: join_warnings([warning, target_warning]),
         left_open: LeftOpen::default(),
     })
 }

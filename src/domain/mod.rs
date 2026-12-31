@@ -45,7 +45,7 @@ pub use agent_sync::{
 };
 pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
-pub use base_branch::{ReceivedBase, SentBase};
+pub use base_branch::{MachineCommits, NotFollowed, ReceivedBase, SentBase, not_followed};
 pub use board::Board;
 pub use check::{CheckRound, CheckState, short_commit};
 pub use completion::{Completion, REPORT, ReportPayload, ReportedCheck};
@@ -76,7 +76,7 @@ pub use sprint::{
     CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, ScrumEvent, Sprint, SprintProgress,
     SprintSnapshot, SprintState, is_valid_sprint_length,
 };
-pub use start_queue::{Destination, QueuedStart, StartState};
+pub use start_queue::{Destination, QueuedStart, StartState, UnmergedWork};
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;
 pub use steps::Steps;

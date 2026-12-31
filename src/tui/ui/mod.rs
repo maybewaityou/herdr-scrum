@@ -13,7 +13,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState};
 
-use crate::domain::{CheckState, Difficulty, ReviewState};
+use crate::domain::{CheckState, ReviewState};
 use crate::service::PreparationStep;
 use crate::tui::app::{BoardView, Modal, PendingOperation, Target};
 
@@ -29,6 +29,7 @@ mod help;
 mod i18n;
 mod joined;
 mod machines;
+mod marks;
 mod modal_hints;
 mod planner;
 mod refusal;
@@ -59,6 +60,7 @@ pub use self::board::{BoardPart, part_at, sprint_view_label};
 pub use self::i18n::in_chinese;
 pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};
 pub use self::joined::joined_label;
+pub use self::marks::difficulty_label;
 pub use self::refusal::explain;
 pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};
@@ -379,38 +381,6 @@ pub fn padded(text: &str, width: usize) -> String {
 fn points_label(points: Option<u32>) -> String {
     let points = points.map(|points| fill("{}pt", &[points.to_string()]));
     points.unwrap_or_else(|| "-".to_string())
-}
-
-/// What a card has for an item that is easy or hard. Neither one of medium difficulty nor one
-/// without any stands out.
-fn difficulty_mark(difficulty: Option<Difficulty>) -> Option<&'static str> {
-    match difficulty? {
-        Difficulty::Easy => Some("▽"),
-        Difficulty::Medium => None,
-        Difficulty::Hard => Some("▲"),
-    }
-}
-
-/// What stands before the name of an agent of this `kind`. It is one cell wide in every font,
-/// unlike the logos, and none of the other marks of a card.
-fn agent_mark(kind: &str) -> &'static str {
-    match kind {
-        "claude" => "✳ ",
-        "codex" => "⬡ ",
-        "pi" => "π ",
-        "omp" => "Ω ",
-        "gemini" | "agy" => "✦ ",
-        _ => "◇ ",
-    }
-}
-
-/// Such as `▲ hard`, for where there is room to say what the mark of a card means.
-fn difficulty_label(difficulty: Difficulty) -> String {
-    let name = tr(difficulty.as_str());
-    match difficulty_mark(Some(difficulty)) {
-        Some(mark) => format!("{mark} {name}"),
-        None => name.to_string(),
-    }
 }
 
 /// `name (count)` in at most `width` terminal columns. Only the name is cut.

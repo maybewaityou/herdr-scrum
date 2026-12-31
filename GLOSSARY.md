@@ -100,7 +100,7 @@ The accepted items of a **Board** that wait to be merged, in the order in which 
 _Avoid_: Merge train, merge lock, backlog of merges
 
 **Start Queue**:
-The Ready items of a **Board** that a human wants done and whose agents start by themselves, each once everything it depends on is Done and its **Machine** has room. If that is another one, it also has to be Online, and the item is dispatched to it. The human puts them there; the program never does. For an item without a Machine there may be a **Queue's Choice**. An item in it stays Ready, but it is not **Your Turn** unless its agent could not be started, which also takes it out of the queue. In Chinese it is 启动队列.
+The Ready items of a **Board** that a human wants done and whose agents start by themselves, each once everything it depends on is Done and merged into its **Base Branch**, and its **Machine** has room. If that is another one, it also has to be Online, and the item is dispatched to it. The human puts them there; the program never does. For an item without a Machine there may be a **Queue's Choice**. An item in it stays Ready, but it is not **Your Turn** unless its agent could not be started, which also takes it out of the queue. In Chinese it is 启动队列.
 _Avoid_: Autostart, scheduler, backlog of starts
 
 **Check Round**:

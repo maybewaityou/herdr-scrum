@@ -9,8 +9,17 @@ use super::away::is_away_key;
 use crate::config::MachineConfig;
 use crate::domain::machine_name;
 use crate::service::assign_items;
+use crate::service::base_branches::{Place, base_elsewhere};
 use crate::store::StoreError;
 use crate::tui::ui::status_text;
+
+/// Why the Base Branch of a Machine did not follow, for the list of the Machines.
+#[derive(Debug, Clone)]
+pub struct MachineBranch {
+    /// The Base Branch of the board on its Main Machine.
+    pub branch: String,
+    pub place: Place,
+}
 
 /// The items that `M` was pressed for, and what they can be assigned to: a Machine that the
 /// Hub or else the board knows, one whose name is typed, or none any more.
@@ -29,6 +38,8 @@ pub struct MachinePicker {
     pub only_known: bool,
     /// What the human wants of them.
     pub settings: BTreeMap<String, MachineConfig>,
+    /// The Machines whose Base Branch did not follow, by their names.
+    pub branches: BTreeMap<String, MachineBranch>,
 }
 
 /// A row in the list of a [`MachinePicker`].
@@ -50,6 +61,7 @@ impl MachinePicker {
             selected: 0,
             only_known: false,
             settings: BTreeMap::new(),
+            branches: BTreeMap::new(),
         };
         let is_current = |choice: &MachineChoice<'_>| match choice {
             MachineChoice::Known(name) => picker.current.contains(*name),
@@ -148,9 +160,26 @@ impl App {
             current.extend(item.and_then(|item| item.machine));
         }
         let known = self.store.known_machines(self.board.id)?;
+        let mut branches = BTreeMap::new();
+        if let Some(shared) = self.store.shared_board(self.board.id)?
+            && let Ok(Some(base)) = base_elsewhere(&self.store, &shared, &self.config)
+        {
+            for (name, place) in base.machines {
+                if place.not_followed.is_some() {
+                    branches.insert(
+                        name,
+                        MachineBranch {
+                            branch: base.branch.clone(),
+                            place,
+                        },
+                    );
+                }
+            }
+        }
         Ok(MachinePicker {
             only_known: self.store.hub()?.is_some(),
             settings: self.config.machines.clone(),
+            branches,
             ..MachinePicker::new(keys, known, current)
         })
     }

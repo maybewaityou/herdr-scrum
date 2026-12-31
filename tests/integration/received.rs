@@ -778,7 +778,7 @@ impl Mini {
     fn wait_for_the_base_branch(&self) {
         let database = rusqlite::Connection::open(self.home().path("state/scrum.db"));
         let database = database.expect("open");
-        let is_done = "SELECT EXISTS (SELECT 1 FROM received_base WHERE try_at IS NULL)";
+        let is_done = "SELECT EXISTS (SELECT 1 FROM received_base WHERE told IS NOT NULL)";
         wait_until("the base branch has arrived", || {
             let is_done = database.query_row(is_done, [], |row| row.get(0));
             is_done.expect("read")

@@ -12,19 +12,19 @@ use crate::auto_review::{Board, succeeded};
 use crate::common::{end_session, git};
 use crate::test_hub::TestHub;
 
-const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
-const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
-const ONE: &str = "[wip_limits]\nin_progress = 1\n";
+pub const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
+pub const FINALIZE: &str = "[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
+pub const ONE: &str = "[wip_limits]\nin_progress = 1\n";
 const TWO: &str = "[wip_limits]\nin_progress = 2\n";
 
 /// A board with items in Ready. The fake `herdr` gives each a Worktree of its own.
-struct Queue {
-    board: Board,
+pub struct Queue {
+    pub board: Board,
     items: usize,
 }
 
 impl Queue {
-    fn new(items: usize, config: &str) -> Self {
+    pub fn new(items: usize, config: &str) -> Self {
         let board = Board::with_an_item(&format!("{config}{WORKTREE}"));
         fs::create_dir_all(state(&board).join("checkouts")).expect("checkouts");
         for at in 2..=items {
@@ -38,13 +38,13 @@ impl Queue {
         state(&self.board)
     }
 
-    fn depends(&self, at: usize, on: usize) {
+    pub fn depends(&self, at: usize, on: usize) {
         let (key, on) = (format!("S-{at}"), format!("S-{on}"));
         self.board.ok(&["item", "depend", &key, "--on", &on]);
     }
 
     /// `item start --queue` with these items.
-    fn queue(&self, items: &[usize]) -> String {
+    pub fn queue(&self, items: &[usize]) -> String {
         let keys: Vec<String> = items.iter().map(|at| format!("S-{at}")).collect();
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
         let start = [&["item", "start"][..], &keys, &["--queue"]].concat();
@@ -55,13 +55,13 @@ impl Queue {
         self.board.ok(&["item", "unqueue", &format!("S-{at}")])
     }
 
-    fn moved(&self, at: usize, status: &str) -> String {
+    pub fn moved(&self, at: usize, status: &str) -> String {
         self.board
             .ok(&["item", "move", &format!("S-{at}"), status, "--force"])
     }
 
     /// Where the branch of an item is checked out.
-    fn checkout(&self, at: usize) -> PathBuf {
+    pub fn checkout(&self, at: usize) -> PathBuf {
         let list = git(&self.board.project, &["worktree", "list", "--porcelain"]);
         let branch = format!("branch refs/heads/scrum/demo/s-{at}");
         let found = list.split("\n\n").find(|entry| entry.ends_with(&branch));
@@ -73,15 +73,15 @@ impl Queue {
         PathBuf::from(path.expect("its path"))
     }
 
-    fn show(&self, at: usize) -> Value {
+    pub fn show(&self, at: usize) -> Value {
         self.json(&["item", "show", &format!("S-{at}"), "--json"])
     }
 
-    fn json(&self, args: &[&str]) -> Value {
+    pub fn json(&self, args: &[&str]) -> Value {
         serde_json::from_str(&self.board.ok(args)).expect("valid json")
     }
 
-    fn statuses(&self) -> Vec<String> {
+    pub fn statuses(&self) -> Vec<String> {
         let status = |at| {
             let shown = self.show(at);
             let status = shown["item"]["status"].as_str().expect("status");
@@ -90,7 +90,7 @@ impl Queue {
         (1..=self.items).map(status).collect()
     }
 
-    fn events(&self, at: usize, kind: &str) -> Vec<String> {
+    pub fn events(&self, at: usize, kind: &str) -> Vec<String> {
         let shown = self.show(at);
         let events = shown["events"].as_array().expect("events").iter();
         let events = events.filter(|event| event["kind"] == kind);
@@ -99,7 +99,7 @@ impl Queue {
     }
 
     /// The items whose agents were started so far.
-    fn started(&self) -> Vec<String> {
+    pub fn started(&self) -> Vec<String> {
         let log = fs::read_to_string(&self.board.log).unwrap_or_default();
         let started = log
             .lines()
@@ -110,7 +110,7 @@ impl Queue {
     }
 
     /// The items whose turn a tab was opened for.
-    fn turns(&self) -> Vec<String> {
+    pub fn turns(&self) -> Vec<String> {
         let commands = self.board.tab_commands();
         let turns = commands.iter().filter_map(|command| {
             let (_, turn) = command.split_once(" item start-queued ")?;
@@ -120,13 +120,13 @@ impl Queue {
     }
 
     /// The items that need the human.
-    fn your_turns(&self) -> i64 {
+    pub fn your_turns(&self) -> i64 {
         let boards = self.json(&["boards", "--json"]);
         boards[0]["your_turn"].as_i64().expect("your_turn")
     }
 
     /// Every process that may find out about something does so at the same time.
-    fn everybody_syncs(&self) {
+    pub fn everybody_syncs(&self) {
         let start = |args: &[&str]| {
             let mut command = self.board.command(args);
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
