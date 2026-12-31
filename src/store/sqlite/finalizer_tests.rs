@@ -120,8 +120,9 @@ mod tests {
 
     use crate::domain::AgentStatus;
     use crate::domain::agent_sync::CHECKS_GRACE_SECS;
-    use crate::store::AgentStateUpdate;
+    use crate::store::sqlite::delete_board::tests::contents;
     use crate::store::sqlite::test_support::*;
+    use crate::store::{AgentStateUpdate, migrations};
 
     const PANE: &str = "w20:p1";
     const TOKEN: &str = "finalize-token";
@@ -210,6 +211,25 @@ mod tests {
         assert_eq!(of(&store), ItemChecks::None);
         let again = store.new_finalizer_test(board_id, "S-1", TOKEN);
         assert!(matches!(again, Err(StoreError::FinalizeNotFound(_))));
+    }
+
+    /// v62 is about something else, so a database that has it lacks the table.
+    #[test]
+    fn a_database_of_v62_gets_the_table_and_keeps_the_rest() {
+        let mut store = store();
+        let (board_id, _) = merging(&mut store);
+        let before = "DROP TABLE finalizer_test; PRAGMA user_version = 62;";
+        store.conn.execute_batch(before).expect("v62");
+        let mut rest = contents(&store);
+
+        migrations::migrate(&store.conn).expect("upgrade");
+        let version = migrations::schema_version(&store.conn).expect("version");
+        assert_eq!(version, migrations::SCHEMA_VERSION);
+        rest.insert("finalizer_test".to_string(), vec![]);
+        assert_eq!(contents(&store), rest);
+        begin(&mut store, board_id);
+        let least = Some(CHECKS_GRACE_SECS);
+        assert_eq!(waits(&store, board_id, AgentStatus::Idle), least);
     }
 
     #[test]
