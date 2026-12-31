@@ -466,7 +466,7 @@ pub(super) fn check_in_with(
             // the others from being done.
             let overdue = starting::end_overdue(store, &hub);
             let unshared = end_unshared(store, &hub, id);
-            let told = steps_back::tell(store);
+            let told = steps_back::tell(store, config);
             let messages = pass_on_messages(store, &mut exchange, config);
             announce_shared(store, config);
             // Somebody may just have said which commits are missing there.

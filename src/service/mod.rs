@@ -23,6 +23,7 @@ pub mod edit;
 pub mod facilitator;
 mod file_lock;
 pub mod finalize;
+pub mod finalizer_tests;
 mod finish_steps;
 pub mod finished_elsewhere;
 pub mod flow;

@@ -87,6 +87,7 @@ Consequences for agents:
 | `item review cancel <key> [--note TEXT] [--json]` | Cancel the pending review round, or keep an item in Review that is about to be [accepted automatically](#automatic-acceptance) or waits in the [merge queue](#merge-queue) after that |
 | `item review show <key> [--json]` | Review rounds, state, reviewer and notes |
 | `item finalize start <key> [--agent KIND] [--dry-run] [--json]` | **Human-only**: accept a Review item and spawn its finalizer, or [queue](#merge-queue) it while another item is being merged |
+| `item finalize test <key> --token T -- COMMAND...` | **Finalizer-only**: run a test of the merge, so that the board knows that the finalizer [waits for it](#finalizer-tests) |
 | `item finalize finish <key> --token T [--note TEXT] [--json]` | **Finalizer-only**: merge the tested work, clean up, move to Done |
 | `item finalize fail <key> --token T [--note TEXT] [--needs-rework] [--json]` | **Finalizer-only**: record a failure and stay in Review; with `--needs-rework` the item goes back to its agent if it was [accepted automatically](#automatic-acceptance) |
 | `item finalize cancel <key> [--note TEXT] [--json]` | Cancel the pending finalize, or take the item out of the [merge queue](#merge-queue) |
@@ -1255,6 +1256,9 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   `dispatch.check` is `{"state": "running"}`, or `{"state": "queued", "ahead": 2}` in the Check Queue
   there. Without `--json`, `item show` has the same line `dod checks` for both. There is no
   `dispatch.check` once they are over, or if one of the two machines has an older version.
+- `item show --json` → `acceptance_ahead` is how many other runs come first while the item
+  waits in the [Check Queue](#check-queue) to be accepted, `null` if it does not. `item show`
+  says `queued to be checked (2 ahead)` under `dod checks` meanwhile.
 - `dod.checked_commit` is the commit of the last results, `null` if the checkout had
   uncommitted changes. `dod.entries[].check_failure` has `command`, `exit_code`
   (`null` after a timeout) and `output`, the end of what the check printed.
@@ -1300,7 +1304,12 @@ come, first served and across all boards. The others wait: `item check`, Automat
   stderr, and `item move` always on stderr. Just let the command wait: a run that is stopped
   loses its place, and the next one starts at the end of the queue.
 - Meanwhile `item show` says `queued to be checked`, and `check_round` has the `state` `pending`
-  with the number in `ahead`. The item stays in its column and is not Your Turn.
+  with the number in `ahead`. An acceptance that waits for its checks has no such pending round
+  and puts the number in `acceptance_ahead`. The item stays in its column and is not Your Turn.
+- With a limit greater than 1, a run that waits for a checkout directory that another run uses
+  does not take a place, so runs in other directories can go on before it; the order is
+  otherwise still first come, first served. In `worktree` mode each item has its own checkout,
+  so nothing changes there.
 - The time in the queue does not count towards `timeout_secs`. Checks that have all passed on
   the commit do not wait.
 - The setting counts only in the global `[dod]` of the computer that runs the checks, never under
@@ -1431,6 +1440,7 @@ branch, runs the tests and then calls one of these. It skips the tests if its br
 a commit that has passed every Definition of Done check and the merge leaves `HEAD` there:
 
 ```bash
+herdr-scrum --board <slug> item finalize test <key> --token <token> -- cargo test   # each test
 herdr-scrum --board <slug> item finalize finish <key> --note "..." --token <token>
 herdr-scrum --board <slug> item finalize fail <key> --note "..." --token <token>
 herdr-scrum --board <slug> item finalize fail <key> --needs-rework --note "..." --token <token>
@@ -1479,6 +1489,20 @@ needs the human:
 - `finish` and `fail` still work. When the agent goes on, `stopped_at` is `null` again.
 - `item move <key> done`, `item rework` and `item review start`, which fail while the
   agent is at work, cancel the round and go on. `finish` and `fail` fail from then on.
+
+<a id="finalizer-tests"></a>A finalizer that has ended its turn until its tests are through has
+not stopped, if it runs them with `item finalize test <key> --token T -- COMMAND...`:
+
+- The command runs in the current directory, with the output and the exit code of `COMMAND`: 127
+  if there is none of that name, 128 and the number of the signal if one has ended it. Settings
+  such as `RUST_TEST_THREADS=6` may come first. Anything else that a shell has to read goes into
+  `sh -c '...'`. Several tests can run at the same time.
+- It fails without running anything if the round is over or has another token.
+- While it runs, `stopped_at` stays `null`, the item is not the human's turn and the next one in
+  the merge queue does not start. The finalizer has a minute to go on after the last test has
+  ended or its process was killed. A running `item check` of the item counts too.
+- A finalizer that is waiting for approval or is gone needs the human at once, whatever runs. A
+  test counts for an hour at most, and what it leaves running does not count.
 
 #### Merge queue
 

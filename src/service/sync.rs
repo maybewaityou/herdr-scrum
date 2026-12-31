@@ -8,13 +8,14 @@ use std::fs::File;
 
 use anyhow::Context;
 
-use crate::config::WorkspaceMode;
+use crate::config::{Config, WorkspaceMode};
 use crate::domain::{
     AGENT_CHECKING, AGENT_QUEUED, AgentStatus, Board, CheckState, Item, ItemFinalize, Message,
     OpenCheck, Status,
 };
 use crate::herdr::{Agent, Herdr};
 use crate::service::auto_review;
+use crate::service::finalizer_tests;
 use crate::service::live_connection;
 use crate::service::refresh_item_badges;
 use crate::service::sessions::gone_sessions;
@@ -98,13 +99,14 @@ fn states(agents: &[Agent]) -> Vec<AgentStateUpdate> {
 pub fn sync_agents(
     store: &mut Store,
     herdr: &Herdr,
+    config: &Config,
     boards: &[Board],
 ) -> anyhow::Result<AgentSync> {
     let seen = Observation::new(store, herdr)?;
     let gone = gone_sessions(store).context("look for other herdr sessions")?;
     let boards = boards
         .iter()
-        .map(|board| apply(store, board, &seen.updates, &gone))
+        .map(|board| apply(store, board, config, &seen.updates, &gone))
         .collect();
     Ok(AgentSync {
         agents: seen.agents,
@@ -213,12 +215,14 @@ pub(super) fn lock(store: &Store, what: &str) -> std::io::Result<Option<File>> {
 fn apply(
     store: &mut Store,
     board: &Board,
+    config: &Config,
     updates: &[AgentStateUpdate],
     gone: &[String],
 ) -> anyhow::Result<AgentChanges> {
     let mut items = store.record_waiting_agents(board.id, updates)?;
     // After the agents were read: one that has ended its turn has started its checks before.
     auto_review::end_abandoned(store, board)?;
+    finalizer_tests::end_abandoned(store, board)?;
     items.extend(store.apply_agent_states(board.id, updates)?);
     let mut changes = AgentChanges {
         items,
@@ -229,7 +233,7 @@ fn apply(
         aborted_finalizes: store.abort_stale_finalizes(board.id, updates)?,
         stopped_finalizes: store.record_stopped_finalizers(board.id, updates)?,
     };
-    let checks = steps_back::open_checks(store)?;
+    let checks = steps_back::open_checks(store, config)?;
     let mut is_news = store.tell_agent_states(board.id, updates, &checks)?;
     for session in gone {
         let items = store.apply_gone_session(board.id, session)?;

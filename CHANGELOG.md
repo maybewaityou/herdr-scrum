@@ -897,6 +897,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `item show` and `item show --json` now say how many runs come first while an item waits in
+  the Check Queue to be accepted, also when it has no pending Check Round: `dod checks: queued
+  to be checked (2 ahead)` and `acceptance_ahead` (`null` when it does not wait), as the card
+  and the details already showed.
+- With `[dod] max_running` of 2 or more, a run that waits for a checkout directory that
+  another run uses no longer takes a place in the Check Queue: runs in other directories can
+  go on before it, items that share a checkout still take turns on it, and the order is
+  otherwise first come, first served. `worktree` mode, a limit of 1 and no limit work as
+  before.
 - Ending the board with `kill PID` (SIGTERM) now restores the terminal and tidies up like `q`:
   helpers and the pane are let go, and an open editor is told to end, so what it wrote is saved
   or kept. What you typed into a built-in form is kept as a draft under `unsaved/` and restored
@@ -968,6 +977,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   to go on. An agent that exits meanwhile is still noticed at once, and one that is Waiting for
   Approval is still Blocked. A machine that works on an item for another one does not report such
   an agent as stopped either; the main machine needs no update for that.
+- A Finalizer that runs its tests in the background and ends its turn until they are through no
+  longer counts as stopped. It became your turn, and the merge queue went on with the next item,
+  so that one of the two had to be merged and tested again. Now the merge keeps its place while
+  the tests run, and the Finalizer has a minute to go on once they have ended or were killed. For
+  that, its brief has it run each test with the new `item finalize test KEY --token T --
+  COMMAND`; a running `item check` of the item counts as well. A Finalizer that is Waiting for
+  Approval or has exited still gives up its place at once. What a test leaves running, such as a
+  server, does not count, nor does a test after an hour. The database moves to schema v63. If
+  your agent may only run certain commands, allow it this one.
 - `plan`, including the board's sprint planner preview, warns like `item edit` when it changes
   the difficulty of a reused item so that it is too hard for the machine that it is assigned
   to. The plan is still saved. The warning is in the preview, on stderr, and in `warnings` of

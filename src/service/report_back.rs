@@ -15,6 +15,7 @@ use super::messages::files::Files;
 use super::refusal::Refusal;
 use super::steps_back::open_checks;
 use super::worktree::branch_worktree;
+use crate::config::Config;
 use crate::domain::dispatch::{ReceivedDispatch, ReceivedStep};
 use crate::domain::{
     Board, DodCheckResult, Item, MESSAGE_FORMAT, NewMessage, REPORT, ReportPayload, ReportedCheck,
@@ -30,6 +31,7 @@ use crate::store::{NewReport, Store};
 pub(super) fn report_back(
     store: &mut Store,
     board: &Board,
+    config: &Config,
     item: &Item,
     received: &ReceivedDispatch,
     report: NewReport<'_>,
@@ -82,7 +84,7 @@ pub(super) fn report_back(
         file: file.as_deref(),
     };
     let summary = report.summary;
-    let check = open_checks(store)?.get(&item.id).copied();
+    let check = open_checks(store, config)?.get(&item.id).copied();
     let reported =
         store.report_to_main_machine(board.id, &item.key, summary, &message, check, caller_pane)?;
     live_connection::wake(store);

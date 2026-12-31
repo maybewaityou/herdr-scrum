@@ -391,7 +391,7 @@ impl App {
     /// that has changed. The database does not tell when a run before them was killed.
     fn follow_check_queue(&mut self) -> bool {
         // A copy of another Machine's board does not say, and here nobody runs its checks.
-        let Ok(queue) = CheckQueue::read(&self.store) else {
+        let Ok(queue) = CheckQueue::read(&self.store, &self.config) else {
             return false;
         };
         let ahead = self.view.items.iter().filter_map(|item| {
@@ -688,7 +688,12 @@ impl App {
         let (synced, replaced) = std::thread::scope(|scope| {
             let build = self.running_build.as_ref();
             let replaced = build.map(|build| scope.spawn(move || build.is_replaced(herdr)));
-            let synced = sync_agents(&mut self.store, herdr, std::slice::from_ref(&self.board));
+            let synced = sync_agents(
+                &mut self.store,
+                herdr,
+                &self.config,
+                std::slice::from_ref(&self.board),
+            );
             (synced, replaced.and_then(|thread| thread.join().ok()))
         });
         // If Herdr cannot say, what was known before still holds.

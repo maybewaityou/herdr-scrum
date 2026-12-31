@@ -302,7 +302,15 @@ pub fn report_completion(
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
     let mut outcome = MoveOutcome::default();
     if let Some(received) = store.received_dispatch(before.id)? {
-        let after = report_back(store, board, &before, &received, report, caller_pane)?;
+        let after = report_back(
+            store,
+            board,
+            config,
+            &before,
+            &received,
+            report,
+            caller_pane,
+        )?;
         outcome.reported_to = Some(name_of(store, &received.main_machine)?);
         // Whatever else follows from a report happens there.
         settle_move(store, board, config, before, after, options, &mut outcome);
@@ -739,8 +747,14 @@ fn dod_gate(
                 let _turn = if options.accepting.is_none() && !checks.all_passed() {
                     let runner = Runner::Acceptance(item.id);
                     let mut say = |ahead| options.say_ahead.into_iter().for_each(|say| say(ahead));
-                    let turn =
-                        check_queue::take_turn(store, config, runner, &mut wanted, &mut say)?;
+                    let turn = check_queue::take_turn(
+                        store,
+                        config,
+                        runner,
+                        Some(&dir),
+                        &mut wanted,
+                        &mut say,
+                    )?;
                     // It may hold something else by now.
                     checks = Checks::plan(store, dod, item, dir)?;
                     turn

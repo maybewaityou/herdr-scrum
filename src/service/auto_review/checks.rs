@@ -480,10 +480,18 @@ fn check_in_turn(
     let turn = if runs_any {
         let mut is_wanted = || store.check_is_pending(round.id).unwrap_or(true);
         let runner = Runner::Round(round.id);
-        check_queue::take_turn(store, config, runner, &mut is_wanted, &mut |ahead| {
-            say_ahead(ahead, out);
-            steps_back::wake(store, item.id);
-        })?
+        let checkout = checks.dir.as_path();
+        check_queue::take_turn(
+            store,
+            config,
+            runner,
+            Some(checkout),
+            &mut is_wanted,
+            &mut |ahead| {
+                say_ahead(ahead, out);
+                steps_back::wake(store, item.id);
+            },
+        )?
     } else {
         Some(Turn::default())
     };
