@@ -40,8 +40,8 @@ pub mod verdict;
 pub use absence::{AWAY, Absence, Away, AwayPayload};
 pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
-    AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, agent_settles_in,
-    agent_sync_transition,
+    AGENT_CHECKING, AGENT_GONE, AGENT_WORKING, AgentStatus, AgentSyncDecision, ItemChecks,
+    agent_settles_in, agent_sync_transition, waits_for_checks,
 };
 pub use assignment::{Assignment, Waiting};
 pub use auto_review::{AutoReview, AutoReviewStep, StopCause, automatic_acceptance};
@@ -76,7 +76,7 @@ pub use sprint::{
     CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, ScrumEvent, Sprint, SprintProgress,
     SprintSnapshot, SprintState, is_valid_sprint_length,
 };
-pub use start_queue::{Destination, QueuedStart, StartState};
+pub use start_queue::{Destination, QueuedStart, StartState, UnmergedWork};
 pub use state_machine::{TransitionError, allowed_transitions, can_transition, ensure_transition};
 pub use status::Status;
 pub use steps::Steps;

@@ -235,6 +235,8 @@ seconds, without it a minute or two.
 - Only what the other machine says counts. That Herdr on the main machine does not know the agent
   means nothing. Once the other machine says that the agent has exited, the item goes to Review
   without a Completion Report.
+- While the agent waits for the checks of its item, the board of the main machine says that it is
+  `working`: only the other machine knows about these checks.
 - While the other machine is offline, the item stays as it is. As soon as the machine is back, the
   item catches up with what has happened there. A message that comes late does not undo a later one.
 
@@ -568,8 +570,9 @@ herdr-scrum item start S-20 S-21 S-22 --queue             # each where it is ass
 herdr-scrum item start S-21 S-22 --on mini --queue        # assigns them to mini first
 ```
 
-An item is sent once everything it depends on is Done, its machine is online, and that machine
-has room. It begins at the commit that the base branch here is at by then, so its worktree there
+An item is sent once everything it depends on is Done and
+[merged](working-with-agents.md#items-that-start-by-themselves), its machine is online, and that
+machine has room. It begins at the commit that the base branch here is at by then, so its worktree there
 has the merged work it depends on, wherever that was done.
 
 - **Room** is counted for [each machine by itself](sprints.md#capacity-and-wip-limits). An item

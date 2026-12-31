@@ -45,9 +45,11 @@ herdr-scrum item start S-1 S-2 S-3 --queue
 
 现在就能启动的马上启动,其余的进入启动队列。在看板上,标记几项后按 `s`:对话框写明哪些马上启动、其余各在等什么,确认后就会排队。你没有选的工作项从不自动启动([ADR 0004](adr/0004-queued-items-start-by-themselves.md))。
 
-- 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且这台电脑上 In Progress 的数量少于 [`[wip_limits] in_progress`](sprints.zh-CN.md#容量与-wip-上限) 时启动。其他机器上的工作项不占这里的名额,它们等的是[那里的空位](machines.zh-CN.md#给其他机器的工作项排队)。有几台机器时,也可以[由队列选](machines.zh-CN.md#由队列选机器)在哪台上启动。没有设置这个上限时只等依赖。在 `worktree` 模式下,所依赖的改动这时已经合并,工作项的 worktree 里有它们。要超出上限启动,运行不加 `--queue` 的 `item start`;超出那台机器的上限时它会提醒一句。
+- 工作项[依赖](commands.zh-CN.md#依赖)的各项全部 Done,而且这台电脑上 In Progress 的数量少于 [`[wip_limits] in_progress`](sprints.zh-CN.md#容量与-wip-上限) 时启动。其他机器上的工作项不占这里的名额,它们等的是[那里的空位](machines.zh-CN.md#给其他机器的工作项排队)。有几台机器时,也可以[由队列选](machines.zh-CN.md#由队列选机器)在哪台上启动。没有设置这个上限时只等依赖。要超出上限启动,运行不加 `--queue` 的 `item start`;超出那台机器的上限时它会提醒一句。
+- 所依赖的各项还必须已经合并,这样工作项的 worktree 里才有它们的改动。[收尾 Agent](review-and-merge.zh-CN.md#接受与合并) 会先合并,再把工作项移到 Done。没有配置它时,你一接受就是 Done,分支由你自己合并;在那之前,后面的工作项留在队列里:「排队等待启动 · 等 scrum/demo/s-1(S-1)合并进 main」。合并以后(包括 fast-forward),下一次同步就会启动它。以你本地仓库里、等待的那一项的[基础分支](#基础分支)为准,所以在 GitHub 上合并以后要先拉取。没有自己分支的工作项不会让别的项等待:它不是在 `worktree` 模式下做的,或者你已经删除了它的分支。
+- 用 squash 或 cherry-pick 合并时,Git 看不出分支已经合并。这时用 `herdr-scrum item start S-2` 启动等待的那一项,或者删除 S-1 的分支,等它的各项就都会继续。详情、`item show` 和排队的命令也会这样提示。不加 `--queue` 的 `item start` 从不等待合并,只在还没合并时提醒一次。
 - 先排队的先启动:在命令行按 key 的顺序,在看板上从上到下。还在等依赖的工作项不挡住后面的。
-- 详情和 `item show` 显示「排队等待启动 · 等 S-1」、「排队等待启动 · 等空位,前面 2 项」或「排队等待启动 · “进行中”有空位时是下一项」(命令行里是 `queued to start · waits for S-1` 等)。卡片上地方小,显示「排队启动 · 等 S-1」、「排队启动 · 前面 2 项」或「排队启动 · 下一项」。`item show --json` 里是 `queued_start`。工作项留在 Ready,不算[轮到你](board.zh-CN.md#轮到你)。
+- 详情和 `item show` 显示「排队等待启动 · 等 S-1」、「排队等待启动 · 等空位,前面 2 项」或「排队等待启动 · “进行中”有空位时是下一项」(命令行里是 `queued to start · waits for S-1` 等)。卡片上地方小,显示「排队启动 · 等 S-1」、「等 S-1 合并」、「排队启动 · 前面 2 项」或「排队启动 · 下一项」。`item show --json` 里是 `queued_start`。工作项留在 Ready,不算[轮到你](board.zh-CN.md#轮到你)。
 - 标记的工作项里有已经在队列里的,不影响其他项:对话框列出它们各在等什么,确认后它们的位置和 Agent 都不变。`item start --queue` 则会全部拒绝,并列出这些项。
 - 要取消排队,在工作项上按 `s`,再按 `c` 和 `y`,或者运行 `item unqueue S-2`;正在启动它的 Agent 时也可以。有标记时 `s` 针对的是标记的项,所以先按 `Esc` 清除标记。工作项离开 Ready 或被归档时,自动离开队列。不加 `--queue` 的 `item start` 会不等待,直接启动它。
 - 启动失败时不会重试,例如 `setup` 失败,或者 Agent [启动时要你确认](#agent-启动时要你确认)。工作项留在 Ready、离开队列、算轮到你,并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因。它等待的工作项被取消或归档时也一样。其他工作项不受影响。你启动它、让它重新排队或把它移走之后,不再算轮到你。
@@ -207,6 +209,8 @@ Agent 在[另一台机器上](machines.zh-CN.md#给那里的-agent-发消息)工
 `sync` 会把 Agent 状态映射到已关联工作项:`working → In Progress`、`blocked → Blocked (by agent)`、`done`/`idle → Review`(idle 只有经过一小段宽限期后才算数,以免把 `start` 之后最初的 idle 状态误判为运行结束)。已关联工作项对应的 Agent 或窗格消失时,也会回到 Review。这两种情况都会标明没有[完工报告](review-and-merge.zh-CN.md#完工报告completion-report)。人工设置的阻塞不会被自动清除。
 
 Agent 的状态一变就会进入看板,不管看板是否打开:Herdr 会在这时运行插件的事件钩子。与任何看板都无关的 Agent 不会产生写入。如果 Agent 在宽限期内变为 idle,钩子会等宽限期结束再处理。正在工作的 Agent 的窗格被关闭时,Herdr 不会报告状态变化,要到下一次 sync 或 TUI 刷新才会发现。
+
+Agent 在后台启动 [`item check`](review-and-merge.zh-CN.md#item-check),结束这一轮、等校验跑完,不算停下。工作项留在 In Progress,卡片和详情写`校验中`,`standup` 写 `checking`,而不是 Herdr 报告的状态。校验结束后,Agent 有一分钟接着做;到那时仍然停着,工作项才像上面说的那样进入 Review。校验是 Agent 启动的还是你启动的,都一样。校验的进程被杀或电脑重启,也算校验结束。校验期间 Agent 退出时,工作项仍然马上进入 Review;Agent 等待审批时,工作项仍然是 Blocked。
 
 用 `item move KEY in-progress`、`item unblock` 或 `item rework` 把工作项交回给它的 Agent 后,工作项会留在 In Progress,直到 Agent 处理过它并停下,即使 Agent 在交回之前就已经停下。如果 Agent 这时正在等待审批(Waiting for Approval),工作项会变为 Blocked,命令也会说明。
 

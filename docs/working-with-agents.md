@@ -90,14 +90,25 @@ waits for, and confirming it queues those. Nothing is ever started that you have
   no room here, and wait for [room there](machines.md#queue-items-for-other-machines) instead.
   If you have several machines, you can also [let the queue
   choose](machines.md#let-the-queue-choose-the-machine) which one starts an item.
-  Without that limit only the dependencies count. In `worktree` mode the item's
-  worktree has the work it depends on, which is merged by then. To start an item past the
+  Without that limit only the dependencies count. To start an item past the
   limit, run `item start` without `--queue`; it warns when that puts a machine over its limit.
+- What it depends on also has to be merged, so that its worktree has that work. A
+  [finalizer](review-and-merge.md#accept-and-merge) merges an item before it is Done. Without
+  one an item is Done as soon as you accept it, and you merge its branch yourself. Until then the
+  next one stays in the queue: `queued to start · waits for the merge of scrum/demo/s-1 (S-1) into
+  main`. It starts with the next sync after the merge, a fast-forward included. What counts is the
+  [base branch](#base-branch) of the item that waits, as it is in your repository, so pull after a
+  merge on GitHub. An item without a branch of its own holds up nobody: it was not worked on in
+  `worktree` mode, or you have deleted the branch.
+- After a squash or a cherry-pick, Git cannot tell that a branch is merged. Then start the item
+  that waits with `herdr-scrum item start S-2`, or delete the branch of S-1, which lets everything
+  go on that waits for it. The details, `item show` and the command that queues an item say so as
+  well. A plain `item start` never waits for a merge. It reminds you once if one is missing.
 - The first in the queue starts first: in the order of the command, or on the board from top
   to bottom. One that still waits for a dependency lets later ones pass.
 - The details and `item show` say `queued to start · waits for S-1`, `· waits for room, 2
   ahead` or `· next once In Progress has room`. The card has less room and says `starts after
-  S-1`, `start queue · 2 ahead` or `start queue · next`. In `item show --json` that is
+  S-1`, `once S-1 is merged`, `start queue · 2 ahead` or `start queue · next`. In `item show --json` that is
   `queued_start`. The item stays Ready, and it is not [your turn](board.md#your-turn).
 - Marked items that are in the queue already do not stand in the way of the others: the
   dialog lists them with what they wait for, and confirming it leaves them and their agents
@@ -441,6 +452,14 @@ board is open: Herdr then runs the plugin's event hook. Agents that do not work
 on any board cause no write. If an agent goes idle within the grace period, the
 hook waits until it is over. Herdr reports no change when the pane of a working
 agent is closed; the next sync or TUI refresh notices that.
+
+An agent that starts [`item check`](review-and-merge.md#item-check) in the background and ends
+its turn until the checks are through has not stopped. The item stays In Progress, and the card,
+the details and `standup` say `checking` instead of what Herdr reports. Once the checks have
+ended, the agent has a minute to go on; if it is still at rest then, the item goes to Review as
+above. It does not matter whether the agent or you have started the checks. If their process was
+killed, or the computer restarted, that counts as their end. An agent that exits while they run
+still goes to Review at once, and one that is Waiting for Approval is still Blocked.
 
 An item that you hand back to its agent, with `item move KEY in-progress`,
 `item unblock` or `item rework`, stays In Progress until the agent has worked on

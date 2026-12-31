@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 58;
+pub const SCHEMA_VERSION: i64 = 59;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -341,11 +341,16 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         conn.pragma_update(None, "user_version", 57)?;
     }
 
-    // v58 (M17) records why a Machine's Base Branch did not follow, as it tells the Main
-    // Machine, and what this computer told the Main Machine last about it.
     if version < 58 {
         add_columns(conn, SCHEMA_V58_COLUMNS)?;
         conn.pragma_update(None, "user_version", 58)?;
+    }
+
+    // v59 (M17) records why a Machine's Base Branch did not follow, as it tells the Main
+    // Machine, and what this computer told the Main Machine last about it.
+    if version < 59 {
+        add_columns(conn, SCHEMA_V59_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 59)?;
     }
 
     Ok(())
@@ -1599,7 +1604,18 @@ CREATE TABLE IF NOT EXISTS item_steps (
 );
 "#;
 
-/// v58 (M17) adds why the Base Branch of a Machine did not follow, as the Machine tells its Main
+/// v58 (M17) records for a dependency which branch still has to be merged into which Base Branch,
+/// see [`crate::domain::UnmergedWork`]. Both are `NULL` if there is none, or if nobody has looked.
+///
+/// Only Git knows that, and whoever moves the Start Queue on looks first. It is in the database so
+/// that everybody who shows the queue says the same, also with a copy on another Machine, which
+/// has no such branch. A backup leaves it out, like the queue: it is about one repository now.
+const SCHEMA_V58_COLUMNS: &[(&str, &str, &str)] = &[
+    ("item_dependency", "unmerged_branch", "TEXT"),
+    ("item_dependency", "unmerged_base", "TEXT"),
+];
+
+/// v59 (M17) adds why the Base Branch of a Machine did not follow, as the Machine tells its Main
 /// Machine in `has`.
 ///
 /// `machine_commits.not_followed` is the last `not_followed` object of that Machine, as JSON, or
@@ -1608,7 +1624,7 @@ CREATE TABLE IF NOT EXISTS item_steps (
 ///
 /// Like the messages, this is between the computer and the Hub, so it is not backed up or
 /// restored, and a copy for other Machines does not have it.
-const SCHEMA_V58_COLUMNS: &[(&str, &str, &str)] = &[
+const SCHEMA_V59_COLUMNS: &[(&str, &str, &str)] = &[
     ("machine_commits", "not_followed", "TEXT"),
     ("received_base", "told_not_followed", "TEXT"),
 ];

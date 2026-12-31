@@ -180,6 +180,14 @@ computer than [`[wip_limits] in_progress`](#capacity-and-wip-warnings); without 
 only the dependencies count. The first in the queue starts first, but one that waits for a
 dependency lets later ones pass. Nothing starts that a human has not queued.
 
+On a board without `[finalize] agent`, a dependency that is Done may not be merged yet. Then the
+item waits until every commit of that branch is in the Base Branch it would start from: `S-2:
+queued to start · waits for the merge of scrum/demo/s-1 (S-1) into main`. The next sync after the
+merge starts it. Git cannot tell a squash or a cherry-pick from a missing merge; after one, a plain
+`item start S-2` starts the item, or deleting the branch of S-1 frees everything that waits for it.
+Both, like the merge itself, are up to the user. A plain `item start` does not wait for a merge: it
+starts and has a `warning` that names the branches.
+
 - Every key has to be Ready and not queued already, or nothing happens. `--queue` and
   `--force` exclude each other. `--agent` and `--agent-arg` are kept for the start.
 - Items of [other machines](#start-on-another-machine) can be queued as well, and `--on NAME`
@@ -199,7 +207,8 @@ dependency lets later ones pass. Nothing starts that a human has not queued.
   `sprint current --json`, is `null` or has `agent`, `agent_args`, `herdr_socket`,
   `queued_at`, `starting_since` (`null` until its agent is being started), `waits_for` (keys
   that are not Done) and `ahead` (the items before it that could take the next place, for
-  another machine those of the same one). For another machine it also has `machine` and
+  another machine those of the same one). `waits_for_merge` is only there while dependencies are Done
+  but not merged, with `item`, `branch` and `base_branch` of each. For another machine it also has `machine` and
   `waits_until_online`, and `waits_until_back` while the user has [sent that machine
   away](#machines). `awaits_work_from` is there for up to two minutes after an item was handed
   over, and names the machine whose last work is still to come. Once dispatched, the item has
@@ -1163,7 +1172,8 @@ event to completion.
 `yesterday` = items that reached Review or Done inside the window; `today` =
 items currently In Progress; `blockers` = every Blocked item, with a note
 saying whether a human or an agent owns the block. `agent_status` is what the
-item's agent is doing now, such as `working` or `blocked`. It is `null`, and the
+item's agent is doing now, such as `working` or `blocked`, or `checking` if it has ended
+its turn until the checks of the item are through. It is `null`, and the
 Markdown has only the agent's name, if Herdr does not list that agent or the item
 belongs to another Herdr session. `machine` is the name of the Machine that works on
 the item when that is another one, and `null` when it is worked on here; the
@@ -1433,7 +1443,9 @@ applies every status change of a linked agent at once, so agents need not run
 `sync` for their own status. It maps
 `working → In Progress`, `blocked → Blocked (by agent)`, and `done`/`idle →
 Review`; an item never goes straight to Done. An item that `sync` moves to Review
-is marked as having no Completion Report, because its agent only stopped.
+is marked as having no Completion Report, because its agent only stopped. An agent
+that ends its turn while `item check` runs for its item has not stopped: the item stays
+In Progress until a minute after the checks have ended.
 `--json` returns the list of changes (empty when nothing changed).
 
 If the agent of an item is on another [machine](#machines), that machine says how it is, and

@@ -10,6 +10,7 @@ use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 use super::dialogs::{scroll_position, selected_text};
 use super::i18n::{fill, lasted_label, tr, translate};
 use super::joined::clock;
+use super::marks::MACHINE;
 use super::theme::{gray, machine_colors, muted_text, red, yellow};
 use super::wrap::wrapped;
 use super::{
@@ -22,9 +23,6 @@ use crate::service::base_branches::not_followed_report;
 use crate::tui::app::{
     AwayDialog, BoardView, Lasted, MachineChoice, MachinePicker, Modal, TakeBackDialog,
 };
-
-/// Stands before the name of a Machine.
-pub(super) const MACHINE_MARK: &str = "▣ ";
 
 /// The colour of the Machine `name` on this board.
 pub(super) fn machine_color(view: &BoardView, name: &str) -> Color {
@@ -262,7 +260,7 @@ pub(super) fn draw_machines(
         let cursor = Span::styled(if is_selected { "▸ " } else { "  " }, style);
         let named = |name: &str| {
             let style = style.fg(machine_color(view, name));
-            Span::styled(format!("{MACHINE_MARK}{name}"), style)
+            Span::styled(format!("{}{name}", MACHINE.symbol), style)
         };
         let mut line = Line::from(cursor);
         match choice {
