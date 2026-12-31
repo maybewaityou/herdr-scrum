@@ -2,6 +2,8 @@
 
 use std::cell::Cell;
 
+use serde::{Deserialize, Serialize};
+
 use super::input::Input;
 use super::view::scroll_by;
 use crate::domain::{
@@ -10,7 +12,8 @@ use crate::domain::{
 use crate::service::{Recipient, Round, ScopeChange};
 use crate::tui::ui::{StatusText, difficulty_label, tr};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NewItemField {
     Title,
     Kind,
@@ -96,7 +99,8 @@ fn difficulty_choice(difficulty: Option<Difficulty>) -> String {
     difficulty.map_or_else(|| tr("not set").to_string(), difficulty_label)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SprintChoice {
     Auto,
     Current,
@@ -376,7 +380,8 @@ impl StartForm {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NoteAction {
     Block,
     Unblock,
@@ -522,14 +527,16 @@ impl RenameForm {
 }
 
 /// Whether the sprint form starts a sprint now or only schedules it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SprintMode {
     #[default]
     StartNow,
     PlanOnly,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SprintField {
     Days,
     Goal,
@@ -614,7 +621,8 @@ impl SprintForm {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SprintEditField {
     Name,
     Days,
@@ -745,7 +753,8 @@ pub struct PendingUnplan {
     pub change: ScopeChange,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LinkField {
     Workspace,
     Tab,
@@ -830,7 +839,7 @@ impl LinkForm {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewItemForm {
     pub title: String,
     pub kind: ItemKind,

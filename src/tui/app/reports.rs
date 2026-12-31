@@ -4,6 +4,7 @@
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use super::App;
+use super::drafts::{self, FormDraft};
 use super::view::{
     BoardColumn, BurndownView, CfdView, ItemDetailView, SprintReviewView, StandupView,
     SwimlaneGroup, SwimlaneView,
@@ -298,10 +299,17 @@ impl App {
     pub(super) fn open_sprint_review(&mut self, sprint: &Sprint, retro_next: bool) {
         match self.sprint_review_snapshot(sprint) {
             Ok(review) => {
+                let mut feedback_input = None;
+                if let Some(FormDraft::SprintReview { sprint_id, text }) =
+                    self.saved_draft(&drafts::sprint_review_key(sprint.id))
+                    && sprint_id == sprint.id
+                {
+                    feedback_input = Some(text);
+                }
                 self.view.sprint_review = Some(SprintReviewView {
                     review,
                     scroll: Default::default(),
-                    feedback_input: None,
+                    feedback_input,
                     existing: None,
                     retro_next,
                     message: None,
@@ -415,6 +423,9 @@ impl App {
     /// Close the overlay, and go on to the Retrospective if that is next.
     pub(super) fn finish_sprint_review(&mut self, message: StatusText, wrote: Option<String>) {
         if let Some(view) = self.view.sprint_review.take() {
+            if view.feedback_input.is_some() {
+                self.discard_draft(&drafts::sprint_review_key(view.review.sprint.id));
+            }
             self.view.info(message);
             if view.retro_next {
                 self.ask_about(&view.review.sprint, ScrumEvent::Retrospective, wrote);

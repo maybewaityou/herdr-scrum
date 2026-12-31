@@ -249,10 +249,38 @@ pub fn run(
     is_replaced: impl Fn() -> bool,
     say: impl FnMut(&str),
 ) -> anyhow::Result<End> {
+    run_at(store, config, is_replaced, say, pace())
+}
+
+fn run_at(
+    store: &mut Store,
+    config: impl Fn() -> Config,
+    is_replaced: impl Fn() -> bool,
+    say: impl FnMut(&str),
+    pace: Pace,
+) -> anyhow::Result<End> {
     let step = |store: &mut Store| hub::check_in(store, &config());
     let mut bases = BaseWatch::default();
     let has_news = |store: &Store| bases.has_news(store, &config);
-    keep_connected(store, pace(), step, has_news, is_replaced, say)
+    keep_connected(store, pace, step, has_news, is_replaced, say)
+}
+
+/// Like [`run`], with an own minute step. A unit test gives it a long one, so that only
+/// events, asks and wakes bring a step about, and waits with a guard that only keeps a broken
+/// test from hanging.
+#[cfg(test)]
+pub(super) fn run_with_minute(
+    store: &mut Store,
+    config: impl Fn() -> Config,
+    is_replaced: impl Fn() -> bool,
+    say: impl FnMut(&str),
+    minute: Duration,
+) -> anyhow::Result<End> {
+    let pace = Pace {
+        minute,
+        ..Pace::REAL
+    };
+    run_at(store, config, is_replaced, say, pace)
 }
 
 /// The pace of the real process. Integration tests make the minute long, so that only the
@@ -517,12 +545,15 @@ mod tests {
     use crate::process;
     use crate::test_hub::{Fault, STREAM, TestHub};
 
-    /// More than any machine needs.
+    /// More than any machine needs. It is only the limit of a wait for something that has to
+    /// happen: a busy machine can take long, and a program that does nothing fails instead of
+    /// waiting forever.
     const LONG: Duration = Duration::from_secs(60);
 
-    /// Fast, except for what is not to happen in a test.
+    /// Fast, except for what is not to happen in a test. Its own minute step is an hour away,
+    /// so only events, asks and wakes bring a step about; a test never waits for the minute.
     const PACE: Pace = Pace {
-        minute: LONG,
+        minute: Duration::from_secs(3600),
         least: Duration::from_millis(5),
         look: Duration::from_millis(20),
         wake: Duration::from_millis(5),
@@ -606,6 +637,7 @@ mod tests {
         fn wait_until(&self, what: &str, mut is_so: impl FnMut() -> bool) {
             let begun = Instant::now();
             while !is_so() {
+                // LONG only keeps a wait for something that never comes from hanging the test.
                 assert!(begun.elapsed() < LONG, "not {what}: {:?}", self.live());
                 thread::sleep(Duration::from_millis(5));
             }
@@ -720,10 +752,10 @@ mod tests {
                 tell.send(times.clone()).expect("tell");
                 Ok(None)
             });
-            let times = all
-                .recv_timeout(LONG / 2)
-                .expect("long before the minute is over");
+            // LONG only keeps steps that never come from hanging the test; the times decide.
+            let times = all.recv_timeout(LONG).expect("the asked-for steps");
             for pair in times.windows(2) {
+                // A lower bound: a busy machine only makes the gap longer.
                 assert!(pair[1] - pair[0] >= soon);
             }
             mac.stop();
@@ -737,16 +769,24 @@ mod tests {
             let least = Duration::from_millis(300);
             let running = mac.run_with(scope, Pace { least, ..PACE }, |_| Ok(None));
             running.wait_for_a_step();
-            let begun = Instant::now();
             for _ in 0..50 {
                 mac.hub.send(&json!({"type": "message"}));
             }
             running.wait_for_a_step();
-            thread::sleep(least / 2);
-            let more = running.steps.try_iter().count();
-            // One for all of them, or two if the first came in between.
-            let time_for = begun.elapsed().as_millis() / least.as_millis();
-            assert!(more as u128 <= time_for, "{more} in {:?}", begun.elapsed());
+            // One for all of them, or two if the first came in between. Waiting for a step
+            // that should not come is only to see its absence; a busy machine makes steps
+            // later, never more.
+            let until = Instant::now() + least / 2;
+            let mut more = 0;
+            while Instant::now() < until {
+                let left = until.saturating_duration_since(Instant::now());
+                match running.steps.recv_timeout(left) {
+                    Ok(()) => more += 1,
+                    Err(_) => break,
+                }
+            }
+            more += running.steps.try_iter().count();
+            assert!(more <= 1, "{more} steps");
             mac.stop();
         });
     }
@@ -764,23 +804,20 @@ mod tests {
         let mac = Computer::new();
         let board = mac.store();
         thread::scope(|scope| {
-            let running = mac.run(scope, Pace::REAL);
+            // The own minute step of PACE is an hour away, so only what the other process
+            // wrote can bring the next step; `wait_for_a_step` only keeps a broken wake from
+            // hanging the test.
+            let running = mac.run(scope, PACE);
             running.wait_for_a_step();
             let version = board.data_version().expect("version");
-            // This computer may be busy with something else, but not every time.
-            let is_soon = (0..10).any(|_| {
-                let begun = Instant::now();
-                let output = process::output(
-                    Command::new(std::env::current_exe().expect("this test binary"))
-                        .arg("--exact")
-                        .arg("service::live_connection::tests::wake_as_another_process")
-                        .env("HERDR_SCRUM_TEST_WAKE", board.path().expect("a path")),
-                );
-                assert!(output.expect("run it").status.success());
-                running.wait_for_a_step();
-                begun.elapsed() < Duration::from_secs(2)
-            });
-            assert!(is_soon);
+            let output = process::output(
+                Command::new(std::env::current_exe().expect("this test binary"))
+                    .arg("--exact")
+                    .arg("service::live_connection::tests::wake_as_another_process")
+                    .env("HERDR_SCRUM_TEST_WAKE", board.path().expect("a path")),
+            );
+            assert!(output.expect("run it").status.success());
+            running.wait_for_a_step();
             assert_eq!(board.data_version().expect("version"), version);
             mac.stop();
         });
@@ -793,35 +830,30 @@ mod tests {
         let wake_often = || (0..50).for_each(|_| wake(&store));
         thread::scope(|scope| {
             let least = Duration::from_secs(1);
-            let (tell, begun) = channel();
+            let (tell, steps) = channel();
             let (go_on, may_end) = channel();
             let _running = mac.run_with(scope, Pace { least, ..PACE }, move |_| {
                 tell.send(()).expect("tell");
                 may_end.recv_timeout(LONG).expect("the test goes on");
                 Ok(None)
             });
-            let wait_for_a_step = || begun.recv_timeout(LONG / 2).expect("a step");
+            let wait_for_a_step = || steps.recv_timeout(LONG).expect("a step");
             let end_step = || go_on.send(()).expect("it waits");
 
             wait_for_a_step();
             let version = store.data_version().expect("version");
-            // It may have missed what is new since it began.
+            // Calls while a step is running have to be remembered.
             wake_often();
             end_step();
             wait_for_a_step();
-            // Between two steps. This computer may be too busy for all the calls in that time,
-            // but not every time.
-            let is_in_time = (0..10).any(|_| {
-                let ended = Instant::now();
-                end_step();
-                wake_often();
-                let is_in_time = ended.elapsed() < least;
-                wait_for_a_step();
-                is_in_time
-            });
-            assert!(is_in_time);
+            // The same in the next step; neither may be missed.
+            wake_often();
             end_step();
-            let more = begun.recv_timeout(least * 3 / 2);
+            wait_for_a_step();
+            end_step();
+            // No call came during the last step, so nobody has asked again. Waiting is the
+            // only way to see the absence, and a busy machine only makes steps later.
+            let more = steps.recv_timeout(least * 3 / 2);
             assert!(more.is_err(), "nobody has called again");
             assert_eq!(store.data_version().expect("version"), version);
             mac.stop();
