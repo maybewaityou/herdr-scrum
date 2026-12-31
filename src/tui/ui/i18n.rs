@@ -856,6 +856,7 @@ translations! {
         "link" => "关联",
         "base branch" => "基础分支",
         "changes" => "改动",
+        "diff: " => "改动：",
         "{} in 1 file" => "{}，1 个文件",
         "{} in {} files" => "{}，{} 个文件",
         "machine" => "机器",

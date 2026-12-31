@@ -540,9 +540,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   that you dispatched it with. For agents that were linked by hand or started before the update, it
   is what Herdr says. While a review goes on, its line names the reviewing agent, such as `π pi ·
   reviewing`. The details name the kind as well.
-- A card in Review says how much its item changes, such as `+131 -36`: the lines that the commits
-  on its branch add and remove, as `D` shows them. The details add the number of files. Git counts
-  them in the background, and only again once the branch or its Base Branch has moved.
+- A card in Review says how much its item changes, such as `diff: +131 -36`: the lines that the
+  commits on its branch add and remove, as `D` shows them. The details add the number of files.
+  Git counts them in the background, and only again once the branch or its Base Branch has moved.
 - Cards in In Progress and Review have a bar that says how far the item is, such as
   `━━━━━━━──── 3/5`, in the colour of its priority. In Progress it has the steps that the agent
   reports, and is empty and without a number as long as there are none. In Review it has the stages
