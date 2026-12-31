@@ -875,11 +875,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
   has no effect, and why: the name is no action, the value is not a single character, or another
   action has the key. `default_sprint_days` under `[wip_limits.machines]` is to be moved above the
   first `[...]`, instead of being called a wrong name of a machine.
-- `Ctrl-Z` now stops the board in the background instead of undoing the last single-item move.
-  Undo has the key `z` (`undo` under `[keys]`); a config that binds `z` to another action keeps
-  it. When the board is stopped, it gives the terminal back to the shell, and after `fg` it
-  enters raw mode and its screen again, redraws at the current terminal size and takes keys
-  right away. Before, `Ctrl-Z` undid a move and the board stayed in the foreground.
 
 ### Removed
 

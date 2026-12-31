@@ -154,7 +154,7 @@ written to `docs/`. Unknown locales fall back to English.
 `clear_filter`, `reload`, `help`, `quit`, `sprint_start`, `sprint_edit`, `sprint_close`,
 `sprint_history`, `sprint_review`, `retro`, `standup`, `planner`, `toggle_cancelled`,
 `toggle_archived`, `toggle_details`, `burndown`, `cfd`, `swimlane`, `your_turn`,
-`depend`, `assign`, `follow_ups`, `boards`, `edit_config`, `undo`. Arrows, Enter, Esc, Ctrl-* and the
+`depend`, `assign`, `follow_ups`, `boards`, `edit_config`. Arrows, Enter, Esc, Ctrl-* and the
 detail scroll keys stay fixed.
 
 An entry has no effect if its name is no action, if its value is not a single character, or if
@@ -169,7 +169,7 @@ entries does not matter.
 
 Some actions came after version 0.3.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
 `toggle_details` (`i`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`), `follow_ups` (`O`),
-`assign` (`M`), `edit_config` (`,`) and `undo` (`z`). If you bind another action to one of these keys, it is
+`assign` (`M`) and `edit_config` (`,`). If you bind another action to one of these keys, it is
 yours, also after an update that brings such an action. The later action then has no key until
 you give it one; the help (`?`) shows it with `no key` and the name to set.
 

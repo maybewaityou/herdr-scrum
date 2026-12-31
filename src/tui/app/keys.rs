@@ -89,7 +89,6 @@ impl App {
             KeyAction::YourTurn => self.select_next_turn(),
             KeyAction::Reload => self.reload_requested = true,
             KeyAction::EditConfig => self.config_requested = true,
-            KeyAction::Undo => self.undo_last_move(),
             KeyAction::Help => {
                 self.view.help_open = true;
                 self.view.help_scroll.set(0);
@@ -168,11 +167,6 @@ impl App {
         // Ctrl-C quits from anywhere, including every overlay and form.
         if code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL) {
             self.should_quit = true;
-            return;
-        }
-        // Ctrl-Z stops the board in the background, wherever it is pressed.
-        if code == KeyCode::Char('z') && modifiers.contains(KeyModifiers::CONTROL) {
-            self.suspend_requested = true;
             return;
         }
         // The key was meant for what is on the screen, which is gone now.
@@ -453,6 +447,9 @@ impl App {
             }
             KeyCode::Esc if !self.view.filter.is_empty() => self.view.clear_filter(),
             KeyCode::Esc => self.should_quit = true,
+            KeyCode::Char('z') if modifiers.contains(KeyModifiers::CONTROL) => {
+                self.undo_last_move()
+            }
             KeyCode::Enter => self.open_item_detail(),
             // Nothing on the screen to scroll.
             KeyCode::Char('J' | 'K')
@@ -611,23 +608,6 @@ mod tests {
             Some("S-1"),
             "quitting does not answer the confirmation"
         );
-    }
-
-    #[test]
-    fn ctrl_z_asks_to_stop_in_the_background_and_does_not_undo() {
-        let mut app = test_app();
-        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
-        assert!(app.take_suspend_request());
-        assert!(!app.take_suspend_request());
-        assert!(!app.should_quit);
-        assert_eq!(app.view.status.to_string(), "", "it does not undo");
-
-        let mut app = test_app();
-        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE);
-        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
-        assert!(app.take_suspend_request());
-        let form = app.view.new_item.as_ref().expect("the form stays open");
-        assert_eq!(form.title, "", "the key did not go into the form");
     }
 
     #[test]

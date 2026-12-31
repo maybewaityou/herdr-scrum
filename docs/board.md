@@ -348,7 +348,7 @@ TUI item actions mirror the CLI:
 | `item depend` / `item undepend` | `a` (list of items; type to filter, `Space` adds or removes) |
 | — | `P` (into the active sprint or back to the backlog, also for all marked items) |
 | `item rank` | `[` / `]` (within the same priority group; [only in Backlog, and in Ready for what is not queued](#columns)) |
-| undo the last move | `z` (single-item moves) |
+| undo the last move | `Ctrl-Z` (single-item moves) |
 | `item start` | `s` (agent kind dropdown + dry-run toggle; dry-run shows the prompt) |
 | `item start` (several keys) | Space marks items, then `s` starts them together |
 | `item start --on NAME` | `M` to assign it, then `s` |
@@ -453,10 +453,8 @@ seconds: if the pointer gets over another column or an overlay opens meanwhile, 
 nothing there. Scrolling sideways has no effect. The wheel also works while you type a
 filter, and unlike a key it leaves the message above the columns on the screen.
 
-`z` undoes the last single-item move while its state has not changed (batch moves are
-not undone); the item's history records that as a `move_undone` event. `Ctrl-Z` stops the
-board in the background instead, from any form or overlay; what you typed stays in the forms
-and is drawn again after `fg`. The board also asks
+`Ctrl-Z` undoes the last single-item move while its state has not changed (batch moves are
+not undone); the item's history records that as a `move_undone` event. The board also asks
 SQLite whether another process (for example the CLI) has written, and then reloads
 within about 250 ms. What is written while it reloads is shown right after that.
 `[ui] refresh_secs` still controls the periodic agent-state poll (1–300s).
@@ -574,7 +572,7 @@ temporary files. What you typed into a built-in form is kept in a draft under `u
 is there again the next time that form opens; submitting the form or discarding it with `Esc`
 removes the draft. The same happens when you quit with `q` or `Ctrl-C`.
 
-When the board is stopped with `Ctrl-Z`, or with a SIGTSTP such as `kill -TSTP PID`, it gives
+When the board is stopped with a SIGTSTP, such as `kill -TSTP PID`, it gives
 the terminal back before it stops: the shell gets a normal terminal with the first screen, not
 the board's alternate screen. With `fg`, or a SIGCONT, it takes the terminal again in raw mode
 and draws the board again, also when the window has changed its size in between.

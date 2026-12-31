@@ -454,19 +454,54 @@ fn a_board_that_is_still_in_use_goes_on() {
 }
 
 #[test]
-fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
-    let mut board = Board::open(Start::InShell, "", "");
-    let pid = board.wait_for_pid();
-    // A move that undo would take back, so that Ctrl-Z must not take it.
+fn ctrl_z_undoes_the_move_and_does_not_stop_the_board() {
+    let mut board = Board::open(Start::First, "", "");
     board.press("m");
     board.wait_to_see("Move S-1");
     board.press("\r");
     board.wait_to_see("S-1 -> Ready");
     assert_eq!(board.status(), "ready");
 
-    // Ctrl-Z is a key, which stops the board in the background.
     board.output.clear();
     board.press("\x1a");
+    board.read_until("the move undone", |board| board.status() == "backlog");
+    board.wait_to_see("undid S-1 -> Backlog");
+    assert!(
+        board.process.try_wait().expect("ask").is_none(),
+        "the board did not stop"
+    );
+    assert!(
+        !String::from_utf8_lossy(&board.output).contains("\x1b[?1049l"),
+        "the board kept its screen"
+    );
+    board.output.clear();
+    board.press("?");
+    board.read_until("in the help", |board| {
+        String::from_utf8_lossy(&board.output).contains("Navigate")
+    });
+    board.press("q");
+    board.wait_to_see("▸ S-1");
+    board.press("q");
+    let status = board.read_to_the_end();
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
+    let mut board = Board::open(Start::InShell, "", "");
+    let pid = board.wait_for_pid();
+    let number = fs::read_to_string(&pid).expect("its id");
+    let id = Pid::from_raw(number.trim().parse().expect("a number")).expect("an id");
+    // A move that undo would take back, so that suspending must not undo it.
+    board.press("m");
+    board.wait_to_see("Move S-1");
+    board.press("\r");
+    board.wait_to_see("S-1 -> Ready");
+    assert_eq!(board.status(), "ready");
+
+    // Ctrl-Z is a key of the board, so a test sends SIGTSTP like kill -TSTP.
+    board.output.clear();
+    kill_process(id, Signal::TSTP).expect("stop it");
     board.read_until("back on the first screen", |board| {
         String::from_utf8_lossy(&board.output).contains("\x1b[?1049l")
     });
@@ -484,7 +519,7 @@ fn a_board_comes_back_from_the_background_and_ends_with_its_shell() {
     // From then on, the shell reads nothing before the board ends.
     type_in_shell("echo on to $((2 + 1)); fg\n", "on to 3");
     board.wait_to_see("▸ S-1");
-    assert_eq!(board.status(), "ready", "Ctrl-Z did not undo the move");
+    assert_eq!(board.status(), "ready", "suspending did not undo the move");
     let frame = shown(&String::from_utf8_lossy(&board.output));
     for (row, line) in frame.lines().enumerate() {
         if row >= 24 {

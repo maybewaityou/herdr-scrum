@@ -235,10 +235,6 @@ fn run_loop(
             }
             _ => true,
         };
-        if app.take_suspend_request() {
-            terminal::suspend();
-            continue;
-        }
         if app.should_quit {
             break;
         }

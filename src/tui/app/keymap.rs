@@ -54,7 +54,6 @@ pub enum KeyAction {
     FollowUps,
     Assign,
     EditConfig,
-    Undo,
 }
 
 impl KeyAction {
@@ -82,7 +81,6 @@ impl KeyAction {
             | Self::Retro
             | Self::FollowUps
             | Self::EditConfig => true,
-            Self::Undo => false,
             Self::NewItem
             | Self::Edit
             | Self::Move
@@ -159,7 +157,6 @@ pub struct Keymap {
     follow_ups: char,
     assign: char,
     edit_config: char,
-    undo: char,
 }
 
 /// No key sends this, so an action that is bound to it has none.
@@ -213,7 +210,6 @@ impl Default for Keymap {
             follow_ups: 'O',
             assign: 'M',
             edit_config: ',',
-            undo: 'z',
         }
     }
 }
@@ -231,14 +227,12 @@ const LATER_ACTIONS: &[KeyAction] = &[
     KeyAction::Rework,
     KeyAction::Retro,
     KeyAction::Diff,
-    KeyAction::Undo,
 ];
 
 /// If two actions are bound to the same key, this order decides which one gets it, see
 /// [`Keymap::bind`]. So a change of the order changes the keys of users.
 const KEY_NAMES: &[(&str, KeyAction)] = &[
     ("edit_config", KeyAction::EditConfig),
-    ("undo", KeyAction::Undo),
     ("assign", KeyAction::Assign),
     ("boards", KeyAction::Boards),
     ("follow_ups", KeyAction::FollowUps),
@@ -451,7 +445,6 @@ impl Keymap {
             KeyAction::FollowUps => self.follow_ups,
             KeyAction::Assign => self.assign,
             KeyAction::EditConfig => self.edit_config,
-            KeyAction::Undo => self.undo,
         }
     }
 
@@ -518,7 +511,6 @@ impl Keymap {
             KeyAction::FollowUps => self.follow_ups = character,
             KeyAction::Assign => self.assign = character,
             KeyAction::EditConfig => self.edit_config = character,
-            KeyAction::Undo => self.undo = character,
         }
     }
 }
@@ -574,7 +566,7 @@ mod tests {
 
     #[test]
     fn an_action_that_came_later_leaves_its_key_to_what_the_user_has_there() {
-        for key in [',', 'M', 'o', 'O', 'a', 'y', 'i', 'w', 'T', 'D', 'z'] {
+        for key in [',', 'M', 'o', 'O', 'a', 'y', 'i', 'w', 'T', 'D'] {
             let later = Keymap::default().action_for(key).expect("an action");
             assert!(LATER_ACTIONS.contains(&later), "{key}");
         }

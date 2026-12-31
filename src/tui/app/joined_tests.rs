@@ -317,7 +317,7 @@ fn no_key_changes_the_board_of_another_machine() {
         }
     }
     back_to_the_board(&mut app);
-    app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+    app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
     assert!(said(&app).contains(REFUSED[0]), "{}", said(&app));
 
     let mut opened = Vec::new();

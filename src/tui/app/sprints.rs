@@ -1042,7 +1042,7 @@ mod tests {
         app.view.sprint = None;
         app.view.sprint_view = SprintView::Sprint(sprint.id);
 
-        app.handle_key(KeyCode::Char('z'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
 
         assert!(app.view.status.contains("read-only"));
         let item = app

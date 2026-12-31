@@ -162,7 +162,7 @@ impl App {
         match result {
             Ok(outcome) => {
                 self.rework_drafts.remove(&key);
-                // Undo would otherwise take back a move from before the Rework
+                // Ctrl-Z would otherwise undo a move from before the Rework
                 // and take the item away from its agent.
                 if self.last_move.as_ref().is_some_and(|undo| undo.key == key) {
                     self.last_move = None;

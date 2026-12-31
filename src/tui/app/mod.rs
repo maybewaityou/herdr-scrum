@@ -228,13 +228,12 @@ pub struct App {
     /// The settings that this window has opened with. Some of them count until it closes.
     opened_with: UiConfig,
     pub should_quit: bool,
-    pub suspend_requested: bool,
     pub reload_requested: bool,
     edit_requested: Option<String>,
     config_requested: bool,
     long_text_request: Option<TextEditRequest>,
     pending_select: Option<String>,
-    /// Last successful single-item move, for undo.
+    /// Last successful single-item move, for Ctrl-Z.
     last_move: Option<UndoMove>,
     /// Item key -> worker operation in flight (also mirrored into
     /// `view.pending` for immediate card feedback).
@@ -325,7 +324,6 @@ impl App {
             config,
             config_path: None,
             should_quit: false,
-            suspend_requested: false,
             reload_requested: false,
             edit_requested: None,
             config_requested: false,
@@ -361,11 +359,6 @@ impl App {
 
     pub fn refresh_due(&self, interval: Duration) -> bool {
         self.last_refresh.elapsed() >= interval
-    }
-
-    /// Whether the board was asked to stop in the background since the last check.
-    pub fn take_suspend_request(&mut self) -> bool {
-        std::mem::take(&mut self.suspend_requested)
     }
 
     /// Reload once if the database changed or an action asked for it; a finished
