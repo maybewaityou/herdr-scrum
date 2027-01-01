@@ -693,6 +693,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The briefs of Reviewers and Finalizers have all their rules, each of them once, and the skill
+  only points there instead of repeating them. New in the briefs: go on within a minute after a
+  test has ended; stop if a command says that nothing is pending any more or that the token does
+  not match, and as a Finalizer do not merge anything then; stop if the item is not prepared ahead
+  any more; a Finalizer may ask the human a question before it records a result. An agent that
+  goes on with earlier work says in its summary what it has left out. The brief of a Reviewer no
+  longer asks for a final message that nobody reads, and the brief of a Finalizer says what
+  `finish` does as it is for the item: whether it merges, and what happens if the item is prepared
+  ahead.
 - The task brief and the Rework message say each rule once. In `worktree` mode the Definition of
   Done in the brief no longer has the check commands, but marks the entries that `item check`
   checks; in `shared` and `per-item` mode, where the agent runs them itself, they are still

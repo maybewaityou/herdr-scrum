@@ -1437,6 +1437,12 @@ fn build_review_prompt(
         }
     };
 
+    // With criteria, a section of its own says how to judge them.
+    let check_criteria = match (criteria.is_empty(), language.is_chinese()) {
+        (false, _) => "",
+        (true, true) => "- 对照每条验收标准检查实现。\n",
+        (true, false) => "- Check the implementation against every acceptance criterion.\n",
+    };
     // What the finish command needs besides the verdict; explained further down.
     let mut verdicts = String::new();
     if !criteria.is_empty() {
@@ -1464,10 +1470,10 @@ fn build_review_prompt(
 {follow_ups}\
 {checks}\
 {reworks}\
-你是一名独立审核者。工作项当前处于 Review 状态。\n\n\
+你是一名独立审核者。\n\n\
 规则：\n\
-- 只做审核。不要修改代码、提交、推送，也不要移动工作项。\n\
-- 对照每条验收标准检查实现。\n\
+- 只做审核。不要修改代码、提交、推送，也不要移动、接受或退回工作项。\n\
+{check_criteria}\
 - {run_tests}\n\
 - {how_to_test}\n\
 - {diff_hint}\n\
@@ -1478,9 +1484,9 @@ fn build_review_prompt(
   {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\"{verdicts} --token {token}\n\n\
 {after_approval}\
 {after_rejection}\n\n\
-如果无法完成审核，运行：\n\
+如果无法完成审核，不要直接停下，运行：\n\
   {scrum} --board {board_slug} item review cancel {key}\n\n\
-你的最终消息必须总结结论和证据。",
+如果命令说没有待处理的审核（no pending review），或者 token 不符，说明人已经接着处理了：到此为止。",
             title = item.title,
             kind = item.kind,
             priority = item.priority,
@@ -1504,10 +1510,10 @@ Acceptance criteria:\n{acceptance}\n\n\
 {follow_ups}\
 {checks}\
 {reworks}\
-You are the independent reviewer. The item is in Review.\n\n\
+You are the independent reviewer.\n\n\
 Rules:\n\
-- Review only. Do not modify code, commit, push, or move the item.\n\
-- Check the implementation against every acceptance criterion.\n\
+- Review only. Do not modify code, commit or push, and do not move, accept or return the item.\n\
+{check_criteria}\
 - {run_tests}\n\
 - {how_to_test}\n\
 - {diff_hint}\n\
@@ -1518,9 +1524,10 @@ Record exactly one verdict with this command (the token proves you are the revie
   {scrum} --board {board_slug} item review finish {key} --verdict rejected --note \"...\"{verdicts} --token {token}\n\n\
 {after_approval} \
 {after_rejection}\n\n\
-If you cannot complete the review, run:\n\
+If you cannot complete the review, do not just stop, but run:\n\
   {scrum} --board {board_slug} item review cancel {key}\n\n\
-Your final message must summarize the verdict and the evidence.",
+If a command says that there is no pending review or that the token does not match, a human went \
+on without you: stop there.",
             title = item.title,
             kind = item.kind,
             priority = item.priority,
@@ -3451,6 +3458,64 @@ mod tests {
             let neither = brief(None, &[]);
             assert!(!neither.contains("-json"), "{neither}");
             assert_eq!(neither.matches("\"...\" --token token").count(), 2);
+        }
+    }
+
+    /// Nearly no Reviewer reads the skill, so what it has to know is in its brief.
+    #[test]
+    fn the_review_brief_has_each_rule_once() {
+        for (language, rules, check_criteria, dropped) in [
+            (
+                AgentLanguage::English,
+                [
+                    "Do not modify code, commit or push, and do not move, accept or return the item.",
+                    "Go on within a minute after it has ended.",
+                    "If you cannot complete the review, do not just stop,",
+                    "no pending review or that the token does not match",
+                    "Never print or share the token;",
+                ],
+                "- Check the implementation against every acceptance criterion.\n",
+                ["final message", "The item is in Review"],
+            ),
+            (
+                AgentLanguage::Chinese,
+                [
+                    "不要修改代码、提交、推送，也不要移动、接受或退回工作项。",
+                    "它结束后，你要在一分钟内继续。",
+                    "如果无法完成审核，不要直接停下",
+                    "没有待处理的审核（no pending review），或者 token 不符",
+                    "绝不要打印或分享 token；",
+                ],
+                "- 对照每条验收标准检查实现。\n",
+                ["最终消息", "处于 Review 状态"],
+            ),
+        ] {
+            let options = ReviewOptions {
+                language,
+                ..ReviewOptions::default()
+            };
+            for acceptance in [Some("- fast\n- safe"), None] {
+                let item = Item {
+                    acceptance: acceptance.map(str::to_string),
+                    ..item()
+                };
+                let (record, base) = (ReviewRecord::default(), Some("main"));
+                let brief = build_review_prompt(
+                    &item, &record, "/repo", "demo", "token", base, base, &options,
+                );
+                for rule in rules {
+                    assert_eq!(brief.matches(rule).count(), 1, "{rule}: {brief}");
+                }
+                for part in dropped {
+                    assert!(!brief.contains(part), "{part}: {brief}");
+                }
+                // With criteria, they have a section of their own.
+                assert_eq!(
+                    brief.contains(check_criteria),
+                    acceptance.is_none(),
+                    "{brief}"
+                );
+            }
         }
     }
 
