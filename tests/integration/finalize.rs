@@ -6,12 +6,13 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    add_pane, close_surface, fake_herdr, finalize_token_from_log, git, git_init, git_run,
-    herdr_scrum, item_in_review_with_fake, path_with_git, scrum_json, scrum_json_with_fake,
-    scrum_with_fake, with_git, write_config, write_script,
+    add_pane, close_surface, command_with_fake, fake_herdr, finalize_token_from_log, git, git_init,
+    git_run, herdr_scrum, item_in_review_with_fake, path_with_git, scrum_json,
+    scrum_json_with_fake, scrum_with_fake, with_git, write_config, write_script,
 };
 
 #[test]
@@ -112,11 +113,15 @@ struct WorktreeItem {
     project: PathBuf,
     herdr: PathBuf,
     log: PathBuf,
+    /// What the fake Herdr remembers.
+    fake: PathBuf,
     checkout: PathBuf,
 }
 
 impl WorktreeItem {
     const BRANCH: &str = "scrum/demo-project/s-1";
+    /// How Herdr names the directory of a worktree on that branch.
+    const DIRECTORY: &str = "scrum-demo-project-s-1";
 
     const CONFIG: &str =
         "workspace_mode = \"worktree\"\n[finalize]\nagent = \"claude\"\nbase_branch = \"main\"\n";
@@ -140,7 +145,8 @@ impl WorktreeItem {
         let (herdr, log) = fake_herdr(temp.path());
         item_in_review_with_fake(&state, &config, &project, &herdr, &log);
 
-        let checkout = PathBuf::from(format!("{}.state", log.display())).join("wt-checkout");
+        let fake = PathBuf::from(format!("{}.state", log.display()));
+        let checkout = fake.join("wt-checkout");
         fs::write(checkout.join("work.txt"), "change\n").expect("write change");
         git_run(&checkout, &["add", "work.txt"]);
         git_run(&checkout, &["commit", "--quiet", "-m", "feature"]);
@@ -152,12 +158,40 @@ impl WorktreeItem {
             project,
             herdr,
             log,
+            fake,
             checkout,
         }
     }
 
+    /// An older version has started the item, so nobody has recorded where its worktree is. Herdr
+    /// has created that where it creates all of them.
+    fn of_an_older_version(settings: &str) -> Self {
+        let mut item = Self::in_review_with(settings, |_| {});
+        let worktrees = item.temp.path().join("worktrees");
+        let setting = format!("[worktrees]\ndirectory = \"{}\"\n", worktrees.display());
+        fs::write(item.herdr_config(), setting).expect("the settings of Herdr");
+        let place = worktrees.join("demo-project").join(Self::DIRECTORY);
+        fs::create_dir_all(place.parent().expect("its parent")).expect("mkdir");
+        let [from, to] = [&item.checkout, &place].map(|path| path.to_str().expect("utf-8"));
+        git_run(&item.project, &["worktree", "move", from, to]);
+        fs::write(item.fake.join("worktree_path"), to).expect("list it there");
+        item.change("UPDATE item SET worktree_path = NULL");
+        item.checkout = place;
+        item
+    }
+
+    fn herdr_config(&self) -> PathBuf {
+        self.temp.path().join("herdr.toml")
+    }
+
+    /// Change the database, which has this one item.
+    fn change(&self, sql: &str) {
+        let database = Connection::open(self.state.join("scrum.db")).expect("open database");
+        database.execute_batch(sql).expect("change it");
+    }
+
     fn run(&self, args: &[&str]) -> Output {
-        scrum_with_fake(
+        command_with_fake(
             &self.state,
             &self.config,
             &self.project,
@@ -166,6 +200,9 @@ impl WorktreeItem {
             None,
             args,
         )
+        .env("HERDR_CONFIG_PATH", self.herdr_config())
+        .output()
+        .expect("run herdr-scrum")
     }
 
     fn json(&self, args: &[&str]) -> Value {
@@ -246,6 +283,7 @@ impl WorktreeItem {
             .env("HERDR_PLUGIN_STATE_DIR", &self.state)
             .env("HERDR_PLUGIN_CONFIG_DIR", &self.config)
             .env("HERDR_BIN_PATH", &self.herdr)
+            .env("HERDR_CONFIG_PATH", self.herdr_config())
             .env("FAKE_HERDR_LOG", &self.log)
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON");
         shell
@@ -266,7 +304,10 @@ impl WorktreeItem {
     /// The human checks out the item's branch in a second place, with a file there that Git
     /// ignores. Returns that file.
     fn check_out_elsewhere(&self) -> PathBuf {
-        let second = self.project.with_file_name("second");
+        self.check_out_at(&self.project.with_file_name("second"))
+    }
+
+    fn check_out_at(&self, second: &Path) -> PathBuf {
         let path = second.to_str().expect("utf-8");
         let add = ["worktree", "add", "--quiet", "--force", path];
         git_run(&self.project, &[&add[..], &[Self::BRANCH]].concat());
@@ -274,7 +315,7 @@ impl WorktreeItem {
         let entry = serde_json::json!({
             "path": path, "branch": Self::BRANCH, "is_linked_worktree": true,
         });
-        let listed = self.checkout.with_file_name("earlier_worktrees");
+        let listed = self.fake.join("earlier_worktrees");
         fs::write(listed, format!("{entry},")).expect("list it");
         fs::write(self.project.join(".git/info/exclude"), "local.env\n").expect("ignore it");
         let file = second.join("local.env");
@@ -313,17 +354,21 @@ impl WorktreeItem {
     fn remove_worktree(&self) {
         let path = self.checkout.to_str().expect("utf-8");
         git_run(&self.project, &["worktree", "remove", "--force", path]);
-        let listed = self.checkout.with_file_name("worktree_path");
+        let listed = self.fake.join("worktree_path");
         fs::remove_file(listed).expect("forget it");
     }
 
     /// Run the command of a refusal, accept the item again and merge it. The real Herdr asks Git
     /// and lists the worktree once it is back.
     fn merge_after(&self, back: &str) {
-        let output = self.shell(back).output().expect("run the command");
+        // It may be one of Herdr.
+        let bin = format!("{}:", self.herdr.parent().expect("its directory").display());
+        let path = bin + &path_with_git("/usr/bin:/bin");
+        let output = self.shell(back).env("PATH", path).output();
+        let output = output.expect("run the command");
         assert!(output.status.success(), "{back}: {output:?}");
         let path = self.checkout.to_str().expect("utf-8");
-        fs::write(self.checkout.with_file_name("worktree_path"), path).expect("list it");
+        fs::write(self.fake.join("worktree_path"), path).expect("list it");
         self.accept_and_merge();
         let output = self.finish();
         assert_eq!(self.status(), "done", "{output:?}");
@@ -422,7 +467,7 @@ fn a_reopened_item_starts_from_the_current_base_branch() {
     item.finish();
     item.commit_on_main("later.txt");
     // The real Herdr asks Git, which does not list a removed worktree.
-    fs::remove_file(item.checkout.with_file_name("worktree_path")).expect("forget it");
+    fs::remove_file(item.fake.join("worktree_path")).expect("forget it");
 
     item.json(&["item", "move", "S-1", "in-progress", "--json"]);
     item.json(&["item", "move", "S-1", "ready", "--json"]);
@@ -637,7 +682,7 @@ impl Interrupted {
         // Herdr is asked for the workspace of the worktree once that is gone.
         let interrupted = Self::killed_at(item, "workspace list", false);
         // The real Herdr asks Git, which does not list a removed worktree.
-        let listed = interrupted.item.checkout.with_file_name("worktree_path");
+        let listed = interrupted.item.fake.join("worktree_path");
         fs::remove_file(listed).expect("forget it");
         interrupted
     }
@@ -647,7 +692,7 @@ impl Interrupted {
         let before = item.tip("main");
         item.accept_and_merge();
         let work = item.tip(WorktreeItem::BRANCH);
-        let killed_at = item.checkout.with_file_name("killed_at");
+        let killed_at = item.fake.join("killed_at");
         fs::write(killed_at, format!("{call}\n")).expect("have it killed");
 
         let output = item.finish();
@@ -947,7 +992,11 @@ fn an_item_with_nothing_to_merge_is_done_without_its_worktree() {
 /// Nothing is merged in the directory of the human, and nothing is removed there, whatever has
 /// become of the worktree that the board has created.
 fn is_merged_without_the_checkout_of_others(item: &WorktreeItem) {
-    let file = item.check_out_elsewhere();
+    is_merged_without_the_one_of(item, &item.check_out_elsewhere());
+}
+
+/// The same for the checkout with this `file` of the human.
+fn is_merged_without_the_one_of(item: &WorktreeItem, file: &Path) {
     let mine = file.parent().expect("its checkout");
     let work = item.tip(WorktreeItem::BRANCH);
 
@@ -956,7 +1005,7 @@ fn is_merged_without_the_checkout_of_others(item: &WorktreeItem) {
     let on = git(mine, &["symbolic-ref", "--short", "HEAD"]);
     assert_eq!(on, WorktreeItem::BRANCH, "nobody has asked the human yet");
     item.merge_after(&back);
-    assert_eq!(fs::read_to_string(&file).expect("my file"), "mine\n");
+    assert_eq!(fs::read_to_string(file).expect("my file"), "mine\n");
     assert_eq!(git(mine, &["rev-parse", "HEAD"]), work);
     assert_eq!(git(mine, &["status", "--porcelain"]), "");
 }
@@ -977,6 +1026,79 @@ fn the_checkout_of_others_stays_while_the_items_worktree_is_removed() {
     is_merged_without_the_checkout_of_others(&item);
 }
 
+/// Nobody has recorded where its worktree was, and the checkout of the human has the same name.
+#[test]
+fn the_checkout_of_others_stays_if_it_is_named_like_the_worktree_of_an_old_item() {
+    let item = WorktreeItem::of_an_older_version(WorktreeItem::CONFIG);
+    item.remove_worktree();
+    let second = item.temp.path().join("mine").join(WorktreeItem::DIRECTORY);
+
+    is_merged_without_the_one_of(&item, &item.check_out_at(&second));
+}
+
+#[test]
+fn an_item_that_an_older_version_has_started_is_merged_and_its_worktree_removed() {
+    let item = WorktreeItem::of_an_older_version(WorktreeItem::CONFIG);
+    // The first versions did not record that either. Only the history has the start.
+    item.change("UPDATE item SET base_branch = NULL");
+
+    item.accept_and_merge();
+    let output = item.finish();
+
+    assert_eq!(item.status(), "done", "{output:?}");
+    assert_eq!(git(&item.project, &["show", "main:work.txt"]), "change");
+    assert!(!item.worktree_exists());
+    assert!(!item.branch_exists());
+}
+
+/// The human has worked on it in a worktree that they have created, where Herdr creates all of them.
+#[test]
+fn the_worktree_of_an_item_that_nobody_has_started_stays() {
+    let item = WorktreeItem::of_an_older_version(WorktreeItem::CONFIG);
+    item.change(
+        "UPDATE item SET base_branch = NULL; DELETE FROM item_event WHERE kind = 'started'",
+    );
+    fs::write(item.project.join(".git/info/exclude"), "local.env\n").expect("ignore it");
+    let file = item.checkout.join("local.env");
+    fs::write(&file, "mine\n").expect("write my file");
+
+    let merge = item.refused_to_merge();
+
+    let output = item.shell(&merge).output().expect("run the command");
+    assert!(output.status.success(), "{merge}: {output:?}");
+    assert_eq!(git(&item.project, &["show", "main:work.txt"]), "change");
+    item.json(&["item", "move", "S-1", "done", "--json"]);
+    let output = item.finish();
+    assert_eq!(item.status(), "done", "{output:?}");
+    assert_eq!(fs::read_to_string(&file).expect("my file"), "mine\n");
+    let on = git(&item.checkout, &["symbolic-ref", "--short", "HEAD"]);
+    assert_eq!(on, WorktreeItem::BRANCH);
+}
+
+/// Without a Base Branch on record it is the one of the main checkout, but never that of the item.
+#[test]
+fn an_item_is_not_merged_into_its_own_branch() {
+    for recorded in ["NULL", "'scrum/demo-project/s-1'"] {
+        let settings = "workspace_mode = \"worktree\"\n[finalize]\nagent = \"claude\"\n";
+        let item = WorktreeItem::in_review_with(settings, |_| {});
+        item.change(&format!("UPDATE item SET base_branch = {recorded}"));
+        item.remove_worktree();
+        git_run(&item.project, &["switch", "--quiet", WorktreeItem::BRANCH]);
+
+        let output = item.run(&["item", "move", "S-1", "done", "--json"]);
+
+        assert_eq!(item.status(), "review", "{recorded}: {output:?}");
+        assert_eq!(output.status.code(), Some(1), "{recorded}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let why = "scrum/demo-project/s-1 is its own branch";
+        assert!(stderr.contains(why), "{recorded}: {stderr}");
+
+        git_run(&item.project, &["switch", "--quiet", "main"]);
+        let back = item.refused_to_merge();
+        item.merge_after(&back);
+    }
+}
+
 /// The main checkout is the human's as well, and Herdr lists it with the worktrees.
 #[test]
 fn an_item_is_not_merged_in_the_main_checkout() {
@@ -986,7 +1108,7 @@ fn an_item_is_not_merged_in_the_main_checkout() {
     let entry = serde_json::json!({
         "path": item.project, "branch": WorktreeItem::BRANCH, "is_linked_worktree": false,
     });
-    let listed = item.checkout.with_file_name("earlier_worktrees");
+    let listed = item.fake.join("earlier_worktrees");
     fs::write(&listed, format!("{entry},")).expect("list it");
 
     let back = item.refused_to_merge();

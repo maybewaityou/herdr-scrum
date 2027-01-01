@@ -31,11 +31,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   show them, and the sprint planner prompt knows the fields. A plan without them behaves and
   prints as before.
 - You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
-  `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
+  `color = "violet"`: one of the 16 names `cyan`, `sky`, `blue`, `violet`, `lavender`, `pink`,
+  `teal`, `mint`, `indigo`, `purple`, `magenta`, `rose`, `coral`, `orange`, `brown` and `silver`,
   which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
   ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
   a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
   the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
+  A new `config.toml`, which `,` opens, lists all names in a section for machines.
 - The colours need to be set only on the main machine, like the aliases: its copies of a board have
   them, and a joined board goes by these and not by its own `config.toml`. The database moves to
   schema v74, so update the plugin on all machines: an older version cannot open the new copies.
@@ -66,12 +68,30 @@ intends to follow [Semantic Versioning](https://semver.org/).
   alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
   item's branch, and for the clean-up of an item on another machine. The database records for this
   which worktree the board has created (schema v77).
+- Accepting an old item, whose worktree is not on record, no longer deletes a checkout of your own
+  that happens to have the same directory name. The board takes a worktree for its own only if it
+  has started the item and the worktree is exactly where Herdr creates it, so items that an older
+  version has started are merged and cleaned up as before. If there is no record that the board has
+  started an item, its branch is not merged and nothing is removed: the refusal has the command with
+  which you merge it yourself.
+- No agent works in a checkout of your own any more. If the item's worktree was gone and you had its
+  branch checked out in another directory, a restart, a Rework with a new agent, a Reviewer and the
+  checks went on in there. Now they are refused, with the command that gets the branch back into the
+  item's worktree and leaves your files alone. Work that arrives from another machine waits in the
+  same way.
+- An item whose branch is not merged is no longer Done because the main checkout is on that branch.
+  If no Base Branch was recorded or configured, the branch counted as its own Base Branch, so that
+  nothing seemed to be left to merge. Accepting it is refused now until the main checkout is on
+  another branch or `base_branch` is set.
 - An item that was started on a branch is no longer Done without a check while the directory of its
   repository is not there, for example because a disk is not mounted. It stays in Review, and the
   refusal names the directory. `item move ... done --force` still skips both.
 - A temporary file that a killed `backup --out` left beside its target is deleted by the next
   write to the same target once it is ten minutes old; other files and newer temporary files
   stay.
+- A temporary file that a killed save of a requirements document left under `docs/requirements`
+  is deleted by the next save of the same document once it is ten minutes old; other files and
+  newer temporary files stay.
 - Accepting a plan whose requirements document cannot be saved removes the empty
   `docs/requirements` and `docs` directories that it had just made; directories that were there
   before stay.

@@ -131,6 +131,7 @@ fn explained(error: &anyhow::Error) -> Option<String> {
             .to_string(),
         Refusal::NothingToMergeFrom { key, .. }
         | Refusal::CheckedOutByOthers { key, .. }
+        | Refusal::NotStartedByBoard { key, .. }
         | Refusal::RepositoryAway { key, .. } => {
             format!(", or leave its work unmerged with `item move {key} done --force`")
         }
@@ -228,11 +229,13 @@ fn explained(error: &anyhow::Error) -> Option<String> {
         | Refusal::NeedsWorktree { .. }
         | Refusal::WorktreeGone { .. }
         | Refusal::WorktreeElsewhere { .. }
+        | Refusal::InCheckoutOfOthers { .. }
         | Refusal::WorktreeLocked { .. }
         | Refusal::NoWorktree { .. }
         | Refusal::NotStartedYet { .. }
         | Refusal::NotWaitedFor { .. }
         | Refusal::NoBaseBranch { .. }
+        | Refusal::OwnBaseBranch { .. }
         | Refusal::BaseBranchMissing { .. }
         | Refusal::BaseBranchGone { .. }
         | Refusal::InMainCheckout { .. } => return None,
