@@ -5,7 +5,7 @@
 > 本文是规划,不代表承诺;每个里程碑完成后请同步更新 `CHANGELOG.md` 与本文的勾选状态。
 > 进展(2027-01-01):M8–M11、M12(Facilitator)第一批与第 5 节的技术债已随 `0.3.0` 发布(schema v20)。
 > M13(见 [Sprint Review](review/m13-safe-start-and-merge.md))到 M19 已完成,M20 正在收尾;它们都属于 `0.4.0`
-> (schema v71,改动见 [CHANGELOG](../CHANGELOG.md) 的 `[0.4.0]`)。之后的候选见第 7 节。
+> (schema v73,改动见 [CHANGELOG](../CHANGELOG.md) 的 `[0.4.0]`)。之后的候选见第 7 节。
 > 第 2 节「基线」列保留撰写时的状态,「现在」列为 M11 之后的状态。
 
 ## 1. 定位

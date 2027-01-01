@@ -2022,8 +2022,10 @@ mod tests {
             // Without a word about it.
             "git \"$@\" >/dev/null"
         } else {
-            // It never gets to read `commit`.
-            "{ head -n 3; cat >/dev/null; } | git \"$@\""
+            // It never gets to read `commit`. The `:;` after `cat` keeps dash from running `cat`
+            // in place of the subshell: `cat >/dev/null` would close the pipe to Git, which would
+            // see the end of its input and release the lock.
+            "{ head -n 3; cat >/dev/null; :; } | git \"$@\""
         };
         fail_to_release_and_then(machines, checkout, hold, meanwhile, "exec git \"$@\"")
     }
@@ -2087,7 +2089,9 @@ mod tests {
     /// `again` happens instead.
     fn follow_without_a_second_hold(machines: &Machines, again: &str) -> String {
         let here = &machines.here;
-        let hold = "{ head -n 3; cat >/dev/null; } | git \"$@\"";
+        // The `:;` after `cat` keeps dash from running `cat` in place of the subshell: `cat`
+        // writes to /dev/null, which would close the pipe to Git before the branch is held.
+        let hold = "{ head -n 3; cat >/dev/null; :; } | git \"$@\"";
         let again = format!("cd '{}'; {again}; exit 1", here.display());
         let other = fail_to_release_and_then(machines, here, hold, "", &again);
         let error = fast_forward(here, "main").expect_err("it is not released");

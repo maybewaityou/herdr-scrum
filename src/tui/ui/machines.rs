@@ -362,7 +362,7 @@ pub(super) fn draw_take_back(
     match &dialog.there {
         Some(there) => {
             let shown = view.display_name(&there.machine);
-            let question = fill("Take back {} from {}?", &[key, shown]);
+            let question = fill("Take back {} from {}?", &[key.as_str(), shown]);
             lines.push(Line::styled(
                 question,
                 Style::default().fg(yellow()).add_modifier(Modifier::BOLD),

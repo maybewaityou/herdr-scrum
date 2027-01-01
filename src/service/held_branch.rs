@@ -428,6 +428,8 @@ fn removing(limit: Duration) -> Duration {
     if std::env::var("HERDR_SCRUM_TEST_GIT_LIMIT_MS").is_ok() {
         return limit * 2;
     }
+    // A release build has neither of the shorter limits; `limit` is there for them.
+    let _ = limit;
     REMOVING
 }
 
