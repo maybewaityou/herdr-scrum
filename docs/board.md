@@ -217,7 +217,8 @@ title, also in Done; if the machine has an [alias](machines.md#machine-aliases),
 that instead. One without a machine gets that name [when the main machine starts
 it](machines.md#items-without-a-machine). Each machine has a colour of its own, which stays the same for as long
 as the board has the same machines; only from the seventh machine on do some share one. None
-of them is red, yellow or green, because these colours stand for states. With a
+of them is red, yellow or green, because these colours stand for states. You can also [choose the
+colour of a machine yourself](machines.md#machine-colours), which changes none of the others. With a
 [hub](machines.md#assign-items), the card adds `not registered` if there is no such machine,
 and for how long it has been offline [while the item is being worked on
 there](machines.md#while-a-machine-is-offline). `▣ mini · starting` is a Ready item [whose agent

@@ -17,6 +17,35 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A backup keeps the commit that a Rework returned, so a restored board still knows that
   Automatic Review does not judge that commit a second time. Older backups without it restore as
   usual.
+### Added
+
+- You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
+  `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
+  which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
+  ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
+  a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
+  the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
+- The colours need to be set only on the main machine, like the aliases: its copies of a board have
+  them, and a joined board goes by these and not by its own `config.toml`. The database moves to
+  schema v74, so update the plugin on all machines: an older version cannot open the new copies.
+  Set a `color` only after the update, because an older version cannot read a configuration with it.
+
+### Fixed
+
+- After the hub refuses this computer for good, an update of herdr-scrum makes the background
+  timer and the live connection try once more. If it works, they go on; if the hub still refuses,
+  they stay stopped until the next update. A revoked connection still needs a new connection code.
+  The database moves to schema v75; an older version cannot open the new copies and says so.
+- When the hub refuses only the event stream for good while the rest still answers, the live
+  connection goes on with the other requests and tries the stream again after a minute, then with
+  pauses that double up to an hour. Once the stream answers again, it connects by itself.
+- With several boards, the acceptances that the Check Queue shows on the copies of a shared
+  board are only those of that board. A waiting acceptance of another board no longer keeps a
+  row in `shown_acceptance` or makes a copy change, and rows that an earlier version wrote for a
+  board that is not shared any more are cleared.
+- `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
+  `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
+  checks, and leaves out archived boards and boards joined from another machine.
 
 ## [0.4.0] - 2027-01-01
 

@@ -16,7 +16,7 @@ use crate::domain::{Absence, Away, HubLink, HubStop, Machine};
 pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT machine_id, name, can_invite, listed_at, stopped, stopped_protocol,
-                stopped_reason
+                stopped_reason, stopped_version
          FROM hub",
     )?;
     let link = stmt.query_row([], |row| {
@@ -26,6 +26,7 @@ pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError>
             can_invite: row.get("can_invite")?,
             listed_at: time(row, "listed_at")?,
             stopped: stop(row)?,
+            stopped_version: row.get("stopped_version")?,
             machines: Vec::new(),
         })
     });
@@ -222,7 +223,8 @@ impl Store {
         };
         tx.execute(
             "UPDATE hub SET name = ?2, can_invite = ?3, listed_at = ?4,
-                            stopped = NULL, stopped_protocol = NULL, stopped_reason = NULL
+                            stopped = NULL, stopped_protocol = NULL, stopped_reason = NULL,
+                            stopped_version = NULL
              WHERE machine_id = ?1",
             params![machine_id, name, can_invite, rfc3339(now)],
         )?;
@@ -231,17 +233,27 @@ impl Store {
         Ok(true)
     }
 
-    /// Record why the Hub is not asked any more by the Machine `machine_id`.
-    pub fn stop_hub(&mut self, machine_id: &str, stop: &HubStop) -> Result<(), StoreError> {
-        let (kind, protocol, reason) = match stop {
-            HubStop::Revoked => ("revoked", None, None),
-            HubStop::Protocol(version) => ("protocol", Some(version), None),
-            HubStop::Unusable { reason } => ("unusable", None, Some(reason.as_str())),
+    /// Record why the Hub is not asked any more by the Machine `machine_id`. `version` is the
+    /// build of herdr-scrum that records the stop: another one tries an `Unusable` stop once
+    /// more and records itself if the Hub refuses again.
+    pub fn stop_hub(
+        &mut self,
+        machine_id: &str,
+        stop: &HubStop,
+        version: &str,
+    ) -> Result<(), StoreError> {
+        let (kind, spoken, reason, stopped_version) = match stop {
+            HubStop::Revoked => ("revoked", None, None, None),
+            HubStop::Protocol(spoken) => ("protocol", Some(spoken), None, None),
+            HubStop::Unusable { reason } => {
+                ("unusable", None, Some(reason.as_str()), Some(version))
+            }
         };
         self.conn.execute(
-            "UPDATE hub SET stopped = ?2, stopped_protocol = ?3, stopped_reason = ?4
+            "UPDATE hub SET stopped = ?2, stopped_protocol = ?3, stopped_reason = ?4,
+                            stopped_version = ?5
              WHERE machine_id = ?1",
-            params![machine_id, kind, protocol, reason],
+            params![machine_id, kind, spoken, reason, stopped_version],
         )?;
         Ok(())
     }
@@ -311,9 +323,13 @@ mod tests {
                 reason: "the hub refused: no (UNAUTHORIZED)".to_string(),
             },
         ] {
-            store.stop_hub("m_mini", &stop).expect("stop");
+            store
+                .stop_hub("m_mini", &stop, "0.4.0 (test)")
+                .expect("stop");
             let link = store.hub().expect("hub").expect("a connection");
+            let version = matches!(stop, HubStop::Unusable { .. }).then_some("0.4.0 (test)");
             assert_eq!(link.stopped, Some(stop));
+            assert_eq!(link.stopped_version.as_deref(), version);
             assert_eq!(link.machines.len(), 2, "it keeps what it knows");
         }
         let one = [machine("mini", true)];
@@ -321,6 +337,7 @@ mod tests {
         assert!(recorded.expect("record"));
         let link = store.hub().expect("hub").expect("a connection");
         assert_eq!((link.stopped, link.can_invite), (None, false));
+        assert_eq!(link.stopped_version, None);
         assert_eq!(link.machines, one);
 
         assert!(store.forget_hub().expect("forget"));
@@ -367,7 +384,9 @@ mod tests {
         assert!(!record(&both[1..]));
         // This is over now.
         let mut stopped = Store::open(&path).expect("store");
-        stopped.stop_hub("m_mini", &HubStop::Revoked).expect("stop");
+        stopped
+            .stop_hub("m_mini", &HubStop::Revoked, "0.4.0 (test)")
+            .expect("stop");
         assert!(record(&both[1..]));
         assert_eq!(board.hub().unwrap().unwrap().stopped, None);
     }
@@ -466,7 +485,9 @@ mod tests {
         store
             .connect_hub("m_mini", "mini", false, &now)
             .expect("connect");
-        store.stop_hub("m_old", &HubStop::Revoked).expect("stop");
+        store
+            .stop_hub("m_old", &HubStop::Revoked, "0.4.0 (test)")
+            .expect("stop");
         let recorded = store.record_hub_contact("m_old", "old", true, &late);
         assert!(!recorded.expect("another connection"));
         let link = store.hub().expect("hub").expect("a connection");

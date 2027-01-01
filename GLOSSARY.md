@@ -149,6 +149,9 @@ _Avoid_: Weight, rank, order
 A name that the human gives a **Machine** so that the board shows it that way instead of its name, such as `M6 主机`. It is only for display: commands, settings, the history of an item, task briefs and messages between **Machines** keep the real name, and take no alias as input. A **Joined Board** has those that are set on its **Main Machine**, which come with the **Board Copy**. In Chinese it is 机器别名.
 _Avoid_: Display name, nickname, label
 
+**Machine Colour**:
+The colour in which the board shows a **Machine**. The board gives each one of six by their names, and the human can choose another one in the settings of the **Main Machine**, by its name or as `#rrggbb`. That changes the colour of no other **Machine**. As the **Machine Alias**, a chosen one comes to a **Joined Board** with the **Board Copy**, and each computer shows a name such as `violet` in its own theme. In Chinese it is 机器颜色.
+
 **Queue's Choice**:
 The **Machine** that the **Start Queue** finds for an item which the human has not given to one: by **Machine Priority**, among those that get new items, are not **Away**, have joined the board, are Online, have room and take its **Difficulty**. It is made when the item is dispatched or started, and then stays, also if it is the **Main Machine**. Until then the interface shows which one it would be now. The human asks for it in the settings or when they queue the item, and an item above the **Difficulty Limit** of the **Main Machine** is always up to it; otherwise the item starts on the **Main Machine**. In Chinese it is 由队列选机器.
 _Avoid_: Load balancing, scheduling, auto-assignment
