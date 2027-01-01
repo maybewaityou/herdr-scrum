@@ -211,7 +211,7 @@ fn discover_skills(home: &Path, claude_dir: &Path) -> Vec<(String, PathBuf)> {
     for install in installed_plugin_paths(claude_dir) {
         scan(&install.join("skills"), 4, &mut found);
         for path in declared_skill_paths(&install) {
-            push_skill(&path, &mut found);
+            scan(&path, 4, &mut found);
         }
     }
 
@@ -250,12 +250,20 @@ fn installed_plugin_paths(claude_dir: &Path) -> Vec<PathBuf> {
     installs
 }
 
-/// Plugins may list their skills explicitly in `.claude-plugin/plugin.json`.
+/// Plugins may list their skills explicitly in `.claude-plugin/plugin.json`, as one path or a
+/// list of paths.
 fn declared_skill_paths(install: &Path) -> Vec<PathBuf> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum SkillPaths {
+        One(String),
+        Many(Vec<String>),
+    }
+
     #[derive(serde::Deserialize)]
     struct Manifest {
         #[serde(default)]
-        skills: Vec<String>,
+        skills: Option<SkillPaths>,
     }
 
     let path = install.join(".claude-plugin/plugin.json");
@@ -265,8 +273,12 @@ fn declared_skill_paths(install: &Path) -> Vec<PathBuf> {
     let Ok(manifest) = serde_json::from_str::<Manifest>(&raw) else {
         return Vec::new();
     };
-    manifest
-        .skills
+    let paths = match manifest.skills {
+        Some(SkillPaths::One(entry)) => vec![entry],
+        Some(SkillPaths::Many(entries)) => entries,
+        None => Vec::new(),
+    };
+    paths
         .into_iter()
         .map(|entry| install.join(entry.trim_start_matches("./")))
         .collect()
@@ -403,6 +415,41 @@ mod tests {
 
         assert!(select(SkillsMode::Superpowers, sets).is_none());
         assert!(select(SkillsMode::Off, detect_all_in(home.path(), &claude)).is_none());
+    }
+
+    #[test]
+    fn detects_a_plugin_whose_manifest_declares_its_skills_as_text() {
+        let home = temp_home();
+        let claude = home.path().join(".claude");
+        let install = claude.join("plugins/cache/market/superpowers/7.0.2");
+        // The skills are not in the usual `skills` directory but where the manifest says.
+        write_skill(&install.join("workflows"), "using-superpowers", "router");
+        write_skill(&install.join("workflows"), "brainstorming", "brainstorm body");
+        fs::create_dir_all(install.join(".claude-plugin")).unwrap();
+        fs::write(
+            install.join(".claude-plugin/plugin.json"),
+            r#"{"name":"superpowers","skills":"./workflows"}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(claude.join("plugins")).unwrap();
+        fs::write(
+            claude.join("plugins/installed_plugins.json"),
+            format!(
+                r#"{{"plugins":{{"superpowers@market":[{{"installPath":"{}"}}]}}}}"#,
+                install.display()
+            ),
+        )
+        .unwrap();
+
+        let sets = detect_all_in(home.path(), &claude);
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].set, SkillSet::Superpowers);
+        assert!(sets[0].has("using-superpowers"));
+        assert!(
+            load_workflow(&sets[0])
+                .instructions
+                .contains("brainstorm body")
+        );
     }
 
     #[test]
