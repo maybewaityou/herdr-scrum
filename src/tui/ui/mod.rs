@@ -326,7 +326,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                     acceptance: item.map(|item| view.acceptance(item)).unwrap_or_default(),
                     dod: item.and_then(|item| view.dod.get(&item.id)),
                     open_checks: item.and_then(|item| view.open_checks(item.id)),
-                    uncheckable: view.done_uncheckable.as_deref(),
+                    obstacle: view.done_obstacle.as_deref(),
                 };
                 return draw_done_modal(frame, view, key, &evidence, &view.done_scroll, area);
             }

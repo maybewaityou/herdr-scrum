@@ -706,14 +706,17 @@ fn dod_gate(
 
     if dod.items.iter().any(|entry| entry.check().is_some()) {
         match super::dod::check_dir_ready(board, item, config.workspace_mode_of(board, item)) {
-            Err(error) => match PassedChecks::on_branch(store, &dod.items, board, item)? {
-                // Nothing is left to run, so it does not matter where that could be done.
-                Some(PassedChecks { results, .. }) => {
+            Err(error) => {
+                let passed = PassedChecks::on_branch(store, &dod.items, board, item)?;
+                if let Some(PassedChecks { results, .. }) = passed {
+                    // Nothing is left to run, so it does not matter where that could be done.
                     store.record_dod_check(board.id, &item.key, &results)?;
                     outcome.dod_checks.push((item.key.clone(), results));
-                }
-                None if dod.enforce == Enforce::Block => return Err(error),
-                None => {
+                } else if let Some(base) = super::dod::merged(config, board, item) {
+                    outcome.warn([own_warnings::dod_skipped_merged(&item.key, &base)]);
+                } else if dod.enforce == Enforce::Block {
+                    return Err(error);
+                } else {
                     let warning = match error.downcast_ref::<Refusal>() {
                         Some(Refusal::NoWorktree { key }) => own_warnings::dod_no_worktree(key),
                         Some(Refusal::WorktreeGone { key, reopen }) => {
@@ -732,7 +735,7 @@ fn dod_gate(
                     };
                     outcome.warn([warning]);
                 }
-            },
+            }
             Ok(Some((dir, warning))) => {
                 if let Some(warning) = warning {
                     outcome.warn([warning]);

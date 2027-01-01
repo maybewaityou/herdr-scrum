@@ -279,9 +279,11 @@ impl EventKind {
                 UNQUEUED_BY_SETTINGS,
                 REPORTED_AGAIN,
             ],
-            Self::FinalizeFailed => {
-                vec![Assignment::Finalize.waiting(), ItemFinalize::NOT_STARTED]
-            }
+            Self::FinalizeFailed => vec![
+                Assignment::Finalize.waiting(),
+                ItemFinalize::NOT_STARTED,
+                ItemFinalize::NOTHING_TO_MERGE_FROM,
+            ],
             Self::DodChecked => vec![
                 CHECKED_COMMIT_WITH_FAILURES_NOT_RUN,
                 CHECKED_COMMIT_WITH_FAILURES,

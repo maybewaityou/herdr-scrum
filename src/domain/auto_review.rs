@@ -8,7 +8,7 @@
 
 use serde::Serialize;
 
-use super::{Assignment, CheckRound, EventKind, ItemEvent, ItemReview, Waiting};
+use super::{Assignment, CheckRound, EventKind, ItemEvent, ItemFinalize, ItemReview, Waiting};
 
 /// What happens to the item now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -203,6 +203,7 @@ impl AutoReview {
         Self::REPORTED_AGAIN,
         Self::OPEN_DEPENDENCIES,
         Self::NOT_MERGED,
+        ItemFinalize::NOTHING_TO_MERGE_FROM,
         CheckRound::STOPPED,
         CheckRound::NEVER_RAN,
         CheckRound::WORKTREE_GONE,

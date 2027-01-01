@@ -214,6 +214,9 @@ enum Moved {
 /// exited, would not be what the other Machine tells its human.
 fn move_focus(store: &Store, request: &FocusRequest, shown: &Shown) -> anyhow::Result<Moved> {
     let item = &shown.item;
+    if shown.seat.is_before_start {
+        return Ok(is_gone(shown));
+    }
     let board = store.board_by_id(item.board_id)?;
     let board = board.context("the board of the item is gone")?;
     let mut herdr = Herdr::new();

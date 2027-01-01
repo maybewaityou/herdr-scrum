@@ -170,7 +170,7 @@ pub(super) fn checkout_in(
                 .is_some_and(|name| name == OsStr::new(&expected))
     }) {
         return BranchCheckout::Elsewhere {
-            switch: switch_command(&record.path, branch),
+            switch: switch_command(&record.path, branch, record.branch.is_none()),
         };
     }
     BranchCheckout::Missing {
@@ -234,13 +234,24 @@ fn branch_worktree_name(branch: &str) -> String {
 }
 
 /// The command that switches the worktree at `path` back to `branch`.
-fn switch_command(path: &Path, branch: &str) -> String {
-    let path = path.to_string_lossy();
-    format!(
-        "git -C {} switch {}",
-        shell_quote(&path),
-        shell_quote(branch)
-    )
+///
+/// `item finalize finish` merges on a detached HEAD. If it was killed right then, Git only switches
+/// once that merge is called off. On a branch, a merge is somebody's own, and up to them.
+pub(super) fn switch_command(path: &Path, branch: &str, is_detached: bool) -> String {
+    let git = format!("git -C {}", shell_quote(&path.to_string_lossy()));
+    let switch = format!("{git} switch {}", shell_quote(branch));
+    if is_detached && rev_parse(path, "MERGE_HEAD").is_some() {
+        return format!("{git} merge --abort && {switch}");
+    }
+    switch
+}
+
+/// The command that creates the worktree of `branch` again at `path`, where Git still has it on
+/// record: see [`recreate_deleted_worktree`].
+pub(super) fn recreate_command(repo: &Path, path: &Path, branch: &str) -> String {
+    let [repo, path] = [repo, path].map(|path| shell_quote(&path.to_string_lossy()));
+    let branch = shell_quote(branch);
+    format!("git -C {repo} worktree add --force -- {path} {branch}")
 }
 
 /// The command that takes the lock off the worktree at `path`.
@@ -267,15 +278,7 @@ pub(super) fn recreate_deleted_worktree(
     locked: Option<String>,
 ) -> anyhow::Result<Message> {
     if let Some(reason) = locked {
-        let reason = (!reason.is_empty()).then_some(reason);
-        let unlock = unlock_command(repo, path);
-        return Err(Refusal::WorktreeLocked {
-            key: key.to_string(),
-            path: path.display().to_string(),
-            reason,
-            unlock,
-        }
-        .into());
+        return Err(Refusal::locked(repo, key, path, reason).into());
     }
     let path_text = path.to_string_lossy().into_owned();
     git(
@@ -306,13 +309,7 @@ pub(super) fn guard_worktree_place(repo: &Path, branch: &str, key: &str) -> anyh
         BranchCheckout::Deleted {
             path,
             locked: Some(reason),
-        } => Err(Refusal::WorktreeLocked {
-            key: key.to_string(),
-            path: path.display().to_string(),
-            reason: (!reason.is_empty()).then_some(reason),
-            unlock: unlock_command(repo, &path),
-        }
-        .into()),
+        } => Err(Refusal::locked(repo, key, &path, reason).into()),
         _ => Ok(()),
     }
 }
@@ -897,7 +894,7 @@ locked
         let path = Path::new("/tmp/it's odd/scrum-demo-s-1");
         let quoted = "/tmp/it'\\''s odd/scrum-demo-s-1";
         assert_eq!(
-            switch_command(path, "scrum/demo/s-1"),
+            switch_command(path, "scrum/demo/s-1", true),
             format!("git -C '{quoted}' switch 'scrum/demo/s-1'")
         );
         assert_eq!(

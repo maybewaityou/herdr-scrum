@@ -432,7 +432,7 @@ herdr-scrum item start S-20 S-21 --queue --anywhere       # 不管怎样设置,�
   setup = "pnpm install --offline"
   ```
 
-- Agent 用的命令和平时一样。`item show`、`item check`、`item block`、`item unblock` 和 `item move KEY review` 只要是从 Agent 的窗格或它的 worktree 里运行的,操作的就是那台电脑上的工作项。在那里的其他地方,看到的都是副本。
+- Agent 用的命令和平时一样。`item show`、`item check`、`item block`、`item unblock`、`item steps` 和 `item move KEY review` 只要是从 Agent 的窗格或它的 worktree 里运行的,操作的就是那台电脑上的工作项。在那里的其他地方,看到的都是副本,要改动工作项只能到主机上。
 
 ### 在另一台机器上接着做
 
@@ -456,14 +456,14 @@ earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/de
 条件和在主机上启动时一样。另外,那台机器要在线,并且已经加入看板;否则什么都不会发出,命令当场说明。加了 [`--queue`](#给其他机器的工作项排队) 时,只要求它已经加入。发出以后遇到下面的情况,工作项留在 Ready、[轮到你](board.zh-CN.md#轮到你),并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因:
 
 - `mini` 两分钟内没有取走。这时会撤回,不会过了几小时又突然启动;
-- `mini` 没能启动 Agent:Herdr 会话没有打开;setup 失败,并附上它最后的输出;或者启动被中断,例如电脑关机了。只启动到一半的 Agent 会在那里被关掉;
+- `mini` 没能启动 Agent:Herdr 会话没有打开;setup 失败,并附上它最后的输出;或者启动被中断,例如电脑关机了。只启动到一半的 Agent 会在那里被关掉。这个工作项先前的 Agent 在那里的另一个 Herdr 会话里、而那个会话没有应答时,也不会启动:这时请自己关掉它的窗格;
 - `mini` 的 herdr-scrum 太旧,不认识送去的内容。请在那里更新;
 - 同步服务拒绝接收,或者提交没能送出;
 - `mini` 取走之前,同步服务上的提交已经不在了,它只保留一段时间。
 
 两边都不会自动重试。解决原因以后再启动一次,或者用 `--on` 换一台机器。只有 `mini` 的克隆缺少工作所依赖的提交时,才会自动补发一次。
 
-再次在那里启动同一个工作项时,以新的一次为准。那里先前的 Agent 会被关掉。下一个 Agent 接着[主机上已有的进度](#在另一台机器上接着做)做;主机上没有时,接着那里的 worktree 里已有的内容做。
+再次在那里启动同一个工作项时,以新的一次为准。那里先前的 Agent 会被关掉,在另一个 Herdr 会话里的也一样。下一个 Agent 接着[主机上已有的进度](#在另一台机器上接着做)做;主机上没有时,接着那里的 worktree 里已有的内容做。
 
 ### 没做完的也存在主机上
 
@@ -604,7 +604,7 @@ herdr-scrum item take-back S-12
 
 **结束连接之前。** 还有工作项在另一台机器上时,主机上的 `boards unshare`、`hub revoke` 和 `hub disconnect` 会被拒绝,否则这些工作项会一直等一份不会来的报告。那台机器上的 `boards leave` 和 `hub disconnect` 也一样。命令会列出这些工作项,以及要运行什么。`hub revoke` 只看要移除的那台机器上的工作项。
 
-工作项已经收回,或者在主机上已经 Done 或取消时,另一台机器上的 Agent 也可能还在工作,因为要停下它的时候那里的 Herdr 没有应答,或者已完成工作项的清理还没有运行。`boards leave` 和 `hub disconnect` 会先停下 Agent 并清理,然后才继续。对 Done 或取消的工作项,清理和后台步骤做的一样:移除 worktree、删除分支;只有这台电脑才有的内容会留下,命令会写明它(有未提交改动的 worktree 及其分支,以及有提交没有报告过的分支)。只要有一个 Agent 停不下,或者另一个 `hub clean-up` 还在清理其中一个工作项,命令就会被拒绝,并写明是哪个工作项以及为什么。这时连接、看板和所有工作项都保持不变,但已经停下的 Agent 不会恢复。等 Herdr 能应答或者清理完成后,再运行一次;Herdr 能应答、却关不掉那个 Agent 的面板时,先自己把面板关掉。`boards leave` 只看那一块看板的工作项。
+工作项已经收回,或者在主机上已经 Done 或取消时,另一台机器上的 Agent 也可能还在工作,因为要停下它的时候那里的 Herdr 没有应答,或者已完成工作项的清理还没有运行。`boards leave` 和 `hub disconnect` 会先停下 Agent 并清理,然后才继续。对 Done 或取消的工作项,清理和后台步骤做的一样:移除 worktree、删除分支;只有这台电脑才有的内容会留下,命令会写明它(有未提交改动的 worktree 及其分支,以及有提交没有报告过的分支)。只要有一个 Agent 停不下,或者另一个 `hub clean-up` 还在清理其中一个工作项,命令就会被拒绝,并写明是哪个工作项以及为什么。这时连接、看板和所有工作项都保持不变,但已经停下的 Agent 不会恢复。等 Herdr 能应答或者清理完成后,再运行一次;Herdr 能应答、却关不掉那个 Agent 的面板时,先自己把面板关掉。`boards leave` 只看那一块看板的工作项。这两个命令会先等正在到达的消息处理完,最多十秒;超过时会说明,这时再运行一次。
 
 主机或同步服务永远不会恢复时,没有人能收回工作项。这时在另一台机器上运行 `herdr-scrum hub disconnect --force`:它停下这些工作项的 Agent 并保留它们的分支,也会尽可能清理那里 Done 或取消的工作项。有 Agent 停不下时它也会断开,并逐个提醒可能还在工作的 Agent,写明留下的 worktree 和分支。以后不会再有谁去停下它们,所以要自己关掉它们的面板。
 

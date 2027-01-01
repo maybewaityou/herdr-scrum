@@ -82,7 +82,7 @@ enforce = "block"
 - 内置任务简报(en/zh)通过 `{definition_of_done}` 占位符包含清单;自定义 `[start]` 模板省略该占位符时会自动追加。`worktree` 模式下清单不写校验命令,只标明哪些条目由 [`item check`](#item-check) 校验,因为 Agent 运行的是它;`shared` 和 `per-item` 模式下 Agent 自己运行校验命令,清单会写出来。
 - 审核简报要求审核 Agent 用 `item review finish ... --dod-json '[{"text":"单元测试通过","met":true}]'` 逐条给出结论(按 `text` 或从 1 开始的 `index` 匹配)。`enforce` 不为 `off` 时,通过结论必须覆盖所有条目且不能通过未满足的条目(`block` 拒绝记录,`warn` 记录并警告)。校验[已经通过](#passed-checks)的条目可以不写。
 - 接受 Review → Done(CLI `item move`、批量移动、TUI `d` 对话框、`review.auto_done`)时,会在工作项的检出中运行带 `check` 的条目(worktree 模式下在该 worktree 内,否则在看板仓库)。校验失败或审核者标记未满足的条目视为失败:`warn` 打印后仍移动,`block` 拒绝移动。在 CLI 中可用 `--force` 跳过门禁并记录 `dod_bypassed` 事件;每次校验连同它对应的提交记录为 `dod_checked` 事件。
-- <a id="gone-worktree"></a>`worktree` 模式下,主检出里没有工作项的代码时,不会在那里校验:工作项的分支还在、却没有 worktree 时,`item check` 和接受都会被拒绝,并给出把 worktree 开回来的命令。如果只是目录被删、Git 仍登记着 worktree,会先在原来的位置重新开出它,并警告其中没有提交的改动已经没有了;只清除这一个登记,被[锁住](working-with-agents.zh-CN.md#worktree)的不会清除,拒绝会说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:拒绝会给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令。`enforce = "warn"` 时照样接受,只给出警告。在分支当前的提交上已经通过的校验仍然有效。重新开出 worktree 不会[准备 worktree](working-with-agents.zh-CN.md#准备-worktree),校验需要时请在里面自己运行 `setup`。主检出就在工作项的分支上,或者工作项没有分支时,校验在主检出里运行。
+- <a id="gone-worktree"></a>`worktree` 模式下,主检出里没有工作项的代码时,不会在那里校验:工作项的分支还在、却没有 worktree 时,`item check` 和接受都会被拒绝,并给出把 worktree 开回来的命令。如果只是目录被删、Git 仍登记着 worktree,会先在原来的位置重新开出它,并警告其中没有提交的改动已经没有了;只清除这一个登记,被[锁住](working-with-agents.zh-CN.md#worktree)的不会清除,拒绝会说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:拒绝会给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令。`enforce = "warn"` 时照样接受,只给出警告。在分支当前的提交上已经通过的校验仍然有效;分支的提交都已经在基础分支里时(例如合并之后被中断),接受会跳过校验并给出警告,不要求把 worktree 开回来。重新开出 worktree 不会[准备 worktree](working-with-agents.zh-CN.md#准备-worktree),校验需要时请在里面自己运行 `setup`。主检出就在工作项的分支上,或者工作项没有分支时,校验在主检出里运行。
 - 你的 shell 能找到的程序,校验也能找到,从 Herdr 里的看板运行时也一样,见[用哪个 `PATH`](working-with-agents.zh-CN.md#setup-和校验用哪个-path)。
 - 在检出当前的提交上已经通过的校验不会重复运行。前提是检出没有未提交的改动(包括未跟踪的文件);命令改了就算另一条校验。
 - <a id="passed-checks"></a>`worktree` 模式下,工作项的提交通过了全部校验之后,审核者和收尾 Agent 也不再重复运行。审核简报会列出这些结果,并请审核者把时间用在读代码、运行与验收标准有关的测试和实际试用上。审核者没有写到的条目按校验结果补上,在 `--json` 中带有 `checked_commit`;它写了不满足时以它为准。合并带来新提交时,收尾 Agent 仍然要测试。
@@ -205,6 +205,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 - Agent 合入基础分支之后,基础分支又有了新提交(例如你自己提交的)时,`finish` 不做任何改动,并要求 Agent 重新合并和测试。
 - 停在基础分支上的检出(通常是主检出)会快进。如果会覆盖未提交或被忽略的文件,就什么都不推进:文件保持原样,收尾记为失败。停在其他分支上的检出不受影响。
 - `finish` 推进基础分支之后被中断(例如电脑关机)时,合并保留。让收尾 Agent 再运行一次 `finish`,或者重新接受工作项:不会合并两次,剩下的步骤会做完,worktree 已经移除或者你已经解除工作项的关联时也一样。这时工作项的分支如果检出在别的目录里,那个检出和其中的文件都保留,分支也保留。
+- `finish` 在那之前被中断时,什么都没有合并,工作项的 worktree 可能停在 detached HEAD。工作项不会因此变成 Done:只要它的分支有基础分支没有的提交,又没有在任何地方检出,接受就会被拒绝,工作项留在 Review。你移除了 worktree 或删掉了它的目录时也一样。拒绝会给出恢复 worktree 的命令,运行之后重新接受即可。没有分支、或分支没有新提交的工作项照常接受。内容已经用别的方式合并(例如压成一个提交)时,用 `--force` 接受。
 
 收尾 Agent 在你接受之后,或 `auto_done` 接受审核通过的工作项之后才运行。要不要接受从不由它决定,它只负责随后的测试、合并和清理。
 
@@ -219,7 +220,7 @@ token 不会出现在 `--json` 或 `item review show` 中;工作项离开 Review
 
 `item move ... done --force` 可跳过门禁;门禁启用时批量 Done 会被拒绝。TUI 的 `d` 确认走同一后台流程,卡片显示「排队合并」/ `finalizing` / `finalize failed` /「⚠ 需要你处理」。
 
-有 worktree 的工作项,审核 Agent、校验和收尾 Agent 都在[它自己的工作区](working-with-agents.zh-CN.md#每个工作项一个工作区)里新建标签页;你关掉了它,就重新打开。`per-item` 模式下,校验和收尾 Agent 在实现 Agent 的工作区里;它已经关闭时,使用看板的共享工作区。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾 Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。这些 Agent 留在后台的程序[也会一起结束](working-with-agents.zh-CN.md#agent-留在后台的程序)。
+有 worktree 的工作项,审核 Agent、校验和收尾 Agent 都在[它自己的工作区](working-with-agents.zh-CN.md#每个工作项一个工作区)里新建标签页;你关掉了它,就重新打开。`per-item` 模式下,校验和收尾 Agent 在实现 Agent 的工作区里;它已经关闭时,使用看板的共享工作区。合并在移除 worktree 之后被中断时,接着做完的收尾 Agent 在仓库的工作区里,即使你在别处检出了工作项的分支。`worktree` 工作项一进入 Done,它的工作区就会关闭,里面的收尾 Agent 也随之结束;它汇报的内容保留在工作项的事件历史里。这些 Agent 留在后台的程序[也会一起结束](working-with-agents.zh-CN.md#agent-留在后台的程序)。
 
 ### 一次只合并一项
 

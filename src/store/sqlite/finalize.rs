@@ -8,8 +8,8 @@ use serde::Serialize;
 
 use super::agent_tests::AgentTests;
 use super::agents::{
-    AgentStateUpdate, Agents, clear_link, in_session, round_on_this_server, round_server,
-    this_server,
+    AgentStateUpdate, Agents, clear_link, find_finalizer, in_session, round_on_this_server,
+    round_server, this_server,
 };
 use super::auto_review::{Unmerged, accepted_by, end_for_human, forget_acceptance, return_next};
 use super::error::StoreError;
@@ -794,7 +794,7 @@ impl Store {
         let mut stopped = Vec::new();
         let tests = AgentTests::load(&self.conn, board_id, now)?;
         for (key, finalize) in self.pending_finalizes(board_id, Agents::Here(live))? {
-            let Some(agent) = live.iter().find(|agent| agent.is_finalizer_of(&finalize)) else {
+            let Some(agent) = find_finalizer(&finalize, live) else {
                 continue;
             };
             let tests = tests.of_merge(&finalize);
@@ -865,10 +865,8 @@ impl Store {
         now: Timestamp,
     ) -> Result<Option<SignedDuration>, StoreError> {
         let rests = |finalize: &ItemFinalize| {
-            live.iter().any(|agent| {
-                agent.is_finalizer_of(finalize)
-                    && agent.pane_id.as_deref() == Some(pane_id)
-                    && agent.status.is_at_rest()
+            find_finalizer(finalize, live).is_some_and(|agent| {
+                agent.pane_id.as_deref() == Some(pane_id) && agent.status.is_at_rest()
             })
         };
         // One that is still being started normally gets its brief long before the limit.
@@ -1465,6 +1463,43 @@ mod tests {
             left <= crate::domain::agent_sync::REVIEW_SETTLE_GRACE_SECS,
             "{left}"
         );
+    }
+
+    /// Herdr can list one agent in the pane of a Finalizer and another one with its name. Whether
+    /// it has stopped and how long to wait for that is about the same one, in whatever order they
+    /// are listed.
+    #[test]
+    fn one_of_two_agents_that_match_a_finalizer_counts_for_all_rules() {
+        let [in_its_pane] = finalizer("done");
+        let in_its_pane = AgentStateUpdate {
+            agent_name: Some("renamed".to_string()),
+            ..in_its_pane
+        };
+        let [with_its_name] = finalizer("working");
+        let with_its_name = AgentStateUpdate {
+            pane_id: Some("w9:p9".to_string()),
+            ..with_its_name
+        };
+        for live in [
+            [in_its_pane.clone(), with_its_name.clone()],
+            [with_its_name, in_its_pane],
+        ] {
+            let mut store = store();
+            let board = board(&mut store);
+            finalizing(&mut store, board.id);
+            let wait = |store: &Store, pane: &str| {
+                let wait = store.finalizer_settles_in(board.id, pane, &live, Timestamp::now());
+                wait.expect("settle time")
+            };
+            age(&store, "briefed_at", 5);
+            assert!(wait(&store, "w20:p1").is_some_and(|wait| wait.is_positive()));
+            assert_eq!(wait(&store, "w9:p9"), None, "that one is not looked at");
+
+            age(&store, "briefed_at", 60);
+            let stopped = store.record_stopped_finalizers(board.id, &live);
+            assert_eq!(stopped.expect("record").len(), 1, "{live:?}");
+            assert_eq!(wait(&store, "w20:p1"), None, "it has settled");
+        }
     }
 
     /// The hook judges a Finalizer and works out how long to wait from the same moment, and a

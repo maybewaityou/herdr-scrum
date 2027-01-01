@@ -597,7 +597,8 @@ machine](#start-on-another-machine).
   before then: run them again once Herdr answers or the cleanup has finished. `--force` disconnects
   all the same, cleans up what it can, and prints a warning for each agent that may still be at
   work and for what stays here; report these to the user. For `boards leave`, only the items of
-  that board count.
+  that board count. If they fail with `still exchanging data with the hub`, run them again in a
+  moment.
 - Backups, `restore` and `item transfer` keep the assignment. Only a copy (`--copy`) is not
   assigned to a machine that does not take it, because of `assign` or `max_difficulty`; the output
   has a warning then. A machine that the item only has because it was started there (`started on
@@ -1346,7 +1347,8 @@ for the human, unless `[review] auto_done = true` [accepts it](#automatic-accept
   says why. If the directory exists, but another branch or a detached HEAD is checked out in
   it, nothing is changed: the refusal gives the `git -C ... switch ...` command that
   switches it back. If all checks have passed on the commit of the branch, `item move <key>
-  done` works without a worktree.
+  done` works without a worktree. It also does if the Base Branch has all commits of the branch
+  already; the checks are skipped then, with a warning.
 
 `item check <key>` runs the checks in the foreground, with `auto` on or off, for an item
 that is In Progress or in Review. `--json` prints `{"key", "passed", "commit",
@@ -1575,6 +1577,13 @@ command warns on stderr and records a plain failure for the human.
    closed as a whole, together with a finalizer running in it. Any other
    finalizer keeps its tab until the next `sync` / TUI reload. A board that is
    open in there moves to a tab of its own first.
+
+An item is not Done without its merge: `item move <key> done` and `item finalize start` fail
+with `<key> is not merged: ...`, and a queued merge fails with the same `note`, if the item's
+branch has commits that the Base Branch lacks and is not checked out anywhere. An interrupted
+`finish` can leave it like that. The message has the command that brings the worktree back. Run
+it only when the user agrees, because it may end a merge that was left in there; then the item can
+be accepted again.
 
 A failure leaves the item in Review with a `finalize failed` event that says why,
 and its workspace open. `item move <key> done --force` skips the gate and keeps the
@@ -1976,6 +1985,7 @@ TUI.
 | `<key> is being worked on at NAME, so its checks run there` | Its agent on that machine runs them, and the results come with its report. Do not run them here instead. |
 | `the report of <key> from NAME has to wait: ...` | It is tried again by itself. Correct the cause if you can, then run `item take-in <key>`; otherwise tell the user. |
 | `board X can only be changed on its main machine NAME` | This computer only shows the board. Tell the user to make the change on that machine. |
+| `...; here, only the agent of <key> changes that item, from its pane or its worktree` | The item was dispatched to this computer. If you are its agent, run the command in your worktree. Otherwise leave the item alone. |
 | `no active sprint` / `sprint` is `null` | There is no active sprint; use the backlog or ask the user to start one. |
 | `plan` fails with `<sprint> is active` | Close it first; starting and closing are human decisions. |
 | Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |
