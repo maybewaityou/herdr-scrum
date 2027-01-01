@@ -518,9 +518,11 @@ fn the_main_checkout_is_used_where_the_work_is_there() {
     configure(&board, "block", WORKTREE);
     checked_in_main(&board);
 
-    // The items of the board share the main checkout, whatever branches there are.
+    // The items of the board share the main checkout, once their branch has no work of its
+    // own that the main checkout lacks.
     for mode in ["shared", "per-item"] {
         let item = Item::started("block", "");
+        git(&item.checkout, &["reset", "--quiet", "--hard", "main"]);
         item.lose_worktree(Lost::Removed);
         let mode = format!("[boards.demo]\nworkspace_mode = \"{mode}\"\n");
         configure(&item.board, "block", &mode);
@@ -1072,5 +1074,264 @@ fn a_review_and_a_rework_leave_your_checkout_alone_after_the_mode_changed() {
             "mine\n",
             "{action}"
         );
+    }
+}
+
+/// S-1 In Progress with a commit on its branch, the directory of its worktree deleted, and the
+/// board now saying `shared`.
+fn deleted_worktree_after_the_mode_changed(more: &str) -> Item {
+    let item = Item::started("block", more);
+    let board = &item.board;
+    item.lose_worktree(Lost::Deleted);
+    configure(board, "block", &format!("{more}{SHARED}"));
+    item
+}
+
+/// The item's branch still has commits that `main` lacks, so the checks run on them, also after
+/// the mode changed and the worktree directory was deleted.
+#[test]
+fn item_check_runs_on_the_branch_after_the_mode_changed() {
+    let item = deleted_worktree_after_the_mode_changed("");
+    let board = &item.board;
+    let main = git(&board.project, &["rev-parse", "HEAD"]);
+    let status = git(&board.project, &["status", "--porcelain"]);
+
+    board.ok(&["item", "check", "S-1"]);
+
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
+    assert_eq!(board.round()["state"], "passed");
+    assert_eq!(board.round()["commit"], item.commit);
+    assert_eq!(git(&item.checkout, &["branch", "--show-current"]), BRANCH);
+    assert_eq!(git(&item.checkout, &["rev-parse", "HEAD"]), item.commit);
+    assert_eq!(git(&board.project, &["rev-parse", "HEAD"]), main);
+    assert_eq!(git(&board.project, &["status", "--porcelain"]), status);
+}
+
+/// Moving the item to Review starts its checks on the branch, not in the main checkout.
+#[test]
+fn checks_on_moving_to_review_run_on_the_branch_after_the_mode_changed() {
+    let item = deleted_worktree_after_the_mode_changed(AUTO);
+    let board = &item.board;
+    let main = git(&board.project, &["rev-parse", "HEAD"]);
+    let status = git(&board.project, &["status", "--porcelain"]);
+
+    board.ok(&["item", "move", "S-1", "review"]);
+    assert_eq!(board.step(), "checking");
+    succeeded(board.run_tab());
+
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
+    assert_eq!(board.round()["state"], "passed");
+    assert_eq!(board.round()["commit"], item.commit);
+    assert_eq!(board.step(), "reviewing");
+    assert_eq!(git(&board.project, &["rev-parse", "HEAD"]), main);
+    assert_eq!(git(&board.project, &["status", "--porcelain"]), status);
+}
+
+/// The checks that Automatic Review runs after a Completion Report are on the branch too.
+#[test]
+fn automatic_review_checks_run_on_the_branch_after_the_mode_changed() {
+    let item = deleted_worktree_after_the_mode_changed(AUTO);
+    let board = &item.board;
+    let main = git(&board.project, &["rev-parse", "HEAD"]);
+    let status = git(&board.project, &["status", "--porcelain"]);
+
+    board.report();
+    assert_eq!(board.step(), "checking");
+    succeeded(board.run_tab());
+
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
+    assert_eq!(board.round()["state"], "passed");
+    assert_eq!(board.round()["commit"], item.commit);
+    assert_eq!(board.step(), "reviewing");
+    assert_eq!(git(&board.project, &["rev-parse", "HEAD"]), main);
+    assert_eq!(git(&board.project, &["status", "--porcelain"]), status);
+}
+
+/// Accepting an item runs the checks that have not passed yet on its branch as well.
+#[test]
+fn accepting_runs_on_the_branch_after_the_mode_changed() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    board.ok(&["item", "move", "S-1", "review"]);
+    item.lose_worktree(Lost::Deleted);
+    configure(board, "block", SHARED);
+    let main = git(&board.project, &["rev-parse", "HEAD"]);
+    let clean = git(&board.project, &["status", "--porcelain"]);
+
+    board.ok(&["item", "move", "S-1", "done"]);
+
+    assert_eq!(status(board), "done");
+    assert_eq!(ran(board), [canonical(&item.checkout)]);
+    assert_eq!(git(&item.checkout, &["branch", "--show-current"]), BRANCH);
+    assert_eq!(git(&item.checkout, &["rev-parse", "HEAD"]), item.commit);
+    assert_eq!(git(&board.project, &["rev-parse", "HEAD"]), main);
+    assert_eq!(git(&board.project, &["status", "--porcelain"]), clean);
+}
+
+/// Herdr now creates worktrees elsewhere. A Reviewer or a Rework with a new agent opens the
+/// removed worktree again at the place that the board recorded for the item.
+#[test]
+fn a_review_and_a_rework_reopen_a_removed_worktree_at_its_recorded_place() {
+    for action in ["review", "rework"] {
+        let item = Item::started("block", "");
+        let board = &item.board;
+        board.ok(&["item", "move", "S-1", "review"]);
+        let state = item
+            .checkout
+            .parent()
+            .expect("the fake herdr state")
+            .to_path_buf();
+        item.lose_worktree(Lost::Removed);
+        item.close_workspace();
+        list_agents(&board.log, &[]);
+
+        let elsewhere = board.temp.path().join("new place").join("scrum-demo-s-1");
+        fs::create_dir_all(elsewhere.parent().expect("its parent")).expect("mkdir");
+        fs::write(
+            state.join("worktree_create_path"),
+            elsewhere.to_str().expect("UTF-8"),
+        )
+        .expect("write it");
+
+        let main = git(&board.project, &["rev-parse", "HEAD"]);
+        let clean = git(&board.project, &["status", "--porcelain"]);
+        let before = fs::read_to_string(&board.log).expect("log");
+        let started = started_for(board, action);
+
+        assert_eq!(started["workspace_mode"], "worktree", "{action}: {started}");
+        assert_eq!(started["branch"], BRANCH, "{action}: {started}");
+        assert!(
+            item.checkout.is_dir(),
+            "{action}: the recorded place has no worktree"
+        );
+        assert_eq!(
+            git(&item.checkout, &["branch", "--show-current"]),
+            BRANCH,
+            "{action}"
+        );
+        assert_eq!(
+            git(&item.checkout, &["rev-parse", "HEAD"]),
+            item.commit,
+            "{action}"
+        );
+        assert!(
+            !elsewhere.exists(),
+            "{action}: it was created where Herdr creates worktrees now: {elsewhere:?}"
+        );
+        let calls = fs::read_to_string(&board.log).expect("log");
+        let calls = calls.strip_prefix(&before).expect("only more calls");
+        assert!(!calls.contains("worktree create"), "{action}: {calls}");
+        assert!(calls.contains("worktree open"), "{action}: {calls}");
+        let database = Connection::open(board.temp.path().join("state/scrum.db")).expect("open");
+        let recorded: String = database
+            .query_row(
+                "SELECT worktree_path FROM item WHERE key = 'S-1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("recorded");
+        assert_eq!(
+            canonical(Path::new(&recorded)),
+            canonical(&item.checkout),
+            "{action}"
+        );
+        assert_eq!(git(&board.project, &["rev-parse", "HEAD"]), main);
+        assert_eq!(git(&board.project, &["status", "--porcelain"]), clean);
+    }
+}
+
+/// Put the `ok` file that the check of these tests needs into the main checkout, when the
+/// branch has not brought it there.
+fn ok_in_main_checkout(board: &Board) {
+    if board.project.join("ok").exists() {
+        return;
+    }
+    fs::write(board.project.join("ok"), "").expect("write");
+    git(&board.project, &["add", "."]);
+    git(&board.project, &["commit", "--quiet", "-m", "ok"]);
+}
+
+/// When the branch of S-1 has no own work or is gone, `action` runs its checks in the main
+/// checkout, as the new `mode` says.
+fn check_follows_the_new_mode(how: &str, mode: &str, action: &str) {
+    let item = Item::started("block", AUTO);
+    let board = &item.board;
+    match how {
+        "no commits" => {
+            git(&item.checkout, &["reset", "--quiet", "--hard", "main"]);
+        }
+        "merged" => {
+            git(&board.project, &["merge", "--quiet", BRANCH]);
+        }
+        "no branch" => {}
+        other => panic!("unknown {other}"),
+    }
+    item.lose_worktree(Lost::Removed);
+    if how == "no branch" {
+        git(&board.project, &["branch", "-D", BRANCH]);
+    }
+    configure(
+        board,
+        "block",
+        &format!("{AUTO}[boards.demo]\nworkspace_mode = \"{mode}\"\n"),
+    );
+    ok_in_main_checkout(board);
+    let main = git(&board.project, &["rev-parse", "HEAD"]);
+
+    match action {
+        "check" => {
+            board.ok(&["item", "check", "S-1"]);
+        }
+        "review" => {
+            board.ok(&["item", "move", "S-1", "review"]);
+            assert_eq!(board.step(), "checking", "{how}: {mode}");
+            succeeded(board.run_tab());
+            assert_eq!(board.step(), "reviewing", "{how}: {mode}");
+        }
+        other => panic!("unknown action {other}"),
+    }
+
+    assert_eq!(
+        ran(board),
+        [canonical(&board.project)],
+        "{how}: {mode}: {action}"
+    );
+    assert_eq!(board.round()["commit"], main, "{how}: {mode}: {action}");
+    assert_eq!(board.round()["state"], "passed", "{how}: {mode}: {action}");
+    assert!(
+        !item.checkout.exists(),
+        "{how}: {mode}: {action}: a worktree was made again"
+    );
+}
+
+#[test]
+fn item_check_follows_the_new_mode_when_the_branch_has_no_commits_or_is_merged() {
+    for how in ["no commits", "merged"] {
+        for mode in ["shared", "per-item"] {
+            check_follows_the_new_mode(how, mode, "check");
+        }
+    }
+}
+
+#[test]
+fn item_check_follows_the_new_mode_when_there_is_no_branch() {
+    for mode in ["shared", "per-item"] {
+        check_follows_the_new_mode("no branch", mode, "check");
+    }
+}
+
+#[test]
+fn checks_on_moving_to_review_follow_the_new_mode_when_the_branch_has_no_commits_or_is_merged() {
+    for how in ["no commits", "merged"] {
+        for mode in ["shared", "per-item"] {
+            check_follows_the_new_mode(how, mode, "review");
+        }
+    }
+}
+
+#[test]
+fn checks_on_moving_to_review_follow_the_new_mode_when_there_is_no_branch() {
+    for mode in ["shared", "per-item"] {
+        check_follows_the_new_mode("no branch", mode, "review");
     }
 }

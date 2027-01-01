@@ -195,6 +195,16 @@ fn doctor_warns_of_what_has_no_effect_in_keys() {
     let stdout = doctor("[keys]\nreview = \"w\"\n");
     assert!(!stdout.contains("WARNING"), "{stdout}");
 
+    // A value that is not a string only has no effect; the rest of the file counts.
+    let stdout = doctor("agent_language = \"zh\"\n[ui]\nlocale = \"zh\"\n[keys]\nhelp = 1\n");
+    assert!(stdout.contains("config: OK"), "{stdout}");
+    assert!(stdout.contains("agent language: zh"), "{stdout}");
+    let warnings: Vec<&str> = stdout.lines().filter(|it| it.contains("WARNING")).collect();
+    assert_eq!(
+        warnings,
+        ["config: WARNING `[keys] help = 1` has no effect: a key is a single character"]
+    );
+
     let stdout = doctor("[wip_limits.machines]\ndefault_sprint_days = 7\n");
     let error = "`[wip_limits.machines]` has no setting `default_sprint_days`; move it above the \
                  first `[...]`\n";
