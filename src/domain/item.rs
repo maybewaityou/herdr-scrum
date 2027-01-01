@@ -157,7 +157,8 @@ pub struct Item {
     /// merged back into. Recorded by a start in `worktree` mode.
     #[serde(default)]
     pub base_branch: Option<String>,
-    /// Name of the Machine that the item is assigned to.
+    /// Name of the Machine that the item is assigned to, or that has begun to work on it without
+    /// that.
     #[serde(default)]
     pub machine: Option<String>,
     /// Whether the item is always worked on in a worktree of its own, whatever

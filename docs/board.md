@@ -181,7 +181,7 @@ A card shows what you need to scan the board; the details have the rest:
 S-5 ◎ 5pt·P1·12m      key, marks, points, priority and time
   feature Sync as     kind and title, on at most two lines
   soon as an agen…
-  ▣ mini              machine that the item is assigned to
+  ▣ mini              machine that the item is assigned to, or that has started it
   ⚠ needs you         what needs you comes first
   π pi · reviewing    what Review is doing or waits for now
   ✳ claude · working  its agent and what that is doing
@@ -213,7 +213,8 @@ so is the priority in Done, Cancelled and Archived. The details, the form for a 
 the preview of a sprint plan use the same colours.
 
 An item that is [assigned to a machine](commands.md#machines) has the name of it below its
-title, also in Done. Each machine has a colour of its own, which stays the same for as long
+title, also in Done. One without a machine gets that name [when the main machine starts
+it](machines.md#items-without-a-machine). Each machine has a colour of its own, which stays the same for as long
 as the board has the same machines; only from the seventh machine on do some share one. None
 of them is red, yellow or green, because these colours stand for states. With a
 [hub](machines.md#assign-items), the card adds `not registered` if there is no such machine,

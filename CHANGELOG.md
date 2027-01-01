@@ -1008,6 +1008,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On a shared board, an item that nobody has assigned to a machine has the name of the main machine
+  once it goes to In Progress there, so that you see who has done it: on the card, in the details,
+  in `item show`, `item list --machine` and `--json`, also in Review and Done and on your other
+  computers. That goes for a start, the start queue, a move by hand and an item that is opened
+  again. The history says `started on next-m6`, or that the queue chose it. Until now only assigned
+  items and those of other machines had a name. An item whose agent does not start has none. Back
+  in Ready, the item starts on the main machine again, unless you cancel that with
+  `--clear-machine` or `--anywhere`. Without a hub, and on a board that is not shared, nothing
+  changes. Earlier items stay as they are.
 - When an untracked file name with a line break stopped a Base Branch from following, `hub status`
   and `hub follow` printed the reason over several lines. Both now show it on one line, as
   `--json` does, with the file name written the same way; spaces within a name stay as they are.

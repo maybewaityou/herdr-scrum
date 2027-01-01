@@ -248,9 +248,9 @@ start on this computer.
   difficulty](#machines). The lowest `priority` comes first (3 if it is not set), then the fewest
   items at work, then this computer, then the name. If there is none, the item waits for the first
   one that fits.
-- An item of another machine is assigned to it from then on; one that starts on this computer
-  stays unassigned. Nothing changes the machine later, and a start that fails is not tried on
-  another one.
+- An item of another machine is assigned to it from then on; one that starts on this computer has
+  its name as `machine` once its agent has started. Nothing changes the machine later, and a start
+  that fails is not tried on another one.
 - To have an item done on a certain machine, use `--on NAME`, for this computer with its own name.
 - `queued_start` has `machine_choice` for such an item: `now` is the machine that it would be at
   the moment or `null`, and `waits_for` is `room`, `online` (none of them is online), `machine`
@@ -269,7 +269,7 @@ start on this computer.
   without a [hub](#hub) and on a board that is not shared.
 - The note of `start_queued` is `for a machine that the queue chooses`, unless the item waits for
   others, which it names then. The choice is recorded
-  as `machine_changed` with the note `the start queue chose mini`.
+  as `machine_changed` with the note `the start queue chose mini`, also for this computer.
 - An item that waits already keeps to what was decided when it was queued, whatever `priority` or
   `assign` say since. Its difficulty and the `max_difficulty` of this computer count as they are now:
   once it is too hard for this computer, the queue chooses another machine for it.
@@ -474,6 +474,12 @@ machine](#start-on-another-machine).
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
+- On a shared board, an item without a machine gets the name of the main machine when it goes to In
+  Progress there, by `item start`, `item start --queue`, `item move` or anything else, and keeps it in
+  Review and Done. The event is `machine_changed` with the note `started on mac`: no human has
+  assigned it. Back in Ready, it starts on that machine again, unless `--clear-machine` or
+  `--anywhere` cancels that. If its agent does not start, `machine` stays `null`, as it does without
+  a hub and on a board that is not shared.
 - An item of another machine never starts here, also not with `--force`. Without a hub or on a
   board that is not shared, `item start` fails: `S-1 is assigned to the machine mini, so it
   cannot be started here`. The same goes for the [start queue](#start-queue). An item
@@ -568,7 +574,9 @@ machine](#start-on-another-machine).
   warning for each agent that may still be at work; report these to the user.
 - Backups, `restore` and `item transfer` keep the assignment. Only a copy (`--copy`) is not
   assigned to a machine that does not take it, because of `assign` or `max_difficulty`; the output
-  has a warning then.
+  has a warning then. A machine that the item only has because it was started there (`started on
+  mac`) does not go along to another board. An unfinished item also loses it when the main machine
+  runs `hub disconnect`, and by a `restore` on a computer with another name: it can go on there.
 
 ### Parent / subtask hierarchy
 

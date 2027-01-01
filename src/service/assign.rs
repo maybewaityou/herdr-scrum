@@ -133,6 +133,8 @@ pub fn copy_item(
         .as_ref()
         .and_then(|item| Some((item, item.machine.as_deref()?)))
     {
+        // The copy has no Machine, and nobody has asked for one.
+        Some((item, _)) if store.is_started_here(item)? => None,
         Some((item, machine)) => why_not_taken(store, config, &item.key, item.difficulty, machine)?,
         None => None,
     };
@@ -609,5 +611,22 @@ mod tests {
         );
         let first = machine(&store, &board, "S-1");
         assert_eq!(first.as_deref(), Some("vps"), "the other one stays");
+    }
+
+    /// Nobody has asked for the Machine that the item was only started on.
+    #[test]
+    fn a_copy_of_an_item_that_was_started_here_has_no_machine_and_no_warning() {
+        let (mut store, board, _) = demo();
+        store.share_board(board.id, "b_1").expect("share");
+        let other = store.get_or_create_board("other", "Other", None);
+        let other = other.expect("board");
+        for status in [Status::Ready, Status::InProgress] {
+            store.move_item(board.id, "S-2", status).expect("move");
+        }
+        assert_eq!(machine(&store, &board, "S-2").as_deref(), Some("mini"));
+        let excluded = toml::from_str("[machines.mini]\nassign = false\n").expect("config");
+        let copied = copy_item(&mut store, &excluded, &board, &other, "S-2");
+        let (copy, refusal) = copied.expect("copy");
+        assert_eq!((copy.machine, refusal), (None, None));
     }
 }

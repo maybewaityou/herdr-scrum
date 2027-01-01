@@ -8,6 +8,7 @@ use super::error::StoreError;
 use super::joined_boards::leave_all;
 use super::machine_choice::stay_here;
 use super::messages::forget_messages;
+use super::started_here::forget_old_name;
 use super::{Store, parse_rfc3339, rfc3339};
 use crate::domain::{Absence, Away, HubLink, HubStop, Machine};
 
@@ -162,6 +163,7 @@ impl Store {
             params![machine_id, name, can_invite, rfc3339(now)],
         )?;
         write_machines(&tx, &machines)?;
+        forget_old_name(&tx, None)?;
         tx.commit()?;
         Ok(())
     }
@@ -254,6 +256,7 @@ impl Store {
         tx.execute("DELETE FROM shared_board", [])?;
         forget_messages(&tx, None)?;
         stay_here(&tx, None)?;
+        forget_old_name(&tx, None)?;
         tx.commit()?;
         Ok(forgotten)
     }

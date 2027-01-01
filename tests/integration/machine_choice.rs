@@ -110,7 +110,7 @@ fn queued_items_go_to_the_machines_by_their_priority() {
         let chosen = machines.history(key, "machine_changed");
         assert_eq!(chosen, [format!("the start queue chose {machine}")]);
     }
-    assert_eq!(machines.show("S-3")["item"]["machine"], Value::Null);
+    assert_eq!(machines.show("S-3")["item"]["machine"], "mac");
     assert_eq!(machines.status("S-3"), "in_progress");
     assert_eq!(
         machines.history("S-4", "start_queued"),
@@ -302,7 +302,64 @@ fn without_a_priority_or_without_the_queue_items_start_here() {
     machines.start_here(&["item", "start", "S-3"]);
     assert_eq!(machines.status("S-3"), "in_progress");
     assert!(machines.starts().is_empty());
-    assert_eq!(machines.history("S-3", "machine_changed"), [""; 0]);
+    assert_eq!(
+        machines.history("S-3", "machine_changed"),
+        ["started on mac"]
+    );
+}
+
+/// Nobody has given them to a machine, and the queue has not chosen one.
+#[test]
+fn what_starts_on_the_main_machine_has_its_name_until_it_is_done() {
+    let machines = three_machines(4, "");
+    let mac = &machines.mac;
+    let machine = |key: &str| {
+        let says = machines.history(key, "machine_changed");
+        (machines.show(key)["item"]["machine"].clone(), says)
+    };
+    let mut start = mac.command(&["item", "start", "S-1"]);
+    let failed = start.env("HERDR_BIN_PATH", "/nowhere/herdr").output();
+    assert!(!failed.expect("run").status.success());
+    assert_eq!(machine("S-1"), (Value::Null, vec![]), "no agent");
+
+    machines.start_here(&["item", "start", "S-1"]);
+    machines.queue(&["S-2"], &[]);
+    mac.ok(&["item", "move", "S-3", "in-progress"]);
+    let here = (json!("mac"), vec!["started on mac".to_string()]);
+    for key in ["S-1", "S-2", "S-3"] {
+        assert_eq!(machines.status(key), "in_progress");
+        assert_eq!(machine(key), here, "{key}");
+        let shown = mac.ok(&["item", "show", key]);
+        assert!(shown.contains(" · ▣ mac"), "{shown}");
+    }
+    assert_eq!(machine("S-4"), (Value::Null, vec![]), "nobody has begun");
+    for status in ["review", "done", "in-progress"] {
+        mac.ok(&["item", "move", "S-3", status]);
+        assert_eq!(machine("S-3"), here, "{status}");
+    }
+    let listed = mac.ok(&["item", "list", "--machine", "mac", "--json"]);
+    let listed: Value = serde_json::from_str(&listed).expect("json");
+    assert_eq!(listed.as_array().map(Vec::len), Some(3), "{listed}");
+
+    // It starts here again, unless the human has somebody else choose.
+    mac.ok(&["item", "move", "S-3", "ready"]);
+    let args = ["item", "start", "S-3", "--queue", "--dry-run"];
+    let again = mac.ok(&args);
+    assert!(!again.contains("chosen by the queue"), "{again}");
+    let anywhere = mac.ok(&[&args[..], &["--anywhere"]].concat());
+    assert!(anywhere.contains("chosen by the queue"), "{anywhere}");
+    mac.ok(&["item", "edit", "S-3", "--clear-machine"]);
+    assert_eq!(machine("S-3").0, Value::Null);
+
+    // Without the others, the name says nothing.
+    mac.ok(&["boards", "unshare"]);
+    mac.ok(&["item", "move", "S-4", "in-progress"]);
+    assert_eq!(machine("S-4"), (Value::Null, vec![]));
+    // What is not finished goes on here, where the hub has given this computer a name before.
+    mac.ok(&["hub", "disconnect"]);
+    mac.ok(&["item", "move", "S-2", "ready"]);
+    machines.start_here(&["item", "start", "S-2"]);
+    assert_eq!(machine("S-2").0, Value::Null);
 }
 
 #[test]
@@ -324,7 +381,7 @@ fn the_queue_can_be_asked_to_choose_without_any_settings() {
     assert_eq!(machines.show("S-2")["queued_start"], Value::Null);
     let said = machines.queue(&["S-1", "S-2"], &["--anywhere"]);
     assert_eq!(outcomes(&said), ["mac", "air"]);
-    assert_eq!(machines.show("S-1")["item"]["machine"], Value::Null);
+    assert_eq!(machines.show("S-1")["item"]["machine"], "mac");
     assert_eq!(
         machines.history("S-1", "machine_changed")[1..],
         ["no longer assigned to mini", "the start queue chose mac"]

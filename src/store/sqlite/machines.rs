@@ -143,7 +143,8 @@ pub(super) fn record_assignment(
     record_machine(tx, id, &note.to_string(), now)
 }
 
-fn record_machine(
+/// Record what the `note` says about the Machine of the item `id`.
+pub(super) fn record_machine(
     tx: &rusqlite::Transaction<'_>,
     id: i64,
     note: &str,

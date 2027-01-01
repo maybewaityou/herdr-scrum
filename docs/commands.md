@@ -381,7 +381,9 @@ agent there.
 - An item that is assigned to another machine never starts here by accident: it starts there,
   or not at all if this computer is not connected to a hub. To do it here, cancel the
   assignment or start it with `--on` and the name of this computer. For items without a machine,
-  you can [let the queue choose one](machines.md#let-the-queue-choose-the-machine).
+  you can [let the queue choose one](machines.md#let-the-queue-choose-the-machine). On a shared
+  board, one that is started without a machine [gets that of this
+  computer](machines.md#items-without-a-machine).
 - While another machine works on an item, its assignment cannot be changed. `item take-back`
   [takes the item back](machines.md#take-an-item-back).
 - An item that waits in the [start
@@ -389,7 +391,8 @@ agent there.
   here cannot be assigned to another machine. Moving it by hand is still possible. One that
   waits there for another machine keeps that machine until you take it out of the queue.
 - A [plan](sprints.md#plan-a-sprint-from-a-file) can assign items as well, and an item keeps
-  its machine in a backup and on [another board](#move-an-item-to-another-board).
+  its machine in a backup and on [another board](#move-an-item-to-another-board), unless it only
+  has it [because it was started there](machines.md#items-without-a-machine).
 
 ### Parents and subtasks
 
@@ -421,12 +424,12 @@ board is skipped by repository auto-resolution (use `--board <slug>` or
 `item transfer` copies or moves an item to another board. The new item starts
 in the target board's product backlog and keeps kind, title, description,
 acceptance, priority, points, difficulty, labels, external ref, due date,
-estimate, time spent and machine. Links, events, dependencies, hierarchy and
-sprint membership are **not** copied. `--copy` leaves the source visible, and
-does not assign the copy to a machine that [does not take
-it](machines.md#which-machines-get-new-items), which the output says; without
-it the source is archived (its history stays) and records a `moved_to_board`
-event. The target board must exist and must not be archived.
+estimate, time spent and the [machine](#machines) that it is assigned to. Links,
+events, dependencies, hierarchy and sprint membership are **not** copied.
+`--copy` leaves the source visible, and does not assign the copy to a machine
+that [does not take it](machines.md#which-machines-get-new-items), which the
+output says; without it the source is archived (its history stays) and records
+a `moved_to_board` event. The target board must exist and must not be archived.
 
 ### Due dates and time
 

@@ -16,6 +16,7 @@ use super::items::{ITEM_COLUMNS, map_item, query_item};
 use super::received::is_started;
 use super::rework::NewAgentLink;
 use super::start_queue::end_queued_start;
+use super::started_here::record_start_here;
 use super::steps::forget_steps;
 use super::transitions::{apply_transition, await_linked_agent};
 use super::turns::{mark_known, mark_own};
@@ -555,6 +556,7 @@ impl Store {
                 link_payload(Some(kind))
             ],
         )?;
+        record_start_here(&tx, &item, &now)?;
         is_started(&tx, &item, agent_name)?;
 
         tx.commit()?;
