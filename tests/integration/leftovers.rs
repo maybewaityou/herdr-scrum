@@ -22,6 +22,8 @@ use crate::workspaces::Desk;
 
 /// Tells [`stay`] that a test has started it, and until when it is needed.
 const NEEDED_WHILE: &str = "HERDR_SCRUM_TEST_DIRECTORY";
+/// The test process that has started [`stay`], from the tests' environment.
+const TEST_PID: &str = "HERDR_SCRUM_TEST_PID";
 /// The pane of the user in the worktree of an item.
 const OWN_PANE: &str = "w70:p1";
 
@@ -35,8 +37,14 @@ fn stay() {
     let Some(dir) = std::env::var_os(NEEDED_WHILE) else {
         return;
     };
+    let test = std::env::var(TEST_PID)
+        .ok()
+        .and_then(|pid| pid.parse().ok());
     let began = Instant::now();
-    while Path::new(&dir).exists() && began.elapsed() < Duration::from_secs(90) {
+    while Path::new(&dir).exists()
+        && began.elapsed() < Duration::from_secs(90)
+        && test.is_none_or(is_running)
+    {
         sleep(Duration::from_millis(200));
     }
 }
