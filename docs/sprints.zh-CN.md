@@ -125,7 +125,7 @@ herdr-scrum boards goal achieve --note "v1 已发布"   # 或:abandon
 require_acceptance = true
 require_points = true
 # require_description = true
-# require_dependencies_done = true   # 所有依赖已 Done/Cancelled
+# require_dependencies_done = true   # 所有依赖已 Done、Cancelled 或归档
 # max_points = 8                     # 更大的项必须先拆分
 enforce = "warn"                     # off | warn(默认)| block
 ```

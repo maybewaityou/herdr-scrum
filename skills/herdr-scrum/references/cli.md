@@ -810,8 +810,9 @@ for S-1. It is separate from the runtime `Blocked` status. A `plan` writes the
 dependencies of its items in the same transaction; `item depend` is for an item that is
 already on the board.
 
-- `item move <key> in-progress` and `item start <key>` fail while any blocker is
-  not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
+- `item move <key> in-progress` and `item start <key>` fail while any blocker that is
+  not archived is not Done or Cancelled. An archived blocker no longer counts as open.
+  `--force` overrides the guard; use it only when the user agrees.
   `item start <key> --queue` [waits](#start-queue) until they are Done.
 - [Automatic Acceptance](#automatic-acceptance) leaves such an item to the human.
 - `item list --ready` leaves out items with an open blocker.

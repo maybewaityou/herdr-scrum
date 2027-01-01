@@ -224,7 +224,7 @@ JSON plan accepts the same `goal_item` field). Goal items carry `◎` on cards.
 require_acceptance = true
 require_points = true
 # require_description = true
-# require_dependencies_done = true   # every dependency Done/Cancelled
+# require_dependencies_done = true   # every dependency Done, Cancelled or archived
 # max_points = 8                     # larger items must be split
 enforce = "warn"                     # off | warn (default) | block
 ```
