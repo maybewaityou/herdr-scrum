@@ -36,6 +36,7 @@ of the computer that you are looking at.
 | `default_board` | the board of commands without `--board` | [Choose a board](commands.md#choose-a-board) |
 | `default_sprint_days` | the length of a new sprint, 1 to 31 days (default 14) | |
 | `default_agent_kind`, `[agent_args]` | which agent starts, and with which arguments | [Agent kinds and arguments](working-with-agents.md#agent-kinds-and-arguments) |
+| `[extra_agent_args.<kind>]` `easy`, `medium`, `hard`, `review`, `finalize` | more arguments by the difficulty of the item, and for Reviewers and Finalizers (default: none) | [Agent kinds and arguments](working-with-agents.md#extra-agent-args) |
 | `workspace_mode` | where agents work: `shared`, `per-item` or `worktree` | [Workspace modes](working-with-agents.md#workspace-modes) |
 | `agent_language` | the language of briefs and agent replies | [Language](working-with-agents.md#language) |
 | `[start]` `prompt_template`, `prompt_template_file` | a task brief of your own | [The task brief](working-with-agents.md#the-task-brief) |

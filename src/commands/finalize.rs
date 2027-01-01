@@ -8,7 +8,7 @@ use crate::commands::agent_test;
 use crate::commands::context::{Ctx, look_up_board, open_board, resolve_board};
 use crate::commands::item::warn_left_open;
 use crate::commands::sync::print_notices;
-use crate::config::Config;
+use crate::config::{AgentRole, Config};
 use crate::domain::{
     AutoReviewStep, Board, ChosenAgent, Item, ItemFinalize, MergeAhead, ShownItem,
 };
@@ -50,7 +50,7 @@ fn start(args: FinalizeStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         let kind = kind.or_else(|| config.finalize_for(&board.slug).agent);
         let kind = kind.ok_or_else(disabled)?;
         let args = if args.agent_args.is_empty() {
-            config.agent_args_for(&kind)
+            config.agent_args_for(&kind, AgentRole::Finalizer)
         } else {
             args.agent_args
         };

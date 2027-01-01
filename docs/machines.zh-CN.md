@@ -324,7 +324,7 @@ git update-index --no-assume-unchanged config.local
 - **你在 Git 里的姓名和邮箱**,即 `git config --global user.name` 和 `user.email`。没有它们,Agent 在那里就无法提交,或者会用不属于你的名字提交。
 - **Agent**,已经安装并登录。请自己先在那里启动一次,有些 Agent 第一次会问一些问题。
 - **开着的 Herdr**,而且是你运行 `herdr-scrum watch install` 时所在的那个会话。不管还开着哪些会话,Agent 都在这个会话里启动。
-- **它自己的 [`[agent_args]`](working-with-agents.zh-CN.md#agent-类型与参数)。** 主机的参数从不发送。没有跳过确认的参数时,Agent 遇到第一个问题就会停下,等人到那台电脑前答复。
+- **它自己的 [`[agent_args]` 和 `[extra_agent_args]`](working-with-agents.zh-CN.md#agent-类型与参数)。** 主机的参数从不发送。没有跳过确认的参数时,Agent 遇到第一个问题就会停下,等人到那台电脑前答复。
 - **Git 忽略、但工作需要的文件**,例如 `.env`。把它们放进那里的克隆,并写进 [`.worktreeinclude`](working-with-agents.zh-CN.md#准备-worktree),这样每个 worktree 里都会有。setup 和校验用到的工具也要在那里装好。
 
 ### 在另一台机器上启动工作项
@@ -395,7 +395,8 @@ herdr-scrum item start S-20 S-21 --queue --anywhere       # 不管怎样设置,�
 
 - 它总有自己的 worktree,不管那里的 `workspace_mode` 是什么,并从主机指定的提交开始。那个克隆的 `main` 分支[比较旧](#每台机器上的基础分支)也没关系。Agent 最后合并的是 `hub/main`,也就是从主机来的内容。
 - 几个工作项会同时启动,各有自己的标签页。其中一个 setup 很慢或者失败,不会耽误其他几个;那里的 WIP 上限也不会。
-- 完成定义(DoD)、校验的时限、语言和 setup 命令都来自主机。只有 `[agent_args]`、自定义的任务简报和[最多同时校验几个工作项](review-and-merge.zh-CN.md#校验队列check-queue)用那台电脑自己的。
+- 完成定义(DoD)、校验的时限、语言和 setup 命令都来自主机。只有 `[agent_args]`、`[extra_agent_args]`、自定义的任务简报和[最多同时校验几个工作项](review-and-merge.zh-CN.md#校验队列check-queue)用那台电脑自己的。
+- 那里的参数[和难度有关](working-with-agents.zh-CN.md#extra-agent-args)时,用主机上这个工作项的难度。那台电脑在启动 Agent 之前从看板的最新副本里查,最多等三秒。主机没有及时回应时用上一份副本;副本里没有这个工作项时按中等算。
 - 如果 setup 在那里要用别的命令,把它写进那台电脑的[配置](configuration.zh-CN.md),放在这块看板的名称下面。这时用它,不用主机的。那里为所有看板写的 setup 不起这个作用:
 
   ```toml

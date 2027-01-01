@@ -3,6 +3,7 @@
 //! Everything here compiles into one test binary; `common` holds the shared
 //! fixtures, including a fake `herdr` executable that records its calls.
 
+mod agent_args;
 mod agent_event;
 mod agents_on_a_copy;
 mod all_boards;

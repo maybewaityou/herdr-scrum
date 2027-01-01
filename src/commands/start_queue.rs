@@ -109,7 +109,9 @@ pub fn queue(args: ItemStartArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     if args.dry_run {
         let mut options = StartOptions::from_config(config, &board, Some(agent.kind))?;
         options.dry_run = true;
-        options.agent_args = agent.args.unwrap_or(options.agent_args);
+        if let Some(args) = agent.args {
+            options.agent_args = args.into();
+        }
         let is_starting_here =
             |queued: &QueuedStart| queued.is_starting() && queued.machine().is_none();
         let starting = queued.iter().filter(|(_, queued)| is_starting_here(queued));

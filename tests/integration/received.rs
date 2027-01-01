@@ -15,7 +15,7 @@ use crate::common::{
     while_test_runs, with_git, write_config,
 };
 use crate::dispatches::{database, item};
-use crate::joined_boards::Machines;
+use crate::joined_boards::{LiveConnection, Machines, problem_until_confirmed};
 use crate::messages::signed;
 use crate::reports_from_machines::{
     CHECKS, commit_of_item, keep_herdr_log, ran, review_and_merge, run_tab, tab, tab_commands,
@@ -907,6 +907,95 @@ fn a_start_on_the_main_machine_starts_an_agent_on_the_other_one() {
         assert!(brief.contains(part), "{part}: {brief}");
     }
     assert_eq!(mac.notifications(), told);
+}
+
+/// Arguments for each difficulty that say which computer they belong to.
+fn extra_args(computer: &str) -> String {
+    let of = |name: &str| format!("{name} = [\"--{computer}-{name}\"]\n");
+    let of_each = ["easy", "medium", "hard"].map(of).concat();
+    format!("[agent_args]\nclaude = [\"--yes\"]\n[extra_agent_args.claude]\n{of_each}")
+}
+
+/// Have `mini` get the board as it is on `mac` now. On a busy computer, the start of an agent
+/// does not wait for that long enough.
+fn get_newest_copy(mini: &Mini) {
+    let is_right = |output: &Output| output.status.success();
+    let problem = problem_until_confirmed(mini.home(), &["item", "list"], is_right);
+    assert_eq!(problem, None);
+}
+
+/// `mini` starts S-1, which has become hard on `mac` since it was dispatched. If `is_live`, `mac`
+/// answers when `mini` asks for a new copy of the board. Returns the arguments of the agent.
+fn args_of_an_item_that_has_become_hard(is_live: bool) -> String {
+    let mini = Mini::with_mac(&extra_args("mac"));
+    mini.home().configure(&extra_args("mini"));
+    let mac = &mini.machines.mac;
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    mac.ok(&["item", "edit", "S-1", "--difficulty", "hard"]);
+    mini.step();
+    let _live = is_live.then(|| {
+        let live = LiveConnection::of(mac);
+        get_newest_copy(&mini);
+        live
+    });
+    let asked = || mini.hub().times("boards.getCopy").len();
+    let before = asked();
+    mini.run_tab();
+    assert!(asked() > before);
+    let started = mini.calls("agent start ").pop().expect("an agent");
+    let (_, args) = started.split_once(" -- ").expect("arguments");
+    args.to_string()
+}
+
+/// The Dispatch does not say how hard the item is. The newest copy of the board does.
+#[test]
+fn an_agent_gets_the_arguments_of_its_own_computer_for_the_difficulty_over_there() {
+    let args = args_of_an_item_that_has_become_hard(true);
+    assert_eq!(args, "--yes --mini-hard");
+}
+
+/// The copy on `mini` is from before somebody has said how hard the item is.
+#[test]
+fn an_agent_starts_with_what_is_known_if_the_main_machine_does_not_answer() {
+    let args = args_of_an_item_that_has_become_hard(false);
+    assert_eq!(args, "--yes --mini-medium");
+}
+
+/// The human finds the item easier than they thought, and its agent has exited.
+#[test]
+fn a_new_agent_after_a_rework_there_gets_the_arguments_for_the_difficulty_of_now() {
+    let mini = Mini::with_mac("");
+    let mac = &mini.machines.mac;
+    keep_herdr_log(mac);
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    mini.step_of_mac();
+
+    let worktree = mini.worktree(BRANCH);
+    git(
+        &worktree,
+        &["commit", "--quiet", "--allow-empty", "-m", "work"],
+    );
+    let report = ["item", "move", "S-1", "review", "--summary", "it works"];
+    succeeded(mini.at(&worktree, &report));
+    mini.step();
+    mini.step_of_mac();
+    run_tab(mac, &tab_commands(mac).pop().expect("a tab"));
+    mac.ok(&["item", "edit", "S-1", "--difficulty", "easy"]);
+    mac.ok(&["item", "rework", "S-1", "no tests"]);
+    mini.step_of_mac();
+
+    list_agents(&mini.log, &[]);
+    mini.home().configure(&extra_args("mini"));
+    let _live = LiveConnection::of(mac);
+    get_newest_copy(&mini);
+    mini.step();
+    let started = || mini.calls("agent start ");
+    wait_until("another agent has started", || started().len() == 2);
+    let last = started().pop().expect("an agent");
+    assert!(last.ends_with(" -- --yes --mini-easy"), "{last}");
 }
 
 /// All of it: the human starts the item on `mac`, its agent works on `mini`, and the result is
