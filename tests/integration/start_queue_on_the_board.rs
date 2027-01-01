@@ -4,6 +4,7 @@ use std::fs;
 
 use serde_json::Value;
 
+use crate::common::{list_agents, wait_until};
 use crate::screen::{Screen, Switch};
 
 /// S-1 and S-2, which depends on it, are Ready and marked. S-3 is Ready as well.
@@ -34,6 +35,33 @@ fn started(board: &Screen) -> usize {
     log.matches("agent start scrum-").count()
 }
 
+/// The agent that the fake Herdr was asked to start last: its name and its pane.
+fn started_agent(board: &Screen) -> (String, String) {
+    let mut found = None;
+    wait_until("the agent to start", || {
+        let log = fs::read_to_string(board.herdr_log()).unwrap_or_default();
+        found = log.lines().rev().find_map(|line| {
+            let rest = line.strip_prefix("agent start ")?;
+            let (name, rest) = rest.split_once(' ')?;
+            let (_, pane) = rest.split_once(" --pane ")?;
+            let pane = pane.split_whitespace().next()?;
+            Some((name.to_string(), pane.to_string()))
+        });
+        found.is_some()
+    });
+    found.expect("the agent to start")
+}
+
+/// Herdr lists the agent of the item just started as done. The board takes the item for
+/// stopped then, without waiting for the settle grace that protects a fresh link.
+fn agent_stops(board: &Screen) {
+    let (agent, pane) = started_agent(board);
+    list_agents(
+        &board.herdr_log(),
+        &[(agent.as_str(), pane.as_str(), "done")],
+    );
+}
+
 #[test]
 fn marked_items_start_or_wait_as_the_dialog_says() {
     let mut board = board();
@@ -48,7 +76,7 @@ fn marked_items_start_or_wait_as_the_dialog_says() {
     board.wait_to_see("│    starts after");
     board.wait_to_see("│    S-1");
     board.wait_until("started", |_| started(&board) == 1);
-    // Herdr knows of no agents here, so that of S-1 has stopped soon after.
+    agent_stops(&board);
     board.wait_to_see("Review (1)");
     assert_eq!(queued(&board, "S-2")["waits_for"][0], "S-1");
 
@@ -90,6 +118,7 @@ fn an_item_in_the_queue_does_not_keep_the_other_marked_ones_out() {
     board.wait_to_see("S-2  already queued · waits for S-1");
     board.send("\t\t\r");
     board.wait_until("started", |_| started(&board) == 1);
+    agent_stops(&board);
     board.wait_to_see("Review (1)");
     assert_eq!(queued(&board, "S-2"), before, "nothing changes for it");
 }
