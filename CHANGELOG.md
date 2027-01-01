@@ -69,6 +69,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
   reasons and everything left on the board can be read in full. Any new message returns the overlay to
   the top, so it is visible however far the text was scrolled.
+- PgUp and PgDn scroll the board's Sprint Review while you type feedback, as in the forms, so a long
+  reason why the feedback was not saved can be read in a small window without the wheel or a finger.
 - The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files
   of the repository under the tag of the version instead of relative paths, so that they
   open on the release page.
@@ -102,6 +104,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and Cancelled and Archived both `已…` in Chinese. Where the beginning of the status is not enough,
   the title has a short name, such as `Rdy (5)` and `Rev (4)`.
   [More](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#what-a-narrow-column-shortens).
+- Stopping the agent of an item follows the same identity rule. Finishing, cancelling or taking
+  back an item, or starting it again over an earlier agent, closes the pane of the confirmed
+  agent also after it was renamed and moved to another pane. Another agent that has taken its
+  name or pane is left alone; when nothing confirms the agent, no pane is closed. Without an
+  agent session on record, it still goes by the item's pane, or by the agent's name when the item
+  has no pane.
 
 ## [0.5.0] - 2027-01-01
 

@@ -836,6 +836,13 @@ if it was not known yet. An agent counts as the same only if it is in the item's
 that session; a name alone never shows it. Another agent that takes the name or pane of the old
 one gets nothing: `item prompt` says why, and `item rework` starts a new agent and says why.
 
+Stopping the agent of an item follows the same rules: when the item is finished, cancelled or
+taken back, or a new start replaces an earlier agent, the pane that is closed is the one of the
+agent confirmed this way. A renamed agent is still closed where it is now; another agent that
+has taken its name or pane stays. When nothing confirms it, no pane is closed. Without an agent
+session on record, it goes by the item's pane, or by the agent's name when the item has no pane,
+as before.
+
 ## Badges in the Herdr sidebar
 
 `sync` and `badges` publish `scrum_key`, `scrum_status`, `scrum_agent`,

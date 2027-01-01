@@ -17,7 +17,7 @@ use super::PreparationStep;
 use super::bundle::{self, Bundle, BundleError, Destination};
 use super::earlier_work::EarlierWork;
 use super::finalize::{branch_is_merged, rev_parse};
-use super::herdr_runs::recognize_link;
+use super::herdr_runs::{agent_session, recognize_link, session_on_record};
 use super::incoming::move_branch;
 use super::joined_boards::{get_newest, open_copy};
 use super::leftovers::Leftovers;
@@ -388,21 +388,39 @@ fn stop_agents(
     board: &Board,
     item: &Item,
 ) -> anyhow::Result<bool> {
+    let session = session_on_record(store, herdr, item)?;
     let item = &recognize_link(store, herdr, item)?;
     let is_linked = item.linked_to().is_some();
     let linked_to = store.other_session_of_item(item.id)?.filter(|_| is_linked);
     let is_linked_here = is_linked && linked_to.is_none();
     let agents = herdr.agents()?.agents;
-    close_agents(store, herdr, board, item, &agents, is_linked_here)?;
+    close_agents(
+        store,
+        herdr,
+        board,
+        item,
+        &agents,
+        is_linked_here,
+        session.as_deref(),
+    )?;
 
     let mut others = store.other_sessions_of_starts(item.id)?;
     others.extend(linked_to.clone().filter(|socket| !others.contains(socket)));
     for socket in others {
         let there = Herdr::in_session(&socket);
+        let session = session_on_record(store, &there, item)?;
         let item = &recognize_link(store, &there, item)?;
         let is_linked_there = linked_to.as_ref() == Some(&socket);
         let closed = match there.agents() {
-            Ok(list) => close_agents(store, &there, board, item, &list.agents, is_linked_there),
+            Ok(list) => close_agents(
+                store,
+                &there,
+                board,
+                item,
+                &list.agents,
+                is_linked_there,
+                session.as_deref(),
+            ),
             // Its agents have ended with it.
             Err(error) if error.is_not_running() => Ok(()),
             Err(error) => Err(error.into()),
@@ -416,7 +434,12 @@ fn stop_agents(
 }
 
 /// Close the panes of those among the `agents` of a Herdr session that were started for `item`.
-/// `is_linked` says whether the item is linked to a pane of that session.
+/// `is_linked` says whether the item is linked to a pane of that session, and `session` is the
+/// agent session on record for it, if there is one.
+///
+/// The linked agent is confirmed as that of the item by its session, or, without one on record, by
+/// the pane of the item as before. Another agent that has taken the pane of the old one is left
+/// alone.
 fn close_agents(
     store: &Store,
     herdr: &Herdr,
@@ -424,6 +447,7 @@ fn close_agents(
     item: &Item,
     agents: &[Agent],
     is_linked: bool,
+    session: Option<&str>,
 ) -> anyhow::Result<()> {
     let base = agent_name_base("scrum", board, item);
     let is_of_item = |agent: &Agent| {
@@ -435,7 +459,11 @@ fn close_agents(
             Some(None) => name == base,
             None => false,
         };
-        is_named || (is_linked && item.pane_id.is_some() && agent.pane_id == item.pane_id)
+        let is_linked_agent = match session {
+            Some(session) => agent_session(agent).as_deref() == Some(session),
+            None => item.pane_id.is_some() && agent.pane_id == item.pane_id,
+        };
+        is_named || (is_linked && is_linked_agent)
     };
     let panes = agents.iter().filter(|it| is_of_item(it));
     let panes: Vec<&str> = panes.filter_map(|it| it.pane_id.as_deref()).collect();
@@ -782,10 +810,14 @@ case "$(cat "$here/$session" 2>/dev/null)" in
 esac
 case "$1 $2" in
   "agent list")
-    case "$session" in
-      old) echo '{"result":{"agents":[{"name":"scrum-demo-2-s-1","pane_id":"w1:p1"}]}}' ;;
-      *) echo '{"result":{"agents":[{"name":"of the user","pane_id":"w1:p1"}]}}' ;;
-    esac ;;
+    if [ -f "$here/${session}-agents" ]; then
+      cat "$here/${session}-agents"
+    else
+      case "$session" in
+        old) echo '{"result":{"agents":[{"name":"scrum-demo-2-s-1","pane_id":"w1:p1"}]}}' ;;
+        *) echo '{"result":{"agents":[{"name":"of the user","pane_id":"w1:p1"}]}}' ;;
+      esac
+    fi ;;
   *) echo '{"result":{}}' ;;
 esac
 "#;
@@ -846,6 +878,29 @@ esac
 
         fn session_is(&self, session: &str, how: &str) {
             std::fs::write(self.clones.dir.path().join(session), how).expect("write");
+        }
+
+        /// What Herdr lists in `session`, instead of what that session says there by default.
+        fn agents_are(&self, session: &str, agents: serde_json::Value) {
+            let list = serde_json::json!({ "result": { "agents": agents } });
+            let name = format!("{session}-agents");
+            std::fs::write(self.clones.dir.path().join(name), list.to_string()).expect("write");
+        }
+
+        /// Record `session` as that of the linked agent, which stays linked in the session `old`.
+        fn linked_with_session(&mut self, session: &str) {
+            let board = self.clones.board.id;
+            let linked = self.clones.store.link_item_with_session(
+                board,
+                "S-1",
+                Some("w1"),
+                Some("w1:p1"),
+                Some("w1:t1"),
+                Some("scrum-demo-2-s-1"),
+                Some(session),
+            );
+            let linked = linked.expect("record the session");
+            link_in_session(&self.clones.store, linked.id, Some(OLD));
         }
 
         /// Whoever was starting the agent was killed: the entry has been open for long.
@@ -937,6 +992,39 @@ esac
             assert_eq!(again.stop_agents().expect("it has ended"), is_linked);
             assert_eq!(again.closed(), [""; 0], "{is_linked}");
         }
+    }
+
+    /// The linked agent is the same by its session, also after it was renamed and moved.
+    #[test]
+    fn a_linked_agent_after_a_rename_and_a_move_is_stopped_here() {
+        let mut again = Again::new(true);
+        again.linked_with_session("5f0c");
+        again.agents_are(
+            "old",
+            serde_json::json!([
+                {"name": "helper", "pane_id": "w9:p4", "agent_session": {"value": "5f0c"}},
+                {"name": "other", "pane_id": "w9:p5", "agent_session": {"value": "9a1"}},
+            ]),
+        );
+
+        assert!(again.stop_agents().expect("stop"));
+        assert_eq!(again.closed(), ["old pane close w9:p4"]);
+    }
+
+    /// Another agent that has taken the pane of the linked one is not stopped here.
+    #[test]
+    fn an_agent_that_has_taken_the_pane_of_the_linked_one_is_not_stopped_here() {
+        let mut again = Again::new(true);
+        again.linked_with_session("5f0c");
+        again.agents_are(
+            "old",
+            serde_json::json!([
+                {"name": "of the user", "pane_id": "w1:p1", "agent_session": {"value": "9a1"}},
+            ]),
+        );
+
+        assert!(again.stop_agents().expect("stop"));
+        assert_eq!(again.closed(), [""; 0]);
     }
 
     /// No other agent starts while an earlier agent in another Herdr session cannot be closed.

@@ -62,6 +62,8 @@ mod lit_bar_tests;
 #[cfg(test)]
 mod narrow_tests;
 #[cfg(test)]
+mod report_message_tests;
+#[cfg(test)]
 mod selection_tests;
 #[cfg(test)]
 mod test_support;
