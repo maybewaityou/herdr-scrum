@@ -6,6 +6,8 @@
 
 `standup` reports yesterday (items that reached Review/Done in the window),
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.
+`--since` takes a positive duration such as `24h`, `7d` or `90m`, or an RFC3339
+timestamp in the past; negative and future values are refused with those examples.
 An item that another [machine](machines.md) works on says which one, such as
 `Blocked (on mini)`; in `--json` it is `machine`, which is `null` when the item is
 worked on here. The same holds in the board's standup, also in Chinese; there a machine with an
@@ -118,7 +120,8 @@ more than fits, and Esc or `q` closes it.
 ## Aging and Impediments
 
 - **WIP aging**: `report aging [--hours 48] [--stale]` lists In Progress, Blocked and
-  Review items by how long they have sat in their status. One whose agent [waits for you in
+  Review items by how long they have sat in their status. `--hours` must be a whole number
+  of at least 1; other values are refused. One whose agent [waits for you in
   Review](working-with-agents.md#when-an-agent-waits-for-you-in-review) is Blocked here, since
   the agent began to wait. That is a blocked period in the next report as well.
 - **Impediments**: `report impediments [--sprint NAME]` pairs every block with its

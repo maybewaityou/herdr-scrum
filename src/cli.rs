@@ -1133,8 +1133,8 @@ pub struct ItemUnblockArgs {
 
 #[derive(Debug, Args)]
 pub struct StandupArgs {
-    /// Lookback window: 24h, 7d, 90m, or an RFC3339 timestamp (default: 24h)
-    #[arg(long)]
+    /// Lookback window: positive 24h, 7d, 90m, or an RFC3339 timestamp in the past (default: 24h)
+    #[arg(long, allow_hyphen_values = true)]
     pub since: Option<String>,
 
     /// Also write the Markdown report to this file
@@ -1188,7 +1188,7 @@ pub struct ReportFlowArgs {
 #[derive(Debug, Args)]
 pub struct ReportAgingArgs {
     /// Flag items older than this many hours in their status (default 48)
-    #[arg(long, default_value_t = 48)]
+    #[arg(long, default_value_t = 48, allow_hyphen_values = true)]
     pub hours: i64,
 
     /// Only list flagged items

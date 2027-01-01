@@ -4,7 +4,7 @@
 
 ## 站会
 
-`standup` 报告昨天(在时间窗口内到达 Review/Done 的工作项)、今天(In Progress)以及阻塞项。`--out` 会把 Markdown 报告写入文件。由另一台[机器](machines.zh-CN.md)在做的工作项会写明是哪台机器,例如 `Blocked (on mini)`;`--json` 里对应 `machine` 字段,在本机做时为 `null`。看板里的站会也一样,中文写作「阻塞（在 mini 上）」;看板里设了[别名](machines.zh-CN.md#机器别名)的机器显示别名,`standup` 和 `--json` 仍写真名。
+`standup` 报告昨天(在时间窗口内到达 Review/Done 的工作项)、今天(In Progress)以及阻塞项。`--out` 会把 Markdown 报告写入文件。`--since` 接受正数时长,例如 `24h`、`7d`、`90m`,或过去的 RFC3339 时间;负数和将来的时间会被拒绝,并提示这些正确写法。由另一台[机器](machines.zh-CN.md)在做的工作项会写明是哪台机器,例如 `Blocked (on mini)`;`--json` 里对应 `machine` 字段,在本机做时为 `null`。看板里的站会也一样,中文写作「阻塞（在 mini 上）」;看板里设了[别名](machines.zh-CN.md#机器别名)的机器显示别名,`standup` 和 `--json` 仍写真名。
 
 在 TUI 中,`t` 会把同一份报告作为可滚动浮层打开,覆盖整个看板(而不只是当前视图中的冲刺)。`↑`/`↓`、`j`/`k` 和 PageUp/PageDown 滚动;`r` 根据最新看板状态重建快照,`w` 把 `standup-YYYY-MM-DD.md` 写到仓库根目录旁(若看板没有仓库,则写到当前工作目录)。`Esc`、`q` 或 `t` 关闭。
 
@@ -50,5 +50,5 @@ TUI 中按 `Q` 打开同样汇总的流动窗口，位置和样式与燃尽图�
 
 ## 停留时长与障碍
 
-- **WIP 老化**:`report aging [--hours 48] [--stale]` 按在当前状态停留的时长列出 In Progress、Blocked 与 Review 中的工作项。Agent [在 Review 里等你](working-with-agents.zh-CN.md#agent-在-review-里等你)的工作项在这里算 Blocked,从它开始等的时候算起;在下面的障碍日志里也算一次阻塞。
+- **WIP 老化**:`report aging [--hours 48] [--stale]` 按在当前状态停留的时长列出 In Progress、Blocked 与 Review 中的工作项。`--hours` 必须是大于等于 1 的整数,其他值会被拒绝。Agent [在 Review 里等你](working-with-agents.zh-CN.md#agent-在-review-里等你)的工作项在这里算 Blocked,从它开始等的时候算起;在下面的障碍日志里也算一次阻塞。
 - **障碍日志**:`report impediments [--sprint NAME]` 把每次阻塞与解除配对:原因、由谁提出(人/Agent)、持续时长与解决说明。`standup` 会显示每个未解除阻塞的原因与时长,`retro write` 会增加本冲刺的 *Impediments* 小节。
