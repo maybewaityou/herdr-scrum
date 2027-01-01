@@ -232,7 +232,7 @@ fn archived(key: &str) -> StatusText {
 /// The status line loses its end first, so what may get long comes last.
 fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
     match refusal {
-        Refusal::OnMainMachine { machine, .. } => {
+        Refusal::OnMainMachine { machine, .. } | Refusal::WorkedOnHere { machine, .. } => {
             status_text!(
                 "this board is read-only here; change it on its main machine {}",
                 machine
