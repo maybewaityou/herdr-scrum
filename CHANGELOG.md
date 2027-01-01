@@ -24,7 +24,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   looks the same on every computer, also in the header and in the list of boards. A change there
   arrives with the next copy, and an alias that stays the same does not cause one. A joined board
   goes by these aliases only, not by those in the `config.toml` of the computer that shows it. The
-  database moves to schema v70, so update the plugin on all machines: an older version cannot open
+  database moves to schema v71, so update the plugin on all machines: an older version cannot open
   the new copies and says so.
 - The history says what an edit of an item has changed: `changed: points, acceptance`, or `changed
   by an agent: acceptance` if it came from the pane of an agent that works for a board. If the
@@ -1078,6 +1078,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The live connection and the background timer no longer try again what cannot get better: a
+  refusal of the hub other than a temporary one, a certificate that is not valid, or an answer
+  from something that is not a hub for herdr-scrum. They stop asking and say why and what to do
+  in `hub status`; `hub connect`, `hub status` or an update lets them go on.
+- When the hub no longer has a shared board, as after its data was cleared, the main machine
+  stops trusting the machines it listed before: items in the start queue that wait for another
+  machine leave it, become Your Turn and are announced once.
+- The main machine finishes a copy of a board that it has begun to upload to the hub before it
+  makes a newer one, and sends only the parts that the hub still lacks. A slow connection
+  completes a copy even while the board changes all the time.
+- A base branch whose commits for a machine are larger than the 64 MB that one file on the hub
+  may be is not sent. Instead of a refusal without advice, `hub status` on the main machine
+  says to fetch the commits on that machine with Git and run `boards join` there again.
+- The database moves to schema v70.
 - If `item finalize finish` was interrupted after it had merged an item and removed its worktree,
   accepting the item again moved it to Done, but its branch stayed and the merge was missing in the
   history of the item. Now the branch is deleted and the merge recorded, and the finalizer is told

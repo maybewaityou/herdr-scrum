@@ -654,6 +654,9 @@ translations! {
          says more" => {
             "同步服务不认识这里的插件版本；`herdr-scrum hub status` 有详细说明"
         }
+        "the hub cannot be used any more; `herdr-scrum hub status` says what to do" => {
+            "同步服务已经不能用了；`herdr-scrum hub status` 说明该怎么办"
+        }
         "{} has herdr-scrum {} (database version {}), which is newer than {} here ({}); \
          update the plugin on this computer" => {
             "主机 {} 上的插件是 {}（数据库版本 {}），比这里的 {}（{}）新；请更新这台机器上的插件"

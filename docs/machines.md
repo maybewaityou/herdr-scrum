@@ -369,7 +369,10 @@ many are open at once.
 
 **For a machine with a slow connection.** The hub keeps a copy for 5 minutes after there is a
 newer one. So the machine can finish the one that it is getting, and then goes on with the newest,
-without those in between. A hub from before that deletes the older copy at once. For the sake of
+without those in between. The main machine does the same with what it sends: it finishes a copy
+that it has begun to upload, and sends only the parts that the hub still lacks, before it makes a
+newer one. So a board that changes all the time does not keep a slow connection from ever
+completing a copy. A hub from before that deletes the older copy at once. For the sake of
 slow machines, changes to a large board, with a copy of more than 512 KB, then sometimes take up
 to a minute to reach any machine. An update of the hub ends that.
 
@@ -383,7 +386,10 @@ says why:
 ```
 
 This computer tries again by itself, and only sends the parts of a copy that are still
-missing.
+missing. If the hub does not share the board any more, as after its data was cleared, items in
+the [start queue](working-with-agents.md#items-that-start-by-themselves) that wait for another
+machine leave it and become Your Turn. `boards share` shares the board again, and the other
+machines join again.
 
 **When you no longer want it.** `boards unshare` has the hub delete its copy. If the hub does
 not answer, the board stays shared, and the command says so. Do this before you [delete the
@@ -618,11 +624,13 @@ there, which it translates from the code that the machine sent:
 
 `hub status --json` has `behind` and, in `not_followed`, `branch`, `code`, `reason` and `advice`,
 or `null` when the branch followed or the other machine is an older version that does not say
-why. Then it keeps the old hint, main on mini: 1 commit behind; what it lacks has arrived, but
-the branch stays as it is, and `herdr-scrum hub status` on mini says why, and you ask there. The
-list of `M` on the board shows `main does not follow` and the same reason and advice in its
-language. An older main machine ignores the reason and shows what it did before. The reason is on
-one line, also in `--json` and in the list of `M`: line breaks and the whitespace around them
+why. `problem` in a machine says why the last message about the Base Branch to it was not sent,
+such as that the commits are more than 64 MB. Then it keeps the old hint, main on mini: 1 commit
+behind; what it lacks has arrived, but the branch stays as it is, and `herdr-scrum hub status` on
+mini says why, and you ask there. The list of `M` on the board shows `main does not follow` and
+the same reason and advice in its language. An older main machine ignores the reason and shows
+what it did before. The reason is on one line, also in `--json` and in the list of `M`: line
+breaks and the whitespace around them
 become one space, while other whitespace stays as it is, so a `git -C` command in the reason
 keeps a path with two spaces in a row. A temporary directory that changes from one attempt to
 the next (`tmp_objdir-scrum-*`) is left out once, so the same failure is sent to the main
@@ -643,8 +651,9 @@ lines or a file name has a line break.
   is the one that the main checkout is on, so set one if you switch branches there.
 - The branch only goes from the main machine to the others. Commits that you make on it
   elsewhere stay there.
-- A machine gets at most 64 MB at once. If it lacks more, fetch the commits there with Git, and
-  run `boards join` again, which tells the main machine what is there now.
+- A machine gets at most 64 MB at once. If it lacks more, `hub status` on the main machine says so
+  under the board; fetch the commits there with Git, and run `boards join` again, which tells the
+  main machine what is there now.
 
 ## Have agents work on another machine
 
@@ -697,7 +706,8 @@ by hand you can only cancel it or [take it back](#take-an-item-back): it goes to
 itself as soon as `mini` says that the agent has started. The history has both.
 
 **What does not work yet.** A machine that lacks more than 64 MB of commits cannot get them this
-way: update its clone, and run `boards join` there again.
+way: `hub status` on the main machine says so, and you update its clone and run `boards join`
+there again.
 
 ### Queue items for other machines
 
@@ -1299,6 +1309,7 @@ starts them without the variables of your shell.
 | The hub cannot be reached, or did not answer in time | Check the network, and whether the hub runs. If your shell uses a [proxy](#behind-a-proxy), check that it runs and reaches the hub. This computer tries again by itself, at least every minute. |
 | The certificate of the hub is not valid | Renew it, or correct the clock of this computer. |
 | The hub does not accept this computer any more | It was revoked. Get a new code and run `hub connect` again. |
+| The hub refuses a request for good, or what answers is not a hub for herdr-scrum | Check the address in the connection code, and whether the hub and herdr-scrum are up to date. If the hub no longer accepts this computer, get a new connection code and run `hub connect` again. This computer stops asking until `hub connect`, `hub status` or an update has helped. |
 | herdr-scrum or the hub is too old | Update the one that is named, then run `hub status`. |
 | The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
 | A message is not signed with the key of your machines | If the machine that is named was invited by an earlier first machine, revoke it and invite it again. If not, somebody has changed the message in the hub: find out who can get at it. |
@@ -1315,6 +1326,7 @@ starts them without the variables of your shell.
   boards](#share-a-board) up to a minute in each direction. The rest follows a minute later.
   If the live connection is asking the hub just then, the timer waits for that instead, but no
   longer than 10 seconds.
-- When only you can solve it, because the machine was revoked or a version is too old, this
-  computer stops asking and [tells you once](facilitator-and-notifications.md#notifications).
-  It goes on after `hub connect`, `hub status` or an update has helped.
+- When only you can solve it, because the machine was revoked, a version is too old, the hub
+  refuses the request for good or what answers is not a hub, this computer stops asking and
+  [tells you once](facilitator-and-notifications.md#notifications). It goes on after `hub
+  connect`, `hub status` or an update has helped.

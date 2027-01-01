@@ -188,7 +188,8 @@ pub enum Signal {
     Connected,
     /// There may be something to ask for.
     News,
-    /// There is no connection, and it will be tried again.
+    /// There is no connection. What is temporary is tried again; what is not, not until somebody
+    /// ends the listener or connects anew.
     Lost(HubError),
 }
 
@@ -236,12 +237,15 @@ fn listen(url: &HubUrl, token: &Secret, pace: Pace, tell: &Sender<Signal>, wante
         if let Some(connected) = connected {
             pauses.reset_after(connected.elapsed());
         }
+        if !error.is_temporary() {
+            // The protocol wants no other 4xx tried again. Wait until somebody ends this
+            // listener or connects anew.
+            let _ = tell.send(Signal::Lost(error));
+            let _ = wanted.recv();
+            return;
+        }
         // The rest may be repaired some day, but not within a second.
-        let pause = if error.is_temporary() {
-            pauses.next()
-        } else {
-            pace.longest_pause
-        };
+        let pause = pauses.next();
         if tell.send(Signal::Lost(error)).is_err()
             || wanted.recv_timeout(pause) != Err(RecvTimeoutError::Timeout)
         {
@@ -389,6 +393,18 @@ mod tests {
         // from hanging the test.
         assert_eq!(lost(&listener), HubError::TimedOut);
         connects();
+    }
+
+    #[test]
+    fn it_does_not_try_again_what_will_not_get_better() {
+        let hub = TestHub::start();
+        hub.fail(Some(Fault::Text(404, "<html>Not Found</html>")));
+        let listener = start(&hub, &hub.first_token("mac"), PACE);
+        assert!(matches!(lost(&listener), HubError::NotAHub(_)));
+        // The longest pause is far shorter than this, so a retry would have come.
+        let waited = Duration::from_millis(250);
+        assert_eq!(listener.wait(waited).expect("the thread runs"), None);
+        assert_eq!(hub.times(STREAM).len(), 1);
     }
 
     #[test]

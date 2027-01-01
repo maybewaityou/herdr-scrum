@@ -376,7 +376,7 @@ fn a_v20_database_upgrades_without_losing_content_or_changing_the_schema() {
     assert_eq!(title, "Sync item status between computers");
 
     // The fixture starts from the schema v0.3.0 migrates to, so the upgrade runs
-    // the same steps v21..v70 as a fresh database does for those versions. There
+    // the same steps v21..v71 as a fresh database does for those versions. There
     // are no intentional differences between the two resulting schemas.
     let fresh = Connection::open_in_memory().expect("fresh database");
     migrations::migrate(&fresh).expect("migrate fresh database");

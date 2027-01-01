@@ -15,7 +15,9 @@ use crate::domain::{Absence, Away, HubLink, HubStop, Machine};
 /// The connection as it was last recorded. `None` if there is none.
 pub(super) fn hub_link(conn: &Connection) -> Result<Option<HubLink>, StoreError> {
     let mut stmt = conn.prepare_cached(
-        "SELECT machine_id, name, can_invite, listed_at, stopped, stopped_protocol FROM hub",
+        "SELECT machine_id, name, can_invite, listed_at, stopped, stopped_protocol,
+                stopped_reason
+         FROM hub",
     )?;
     let link = stmt.query_row([], |row| {
         Ok(HubLink {
@@ -85,6 +87,11 @@ fn stop(row: &Row<'_>) -> rusqlite::Result<Option<HubStop>> {
         None => None,
         Some("revoked") => Some(HubStop::Revoked),
         Some("protocol") => Some(HubStop::Protocol(row.get("stopped_protocol")?)),
+        Some("unusable") => Some(HubStop::Unusable {
+            reason: row
+                .get::<_, Option<String>>("stopped_reason")?
+                .unwrap_or_default(),
+        }),
         Some(other) => {
             let error = format!("unknown reason {other}").into();
             return Err(rusqlite::Error::FromSqlConversionFailure(
@@ -215,7 +222,7 @@ impl Store {
         };
         tx.execute(
             "UPDATE hub SET name = ?2, can_invite = ?3, listed_at = ?4,
-                            stopped = NULL, stopped_protocol = NULL
+                            stopped = NULL, stopped_protocol = NULL, stopped_reason = NULL
              WHERE machine_id = ?1",
             params![machine_id, name, can_invite, rfc3339(now)],
         )?;
@@ -225,14 +232,16 @@ impl Store {
     }
 
     /// Record why the Hub is not asked any more by the Machine `machine_id`.
-    pub fn stop_hub(&mut self, machine_id: &str, stop: HubStop) -> Result<(), StoreError> {
-        let (kind, protocol) = match stop {
-            HubStop::Revoked => ("revoked", None),
-            HubStop::Protocol(version) => ("protocol", Some(version)),
+    pub fn stop_hub(&mut self, machine_id: &str, stop: &HubStop) -> Result<(), StoreError> {
+        let (kind, protocol, reason) = match stop {
+            HubStop::Revoked => ("revoked", None, None),
+            HubStop::Protocol(version) => ("protocol", Some(version), None),
+            HubStop::Unusable { reason } => ("unusable", None, Some(reason.as_str())),
         };
         self.conn.execute(
-            "UPDATE hub SET stopped = ?2, stopped_protocol = ?3 WHERE machine_id = ?1",
-            params![machine_id, kind, protocol],
+            "UPDATE hub SET stopped = ?2, stopped_protocol = ?3, stopped_reason = ?4
+             WHERE machine_id = ?1",
+            params![machine_id, kind, protocol, reason],
         )?;
         Ok(())
     }
@@ -295,8 +304,14 @@ mod tests {
         assert_eq!(link.machines, [both[1].clone(), both[0].clone()]);
         assert!(link.is_current(Timestamp::now()));
 
-        for stop in [HubStop::Revoked, HubStop::Protocol(1)] {
-            store.stop_hub("m_mini", stop).expect("stop");
+        for stop in [
+            HubStop::Revoked,
+            HubStop::Protocol(1),
+            HubStop::Unusable {
+                reason: "the hub refused: no (UNAUTHORIZED)".to_string(),
+            },
+        ] {
+            store.stop_hub("m_mini", &stop).expect("stop");
             let link = store.hub().expect("hub").expect("a connection");
             assert_eq!(link.stopped, Some(stop));
             assert_eq!(link.machines.len(), 2, "it keeps what it knows");
@@ -352,7 +367,7 @@ mod tests {
         assert!(!record(&both[1..]));
         // This is over now.
         let mut stopped = Store::open(&path).expect("store");
-        stopped.stop_hub("m_mini", HubStop::Revoked).expect("stop");
+        stopped.stop_hub("m_mini", &HubStop::Revoked).expect("stop");
         assert!(record(&both[1..]));
         assert_eq!(board.hub().unwrap().unwrap().stopped, None);
     }
@@ -451,7 +466,7 @@ mod tests {
         store
             .connect_hub("m_mini", "mini", false, &now)
             .expect("connect");
-        store.stop_hub("m_old", HubStop::Revoked).expect("stop");
+        store.stop_hub("m_old", &HubStop::Revoked).expect("stop");
         let recorded = store.record_hub_contact("m_old", "old", true, &late);
         assert!(!recorded.expect("another connection"));
         let link = store.hub().expect("hub").expect("a connection");

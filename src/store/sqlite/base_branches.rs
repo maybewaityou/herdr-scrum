@@ -181,14 +181,14 @@ impl Store {
     }
 
     /// Write a message that says where `branch` is, in place of the last one to the same
-    /// Machine, which has said that it has the commits `built_on`.
+    /// Machine, which has said that it has the commits `built_on`. Returns its id.
     pub fn send_base(
         &mut self,
         message: &NewMessage<'_>,
         branch: &str,
         commit: &str,
         built_on: &[String],
-    ) -> Result<(), StoreError> {
+    ) -> Result<String, StoreError> {
         let tx = self.write_tx()?;
         // The Hub may not have got that one yet.
         tx.execute(
@@ -212,7 +212,23 @@ impl Store {
             ],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(id)
+    }
+
+    /// Why the last message about the Base Branch to `machine_id` was refused, if it was.
+    pub fn refused_base_problem(
+        &self,
+        hub_board_id: &str,
+        machine_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT o.problem FROM sent_base s
+             JOIN outgoing_message o ON o.id = s.message_id
+             WHERE s.hub_board_id = ?1 AND s.machine_id = ?2 AND o.refused = 1",
+        )?;
+        Ok(stmt
+            .query_row([hub_board_id, machine_id], |row| row.get(0))
+            .optional()?)
     }
 }
 

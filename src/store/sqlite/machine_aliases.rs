@@ -104,14 +104,22 @@ mod tests {
 
     /// Also the copy that a Main Machine with an older version has made.
     #[test]
-    fn a_database_of_version_69_keeps_everything_and_has_no_aliases() {
+    fn an_older_database_keeps_everything_and_has_no_aliases() {
+        for version in [69, 70] {
+            upgrade_from(version);
+        }
+    }
+
+    fn upgrade_from(version: i64) {
         let mut store = store();
         connect_to_sample_hub(&mut store);
         let board = board_with_everything(&mut store, "demo");
         let before = contents(&store);
         store
             .conn
-            .execute_batch("DROP TABLE machine_alias; PRAGMA user_version = 69;")
+            .execute_batch(&format!(
+                "DROP TABLE machine_alias; PRAGMA user_version = {version};"
+            ))
             .expect("as before");
         assert_eq!(in_a_copy(&store, &board), aliases(&[]));
 
