@@ -19,7 +19,7 @@ use super::turns::mark_own;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
     EntryVerdict, EventKind, FollowUp, FollowUpSource, Item, ItemReview, Message, ReviewState,
-    ReviewVerdict, Shortage, ShownItem, Status, event_note,
+    ReviewVerdict, Shortage, ShownItem, Status, event_note, review_settle_grace,
 };
 
 const REVIEW_COLUMNS: &str = "id, item_id, reviewer_agent, agent_kind, instead_of_json, \
@@ -87,10 +87,6 @@ pub struct ReviewOutcome {
     /// All that there are on the item.
     pub follow_ups: Vec<FollowUp>,
 }
-
-/// A reviewer that has not checked in yet is protected from the stale-review
-/// reaper for the same settle window used by agent sync.
-pub const REVIEW_SETTLE_GRACE_SECS: i64 = 20;
 
 /// End the item's Review visit: cancel open review, finalize and check rounds, which
 /// takes the item out of the Merge Queue,
@@ -653,7 +649,7 @@ impl Store {
             let fresh = review
                 .requested_at
                 .parse::<Timestamp>()
-                .map(|at| now.duration_since(at).as_secs() < REVIEW_SETTLE_GRACE_SECS)
+                .map(|at| now.duration_since(at) < review_settle_grace())
                 .unwrap_or(true);
             if fresh {
                 continue;
@@ -1046,6 +1042,18 @@ mod tests {
         let board = board(&mut store);
         let item = item_in_review(&mut store, board.id, "gone reviewer");
         start_test_review(&mut store, board.id, &item.key);
+
+        // Within the settle grace the round is left alone.
+        let fresh = store
+            .abort_stale_reviews(board.id, &[])
+            .expect("abort fresh");
+        assert!(fresh.is_empty());
+        assert!(
+            store
+                .current_review(item.id)
+                .unwrap()
+                .is_some_and(|r| r.is_pending())
+        );
 
         // Backdate the request so the settle grace has elapsed.
         store

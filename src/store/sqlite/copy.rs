@@ -199,7 +199,7 @@ mod tests {
 
     use std::path::Path;
 
-    use crate::domain::COPY_INTERVAL;
+    use crate::domain::shared_board::COPY_INTERVAL;
     use crate::store::sqlite::delete_board::tests::{OF_NO_BOARD, board_with_everything, contents};
     use crate::store::sqlite::test_support::*;
 

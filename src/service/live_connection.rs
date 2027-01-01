@@ -283,19 +283,22 @@ pub(super) fn run_with_minute(
     run_at(store, config, is_replaced, say, pace)
 }
 
-/// The pace of the real process. Integration tests make the minute long, so that only the
-/// Hub's events bring a step about: a change that waited for the next minute does not show
-/// in time then, however long the computer takes for the work itself. Only a debug build
-/// reads that setting.
+/// The pace of the real process. Integration tests make the minute long with
+/// `HERDR_SCRUM_TEST_MINUTE_MS`, so that only the Hub's events bring a step about: a change that
+/// waited for the next minute does not show in time then, however long the computer takes for the
+/// work itself. They also make the least time between two steps and the look for a wake shorter
+/// with [`LIVE_MS`], so that a step that follows another comes at once. Only a debug build reads
+/// these settings.
 fn pace() -> Pace {
-    let minute = std::env::var("HERDR_SCRUM_TEST_MINUTE_MS").ok();
-    let minute = minute.filter(|_| cfg!(debug_assertions));
-    let minute = minute.and_then(|ms| ms.parse().ok());
-    minute.map_or(Pace::REAL, |ms| Pace {
-        minute: Duration::from_millis(ms),
+    Pace {
+        minute: crate::domain::test_setting("HERDR_SCRUM_TEST_MINUTE_MS", Pace::REAL.minute),
+        least: crate::domain::test_setting(LIVE_MS, Pace::REAL.least),
+        wake: crate::domain::test_setting(LIVE_MS, Pace::REAL.wake),
         ..Pace::REAL
-    })
+    }
 }
+
+const LIVE_MS: &str = "HERDR_SCRUM_TEST_LIVE_MS";
 
 fn keep_connected(
     store: &mut Store,

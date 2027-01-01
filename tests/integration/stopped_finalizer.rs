@@ -250,8 +250,9 @@ fn a_finalizer_that_exits_after_it_stopped_is_not_announced_again() {
 fn the_hook_waits_for_a_finalizer_that_stopped_at_once() {
     let board = accepted(BY_HUMAN);
     finalizer_is(&board, "done");
-    // Two seconds before the board believes it. No other event will come.
-    board.age("item_finalize", "briefed_at", 18);
+    // Two seconds before the board believes it, with the long grace of the test. No other event
+    // will come.
+    board.age("item_finalize", "briefed_at", 28);
     let event = serde_json::json!({
         "event": "pane_agent_status_changed",
         "data": { "pane_id": pane(&board), "agent_status": "done" },

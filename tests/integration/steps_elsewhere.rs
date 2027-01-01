@@ -211,6 +211,7 @@ fn steps_and_checks_of_an_agent_elsewhere_are_shown_as_if_it_was_here() {
 fn steps_do_not_pile_up_while_the_hub_cannot_be_reached() {
     let machines = Machines::new(1, "");
     let Machines { hub, mac, mini, .. } = &machines;
+    list_agent(&mini.path("herdr.log"), AGENT, PANE, "working");
     machines.agent_reports("0/5");
     machines.pass_on();
     hub.fail(Some(Fault::Disconnect));

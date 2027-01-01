@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -28,10 +29,36 @@ const HIGHLIGHT: SignedDuration = SignedDuration::from_secs(1);
 /// With more cards on their way, nobody could follow them.
 const MOST_AT_ONCE: usize = 3;
 
+/// The divisor of the times above in this build. Tests of a debug build make the animations
+/// faster with [`TEST_DIVISOR`], so that a test that waits for a light or a glide does not wait
+/// seconds; a release build ignores the setting.
+const TEST_DIVISOR: &str = "HERDR_SCRUM_TEST_ANIMATION_DIVISOR";
+
+fn scaled(usual: SignedDuration) -> SignedDuration {
+    static DIVISOR: LazyLock<i64> = LazyLock::new(|| {
+        let value = std::env::var(TEST_DIVISOR).ok();
+        divisor_of(value.as_deref(), cfg!(debug_assertions))
+    });
+    SignedDuration::from_nanos((usual.as_nanos() / i128::from(*DIVISOR)) as i64)
+}
+
+fn divisor_of(value: Option<&str>, in_tests: bool) -> i64 {
+    let div = value.filter(|_| in_tests);
+    let div = div.and_then(|it| it.parse::<i64>().ok());
+    div.filter(|div| *div > 1).unwrap_or(1)
+}
+
+#[cfg(test)]
+fn scaled_of(usual: SignedDuration, value: Option<&str>, in_tests: bool) -> SignedDuration {
+    let div = i128::from(divisor_of(value, in_tests));
+    SignedDuration::from_nanos((usual.as_nanos() / div) as i64)
+}
+
 /// The number of the frame that shows the light at `now`. It only depends on the clock, so that
 /// all bars are at the same one.
 fn light_frame(now: Timestamp) -> i128 {
-    now.as_nanosecond().div_euclid(LIGHT_FRAME.as_nanos())
+    now.as_nanosecond()
+        .div_euclid(scaled(LIGHT_FRAME).as_nanos())
 }
 
 /// How far the light on the progress bars has come on its way at `now`, from 0 to 1.
@@ -99,12 +126,13 @@ struct Glide {
 impl Glide {
     /// Where the card is on its way to `to`. `None` if it is there by now.
     fn spot(&self, to: Spot, now: Timestamp) -> Option<Spot> {
+        let glide = scaled(GLIDE);
         let passed = now.duration_since(self.started);
         // The clock may have been set back.
-        if passed >= GLIDE || passed.is_negative() {
+        if passed >= glide || passed.is_negative() {
             return None;
         }
-        let time = passed.as_secs_f64() / GLIDE.as_secs_f64();
+        let time = passed.as_secs_f64() / glide.as_secs_f64();
         let way = time * time * (3.0 - 2.0 * time);
         let between = |from: f64, to: f64| from + (to - from) * way;
         let from = self.from;
@@ -144,9 +172,11 @@ impl Motion {
 
     /// Whether a frame at `now` differs from the one at `before`.
     pub(super) fn goes_on(&self, before: Timestamp, now: Timestamp) -> bool {
+        let frame_len = scaled(FRAME);
+        let glide_len = scaled(GLIDE);
         let frame = |glide: &Glide, at: Timestamp| {
-            let passed = at.duration_since(glide.started).min(GLIDE);
-            passed.as_millis().div_euclid(FRAME.as_millis())
+            let passed = at.duration_since(glide.started).min(glide_len);
+            passed.as_millis().div_euclid(frame_len.as_millis())
         };
         let mut glides = self.glides.iter();
         let mut landed = self.landed.values();
@@ -157,15 +187,17 @@ impl Motion {
 
     /// How long it takes from `now` to the next frame that differs. `None` if nothing moves.
     fn next_frame(&self, now: Timestamp) -> Option<Duration> {
+        let frame_len = scaled(FRAME);
+        let light_len = scaled(LIGHT_FRAME);
         let glides = self.glides.iter().map(|glide| {
             let passed = now.duration_since(glide.started).as_micros();
-            let frame = FRAME.as_micros();
+            let frame = frame_len.as_micros();
             SignedDuration::from_micros((frame - passed.rem_euclid(frame)) as i64)
         });
         let landed = self.landed.values().map(|until| until.duration_since(now));
         let light = self.light_has_frames().then(|| {
-            let passed = now.as_nanosecond().rem_euclid(LIGHT_FRAME.as_nanos());
-            LIGHT_FRAME - SignedDuration::from_nanos(passed as i64)
+            let passed = now.as_nanosecond().rem_euclid(light_len.as_nanos());
+            light_len - SignedDuration::from_nanos(passed as i64)
         });
         let next = glides.chain(landed).chain(light).min()?;
         Some(Duration::try_from(next).unwrap_or_default())
@@ -204,7 +236,7 @@ impl Motion {
                 Some(at) => self.glides[at] = next,
                 None if self.glides.len() < MOST_AT_ONCE => self.glides.push(next),
                 None => {
-                    self.landed.insert(item_id, now + HIGHLIGHT);
+                    self.landed.insert(item_id, now + scaled(HIGHLIGHT));
                 }
             }
         }
@@ -213,7 +245,7 @@ impl Motion {
         self.glides.retain(|glide| {
             let to = shown.end(&scene, shown.places[&glide.item_id], glide.from);
             let Some(spot) = glide.spot(to, now) else {
-                let until = glide.started + GLIDE + HIGHLIGHT;
+                let until = glide.started + scaled(GLIDE) + scaled(HIGHLIGHT);
                 self.landed.insert(glide.item_id, until);
                 return false;
             };
@@ -225,10 +257,11 @@ impl Motion {
             });
             true
         });
+        let highlight = scaled(HIGHLIGHT);
         self.landed.retain(|item_id, until| {
             let left = until.duration_since(now);
             let is_there = shown.places.contains_key(item_id);
-            is_there && left.is_positive() && left <= HIGHLIGHT
+            is_there && left.is_positive() && left <= highlight
         });
         self.last = Some((scene, shown));
         gliding
@@ -363,5 +396,30 @@ impl BoardView {
     /// because nothing else knows which cards are on the screen.
     pub fn follow_light(&self, is_shown: bool) {
         self.motion.borrow_mut().has_light = is_shown;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_debug_build_speeds_the_animations_of_tests() {
+        assert_eq!(
+            scaled_of(GLIDE, Some("10"), true),
+            SignedDuration::from_millis(45)
+        );
+        assert_eq!(
+            scaled_of(HIGHLIGHT, Some("10"), true),
+            SignedDuration::from_millis(100)
+        );
+        assert_eq!(scaled_of(GLIDE, Some("10"), false), GLIDE);
+        assert_eq!(scaled_of(LIGHT_FRAME, None, true), LIGHT_FRAME);
+        assert_eq!(divisor_of(Some("1"), true), 1);
+        assert_eq!(divisor_of(Some("soon"), true), 1);
+        assert_eq!(GLIDE, SignedDuration::from_millis(450));
+        assert_eq!(FRAME, SignedDuration::from_millis(25));
+        assert_eq!(LIGHT_FRAME, SignedDuration::from_millis(100));
+        assert_eq!(HIGHLIGHT, SignedDuration::from_secs(1));
     }
 }

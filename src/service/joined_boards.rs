@@ -56,6 +56,13 @@ const GO_ON: Duration = Duration::from_secs(1);
 /// How often to look for the first copy.
 const POLL: Duration = Duration::from_secs(1);
 
+/// How often to look for the first copy in this build. Tests of a debug build can look more often
+/// with `HERDR_SCRUM_TEST_POLL_MS`, so that joining does not wait out a whole second; a release
+/// build ignores the setting.
+fn poll() -> Duration {
+    crate::domain::test_setting("HERDR_SCRUM_TEST_POLL_MS", POLL)
+}
+
 /// No board comes near this. It only keeps a damaged file from filling the memory.
 const LARGEST_COPY: usize = 1024 * 1024 * 1024;
 
@@ -837,13 +844,13 @@ pub fn first_copy(
             return Ok(Some(here.made_at));
         }
         let trouble = files.trouble();
-        if !may_come || Instant::now() + POLL >= deadline {
+        if !may_come || Instant::now() + poll() >= deadline {
             return trouble.map_or(Ok(None), |trouble| Err(trouble.into()));
         }
         if let Some(waits) = waits.take() {
             waits();
         }
-        thread::sleep(POLL);
+        thread::sleep(poll());
     }
 }
 
