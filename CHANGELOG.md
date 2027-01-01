@@ -102,6 +102,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Facilitator's reminder that no sprint is active names the key that `[keys]`
+  binds to `planner` instead of always `G`, and gives only `herdr-scrum sprint
+  start` when `planner` has no key.
 - `report flow` and the Flow window now keep a row for each machine even when one machine's alias
   is the name of another machine, instead of joining the two into one row.
 - The Flow window wraps lines that are wider than its frame, so in a narrow window the longest

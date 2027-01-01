@@ -26,6 +26,7 @@ pub mod focus_request;
 pub mod follow_up;
 pub mod item;
 pub mod joined_board;
+pub mod keys;
 pub mod machine;
 pub mod machine_choice;
 pub mod machine_color;
@@ -85,6 +86,7 @@ pub use focus_request::{
 pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem, ShownItem, is_valid_item_key};
 pub use joined_board::JoinedBoard;
+pub use keys::{KeyAction, Keymap};
 pub use machine::{
     AliasProblem, HubLink, HubStop, MAX_ALIAS_WIDTH, Machine, Presence, guard_own_alias,
     machine_alias, machine_display_name, machine_name, valid_aliases,

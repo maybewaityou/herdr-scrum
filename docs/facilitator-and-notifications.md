@@ -85,7 +85,9 @@ desktop notifications about its items.
   until its Sprint Review (`sprint review`) and Retrospective (`retro write`)
   are held; a cancelled sprint only needs the Retro. These reminders stop when
   the next sprint starts and never block starting it. Without an active sprint
-  the board is reminded once a day. Reminders that need no active sprint only
+  the board is reminded once a day, naming the key bound to `planner` under
+  `[keys]` for planning the next one, or only `herdr-scrum sprint start` when
+  it has no key. Reminders that need no active sprint only
   go to boards with item activity in the last 7 days.
 
 Writing the document of a Sprint Review or Retrospective, in the CLI or the TUI,
