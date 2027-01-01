@@ -1316,7 +1316,10 @@ that is In Progress or in Review. `--json` prints `{"key", "passed", "commit",
   how to run all of them with `--all`. A check that did not run has no result: it counts
   neither as passed nor as failed, `item show`, `item show --json` (`check_passed: null`) and
   the details show it as `[ ]`. `not_run` lists the checks that did not run, each with `text`
-  and `command`.
+  and `command`. The total on the last line of the output and the total in the item's history
+  count them as well, and the history note ends with `; not run: N`, such as `2/6 DoD checks
+  passed on 1a2b3c4; failed: clippy; not run: 3`. A run in which every check ran reads as
+  before.
 - `--all` runs every check even after one fails, so that one run shows every failure. The
   checks of Automatic Review (`item check <key> --round ID`) and those that accepting an item
   still does always run every check, so that the item goes back to its agent with all reasons

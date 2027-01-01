@@ -1149,6 +1149,16 @@ translations! {
         "{}/{} DoD checks passed on {}; failed: {}" => {
             "完成定义的校验通过 {}/{}，提交 {}；未通过：{}"
         }
+        "{}/{} DoD checks passed; failed: {}; not run: {}" => {
+            "完成定义的校验通过 {}/{}；未通过：{}；{} 条没有运行"
+        }
+        "{}/{} DoD checks passed on {}; failed: {}; not run: {}" => {
+            "完成定义的校验通过 {}/{}，提交 {}；未通过：{}；{} 条没有运行"
+        }
+        "{}/{} DoD checks passed; not run: {}" => "完成定义的校验通过 {}/{}；{} 条没有运行",
+        "{}/{} DoD checks passed on {}; not run: {}" => {
+            "完成定义的校验通过 {}/{}，提交 {}；{} 条没有运行"
+        }
         // Standup, Sprint Review and Retrospective
         "Yesterday" => "昨天",
         "Today" => "今天",

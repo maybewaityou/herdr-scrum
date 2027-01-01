@@ -22,6 +22,13 @@ pub const CHECKED: &str = "{}/{} DoD checks passed";
 pub const CHECKED_WITH_FAILURES: &str = "{}/{} DoD checks passed; failed: {}";
 pub const CHECKED_COMMIT: &str = "{}/{} DoD checks passed on {}";
 pub const CHECKED_COMMIT_WITH_FAILURES: &str = "{}/{} DoD checks passed on {}; failed: {}";
+/// The same when the run stopped at a failure: how many checks did not run.
+pub const CHECKED_WITH_FAILURES_NOT_RUN: &str = "{}/{} DoD checks passed; failed: {}; not run: {}";
+pub const CHECKED_COMMIT_WITH_FAILURES_NOT_RUN: &str =
+    "{}/{} DoD checks passed on {}; failed: {}; not run: {}";
+/// The same when no check failed, but some did not run.
+pub const CHECKED_NOT_RUN: &str = "{}/{} DoD checks passed; not run: {}";
+pub const CHECKED_COMMIT_NOT_RUN: &str = "{}/{} DoD checks passed on {}; not run: {}";
 pub const QUEUED: &str = "{} ahead";
 pub const UNQUEUED: &str = "taken out of the Merge Queue";
 pub const UNQUEUED_BY_HUMAN: &str = "a human went on with it before its turn";
@@ -264,9 +271,13 @@ impl EventKind {
                 vec![Assignment::Finalize.waiting(), ItemFinalize::NOT_STARTED]
             }
             Self::DodChecked => vec![
+                CHECKED_COMMIT_WITH_FAILURES_NOT_RUN,
                 CHECKED_COMMIT_WITH_FAILURES,
+                CHECKED_COMMIT_NOT_RUN,
                 CHECKED_COMMIT,
+                CHECKED_WITH_FAILURES_NOT_RUN,
                 CHECKED_WITH_FAILURES,
+                CHECKED_NOT_RUN,
                 CHECKED,
             ],
             Self::DodCheckInterrupted => vec![
@@ -321,6 +332,56 @@ impl EventKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_says_which_checks_did_not_run_after_a_failure() {
+        for (note, template, expected) in [
+            (
+                "2/6 DoD checks passed on 1a2b3c4; failed: clippy; not run: 3",
+                CHECKED_COMMIT_WITH_FAILURES_NOT_RUN,
+                vec!["2", "6", "1a2b3c4", "clippy", "3"],
+            ),
+            (
+                "0/4 DoD checks passed; failed: lint; not run: 3",
+                CHECKED_WITH_FAILURES_NOT_RUN,
+                vec!["0", "4", "lint", "3"],
+            ),
+            (
+                "0/4 DoD checks passed on 1a2b3c4; not run: 3",
+                CHECKED_COMMIT_NOT_RUN,
+                vec!["0", "4", "1a2b3c4", "3"],
+            ),
+            (
+                "0/4 DoD checks passed; not run: 3",
+                CHECKED_NOT_RUN,
+                vec!["0", "4", "3"],
+            ),
+            // A run in which every check ran reads as it did before, and so does an old note.
+            (
+                "2/2 DoD checks passed on 1a2b3c4",
+                CHECKED_COMMIT,
+                vec!["2", "2", "1a2b3c4"],
+            ),
+            (
+                "2/3 DoD checks passed on 1a2b3c4; failed: clippy",
+                CHECKED_COMMIT_WITH_FAILURES,
+                vec!["2", "3", "1a2b3c4", "clippy"],
+            ),
+            ("1/2 DoD checks passed", CHECKED, vec!["1", "2"]),
+            (
+                "1/2 DoD checks passed; failed: clippy",
+                CHECKED_WITH_FAILURES,
+                vec!["1", "2", "clippy"],
+            ),
+        ] {
+            let values = expected
+                .into_iter()
+                .map(|value| Value::Text(value.to_string()))
+                .collect();
+            let read = EventKind::DodChecked.read_note(note);
+            assert_eq!(read, Some(Message::parts(template, values)), "{note}");
+        }
+    }
 
     #[test]
     fn every_note_is_read_by_the_template_that_it_was_made_of() {

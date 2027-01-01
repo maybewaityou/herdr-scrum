@@ -171,6 +171,10 @@ fn what_passed_before_the_report_does_not_run_again() {
     let output = succeeded(output);
     let passed = format!("2/2 DoD checks passed on commit {}", &commit[..7]);
     assert!(output.contains(&passed), "{output}");
+    assert_eq!(
+        latest_check_note(&board),
+        format!("2/2 DoD checks passed on {}", &commit[..7])
+    );
     let shown = board.show();
     assert_eq!(shown["item"]["status"], "in_progress");
     assert_eq!(shown["check_round"]["state"], "passed");
@@ -641,6 +645,30 @@ items = [
 ]
 "#;
 
+/// Four checks; the first fails until `ok` exists.
+const FOUR_CHECKS: &str = r#"
+[dod]
+items = [
+  { text = "lint clean", check = "echo lint >> ../ran; echo 'the cause' >&2; test -f ok" },
+  { text = "tests pass", check = "echo test >> ../ran" },
+  { text = "build", check = "echo build >> ../ran" },
+  { text = "docs build", check = "echo docs >> ../ran" },
+]
+"#;
+
+/// The note of the latest `dod_checked` event of S-1.
+fn latest_check_note(board: &Board) -> String {
+    let shown = board.show();
+    let events = shown["events"].as_array().expect("events");
+    events
+        .iter()
+        .rev()
+        .find(|event| event["kind"] == "dod_checked")
+        .and_then(|event| event["note"].as_str())
+        .expect("the note of the run")
+        .to_string()
+}
+
 /// Two checks that fail, and a manual entry.
 const BOTH_FAIL: &str = r#"
 [dod]
@@ -717,6 +745,42 @@ fn a_failed_check_stops_the_rest_until_all_are_asked_for() {
 }
 
 #[test]
+fn the_history_counts_the_checks_that_did_not_run() {
+    let board = Board::new(&format!("{AUTO}{FOUR_CHECKS}"));
+    let commit = board.commit("work");
+    let short = &commit[..7];
+    let output = board.run(&["item", "check", "S-1"]);
+    assert!(!output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert_eq!(board.ran(), "lint", "the rest did not run");
+    let last = stdout
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .expect("a summary");
+    assert_eq!(
+        last,
+        format!("S-1: 0/4 DoD checks passed on commit {short}")
+    );
+    let note = latest_check_note(&board);
+    assert_eq!(
+        note,
+        format!("0/4 DoD checks passed on {short}; failed: lint clean; not run: 3")
+    );
+    let total = |text: &str| {
+        text.split_whitespace()
+            .find(|word| word.contains('/'))
+            .expect("a total")
+            .to_string()
+    };
+    assert_eq!(
+        total(last),
+        total(&note),
+        "the command line and the history count the same: {last} / {note}"
+    );
+}
+
+#[test]
 fn json_lists_the_checks_that_did_not_run() {
     let board = Board::new(FIRST_FAILS);
     let output = board.run(&["item", "check", "S-1", "--json"]);
@@ -760,6 +824,15 @@ fn all_runs_every_check_even_after_a_failure_and_a_new_commit_runs_them_again() 
     assert_eq!(shown["dod"]["entries"][1]["check_passed"], true);
     assert_eq!(shown["dod"]["entries"][2]["check_passed"], true);
     assert!(shown["dod"]["entries"][3]["check_passed"].is_null());
+    let run_commit = shown["check_round"]["commit"].as_str().expect("commit");
+    assert_eq!(
+        latest_check_note(&board),
+        format!(
+            "2/3 DoD checks passed on {}; failed: lint clean",
+            &run_commit[..7]
+        ),
+        "a run with --all reads as before"
+    );
 
     // After a fix, the new commit runs all checks again, and once they have passed the
     // report does not run them a second time.
@@ -769,6 +842,10 @@ fn all_runs_every_check_even_after_a_failure_and_a_new_commit_runs_them_again() 
     assert!(
         stdout.contains(&format!("3/3 DoD checks passed on commit {}", &commit[..7])),
         "{stdout}"
+    );
+    assert_eq!(
+        latest_check_note(&board),
+        format!("3/3 DoD checks passed on {}", &commit[..7])
     );
     assert_eq!(board.ran(), "lint test build lint test build");
     let written = board.report();

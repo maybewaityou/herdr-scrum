@@ -616,7 +616,7 @@ fn run(
     let Some(outcome) = checks.run(out, &mut wanted, on_failure) else {
         return Ok(None);
     };
-    let recorded = store.finish_check(round, &outcome.results)?;
+    let recorded = store.finish_check(round, &outcome.results, outcome.not_run.len())?;
     steps_back::wake(store, round.item_id);
     Ok(recorded.then_some(outcome))
 }

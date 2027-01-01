@@ -692,8 +692,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   did not run and the one that stopped them, and gives the `--all` command. A check that did
   not run has no result: it counts neither as passed nor as failed; `item show`, `item show
   --json` (`check_passed: null`) and the details show it as `[ ]`. `item check --json` lists
-  them in `not_run`. Automatic Review's checks and those of accepting an item still run every
-  check, so that the item goes back to its agent with all failures at once. The task brief
+  them in `not_run`. The total on the last line of the output and the one in the item's history
+  count them as well, and the history note ends with `; not run: N` (`3 条没有运行` in Chinese),
+  such as `2/6 DoD checks passed on 1a2b3c4; failed: clippy; not run: 3`; a run in which every
+  check ran reads as before. Automatic Review's checks and those of accepting an item still run
+  every check, so that the item goes back to its agent with all failures at once. The task brief
   says that `item check` stops at the first failure.
 - The tests of a debug build no longer wait out fixed times that they do not check: the
   settle grace of agents, Reviewers and Finalizers, the interval between two copies of a

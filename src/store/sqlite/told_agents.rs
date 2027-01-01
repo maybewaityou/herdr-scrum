@@ -797,7 +797,7 @@ mod tests {
         assert_eq!(told(&store, &dispatch), expected);
 
         settle(&store);
-        store.finish_check(&round, &[]).expect("finish");
+        store.finish_check(&round, &[], 0).expect("finish");
         assert!(!sync(&mut store, &board, Some("idle")));
         let ended = "UPDATE item_check SET finished_at = '2026-12-01T00:00:00Z'";
         store.conn.execute(ended, []).expect("age");
