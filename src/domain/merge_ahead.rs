@@ -1,3 +1,5 @@
+//! How far the next item of the Merge Queue is Prepared Ahead (ADR 0003).
+
 use serde::{Deserialize, Serialize};
 
 use super::Message;

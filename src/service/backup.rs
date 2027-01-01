@@ -1,3 +1,6 @@
+//! Writing backups of a board, on request and by itself from time to time, and deleting the old
+//! ones.
+
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};

@@ -54,7 +54,7 @@ pub(super) mod tab;
 
 use self::tab::Alive;
 
-pub use self::checks::{CheckRun, check_item};
+pub use self::checks::{CheckRequest, CheckRun, check_item};
 pub(super) use self::checks::{end_abandoned, forget_runner, is_running, running_place};
 
 /// What Automatic Review did for an item.

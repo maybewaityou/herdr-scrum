@@ -100,7 +100,7 @@ mod tests {
     use super::*;
     use crate::domain::{ProgressBar, Status, Steps};
     use crate::process;
-    use crate::service::auto_review::{CheckRun, check_item};
+    use crate::service::auto_review::{CheckRequest, CheckRun, check_item};
     use crate::service::joined_boards::tests::Joining;
     use crate::store::dispatched_to_mini;
 
@@ -207,7 +207,16 @@ mod tests {
         let check = |app: &mut App| {
             let (board, config) = (app.board.clone(), app.config.clone());
             let mut out = Vec::new();
-            let checked = check_item(&mut app.store, &board, &config, "S-1", None, None, &mut out);
+            let request = CheckRequest::ByHand { all: false };
+            let checked = check_item(
+                &mut app.store,
+                &board,
+                &config,
+                "S-1",
+                request,
+                None,
+                &mut out,
+            );
             assert!(matches!(checked.expect("check"), CheckRun::Finished { .. }));
         };
         check(&mut app);

@@ -75,7 +75,7 @@ hub: https://hub.example.com
 ```
 
 - 同步服务两分半钟没有收到一台机器的消息,就认为它离线。它上面的 Agent 可能还在工作。
-- 在线但没有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)的机器,每分钟才询问一次同步服务。所以它最多晚一分钟显示变化,你在那里启动的工作项也开始得晚一些。这种情况持续两分钟以后,`hub status`、`doctor` 和看板上的 `M` 会说明。更新插件时连接会断开十几秒,这不会提示。在那台机器上运行 `herdr-scrum watch install`;之后仍然晚的话,那里的 `watch status` 会说明原因。旧版本的同步服务不知道谁有实时连接,这时什么都不提示。
+- 在线但没有[实时连接](facilitator-and-notifications.zh-CN.md#实时连接)的机器,每分钟才询问一次同步服务。所以它最多晚一分钟显示变化,你在那里启动的工作项也开始得晚一些。这种情况持续两分钟以后,`hub status`、`doctor` 和看板上的 `M` 会说明。这两分钟是看的那台电脑自己数的,从它第一次听说这台机器没有实时连接时算起;距离上一次询问超过两分半钟,就要重新数。所以,既没有后台定时任务、也没有实时连接、只是偶尔运行一次 `hub status` 的电脑,在 `hub status` 和 `doctor` 里永远看不到这条提示,看板上的 `M` 也只在它上一次询问以后的两分钟到两分半钟之间显示。要看得到,在这台电脑上运行 `herdr-scrum watch install`,或者让看板开着,并至少每两分半钟运行一次 `hub status` 或 `doctor`。更新插件时连接会断开十几秒,这不会提示。在那台机器上运行 `herdr-scrum watch install`;之后仍然晚的话,那里的 `watch status` 会说明原因。旧版本的同步服务不知道谁有实时连接,这时什么都不提示。
 - `hub status` 当场询问同步服务。看板显示的是这台电脑最近一次得到的结果:有实时连接时最多晚几秒,只有后台定时任务时最多晚一分钟。超过两分半钟没有新结果时,显示`未知`。
 - `live connection` 一行说明这台电脑从什么时候起连着(`on`)或断开(`down`),或者没有程序在保持连接(`off`)。它下面一行是最近一次出的问题,这个问题可能已经过去。
 - `messages` 一行说明这台电脑的[消息](#机器之间的消息)是否都已交给同步服务。
@@ -306,7 +306,7 @@ git update-index --no-assume-unchanged config.local
           main is 1 commit behind and stays as it is: /Users/me/demo has uncommitted changes; what has arrived is at hub/main
 ```
 
-这里的原因也只有一行,`--json` 里也一样,即使 Git 返回的错误有好几行。
+这里的原因也只有一行,`--json` 里也一样,即使 Git 返回的错误有好几行,或者文件名里有换行。
 
 - 是哪个分支,由主机的设置决定。没有设置 `base_branch` 时,就是主检出当前所在的分支;如果你会在主检出里切换分支,最好设置它。
 - 提交只从主机送往其他机器。你在其他机器的这个分支上做的提交,会留在那里。
@@ -324,7 +324,7 @@ git update-index --no-assume-unchanged config.local
 - **你在 Git 里的姓名和邮箱**,即 `git config --global user.name` 和 `user.email`。没有它们,Agent 在那里就无法提交,或者会用不属于你的名字提交。
 - **Agent**,已经安装并登录。请自己先在那里启动一次,有些 Agent 第一次会问一些问题。
 - **开着的 Herdr**,而且是你运行 `herdr-scrum watch install` 时所在的那个会话。不管还开着哪些会话,Agent 都在这个会话里启动。
-- **它自己的 [`[agent_args]`](working-with-agents.zh-CN.md#agent-类型与参数)。** 主机的参数从不发送。没有跳过确认的参数时,Agent 遇到第一个问题就会停下,等人到那台电脑前答复。
+- **它自己的 [`[agent_args]` 和 `[extra_agent_args]`](working-with-agents.zh-CN.md#agent-类型与参数)。** 主机的参数从不发送。没有跳过确认的参数时,Agent 遇到第一个问题就会停下,等人到那台电脑前答复。
 - **Git 忽略、但工作需要的文件**,例如 `.env`。把它们放进那里的克隆,并写进 [`.worktreeinclude`](working-with-agents.zh-CN.md#准备-worktree),这样每个 worktree 里都会有。setup 和校验用到的工具也要在那里装好。
 
 ### 在另一台机器上启动工作项
@@ -395,7 +395,8 @@ herdr-scrum item start S-20 S-21 --queue --anywhere       # 不管怎样设置,�
 
 - 它总有自己的 worktree,不管那里的 `workspace_mode` 是什么,并从主机指定的提交开始。那个克隆的 `main` 分支[比较旧](#每台机器上的基础分支)也没关系。Agent 最后合并的是 `hub/main`,也就是从主机来的内容。
 - 几个工作项会同时启动,各有自己的标签页。其中一个 setup 很慢或者失败,不会耽误其他几个;那里的 WIP 上限也不会。
-- 完成定义(DoD)、校验的时限、语言和 setup 命令都来自主机。只有 `[agent_args]`、自定义的任务简报和[最多同时校验几个工作项](review-and-merge.zh-CN.md#校验队列check-queue)用那台电脑自己的。
+- 完成定义(DoD)、校验的时限、语言和 setup 命令都来自主机。只有 `[agent_args]`、`[extra_agent_args]`、自定义的任务简报和[最多同时校验几个工作项](review-and-merge.zh-CN.md#校验队列check-queue)用那台电脑自己的。
+- 那里的参数[和难度有关](working-with-agents.zh-CN.md#extra-agent-args)时,用主机上这个工作项的难度。那台电脑在启动 Agent 之前从看板的最新副本里查,最多等三秒。主机没有及时回应时用上一份副本;副本里没有这个工作项时按中等算。
 - 如果 setup 在那里要用别的命令,把它写进那台电脑的[配置](configuration.zh-CN.md),放在这块看板的名称下面。这时用它,不用主机的。那里为所有看板写的 setup 不起这个作用:
 
   ```toml
@@ -693,7 +694,7 @@ export NO_PROXY="$NO_PROXY,.ts.net"
 | 时钟和同步服务相差超过 5 分钟 | 让两台电脑都自动校准时间。 |
 | 一条消息的签名不是用你这些机器的密钥做的 | 如果提示里的机器是由以前的第一台机器邀请的,先撤销它,再重新邀请。如果不是,就是有人在同步服务上改过这条消息:查一下谁能接触到它。 |
 | 一台机器看不懂某条消息 | 在两台电脑上都更新 herdr-scrum。 |
-| 同步服务拒绝了一条消息,或者消息附带的文件损坏、丢失 | 更新同步服务和 herdr-scrum。提示里写着这条消息关于哪个工作项。 |
+| 同步服务拒绝了一条消息,或者消息附带的文件损坏、丢失 | 更新同步服务和 herdr-scrum。提示里写着这条消息关于哪个工作项。损坏的文件 1 分钟后重新下载,之后每次的间隔加倍,最长 1 小时;文件完好以后,这条消息照常处理。 |
 | 没做完的工作没有发送,或者没有存下(`unfinished work not sent`、`not saved`) | 提示里写明了原因。如果是因为一个不属于仓库的大文件,把它写进 `.gitignore`。 |
 | 实时连接没有运行 | 运行 `herdr-scrum watch install`。在这之前,变化每分钟到达一次。 |
 | 副本的签名不对 | 和上面消息的签名不对时一样。 |

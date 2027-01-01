@@ -22,6 +22,15 @@
 #[agent_args]
 #claude = ["--dangerously-skip-permissions"]
 
+# What one kind of agent gets after that, by the difficulty of the item that it works on, or as
+# the one that reviews or merges. Leave out what needs nothing more.
+#[extra_agent_args.claude]
+#easy = ["--effort", "medium"]
+#medium = ["--effort", "high"]
+#hard = ["--effort", "xhigh"]
+#review = ["--effort", "high"]
+#finalize = ["--effort", "medium"]
+
 # The board on the screen. Reopen it after a change here; only animations count at once.
 #[ui]
 #locale = "zh"         # 中文界面

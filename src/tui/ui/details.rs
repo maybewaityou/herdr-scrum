@@ -2387,6 +2387,49 @@ mod tests {
     }
 
     #[test]
+    fn a_check_that_did_not_run_is_unverified_in_the_details() {
+        let mut view = sample_view();
+        let item = view.items[0].clone();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        let results = [DodCheckResult {
+            text: "lint clean".to_string(),
+            command: "cargo clippy".to_string(),
+            passed: false,
+            exit_code: Some(1),
+            output: "warning".to_string(),
+            commit: Some("0123456789".to_string()),
+            machine: None,
+        }];
+        let entries = [
+            DodItem {
+                text: "lint clean".to_string(),
+                check: Some("cargo clippy".to_string()),
+            },
+            DodItem {
+                text: "tests pass".to_string(),
+                check: Some("cargo test".to_string()),
+            },
+        ];
+        let checks = Some(("2026-12-10T00:01:00Z", &results[..]));
+        view.dod.insert(
+            item.id,
+            DodStatus::build(&entries, Enforce::Block, &[], checks),
+        );
+        let pane = panel(&view).join("\n");
+        assert!(pane.contains("[!] lint clean"), "{pane}");
+        assert!(pane.contains("[ ] tests pass"), "{pane}");
+        let line = pane
+            .lines()
+            .find(|line| line.contains("tests pass"))
+            .expect("the entry");
+        assert!(
+            !line.contains("check ✓") && !line.contains("check ✗"),
+            "{line}"
+        );
+        assert_eq!(view.dod[&item.id].entries[1].met(), None);
+    }
+
+    #[test]
     fn both_detail_views_show_the_machine() {
         let mut view = sample_view();
         view.show_details = true;

@@ -1,3 +1,5 @@
+//! `import`: new items from GitHub issues or from a checklist in Markdown.
+
 use std::collections::HashSet;
 use std::process::Command;
 

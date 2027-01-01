@@ -1,3 +1,5 @@
+//! `retro`: writing the Retrospective of a sprint, also from a Retro Draft, and its Action Items.
+
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 

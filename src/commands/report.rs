@@ -1,3 +1,5 @@
+//! `report`: burndown, cumulative flow, velocity, cycle times, aging items and Impediments.
+
 use anyhow::{Context, anyhow};
 use jiff::{Timestamp, ZonedDateTime};
 

@@ -1,3 +1,6 @@
+//! `agent-event`, which Herdr runs when the state of an agent changes: a sync of only the boards
+//! that have to do with this agent.
+
 use anyhow::Context;
 
 use super::sync::{print_changes, print_notices, review_warnings};

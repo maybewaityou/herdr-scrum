@@ -1,3 +1,6 @@
+//! Accepting an item: starting its Finalizer with a brief, merging the tested work into the Base
+//! Branch and moving the item to Done.
+
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -6,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, Config, FinalizeSettings, WorkspaceMode};
+use crate::config::{AgentLanguage, AgentRole, Config, FinalizeSettings, WorkspaceMode};
 use crate::domain::{
     Assignment, AutoReview, Board, ChosenAgent, DodItem, Item, ItemFinalize, MergeAhead, ShownItem,
     Status, short_commit,
@@ -78,7 +81,7 @@ impl FinalizeOptions {
             Some(agent) => agent,
             None => {
                 let kind = config.finalize_for(&board.slug).agent?;
-                let args = config.agent_args_for(&kind);
+                let args = config.agent_args_for(&kind, AgentRole::Finalizer);
                 ChosenAgent { kind, args }
             }
         };

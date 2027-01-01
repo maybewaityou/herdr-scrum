@@ -1967,9 +1967,9 @@ pub(super) mod tests {
     use crate::domain::dispatch::Dispatch;
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        AGENT_QUEUED, AgentRole, Assignment, AutoReviewStep, Difficulty, HubLink, ItemEvent,
-        ItemFinalize, ItemKind, Message, OpenCheck, ReviewStages, ReviewState, Rework, ReworkBy,
-        ReworkKind, Sprint, SprintState, StageState, Status, Steps, StopCause, Waiting,
+        AGENT_QUEUED, AgentRole, Assignment, AutoReviewStep, Difficulty, FailureKind, HubLink,
+        ItemEvent, ItemFinalize, ItemKind, Message, OpenCheck, ReviewStages, ReviewState, Rework,
+        ReworkBy, ReworkKind, Sprint, SprintState, StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -2152,7 +2152,11 @@ pub(super) mod tests {
 
     #[test]
     fn the_header_says_whether_other_machines_can_see_the_board() {
-        let failing = SharedBoard::default().failed(Timestamp::now(), "slow".to_string(), true);
+        let failing = SharedBoard::default().failed(
+            Timestamp::now(),
+            "slow".to_string(),
+            FailureKind::Temporary,
+        );
         let failing = SharedBoard {
             problem: Some(failing),
             ..SharedBoard::default()

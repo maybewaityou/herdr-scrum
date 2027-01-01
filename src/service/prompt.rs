@@ -1,3 +1,5 @@
+//! Sending a message to the agent of an item, here or on another Machine.
+
 use anyhow::anyhow;
 use serde::Serialize;
 

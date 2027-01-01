@@ -1,3 +1,5 @@
+//! The database: its schema, and everything that is read from it and written to it.
+
 pub mod migrations;
 pub mod sqlite;
 

@@ -163,7 +163,34 @@ default_agent_kind = "claude"
 claude = ["--dangerously-skip-permissions"]
 ```
 
-CLI 上的 `--agent-arg` 会覆盖本次启动的已配置列表。注意,像 `cc () { claude "$@" --dangerously-skip-permissions; }` 这样的 shell 函数并不是可执行文件,herdr 无法按名称启动它;`agent_args` 的等价配置才能让 `cc` 这类启动方式生效。
+CLI 上的 `--agent-arg` 会代替本次启动的全部已配置参数,包括下面那张表里的。注意,像 `cc () { claude "$@" --dangerously-skip-permissions; }` 这样的 shell 函数并不是可执行文件,herdr 无法按名称启动它;`agent_args` 的等价配置才能让 `cc` 这类启动方式生效。
+
+<a id="extra-agent-args"></a>还可以按 Agent 的用途再加参数,例如让简单的工作项用较低的推理强度。`[extra_agent_args.<类型>]` 是某一种 Agent 的这些参数,接在 `[agent_args]` 的参数后面:
+
+```toml
+[agent_args]
+claude = ["--dangerously-skip-permissions"]
+
+[extra_agent_args.claude]
+easy = ["--effort", "medium"]
+medium = ["--effort", "high"]
+hard = ["--effort", "xhigh"]
+review = ["--effort", "high"]
+finalize = ["--effort", "medium"]
+```
+
+| 键名 | 哪个 Agent 得到这些参数 |
+|---|---|
+| `easy`、`medium`、`hard` | 做这种[难度](commands.zh-CN.md#难度)的工作项的 Agent,包括[返工](review-and-merge.zh-CN.md#返工rework)时新启动的。没有难度的工作项按中等算。 |
+| `review` | [审核者](review-and-merge.zh-CN.md#agent-审核),不看工作项的难度。[兜底审核者](review-and-merge.zh-CN.md#fallback)用它自己那一种的参数。 |
+| `finalize` | [收尾 Agent](review-and-merge.zh-CN.md#接受与合并),不看工作项的难度 |
+
+- 每个键都可以不写。不写就什么都不加,也不会替你设置推理强度。键名写错时会报错,并列出可以用的键名。
+- 这些是 Agent 自己的参数,所以每种的写法不同:`claude` 是 `--effort`,`pi` 和 `omp` 是 `--thinking`,`codex` 是 `-c model_reasoning_effort=...`。让难的工作项换一个模型也是这样写。
+- 同一个参数不要在两张表里都写。否则 Agent 会收到两次,怎样处理由它自己决定。
+- 环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 优先于 `--effort`。设置了它(写在 Claude Code 的设置里也算),这里的推理强度就不起作用。
+- 工作项按 Agent 启动时的难度取参数,所以在[队列](#排队启动)里时还可以改难度。已经在运行的 Agent 保持启动时的参数,工作项被退回时也一样。
+- `item start S-1 --dry-run` 会输出这些参数。`item review start` 和 `item finalize start` 要加 `--dry-run --json`,参数在 `agent_args` 里。
 
 ## 任务简报
 

@@ -104,10 +104,18 @@ hub: https://hub.example.com
 - A machine that is online without a [live
   connection](facilitator-and-notifications.md#live-connection) asks the hub only once a minute.
   So it shows changes up to a minute late, and items that you start there begin later. Once that
-  has lasted for two minutes, `hub status`, `doctor` and `M` on the board say so. An update of the
-  plugin, which interrupts the connection for some seconds, is not reported. Run `herdr-scrum
-  watch install` on that machine; if it is still late then, `watch status` there says why. An
-  older version of the hub does not know who has a live connection, so nothing is said.
+  has lasted for two minutes, `hub status`, `doctor` and `M` on the board say so. This computer
+  counts those two minutes itself, from when it first heard that the machine has no live
+  connection; if more than two and a half minutes have passed since it last asked the hub, the
+  count starts again. So a computer with neither the background timer nor a live connection
+  that only runs `hub status` now and then never sees this in `hub status` or `doctor`, and `M`
+  on the board shows it only from two minutes to two and a half minutes after the last time
+  this computer asked the hub. To see it, run `herdr-scrum watch install` on this computer, or
+  keep the board open and run `hub status` or `doctor` at least every two and a half minutes.
+  An update of the plugin, which interrupts the connection for some seconds, is not reported.
+  Run `herdr-scrum watch install` on that machine; if it is still late then, `watch status`
+  there says why. An older version of the hub does not know who has a live connection, so
+  nothing is said.
 - `hub status` asks the hub at that moment. The board shows what this computer heard last.
   That is at most seconds old with the live connection, and a minute with only the background
   timer. After two and a half minutes without news it shows `unknown`.
@@ -556,7 +564,7 @@ The joined machine itself shows the reason too:
 ```
 
 The reason is on one line here too, also in `--json`, even when Git returns an error with several
-lines.
+lines or a file name has a line break.
 
 - Which branch it is depends on the settings of the main machine. Without a `base_branch`, it
   is the one that the main checkout is on, so set one if you switch branches there.
@@ -584,7 +592,8 @@ Before a computer gets its first item, make sure that it has:
   something the first time.
 - **Herdr, open** in the session in which you have run `herdr-scrum watch install`. The agents
   start in that session, whichever others are open.
-- **Its own [`[agent_args]`](working-with-agents.md#agent-kinds-and-arguments).** Those of the
+- **Its own [`[agent_args]` and
+  `[extra_agent_args]`](working-with-agents.md#agent-kinds-and-arguments).** Those of the
   main machine are never sent. Without the arguments that skip confirmation, the agent stops at
   its first question and waits for somebody at that computer.
 - **The files that Git ignores** and the work needs, such as `.env`. Put them into the clone
@@ -721,8 +730,12 @@ without `--queue`, items without a machine start on this computer.
 - Several items start at the same time, each in its own tab. One whose setup is slow or fails does
   not hold up the others, and the WIP limit there does not either.
 - The Definition of Done, the time limit of its checks, the language and the setup command come
-  from the main machine. Only `[agent_args]`, a custom brief and [how many items it checks at a
-  time](review-and-merge.md#check-queue) are those of the computer itself.
+  from the main machine. Only `[agent_args]`, `[extra_agent_args]`, a custom brief and [how many
+  items it checks at a time](review-and-merge.md#check-queue) are those of the computer itself.
+- If its arguments [depend on the difficulty](working-with-agents.md#extra-agent-args), that of
+  the item on the main machine counts. The computer looks it up in the newest copy of the board
+  before it starts the agent, which takes up to three seconds. If the main machine does not
+  answer in that time, the last copy counts, and an item that is not in there is medium.
 - If the setup has to be another one there, put it into the
   [configuration](configuration.md) of that computer, under the name of the board. It then
   replaces that of the main machine. A setup for all boards there does not:
@@ -1204,7 +1217,7 @@ starts them without the variables of your shell.
 | The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
 | A message is not signed with the key of your machines | If the machine that is named was invited by an earlier first machine, revoke it and invite it again. If not, somebody has changed the message in the hub: find out who can get at it. |
 | A machine does not understand a message | Update herdr-scrum on both computers. |
-| The hub has refused a message, or a file that came with one is damaged or lost | Update the hub and herdr-scrum. The text names the item that the message is about. |
+| The hub has refused a message, or a file that came with one is damaged or lost | Update the hub and herdr-scrum. The text names the item that the message is about. A damaged file is downloaded again after 1 minute, then with a pause that doubles each time, up to 1 hour; once it is whole, the message is handled as usual. |
 | Unfinished work was not sent, or not saved | The text says why. If a large file is the reason and does not belong into the repository, add it to `.gitignore`. |
 | The live connection does not run | Run `herdr-scrum watch install`. Until then, changes arrive once a minute. |
 | The signature of a copy is wrong | As for a message that is not signed with the key of your machines. |
