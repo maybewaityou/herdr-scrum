@@ -73,6 +73,21 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `Ctrl-Z` no longer changes the status of an item that another process archived since its
+  move; it says to restore the item first.
+- Feedback in the Sprint Review that cannot be saved stays in the input with the reason, so
+  it can be sent again instead of being lost.
+- The `m` move picker now follows the item as it is when the move is chosen: if another
+  process blocked it meanwhile, moving it back to In Progress asks for the unblock note; an
+  item archived meanwhile is refused; and undo returns to the state it had when it was moved.
+- Confirming the archive of marked items no longer restores an item that another process
+  archived while the question was open: the item stays archived. Marked items that were
+  archived already are still restored as before.
+- With marked items, `m` and `s` now act on the marked items whatever card is selected, also
+  when the selected card is archived.
+- Switching the sprint view with `V` now drops the marks of items that are not in the new view,
+  as a reload does, and reads again what the cards show besides their items. Batch actions no
+  longer act on cards of the previous view.
 - When Codex's quota cannot be looked up, the last shortage that a review recorded on any board
   decides who reviews: while the renewal it names has not passed, the fallback reviews instead of
   Codex, also when a Reviewer of an automatic review stops without a verdict and the quota cannot
