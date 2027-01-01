@@ -1085,8 +1085,6 @@ translations! {
         "time" => "耗时",
         "estimate {} min · spent {} min" => "估时 {} 分钟 · 实际 {} 分钟",
         "blocked" => "阻塞",
-        // The width of the other fields, which the English misses by one.
-        "  blocked_by  " => "  阻塞         ",
         "by {}" => "由{}提出",
         "by -" => "提出者未知",
         "events" => "历史",

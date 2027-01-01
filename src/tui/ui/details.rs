@@ -26,9 +26,9 @@ use super::{
 };
 use super::{translate_in, translate_in_full};
 use crate::domain::{
-    AutoReview, CheckRound, Completion, CurrentRework, DodStatus, EditedField, EventKind,
-    FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview, Message, OpenCheck, ReviewState,
-    Status, Value, automatic_acceptance, reworks_since_acceptance,
+    Acceptance, AutoReview, CheckRound, Completion, CurrentRework, DodStatus, EditedField,
+    EventKind, FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview, Message, OpenCheck,
+    ReviewState, Status, Value, automatic_acceptance, reworks_since_acceptance,
 };
 use crate::service::saved_progress::standing;
 use crate::store::ProgressElsewhere;
@@ -40,237 +40,143 @@ const TAKEN_IN_NOW: &str = "arrived from {}, on its way into Review";
 /// For the longest name of a field with its colon and a blank.
 const PANEL_LABEL_WIDTH: usize = 13;
 
+/// How a piece of information stands out in the panel and in the overlay.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Emphasis {
+    Plain,
+    Warning,
+    Muted,
+    Accent,
+    Color(Color),
+}
+
+impl Emphasis {
+    fn style(self) -> Style {
+        match self {
+            Self::Plain => Style::default(),
+            Self::Warning => Style::default().fg(yellow()),
+            Self::Muted => Style::default().fg(muted_text()),
+            Self::Accent => Style::default().fg(accent()),
+            Self::Color(color) => Style::default().fg(color),
+        }
+    }
+}
+
+/// Where the overlay shows an item of information.
+enum Place {
+    /// Under a heading of its own, in the text lines that follow it.
+    Section(&'static str),
+    /// Among the fields of the overlay's `Meta` section.
+    Meta,
+    /// Like [`Place::Meta`], but the panel does not show it.
+    OverlayMeta,
+}
+
+/// What an item of information holds besides its text.
+enum Body {
+    Text,
+    /// An outcome and the note that the overlay writes below it.
+    Outcome {
+        note: Option<String>,
+    },
+    /// Acceptance criteria and the Reviewer's verdicts.
+    Acceptance(Acceptance),
+    /// The Definition of Done, with its entries and failed checks.
+    Dod(DodStatus),
+}
+
+/// One piece of information about an item, as both detail views show it.
+struct Info {
+    /// The field name of the panel and of the overlay's `Meta` section.
+    name: &'static str,
+    /// The text; for an outcome, the outcome without its note.
+    text: String,
+    /// How it stands out.
+    emphasis: Emphasis,
+    /// Where the overlay shows it.
+    place: Place,
+    /// What else it holds when it is more than lines of text.
+    body: Body,
+}
+
+impl Info {
+    fn new(name: &'static str, text: String, emphasis: Emphasis, place: Place) -> Self {
+        Self {
+            name,
+            text,
+            emphasis,
+            place,
+            body: Body::Text,
+        }
+    }
+
+    fn section(
+        name: &'static str,
+        section: &'static str,
+        text: String,
+        emphasis: Emphasis,
+    ) -> Self {
+        Self::new(name, text, emphasis, Place::Section(section))
+    }
+
+    fn meta(name: &'static str, text: String, emphasis: Emphasis) -> Self {
+        Self::new(name, text, emphasis, Place::Meta)
+    }
+
+    fn overlay_meta(name: &'static str, text: String, emphasis: Emphasis) -> Self {
+        Self::new(name, text, emphasis, Place::OverlayMeta)
+    }
+
+    fn with_body(mut self, body: Body) -> Self {
+        self.body = body;
+        self
+    }
+
+    fn with_note(self, note: Option<&str>) -> Self {
+        self.with_body(Body::Outcome {
+            note: note.map(str::to_string),
+        })
+    }
+
+    fn in_panel(&self) -> bool {
+        !matches!(self.place, Place::OverlayMeta)
+    }
+}
+
 pub(super) fn draw_details(frame: &mut Frame, view: &BoardView, area: Rect) {
     let mut lines = Vec::new();
     let width = usize::from(area.width.saturating_sub(2)).max(1);
-    let plain = Style::default();
-    let warning = plain.fg(yellow());
-    let muted = plain.fg(muted_text());
-    let field = |label, text: &str, style| panel_field(label, text, style, width);
+    let muted = Style::default().fg(muted_text());
 
     if let Some(item) = view.selected_item() {
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!("{}  ", item.key),
-                Style::default().fg(accent()).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!(
-                    "[{}]  {}  ·  ",
-                    tr(item.kind.label()),
-                    tr(item.column().label())
-                ),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            priority_span(item),
-            Span::styled(
-                format!("  ·  {}", points_label(item.points)),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            difficulty_span(item),
-        ]));
+        lines.push(Line::from(heading_spans(item)));
         lines.push(Line::from(item.title.clone()));
-        // The panel is short, and these can be why the human has to act.
-        if let Some(text) = unsaved_text(view, item) {
-            let yellow = Style::default().fg(yellow());
-            lines.extend(panel_field("unsaved", &text, yellow, width));
-        }
-        if let Some(review) = view.auto_review(item) {
-            let text = auto_review_text(review);
-            lines.extend(field("auto review", &text, warning));
-        }
-        if let Some(finalize) = view.stopped_finalize(item) {
-            let text = stopped_finalize_text(finalize);
-            lines.extend(field("finalize", &text, warning));
-        }
-        if let Some(text) = queued_start_text(view, item.id) {
-            lines.extend(field("start", &text, plain));
-        }
-        if let Some(text) = unseen_merge_text(view, item) {
-            lines.extend(field("", &text, plain));
-        }
-        if let Some((text, waits)) = arrived_report_text(view, item.id) {
-            lines.extend(field("report", &text, if waits { warning } else { plain }));
-        }
-        if let Some(text) = dispatch_text(view, item) {
-            lines.extend(field("start", &text, plain));
-        }
-        if let Some(text) = progress_text(view, item) {
-            lines.extend(field("progress", &text, plain));
-        }
-        if let Some(steps) = view.steps.get(&item.id) {
-            lines.extend(field("steps", &steps.to_string(), plain));
-        }
-        if item.archived_at.is_some() {
-            lines.extend(field("archived", tr("yes · Space + A restores"), muted));
-        }
-        let reworks = reworks_since_acceptance(view.events_for_selected());
-        if let Some(current) = CurrentRework::of(&reworks) {
-            lines.extend(field("rework", &rework_text(&current), plain));
-        }
-
-        if let Some(description) = &item.description {
-            lines.extend(field("description", description, plain));
-        }
-        let acceptance = view.acceptance(item);
-        if acceptance.is_judged() {
-            lines.extend(field("acceptance", &acceptance.summary(), plain));
-            lines.extend(acceptance_lines(&acceptance, width));
-        } else if let Some(acceptance) = &item.acceptance {
-            lines.extend(field("acceptance", acceptance, plain));
-        }
-        match view.completions.get(&item.id) {
-            Some(Completion::Reported { summary, .. }) => {
-                lines.extend(field("report", summary, plain));
-            }
-            Some(Completion::Missing) => {
-                lines.extend(field("report", &format!("⚠ {}", tr(NO_REPORT)), warning));
-            }
-            None => {}
-        }
-        if let Some(stage) = stage_text(view, item) {
-            lines.extend(field("stage", &stage, plain));
-        }
-        if let Some(changes) = changes_text(view, item) {
-            lines.extend(field("changes", &changes, plain));
-        }
-        if let Some(outcome) = review_text(view, item.id) {
-            let text = with_note(outcome);
-            lines.extend(field("review", &text, plain));
-        }
-        if let Some(follow_ups) = item_follow_ups(view, &item.key) {
-            lines.extend(field("follow-ups", &follow_ups, plain));
-        }
-        if let Some(accepted) = accepted_text(view.events_for_selected()) {
-            lines.extend(field("accepted", &accepted, plain));
-        }
-        if let Some(outcome) = finalize_text(view, item.id) {
-            let text = with_note(outcome);
-            lines.extend(field("finalize", &text, plain));
-        }
-        if let Some((checks, color)) = checks_text(view, item.id) {
-            lines.extend(field("checks", &checks, Style::default().fg(color)));
-        }
-        if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
-            lines.extend(field("DoD", &dod.summary(), plain));
-            push_dod_entries(&mut lines, view, dod, BoardView::FAILURE_LINES, width);
-        }
-        if let Some(problems) = view.not_ready.get(&item.id) {
-            lines.extend(field("not ready", &joined(problems, ", "), warning));
-        }
-        if item.goal_item {
-            lines.extend(field("goal", &GOAL.label(), Style::default().fg(accent())));
-        }
-        if let Some(pending) = view.pending.get(&item.key) {
-            let already_shown = match pending.kind {
-                SpawnKind::Finalize => view.finalize(item.id).is_some_and(ItemFinalize::is_open),
-                SpawnKind::Review => view
-                    .review(item.id)
-                    .is_some_and(|review| review.state == ReviewState::Pending),
-                SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => {
-                    false
-                }
-            };
-            if !already_shown {
-                lines.extend(field("pending", &pending_label(pending), warning));
-            }
-        }
-        let sprint_label = match item.sprint_id {
-            Some(id) => view
-                .sprints
-                .iter()
-                .find(|sprint| sprint.id == id)
-                .map(|sprint| sprint.name.clone())
-                .unwrap_or_else(|| format!("#{id}")),
-            None => tr("backlog").to_string(),
-        };
-        lines.extend(field("sprint", &sprint_label, plain));
-        let mut blocked_by: Vec<&str> = view
-            .dependencies
-            .get(&item.id)
-            .into_iter()
-            .flatten()
-            .filter_map(|id| item_key_for_id(view, *id))
-            .collect();
-        if !blocked_by.is_empty() {
-            blocked_by.sort_unstable();
-            lines.extend(field("blocked by", &blocked_by.join(", "), warning));
-        }
-        let mut blocks: Vec<&str> = view
-            .dependencies
-            .iter()
-            .filter(|(_, blockers)| blockers.contains(&item.id))
-            .filter_map(|(blocked_id, _)| item_key_for_id(view, *blocked_id))
-            .collect();
-        if !blocks.is_empty() {
-            blocks.sort_unstable();
-            lines.extend(field("blocks", &blocks.join(", "), plain));
-        }
-        if let Some(parent_id) = item.parent_id
-            && let Some(parent) = view
-                .items
-                .iter()
-                .find(|candidate| candidate.id == parent_id)
-        {
-            lines.extend(field("parent", &parent.key, plain));
-        }
-        if let Some(origin) = item_origin(view, &item.key) {
-            lines.extend(field("from", &origin, plain));
-        }
-        let children: Vec<&str> = view
-            .items
-            .iter()
-            .filter(|candidate| candidate.parent_id == Some(item.id))
-            .map(|candidate| candidate.key.as_str())
-            .collect();
-        if !children.is_empty() {
-            lines.extend(field("children", &children.join(", "), plain));
-        }
-        if let Some(machine) = &item.machine {
-            let style = Style::default().fg(machine_color(view, machine));
-            lines.extend(field(
-                "machine",
-                &machine_detail_state(view, machine),
-                style,
-            ));
-        }
-        if let Some(chosen) = chosen_text(view, item.id) {
-            lines.extend(field("machine", &chosen, plain));
-        }
-        if let Some((label, text)) = agent_text(view, item) {
-            lines.extend(field(label, &text, plain));
-        }
-        if let Some(base) = &item.base_branch {
-            lines.extend(field("base branch", base, plain));
-        }
-        if !item.labels.is_empty() {
-            lines.extend(field("labels", &item.labels.join(", "), plain));
-        }
-        if let Some(due) = &item.due_on {
-            let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
-            let overdue = due.as_str() < today.as_str()
-                && item.archived_at.is_none()
-                && !matches!(item.status, Status::Done | Status::Cancelled);
-            let suffix = if overdue { tr(" (overdue)") } else { "" };
-            let style = if overdue { warning } else { plain };
-            lines.extend(field("due", &format!("{due}{suffix}"), style));
-        }
-        if item.estimate_minutes.is_some() || item.spent_minutes.is_some() {
-            let minutes = [item.estimate_minutes, item.spent_minutes]
-                .map(|minutes| minutes.map_or("-".to_string(), |minutes| minutes.to_string()));
-            let time = fill("estimate {} min · spent {} min", &minutes);
-            lines.extend(field("time", &time, plain));
-        }
-        if let Some(cycle) = cycle_text(view, item) {
-            lines.extend(field("cycle time", &cycle, plain));
-        }
-        if item.column() == Status::Blocked {
-            lines.extend(field("blocked", &blocked_by_text(item), warning));
-        }
-
         let events = view.events_for_selected();
+        for info in item_info(view, item, events) {
+            if !info.in_panel() {
+                continue;
+            }
+            let style = info.emphasis.style();
+            match &info.body {
+                Body::Text => lines.extend(panel_field(info.name, &info.text, style, width)),
+                Body::Outcome { note } => {
+                    let text = with_note(&info.text, note.as_deref());
+                    lines.extend(panel_field(info.name, &text, style, width));
+                }
+                Body::Acceptance(acceptance) => {
+                    lines.extend(panel_field(info.name, &info.text, style, width));
+                    if acceptance.is_judged() {
+                        lines.extend(acceptance_lines(acceptance, width));
+                    }
+                }
+                Body::Dod(dod) => {
+                    lines.extend(panel_field(info.name, &info.text, style, width));
+                    push_dod_entries(&mut lines, view, dod, BoardView::FAILURE_LINES, width);
+                }
+            }
+        }
         if events.is_empty() {
-            lines.extend(field("events", tr("(none)"), muted));
+            lines.extend(panel_field("events", tr("(none)"), muted, width));
         } else {
             for event in events.iter().rev().take(10).rev() {
                 push_event(&mut lines, view, event, width);
@@ -315,10 +221,9 @@ fn difficulty_span(item: &Item) -> Span<'static> {
 
 /// Read-only full-screen-ish popup for the selected item.
 ///
-/// It mirrors the Details panel but drops the ten-event cap, shows the
-/// timestamps and wrapping long text, so Enter is the "read everything" view
-/// without leaving the board. The snapshot is stable across background
-/// refreshes; the reload key re-reads it in place.
+/// It shows the same information as the Details panel, laid out in sections,
+/// with the fields of Meta and the full event history. The snapshot is stable
+/// across background refreshes; the reload key re-reads it in place.
 pub(super) fn draw_item_detail(
     frame: &mut Frame,
     view: &BoardView,
@@ -330,195 +235,40 @@ pub(super) fn draw_item_detail(
         .min(area.width.saturating_sub(2))
         .max(1);
     let text_width = usize::from(width.saturating_sub(2)).max(1);
-    let field = |label, text: &str| detail_field(label, text, text_width);
     let mut lines = Vec::new();
 
-    lines.push(Line::from(vec![
-        Span::styled(
-            format!("{}  ", item.key),
-            Style::default().fg(accent()).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(
-                "[{}]  {}  ·  ",
-                tr(item.kind.label()),
-                tr(item.column().label())
-            ),
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
-        priority_span(item),
-        Span::styled(
-            format!("  ·  {}", points_label(item.points)),
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
-        difficulty_span(item),
-    ]));
+    lines.push(Line::from(heading_spans(item)));
     lines.push(Line::from(Span::styled(
         item.title.clone(),
         Style::default().add_modifier(Modifier::BOLD),
     )));
 
-    if let Some(text) = unsaved_text(view, item) {
-        detail_section(&mut lines, "Unsaved Text");
-        let yellow = Style::default().fg(yellow());
-        lines.extend(section_text(&text, yellow, text_width));
-    }
-    if let Some(review) = view.auto_review(item) {
-        detail_section(&mut lines, "Automatic Review");
-        let yellow = Style::default().fg(yellow());
-        lines.extend(section_text(&auto_review_text(review), yellow, text_width));
-    }
-    if let Some(finalize) = view.stopped_finalize(item) {
-        detail_section(&mut lines, "Finalizer");
-        let yellow = Style::default().fg(yellow());
-        let text = stopped_finalize_text(finalize);
-        lines.extend(section_text(&text, yellow, text_width));
-    }
-    if let Some(text) = queued_start_text(view, item.id) {
-        detail_section(&mut lines, "Start Queue");
-        lines.extend(section_text(&text, Style::default(), text_width));
-        if let Some(text) = unseen_merge_text(view, item) {
-            lines.extend(section_text(&text, Style::default(), text_width));
+    let infos = item_info(view, item, &detail.events);
+    let mut meta = Vec::new();
+    let mut section = None;
+    for info in &infos {
+        match info.place {
+            Place::Meta | Place::OverlayMeta => meta.push(info),
+            Place::Section(title) => {
+                if let Body::Acceptance(acceptance) = &info.body
+                    && acceptance.is_empty()
+                {
+                    continue;
+                }
+                if section != Some(title) {
+                    detail_section(&mut lines, title);
+                    section = Some(title);
+                }
+                push_section_info(&mut lines, view, info, text_width);
+            }
         }
     }
-    if let Some((text, waits)) = arrived_report_text(view, item.id) {
-        detail_section(&mut lines, "Completion Report");
-        let yellow = Style::default().fg(yellow());
-        let style = if waits { yellow } else { Style::default() };
-        lines.extend(section_text(&text, style, text_width));
-    }
-    if let Some(text) = dispatch_text(view, item) {
-        detail_section(&mut lines, "Dispatch");
-        lines.extend(section_text(&text, Style::default(), text_width));
-    }
-    if let Some(text) = progress_text(view, item) {
-        detail_section(&mut lines, "Saved Progress");
-        lines.extend(section_text(&text, Style::default(), text_width));
-    }
-    let reworks = reworks_since_acceptance(&detail.events);
-    if let Some(current) = CurrentRework::of(&reworks) {
-        detail_section(&mut lines, "Rework");
-        lines.extend(section_text(
-            &rework_text(&current),
-            Style::default(),
-            text_width,
-        ));
-    }
-    if let Some(description) = &item.description {
-        detail_section(&mut lines, "Description");
-        lines.extend(section_text(description, Style::default(), text_width));
-    }
-    let acceptance = view.acceptance(item);
-    if !acceptance.is_empty() {
-        detail_section(&mut lines, "Acceptance");
-        lines.extend(acceptance_lines(&acceptance, text_width));
-    }
-
-    match view.completions.get(&item.id) {
-        Some(Completion::Reported { summary, .. }) => {
-            detail_section(&mut lines, "Completion Report");
-            lines.extend(section_text(summary, Style::default(), text_width));
+    if !meta.is_empty() {
+        detail_section(&mut lines, "Meta");
+        for info in meta {
+            let style = info.emphasis.style();
+            lines.extend(detail_field(info.name, &info.text, style, text_width));
         }
-        Some(Completion::Missing) => {
-            detail_section(&mut lines, "Completion Report");
-            lines.push(Line::from(Span::styled(
-                format!("  ⚠ {}", tr(NO_REPORT)),
-                Style::default().fg(yellow()),
-            )));
-        }
-        None => {}
-    }
-
-    for (title, outcome) in [
-        ("Agent review", review_text(view, item.id)),
-        ("Finalizer", finalize_text(view, item.id)),
-    ] {
-        let Some((outcome, note)) = outcome else {
-            continue;
-        };
-        detail_section(&mut lines, title);
-        lines.push(Line::from(format!("  {outcome}")));
-        if let Some(note) = note {
-            lines.extend(section_text(note, Style::default(), text_width));
-        }
-    }
-
-    if let Some(follow_ups) = item_follow_ups(view, &item.key) {
-        detail_section(&mut lines, "Follow-ups");
-        lines.extend(section_text(&follow_ups, Style::default(), text_width));
-    }
-
-    let checks = checks_text(view, item.id);
-    let dod = view.dod.get(&item.id).filter(|dod| !dod.is_empty());
-    if checks.is_some() || dod.is_some() {
-        detail_section(&mut lines, "Definition of Done");
-    }
-    if let Some((checks, color)) = checks {
-        lines.push(Line::from(Span::styled(
-            format!("  {checks}"),
-            Style::default().fg(color),
-        )));
-    }
-    if let Some(dod) = dod {
-        push_dod_entries(&mut lines, view, dod, usize::MAX, text_width);
-    }
-
-    detail_section(&mut lines, "Meta");
-    let sprint_label = match item.sprint_id {
-        Some(id) => view
-            .sprints
-            .iter()
-            .find(|sprint| sprint.id == id)
-            .map(|sprint| sprint.name.clone())
-            .unwrap_or_else(|| format!("#{id}")),
-        None => tr("backlog").to_string(),
-    };
-    lines.extend(field("sprint", &sprint_label));
-    if let Some(origin) = item_origin(view, &item.key) {
-        lines.extend(field("from", &origin));
-    }
-    if !item.labels.is_empty() {
-        lines.extend(field("labels", &item.labels.join(", ")));
-    }
-    if let Some(external_ref) = &item.external_ref {
-        lines.extend(field("external_ref", external_ref));
-    }
-    if let Some(machine) = &item.machine {
-        lines.extend(field("machine", &machine_detail_state(view, machine)));
-    }
-    if let Some(chosen) = chosen_text(view, item.id) {
-        lines.extend(field("machine", &chosen));
-    }
-    if let Some((label, text)) = agent_text(view, item) {
-        lines.extend(field(label, &text));
-    }
-    if let Some(base) = &item.base_branch {
-        lines.extend(field("base branch", base));
-    }
-    if let Some(steps) = view.steps.get(&item.id) {
-        lines.extend(field("steps", &steps.to_string()));
-    }
-    if let Some(stage) = stage_text(view, item) {
-        lines.extend(field("stage", &stage));
-    }
-    if let Some(changes) = changes_text(view, item) {
-        lines.extend(field("changes", &changes));
-    }
-    if let Some(accepted) = accepted_text(&detail.events) {
-        lines.extend(field("accepted", &accepted));
-    }
-    if item.column() == Status::Blocked {
-        let label = Span::styled(tr("  blocked_by  "), Style::default().fg(gray()));
-        let text = Span::styled(blocked_by_text(item), Style::default().fg(yellow()));
-        lines.push(Line::from(vec![label, text]));
-    }
-    lines.extend(field("created", &format_timestamp(&item.created_at)));
-    lines.extend(field("updated", &format_timestamp(&item.updated_at)));
-    if let Some(completed_at) = &item.completed_at {
-        lines.extend(field("completed", &format_timestamp(completed_at)));
-    }
-    if let Some(cycle) = cycle_text(view, item) {
-        lines.extend(field("cycle time", &cycle));
     }
 
     detail_section(&mut lines, "History");
@@ -558,6 +308,323 @@ pub(super) fn draw_item_detail(
     frame.render_widget(block, popup);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
     max_scroll > 0
+}
+
+/// Every piece of information about an item, in the order of the panel. The panel
+/// labels each one; the overlay puts it in a section or among the fields of Meta.
+fn item_info(view: &BoardView, item: &Item, events: &[ItemEvent]) -> Vec<Info> {
+    let plain = Emphasis::Plain;
+    let warning = Emphasis::Warning;
+    let mut infos = Vec::new();
+
+    if let Some(text) = unsaved_text(view, item) {
+        infos.push(Info::section("unsaved", "Unsaved Text", text, warning));
+    }
+    if let Some(review) = view.auto_review(item) {
+        infos.push(Info::section(
+            "auto review",
+            "Automatic Review",
+            auto_review_text(review),
+            warning,
+        ));
+    }
+    if let Some(finalize) = view.stopped_finalize(item) {
+        infos.push(Info::section(
+            "finalize",
+            "Finalizer",
+            stopped_finalize_text(finalize),
+            warning,
+        ));
+    }
+    if let Some(text) = queued_start_text(view, item.id) {
+        infos.push(Info::section("start", "Start Queue", text, plain));
+    }
+    if let Some(text) = unseen_merge_text(view, item) {
+        infos.push(Info::section("", "Start Queue", text, plain));
+    }
+    if let Some((text, waits)) = arrived_report_text(view, item.id) {
+        let emphasis = if waits { warning } else { plain };
+        infos.push(Info::section("report", "Completion Report", text, emphasis));
+    }
+    if let Some(text) = dispatch_text(view, item) {
+        infos.push(Info::section("start", "Dispatch", text, plain));
+    }
+    if let Some(text) = progress_text(view, item) {
+        infos.push(Info::section("progress", "Saved Progress", text, plain));
+    }
+    if let Some(steps) = view.steps.get(&item.id) {
+        infos.push(Info::meta("steps", steps.to_string(), plain));
+    }
+    if item.archived_at.is_some() {
+        infos.push(Info::meta(
+            "archived",
+            tr("yes · Space + A restores").to_string(),
+            Emphasis::Muted,
+        ));
+    }
+    let reworks = reworks_since_acceptance(events);
+    if let Some(current) = CurrentRework::of(&reworks) {
+        infos.push(Info::section(
+            "rework",
+            "Rework",
+            rework_text(&current),
+            plain,
+        ));
+    }
+    if let Some(description) = &item.description {
+        infos.push(Info::section(
+            "description",
+            "Description",
+            description.clone(),
+            plain,
+        ));
+    }
+    let acceptance = view.acceptance(item);
+    if acceptance.is_judged() {
+        infos.push(
+            Info::section("acceptance", "Acceptance", acceptance.summary(), plain)
+                .with_body(Body::Acceptance(acceptance)),
+        );
+    } else if let Some(text) = &item.acceptance {
+        infos.push(
+            Info::section("acceptance", "Acceptance", text.clone(), plain)
+                .with_body(Body::Acceptance(acceptance)),
+        );
+    }
+    match view.completions.get(&item.id) {
+        Some(Completion::Reported { summary, .. }) => {
+            infos.push(Info::section(
+                "report",
+                "Completion Report",
+                summary.clone(),
+                plain,
+            ));
+        }
+        Some(Completion::Missing) => {
+            infos.push(Info::section(
+                "report",
+                "Completion Report",
+                format!("⚠ {}", tr(NO_REPORT)),
+                warning,
+            ));
+        }
+        None => {}
+    }
+    if let Some(stage) = stage_text(view, item) {
+        infos.push(Info::meta("stage", stage, plain));
+    }
+    if let Some(changes) = changes_text(view, item) {
+        infos.push(Info::meta("changes", changes, plain));
+    }
+    if let Some((text, note)) = review_text(view, item.id) {
+        infos.push(Info::section("review", "Agent review", text, plain).with_note(note));
+    }
+    if let Some(follow_ups) = item_follow_ups(view, &item.key) {
+        infos.push(Info::section("follow-ups", "Follow-ups", follow_ups, plain));
+    }
+    if let Some(accepted) = accepted_text(events) {
+        infos.push(Info::meta("accepted", accepted, plain));
+    }
+    if let Some((text, note)) = finalize_text(view, item.id) {
+        infos.push(Info::section("finalize", "Finalizer", text, plain).with_note(note));
+    }
+    if let Some((checks, color)) = checks_text(view, item.id) {
+        infos.push(Info::section(
+            "checks",
+            "Definition of Done",
+            checks,
+            Emphasis::Color(color),
+        ));
+    }
+    if let Some(dod) = view.dod.get(&item.id).filter(|dod| !dod.is_empty()) {
+        infos.push(
+            Info::section("DoD", "Definition of Done", dod.summary(), plain)
+                .with_body(Body::Dod(dod.clone())),
+        );
+    }
+    if let Some(problems) = view.not_ready.get(&item.id) {
+        infos.push(Info::meta("not ready", joined(problems, ", "), warning));
+    }
+    if item.goal_item {
+        infos.push(Info::meta("goal", GOAL.label(), Emphasis::Accent));
+    }
+    if let Some(pending) = view.pending.get(&item.key) {
+        let already_shown = match pending.kind {
+            SpawnKind::Finalize => view.finalize(item.id).is_some_and(ItemFinalize::is_open),
+            SpawnKind::Review => view
+                .review(item.id)
+                .is_some_and(|review| review.state == ReviewState::Pending),
+            SpawnKind::Start | SpawnKind::Dispatch | SpawnKind::Rework | SpawnKind::Prompt => false,
+        };
+        if !already_shown {
+            infos.push(Info::meta("pending", pending_label(pending), warning));
+        }
+    }
+    let sprint_label = match item.sprint_id {
+        Some(id) => view
+            .sprints
+            .iter()
+            .find(|sprint| sprint.id == id)
+            .map(|sprint| sprint.name.clone())
+            .unwrap_or_else(|| format!("#{id}")),
+        None => tr("backlog").to_string(),
+    };
+    infos.push(Info::meta("sprint", sprint_label, plain));
+    let mut blocked_by: Vec<&str> = view
+        .dependencies
+        .get(&item.id)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| item_key_for_id(view, *id))
+        .collect();
+    if !blocked_by.is_empty() {
+        blocked_by.sort_unstable();
+        infos.push(Info::meta("blocked by", blocked_by.join(", "), warning));
+    }
+    let mut blocks: Vec<&str> = view
+        .dependencies
+        .iter()
+        .filter(|(_, blockers)| blockers.contains(&item.id))
+        .filter_map(|(blocked_id, _)| item_key_for_id(view, *blocked_id))
+        .collect();
+    if !blocks.is_empty() {
+        blocks.sort_unstable();
+        infos.push(Info::meta("blocks", blocks.join(", "), plain));
+    }
+    if let Some(parent_id) = item.parent_id
+        && let Some(parent) = view
+            .items
+            .iter()
+            .find(|candidate| candidate.id == parent_id)
+    {
+        infos.push(Info::meta("parent", parent.key.clone(), plain));
+    }
+    if let Some(origin) = item_origin(view, &item.key) {
+        infos.push(Info::meta("from", origin, plain));
+    }
+    let children: Vec<&str> = view
+        .items
+        .iter()
+        .filter(|candidate| candidate.parent_id == Some(item.id))
+        .map(|candidate| candidate.key.as_str())
+        .collect();
+    if !children.is_empty() {
+        infos.push(Info::meta("children", children.join(", "), plain));
+    }
+    if let Some(machine) = &item.machine {
+        infos.push(Info::meta(
+            "machine",
+            machine_detail_state(view, machine),
+            Emphasis::Color(machine_color(view, machine)),
+        ));
+    }
+    if let Some(chosen) = chosen_text(view, item.id) {
+        infos.push(Info::meta("machine", chosen, plain));
+    }
+    if let Some((label, text)) = agent_text(view, item) {
+        infos.push(Info::meta(label, text, plain));
+    }
+    if let Some(base) = &item.base_branch {
+        infos.push(Info::meta("base branch", base.clone(), plain));
+    }
+    if !item.labels.is_empty() {
+        infos.push(Info::meta("labels", item.labels.join(", "), plain));
+    }
+    if let Some(due) = &item.due_on {
+        let today = ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
+        let overdue = due.as_str() < today.as_str()
+            && item.archived_at.is_none()
+            && !matches!(item.status, Status::Done | Status::Cancelled);
+        let suffix = if overdue { tr(" (overdue)") } else { "" };
+        let emphasis = if overdue { warning } else { plain };
+        infos.push(Info::meta("due", format!("{due}{suffix}"), emphasis));
+    }
+    if item.estimate_minutes.is_some() || item.spent_minutes.is_some() {
+        let minutes = [item.estimate_minutes, item.spent_minutes]
+            .map(|minutes| minutes.map_or("-".to_string(), |minutes| minutes.to_string()));
+        let time = fill("estimate {} min · spent {} min", &minutes);
+        infos.push(Info::meta("time", time, plain));
+    }
+    if let Some(cycle) = cycle_text(view, item) {
+        infos.push(Info::meta("cycle time", cycle, plain));
+    }
+    if item.column() == Status::Blocked {
+        infos.push(Info::meta("blocked", blocked_by_text(item), warning));
+    }
+    // The overlay shows these too, among the fields of Meta.
+    if let Some(external_ref) = &item.external_ref {
+        infos.push(Info::overlay_meta(
+            "external_ref",
+            external_ref.clone(),
+            plain,
+        ));
+    }
+    infos.push(Info::overlay_meta(
+        "created",
+        format_timestamp(&item.created_at),
+        plain,
+    ));
+    infos.push(Info::overlay_meta(
+        "updated",
+        format_timestamp(&item.updated_at),
+        plain,
+    ));
+    if let Some(completed_at) = &item.completed_at {
+        infos.push(Info::overlay_meta(
+            "completed",
+            format_timestamp(completed_at),
+            plain,
+        ));
+    }
+    infos
+}
+
+/// One piece of information in the section of the overlay that it belongs to.
+fn push_section_info(lines: &mut Vec<Line<'static>>, view: &BoardView, info: &Info, width: usize) {
+    let style = info.emphasis.style();
+    match &info.body {
+        Body::Text => lines.extend(section_text(&info.text, style, width)),
+        Body::Outcome { note } => {
+            lines.extend(section_text(&info.text, style, width));
+            if let Some(note) = note {
+                lines.extend(section_text(note, Style::default(), width));
+            }
+        }
+        Body::Acceptance(acceptance) => {
+            if acceptance.is_judged() {
+                lines.extend(section_text(&info.text, style, width));
+            }
+            lines.extend(acceptance_lines(acceptance, width));
+        }
+        Body::Dod(dod) => {
+            lines.extend(section_text(&info.text, style, width));
+            push_dod_entries(lines, view, dod, usize::MAX, width);
+        }
+    }
+}
+
+/// The first line of both detail views: key, kind, column, priority, points and difficulty.
+fn heading_spans(item: &Item) -> Vec<Span<'static>> {
+    vec![
+        Span::styled(
+            format!("{}  ", item.key),
+            Style::default().fg(accent()).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!(
+                "[{}]  {}  ·  ",
+                tr(item.kind.label()),
+                tr(item.column().label())
+            ),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        priority_span(item),
+        Span::styled(
+            format!("  ·  {}", points_label(item.points)),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        difficulty_span(item),
+    ]
 }
 
 /// The entries of the Definition of Done, each failed check with the last
@@ -744,9 +811,9 @@ fn finalize_text(view: &BoardView, item_id: i64) -> Option<(String, Option<&str>
 }
 
 /// An outcome and its note as the text of one field.
-fn with_note((outcome, note): (String, Option<&str>)) -> String {
+fn with_note(outcome: &str, note: Option<&str>) -> String {
     let note = note.map(|note| format!(" · {note}"));
-    outcome + &note.unwrap_or_default()
+    format!("{outcome}{}", note.unwrap_or_default())
 }
 
 /// For an item that was accepted without the human.
@@ -798,12 +865,17 @@ pub(super) fn format_timestamp(value: &str) -> String {
         .unwrap_or_else(|_| value.to_string())
 }
 
-/// A field in a section of the overlay, with its further lines aligned.
-fn detail_field(label: &'static str, value: &str, width: usize) -> Vec<Line<'static>> {
+/// A field in the overlay's `Meta` section, with its further lines aligned.
+fn detail_field(
+    label: &'static str,
+    value: &str,
+    style: Style,
+    width: usize,
+) -> Vec<Line<'static>> {
     let label = format!("  {} ", padded(tr(label), 12));
     let label = Span::styled(label, Style::default().fg(gray()));
     let blank = blanks(&label);
-    hanging(label, blank, value, Style::default(), width)
+    hanging(label, blank, value, style, width)
 }
 
 /// The label and the text about the agent of an item. Without a link, there is only the kind of
@@ -960,14 +1032,14 @@ mod tests {
     use crate::domain::dispatch::{Dispatch, SavedProgress};
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        AgentRole, AheadState, Assignment, AutoReview, AutoReviewStep, CheckRound, CheckState,
-        Completion, DodCheckResult, DodItem, DodStatus, Enforce, EventKind, FinalizeState,
-        ItemEvent, ItemReview, Message, OpenCheck, ReviewStages, ReviewState, ReworkBy,
-        ReworkDetail, ReworkKind, StageState, Status, Steps, StopCause, Waiting,
+        AgentRole, AheadState, Assignment, AutoReview, AutoReviewStep, BlockedBy, CheckRound,
+        CheckState, Completion, DodCheckResult, DodItem, DodStatus, Enforce, EventKind,
+        FinalizeState, ItemEvent, ItemReview, Message, OpenCheck, ReviewStages, ReviewState,
+        ReworkBy, ReworkDetail, ReworkKind, StageState, Status, Steps, StopCause, Waiting,
     };
     use crate::service::{ArrivedReport, KeptText};
     use crate::store::ProgressElsewhere;
-    use crate::tui::app::{BoardColumn, BoardView, ItemDetailView};
+    use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, PendingOperation, SpawnKind};
     use crate::tui::ui::draw;
     use crate::tui::ui::i18n::{Locale, TEST_LOCALE, fill, in_chinese, tr};
     use crate::tui::ui::test_support::*;
@@ -2309,6 +2381,7 @@ mod tests {
         });
         let overlay = render(&view, 60);
         assert!(pane.contains("acceptance:  1/2"), "{pane}");
+        assert!(overlay.contains("1/2"), "{overlay}");
         for text in [&pane, &overlay] {
             for part in ["Uploads:", "[x] are retried", "[!] are logged", "│ no size"] {
                 assert!(text.contains(part), "{part}: {text}");
@@ -2436,6 +2509,7 @@ mod tests {
         });
         let overlay = screen(&view);
         assert!(overlay.contains("Definition of Done"));
+        assert!(overlay.contains("0/1"), "{overlay}");
         assert!(overlay.contains("│ output 1."), "all there is");
     }
 
@@ -2706,6 +2780,78 @@ mod tests {
             screen(&view).contains("base branch  develop"),
             "detail overlay"
         );
+    }
+
+    #[test]
+    fn the_overlay_shows_the_information_that_only_the_panel_had() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Blocked;
+        view.items[0].blocked_by = Some(BlockedBy::Human);
+        view.items[0].parent_id = Some(2);
+        view.items[0].due_on = Some("2000-01-01".to_string());
+        view.items[0].estimate_minutes = Some(30);
+        view.items[0].spent_minutes = Some(20);
+        view.items[0].goal_item = true;
+        let other = |id, key: &str| {
+            let mut item = view.items[0].clone();
+            item.id = id;
+            item.key = key.to_string();
+            item.status = Status::Backlog;
+            item.blocked_by = None;
+            item.parent_id = None;
+            item.due_on = None;
+            item.estimate_minutes = None;
+            item.spent_minutes = None;
+            item.goal_item = false;
+            item
+        };
+        let mut child = other(3, "S-3");
+        child.parent_id = Some(1);
+        view.items
+            .extend([other(2, "S-2"), child, other(4, "S-4"), other(5, "S-5")]);
+        view.dependencies.insert(1, vec![4]);
+        view.dependencies.insert(5, vec![1]);
+        view.not_ready
+            .insert(1, vec![Message::new("no description", [])]);
+        view.pending
+            .insert("S-1".to_string(), PendingOperation::from(SpawnKind::Start));
+        view.selected_col = view
+            .columns()
+            .iter()
+            .position(|column| *column == BoardColumn::Status(Status::Blocked))
+            .expect("a column");
+        let bare = |text: &str| text.replace([' ', ':', '│'], "");
+        let shown = |view: &BoardView| {
+            let panel = bare(&panel(view).join("\n"));
+            let overlay = bare(&overlay_rows(view, &[]).join("\n"));
+            [panel, overlay]
+        };
+        for text in [
+            "blockedbyS-4",
+            "blocksS-5",
+            "parentS-2",
+            "childrenS-3",
+            "due2000-01-01(overdue)",
+            "timeestimate30min·spent20min",
+            "goal◎servestheSprintGoal",
+            "notreadynodescription",
+            "pendingstarting…",
+        ] {
+            for shown in shown(&view) {
+                assert!(shown.contains(text), "{text}: {shown}");
+            }
+        }
+
+        view.items[0].archived_at = Some("2026-12-26T12:00:00Z".to_string());
+        view.show_archived = true;
+        view.selected_col = view
+            .columns()
+            .iter()
+            .position(|column| *column == BoardColumn::Archived)
+            .expect("the archived column");
+        for shown in shown(&view) {
+            assert!(shown.contains("archivedyes·Space+Arestores"), "{shown}");
+        }
     }
 
     #[test]

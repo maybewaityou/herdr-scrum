@@ -1072,6 +1072,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The item detail popup (`Enter`) now has every piece of information of the Details panel: the
+  dependencies, parent and children, due date, estimate and spent time, Sprint Goal, Definition
+  of Ready problems, archive state, operations in progress, and the summaries of the acceptance
+  criteria and the Definition of Done. The panel and the popup take them from one ordered list,
+  so a new field appears in both, and the panel looks as before.
 - If an item was dispatched again to a computer on which `herdr-scrum watch install` had been run
   in two Herdr sessions, an earlier agent in the first session was not closed, and worked on in the
   same worktree next to the new one. It is closed in every session in which an agent of the item
