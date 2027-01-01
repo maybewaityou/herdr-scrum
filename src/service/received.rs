@@ -30,7 +30,7 @@ use super::worktree::{CREATION_LIMIT, hold_worktrees, item_worktree_path};
 use crate::config::{self, Config, DodConfig, WorkspaceMode, session_name};
 use crate::domain::dispatch::{ReceivedDispatch, StartPayload};
 use crate::domain::{Board, Item, QueuedStart, short_commit};
-use crate::herdr::{Agent, Herdr, own_pane_id};
+use crate::herdr::{Agent, Herdr, HerdrError, own_pane_id};
 use crate::store::{Store, StoreError};
 
 /// The Dispatch that an item is here for, unless that is over.
@@ -131,8 +131,8 @@ pub(super) fn learn_difficulty(
     Ok(())
 }
 
-/// How long an interrupted start keeps trying to close an earlier agent whose Herdr session does
-/// not answer, before it tells the Main Machine why the item did not start.
+/// How long a start keeps trying to close an earlier agent whose Herdr session does not answer,
+/// before it tells the Main Machine why the item did not start.
 ///
 /// A step of the background timer comes at least once a minute, and a read of Herdr gives up
 /// after a few seconds when the computer is busy. Ten minutes gives a slow computer several steps
@@ -145,6 +145,68 @@ fn stop_retry_overdue(since: &str) -> bool {
         Ok(since) => Timestamp::now().duration_since(since) >= STOP_RETRY_WITHIN,
         Err(_) => true,
     }
+}
+
+/// What trying to stop the earlier agents of an item came to.
+enum Stopped {
+    /// None is left, or there was none. `true` if the item was linked to one, whose link is to
+    /// be cleared now.
+    Closed(bool),
+    /// Herdr is busy or did not answer in time. A later step tries again.
+    Later(anyhow::Error),
+    /// They could not be stopped, either because waiting does not help or because
+    /// [`STOP_RETRY_WITHIN`] has passed since the first failure.
+    NotStopped { error: anyhow::Error, overdue: bool },
+}
+
+/// Try to stop the earlier agents of `item` for the start `queued`.
+///
+/// A Herdr session that is busy or does not answer may answer at a later step. The first failure
+/// is recorded, and the steps keep trying for [`STOP_RETRY_WITHIN`], as an interrupted start
+/// does before the Main Machine hears of it. What waiting cannot mend fails at once.
+fn stop_earlier_agents(
+    store: &mut Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    queued: &QueuedStart,
+) -> Result<Stopped, StoreError> {
+    let error = match stop_agents(store, herdr, board, item) {
+        Ok(is_linked) => return Ok(Stopped::Closed(is_linked)),
+        Err(error) => error.context("look for an earlier agent of the item"),
+    };
+    let may_work_later = error
+        .downcast_ref::<HerdrError>()
+        .is_some_and(HerdrError::is_temporary);
+    if !may_work_later {
+        return Ok(Stopped::NotStopped {
+            error,
+            overdue: false,
+        });
+    }
+    let Some(since) = store.stop_failed_since(queued.id)? else {
+        return Ok(Stopped::NotStopped {
+            error,
+            overdue: false,
+        });
+    };
+    if stop_retry_overdue(&since) {
+        return Ok(Stopped::NotStopped {
+            error,
+            overdue: true,
+        });
+    }
+    Ok(Stopped::Later(error))
+}
+
+/// Why an earlier agent could not be stopped, for the Main Machine and the history.
+fn stop_failed_note(prefix: &str, error: &anyhow::Error, overdue: bool) -> String {
+    let waited = if overdue {
+        format!(" within {} minutes", STOP_RETRY_WITHIN.as_mins())
+    } else {
+        String::new()
+    };
+    format!("{prefix}an earlier agent could not be stopped{waited}: {error:#}")
 }
 
 /// Open a tab for every item whose agent has to be started, and end the starts that were
@@ -175,23 +237,17 @@ fn go_on(
     };
     if is_interrupted(store, queued) {
         // Before the Main Machine hears of it, and dispatches the item again.
-        let error = match stop_agents(store, herdr, board, &item) {
-            Ok(_) => return end_interrupted(store, board, queued),
-            Err(error) => error,
+        return match stop_earlier_agents(store, herdr, board, &item, queued)? {
+            Stopped::Closed(_) => end_interrupted(store, board, queued),
+            Stopped::Later(error) => Err(error),
+            Stopped::NotStopped { error, overdue } => {
+                // The earlier agent may still be running in the session that does not answer.
+                // Leave it and its link alone; the human closes its pane.
+                let why =
+                    stop_failed_note("starting its agent was interrupted, and ", &error, overdue);
+                end_interrupted_with(store, board, queued, &why)
+            }
         };
-        if let Some(since) = store.stop_failed_since(queued.id)?
-            && stop_retry_overdue(&since)
-        {
-            // The earlier agent may still be running in the session that does not answer. Leave
-            // it and its link alone; the human closes its pane.
-            let why = format!(
-                "starting its agent was interrupted, and an earlier agent could not be stopped \
-                 within {} minutes: {error:#}",
-                STOP_RETRY_WITHIN.as_mins()
-            );
-            return end_interrupted_with(store, board, queued, &why);
-        }
-        return Err(error);
     }
     if queued.is_starting() {
         return Ok(());
@@ -205,6 +261,21 @@ fn go_on(
     {
         return Ok(());
     }
+    // An item that has never had a start has no earlier agent to close.
+    let item = if item.linked_to().is_some() || !earlier.is_empty() {
+        match stop_earlier_agents(store, herdr, board, &item, queued)? {
+            Stopped::Closed(true) => store.unlink_item(board.id, &item.key)?,
+            Stopped::Closed(false) => item,
+            Stopped::Later(error) => return Err(error),
+            Stopped::NotStopped { error, overdue } => {
+                let why = stop_failed_note("", &error, overdue);
+                store.fail_queued_start(queued.id, &why)?;
+                return Ok(());
+            }
+        }
+    } else {
+        item
+    };
     if !store.claim_start(board.id, queued.id, None, 0)? {
         return Ok(());
     }
@@ -288,15 +359,6 @@ fn start(
     learn_difficulty(store, board, item, &options)?;
 
     let repo = start_queue::repository(board)?;
-    let is_linked = stop_agents(store, &Herdr::new(), board, item)
-        .context("look for an earlier agent of the item")?;
-    // Herdr may still list for a moment what was just closed, and nobody starts an agent for an
-    // item that has one.
-    let unlinked = match is_linked {
-        true => Some(store.unlink_item(board.id, &item.key)?),
-        false => None,
-    };
-    let item = unlinked.as_ref().unwrap_or(item);
     take_in_commits(store, repo, dispatch)?;
     match &start.continues {
         Some(continues) => {
@@ -689,6 +751,7 @@ session=$(basename "$(dirname "$HERDR_SOCKET_PATH")")
 echo "$session $*" >> "$here/calls"
 case "$(cat "$here/$session" 2>/dev/null)" in
   busy) echo '{"error":{"code":"busy","message":"try again"}}' >&2; exit 1 ;;
+  broken) echo '{"error":{"code":"unexpected","message":"broken"}}' >&2; exit 1 ;;
   slow) sleep 0.05 ;;
   ended) echo '{"error":{"code":"server_not_running","message":"no server"}}' >&2; exit 1 ;;
 esac
@@ -747,6 +810,13 @@ esac
             let item = item.expect("the item");
             assert_eq!(item.linked_to().is_some(), is_linked);
             Self { clones, item }
+        }
+
+        /// The second start has not been claimed yet, as the steps find it in the queue.
+        fn waiting(self) -> Self {
+            let turn = self.clones.turn();
+            self.clones.store.release_start(turn.id).expect("release");
+            self
         }
 
         fn session_is(&self, session: &str, how: &str) {
@@ -844,46 +914,110 @@ esac
         }
     }
 
-    /// The Main Machine hears why, and no other agent gets into the worktree.
+    /// No other agent starts while an earlier agent in another Herdr session cannot be closed.
+    /// The session may be busy for a moment, so the start waits and the Main Machine is not told
+    /// yet. After the same time as for an interrupted start, it hears why.
     #[test]
     fn nothing_starts_while_an_earlier_agent_in_another_herdr_session_cannot_be_closed() {
         for is_linked in [true, false] {
-            let Again { mut clones, item } = {
-                let again = Again::new(is_linked);
-                again.session_is("old", "busy");
-                again
-            };
-            let dispatch = clones.store.received_dispatch(item.id).expect("look up");
-            let dispatch = dispatch.expect("the second one");
-            let turn = clones.turn();
-            let board = clones.board.clone();
-            let config = Config::default();
-            let failed = take_turn(
-                &mut clones.store,
-                &board,
-                &config,
-                &item,
-                &turn,
-                &dispatch,
-                &mut |_| {},
-            );
-            let why = format!("{:#}", failed.expect_err("it has to wait"));
-            let answers = clones.store.outgoing_messages().expect("list");
+            let mut again = Again::new(is_linked).waiting();
+            again.session_is("old", "busy");
+            assert!(again.go_on().is_err());
+            let answers = again.clones.store.outgoing_messages().expect("list");
+            assert!(answers.iter().all(|answer| &*answer.kind != "not_started"));
+            let calls = std::fs::read_to_string(again.clones.dir.path().join("calls"));
+            let calls = calls.expect("Herdr was asked");
+            assert!(!calls.contains("agent start"), "{calls}");
+            assert!(!calls.contains("pane run"), "{calls}");
+            let board = again.clones.board.id;
+            let queue = again.clones.store.start_queue(board).expect("queue");
+            assert_eq!(queue.len(), 1);
+            assert_eq!(queue[0].1.starting_since, None, "it is not claimed yet");
+            let now = again.clones.store.get_item(board, "S-1").expect("look up");
+            let now = now.expect("the item");
+            assert_eq!(now.linked_to().is_some(), is_linked, "its link stays");
+            // A later step still waits.
+            assert!(again.go_on().is_err());
+            let answers = again.clones.store.outgoing_messages().expect("list");
+            assert!(answers.iter().all(|answer| &*answer.kind != "not_started"));
+
+            again.stop_failed_long_ago();
+            again.go_on().expect("it gives up");
+            let answers = again.clones.store.outgoing_messages().expect("list");
             let answer = answers.last().expect("an answer");
             let payload: serde_json::Value = serde_json::from_str(&answer.payload).expect("json");
             assert_eq!(
                 (&*answer.kind, &payload["dispatch"]),
                 ("not_started", &"d-2".into())
             );
-            assert_eq!(payload["reason"], why.as_str());
-            for part in ["earlier agent", "in the Herdr session old", "try again"] {
+            let why = payload["reason"].as_str().expect("a reason");
+            for part in [
+                "earlier agent",
+                "within 10 minutes",
+                "in the Herdr session old",
+                "try again",
+            ] {
                 assert!(why.contains(part), "no {part:?} in {why}");
             }
-            let calls = std::fs::read_to_string(clones.dir.path().join("calls"));
-            assert!(!calls.expect("calls").contains("agent start"));
-            let now = clones.store.get_item(board.id, "S-1").expect("look up");
+            assert_eq!(again.closed(), [""; 0], "{is_linked}");
+            let now = again.clones.store.get_item(board, "S-1").expect("look up");
             let now = now.expect("the item");
-            assert_eq!(now.linked_to().is_some(), is_linked, "it is still there");
+            assert_eq!(now.linked_to().is_some(), is_linked, "its link stays");
+            let queue = again.clones.store.start_queue(board).expect("queue");
+            assert!(queue.is_empty(), "{queue:?}");
+        }
+    }
+
+    /// An error that waiting does not mend is reported at once, also for an interrupted start.
+    #[test]
+    fn a_start_is_told_at_once_when_the_earlier_agent_will_never_be_stopped() {
+        for is_interrupted in [false, true] {
+            for is_linked in [true, false] {
+                let mut again = Again::new(is_linked);
+                let turn = again.clones.turn();
+                let id = turn.id;
+                if is_interrupted {
+                    again.interrupted();
+                } else {
+                    again.clones.store.release_start(id).expect("release");
+                }
+                again.session_is("old", "broken");
+                again.go_on().expect("it is reported at once");
+                let answers = again.clones.store.outgoing_messages().expect("list");
+                let answer = answers.last().expect("an answer");
+                let payload: serde_json::Value =
+                    serde_json::from_str(&answer.payload).expect("json");
+                assert_eq!(
+                    (&*answer.kind, &payload["dispatch"]),
+                    ("not_started", &"d-2".into())
+                );
+                let why = payload["reason"].as_str().expect("a reason");
+                for part in [
+                    "earlier agent",
+                    "in the Herdr session old",
+                    "unexpected: broken",
+                ] {
+                    assert!(why.contains(part), "no {part:?} in {why}");
+                }
+                if is_interrupted {
+                    assert!(why.contains("starting its agent was interrupted"), "{why}");
+                }
+                assert!(!why.contains("within 10 minutes"), "{why}");
+                let database =
+                    Connection::open(again.clones.dir.path().join("scrum.db")).expect("open");
+                let since: Option<String> = database
+                    .query_row(
+                        "SELECT stop_failed_at FROM queued_start WHERE id = ?1",
+                        [id],
+                        |row| row.get(0),
+                    )
+                    .expect("query");
+                assert_eq!(since, None, "waiting would not help");
+                assert_eq!(again.closed(), [""; 0]);
+                let board = again.clones.board.id;
+                let queue = again.clones.store.start_queue(board).expect("queue");
+                assert!(queue.is_empty(), "{queue:?}");
+            }
         }
     }
 
