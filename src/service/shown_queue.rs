@@ -68,7 +68,7 @@ mod tests {
         let mut both = Joining::new();
         let hard = hard_item(&mut both.mac.store, both.demo.id, "hard");
         both.check_in();
-        let mut config: Config = toml::from_str(
+        let config: Config = toml::from_str(
             "[wip_limits.machines]\nmini = 0\n[machines.mac]\nmax_difficulty = \"medium\"\n",
         )
         .expect("config");
