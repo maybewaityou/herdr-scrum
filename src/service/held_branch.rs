@@ -697,7 +697,15 @@ pub(super) mod tests {
             );
             let _git = use_git(dir, &script, limit);
 
-            repository.assert_stuck(repository.hold());
+            let held = repository.hold();
+            // Git removes its locks when it is told to end. On a busy computer it may not get
+            // to that within this limit and be killed before. A larger limit tries again.
+            if matches!(&held, Err(error) if error.is::<NoAnswer>())
+                && repository.locks() != [false; 2]
+            {
+                return None;
+            }
+            repository.assert_stuck(held);
 
             assert_gone(repository.pid("pid")?);
             dir.join("has-locks").exists().then_some(())

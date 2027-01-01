@@ -1,3 +1,5 @@
+//! A round in which a Reviewer judges an item, and its result.
+
 use serde::{Deserialize, Serialize};
 
 use super::{EventKind, ItemEvent, Shortage};

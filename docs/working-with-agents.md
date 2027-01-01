@@ -362,10 +362,47 @@ default_agent_kind = "claude"
 claude = ["--dangerously-skip-permissions"]
 ```
 
-`--agent-arg` on the CLI overrides the configured list for that start. Note
-that a shell function such as `cc () { claude "$@" --dangerously-skip-permissions; }`
-is not an executable, so herdr cannot launch it by name; the `agent_args`
+`--agent-arg` on the CLI replaces all configured arguments for that start, also those of the
+table below. Note that a shell function such as
+`cc () { claude "$@" --dangerously-skip-permissions; }` is not an executable, so herdr cannot launch it by name; the `agent_args`
 equivalent is what makes `cc`-style launches work.
+
+<a id="extra-agent-args"></a>More arguments can depend on what the agent is for, such as a lower
+reasoning effort for easy items. `[extra_agent_args.<kind>]` has those of one kind, and they come
+after the ones of `[agent_args]`:
+
+```toml
+[agent_args]
+claude = ["--dangerously-skip-permissions"]
+
+[extra_agent_args.claude]
+easy = ["--effort", "medium"]
+medium = ["--effort", "high"]
+hard = ["--effort", "xhigh"]
+review = ["--effort", "high"]
+finalize = ["--effort", "medium"]
+```
+
+| Name | The agent that gets them |
+|---|---|
+| `easy`, `medium`, `hard` | the one that works on an item of this [difficulty](commands.md#difficulty), also a new one after a [Rework](review-and-merge.md#rework). An item without a difficulty counts as medium. |
+| `review` | a [Reviewer](review-and-merge.md#agent-review), however hard the item is. The [fallback](review-and-merge.md#fallback) gets those of its own kind. |
+| `finalize` | a [Finalizer](review-and-merge.md#accept-and-merge), however hard the item is |
+
+- Every name can be left out. Then nothing is added, and no effort is set for you. A wrong name
+  is an error that lists the right ones.
+- The arguments are those of the agent itself, so each kind has its own: `--effort` for `claude`,
+  `--thinking` for `pi` and `omp`, `-c model_reasoning_effort=...` for `codex`. Another model for
+  hard items works the same way.
+- Do not write the same argument in both tables. The agent would get it twice, and what it makes
+  of that is up to the agent.
+- The environment variable `CLAUDE_CODE_EFFORT_LEVEL` takes precedence over `--effort`. If it is
+  set, also in the settings of Claude Code, the effort here has no effect.
+- An item gets the arguments for the difficulty that it has when its agent starts, so you can
+  still change it while the item is in the [queue](#items-that-start-by-themselves). An agent that
+  is running keeps what it was started with, also when its item is returned.
+- `item start S-1 --dry-run` prints the arguments. `item review start` and `item finalize start`
+  do so with `--dry-run --json`, as `agent_args`.
 
 ## The task brief
 

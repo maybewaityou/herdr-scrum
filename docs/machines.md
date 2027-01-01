@@ -556,7 +556,7 @@ The joined machine itself shows the reason too:
 ```
 
 The reason is on one line here too, also in `--json`, even when Git returns an error with several
-lines.
+lines or a file name has a line break.
 
 - Which branch it is depends on the settings of the main machine. Without a `base_branch`, it
   is the one that the main checkout is on, so set one if you switch branches there.
@@ -584,7 +584,8 @@ Before a computer gets its first item, make sure that it has:
   something the first time.
 - **Herdr, open** in the session in which you have run `herdr-scrum watch install`. The agents
   start in that session, whichever others are open.
-- **Its own [`[agent_args]`](working-with-agents.md#agent-kinds-and-arguments).** Those of the
+- **Its own [`[agent_args]` and
+  `[extra_agent_args]`](working-with-agents.md#agent-kinds-and-arguments).** Those of the
   main machine are never sent. Without the arguments that skip confirmation, the agent stops at
   its first question and waits for somebody at that computer.
 - **The files that Git ignores** and the work needs, such as `.env`. Put them into the clone
@@ -721,8 +722,12 @@ without `--queue`, items without a machine start on this computer.
 - Several items start at the same time, each in its own tab. One whose setup is slow or fails does
   not hold up the others, and the WIP limit there does not either.
 - The Definition of Done, the time limit of its checks, the language and the setup command come
-  from the main machine. Only `[agent_args]`, a custom brief and [how many items it checks at a
-  time](review-and-merge.md#check-queue) are those of the computer itself.
+  from the main machine. Only `[agent_args]`, `[extra_agent_args]`, a custom brief and [how many
+  items it checks at a time](review-and-merge.md#check-queue) are those of the computer itself.
+- If its arguments [depend on the difficulty](working-with-agents.md#extra-agent-args), that of
+  the item on the main machine counts. The computer looks it up in the newest copy of the board
+  before it starts the agent, which takes up to three seconds. If the main machine does not
+  answer in that time, the last copy counts, and an item that is not in there is medium.
 - If the setup has to be another one there, put it into the
   [configuration](configuration.md) of that computer, under the name of the board. It then
   replaces that of the main machine. A setup for all boards there does not:

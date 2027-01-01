@@ -1,3 +1,5 @@
+//! The events in the history of an item, and of which kinds they are.
+
 use serde::{Deserialize, Serialize};
 
 use super::rework::ReworkDetail;

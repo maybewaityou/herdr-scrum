@@ -1,3 +1,5 @@
+//! The statuses of an item, in the order of the columns of the board.
+
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;

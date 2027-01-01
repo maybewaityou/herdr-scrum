@@ -1,3 +1,5 @@
+//! `backup`: a board with all that belongs to it, as JSON.
+
 use anyhow::Context;
 
 use crate::cli::BackupArgs;

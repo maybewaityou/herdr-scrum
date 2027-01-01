@@ -27,7 +27,7 @@ use crate::domain::{
 use crate::herdr::Herdr;
 use crate::service::badges::{refresh_item_badges, refresh_workspace_summary};
 use crate::service::check_queue::{self, Runner, Turn};
-use crate::service::dod::{Checks, changes, check_dir, head};
+use crate::service::dod::{CheckNotRun, CheckResults, Checks, OnFailure, changes, check_dir, head};
 use crate::service::sessions::OtherSessions;
 use crate::service::start::{create_side_tab, item_label};
 use crate::service::steps_back;
@@ -231,7 +231,7 @@ fn open(
         let Some(_alive) = begin(store, round)? else {
             return Ok(None);
         };
-        run(store, round, checks, &mut io::sink())?;
+        run(store, round, checks, &mut io::sink(), OnFailure::Continue)?;
         return Ok(Some(Notice::AlreadyPassed {
             key: key.clone(),
             commit,
@@ -259,6 +259,8 @@ fn open(
 pub enum CheckRun {
     Finished {
         results: Vec<DodCheckResult>,
+        /// Checks that did not run because an earlier one failed.
+        not_run: Vec<CheckNotRun>,
         /// Why nobody can rely on the results once the item is reported, if so. In Review
         /// this is not told: whoever asks there wants to know now.
         void: Option<String>,
@@ -274,23 +276,38 @@ pub enum CheckRun {
     NotNeeded,
 }
 
+/// Who asks for the checks, and how a failure is treated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckRequest {
+    /// The round of the board that opened a tab. It runs every check, so that the item goes
+    /// back to its agent with all reasons.
+    Round(i64),
+    /// A human or the item's agent, from their pane. It stops at the first failure unless
+    /// `all` is set.
+    ByHand { all: bool },
+}
+
 /// Run the checks of an item that is In Progress or in Review in this process.
 ///
-/// `automatic` is the round that a tab was opened for. Without it, a human or the
-/// item's agent asks for the checks from `caller_pane`, whatever the settings of
-/// Automatic Review say.
+/// `request` says whether a round of the board asked for them, whatever the settings of
+/// Automatic Review say, or a human or the item's agent from `caller_pane`.
 pub fn check_item(
     store: &mut Store,
     board: &Board,
     config: &Config,
     key: &str,
-    automatic: Option<i64>,
+    request: CheckRequest,
     caller_pane: Option<&str>,
     out: &mut dyn Write,
 ) -> anyhow::Result<CheckRun> {
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
+    let (automatic, on_failure) = match request {
+        CheckRequest::Round(id) => (Some(id), OnFailure::Continue),
+        CheckRequest::ByHand { all: true } => (None, OnFailure::Continue),
+        CheckRequest::ByHand { all: false } => (None, OnFailure::Stop),
+    };
     let round = match automatic {
         Some(id) => store.current_check(item.id)?.filter(|it| it.id == id),
         None => Some(request_by_hand(store, board, config, &item, caller_pane)?),
@@ -306,10 +323,11 @@ pub fn check_item(
     };
 
     let mut round = round;
-    match check_in_turn(store, board, config, &item, &mut round, out) {
-        Ok((Some(results), warning)) => Ok(CheckRun::Finished {
-            void: why_void(board, config, &item, &results),
-            results,
+    match check_in_turn(store, board, config, &item, &mut round, on_failure, out) {
+        Ok((Some(outcome), warning)) => Ok(CheckRun::Finished {
+            void: why_void(board, config, &item, &outcome.results),
+            results: outcome.results,
+            not_run: outcome.not_run,
             warning,
             alive,
         }),
@@ -472,8 +490,9 @@ fn check_in_turn(
     config: &Config,
     item: &Item,
     round: &mut CheckRound,
+    on_failure: OnFailure,
     out: &mut dyn Write,
-) -> anyhow::Result<(Option<Vec<DodCheckResult>>, Option<Message>)> {
+) -> anyhow::Result<(Option<CheckResults>, Option<Message>)> {
     let dod = config.dod_for(&board.slug);
     let (dir, mut warning) = checkout_dir_ready(board, config, item)?;
     let mut checks = Checks::plan(store, dod, item, dir)?;
@@ -539,7 +558,25 @@ fn check_in_turn(
             checks.dir.display()
         ),
     };
-    run(store, round, checks, out).map(|results| (results, warning))
+    let outcome = run(store, round, checks, out, on_failure)?;
+    if let Some(outcome) = &outcome
+        && !outcome.not_run.is_empty()
+    {
+        say_not_run(&item.key, outcome, out);
+    }
+    Ok((outcome, warning))
+}
+
+/// Say which checks did not run after a failure, and how to run all of them.
+fn say_not_run(key: &str, outcome: &CheckResults, out: &mut dyn Write) {
+    let Some(by) = outcome.stopped_by.as_deref() else {
+        return;
+    };
+    let _ = writeln!(out, "\nnot run because `{by}` failed:");
+    for check in &outcome.not_run {
+        let _ = writeln!(out, "  - {}", check.text);
+    }
+    let _ = writeln!(out, "run `item check {key} --all` to run all checks");
 }
 
 /// Tell whoever watches that `ahead` other runs come first.
@@ -571,16 +608,17 @@ fn run(
     round: &CheckRound,
     checks: Checks,
     out: &mut dyn Write,
-) -> anyhow::Result<Option<Vec<DodCheckResult>>> {
+    on_failure: OnFailure,
+) -> anyhow::Result<Option<CheckResults>> {
     store.set_check_commit(round.id, checks.commit.as_deref())?;
     // A failed query is no reason to throw the work away.
     let mut wanted = || store.check_is_running(round.id).unwrap_or(true);
-    let Some(results) = checks.run(out, &mut wanted) else {
+    let Some(outcome) = checks.run(out, &mut wanted, on_failure) else {
         return Ok(None);
     };
-    let recorded = store.finish_check(round, &results)?;
+    let recorded = store.finish_check(round, &outcome.results)?;
     steps_back::wake(store, round.item_id);
-    Ok(recorded.then_some(results))
+    Ok(recorded.then_some(outcome))
 }
 
 /// Remove what a killed process leaves behind of a round it ran.

@@ -1,3 +1,5 @@
+//! Signing what one Machine sends to another, and checking the signature of what arrives.
+
 use ring::hmac;
 
 use super::secret::{Secret, from_hex, to_hex};

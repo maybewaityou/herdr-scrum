@@ -1,3 +1,5 @@
+//! `standup`: what has happened on a board in the last 24 hours, or since another time.
+
 use anyhow::{Context, anyhow};
 use jiff::{SignedDuration, Timestamp};
 

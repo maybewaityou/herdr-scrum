@@ -1,3 +1,5 @@
+//! Why the Hub did not do what it was asked for, and what the human can do about it.
+
 use serde_json::Value;
 
 use super::client::PROTOCOL;

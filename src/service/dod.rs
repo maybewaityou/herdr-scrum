@@ -217,6 +217,33 @@ struct Check {
     passed: Option<DodCheckResult>,
 }
 
+/// Whether the checks go on after one has failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnFailure {
+    /// Stop at the first failure; the checks after it do not run.
+    Stop,
+    /// Run every check, so that one run shows all failures.
+    Continue,
+}
+
+/// A check that did not run because an earlier one failed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CheckNotRun {
+    pub text: String,
+    pub command: String,
+}
+
+/// What a run of the checks came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckResults {
+    /// Results of the checks that ran, and of those that had passed earlier on this commit.
+    pub results: Vec<DodCheckResult>,
+    /// Checks that did not run, because an earlier one failed.
+    pub not_run: Vec<CheckNotRun>,
+    /// The check whose failure stopped the run, if it stopped.
+    pub stopped_by: Option<String>,
+}
+
 impl Checks {
     /// Look up what there is to run for `item` in `dir`.
     ///
@@ -255,17 +282,31 @@ impl Checks {
 
     /// Run what is left, one after the other, and write a transcript to `out`.
     ///
+    /// With [`OnFailure::Stop`], the first check that fails ends the run: the checks after it do
+    /// not run, and are listed in [`CheckResults::not_run`]. A check that had passed earlier on
+    /// the commit still counts as passed.
+    ///
     /// Before each command, `go_on` tells whether the result is still wanted;
     /// `None` when it was not.
     pub fn run(
         self,
         out: &mut dyn Write,
         go_on: &mut dyn FnMut() -> bool,
-    ) -> Option<Vec<DodCheckResult>> {
+        on_failure: OnFailure,
+    ) -> Option<CheckResults> {
         let count = self.entries.len();
         let mut ran = false;
         let mut results = Vec::with_capacity(count);
+        let mut not_run = Vec::new();
+        let mut stopped_by: Option<String> = None;
         for (index, check) in self.entries.into_iter().enumerate() {
+            if stopped_by.is_some() && check.passed.is_none() {
+                not_run.push(CheckNotRun {
+                    text: check.text,
+                    command: check.command,
+                });
+                continue;
+            }
             // The transcript is a service to whoever watches; the results count.
             let _ = writeln!(out, "\n[{}/{count}] {}", index + 1, check.text);
             if let Some(passed) = check.passed {
@@ -288,6 +329,9 @@ impl Checks {
             };
             let seconds = started.elapsed().as_secs();
             let _ = writeln!(out, "{verdict} after {seconds}s");
+            if !result.passed && on_failure == OnFailure::Stop {
+                stopped_by = Some(result.text.clone());
+            }
             results.push(result);
         }
         if ran && self.commit.is_some() && head(&self.dir) != self.commit {
@@ -297,7 +341,11 @@ impl Checks {
                 result.commit = None;
             }
         }
-        Some(results)
+        Some(CheckResults {
+            results,
+            not_run,
+            stopped_by,
+        })
     }
 }
 
@@ -504,7 +552,10 @@ mod tests {
     ) -> (Vec<DodCheckResult>, String) {
         let checks = Checks::plan(store, dod, item, dir.to_path_buf()).expect("plan");
         let mut out = Vec::new();
-        let results = checks.run(&mut out, &mut || true).expect("results");
+        let outcome = checks
+            .run(&mut out, &mut || true, OnFailure::Continue)
+            .expect("results");
+        let results = outcome.results;
         store
             .record_dod_check(board.id, &item.key, &results)
             .expect("record");
@@ -885,11 +936,106 @@ mod tests {
         let dod = dod(&[("a", echo), ("b", echo)], 10);
         let checks = Checks::plan(&store, &dod, &item, repo.clone()).expect("plan");
         let mut left = 1;
-        let results = checks.run(&mut std::io::sink(), &mut || {
-            left -= 1;
-            left >= 0
-        });
+        let results = checks.run(
+            &mut std::io::sink(),
+            &mut || {
+                left -= 1;
+                left >= 0
+            },
+            OnFailure::Continue,
+        );
         assert!(results.is_none());
         assert_eq!(runs(&repo), "x\n");
+    }
+
+    #[test]
+    fn a_failure_stops_the_checks_after_it_unless_they_are_all_wanted() {
+        let (_dir, repo) = repository();
+        let mut work = work_item();
+        // The second check has passed on this commit before.
+        let only_second = dod(&[("second", Some("echo second >> ../ran"))], 10);
+        let (passed, _) = run(&mut work, &only_second, &repo);
+        assert!(passed[0].passed);
+        std::fs::write(repo.join("../ran"), "").expect("clear the log");
+
+        let all = dod(
+            &[
+                ("first", Some("echo first >> ../ran; exit 1")),
+                ("second", Some("echo second >> ../ran")),
+                ("third", Some("echo third >> ../ran")),
+                ("manual", None),
+            ],
+            10,
+        );
+        let plan = || Checks::plan(&work.0, &all, &work.2, repo.clone()).expect("plan");
+        let mut out = Vec::new();
+        let stopped = plan()
+            .run(&mut out, &mut || true, OnFailure::Stop)
+            .expect("results");
+        assert_eq!(stopped.stopped_by.as_deref(), Some("first"));
+        assert_eq!(
+            stopped.results.len(),
+            2,
+            "the failed check and the one passed earlier"
+        );
+        assert!(!stopped.results[0].passed);
+        assert!(stopped.results[1].passed, "passed earlier still counts");
+        let not_run: Vec<_> = stopped
+            .not_run
+            .iter()
+            .map(|check| check.text.as_str())
+            .collect();
+        assert_eq!(not_run, ["third"]);
+        assert_eq!(stopped.not_run[0].command, "echo third >> ../ran");
+        assert_eq!(
+            runs(&repo),
+            "first\n",
+            "the checks after the failure did not run"
+        );
+        let transcript = String::from_utf8(out).expect("UTF-8");
+        assert!(
+            transcript.contains("✗ failed with exit code 1"),
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains("[2/3] second\n✓ passed earlier on this commit"),
+            "{transcript}"
+        );
+        assert!(!transcript.contains("[3/3]"), "{transcript}");
+
+        let ran_all = plan()
+            .run(&mut std::io::sink(), &mut || true, OnFailure::Continue)
+            .expect("results");
+        assert_eq!(ran_all.stopped_by, None);
+        assert!(ran_all.not_run.is_empty());
+        assert_eq!(ran_all.results.len(), 3);
+        assert_eq!(
+            runs(&repo),
+            "first\nfirst\nthird\n",
+            "the second passed earlier"
+        );
+    }
+
+    #[test]
+    fn a_timeout_stops_the_checks_after_it() {
+        let (_dir, repo) = repository();
+        let work = work_item();
+        let dod = dod(
+            &[
+                ("slow", Some("sleep 5")),
+                ("after", Some("echo after >> ../ran")),
+            ],
+            1,
+        );
+        let checks = Checks::plan(&work.0, &dod, &work.2, repo.clone()).expect("plan");
+        let stopped = checks
+            .run(&mut std::io::sink(), &mut || true, OnFailure::Stop)
+            .expect("results");
+        assert!(!stopped.results[0].passed);
+        assert_eq!(stopped.results[0].exit_code, None);
+        assert_eq!(stopped.stopped_by.as_deref(), Some("slow"));
+        assert_eq!(stopped.not_run.len(), 1);
+        assert_eq!(stopped.not_run[0].text, "after");
+        assert_eq!(runs(&repo), "");
     }
 }

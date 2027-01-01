@@ -1,3 +1,5 @@
+//! The client of Herdr, which opens workspaces and panes, and starts agents in them.
+
 pub mod client;
 pub mod dto;
 mod recorded;

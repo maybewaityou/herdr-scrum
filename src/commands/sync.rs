@@ -1,3 +1,6 @@
+//! `sync`, once or again and again: it takes over the states of agents and does all that happens to
+//! a board by itself.
+
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};

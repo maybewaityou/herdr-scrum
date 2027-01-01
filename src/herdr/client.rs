@@ -1,3 +1,6 @@
+//! Running the `herdr` binary: a method for each of its commands that is used here, and what can go
+//! wrong with them.
+
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::path::{Path, PathBuf};

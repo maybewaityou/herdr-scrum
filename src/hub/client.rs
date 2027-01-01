@@ -1,3 +1,6 @@
+//! Requests to the Hub: sending them, trying again within a limit of time, and checking in,
+//! inviting and revoking Machines.
+
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

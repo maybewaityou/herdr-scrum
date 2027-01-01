@@ -1,3 +1,6 @@
+//! The terms of a board as types, with the rules that need neither the database nor Herdr nor the
+//! Hub.
+
 pub mod absence;
 pub mod acceptance;
 pub mod agent_message;

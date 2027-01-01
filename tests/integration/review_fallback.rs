@@ -316,6 +316,36 @@ fn whoever_chooses_an_agent_gets_that_one() {
     }
 }
 
+/// The item is hard, but that is only for the agent that works on it.
+#[test]
+fn the_fallback_gets_the_arguments_of_its_own_kind_for_a_review() {
+    let extra = |kind: &str| {
+        format!(
+            "[extra_agent_args.{kind}]\nhard = [\"--{kind}-hard\"]\nreview = [\"--{kind}-review\"]\n"
+        )
+    };
+    let args = format!(
+        "{FALLBACK}[agent_args]\ncodex = [\"--search\"]\npi = [\"--yes\"]\n{}{}",
+        extra("codex"),
+        extra("pi")
+    );
+    for (used, expected) in [
+        (40, "--kind codex --pane w9:p2 -- --search --codex-review"),
+        (95, "--kind pi --pane w9:p2 -- --yes --pi-review"),
+    ] {
+        let codex = Codex::new(&args);
+        let board = &codex.board;
+        board.ok(&["item", "edit", "S-1", "--difficulty", "hard"]);
+        codex.has_used(true, used, 10);
+        board.report();
+        succeeded(board.run_tab());
+        let log = fs::read_to_string(&board.log).expect("read");
+        let started = log.lines().find(|line| line.starts_with("agent start "));
+        let expected = format!("agent start {REVIEWER} {expected}");
+        assert_eq!(started, Some(&*expected));
+    }
+}
+
 #[test]
 fn the_commands_say_who_reviews_why_and_until_when() {
     let codex = Codex::new(FALLBACK);

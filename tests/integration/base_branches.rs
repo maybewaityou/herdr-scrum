@@ -505,6 +505,59 @@ fn a_local_error_of_several_lines_is_shown_on_one_line() {
         "{problem}"
     );
     assert!(!problem.contains('\n'), "{problem}");
+
+    // `hub follow` shows the error on one line as well.
+    let by_hand = behind.mini().run(&["hub", "follow"]);
+    assert!(!by_hand.status.success());
+    let said = String::from_utf8_lossy(&by_hand.stderr);
+    let line = said
+        .lines()
+        .find(|line| line.starts_with("demo: main could not follow: "))
+        .unwrap_or_else(|| panic!("no error in {said}"));
+    assert!(
+        line.contains("failed: fatal: first line error: second line"),
+        "{said}"
+    );
+    assert!(
+        !said
+            .lines()
+            .any(|line| line.trim_start().starts_with("error: second line")),
+        "{said}"
+    );
+}
+
+/// An untracked file name with a line break is written the same way, on one line, in `hub
+/// status`, its `--json` and `hub follow`; spaces within the name stay as they are.
+#[test]
+fn an_untracked_file_name_with_a_line_break_is_shown_on_one_line() {
+    let behind = Behind::new();
+    let demo = behind.mini().path("demo");
+    let name = "one\ntwo  three";
+    fs::write(demo.join(name), "mine").expect("write");
+    behind.send(name);
+    behind.get();
+    let checkout = demo.canonicalize().expect("the clone");
+    let reason = format!(
+        "untracked files in {} would be overwritten: one two  three",
+        checkout.display()
+    );
+    wait_until("the reason is there", || {
+        base_here(behind.mini())["reason"].as_str() == Some(reason.as_str())
+    });
+    let text = format!(
+        "main is 1 commit behind and stays as it is: {reason}; what has arrived is at hub/main"
+    );
+    assert_eq!(behind.line(), text);
+    let shown = behind.mini().ok(&["hub", "status"]);
+    assert!(shown.lines().any(|line| line.trim() == text), "{shown}");
+    assert_eq!(
+        behind.mini().ok(&["hub", "follow"]),
+        format!("demo: {text}\n")
+    );
+    assert_eq!(
+        base_here(behind.mini())["reason"].as_str(),
+        Some(reason.as_str())
+    );
 }
 
 /// The path of Git, for a script that stands in for it.

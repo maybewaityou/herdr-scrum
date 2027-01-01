@@ -1,3 +1,7 @@
+//! Starting a Developer Agent or a Reviewer on an item: the guards, its tab or worktree, and the
+//! text of its brief.
+
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,10 +11,10 @@ use anyhow::{Context, anyhow};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::config::{AgentLanguage, Config, SetupSettings, WorkspaceMode};
+use crate::config::{AgentLanguage, AgentRole, Config, SetupSettings, WorkspaceMode};
 use crate::domain::{
-    Acceptance, Assignment, Board, CheckRound, CheckState, Completion, DodCheckResult, DodItem,
-    EventKind, FollowUp, Item, Message, Rework, ReworkBy, Shortage, Status, event_note,
+    Acceptance, Assignment, Board, CheckRound, CheckState, Completion, Difficulty, DodCheckResult,
+    DodItem, EventKind, FollowUp, Item, Message, Rework, ReworkBy, Shortage, Status, event_note,
     reworks_since_acceptance, short_commit,
 };
 use crate::herdr::client::HerdrError;
@@ -50,11 +54,46 @@ use super::worktree::{
     local_branch_exists, recreate_deleted_worktree, started_base_branch,
 };
 
+/// The native arguments of a Developer Agent. They can depend on the difficulty of its item, and
+/// the same options are for several items.
+#[derive(Debug, Clone, Default)]
+pub struct DeveloperArgs(HashMap<Difficulty, Vec<String>>);
+
+impl DeveloperArgs {
+    fn new(args: impl Fn(Difficulty) -> Vec<String>) -> Self {
+        Self(Difficulty::ALL.map(|it| (it, args(it))).into())
+    }
+
+    /// Those that `config` has for this kind of agent.
+    fn from_config(config: &Config, kind: &str) -> Self {
+        Self::new(|difficulty| config.agent_args_for(kind, AgentRole::Developer(difficulty)))
+    }
+
+    /// Whether it makes a difference how hard the item is.
+    pub(super) fn depend_on_difficulty(&self) -> bool {
+        let mut all = self.0.values();
+        let first = all.next();
+        all.any(|args| Some(args) != first)
+    }
+
+    fn for_item(&self, item: &Item) -> Vec<String> {
+        let args = self.0.get(&item.assumed_difficulty());
+        args.cloned().unwrap_or_default()
+    }
+}
+
+/// What somebody has chosen for a start, whatever the settings say. It is the same for each item.
+impl From<Vec<String>> for DeveloperArgs {
+    fn from(chosen: Vec<String>) -> Self {
+        Self::new(|_| chosen.clone())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StartOptions {
     pub agent_kind: String,
     /// Native arguments passed to the agent binary after `--`.
-    pub agent_args: Vec<String>,
+    pub agent_args: DeveloperArgs,
     pub dry_run: bool,
     /// That of the board. An item can differ from it, see [`WorkspaceMode::for_item`].
     pub workspace_mode: WorkspaceMode,
@@ -90,7 +129,7 @@ impl Default for StartOptions {
     fn default() -> Self {
         Self {
             agent_kind: "claude".to_string(),
-            agent_args: Vec::new(),
+            agent_args: DeveloperArgs::default(),
             dry_run: false,
             workspace_mode: WorkspaceMode::Shared,
             base_branch: None,
@@ -117,7 +156,7 @@ impl StartOptions {
     ) -> anyhow::Result<Self> {
         let agent_kind = default_agent_kind(config, agent_kind);
         Ok(Self {
-            agent_args: config.agent_args_for(&agent_kind),
+            agent_args: DeveloperArgs::from_config(config, &agent_kind),
             agent_kind,
             dry_run: false,
             workspace_mode: config.workspace_mode_for(&board.slug),
@@ -535,7 +574,7 @@ fn launch(
                 &rework_section(store, item, rework, options)?,
                 &report_steps,
             ),
-            agent_args: options.agent_args.clone(),
+            agent_args: options.agent_args.for_item(item),
             dry_run: true,
             prompt_error: None,
             earlier_work: goes_on,
@@ -653,6 +692,8 @@ fn launch(
         &report_steps,
     );
 
+    // Not before: the human may have changed the difficulty while the worktree was prepared.
+    let agent_args = options.agent_args.for_item(&item);
     let boot = Boot {
         herdr: &herdr,
         board,
@@ -662,7 +703,7 @@ fn launch(
             None => Assignment::Start,
         },
         kind: &options.agent_kind,
-        args: &options.agent_args,
+        args: &agent_args,
         name: &agent_name,
         target: &target,
     };
@@ -739,7 +780,7 @@ fn launch(
         worktree_path: target.worktree_path,
         setup,
         prompt,
-        agent_args: options.agent_args.clone(),
+        agent_args,
         dry_run: false,
         prompt_error,
         earlier_work: goes_on,
@@ -968,7 +1009,7 @@ impl ReviewOptions {
         let settings = config.review_for(&board.slug);
         let agent_kind = agent_kind.unwrap_or(settings.agent);
         Self {
-            agent_args: config.agent_args_for(&agent_kind),
+            agent_args: config.agent_args_for(&agent_kind, AgentRole::Reviewer),
             agent_kind,
             instead_of: None,
             dry_run: false,

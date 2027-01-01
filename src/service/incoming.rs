@@ -335,7 +335,9 @@ mod tests {
     use crate::config::TEST_HERDR_BIN;
     use crate::domain::{AutoReviewStep, DodCheckResult, EventKind, ReviewVerdict, StopCause};
     use crate::herdr::Herdr;
-    use crate::service::auto_review::{self, CheckRun, Notice, check_item, run_steps};
+    use crate::service::auto_review::{
+        self, CheckRequest, CheckRun, Notice, check_item, run_steps,
+    };
     use crate::service::bundle::tests::identify;
     use crate::service::bundle::{Bundle, Destination, pack, receive};
     use crate::service::finalize::finish_finalize;
@@ -576,7 +578,8 @@ esac
             let round = self.store.current_check(self.item().id).expect("query");
             let id = round.map(|round| round.id);
             let (store, board, config) = (&mut self.store, &self.board, &self.config);
-            let run = check_item(store, board, config, "S-1", id, None, &mut sink());
+            let request = id.map_or(CheckRequest::ByHand { all: false }, CheckRequest::Round);
+            let run = check_item(store, board, config, "S-1", request, None, &mut sink());
             let run = run.expect("checks");
             assert!(matches!(run, CheckRun::Finished { .. }), "{run:?}");
             drop(run);
