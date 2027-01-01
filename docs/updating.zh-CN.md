@@ -40,6 +40,16 @@
      cp "$backup" scrum.db
    ```
 
+   如果它在第一个 `mv` 之前就停下,例如备份不存在或 `mktemp` 失败,那么什么也没有移动:排除原因后再运行一次即可。如果它停在某个 `mv` 或 `cp`,先不要再运行:下一次会另建一个 `upgraded-*` 目录,失败的那次已经移走的文件就会分在两处。运行下面几行,把最新的 `upgraded-*` 目录(也就是失败的那次新建的目录)里的文件移回来,再运行上面的命令。失败的 `cp` 留下的 `scrum.db` 会先被删掉,因为原来的文件在那个目录里。如果目录是空的,这几行只会删掉它:
+
+   ```bash
+   cd ~/.local/state/herdr/plugins/maybewaityou.scrum &&
+     upgraded=$(ls -dt upgraded-* | head -1) &&
+     [ -n "$upgraded" ] &&
+     { [ ! -e "$upgraded/scrum.db" ] || rm -f scrum.db; } &&
+     { rmdir "$upgraded" 2>/dev/null || { mv "$upgraded"/* . && rmdir "$upgraded"; }; }
+   ```
+
 4. 从 [`config.toml`](configuration.zh-CN.md) 里删掉旧版本不认识的设置。只要还有一项,每条命令都会警告并指出是哪一项,而且整个文件都不生效。请在打开看板或运行 `herdr-scrum watch install` 之前做这一步:0.4.0 及更早的版本不会等文件改好,而是按内置的默认设置继续,后台也一样。
 
 升级之后的改动只保存在新建的目录里,例如 `upgraded-k3Xw9q`。每运行一次这条命令,都会另建一个目录,不动以前的。不再需要里面的内容时,再删除它们。
