@@ -4,7 +4,8 @@
 //!
 //! What the header says about the work that is not pushed opens the question with one click, and
 //! there a click on the chosen button is enough as well. A hint in the footer is its key with one
-//! click too; [`click_question`](super::click_question) says which of them ask first.
+//! click too; [`click_question`](super::click_question) says which of them ask first, and which
+//! double clicks do.
 //!
 //! Only these and a double click that opens an overlay or acts in one are a key. All else leaves the
 //! result of the last action on the screen, and the wheel also leaves the question whether to
@@ -94,7 +95,6 @@ impl Click {
         let column = self.target.column();
         let (right, down) = column.map_or(REACH, |_| COLUMN_REACH);
         let is_near = self.x.abs_diff(x) <= right && self.y.abs_diff(y) <= down;
-        let is_soon = after.saturating_duration_since(self.at) <= DOUBLE_CLICK;
         // Without a target there it is just past the edge, and nothing else can be meant. Nor can
         // a hint of the footer, which is right below the cards.
         let is_same = self.targets.at(x, y).is_none_or(|there| match column {
@@ -103,7 +103,13 @@ impl Click {
         });
         let is_same_key =
             matches!(self.target, Target::Key(..)) && self.targets.at(x, y) == Some(self.target);
-        is_soon && (is_near && is_same || is_same_key)
+        self.is_soon(after) && (is_near && is_same || is_same_key)
+    }
+
+    /// Whether a click that did not come before `after` is as close to this one as the two of a
+    /// double click.
+    fn is_soon(&self, after: Instant) -> bool {
+        after.saturating_duration_since(self.at) <= DOUBLE_CLICK
     }
 
     /// Whether it has done all that it can, so that a second click means nothing. Who turns the
@@ -177,7 +183,16 @@ impl App {
     /// The left button is pressed. The second press of a double click acts on what the first
     /// one selected, and a third one is a new click unless the first has opened something there.
     fn click(&mut self, x: u16, y: u16, came: Came) -> bool {
-        let last = self.last_click.take();
+        let mut last = self.last_click.take();
+        if self.view.click_question.is_some()
+            && let Some(asked) = last.take_if(|last| last.is_soon(came.after))
+        {
+            // The click before this one has opened the question, which nobody reads that fast. So
+            // this is no answer, wherever it comes down.
+            let at = came.read;
+            self.last_click = Some(Click { at, ..asked });
+            return false;
+        }
         if let Some(last) = last
             && last.is_repeated(x, y, came.after)
         {
@@ -192,7 +207,12 @@ impl App {
                 return false;
             }
             if last.selected == self.view.selected() {
-                return self.double_click(&last);
+                let changed = self.double_click(&last);
+                if self.view.click_question.is_some() {
+                    let at = came.read;
+                    self.last_click = Some(Click { at, ..last });
+                }
+                return changed;
             }
         }
         let targets = self.view.targets.borrow().clone();
@@ -282,7 +302,7 @@ impl App {
             }
             (Target::Entry(_) | Target::Field(_) | Target::Push, _) => KeyCode::Enter,
         };
-        self.handle_key(key, KeyModifiers::NONE);
+        self.double_click_key(key);
         true
     }
 

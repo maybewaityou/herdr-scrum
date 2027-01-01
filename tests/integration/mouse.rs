@@ -1,6 +1,8 @@
 //! The mouse on the board, in a real terminal.
 
 use std::fs;
+use std::thread::sleep;
+use std::time::Duration;
 
 use crate::screen::{FRAME, Screen, Switch, complete_frames};
 
@@ -99,7 +101,7 @@ fn answer(board: &mut Screen, before: usize) {
     board.send("\x1b[1;1R");
 }
 
-/// The board leaves the terminal to the editor, as it does for Enter.
+/// The board leaves the terminal to the editor, as it does for Enter, but it asks first.
 #[test]
 fn two_clicks_on_a_long_text_open_the_editor_and_the_form_goes_on() {
     let mut board = quiet_board();
@@ -107,6 +109,12 @@ fn two_clicks_on_a_long_text_open_the_editor_and_the_form_goes_on() {
     board.wait_to_see("login_");
     let (before, once) = (questions(&board), click(&board, "Description"));
     board.send(&once.repeat(2));
+    board.wait_to_see("This opens");
+    assert!(!board.edited.exists(), "nothing is open yet");
+    // A click right after the one that has asked is no answer.
+    sleep(Duration::from_millis(450));
+    let yes = click(&board, "[ Edit ]");
+    board.send(&yes);
     answer(&mut board, before);
     // Drawn again from top to bottom, and not what was there before the editor.
     board.wait_until("the form", |_| {

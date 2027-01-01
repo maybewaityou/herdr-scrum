@@ -599,11 +599,11 @@ a double click on a card, while one on the title, frame or blank part restores a
 | A card | selects it; if another column is expanded, expands this one instead | expands the column; if it was this column that was expanded before the first click, opens the details of the card |
 | The title of a column, its frame, or where it has no card | goes to the column, to the card you had selected there; the rest as on a card | expands the column; if it was this column that was expanded before the first click, restores all columns |
 | `‹` or `›` beside the columns, at any height | goes to the nearest column that is [hidden on that side](#columns-in-a-narrow-window); if another column is expanded, expands this one instead | goes on to the one behind it as well |
-| A list in an overlay | selects the entry | moves the item, assigns it to the machine, switches to the board, shows the sprint or takes the option |
+| A list in an overlay | selects the entry | moves the item, [which may ask first](#hints-in-the-last-line), assigns it to the machine, switches to the board, shows the sprint or takes the option |
 | The list of dependencies | selects the item | adds or removes it, like `Space` |
 | The list of follow-ups | selects the follow-up | nothing more |
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
-| A field of a form | goes to it | opens its options or `$EDITOR`, or changes a switch; nothing more where you type right into the field |
+| A field of a form | goes to it | opens its options, or [after a question](#hints-in-the-last-line) `$EDITOR`, or changes a switch; nothing more where you type right into the field |
 | A button of a form | goes to it | submits the form, or cancels it |
 | A hint in the last line, such as `s Start` or `Esc Close` | is that key, [with a few exceptions](#hints-in-the-last-line) | the same: two quick clicks are not two keys |
 | A button below a question, such as `[ Accept ]` or `[ No ]` | answers it | the same |
@@ -621,7 +621,9 @@ selected, even if that has moved away from under the pointer. In a column it may
 cells to the side and two lines up or down, also on the next card, so that two taps with a
 finger are enough; the first click decides whether it hit a card and which one; in an overlay
 it has to be right next to the first one, on the same entry or field. A third click is a new
-one, and so is one after you have turned the wheel or pressed a key. While you type a filter,
+one, and so is one after you have turned the wheel or pressed a key. If a click has opened a
+[question](#hints-in-the-last-line), the next one answers it only after 0.4 seconds, wherever it
+is: nobody reads that fast. While you type a filter,
 clicks and double clicks still do what the table above says; only a double click on a card of
 the expanded column, which opens its details, and a click on `⏎/Esc End input` end the input and
 keep the filter.
@@ -662,7 +664,8 @@ The last hint of an overlay closes it. If you have entered something there, the 
 asks whether to [discard it](#esc-in-a-form), and the next one has to come after a moment.
 
 What a key does at once and `Ctrl-Z` cannot take back, **a click asks about first**, with buttons for
-the answer. The keyboard asks no more than it always did. These clicks ask:
+the answer. So does one that opens [your editor](#your-editor). The keyboard asks no more than it
+always did. These clicks ask:
 
 - **on the board, for marked items**: archive, restore, to the sprint and to the backlog;
 - **in the list of the columns**: accept an item as Done, move several items at once, and move one
@@ -676,11 +679,16 @@ the answer. The keyboard asks no more than it always did. These clicks ask:
 - **in the other overlays**: add or remove a dependency, make an item of a follow-up or dismiss it,
   write a document of the standup, the Sprint Review or the Retrospective, add feedback, have the
   planner draft the notes, send a message to the planner, have it write the plan, and clear the
-  chat with it.
+  chat with it;
+- **wherever your editor opens**: edit an item, the description or the acceptance criteria of a new
+  one, the reason of a rework, or the notes of the Retrospective, also if `w` leads there because the
+  draft of the planner has not been edited. The question names the editor. Without a keyboard, answer
+  no: you could not save in there or leave it, and the board would not come back.
 
 All other keys only show something, open a form, or ask by themselves, such as `d` to accept an item
-or `X` to close the sprint. A double click in a list or on the button of a form asks nothing,
-because two clicks are not a slip.
+or `X` to close the sprint. A double click in the list of the columns, or on a field that opens your
+editor, asks what the hint there asks. In the other lists and on the button of a form it asks
+nothing, because two clicks are not a slip.
 
 #### Undo and refresh
 

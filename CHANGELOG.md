@@ -58,6 +58,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A click on a hint asks first if its key acts at once and `Ctrl-Z` cannot take that back, for example
   to accept an item, start an agent or archive the marked items. The keyboard asks no more than
   before.
+- Two clicks on an entry in the list of the columns ask the same as the hint there, for example before
+  they accept an item. So far they did it at once.
+- A click that opens your editor asks first and names the editor: on `e Edit`, on `⏎ Edit in $EDITOR`,
+  and two clicks on a field of a form. Without a keyboard you can neither save in an editor such as
+  Neovim nor leave it, so the board did not come back. The keys open it at once, as before.
+- A second quick click is never the answer to a question that the first one has opened, wherever it
+  is.
 
 ### Fixed
 
