@@ -8,7 +8,10 @@ use super::items::{query_item, record_edit, validate_due_on};
 use super::machines::{assign_in_tx, guard_new_items, record_assignment};
 use super::relations::insert_dependency_in_tx;
 use super::sprint_close::record_scope_event;
-use super::sprints::{set_goal_item_in_tx, set_sprint_requirements_in_tx};
+use super::sprints::{
+    active_sprint, set_goal_item_in_tx, set_sprint_requirements_in_tx, sprint_name_taken,
+    validated_sprint_name,
+};
 use super::{Store, now_rfc3339};
 use crate::domain::{Difficulty, EventKind, Item, NewItem, Sprint, Status, is_valid_sprint_length};
 
@@ -292,14 +295,11 @@ impl Store {
         if write.items.is_empty() && write.reused.is_empty() {
             return Err(StoreError::EmptySprintPlan);
         }
-        let active = if write.append {
+        let name = if write.append {
             for item in write.items {
                 item.validate()?;
             }
-            Some(
-                self.current_sprint(write.board_id)?
-                    .ok_or(StoreError::NoActiveSprint(write.board_id))?,
-            )
+            ""
         } else {
             if !is_valid_sprint_length(write.days) {
                 return Err(StoreError::InvalidSprintDays(write.days));
@@ -307,10 +307,7 @@ impl Store {
             for item in write.items {
                 item.validate()?;
             }
-            if let Some(active) = self.current_sprint(write.board_id)? {
-                return Err(StoreError::ActiveSprintExists(active.name));
-            }
-            None
+            validated_sprint_name(write.name)?
         };
 
         let today = ZonedDateTime::now().date();
@@ -320,6 +317,20 @@ impl Store {
         let now = now_rfc3339();
 
         let tx = self.write_tx()?;
+        let active = if write.append {
+            Some(
+                active_sprint(&tx, write.board_id)?
+                    .ok_or(StoreError::NoActiveSprint(write.board_id))?,
+            )
+        } else {
+            if let Some(active) = active_sprint(&tx, write.board_id)? {
+                return Err(StoreError::ActiveSprintExists(active.name));
+            }
+            if sprint_name_taken(&tx, write.board_id, name, None)? {
+                return Err(StoreError::SprintNameExists(name.to_string()));
+            }
+            None
+        };
         guard_new_items(&tx, write.items.iter().map(|item| item.machine.as_deref()))?;
         let (sprint_id, sprint_name) = match &active {
             Some(sprint) => (sprint.id, sprint.name.clone()),
@@ -331,14 +342,14 @@ impl Store {
                      VALUES (?1, ?2, ?3, ?4, ?5, 'active', NULL, ?6, NULL)",
                     params![
                         write.board_id,
-                        write.name,
+                        name,
                         write.goal,
                         today.strftime("%Y-%m-%d").to_string(),
                         ends.strftime("%Y-%m-%d").to_string(),
                         now,
                     ],
                 )?;
-                (tx.last_insert_rowid(), write.name.to_string())
+                (tx.last_insert_rowid(), name.to_string())
             }
         };
 

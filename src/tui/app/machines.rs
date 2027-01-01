@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 
 use super::App;
 use super::away::is_away_key;
+use super::machine_form::is_look_key;
 use crate::config::MachineConfig;
 use crate::domain::machine_name;
 use crate::service::assign_items;
@@ -119,6 +120,13 @@ impl MachinePicker {
         !self.input.trim().is_empty() && self.choices().is_empty()
     }
 
+    /// Show all Machines again, with this one selected.
+    pub(super) fn show(&mut self, name: &str) {
+        self.input.clear();
+        let row = self.known.iter().position(|known| known == name);
+        self.selected = row.unwrap_or(0);
+    }
+
     fn select(&mut self, step: isize) {
         let rows = self.choices().len();
         if rows > 0 {
@@ -222,6 +230,12 @@ impl App {
                     self.send_away_or_call_back(&name);
                 }
             }
+            _ if is_look_key(code, modifiers) => match picker.known().map(str::to_string) {
+                Some(name) => self.open_machine_form(&name),
+                None => self
+                    .view
+                    .error(status_text!("choose a machine from the list first")),
+            },
             KeyCode::Char('u') if modifiers.contains(KeyModifiers::CONTROL) => {
                 picker.input.clear();
                 picker.input_changed();

@@ -2,9 +2,9 @@
 //! one that somebody else has made.
 //!
 //! `item.worktree_path` is a directory of this computer. It is NULL for an item whose worktree an
-//! older version has created; that one is known by its name, which Herdr gives it. A backup leaves
-//! the path out, and a restored item is known in the same way. Copies have the column, and nobody
-//! reads it there.
+//! older version has created; that one is in the directory in which Herdr creates it, and the board
+//! has to have started the item. A backup leaves the path out, and a restored item is known in the
+//! same way. Copies have the column, and nobody reads it there.
 
 use rusqlite::Connection;
 

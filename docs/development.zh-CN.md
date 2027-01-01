@@ -98,8 +98,9 @@ schema v71 为止的步骤在 `src/store/migrations.rs` 里,保持不动。之�
 - **MSRV 1.89** — `cargo +1.89 check --all-targets --locked`。
 
 每个会编译的任务都用 `actions/cache` 缓存 `target` 中依赖的编译结果。键里包含 Rust 版本、
-`Cargo.lock` 的哈希和任务名(`github.job`)。保存缓存前,清理步骤会删掉本仓库自己编译出来的
-文件,所以只缓存依赖。缓存没有命中或无法恢复时,任务照常编译。
+`Cargo.lock` 的哈希和任务名(`github.job`)。保存缓存前,`scripts/ci-drop-own-output.sh` 会删掉
+本仓库自己编译出来的文件,覆盖当前 Cargo 的布局和 Rust 1.89 使用的旧版布局,所以只缓存依赖。
+缓存没有命中或无法恢复时,任务照常编译。
 
 集成测试任务用 `scripts/integration-shard.sh N COUNT` 运行 `COUNT` 份中的第 `N` 份。脚本从
 `cargo test --test integration --locked -- --list` 取测试名,排序后轮流分给各份,所以新加的

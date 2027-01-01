@@ -15,11 +15,12 @@ use super::forms::{
     RoundDialog, SprintEditForm, SprintForm, StartForm,
 };
 use super::keymap::Keymap;
+use super::machine_form::MachineForm;
 use super::machines::MachinePicker;
 use super::motion::Motion;
 use super::take_back::TakeBackDialog;
 use super::targets::Targets;
-use super::{PendingOperation, SpawnKind};
+use super::{PendingOperation, PushDialog, SpawnKind};
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
@@ -28,9 +29,12 @@ use crate::domain::{
     ReviewStages, ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress, SprintSnapshot,
     Status, Steps, event_note, markdown_excerpt, markdown_plain,
 };
+use crate::service::flow::FlowReport;
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
+use crate::service::push_apart::BoardPush;
 use crate::service::retro::{Retro, RetroNotes};
+use crate::service::unpushed::Unpushed;
 use crate::service::{
     AgentKinds, ArrivedReport, BoardOverview, Changes, KeptText, SprintPlan, StandupReport,
 };
@@ -278,6 +282,14 @@ pub struct BurndownView {
 pub struct CfdView {
     pub sprint: Sprint,
     pub points: Vec<CfdPoint>,
+}
+
+/// Flow overlay for the active (or last closed) sprint: the summary of `report flow`.
+#[derive(Debug, Clone)]
+pub struct FlowView {
+    pub sprint: Sprint,
+    pub report: FlowReport,
+    pub scroll: Cell<u16>,
 }
 
 /// Grouping dimension for the swimlane overlay.
@@ -740,8 +752,14 @@ pub struct BoardView {
     pub batch_move: Option<BatchMovePicker>,
     pub dependency_picker: Option<DependencyPicker>,
     pub machine_picker: Option<MachinePicker>,
+    pub machine_form: Option<MachineForm>,
     pub away: Option<AwayDialog>,
     pub take_back: Option<TakeBackDialog>,
+    /// What is merged and not pushed yet, as far as this computer knows it.
+    pub unpushed: Unpushed,
+    /// The last push that was confirmed here, while it goes on or if it has failed.
+    pub push: Option<BoardPush>,
+    pub push_dialog: Option<PushDialog>,
     /// Item keys marked with Space for batch actions.
     pub marked: HashSet<String>,
     pub start_form: Option<StartForm>,
@@ -774,6 +792,8 @@ pub struct BoardView {
     pub burndown: Option<BurndownView>,
     /// Cumulative flow overlay; `None` when it is closed.
     pub cfd: Option<CfdView>,
+    /// Flow overlay; `None` when it is closed.
+    pub flow: Option<FlowView>,
     /// Swimlane overlay; `None` when it is closed.
     pub swimlane: Option<SwimlaneView>,
     /// Full key-binding reference overlay, opened with `?`.
@@ -812,6 +832,7 @@ pub enum Modal {
     Help,
     Burndown,
     Cfd,
+    Flow,
     Swimlane,
     SprintReview,
     Retro,
@@ -827,10 +848,11 @@ pub enum Modal {
     BatchMove,
     MovePicker,
     Dependencies,
+    Dropdown,
+    MachineForm,
     Away,
     Machines,
     TakeBack,
-    Dropdown,
     StartForm,
     LinkForm,
     ReworkForm,
@@ -843,6 +865,7 @@ pub enum Modal {
     PendingCloseSprint,
     SprintHistory,
     Boards,
+    Push,
     EventPrompt,
     /// In place of a board that has been deleted. It cannot be closed.
     Deleted,
@@ -893,6 +916,7 @@ impl BoardView {
             (self.help_open, Modal::Help),
             (self.burndown.is_some(), Modal::Burndown),
             (self.cfd.is_some(), Modal::Cfd),
+            (self.flow.is_some(), Modal::Flow),
             (self.swimlane.is_some(), Modal::Swimlane),
             (self.sprint_review.is_some(), Modal::SprintReview),
             (self.retro.is_some(), Modal::Retro),
@@ -908,13 +932,14 @@ impl BoardView {
             (self.batch_move.is_some(), Modal::BatchMove),
             (self.move_picker.is_some(), Modal::MovePicker),
             (self.dependency_picker.is_some(), Modal::Dependencies),
-            // Asked from the next two.
+            // The dropdown sits above every form so its keys are captured
+            // while a form (new item, start or machine) is open behind it.
+            (self.dropdown.is_some(), Modal::Dropdown),
+            // Both are opened from the next two.
+            (self.machine_form.is_some(), Modal::MachineForm),
             (self.away.is_some(), Modal::Away),
             (self.machine_picker.is_some(), Modal::Machines),
             (self.take_back.is_some(), Modal::TakeBack),
-            // The dropdown sits above every form so its keys are captured
-            // while a form (new item or start) is open behind it.
-            (self.dropdown.is_some(), Modal::Dropdown),
             (self.start_form.is_some(), Modal::StartForm),
             (self.link_form.is_some(), Modal::LinkForm),
             (self.rework_form.is_some(), Modal::ReworkForm),
@@ -930,6 +955,7 @@ impl BoardView {
             ),
             (self.sprint_history.is_some(), Modal::SprintHistory),
             (self.board_list.is_some(), Modal::Boards),
+            (self.push_dialog.is_some(), Modal::Push),
             // A sprint can also close by itself, so this waits below whatever
             // the human is doing.
             (self.event_prompt.is_some(), Modal::EventPrompt),
@@ -969,6 +995,10 @@ impl BoardView {
                 let picker = self.machine_picker.as_ref();
                 picker.is_some_and(|picker| !picker.input.is_empty())
             }
+            Some(Modal::MachineForm) => self
+                .machine_form
+                .as_ref()
+                .is_some_and(MachineForm::is_changed),
             Some(Modal::RenameForm) => self
                 .rename_form
                 .as_ref()

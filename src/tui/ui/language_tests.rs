@@ -8,10 +8,10 @@ use std::time::Instant;
 use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 
 use super::details::draw_details;
-use super::draw;
 use super::i18n::{Locale, TEST_LOCALE, tr, translate};
-use super::modal_hints::tests::{MODALS, open};
+use super::modal_hints::tests::{MODALS, open, unpushed};
 use super::test_support::*;
+use super::{draw, explain_in};
 use crate::domain::dispatch::{Dispatch, SavedProgress};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
@@ -28,6 +28,8 @@ use crate::service::flow::Impediment;
 use crate::service::increment::{ExcludedEntry, FeedbackEntry, IncrementEntry, UnfinishedEntry};
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveState;
+use crate::service::push::{NotPushed, PushPlan};
+use crate::service::push_apart::{BoardPush, Outcome, Said, Why};
 use crate::service::retro::{NewAction, ProposedAction, RetroRework, add_action, build_retro};
 use crate::service::standup::{Block, StandupGoal};
 use crate::service::{
@@ -35,10 +37,10 @@ use crate::service::{
 };
 use crate::store::{ProgressElsewhere, Store};
 use crate::tui::app::{
-    BoardColumn, BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView,
-    LinkField, ListedBoard, Modal, NewItemField, NewItemForm, NoteAction, PendingOperation,
-    RetroView, ReworkField, SpawnKind, SprintChoice, SprintEditField, SprintField, SprintMode,
-    SprintView, StartField, StartMode, SwimlaneGroup,
+    BoardColumn, BoardView, ChatRole, Dropdown, DropdownTarget, ItemDetailView, JoinedView, Keymap,
+    LinkField, ListedBoard, MachineField, Modal, NewItemField, NewItemForm, NoteAction,
+    PendingOperation, PushDialog, PushShows, RetroView, ReworkField, SpawnKind, SprintChoice,
+    SprintEditField, SprintField, SprintMode, SprintView, StartField, StartMode, SwimlaneGroup,
 };
 
 /// Wide enough for the whole header.
@@ -1335,6 +1337,14 @@ fn forms(screens: &mut Screens) {
     screens.overlay(Modal::SprintEditForm, "Save", |view| {
         view.sprint_edit_form.as_mut().unwrap().field = SprintEditField::Save;
     });
+    for field in [MachineField::Color, MachineField::Save] {
+        screens.overlay(Modal::MachineForm, &format!("{field:?}"), |view| {
+            view.machine_form.as_mut().unwrap().field = field;
+        });
+    }
+    screens.overlay(Modal::MachineForm, "with an alias", |view| {
+        view.machine_form.as_mut().unwrap().alias = "书房".to_string();
+    });
     screens.overlay(Modal::ReworkForm, "to a running agent", |view| {
         let form = view.rework_form.as_mut().unwrap();
         form.recipient = Recipient::Linked("甲".to_string());
@@ -1355,6 +1365,108 @@ fn forms(screens: &mut Screens) {
             view.asks_to_discard = asks;
         });
     }
+}
+
+/// The question whether to push, and everything that can come of it.
+fn push_dialogs(screens: &mut Screens) {
+    let text = |text: &str| text.to_string();
+    let plan = |items, change: fn(&mut PushPlan)| {
+        let mut plan = PushPlan::sample("/远程/演示", unpushed(items));
+        change(&mut plan);
+        PushShows::Plan(Box::new(plan))
+    };
+    let began = |plan: &PushPlan| BoardPush::sample(plan, None);
+    let sample = PushPlan::sample("/远程/演示", unpushed(1));
+    let mut shown = vec![
+        ("asking", PushShows::Asking),
+        ("one item", plan(1, |_| {})),
+        ("nothing", plan(0, |_| {})),
+        ("no item", plan(0, |plan| plan.unpushed.commits = 1)),
+        ("new branch", plan(2, |plan| plan.remote_commit = None)),
+        ("under way", PushShows::UnderWay(Box::new(began(&sample)))),
+    ];
+    let (branch, remote, place) = (text("主干"), text("远程"), text("远程/主干"));
+    let (command, limit) = (text("/命令"), std::time::Duration::from_secs(60));
+    for why in [
+        NotPushed::NoRemote {
+            branch: branch.clone(),
+            command: command.clone(),
+        },
+        NotPushed::NoAnswer {
+            branch: branch.clone(),
+            remote: remote.clone(),
+            said: text("无法连接"),
+        },
+        NotPushed::NoAnswerInTime {
+            remote: remote.clone(),
+            limit,
+            command: command.clone(),
+        },
+        NotPushed::Behind {
+            branch: branch.clone(),
+            remote: remote.clone(),
+            there: branch.clone(),
+            commits: 2,
+            command,
+        },
+        NotPushed::Moving {
+            branch: branch.clone(),
+            remote: remote.clone(),
+        },
+        NotPushed::AnotherPlace {
+            branch: branch.clone(),
+            place: place.clone(),
+        },
+        NotPushed::UnderWay {
+            place: place.clone(),
+        },
+        NotPushed::Interrupted {
+            place: place.clone(),
+        },
+        NotPushed::Refused {
+            branch: branch.clone(),
+            remote: remote.clone(),
+            how: text("状态 1"),
+        },
+        NotPushed::TookTooLong {
+            branch,
+            remote,
+            limit,
+        },
+    ] {
+        let why = explain_in(&BoardView::default(), &why.into(), &Keymap::default());
+        for push in [None, Some(Box::new(began(&sample)))] {
+            let said = match push {
+                Some(_) => Said::sample("校验失败\n"),
+                None => Said::default(),
+            };
+            let why = why.clone();
+            shown.push(("failed", PushShows::Failed { push, why, said }));
+        }
+    }
+    for (name, shows) in shown {
+        screens.overlay(Modal::Push, name, |view| {
+            view.push_dialog = Some(PushDialog::new(shows));
+        });
+    }
+
+    for items in [0, 1, 3] {
+        screens.board(format!("{items} items not pushed"), |view| {
+            view.unpushed = unpushed(items);
+            view.unpushed.commits += 1;
+        });
+    }
+    screens.board("a push is under way", |view| {
+        view.push = Some(began(&sample))
+    });
+    screens.board("a push has failed", |view| {
+        let why = Why::Other(text("磁盘已满"));
+        let outcome = Some(Outcome::Failed(why));
+        view.push = Some(BoardPush {
+            outcome,
+            ..began(&sample)
+        });
+    });
 }
 
 fn dialogs(screens: &mut Screens) {
@@ -1406,6 +1518,7 @@ fn dialogs(screens: &mut Screens) {
             };
         });
     }
+    push_dialogs(screens);
     screens.overlay(Modal::Away, "nothing there", |view| {
         view.away.as_mut().unwrap().plan.unfinished.clear();
     });
@@ -1642,6 +1755,84 @@ fn charts(screens: &mut Screens) {
     }
     screens.overlay(Modal::Cfd, "no history", |view| {
         view.cfd.as_mut().unwrap().points.clear();
+    });
+    for state in [
+        SprintState::Planned,
+        SprintState::Active,
+        SprintState::Closed,
+        SprintState::Cancelled,
+    ] {
+        screens.overlay(Modal::Flow, &format!("{state}"), |view| {
+            let flow = view.flow.as_mut().unwrap();
+            flow.sprint = sprint(1, state);
+            let item = crate::service::flow::FlowItem {
+                key: "S-1".to_string(),
+                development_minutes: Some(60),
+                review_minutes: Some(30),
+                merge_minutes: Some(10),
+                total_minutes: Some(100),
+                reworks: 1,
+                machine: Some("mini".to_string()),
+                machine_alias: Some("M6 主机".to_string()),
+                points: Some(3),
+            };
+            let summary = crate::service::flow::FlowSummary {
+                completed: 1,
+                development: crate::service::flow::FlowStageStats {
+                    count: 1,
+                    median_minutes: Some(60),
+                    average_minutes: Some(60),
+                    longest_minutes: Some(60),
+                    longest_key: Some("S-1".to_string()),
+                },
+                review: crate::service::flow::FlowStageStats {
+                    count: 1,
+                    median_minutes: Some(30),
+                    average_minutes: Some(30),
+                    longest_minutes: Some(30),
+                    longest_key: Some("S-1".to_string()),
+                },
+                merge: crate::service::flow::FlowStageStats {
+                    count: 1,
+                    median_minutes: Some(10),
+                    average_minutes: Some(10),
+                    longest_minutes: Some(10),
+                    longest_key: Some("S-1".to_string()),
+                },
+                total: crate::service::flow::FlowStageStats {
+                    count: 1,
+                    median_minutes: Some(100),
+                    average_minutes: Some(100),
+                    longest_minutes: Some(100),
+                    longest_key: Some("S-1".to_string()),
+                },
+            };
+            flow.report = crate::service::flow::FlowReport {
+                items: vec![item],
+                machines: vec![crate::service::flow::FlowMachine {
+                    machine: Some("mini".to_string()),
+                    machine_alias: Some("M6 主机".to_string()),
+                    summary: summary.clone(),
+                }],
+                summary,
+                merge_capacity: crate::service::flow::MergeCapacity {
+                    merges: 2,
+                    gaps: 1,
+                    average_gap_minutes: Some(30.0),
+                    merges_per_hour: Some(2.0),
+                    average_in_progress: Some(1.5),
+                },
+            };
+        });
+    }
+    screens.overlay(Modal::Flow, "no items", |view| {
+        let flow = view.flow.as_mut().unwrap();
+        flow.report = crate::service::flow::FlowReport {
+            items: Vec::new(),
+            summary: Default::default(),
+            machines: Vec::new(),
+            merge_capacity: Default::default(),
+        };
     });
     for group in [
         SwimlaneGroup::Kind,

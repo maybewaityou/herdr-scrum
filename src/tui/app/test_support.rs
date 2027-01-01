@@ -59,11 +59,16 @@ pub(in crate::tui) fn turn_wheel(
 
 /// What the board shows on [`SCREEN`], row by row.
 pub(super) fn shown(app: &App) -> String {
-    let backend = TestBackend::new(SCREEN.width, SCREEN.height);
+    shown_on(app, SCREEN)
+}
+
+/// The same in a window of another size.
+pub(super) fn shown_on(app: &App, screen: Rect) -> String {
+    let backend = TestBackend::new(screen.width, screen.height);
     let mut terminal = Terminal::new(backend).expect("terminal");
     let frame = terminal.draw(|frame| ui::draw(frame, &app.view));
     let buffer = frame.expect("draw").buffer;
-    let cells = buffer.content.chunks(usize::from(SCREEN.width));
+    let cells = buffer.content.chunks(usize::from(screen.width));
     let rows = cells.map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>());
     rows.collect::<Vec<_>>().join("\n")
 }

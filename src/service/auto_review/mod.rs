@@ -261,7 +261,7 @@ pub(super) fn request(
         // Nobody reviews what its agent has done since the approval, unless the
         // human wants that.
         let accepting = current.filter(|it| it.step == AutoReviewStep::Accepting);
-        let changed = accepting.filter(|it| match Checkout::of(board, config, item) {
+        let changed = accepting.filter(|it| match Checkout::of(store, board, config, item) {
             Ok(checkout) => checkout.may_differ_from(it.commit.as_deref()),
             Err(_) => true,
         });
@@ -277,7 +277,7 @@ pub(super) fn request(
             _ => Ok(None),
         };
     }
-    let checkout = match Checkout::of(board, config, item) {
+    let checkout = match Checkout::of(store, board, config, item) {
         Ok(checkout) => checkout,
         // The human has to know that nobody will judge it.
         Err(error) => {
@@ -410,8 +410,8 @@ struct Checkout {
 }
 
 impl Checkout {
-    fn of(board: &Board, config: &Config, item: &Item) -> anyhow::Result<Self> {
-        let dir = checkout_dir(board, config, item)?;
+    fn of(store: &Store, board: &Board, config: &Config, item: &Item) -> anyhow::Result<Self> {
+        let dir = checkout_dir(store, board, config, item)?;
         let own_worktree = board.repo_root.as_deref().map(Path::new) != Some(&dir);
         Ok(Self {
             commit: head(&dir),
@@ -436,7 +436,7 @@ fn obstacle(
     review: &AutoReview,
 ) -> anyhow::Result<Option<String>> {
     match store.guard_dependencies(item) {
-        Ok(()) => unreviewed(board, config, item, review),
+        Ok(()) => unreviewed(store, board, config, item, review),
         Err(open @ StoreError::OpenDependencies(_)) => Ok(Some(open.to_string())),
         Err(error) => Err(error.into()),
     }
@@ -445,12 +445,13 @@ fn obstacle(
 /// Why the checkout of an item is not what its Reviewer approved, if it is not.
 /// Nobody has judged anything else, so nothing else is accepted without a human.
 fn unreviewed(
+    store: &Store,
     board: &Board,
     config: &Config,
     item: &Item,
     review: &AutoReview,
 ) -> anyhow::Result<Option<String>> {
-    let dir = match checkout_dir(board, config, item) {
+    let dir = match checkout_dir(store, board, config, item) {
         Ok(dir) => dir,
         // Without a repository there is nothing to compare either.
         Err(error) => {
@@ -491,19 +492,25 @@ pub(super) fn confirm(
     }
 }
 
-fn checkout_dir(board: &Board, config: &Config, item: &Item) -> anyhow::Result<PathBuf> {
-    check_dir(board, item, config.workspace_mode_of(board, item))?
+fn checkout_dir(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item: &Item,
+) -> anyhow::Result<PathBuf> {
+    check_dir(store, board, item, config.workspace_mode_of(board, item))?
         .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 
 /// Where the checks and agents of Automatic Review run, creating the worktree again if its
 /// directory was deleted. Returns the warning that uncommitted changes are gone then.
 fn checkout_dir_ready(
+    store: &Store,
     board: &Board,
     config: &Config,
     item: &Item,
 ) -> anyhow::Result<(PathBuf, Option<Message>)> {
-    check_dir_ready(board, item, config.workspace_mode_of(board, item))?
+    check_dir_ready(store, board, item, config.workspace_mode_of(board, item))?
         .ok_or_else(|| anyhow!("the board has no repository checkout"))
 }
 
@@ -685,7 +692,7 @@ fn record_failed_merge(
             progress: Progress::default(),
         });
     };
-    let commit = Checkout::of(board, config, item)
+    let commit = Checkout::of(store, board, config, item)
         .ok()
         .and_then(|checkout| checkout.commit);
     let unmerged = Unmerged {
@@ -919,7 +926,7 @@ impl<'a> Conductor<'a> {
             AutoReviewStep::Asking | AutoReviewStep::Returning
                 if claimed || review.is_waiting() =>
             {
-                match checkout_dir(self.board, self.config, item) {
+                match checkout_dir(self.store, self.board, self.config, item) {
                     Ok(_) => Ok(false),
                     // Waiting does not bring it back.
                     Err(error) => self.stop(review, StopCause::Failed, Some(&format!("{error:#}"))),
@@ -939,7 +946,7 @@ impl<'a> Conductor<'a> {
             }
             AutoReviewStep::CheckingQuota if claimed || review.is_waiting() => {
                 let can_go_on = self.may_fall_back(review)?.is_some()
-                    && checkout_dir(self.board, self.config, item).is_ok();
+                    && checkout_dir(self.store, self.board, self.config, item).is_ok();
                 if can_go_on {
                     return Ok(false);
                 }
@@ -1213,7 +1220,7 @@ impl<'a> Conductor<'a> {
         what: &str,
         warnings: &mut Vec<Message>,
     ) -> anyhow::Result<String> {
-        let (dir, recreated) = checkout_dir_ready(self.board, self.config, item)?;
+        let (dir, recreated) = checkout_dir_ready(self.store, self.board, self.config, item)?;
         if let Some(warning) = recreated {
             warnings.push(warning);
         }
@@ -1282,6 +1289,9 @@ impl<'a> Conductor<'a> {
     /// work, and the board only came to look once the computer had slept for hours. Otherwise it
     /// has stopped for another reason, which is for the human to see.
     ///
+    /// When the quota cannot be looked up, the last shortage that a review recorded on any board
+    /// decides: while its renewal has not passed, the fallback reviews just the same.
+    ///
     /// One that is only short of its quota could still have gone on.
     fn check_quota(&mut self, review: &AutoReview, out: &mut dyn Write) -> anyhow::Result<bool> {
         let Some(kind) = self.may_fall_back(review)? else {
@@ -1292,19 +1302,17 @@ impl<'a> Conductor<'a> {
             Some(Ok(quota)) => quota,
             Some(Err(why)) => {
                 let _ = writeln!(out, "it is not known: {why}");
-                return self.stop_without_verdict(review);
+                let recorded = self.store.last_shortage()?;
+                let Some(shortage) = quota::recorded_shortage(recorded.as_ref(), &kind, self.now)
+                else {
+                    return self.stop_without_verdict(review);
+                };
+                return self.fall_back(review, &kind, shortage, out);
             }
             None => return self.stop_without_verdict(review),
         };
         match quota.shortage(&kind) {
-            Some(shortage) if shortage.used_up => {
-                let _ = writeln!(out, "{}", shortage.message());
-                // If it is too late for that, whoever was faster has decided what comes next.
-                if self.store.ask_another_reviewer(review, &kind)? {
-                    self.shortage = Some(shortage);
-                }
-                Ok(true)
-            }
+            Some(shortage) if shortage.used_up => self.fall_back(review, &kind, shortage, out),
             // It is short, but could still have gone on.
             Some(_) => self.stop_without_verdict(review),
             None => {
@@ -1319,6 +1327,22 @@ impl<'a> Conductor<'a> {
         }
     }
 
+    /// Cancel the round of `kind` and have the fallback review the same commit for `shortage`.
+    fn fall_back(
+        &mut self,
+        review: &AutoReview,
+        kind: &str,
+        shortage: Shortage,
+        out: &mut dyn Write,
+    ) -> anyhow::Result<bool> {
+        let _ = writeln!(out, "{}", shortage.message());
+        // If it is too late for that, whoever was faster has decided what comes next.
+        if self.store.ask_another_reviewer(review, kind)? {
+            self.shortage = Some(shortage);
+        }
+        Ok(true)
+    }
+
     fn ask(
         &mut self,
         item: &Item,
@@ -1329,14 +1353,17 @@ impl<'a> Conductor<'a> {
         let options = match self.shortage.take() {
             Some(known) => ReviewOptions::with_shortage(self.config, self.board, Some(known)),
             None if self.same_reviewer => ReviewOptions::from_config(self.config, self.board, None),
-            None => ReviewOptions::for_next(self.config, self.board),
+            None => {
+                let recorded = self.store.last_shortage()?;
+                ReviewOptions::for_next(self.config, self.board, recorded.as_ref())
+            }
         };
         self.same_reviewer = false;
         let options = ReviewOptions {
             auto_review: Some(review.id),
             ..options
         };
-        let checkout = Checkout::of(self.board, self.config, item);
+        let checkout = Checkout::of(self.store, self.board, self.config, item);
         let commit = checkout.ok().and_then(|checkout| checkout.commit);
         let asked = request_review(self.store, self.board, item, &options);
         let outcome = match asked {
@@ -1456,7 +1483,7 @@ impl<'a> Conductor<'a> {
         // can be used at all is for `move_one` to say.
         let dod = self.config.dod_for(&self.board.slug);
         let dir = (dod.gate_active())
-            .then(|| checkout_dir(self.board, self.config, item).ok())
+            .then(|| checkout_dir(self.store, self.board, self.config, item).ok())
             .flatten();
         let checks = dir
             .clone()

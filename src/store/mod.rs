@@ -12,7 +12,7 @@ pub use sqlite::{
     OpenRework, PlanDependency, PlanItemRef, ProgressElsewhere, ReceivedPrompt, ReceivedRework,
     RecordedAgent, RecordedReport, ReorderTarget, RestorePayload, ReusedItem, SprintCloseSummary,
     SprintEdit, SprintFilter, SprintPlanWrite, StartAt, Starting, Store, StoreError, TakeOver,
-    Tester, Told, Unmerged, UnusedTab, WentOn, WorkGoesOn, dependency_rule,
+    Tester, Told, Unmerged, UnusedTab, WentOn, WorkGoesOn, Written, dependency_rule,
 };
 #[cfg(test)]
 pub use sqlite::{

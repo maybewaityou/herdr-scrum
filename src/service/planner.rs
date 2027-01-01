@@ -2,9 +2,7 @@
 //! plan and the requirements document in its answer.
 
 use std::collections::BTreeMap;
-use std::fs::Permissions;
-use std::io::{BufRead, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
@@ -17,6 +15,10 @@ use crate::domain::{Board, Difficulty, Item, ItemKind, NewItem, Status, machine_
 use crate::process::output_of_helper;
 use crate::service::skills::SkillWorkflow;
 use crate::store::ReusedItem;
+
+use super::whole_file::{
+    ABANDONED_AFTER, is_partial_for, remove_abandoned_files, write_whole_file,
+};
 
 /// Sent as the final user message when the board asks for a structured plan.
 pub const PLAN_REQUEST: &str =
@@ -702,7 +704,9 @@ pub fn requirements_doc_path(repo_root: &Path, sprint_name: &str) -> PathBuf {
 /// The sprint name becomes the file stem. If a document with that name already
 /// exists, a numeric suffix keeps earlier sprints intact. The document is there as
 /// a whole or not at all, so that a failed write leaves no partial file and a retry
-/// keeps the name that it would have had. Returns the written path.
+/// keeps the name that it would have had. Temporary files that killed saves of any
+/// requirements document left in the directory are deleted first, once nobody has
+/// written them for [`ABANDONED_AFTER`]. Returns the written path.
 pub fn save_requirements_doc(
     repo_root: &Path,
     sprint_name: &str,
@@ -713,38 +717,36 @@ pub fn save_requirements_doc(
         path: dir.display().to_string(),
         source,
     })?;
+    remove_abandoned_files(
+        &dir,
+        |candidate| is_partial_for(candidate, is_requirements_doc),
+        ABANDONED_AFTER,
+    );
 
     let path = requirements_doc_path(repo_root, sprint_name);
 
     let mut contents = document.trim().to_string();
     contents.push('\n');
-    write_document(&dir, &path, &contents).map_err(|source| PlannerError::SaveDoc {
+    write_whole_file(&path, &contents, None).map_err(|source| PlannerError::SaveDoc {
         path: path.display().to_string(),
         source,
     })?;
     Ok(path)
 }
 
-/// Write the document to `path` as a whole or not at all: the text goes into a
-/// temporary file beside it, which is renamed over it. If anything fails, the
-/// temporary file is deleted again.
-fn write_document(dir: &Path, path: &Path, contents: &str) -> std::io::Result<()> {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "requirements.md".to_string());
-    // It is deleted again if anything fails from here on.
-    let mut file = tempfile::Builder::new()
-        .prefix(&format!("{name}."))
-        .suffix(".tmp")
-        .rand_bytes(6)
-        // Like any other file, and not only for the user.
-        .permissions(Permissions::from_mode(0o666))
-        .tempfile_in(dir)?;
-    file.write_all(contents.as_bytes())?;
-    file.as_file().sync_all()?;
-    file.persist(path).map_err(|error| error.error)?;
-    Ok(())
+/// Whether `target` is a name that [`save_requirements_doc`] can give a document: a sprint name
+/// as [`sanitize_file_stem`] makes it, with the `-2`, `-3`, ... of a document that is already
+/// there when it applies, and `.md`.
+fn is_requirements_doc(target: &str) -> bool {
+    let Some(stem) = target.strip_suffix(".md") else {
+        return false;
+    };
+    let allowed = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.');
+    let edge = |ch: char| allowed(ch) && !matches!(ch, '-' | '.');
+    match (stem.chars().next(), stem.chars().last()) {
+        (Some(first), Some(last)) => edge(first) && edge(last) && stem.chars().all(allowed),
+        _ => false,
+    }
 }
 
 fn sanitize_file_stem(value: &str) -> String {
@@ -1246,6 +1248,8 @@ mod tests {
     use crate::domain::ItemKind;
     use crate::store::{ItemFilter, SprintFilter, Store};
     use crate::test_script::for_at_most;
+
+    use super::super::whole_file::ABANDONED_AFTER;
 
     fn item(title: &str) -> RawItem {
         RawItem {
@@ -1798,7 +1802,7 @@ mod tests {
         std::fs::write(target.join("kept"), "kept").unwrap();
 
         let error =
-            write_document(&dir, &target, "# Doc\n").expect_err("a directory is in the way");
+            write_whole_file(&target, "# Doc\n", None).expect_err("a directory is in the way");
         assert_eq!(error.kind(), std::io::ErrorKind::IsADirectory);
         assert_eq!(
             std::fs::read_to_string(target.join("kept")).unwrap(),
@@ -1816,6 +1820,89 @@ mod tests {
         let path = save_requirements_doc(repo.path(), "sprint-1", "# Doc").unwrap();
         assert_eq!(path, target);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Doc\n");
+    }
+
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn make_older(dir: &Path, names: &[&str]) {
+        let long_ago = SystemTime::now() - ABANDONED_AFTER - Duration::from_secs(1);
+        for name in names {
+            let file = std::fs::File::options().append(true).open(dir.join(name));
+            file.and_then(|file| file.set_modified(long_ago))
+                .expect("make it older");
+        }
+    }
+
+    /// What processes killed while they wrote requirements documents left in the directory is
+    /// deleted by the next save, also when that document has another sprint's name. A temporary
+    /// file that was written just now may still be written by another process and stays.
+    #[test]
+    fn a_save_deletes_abandoned_temporary_files_of_any_document() {
+        let repo = tempfile::tempdir().unwrap();
+        let dir = requirements_dir(repo.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let abandoned = [
+            "sprint-1.md.aB3dE6.tmp",
+            "sprint-1-2.md.Zx9Yw8.tmp",
+            "sprint-2.md.r4Nd0m.tmp",
+        ];
+        let recent = "sprint-1.md.Zx9Yw8.tmp";
+        for name in abandoned.into_iter().chain([recent]) {
+            std::fs::write(dir.join(name), "half").unwrap();
+        }
+        make_older(&dir, &abandoned);
+
+        let path = save_requirements_doc(repo.path(), "sprint-2", "# Doc").unwrap();
+
+        assert_eq!(path, dir.join("sprint-2.md"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Doc\n");
+        assert_eq!(file_names(&dir), ["sprint-1.md.Zx9Yw8.tmp", "sprint-2.md"]);
+    }
+
+    /// A save leaves alone the files of the user, also those whose names only look like a
+    /// temporary file of the board, and a temporary file that is still being written.
+    #[test]
+    fn a_save_keeps_user_files_that_only_look_like_temporary_files() {
+        let repo = tempfile::tempdir().unwrap();
+        let dir = requirements_dir(repo.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let being_written = "sprint-1.md.aB3dE6.tmp";
+        let kept = [
+            "notes.md",
+            "sprint-1.md.tmp",
+            "sprint-1.md.aB3dE.tmp",
+            "sprint-1.md.aB3dE67.tmp",
+            "sprint-1.md.aB3d-6.tmp",
+            "sprint-1.md.aB3dE6.tmp.bak",
+            "other.aB3dE6.tmp",
+            "draft.txt.aB3dE6.tmp",
+            "my notes.md.aB3dE6.tmp",
+            "sprint-.md.aB3dE6.tmp",
+            ".md.aB3dE6.tmp",
+        ];
+        std::fs::write(dir.join(being_written), "half").unwrap();
+        for name in kept {
+            std::fs::write(dir.join(name), "mine").unwrap();
+        }
+        make_older(&dir, &kept);
+
+        let path = save_requirements_doc(repo.path(), "sprint-2", "# Doc").unwrap();
+
+        assert_eq!(path, dir.join("sprint-2.md"));
+        let mut expected: Vec<String> = std::iter::once(being_written)
+            .chain(kept)
+            .chain(["sprint-2.md"])
+            .map(str::to_string)
+            .collect();
+        expected.sort();
+        assert_eq!(file_names(&dir), expected);
     }
 
     #[test]
