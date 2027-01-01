@@ -158,6 +158,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   work on the branch again and create the worktree again if it is gone; once the branch has no
   commits or its commits are merged, they follow the new mode. Your own checkouts are left as
   they are.
+- When `workspace_mode` was changed from `worktree` to `shared` or `per-item` after the item's
+  worktree was gone, `item check`, accepting and Automatic Review ran the Definition of Done
+  checks in the main checkout even though the item's branch still had commits that the Base
+  Branch lacks. They now check the branch again and create the worktree again if it is gone;
+  once the branch has no commits or its commits are merged, the new mode counts.
+- When Herdr had been told to create worktrees in another directory, a Reviewer or the new agent
+  of a Rework that reopened a removed worktree created it where Herdr creates worktrees now
+  instead of where the board recorded it. They now create it again at the recorded path, as the
+  refusal command of `item check` and accepting does, and open that checkout in Herdr.
 - The Start Queue of a joined machine now shows an item whose machine was sent away as waiting
   until that machine is back, and an item handed over from it as waiting for the last work from it,
   as the main machine does. Copies of a board left out which machines were away and which

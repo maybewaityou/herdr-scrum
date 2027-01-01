@@ -154,7 +154,11 @@ enforce = "block"
   worktree.
   Opening a worktree again does not [prepare](working-with-agents.md#prepare-a-worktree) it,
   so run your `setup` there if the checks need it. The checks do run in the main checkout if
-  that is on the item's branch, or if the item has no branch. If you have the branch in a
+  that is on the item's branch, or if the item has no branch. If `workspace_mode` was changed
+  from `worktree` to `shared` or `per-item`, they stay with the branch while it has commits
+  that the Base Branch lacks, creating the worktree again at its recorded path if it is gone;
+  once the branch has no commits or its commits are merged, they follow the new mode. If you
+  have the branch in a
   directory of your own, they run there only if the board has not started the item; otherwise
   they are [refused](working-with-agents.md#checkout-of-your-own).
 - Checks find the programs that your shell finds, also from a board in Herdr; see
