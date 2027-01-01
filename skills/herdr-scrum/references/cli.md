@@ -1790,6 +1790,14 @@ it themselves with `>` on the board on the screen. Nothing else of herdr-scrum p
   upstream. herdr-scrum has no setting for it. When the remote has `pushurl` settings, the first
   push address is asked where the branch is instead of the address it fetches from; with several
   push addresses it is the one compared with, which `compared_with` names in `--json`.
+- When the remote branch has commits that the Base Branch lacks, the command that merges them uses
+  the address that was asked. The user name of an `ssh` address (`git@host:path`,
+  `ssh://git@host/path`) stays in the command, because the remote needs it; a password and the user
+  name and password of other addresses, such as `https`, are never shown. The board's "not pushed"
+  count counts against the same address: when the push address differs from the fetch address, the
+  count appears only after a question or a push has learned where the branch is there. Until then
+  it is not shown, because a `git fetch` from the fetch address says nothing about the push
+  address.
 - It exits with 1 and pushes nothing if no remote is set, if the remote has commits that the Base
   Branch lacks, if it does not answer within a minute, if Git would need a password, or if the
   `pre-push` hook or the remote refuses. The message says what the user can do. Do not do it for
