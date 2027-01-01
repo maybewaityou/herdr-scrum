@@ -1,3 +1,5 @@
+//! `startup`, which Herdr runs when its server starts: it puts the badges of all items back.
+
 use crate::config::Config;
 use crate::service::refresh_all_badges;
 use crate::store::Store;

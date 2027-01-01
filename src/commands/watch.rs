@@ -1,3 +1,5 @@
+//! `watch`: installing, removing and showing the Background Timer, and what that runs every minute.
+
 use anyhow::{Context, bail};
 use jiff::{Timestamp, ZonedDateTime};
 

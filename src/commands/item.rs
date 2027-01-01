@@ -1,3 +1,6 @@
+//! `item`: creating, listing, showing, editing, moving and linking items, and every other
+//! subcommand of it that has no module of its own.
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::slice;
@@ -1315,7 +1318,7 @@ fn rework(args: ItemReworkArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     let mut options = StartOptions::from_config(ctx.config, &board, args.agent)?;
     options.force = args.force;
     if !args.agent_args.is_empty() {
-        options.agent_args = args.agent_args;
+        options.agent_args = args.agent_args.into();
     }
     let rework = NewRework {
         by: ReworkBy::Human,

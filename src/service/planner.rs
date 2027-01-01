@@ -1,3 +1,6 @@
+//! The headless planner that drafts sprints: what it is told, how it is run, and reading the sprint
+//! plan and the requirements document in its answer.
+
 use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};

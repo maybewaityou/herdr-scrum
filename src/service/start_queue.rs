@@ -514,7 +514,7 @@ fn take_turn(
     let options = StartOptions::from_config(config, board, Some(queued.agent.clone()));
     let started = options.and_then(|mut options| {
         if let Some(args) = &queued.agent_args {
-            options.agent_args = args.clone();
+            options.agent_args = args.clone().into();
         }
         start_queued(store, board, item, queued.id, &options, report)
     });

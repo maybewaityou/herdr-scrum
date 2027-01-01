@@ -1,3 +1,5 @@
+//! The badges with which Herdr shows the items of a board on its workspaces and panes.
+
 use crate::config::{Config, WorkspaceMode};
 use crate::domain::{Board, Item, Status};
 use crate::herdr::Herdr;

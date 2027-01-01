@@ -1,3 +1,5 @@
+//! The command line: every subcommand with its arguments and help, as `clap` parses them.
+
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::domain::{Difficulty, ItemKind, Status, Steps, machine_name};
@@ -448,7 +450,7 @@ pub struct ItemStartArgs {
     pub agent: Option<String>,
 
     /// Native argument passed to the agent binary (repeatable, after `--`).
-    /// Overrides the config's `agent_args` for the selected kind when given.
+    /// Replaces all that `agent_args` and `extra_agent_args` in the config have for its kind.
     #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
     pub agent_args: Vec<String>,
 
@@ -803,7 +805,7 @@ pub struct ItemReworkArgs {
     pub agent: Option<String>,
 
     /// Native argument for a new agent (repeatable, after `--`).
-    /// Overrides the config's `agent_args` for its kind when given.
+    /// Replaces all that `agent_args` and `extra_agent_args` in the config have for its kind.
     #[arg(long = "agent-arg", value_name = "ARG", allow_hyphen_values = true)]
     pub agent_args: Vec<String>,
 

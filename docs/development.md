@@ -31,7 +31,7 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
 
 - `herdr-plugin.toml` — Herdr plugin manifest
 - `scripts/` — plugin pane entrypoints (`open-standup.sh`, `show-standup.sh`,
-  `show-diff.sh`)
+  `show-diff.sh`), and `modules.sh`, which lists the modules of `src/`
 - `skills/herdr-scrum/` — portable Agent Skill for driving the board from an agent
 - `src/domain/` — board/item/sprint types and the state machine
 - `src/store/` — SQLite schema, migrations and repository
@@ -45,6 +45,17 @@ HERDR_PLUGIN_STATE_DIR="$T/state" HERDR_PLUGIN_CONFIG_DIR="$T/config" cargo run 
   [decisions](adr), the [roadmap](roadmap.md) and the
   [Scrum Guide 2020](scrum-guide-2020.zh-CN.md), both in Chinese. The terms are in
   [`GLOSSARY.md`](../GLOSSARY.md)
+
+To find the file to change, list what each module of `src/` is for, in all of it or in one
+of its directories:
+
+```bash
+scripts/modules.sh
+scripts/modules.sh service
+```
+
+Each line is the path of a module and the first sentence of the `//!` comment at its
+beginning. A test fails if a module has none. Test modules are not listed.
 
 A form on the board uses a ratatui `Table` for field alignment, a `List` for each
 dropdown, rounded `Block` borders and a centered `Create` button.

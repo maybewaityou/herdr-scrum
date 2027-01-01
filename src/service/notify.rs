@@ -1,3 +1,5 @@
+//! Desktop notifications, above all that it is Your Turn with an item.
+
 use std::collections::HashSet;
 use std::process::Command;
 

@@ -192,7 +192,9 @@ Both, like the merge itself, are up to the user. A plain `item start` does not w
 starts and has a `warning` that names the branches.
 
 - Every key has to be Ready and not queued already, or nothing happens. `--queue` and
-  `--force` exclude each other. `--agent` and `--agent-arg` are kept for the start.
+  `--force` exclude each other. `--agent` and `--agent-arg` are kept for the start. Without
+  `--agent-arg`, the [arguments in the configuration](#configuration-relevant-to-agents) are read
+  when the agent starts, by the difficulty that the item has then.
 - Items of [other machines](#start-on-another-machine) can be queued as well, and `--on NAME`
   assigns all of them to that machine first. They count for the limit of their machine, which
   `[wip_limits.machines]` can set, from the moment they are dispatched, and wait while it is
@@ -1833,6 +1835,13 @@ agent_language = "en"         # briefs and agent replies: en | zh | any language
 
 [agent_args]
 claude = ["--dangerously-skip-permissions"]
+
+[extra_agent_args.claude]     # after those of agent_args; each one can be left out
+easy = ["--effort", "medium"] # by the difficulty of the item; without one it counts as medium
+medium = ["--effort", "high"]
+hard = ["--effort", "xhigh"]
+review = ["--effort", "high"] # for a Reviewer, whatever the difficulty
+finalize = ["--effort", "medium"] # for a Finalizer, whatever the difficulty
 
 [wip_limits]
 in_progress = 3           # on each machine

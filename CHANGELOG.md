@@ -8,6 +8,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `[extra_agent_args.<kind>]` in the configuration has more arguments for one kind of agent, by
+  what the agent is for: `easy`, `medium` and `hard` for work on an item of this difficulty,
+  `review` for Reviewers and `finalize` for Finalizers. So easy items can do with a lower reasoning
+  effort or another model. They come after the ones of `[agent_args]`. Each item of a start gets
+  its own, by the difficulty that it has when its agent starts, and `--agent-arg` replaces both
+  tables. On another machine, the tables there and the difficulty of the item count. Without the
+  new table, all agents get the same arguments as before.
 - When the board ends an agent, the programs that it has left running in the background end with
   it, also those without a terminal: when an item is taken back, here or on another machine, when
   it is cancelled or Done, and when the tab of a Reviewer or Finalizer closes. Until now they could
@@ -1001,6 +1008,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When an untracked file name with a line break stopped a Base Branch from following, `hub status`
+  and `hub follow` printed the reason over several lines. Both now show it on one line, as
+  `--json` does, with the file name written the same way; spaces within a name stay as they are.
+  An error that `hub follow` reports is on one line too.
 - What the board does in the background is now done to the end, also if the Herdr tab closes in
   which it has begun. Herdr then ends everything that belongs to the tab, and that included the
   board's own work: a checkout in which an item was prepared ahead was deleted only in part, and

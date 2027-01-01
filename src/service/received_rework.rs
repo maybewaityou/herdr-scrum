@@ -29,7 +29,7 @@ use super::messages::Files;
 use super::messages::commits::{commits_of, has};
 use super::messages::stop::stop_agent;
 use super::queue::is_gone;
-use super::received::config_for;
+use super::received::{config_for, learn_difficulty};
 use super::refusal::Refusal;
 use super::rework::{ReworkOutcome, rework_item};
 use super::start::{StartOptions, worktree_branch};
@@ -209,6 +209,7 @@ fn give_to_agent(
         StartOptions::from_config(&config, &board, Some(received.start.agent.clone()))?;
     options.from_commit = Some(rework.head.clone());
     options.hub_base = Some(received.start.base.branch.clone());
+    learn_difficulty(store, &board, item, &options)?;
 
     let repo = repository(&board)?;
     let to_merge = take_in(store, repo, &board, item, received, rework, file.as_deref())?;
