@@ -649,6 +649,8 @@ Good to know:
   Reviewer that stops, also when its quota is used up.
 - With `auto_done` on as well, an approved item does not wait for you either, see
   [Automatic Acceptance](#automatic-acceptance).
+- `doctor` names the boards that have `auto = true` and no Definition of Done checks to run
+  before the Reviewer. Archived boards and boards joined from another machine do not count.
 
 <a id="item-check"></a>`item check S-1` runs the checks of an item that is In Progress or
 in Review in your own terminal, also with `auto` off, and exits with an error if one fails:

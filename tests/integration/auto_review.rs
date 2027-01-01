@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::common::{
     PATIENCE, fake_herdr, for_at_most, git, git_init, herdr_scrum, keep_settle_grace, link_script,
-    list_agent, path_with_git, with_git, write_config,
+    list_agent, path_with_git, scrum, with_git, write_config,
 };
 
 pub const AUTO: &str = "[review]\nauto = true\n";
@@ -645,7 +645,8 @@ fn doctor_tells_what_happens_without_a_human() {
     );
     assert_eq!(
         doctor(&format!("{AUTO}max_rework = 1\n")),
-        "[review]: OK (auto = true, max_rework = 1, no DoD checks to run before the Reviewer)"
+        "[review]: OK (auto = true, max_rework = 1, \
+         no DoD checks to run before the Reviewer for demo)"
     );
     let accepts = "auto_done = true: approved items are accepted";
     assert_eq!(
@@ -663,5 +664,69 @@ fn doctor_tells_what_happens_without_a_human() {
     assert_eq!(
         doctor("[review]\nauto_done = true\n"),
         format!("[review]: OK ({accepts} without a human)")
+    );
+}
+
+#[test]
+fn doctor_names_the_boards_without_dod_checks() {
+    let board = Board::new(&format!(
+        "{AUTO}{CHECKS}[boards.other.dod]\nitems = []\n[boards.third.dod]\nitems = []\n"
+    ));
+    for name in ["other", "third"] {
+        let repo = board.temp.path().join(name);
+        fs::create_dir_all(&repo).expect("repo dir");
+        git_init(&repo);
+        let mut command = board.command(&["item", "new", "second"]);
+        command.current_dir(&repo);
+        succeeded(command.output().expect("run herdr-scrum"));
+    }
+    let reviews = || {
+        let output = board.ok(&["doctor"]);
+        let lines = output.lines().filter(|line| line.contains("review]"));
+        lines.map(str::to_string).collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(
+        reviews(),
+        "[review]: OK (auto = true, max_rework = 2, \
+         no DoD checks to run before the Reviewer for other, third)"
+    );
+
+    // An archived board does not count.
+    board.ok(&["boards", "archive", "other"]);
+    assert_eq!(
+        reviews(),
+        "[review]: OK (auto = true, max_rework = 2, \
+         no DoD checks to run before the Reviewer for third)"
+    );
+
+    // Neither does a board joined from another Machine.
+    Connection::open(board.temp.path().join("state/scrum.db"))
+        .expect("open database")
+        .execute(
+            "INSERT INTO joined_board (board_id, hub_board_id, slug, main_machine_id, \
+             main_machine, is_new) \
+             SELECT id, 'hub-third', slug, 'main-1', 'mac', 0 FROM board WHERE slug = 'third'",
+            [],
+        )
+        .expect("join");
+    assert_eq!(reviews(), "[review]: OK (auto = true, max_rework = 2)");
+
+    // A database without any board yet: nothing to warn about.
+    let empty = tempfile::tempdir().expect("tempdir");
+    let state = empty.path().join("state");
+    let config = empty.path().join("config");
+    fs::create_dir_all(&state).expect("state dir");
+    write_config(&config, &format!("{AUTO}max_rework = 1\n"));
+    let output = scrum(&state, &config, empty.path(), &["doctor"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8");
+    let review: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.contains("review]"))
+        .collect();
+    assert_eq!(
+        review,
+        ["[review]: OK (auto = true, max_rework = 1)"],
+        "{stdout}"
     );
 }
