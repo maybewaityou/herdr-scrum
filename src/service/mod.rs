@@ -189,7 +189,7 @@ pub use start::{
 };
 pub use start_queue::{
     QueueFor, QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts,
-    start_claimed,
+    ready_to_start, start_claimed,
 };
 pub use steps::report_steps;
 pub use sync::{
