@@ -2,7 +2,9 @@
 //! plan and the requirements document in its answer.
 
 use std::collections::BTreeMap;
-use std::io::BufRead;
+use std::fs::Permissions;
+use std::io::{BufRead, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
@@ -577,8 +579,9 @@ pub fn requirements_doc_path(repo_root: &Path, sprint_name: &str) -> PathBuf {
 /// Write an accepted requirements document under `<repo>/docs/requirements/`.
 ///
 /// The sprint name becomes the file stem. If a document with that name already
-/// exists, a numeric suffix keeps earlier sprints intact. Returns the written
-/// path.
+/// exists, a numeric suffix keeps earlier sprints intact. The document is there as
+/// a whole or not at all, so that a failed write leaves no partial file and a retry
+/// keeps the name that it would have had. Returns the written path.
 pub fn save_requirements_doc(
     repo_root: &Path,
     sprint_name: &str,
@@ -594,11 +597,33 @@ pub fn save_requirements_doc(
 
     let mut contents = document.trim().to_string();
     contents.push('\n');
-    std::fs::write(&path, contents).map_err(|source| PlannerError::SaveDoc {
+    write_document(&dir, &path, &contents).map_err(|source| PlannerError::SaveDoc {
         path: path.display().to_string(),
         source,
     })?;
     Ok(path)
+}
+
+/// Write the document to `path` as a whole or not at all: the text goes into a
+/// temporary file beside it, which is renamed over it. If anything fails, the
+/// temporary file is deleted again.
+fn write_document(dir: &Path, path: &Path, contents: &str) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "requirements.md".to_string());
+    // It is deleted again if anything fails from here on.
+    let mut file = tempfile::Builder::new()
+        .prefix(&format!("{name}."))
+        .suffix(".tmp")
+        .rand_bytes(6)
+        // Like any other file, and not only for the user.
+        .permissions(Permissions::from_mode(0o666))
+        .tempfile_in(dir)?;
+    file.write_all(contents.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn sanitize_file_stem(value: &str) -> String {
@@ -1541,6 +1566,38 @@ mod tests {
             "{prompt}"
         );
         assert!(!prompt.contains("The app writes"), "{prompt}");
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_written_leaves_nothing_and_keeps_its_name() {
+        let repo = tempfile::tempdir().unwrap();
+        let dir = requirements_dir(repo.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("sprint-1.md");
+        // A directory where the document would go makes the rename fail after the
+        // text was written to the temporary file beside it.
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("kept"), "kept").unwrap();
+
+        let error =
+            write_document(&dir, &target, "# Doc\n").expect_err("a directory is in the way");
+        assert_eq!(error.kind(), std::io::ErrorKind::IsADirectory);
+        assert_eq!(
+            std::fs::read_to_string(target.join("kept")).unwrap(),
+            "kept"
+        );
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["sprint-1.md"], "no temporary or partial file stays");
+
+        // Without the directory the document gets the name that it would have had.
+        std::fs::remove_dir_all(&target).unwrap();
+        let path = save_requirements_doc(repo.path(), "sprint-1", "# Doc").unwrap();
+        assert_eq!(path, target);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Doc\n");
     }
 
     #[test]

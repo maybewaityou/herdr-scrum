@@ -6,6 +6,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
+  `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
+  which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
+  ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
+  a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
+  the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
+- The colours need to be set only on the main machine, like the aliases: its copies of a board have
+  them, and a joined board goes by these and not by its own `config.toml`. The database moves to
+  schema v74, so update the plugin on all machines: an older version cannot open the new copies.
+  Set a `color` only after the update, because an older version cannot read a configuration with it.
+
 ### Fixed
 
 - Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
@@ -27,21 +40,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A backup keeps the commit that a Rework returned, so a restored board still knows that
   Automatic Review does not judge that commit a second time. Older backups without it restore as
   usual.
-### Added
-
-- You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
-  `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
-  which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
-  ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
-  a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
-  the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
-- The colours need to be set only on the main machine, like the aliases: its copies of a board have
-  them, and a joined board goes by these and not by its own `config.toml`. The database moves to
-  schema v74, so update the plugin on all machines: an older version cannot open the new copies.
-  Set a `color` only after the update, because an older version cannot read a configuration with it.
-
-### Fixed
-
 - A pane of another Herdr session with the id of the agent of a dispatched item counted as that
   agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
   changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only
@@ -66,6 +64,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
   `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
   checks, and leaves out archived boards and boards joined from another machine.
+- A requirements document is written only when it is whole: the text goes into a temporary file
+  beside it, which is renamed to the document's name. A failed write, such as on a full disk,
+  leaves no partial file behind, and a retry uses the name that it would have had.
+- When `hub status` finds the hub answering, the live connection tries a refused event stream
+  again at once instead of waiting for its next pause of up to an hour.
 
 ## [0.4.0] - 2027-01-01
 

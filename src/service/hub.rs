@@ -645,6 +645,9 @@ pub fn status(store: &mut Store) -> anyhow::Result<Option<HubStatus>> {
             // Not only an update: `connect` may have failed after it had written the file.
             store.connect_hub(&me.machine_id, &me.name, me.can_invite, &machines)?;
             store.record_clock(me.clock_ahead)?;
+            // The Hub answers again: an event stream that was refused may work now, and the
+            // Live Connection tries it at once.
+            live_connection::wake(store);
             (None, Some(me.clock_ahead))
         }
         Err(error) => {
