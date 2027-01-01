@@ -1494,8 +1494,13 @@ impl Config {
                 });
             }
         };
-        let mut config: Self = toml::from_str(&raw).map_err(|source| {
-            let (place, unknown) = mistake(&raw, &source);
+        Self::parse(&raw, path)
+    }
+
+    /// The settings that the text `raw` of the file at `path` has.
+    pub fn parse(raw: &str, path: &std::path::Path) -> Result<Self, ConfigError> {
+        let mut config: Self = toml::from_str(raw).map_err(|source| {
+            let (place, unknown) = mistake(raw, &source);
             ConfigError::Parse {
                 path: path.display().to_string(),
                 line: place.and_then(|place| {
@@ -1506,7 +1511,7 @@ impl Config {
                 source: Box::new(source),
             }
         })?;
-        config.misplaced_keys = misplaced_keys(&raw);
+        config.misplaced_keys = misplaced_keys(raw);
         Ok(config)
     }
 

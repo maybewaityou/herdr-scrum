@@ -1536,6 +1536,8 @@ pub enum HubCommand {
     Connect(HubConnectArgs),
     /// Ask the hub now, and list its machines
     Status(HubStatusArgs),
+    /// How a machine is shown on the board: set its alias and its colour, or see what they are
+    Machine(HubMachineArgs),
     /// Make the connection code of another computer; it is shown only once
     Invite(HubNameArgs),
     /// Have the hub accept nothing any more from another machine
@@ -1600,6 +1602,27 @@ pub struct HubDisconnectArgs {
 
 #[derive(Debug, Args)]
 pub struct HubStatusArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HubMachineArgs {
+    // Not checked here: who writes an alias instead gets a list of the names.
+    /// Name of the machine at the hub, not its alias
+    pub name: String,
+    /// What the board calls it from now on, such as "Mac M6": up to 20 columns
+    #[arg(long, conflicts_with = "clear_alias")]
+    pub alias: Option<String>,
+    /// Have the board show its name again
+    #[arg(long)]
+    pub clear_alias: bool,
+    /// Its colour on the board: a name such as violet, or "#rrggbb"
+    #[arg(long, conflicts_with = "clear_color")]
+    pub color: Option<String>,
+    /// Have the board choose its colour again
+    #[arg(long)]
+    pub clear_color: bool,
     #[arg(long)]
     pub json: bool,
 }
