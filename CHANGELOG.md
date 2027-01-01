@@ -6,27 +6,6 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
-
-- A window that is too narrow for all columns shows only those that have room, instead of cutting
-  the keys of the cards to `S-…` and the numbers out of the column titles. The selected column is
-  always among them, and they move only as far as it takes to show it, with `h` and `l`, `y`, the
-  filter and clicks alike. `‹` and `›` beside the columns lead to the hidden ones with one tap, so a
-  tablet needs no keyboard for that, and the line above the columns names them and their number of
-  items. With six columns and keys such as `S-372`, this begins below 54 cells; wider windows look
-  as before. An expanded column keeps only the neighbours that have room.
-  [More](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#columns-in-a-narrow-window).
-
-### Fixed
-
-- `item prompt` and `item rework` no longer send a message to another agent that has taken the
-  name or pane of the item's agent. An agent counts as the same when it is in the item's pane or
-  has the recorded agent session, so a renamed agent, one in another tab, and one whose session
-  Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
-  nothing and says why, and `item rework` starts a new agent and says why.
-- A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
-  behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
-  that was cut.
 ### Added
 
 - A merge commit that also changes files without a conflict is no longer merged unnoticed. Since only
@@ -43,6 +22,29 @@ intends to follow [Semantic Versioning](https://semver.org/).
   already runs follows the setting as it is read now, without a restart. Other values are refused
   with the allowed range. `doctor` shows a value other than the default, and the task briefs name
   it when it is not the default.
+- Every hint in the last line of the board that names a single key can be clicked or tapped, which is
+  the same as pressing that key, also one that you have chosen under `[keys]`. So far only
+  `M Machines` could. It works in every overlay as well, so that whatever opens with a tap also closes
+  with one; if you have entered something there, the first tap only asks whether to discard it.
+  `Quit` cannot be clicked, because without a keyboard nothing brings you back to the board.
+  [The page about the board](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#hints-in-the-last-line)
+  has the rules.
+- Every question of the board has buttons for its answers, such as `[ Accept ]` and `[ No ]`. Taking
+  an item back from another machine, which only `y` could do, is one of them.
+
+### Changed
+
+- A window that is too narrow for all columns shows only those that have room, instead of cutting
+  the keys of the cards to `S-…` and the numbers out of the column titles. The selected column is
+  always among them, and they move only as far as it takes to show it, with `h` and `l`, `y`, the
+  filter and clicks alike. `‹` and `›` beside the columns lead to the hidden ones with one tap, so a
+  tablet needs no keyboard for that, and the line above the columns names them and their number of
+  items. With six columns and keys such as `S-372`, this begins below 54 cells; wider windows look
+  as before. An expanded column keeps only the neighbours that have room.
+  [More](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#columns-in-a-narrow-window).
+- A click on a hint asks first if its key acts at once and `Ctrl-Z` cannot take that back, for example
+  to accept an item, start an agent or archive the marked items. The keyboard asks no more than
+  before.
 
 ### Fixed
 
@@ -74,6 +76,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
   that starts with `scrum.db`, such as `scrum.db.bak`, stays where it is and can be used
   as the backup.
+- `item prompt` and `item rework` no longer send a message to another agent that has taken the
+  name or pane of the item's agent. An agent counts as the same when it is in the item's pane or
+  has the recorded agent session, so a renamed agent, one in another tab, and one whose session
+  Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
+  nothing and says why, and `item rework` starts a new agent and says why.
+- A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
+  behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
+  that was cut.
 
 ## [0.5.0] - 2027-01-01
 

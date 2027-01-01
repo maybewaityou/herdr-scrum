@@ -5,6 +5,7 @@ use super::forms::{BatchMovePicker, MovePicker, PendingArchive};
 use super::view::{Place, ReadyPlace};
 use crate::domain::{Item, Status, allowed_transitions};
 use crate::herdr::Herdr;
+use crate::service::auto_review;
 use crate::service::dod::why_uncheckable;
 use crate::service::finalize::why_unmergeable;
 use crate::service::moves;
@@ -444,6 +445,23 @@ impl App {
         move_one(&mut self.store, &self.board, &config, key, to, options)
     }
 
+    /// Whether `Ctrl-Z` brings back all that moving the single `item` to `target` changes.
+    pub(super) fn can_undo_move(&self, item: &Item, target: Status) -> bool {
+        let (view, id) = (&self.view, &item.id);
+        let accepts = item.status == Status::Review && target == Status::Done;
+        // The link is gone, or the agent goes on with what it has been told.
+        let has_agent = item.is_linked() || view.dispatches.contains_key(id);
+        // What has been found out about the item in Review ends with the move.
+        let is_judged = item.status == Status::Review
+            && (view.reviews.contains_key(id)
+                || view.checks.contains_key(id)
+                || view.finalizes.contains_key(id));
+        // One of those may start now, or leave the queue.
+        let others_wait = !view.queued_starts.is_empty();
+        let is_reviewed = target == Status::Review && auto_review::is_on(&self.config, &self.board);
+        !(accepts || has_agent || is_judged || others_wait || is_reviewed)
+    }
+
     pub(super) fn undo_last_move(&mut self) {
         if self.guard_on_main_machine() {
             return;
@@ -580,6 +598,51 @@ mod tests {
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{BoardColumn, SprintView};
     use crate::tui::ui::{self, in_chinese};
+
+    /// A click asks before the others.
+    #[test]
+    fn a_move_can_be_undone_if_nothing_else_depends_on_it() {
+        let mut app = test_app();
+        let board = app.board.id;
+        let item = app.store.create_item(board, &sample_new_item("work"), None);
+        let mut item = item.expect("item");
+        for (from, to, can_undo) in [
+            (Status::Backlog, Status::Ready, true),
+            (Status::Ready, Status::InProgress, true),
+            (Status::InProgress, Status::Review, true),
+            (Status::Review, Status::InProgress, true),
+            (Status::Review, Status::Done, false),
+            (Status::Done, Status::Review, true),
+        ] {
+            item.status = from;
+            assert_eq!(app.can_undo_move(&item, to), can_undo, "{from} -> {to}");
+        }
+
+        item.status = Status::InProgress;
+        let mut linked = item.clone();
+        linked.agent_name = Some("dev".to_string());
+        assert!(!app.can_undo_move(&linked, Status::Ready));
+
+        app.config = toml::from_str("[review]\nauto = true").expect("settings");
+        assert!(!app.can_undo_move(&item, Status::Review));
+        assert!(app.can_undo_move(&item, Status::Ready));
+
+        // It may start as soon as there is room.
+        let queued = app.store.create_item(board, &sample_new_item("next"), None);
+        let key = queued.expect("item").key;
+        app.store
+            .move_item(board, &key, Status::Ready)
+            .expect("move");
+        let start = NewQueuedStart {
+            agent: "codex",
+            agent_args: None,
+            limit: None,
+        };
+        let queued = app.store.queue_starts(board, &[key], start);
+        queued.expect("queue");
+        app.reload();
+        assert!(!app.can_undo_move(&item, Status::Ready));
+    }
 
     /// The status line has no room for the command, so it has to be here in full.
     #[test]

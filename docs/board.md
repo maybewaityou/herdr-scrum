@@ -605,14 +605,15 @@ a double click on a card, while one on the title, frame or blank part restores a
 | An action in the Retrospective that is not a work item yet | selects the action | marks it for the Product Backlog or takes the mark away, like `Space` |
 | A field of a form | goes to it | opens its options or `$EDITOR`, or changes a switch; nothing more where you type right into the field |
 | A button of a form | goes to it | submits the form, or cancels it |
-| `M Machines` in the last line of the board | opens the list of the machines, as the key does; it is there with a [hub](machines.md) or once an item is assigned to a machine | the same |
-| `[ Alias and colour ]` and `[ Close ]` below that list, or below the question about an item at another machine | [opens the form](machines.md#set-an-alias-or-a-colour) for the selected machine, or closes the list | the same |
+| A hint in the last line, such as `s Start` or `Esc Close` | is that key, [with a few exceptions](#hints-in-the-last-line) | the same: two quick clicks are not two keys |
+| A button below a question, such as `[ Accept ]` or `[ No ]` | answers it | the same |
+| `[ Alias and colour ]` and `[ Close ]` below the list of the machines | [opens the form](machines.md#set-an-alias-or-a-colour) for the selected machine, or closes the list | the same |
 | `not pushed`, `pushing…` or `push failed` in the header, in any of its rows at the right end | opens the [question whether to push](review-and-merge.md#push-from-the-board) | nothing more |
 | A button of that question | goes to it; if it is the chosen one already, does what it says | does what it says |
 | `[▲▲]`, `[ ▲ ]`, `[ ▼ ]` or `[▼▼]` in its upper border | [turns the pages](review-and-merge.md#push-from-the-board) | turns two of them |
 | The right side of its frame, if it shows a long reason of a failure | [goes to that place](review-and-merge.md#push-from-the-board) in the text | goes on from there |
 
-Clicks anywhere else change nothing: outside an overlay, on any other question, a chart or a
+Clicks anywhere else change nothing: outside an overlay, on the text of a question, a chart or a
 text. Nor do those on the actions of the Retrospective while it asks about a document that exists
 already. So a stray click never loses what you have entered. For the
 second click of a double click you have 0.4 seconds, and it belongs to what the first one
@@ -622,7 +623,8 @@ finger are enough; the first click decides whether it hit a card and which one; 
 it has to be right next to the first one, on the same entry or field. A third click is a new
 one, and so is one after you have turned the wheel or pressed a key. While you type a filter,
 clicks and double clicks still do what the table above says; only a double click on a card of
-the expanded column, which opens its details, ends the input and keeps the filter.
+the expanded column, which opens its details, and a click on `⏎/Esc End input` end the input and
+keep the filter.
 
 The wheel or a trackpad scrolls what is under the pointer:
 
@@ -642,6 +644,45 @@ does. A scroll belongs to the place where it began, until the wheel has been sti
 seconds: if the pointer gets over another column or an overlay opens meanwhile, the rest does
 nothing there. Scrolling sideways has no effect. The wheel also works while you type a
 filter, and unlike a key it leaves the message above the columns on the screen.
+
+#### Hints in the last line
+
+The last line shows the keys that work right now, on the board and in every overlay. A click or
+tap on a hint is the same as the key, also if you have [chosen another one](configuration.md#keys)
+for it. So the board can be used without a keyboard, for example on a tablet. `M Machines` is there
+with a [hub](machines.md) or once an item is assigned to a machine. The blanks on both sides of a
+hint belong to it, the `•` between two hints does not. Two kinds of hints are only there to read:
+
+- those for several keys, such as `hjkl Navigate` or `←/→ Change`;
+- `Quit`, because without a keyboard nothing brings you back to the board. What `Esc` and `q` do
+  before that can be clicked: clear the marks or the filter, restore the columns, go back to the
+  current work.
+
+The last hint of an overlay closes it. If you have entered something there, the first click only
+asks whether to [discard it](#esc-in-a-form), and the next one has to come after a moment.
+
+What a key does at once and `Ctrl-Z` cannot take back, **a click asks about first**, with buttons for
+the answer. The keyboard asks no more than it always did. These clicks ask:
+
+- **on the board, for marked items**: archive, restore, to the sprint and to the backlog;
+- **in the list of the columns**: accept an item as Done, move several items at once, and move one
+  item if undoing would not bring back everything: an agent is linked to it or it is at another
+  machine, it has a review, checks or a merge, something waits in the start queue, or it goes to
+  Review where an Automatic Review begins;
+- **on the button of a form**: start agents or queue items, create an item, link, rework, a message
+  to an agent, block, unblock, rename the board, start, plan or change a sprint, and how a machine
+  looks;
+- **in the list of the machines**: assign items, and say that a machine is back;
+- **in the other overlays**: add or remove a dependency, make an item of a follow-up or dismiss it,
+  write a document of the standup, the Sprint Review or the Retrospective, add feedback, have the
+  planner draft the notes, send a message to the planner, have it write the plan, and clear the
+  chat with it.
+
+All other keys only show something, open a form, or ask by themselves, such as `d` to accept an item
+or `X` to close the sprint. A double click in a list or on the button of a form asks nothing,
+because two clicks are not a slip.
+
+#### Undo and refresh
 
 `Ctrl-Z` undoes the last single-item move while its state has not changed (batch moves are
 not undone); the item's history records that as a `move_undone` event. The board also asks

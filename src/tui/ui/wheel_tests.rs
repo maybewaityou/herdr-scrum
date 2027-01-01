@@ -77,7 +77,8 @@ pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
             let row = view.boards.iter().position(|it| it.id() == selected);
             List(row.unwrap(), view.boards.len())
         }
-        Modal::Burndown
+        Modal::ClickQuestion
+        | Modal::Burndown
         | Modal::Cfd
         | Modal::Swimlane
         | Modal::Round

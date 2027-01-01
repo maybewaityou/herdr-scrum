@@ -6,6 +6,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
+use super::answers::Answers;
 use super::i18n::{fill, tr};
 use super::machines::machine_color;
 use super::marks::{GOAL, MACHINE, difficulty_label};
@@ -15,7 +16,7 @@ use super::{
     centered_rect, clear_popup, discard_question, keep_in_range, max_scroll, points_label,
     translate_in,
 };
-use crate::tui::app::{BoardView, ChatRole, PlannerPreview};
+use crate::tui::app::{BoardView, ChatRole, Modal, PlannerPreview};
 
 pub(super) fn draw_planner(frame: &mut Frame, view: &BoardView, asks: bool, area: Rect) -> bool {
     let planner = &view.planner;
@@ -118,7 +119,8 @@ pub(super) fn draw_planner_preview(
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr("Sprint plan preview")));
-    let inner = block.inner(popup);
+    let answers = Answers::of(view, Modal::PlannerPreview, popup.width);
+    let inner = answers.above(block.inner(popup));
     frame.render_widget(block, popup);
 
     let width = usize::from(inner.width);
@@ -224,6 +226,7 @@ pub(super) fn draw_planner_preview(
     let max_scroll = max_scroll(&lines, inner.height);
     let offset = keep_in_range(&preview.scroll, max_scroll);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
+    answers.draw(frame, view, popup, area);
     max_scroll > 0
 }
 

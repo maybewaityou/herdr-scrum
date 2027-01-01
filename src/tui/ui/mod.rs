@@ -17,6 +17,7 @@ use crate::domain::{Message, ReviewState};
 use crate::service::PreparationStep;
 use crate::tui::app::{BoardView, Modal, PendingOperation, Target};
 
+mod answers;
 mod board;
 mod boards;
 mod charts;
@@ -52,6 +53,8 @@ mod form_error_tests;
 mod frame_tests;
 #[cfg(test)]
 mod glide_tests;
+#[cfg(test)]
+mod hint_tests;
 #[cfg(test)]
 mod language_tests;
 #[cfg(test)]
@@ -97,6 +100,7 @@ pub(super) fn translate_in_full(view: &BoardView, message: &Message) -> String {
     })
 }
 
+use self::answers::draw_click_question;
 use self::board::{board_layout, draw_arrows, draw_columns, draw_header, first_to_fit};
 use self::boards::{draw_boards, draw_deleted};
 use self::charts::{draw_burndown, draw_cfd, draw_flow, draw_swimlane};
@@ -192,6 +196,11 @@ fn cells_at(frame: &mut Frame, areas: &[Rect]) -> Vec<buffer::Cell> {
 fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> bool {
     let asks = view.asks_to_discard && view.active_modal() == Some(modal);
     match modal {
+        Modal::ClickQuestion => {
+            if let Some(question) = &view.click_question {
+                draw_click_question(frame, view, question, area);
+            }
+        }
         Modal::Planner => return draw_planner(frame, view, asks, area),
         Modal::PlannerPreview => {
             if let Some(preview) = &view.planner_preview {
@@ -210,7 +219,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::PendingUnlink => {
             if let Some(key) = &view.pending_unlink {
-                draw_unlink_modal(frame, key, area);
+                draw_unlink_modal(frame, view, key, area);
             }
         }
         Modal::MovePicker => {
@@ -280,7 +289,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::PendingCloseSprint => {
             if let Some(preview) = &view.pending_close_sprint {
-                draw_close_sprint_modal(frame, preview, area);
+                draw_close_sprint_modal(frame, view, preview, area);
             }
         }
         Modal::SprintHistory => {
@@ -307,7 +316,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::SprintReview => {
             if let Some(review) = &view.sprint_review {
-                return draw_sprint_review(frame, review, asks, area);
+                return draw_sprint_review(frame, view, review, asks, area);
             }
         }
         Modal::Retro => {
@@ -322,7 +331,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::EventPrompt => {
             if let Some(prompt) = &view.event_prompt {
-                draw_event_prompt(frame, prompt, area);
+                draw_event_prompt(frame, view, prompt, area);
             }
         }
         Modal::Burndown => {
@@ -383,12 +392,12 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::PendingArchive => {
             if let Some(pending) = &view.pending_archive {
-                draw_archive_modal(frame, pending, area);
+                draw_archive_modal(frame, view, pending, area);
             }
         }
         Modal::PendingUnplan => {
             if let Some(pending) = &view.pending_unplan {
-                draw_unplan_modal(frame, pending, area);
+                draw_unplan_modal(frame, view, pending, area);
             }
         }
         Modal::Help => return draw_help(frame, view, area),
@@ -737,8 +746,12 @@ mod tests {
                     assert_eq!(row[left], "│", "{place}, row {y}");
                     assert_eq!(row[right], "│", "{place}, row {y}");
                 }
-                let below = &after[bottom][left + 1..right];
-                assert!(below.iter().all(|cell| cell == "─"), "{place}");
+                // The buttons of a question are on the lower side.
+                let below = after[bottom][left + 1..right].concat();
+                let mut between = below.split(']').map(|part| part.split('[').next());
+                let is_line =
+                    |part: Option<&str>| part.is_some_and(|it| it.chars().all(|it| it == '─'));
+                assert!(between.all(is_line), "{place}: {below}");
                 at_the_left_edge += usize::from(left == 0);
 
                 // The last row is the footer, which follows what is open.

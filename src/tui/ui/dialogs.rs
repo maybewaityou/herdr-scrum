@@ -8,6 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 use std::cell::Cell;
 
+use super::answers::Answers;
 use super::i18n::{WORDING, fill, status_label, tr};
 use super::theme::{accent, cyan, gray, green, muted_text, red, yellow};
 use super::wrap::{blanks, clamped, hanging, wrapped};
@@ -47,8 +48,14 @@ fn in_flight_line(items: &[(String, Status)]) -> Line<'static> {
     ))
 }
 
-pub(super) fn draw_unplan_modal(frame: &mut Frame, pending: &PendingUnplan, area: Rect) {
-    let popup = centered_rect_fixed(76, 8, area);
+pub(super) fn draw_unplan_modal(
+    frame: &mut Frame,
+    view: &BoardView,
+    pending: &PendingUnplan,
+    area: Rect,
+) {
+    let answers = Answers::of(view, Modal::PendingUnplan, area.width.min(76));
+    let popup = centered_rect_fixed(76, 8 + answers.rows_inside(), area);
     clear_popup(frame, popup);
 
     let block = Block::default()
@@ -70,10 +77,17 @@ pub(super) fn draw_unplan_modal(frame: &mut Frame, pending: &PendingUnplan, area
     ];
     let text = Paragraph::new(wrapped(lines, usize::from(block.inner(popup).width)));
     frame.render_widget(text.block(block), popup);
+    answers.draw(frame, view, popup, area);
 }
 
-pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, area: Rect) {
-    let popup = centered_rect_fixed(76, 9, area);
+pub(super) fn draw_archive_modal(
+    frame: &mut Frame,
+    view: &BoardView,
+    pending: &PendingArchive,
+    area: Rect,
+) {
+    let answers = Answers::of(view, Modal::PendingArchive, area.width.min(76));
+    let popup = centered_rect_fixed(76, 9 + answers.rows_inside(), area);
     clear_popup(frame, popup);
 
     let block = Block::default()
@@ -92,6 +106,7 @@ pub(super) fn draw_archive_modal(frame: &mut Frame, pending: &PendingArchive, ar
     ];
     let text = Paragraph::new(wrapped(lines, usize::from(block.inner(popup).width)));
     frame.render_widget(text.block(block), popup);
+    answers.draw(frame, view, popup, area);
 }
 
 /// What the human sees before accepting an item.
@@ -179,12 +194,13 @@ pub(super) fn draw_done_modal(
         }
     }
     let lines = wrapped(lines, inner_width);
+    let answers = Answers::of(view, Modal::PendingDone, width);
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
-    let height = height.min(area.height);
-    let popup = centered_rect_fixed(width, height, area);
+    let height = height.saturating_add(answers.rows_inside());
+    let popup = centered_rect_fixed(width, height.min(area.height), area);
     clear_popup(frame, popup);
     let block = Block::default().borders(Borders::ALL);
-    let inner = block.inner(popup);
+    let inner = answers.above(block.inner(popup));
     let max_scroll = max_scroll(&lines, inner.height);
     let offset = keep_in_range(scroll, max_scroll);
     let block = block.title(format!(
@@ -194,6 +210,7 @@ pub(super) fn draw_done_modal(
     ));
     frame.render_widget(block, popup);
     frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), inner);
+    answers.draw(frame, view, popup, area);
     max_scroll > 0
 }
 
@@ -337,7 +354,9 @@ pub(super) fn draw_round_dialog(
     }
 
     let lines = wrapped(lines, inner_width);
+    let answers = Answers::of(view, Modal::Round, width);
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let height = height.saturating_add(answers.rows_inside());
     let popup = centered_rect_fixed(width, height.min(area.height), area);
     clear_popup(frame, popup);
     let block = Block::default()
@@ -345,6 +364,7 @@ pub(super) fn draw_round_dialog(
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr(title)));
     frame.render_widget(Paragraph::new(lines).block(block), popup);
+    answers.draw(frame, view, popup, area);
 }
 
 /// How long ago a stored time was.
@@ -469,7 +489,12 @@ pub(super) fn check_failure_lines(
     lines
 }
 
-pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPreview, area: Rect) {
+pub(super) fn draw_close_sprint_modal(
+    frame: &mut Frame,
+    view: &BoardView,
+    preview: &CloseSprintPreview,
+    area: Rect,
+) {
     const WIDTH: u16 = 66;
 
     let text_width = usize::from(WIDTH.min(area.width).saturating_sub(2));
@@ -530,7 +555,9 @@ pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPr
     ]));
 
     let lines = wrapped(lines, text_width);
+    let answers = Answers::of(view, Modal::PendingCloseSprint, WIDTH.min(area.width));
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
+    let height = height.saturating_add(answers.rows_inside());
     let popup = centered_rect_fixed(WIDTH, height.min(area.height), area);
     clear_popup(frame, popup);
     let text = Paragraph::new(lines).block(
@@ -540,11 +567,17 @@ pub(super) fn draw_close_sprint_modal(frame: &mut Frame, preview: &CloseSprintPr
             .title(format!(" {} ", tr("Close sprint"))),
     );
     frame.render_widget(text, popup);
+    answers.draw(frame, view, popup, area);
 }
 
 /// Asks about the Sprint Review and then about the Retrospective of a sprint
 /// that has closed.
-pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, area: Rect) {
+pub(super) fn draw_event_prompt(
+    frame: &mut Frame,
+    view: &BoardView,
+    prompt: &SprintEventPrompt,
+    area: Rect,
+) {
     let name = std::slice::from_ref(&prompt.sprint.name);
     let mut lines = Vec::new();
     if let Some(path) = &prompt.wrote {
@@ -580,15 +613,17 @@ pub(super) fn draw_event_prompt(frame: &mut Frame, prompt: &SprintEventPrompt, a
 
     let width = area.width.saturating_sub(4).min(76);
     let lines = wrapped(lines, usize::from(width.saturating_sub(2)));
+    let answers = Answers::of(view, Modal::EventPrompt, width);
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
-    let height = height.min(area.height);
-    let popup = centered_rect_fixed(width, height, area);
+    let height = height.saturating_add(answers.rows_inside());
+    let popup = centered_rect_fixed(width, height.min(area.height), area);
     clear_popup(frame, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .title(format!(" {} ", tr(title)));
     frame.render_widget(Paragraph::new(lines).block(block), popup);
+    answers.draw(frame, view, popup, area);
 }
 
 pub(super) fn draw_sprint_history(
@@ -807,8 +842,9 @@ pub(super) fn draw_dependencies(
     picker.top.set(top);
 }
 
-pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
-    let popup = centered_rect_fixed(52, 4, area);
+pub(super) fn draw_unlink_modal(frame: &mut Frame, view: &BoardView, key: &str, area: Rect) {
+    let answers = Answers::of(view, Modal::PendingUnlink, area.width.min(52));
+    let popup = centered_rect_fixed(52, 4 + answers.rows_inside(), area);
     clear_popup(frame, popup);
 
     let text = Paragraph::new(vec![
@@ -822,6 +858,7 @@ pub(super) fn draw_unlink_modal(frame: &mut Frame, key: &str, area: Rect) {
             .title(format!(" {} ", tr("Unlink"))),
     );
     frame.render_widget(text, popup);
+    answers.draw(frame, view, popup, area);
 }
 
 pub(super) fn draw_prompt_preview(frame: &mut Frame, preview: &PromptPreview, area: Rect) -> bool {

@@ -8,6 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 use ratatui::layout::Size;
 
 use super::away::AwayDialog;
+use super::click_question::ClickQuestion;
 use super::column_window::ColumnWindow;
 use super::follow_ups::FollowUpsView;
 use super::forms::{
@@ -748,6 +749,8 @@ pub struct BoardView {
     pub motion: RefCell<Motion>,
     /// The terminal reports the mouse, so the help explains it.
     pub mouse: bool,
+    /// What a click asks before it does what its key does at once.
+    pub click_question: Option<ClickQuestion>,
     pub pending_done: Option<String>,
     /// Why the checks of that item cannot run, or nothing can merge it. The status line, which
     /// says it once the human has accepted, has no room for the command that helps.
@@ -853,6 +856,7 @@ pub struct BoardView {
 /// An overlay that takes over the keyboard while open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modal {
+    ClickQuestion,
     PlannerPreview,
     Planner,
     Help,
@@ -953,6 +957,8 @@ impl BoardView {
     /// it bottom-up), so what is on top is always what the keys go to.
     pub fn open_modals(&self) -> Vec<Modal> {
         let open = [
+            // About what is in the overlay below it.
+            (self.click_question.is_some(), Modal::ClickQuestion),
             (
                 self.planner_open && self.planner_preview.is_some(),
                 Modal::PlannerPreview,
