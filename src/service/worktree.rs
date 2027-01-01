@@ -672,6 +672,7 @@ pub(super) fn branch_tip(board: &Board, item: &Item) -> Option<String> {
 /// recorded by the first start still holds. Otherwise the branch is cut anew,
 /// from the `configured` base (see [`crate::config::Config::base_branch_for`]) or
 /// else from the one the main checkout is on. [`Refusal::OwnBaseBranch`] if that is `branch`.
+/// Git must resolve the base: a local branch, a remote-tracking branch or a tag.
 pub(super) fn base_branch_for_start(
     repo: &Path,
     item: &Item,
@@ -681,7 +682,7 @@ pub(super) fn base_branch_for_start(
     if let Some(recorded) = recorded_base_branch(item, branch)
         && local_branch_exists(repo, branch)
     {
-        if !local_branch_exists(repo, recorded) {
+        if rev_parse(repo, recorded).is_none() {
             return Err(Refusal::BaseBranchGone {
                 key: item.key.clone(),
                 base: recorded.to_string(),
@@ -692,7 +693,7 @@ pub(super) fn base_branch_for_start(
         return Ok(recorded.to_string());
     }
     let base = other_base_branch(repo, item, branch, configured, || current_branch(repo))?;
-    if !local_branch_exists(repo, &base) {
+    if rev_parse(repo, &base).is_none() {
         let repo = repo.display().to_string();
         return Err(Refusal::BaseBranchMissing { base, repo }.into());
     }

@@ -879,7 +879,8 @@ fn find_earlier_work(
         };
         let reference = match &options.hub_base {
             Some(base) => Destination::Branch(base).reference(),
-            None => format!("refs/heads/{base}"),
+            // Git resolves the Base Branch by whatever name it has.
+            None => base.clone(),
         };
         let work = EarlierWork::find_in_checkout(store, board, item, repo, &reference, checkout)?;
         Ok(work.map(|work| FoundEarlier {

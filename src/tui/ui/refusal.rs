@@ -817,6 +817,13 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             base,
             repo
         ),
+        Refusal::BaseBranchNotLocal { base, repo } => status_text!(
+            "base branch {} is not a local branch (it may be a remote-tracking branch or a tag), \
+             so nothing can be merged into it; set [worktree] base_branch to the local branch to \
+             merge into: {}",
+            base,
+            repo
+        ),
         Refusal::OwnBaseBranch { key, branch, repo } => status_text!(
             "the base branch of {} is not known: {} is its own branch, and the main checkout is \
              on that; switch the main checkout to the base branch, or set `[worktree] \
@@ -1260,6 +1267,17 @@ mod tests {
                  or set [worktree] base_branch to another local branch: /demo",
                 "基础分支 develop 不存在或还没有提交；请创建它，\
                  或把 [worktree] base_branch 设为另一个本地分支：/demo",
+            ),
+            (
+                Refusal::BaseBranchNotLocal {
+                    base: "origin/main".to_string(),
+                    repo: repo(),
+                },
+                "base branch origin/main is not a local branch (it may be a remote-tracking branch \
+                 or a tag), so nothing can be merged into it; set [worktree] base_branch to the \
+                 local branch to merge into: /demo",
+                "基础分支 origin/main 不是本地分支（它可能是远程跟踪分支或标签），无法把工作合并进去；\
+                 请把 [worktree] base_branch 设为要合并进的本地分支：/demo",
             ),
             (
                 Refusal::BaseBranchGone {

@@ -6,11 +6,11 @@ use std::fs;
 use serde_json::{Value, json};
 
 use crate::auto_review::succeeded;
-use crate::common::git;
+use crate::common::{git, git_run};
 use crate::dispatch_queue::with_limits;
 use crate::dispatching::{key, payload};
 use crate::machine_choice::{outcomes, three_machines};
-use crate::start_queue::{FINALIZE, ONE, Queue};
+use crate::start_queue::{FINALIZE, ONE, Queue, WORKTREE};
 
 const BRANCH: &str = "scrum/demo/s-1";
 const WAITS: &str = "waits for the merge of scrum/demo/s-1 (S-1) into main";
@@ -83,6 +83,53 @@ fn an_item_waits_until_the_human_has_merged_what_it_builds_on() {
         // Nobody had to be reminded of anything.
         let log = queue.board.ok(&["item", "show", "S-2"]);
         assert!(!log.contains("Git can"), "{log}");
+    }
+}
+
+/// The Base Branch can be a remote-tracking branch or a tag: work merged there lets the item
+/// that depends on it start, and work that is not there holds it back.
+#[test]
+fn an_item_waits_for_a_merge_into_a_remote_branch_or_tag_until_it_is_there() {
+    for base in ["origin/main", "v1"] {
+        let reference = match base {
+            "origin/main" => "refs/remotes/origin/main",
+            _ => "refs/tags/v1",
+        };
+        for merged in [false, true] {
+            let queue = Queue::new(2, "");
+            queue.depends(2, 1);
+            worked_on(&queue);
+            queue.queue(&[2]);
+            let project = &queue.board.project;
+            let main = git(project, &["rev-parse", "main"]);
+            git_run(project, &["update-ref", reference, &main]);
+            let config = format!("{WORKTREE}[boards.demo.worktree]\nbase_branch = \"{base}\"\n");
+            queue.board.configure(&config);
+            let work = git(project, &["rev-parse", BRANCH]);
+            if merged {
+                git_run(project, &["update-ref", reference, &work]);
+            }
+            queue.board.ok(&["item", "move", "S-1", "done"]);
+            queue.everybody_syncs();
+
+            if merged {
+                assert_eq!(queue.turns(), ["S-2"], "{base}");
+                succeeded(queue.board.run_tab());
+                assert_eq!(queue.statuses(), ["done", "in_progress"], "{base}");
+                assert!(has_the_work(&queue), "{base}");
+                assert_eq!(queue.show(2)["item"]["base_branch"], base, "{base}");
+            } else {
+                assert_eq!(queue.statuses(), ["done", "ready"], "{base}");
+                assert_eq!(queue.turns(), Vec::<String>::new(), "{base}");
+                let wait = &queue.show(2)["queued_start"]["waits_for_merge"][0];
+                assert_eq!(wait["item"], "S-1", "{base}");
+                assert_eq!(wait["branch"], BRANCH, "{base}");
+                assert_eq!(wait["base_branch"], base, "{base}");
+                let shown = queue.board.ok(&["item", "show", "S-2"]);
+                let waits = format!("waits for the merge of {BRANCH} (S-1) into {base}");
+                assert!(shown.contains(&waits), "{base}: {shown}");
+            }
+        }
     }
 }
 
