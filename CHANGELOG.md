@@ -18,6 +18,11 @@ intends to follow [Semantic Versioning](https://semver.org/).
   them, and a joined board goes by these and not by its own `config.toml`. The database moves to
   schema v74, so update the plugin on all machines: an older version cannot open the new copies.
   Set a `color` only after the update, because an older version cannot read a configuration with it.
+### Fixed
+
+- `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
+  `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
+  checks, and leaves out archived boards and boards joined from another machine.
 
 ## [0.4.0] - 2027-01-01
 
