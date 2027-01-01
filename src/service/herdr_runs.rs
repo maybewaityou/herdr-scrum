@@ -20,7 +20,7 @@ use jiff::Timestamp;
 use super::start::label_of;
 use super::workspaces::shared_label;
 use crate::domain::Item;
-use crate::herdr::{Agent, Herdr, Pane, Workspace};
+use crate::herdr::{Agent, Herdr, HerdrError, Pane, Workspace};
 use crate::process_list;
 use crate::store::{
     HerdrRun, IdOf, RecordedId, SeenAgent, SeenWorkspace, SeenWorkspaces, Store, StoreError,
@@ -29,7 +29,7 @@ use crate::store::{
 
 /// Find out whether Herdr has started again since somebody looked, and if so, have the ids that
 /// may be somebody else's by now count as closed. Returns the run that all others are of, unless
-/// that cannot be seen from here.
+/// that cannot be seen from here or Herdr is not running: then no id leads anywhere.
 ///
 /// Whoever uses ids that are on record calls this before reading them. It costs next to nothing
 /// if Herdr has not started again. An error means that Herdr does not answer, and then no id may
@@ -50,7 +50,11 @@ pub fn recognize(store: &mut Store, herdr: &Herdr) -> anyhow::Result<Option<Stri
     let recorded = store.recorded_ids(&socket)?;
     let (mut gone, mut workspaces) = (Vec::new(), SeenWorkspaces::new());
     if !recorded.is_empty() {
-        let now = Now::look(herdr)?;
+        let now = match Now::look(herdr) {
+            // A server that was killed has left its socket behind.
+            Err(error) if is_not_running(&error) => return Ok(None),
+            now => now?,
+        };
         let same: Vec<&RecordedId>;
         (same, gone) = recorded.iter().partition(|id| now.has(id, known.as_ref()));
         workspaces = now.seen(&same);
@@ -58,6 +62,11 @@ pub fn recognize(store: &mut Store, herdr: &Herdr) -> anyhow::Result<Option<Stri
     let known = known.map(|known| known.id);
     store.follow_herdr_run(&socket, known.as_deref(), &run, &gone, &workspaces)?;
     Ok(Some(run))
+}
+
+fn is_not_running(error: &anyhow::Error) -> bool {
+    let error = error.downcast_ref::<HerdrError>();
+    error.is_some_and(HerdrError::is_not_running)
 }
 
 /// [`recognize`] for something that is done with the link of `item`, which was read before.
@@ -518,6 +527,17 @@ mod tests {
         std::fs::write(&socket, "").expect("its socket");
         write_fake(&herdr, "#!/bin/sh\nexit 1\n");
         recognize(&mut store, &of_session).expect_err("it does not answer");
+        assert_eq!(link(&store).as_deref(), Some("w2"));
+
+        // A server that was killed, as when the computer starts again, leaves its socket behind.
+        let ended = r#"#!/bin/sh
+echo '{"error":{"code":"server_not_running","message":"no server"}}' >&2; exit 1
+"#;
+        write_fake(&herdr, ended);
+        assert_eq!(
+            recognize(&mut store, &of_session).expect("it has ended"),
+            None
+        );
         assert_eq!(link(&store).as_deref(), Some("w2"));
 
         let empty = r#"#!/bin/sh

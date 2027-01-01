@@ -139,8 +139,8 @@ fn observe_one_run(
     loop {
         let run = herdr_runs::recognize(store, herdr)?;
         let seen = Observation::new(store, herdr)?;
-        // Herdr may have started again in between.
-        if run.is_none() || herdr.run() == run {
+        // Herdr may have started again in between, or only then.
+        if store.is_copy() || herdr.run() == run {
             return Ok((seen, run));
         }
     }
