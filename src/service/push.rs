@@ -383,6 +383,8 @@ pub fn push(
         },
     })?;
 
+    // Where the branch is there is known now, for the count on the board.
+    let _ = plan.target.note(&plan.commit);
     let mut warnings = Vec::new();
     let who = own_name(&plan.repo).or_else(|| env::var("USER").ok());
     let who = who.as_deref().unwrap_or("somebody");
@@ -423,7 +425,7 @@ fn no_answer(repo: &Path, target: &Remote, failure: Failure) -> NotPushed {
             remote,
         },
         Failure::TimeIsUp(limit) => NotPushed::NoAnswerInTime {
-            command: git_command(repo, &["ls-remote", &target.asked(), &branch]),
+            command: git_command(repo, &["ls-remote", &target.command_address(), &branch]),
             remote,
             limit,
         },
@@ -461,7 +463,7 @@ fn how_to_set(repo: &Path, branch: &str) -> anyhow::Result<String> {
 
 /// The command that merges what only the remote has, where the Base Branch is checked out.
 fn how_to_merge(repo: &Path, branch: &str, target: &Remote) -> anyhow::Result<String> {
-    let (remote, there) = (target.asked(), target.branch());
+    let (remote, there) = (target.command_address(), target.branch());
     let pull = ["pull", "--no-rebase", &remote, there];
     Ok(match checkout_on(repo, branch)? {
         Some(checkout) => git_command(&checkout, &pull),
@@ -581,6 +583,28 @@ pub(crate) mod tests {
 
         pub fn at_origin(&self) -> String {
             git(&self.origin(), &["rev-parse", "main"])
+        }
+
+        /// A bare repository next to the board's, with `main` at `at`.
+        pub fn pushed(&self, name: &str, at: &str) -> PathBuf {
+            let pushed = self.dir.path().join(name);
+            git(
+                self.dir.path(),
+                &["init", "-q", "--bare", "-b", "main", path(&pushed)],
+            );
+            let tip = format!("{at}:refs/heads/main");
+            git(&self.repo(), &["push", "-q", path(&pushed), &tip]);
+            pushed
+        }
+
+        /// Set a setting of Git in the repository of the board.
+        pub fn set(&self, name: &str, value: &str) {
+            git(&self.repo(), &["config", name, value]);
+        }
+
+        /// Run Git in `dir` and return its first line.
+        pub fn git_in(&self, dir: &Path, args: &[&str]) -> String {
+            git(dir, args)
         }
 
         /// Somebody else pushes a commit.
@@ -1062,6 +1086,90 @@ pub(crate) mod tests {
         assert!(
             rev_parse(&repo, &theirs).is_some(),
             "it was fetched from the push address"
+        );
+    }
+
+    /// Have `ssh` be a program that runs `git-upload-pack` in the directory of `desk` itself, so
+    /// that an `ssh` address names the bare repository next to the board's repository.
+    fn with_local_ssh(desk: &Desk, repo: &Path) {
+        let ssh = desk.dir.path().join("ssh");
+        let root = desk.dir.path().display();
+        write_fake(
+            &ssh,
+            format!(
+                "#!/bin/sh\nfor arg do command=$arg; done\n\
+                 path=${{command#*\\'}}\npath=${{path%\\'}}\npath=${{path#/}}\n\
+                 case \"$command\" in\n  git-upload-pack*) ;;\n  \
+                 *) echo \"unexpected ssh command: $command\" >&2; exit 1 ;;\nesac\n\
+                 exec git-upload-pack '{root}/'\"$path\"\n"
+            ),
+        );
+        git(repo, &["config", "core.sshCommand", path(&ssh)]);
+    }
+
+    #[test]
+    fn a_merge_command_keeps_the_user_that_an_ssh_address_needs() {
+        for address in ["git@host:push.git", "ssh://git@host/push.git"] {
+            let desk = Desk::new(&[]);
+            let repo = desk.repo();
+            let base = desk.at_origin();
+            let pushed = desk.dir.path().join("push.git");
+            git(
+                desk.dir.path(),
+                &["init", "-q", "--bare", "-b", "main", path(&pushed)],
+            );
+            let tip = format!("{base}:refs/heads/main");
+            git(&repo, &["push", "-q", path(&pushed), &tip]);
+            let other = desk.dir.path().join("other");
+            git(
+                desk.dir.path(),
+                &["clone", "-q", path(&pushed), path(&other)],
+            );
+            identify(&other);
+            commit(&other, "theirs");
+            git(&other, &["push", "-q", "origin", "main"]);
+            git(&repo, &["config", "remote.origin.pushurl", address]);
+            with_local_ssh(&desk, &repo);
+            let NotPushed::Behind {
+                commits, command, ..
+            } = desk.why_not()
+            else {
+                panic!("{:?}", desk.why_not());
+            };
+            assert_eq!(commits, 1, "{address}");
+            assert!(command.contains(address), "{address}: {command}");
+            let run = process::output(Command::new("sh").args(["-c", &command]));
+            assert!(
+                run.expect("run it").status.success(),
+                "{address}: {command}"
+            );
+            let log = git(&repo, &["log", "--format=%s", "main"]);
+            assert!(log.contains("theirs"), "{address}: {log}");
+        }
+    }
+
+    #[test]
+    fn a_merge_command_hides_the_user_and_password_of_an_https_address() {
+        let desk = Desk::new(&[]);
+        let repo = desk.repo();
+        let address = "https://alice:s3cret@host/push.git";
+        git(&repo, &["config", "remote.origin.pushurl", address]);
+        let target = Remote::of(&repo, "main")
+            .expect("settings")
+            .expect("a remote");
+        let command = how_to_merge(&repo, "main", &target).expect("a command");
+        assert!(command.contains("https://host/push.git"), "{command}");
+        assert!(command.contains("pull --no-rebase"), "{command}");
+        assert!(
+            !command.contains("alice") && !command.contains("s3cret"),
+            "{command}"
+        );
+        let waited = no_answer(&repo, &target, Failure::TimeIsUp(Duration::from_secs(60)));
+        let said = waited.to_string();
+        assert!(said.contains("https://host/push.git"), "{said}");
+        assert!(
+            !said.contains("alice") && !said.contains("s3cret"),
+            "{said}"
         );
     }
 }

@@ -316,12 +316,7 @@ fn try_advance(
         };
         if queued.awaits_work() && !queued.has_open_dependencies() {
             // It gets its place in a moment. The queue has kept that for one that it chooses for.
-            let is_for_here = queued.destination.is_none()
-                && match &queued.choice {
-                    Some(choice) => choice.now.as_deref() == here.as_deref(),
-                    None => true,
-                };
-            reserved += u32::from(is_for_here);
+            reserved += u32::from(queued.holds_place_here(here.as_deref()));
             continue;
         }
         if is_elsewhere || queued.is_starting() || queued.has_open_dependencies() {
