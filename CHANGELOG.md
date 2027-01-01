@@ -24,6 +24,7 @@ intends to follow [Semantic Versioning](https://semver.org/).
   settings](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/configuration.md#all-settings)
   in the documentation has a row for each setting, with what it can be and its default. `config list`
   prints the same descriptions.
+
 ### Fixed
 
 - The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
