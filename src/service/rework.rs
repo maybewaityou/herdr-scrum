@@ -35,7 +35,7 @@ use super::start::{
 };
 use super::steps::{Round, steps_instructions};
 use super::sync::HandBack;
-use super::worktree::{item_worktree_path, started_base_branch};
+use super::worktree::{branch_has_unmerged_commits, item_worktree_path, started_base_branch};
 
 /// Who will do the Rework of an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,7 +165,14 @@ pub fn rework_item(
     let before = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-    let here = work_commit(board, &before, options.workspace_mode.for_item(&before));
+    let mode = mode_of_the_work(
+        store,
+        board,
+        &before,
+        options.workspace_mode,
+        options.base_branch.as_deref(),
+    );
+    let here = work_commit(board, &before, mode);
     let rework = NewRework {
         reason,
         commit: rework.commit.or(here.as_deref()),
@@ -231,7 +238,13 @@ fn tell_linked_agent(
     options: &StartOptions,
 ) -> anyhow::Result<ReworkOutcome> {
     let key = before.key.clone();
-    let mode = mode_of_the_work(store, board, &before, options.workspace_mode);
+    let mode = mode_of_the_work(
+        store,
+        board,
+        &before,
+        options.workspace_mode,
+        options.base_branch.as_deref(),
+    );
     let base = board.repo_root.as_deref().and_then(|repo| {
         let branch = worktree_branch(board, &before);
         let configured = options.base_branch.as_deref();
@@ -306,8 +319,11 @@ pub(super) fn mode_of_the_work(
     board: &Board,
     item: &Item,
     configured: WorkspaceMode,
+    configured_base: Option<&str>,
 ) -> WorkspaceMode {
-    if item_worktree_path(board, item).is_some() {
+    if item_worktree_path(board, item).is_some()
+        || branch_has_unmerged_commits(board, item, configured_base)
+    {
         return WorkspaceMode::Worktree;
     }
     item_workspace_mode(store, item, configured.for_item(item))
@@ -802,7 +818,7 @@ mod tests {
         let mut demo = Demo::in_review();
         let mode = |demo: &Demo| {
             let shared = WorkspaceMode::Shared;
-            mode_of_the_work(&demo.store, &demo.board, &demo.item, shared)
+            mode_of_the_work(&demo.store, &demo.board, &demo.item, shared, None)
         };
         assert_eq!(mode(&demo), WorkspaceMode::Shared);
         let marked = demo.store.set_always_worktree(demo.board.id, "S-1", true);

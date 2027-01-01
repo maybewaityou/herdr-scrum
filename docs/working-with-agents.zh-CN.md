@@ -93,6 +93,8 @@ workspace_mode = "shared"   # shared | per-item | worktree
 
 如果只删掉了 worktree 的目录,Git 仍登记着它:重新启动工作项、用新 Agent 返工、开审核 Agent(看板没有校验命令时 Automatic Review 开审核 Agent 也一样),以及运行校验(包括接受和 Automatic Review)时,会在原来的位置按工作项的分支重新开出 worktree,并提醒其中没有提交的改动已经没有了。只清除这一个 worktree 的登记,不动别的;被锁住的(`git worktree lock`,例如所在磁盘没有插上)不会清除,命令会拒绝并说明原因。目录还在、里面却检出了别的分支或处于 detached HEAD 时,什么都不改动:命令会拒绝,并给出在那个目录里切回工作项分支的 `git -C ... switch ...` 命令;请自己运行,因为那里可能有人正在工作。
 
+把 `workspace_mode` 从 `worktree` 改成 `shared` 或 `per-item` 以后,只要工作项的分支上还有基础分支没有的提交,审核者和返工的新 Agent 仍按 worktree 处理工作项:worktree 已经移除时,会先重新开出它。分支上没有提交或提交都已合并时,按新的模式走。
+
 <a id="checkout-of-your-own"></a>Agent 不会在你自己的检出里工作。工作项的分支检出在别的目录里,而不是在[看板为它建的 worktree](review-and-merge.zh-CN.md#own-worktree) 里时,启动或重新启动工作项、用新 Agent 返工、开审核 Agent 和运行校验都会被拒绝,那个目录里什么都不会改变。拒绝给出的命令把分支换回工作项的 worktree:你的目录保留全部文件,停在同一个提交上(detached HEAD)。运行之后再试一次即可。看板没有启动过的工作项不同,因为那是你自己在做:校验和审核 Agent 就看你的目录,只有启动和用新 Agent 返工会被拒绝。
 
 在 worktree 内,`herdr-scrum` 和看板快捷键使用主检出的看板。只有主检出没有看板,或该 worktree 在旧版本里已经有了自己的看板时,才使用以 worktree 命名的看板;用 `herdr-scrum boards archive <slug>` 归档后者,就会改用仓库的看板。若看板的 `repo_root` 不在 Git 工作树内(例如一个包含多个仓库的工作区目录),启动会回退到默认的 `shared` 模式并给出警告,而不是直接失败。

@@ -13,7 +13,7 @@ use anyhow::{Context, anyhow};
 
 use super::dod::is_clean;
 use super::file_lock::FileLock;
-use super::finalize::{git, rev_parse, same_path, shell_quote};
+use super::finalize::{branch_is_merged, git, rev_parse, same_path, shell_quote};
 use super::refusal::Refusal;
 use crate::config::{WorkspaceMode, herdr_worktrees};
 use crate::domain::{Board, Item, Message, Status};
@@ -106,6 +106,39 @@ pub fn item_worktree_path(board: &Board, item: &Item) -> Option<PathBuf> {
     let repo = board.repo_root.as_deref().map(Path::new)?;
     let branch = super::start::worktree_branch(board, item);
     find_worktree_path(&worktree_listing(repo)?, &branch)
+}
+
+/// Whether the item's branch exists and holds commits that its Base Branch lacks. The work is
+/// still on the branch, so it is not in the main checkout, even when the board's
+/// `workspace_mode` has changed since the item was started.
+pub(super) fn branch_has_unmerged_commits(
+    board: &Board,
+    item: &Item,
+    configured_base: Option<&str>,
+) -> bool {
+    let Some(repo) = board.repo_root.as_deref().map(Path::new) else {
+        return false;
+    };
+    if !repo.is_dir() {
+        return false;
+    }
+    let branch = super::start::worktree_branch(board, item);
+    if !local_branch_exists(repo, &branch) {
+        return false;
+    }
+    let Ok(base) = started_base_branch(repo, item, &branch, configured_base) else {
+        // Without a Base Branch nobody can tell that the commits are merged; keep them in view.
+        return true;
+    };
+    if base == branch {
+        return true;
+    }
+    let head = format!("refs/heads/{branch}");
+    let into = format!("refs/heads/{base}");
+    match branch_is_merged(repo, &head, &into) {
+        Ok(merged) => !merged,
+        Err(_) => true,
+    }
 }
 
 /// Where the branch of an item is checked out, or what stands in the way.

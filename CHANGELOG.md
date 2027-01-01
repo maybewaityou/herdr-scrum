@@ -86,6 +86,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Archived boards no longer get the Facilitator's reminders or desktop notifications from a
+  background sync. Editing a sprint so that it ends on another day announces the new end again,
+  and the Sprint Review and Retrospective reminders quote a sprint name that has spaces or other
+  shell characters in the commands they show.
+- The sprint planner no longer offers Done or Cancelled unsprinted items for reuse, and a plan
+  that reuses an item that is missing, Done or Cancelled is refused when it arrives instead of
+  when it is accepted. A message typed but not sent when a plan is accepted is kept as a draft,
+  and reopening the planner no longer replaces a newer message with an older draft.
+- The Codex planner remembers its thread after a turn that timed out or failed, so the next turn
+  goes on with the same conversation instead of starting a new one.
 - When an agent is Waiting for Approval, the details, the history and the status line name the
   keys bound in `[keys]` for `focus` and `start`, `rework`, `review` or `done`, and name an
   action without a key as `no key`; notes stored before still show the keys of today. The
@@ -118,6 +128,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   work, as before, and the queue counts the item in the number of items ahead.
 - A Reviewer stays with the worktree of an item whose branch is there, also after the board's
   `workspace_mode` was changed from `worktree` to `shared`.
+- When `workspace_mode` was changed from `worktree` to `shared` or `per-item` after the item's
+  worktree had been removed, a Reviewer or the new agent of a Rework started in the main
+  checkout even though the item's branch still had commits that the Base Branch lacks. They now
+  work on the branch again and create the worktree again if it is gone; once the branch has no
+  commits or its commits are merged, they follow the new mode. Your own checkouts are left as
+  they are.
 - The Start Queue of a joined machine now shows an item whose machine was sent away as waiting
   until that machine is back, and an item handed over from it as waiting for the last work from it,
   as the main machine does. Copies of a board left out which machines were away and which
@@ -352,6 +368,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
   for Review, `等待你确认` for Waiting for Approval, `报告了完工` for reporting completion,
   `匹配过滤条件` for matching the filter, `跳过，直接整理回顾` for skipping to the Retrospective, and
   `解除阻塞`/`解除关联` in the key help.
+- `doctor` now reports `[dod] enforce = "block"` without any item that has a check also when
+  `[dod]` has no items, instead of saying that the Definition of Done is not configured.
+- `doctor` no longer names archived boards or boards joined from another machine as lacking
+  DoD checks when a `[boards.<slug>.review]` section turns Automatic Review on for them.
+- `doctor` shows the Facilitator settings of a board that enables it through
+  `[boards.<slug>.facilitator]`, instead of the global defaults around it.
+- `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
+  built-in defaults, as the other commands do.
+- `hub machine` no longer reports that the machine is unknown after clearing the last alias
+  or colour of a machine that was written with dotted keys or an inline table.
+- The sprint planner detects skills that a Claude plugin declares in `.claude-plugin/plugin.json`
+  as one path string, or as a directory that contains the skills.
 
 ## [0.4.0] - 2027-01-01
 
