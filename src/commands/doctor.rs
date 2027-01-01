@@ -231,10 +231,6 @@ fn report_dod(config: &config::Config) {
     }
 
     for (name, dod) in sections {
-        if dod.is_empty() && name == "dod" {
-            println!("definition of done: not configured");
-            continue;
-        }
         let checks = dod
             .items
             .iter()
@@ -246,6 +242,10 @@ fn report_dod(config: &config::Config) {
                 "max_running has no effect here: it is about all boards, so set it under [dod]"
                     .to_string(),
             );
+        }
+        if dod.is_empty() && name == "dod" && problems.is_empty() {
+            println!("definition of done: not configured");
+            continue;
         }
         if problems.is_empty() {
             println!(
