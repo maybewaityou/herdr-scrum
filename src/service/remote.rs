@@ -14,6 +14,7 @@ use anyhow::bail;
 use rustix::process::Signal;
 
 use super::bundle::{git, is_commit_id, line_of};
+use super::finalize::rev_parse;
 use super::shell::output_file;
 use crate::domain::test_setting;
 use crate::process::Running;
@@ -32,6 +33,8 @@ const TIDY_UP: Duration = Duration::from_secs(2);
 const LIVE_INTERVAL: Duration = Duration::from_millis(50);
 
 const HEADS: &str = "refs/heads/";
+/// Where Git keeps what it knows of the branches of its remotes. Nobody else writes there.
+const REMOTES: &str = "refs/remotes/";
 
 /// What the settings of Git call the remote that `branch` is pushed to, and the full name of the
 /// branch there. `None` if nothing is set.
@@ -65,11 +68,18 @@ pub(super) fn tracking_branch(repo: &Path, branch: &str) -> anyhow::Result<Optio
     let Some((name, target)) = push_settings(repo, branch)? else {
         return Ok(None);
     };
-    Ok(kept_in(repo, &name, &target))
+    Ok(kept_in(repo, &name, &target).map(|kept| kept.place))
+}
+
+/// Where a fetch puts a branch of a remote.
+struct Kept {
+    place: String,
+    /// The settings have a `+` there: it also moves if that takes commits away from it.
+    is_forced: bool,
 }
 
 /// Where a fetch from the remote `name` puts its branch `target`.
-fn kept_in(repo: &Path, name: &str, target: &str) -> Option<String> {
+fn kept_in(repo: &Path, name: &str, target: &str) -> Option<Kept> {
     // Git fails if there is no such setting.
     let refspecs = git(
         repo,
@@ -77,20 +87,25 @@ fn kept_in(repo: &Path, name: &str, target: &str) -> Option<String> {
     )
     .ok()?;
     let refspecs = String::from_utf8_lossy(&refspecs);
-    let mut places = refspecs.lines().filter_map(|refspec| {
-        let refspec = refspec.strip_prefix('+').unwrap_or(refspec);
-        let (from, to) = refspec.split_once(':')?;
-        match from.split_once('*') {
+    let places = refspecs.lines().filter_map(|refspec| {
+        let forced = refspec.strip_prefix('+');
+        let (from, to) = forced.unwrap_or(refspec).split_once(':')?;
+        let place = match from.split_once('*') {
             Some((before, after)) => {
                 let middle = target.strip_prefix(before)?.strip_suffix(after)?;
-                Some(to.replacen('*', middle, 1))
+                to.replacen('*', middle, 1)
             }
-            None => (from == target).then(|| to.to_string()),
-        }
+            None => (from == target).then(|| to.to_string())?,
+        };
+        let is_forced = forced.is_some();
+        // In a mirror it is the branch here itself, which says nothing about the remote.
+        let is_kept = place.starts_with("refs/") && !place.starts_with(HEADS);
+        is_kept.then_some(Kept { place, is_forced })
     });
-    // In a mirror it is the branch here itself, which says nothing about the remote, and which
-    // nobody may move.
-    places.find(|place| place.starts_with("refs/") && !place.starts_with(HEADS))
+    let places: Vec<Kept> = places.collect();
+    let is_usual = |kept: &Kept| kept.place.starts_with(REMOTES);
+    let usual = places.iter().position(is_usual);
+    places.into_iter().nth(usual.unwrap_or(0))
 }
 
 /// Why a command that talks to a remote did not do what it should.
@@ -207,24 +222,43 @@ impl Remote {
     }
 
     /// Have Git keep that the branch there is at `commit`, which is here, as a fetch does.
+    ///
+    /// This is done for a human who only looks, so nothing but what Git knows of its remotes ever
+    /// moves. The settings can also name a tag or anything else of the user. A fetch takes care of
+    /// those, and of commits that only a `+` may take away, but `update-ref` does not.
     pub fn note(&self, commit: &str) -> anyhow::Result<()> {
         let target = format!("{HEADS}{}", self.branch);
-        if let Some(place) = kept_in(&self.repo, &self.name, &target) {
-            git(
-                &self.repo,
-                &["update-ref", "-m", "push: asked", &place, commit],
-            )?;
+        let kept = kept_in(&self.repo, &self.name, &target);
+        let Some(kept) = kept.filter(|kept| kept.place.starts_with(REMOTES)) else {
+            return Ok(());
+        };
+        let before = rev_parse(&self.repo, &kept.place);
+        if let Some(before) = &before
+            && !kept.is_forced
+        {
+            let lost = format!("{commit}..{before}");
+            let lost = git(&self.repo, &["rev-list", "--max-count=1", &lost])?;
+            if !lost.is_empty() {
+                return Ok(());
+            }
         }
+        // Without a commit before, there must be none. It can be another name for a branch here.
+        let before = before.unwrap_or_default();
+        let note = ["update-ref", "--no-deref", "-m", "push: asked"];
+        let args = [&note[..], &[&kept.place, commit, &before]].concat();
+        git(&self.repo, &args)?;
         Ok(())
     }
 
-    /// Get the commits of the branch there, which also moves `refs/remotes/`.
+    /// Get the commits of the branch there. No branch or tag moves here, whatever the settings say
+    /// about a fetch.
     pub fn fetch(&self) -> Result<(), Failure> {
         let full_name = format!("{HEADS}{}", self.branch);
         let args = [
             "fetch",
             "--quiet",
             "--no-tags",
+            "--refmap=",
             "--no-recurse-submodules",
             "--",
             &self.name,
@@ -741,6 +775,13 @@ mod tests {
                 Some("refs/team/trunk"),
             ),
             (vec!["+refs/*:refs/*"], None),
+            (
+                vec![
+                    "refs/heads/team/trunk:refs/tags/stable",
+                    "+refs/heads/*:refs/remotes/origin/*",
+                ],
+                usual,
+            ),
             (Vec::new(), None),
         ] {
             git(&repo, &["config", "--unset-all", fetch]);

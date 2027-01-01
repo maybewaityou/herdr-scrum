@@ -668,6 +668,86 @@ pub(crate) mod tests {
         }
     }
 
+    /// The settings can have a fetch put the branch anywhere, and Git protects what is there. Who
+    /// only looks at what a push would do has not asked for any of that to change.
+    #[test]
+    fn a_question_moves_nothing_but_what_git_knows_of_its_remotes() {
+        let desk = Desk::new(&[]);
+        let repo = desk.repo();
+        git(&repo, &["tag", "stable"]);
+        git(&repo, &["update-ref", "refs/mine/stable", "main"]);
+        let pushed = commit(&repo, "pushed by hand");
+        git(&repo, &["push", "-q", path(&desk.origin()), "main"]);
+        commit(&repo, "ours");
+        let set = |refspecs: &[&str]| {
+            git(&repo, &["config", "--unset-all", "remote.origin.fetch"]);
+            for refspec in refspecs {
+                git(&repo, &["config", "--add", "remote.origin.fetch", refspec]);
+            }
+        };
+        let others = || {
+            let all = git(&repo, &["for-each-ref"]);
+            let others = all.lines().filter(|line| !line.contains("refs/remotes/"));
+            others.map(str::to_string).collect::<Vec<_>>()
+        };
+        let before = others();
+        assert_eq!(before.len(), 3, "{before:?}");
+
+        // The commit that the remote has is here.
+        let refspecs = [
+            "refs/heads/main:refs/tags/stable",
+            "+refs/heads/main:refs/tags/stable",
+            "+refs/heads/main:refs/mine/stable",
+            "+refs/*:refs/*",
+        ];
+        for refspec in refspecs {
+            set(&[refspec]);
+            let plan = desk.plan().expect("a plan");
+            assert_eq!(plan.remote_commit.as_ref(), Some(&pushed));
+            assert_eq!(others(), before, "{refspec}");
+        }
+
+        // Now it has to be fetched. The board asks in the same way.
+        let theirs = desk.push_from_elsewhere();
+        assert!(rev_parse(&repo, &theirs).is_none());
+        set(&[&refspecs[..], &["+refs/heads/*:refs/remotes/origin/*"]].concat());
+        ask_remote(&desk.config, &desk.board).expect_err("it is behind");
+        assert!(rev_parse(&repo, &theirs).is_some());
+        assert_eq!(others(), before);
+        assert_eq!(desk.at("refs/remotes/origin/main"), theirs);
+    }
+
+    /// As with a fetch, only a `+` lets commits go that the remote does not have any more.
+    #[test]
+    fn a_question_takes_commits_from_a_remote_branch_only_if_the_settings_say_so() {
+        for (refspec, moves) in [
+            ("refs/heads/*:refs/remotes/origin/*", false),
+            ("+refs/heads/*:refs/remotes/origin/*", true),
+        ] {
+            let desk = Desk::new(&[]);
+            let (repo, there) = (desk.repo(), "refs/remotes/origin/main");
+            let at_origin = desk.at_origin();
+            commit(&repo, "ours");
+            git(&repo, &["config", "remote.origin.fetch", refspec]);
+            git(&repo, &["update-ref", there, "main"]);
+            let plan = desk.plan().expect("a plan");
+            assert_eq!(plan.remote_commit.as_ref(), Some(&at_origin));
+            let expected = if moves { at_origin } else { desk.at("main") };
+            assert_eq!(desk.at(there), expected, "{refspec}");
+
+            // It goes forward in any case, and is there again if it was not.
+            git(&repo, &["push", "-q", path(&desk.origin()), "main"]);
+            for reset in [
+                &["update-ref", there, "main~1"][..],
+                &["update-ref", "-d", there],
+            ] {
+                git(&repo, reset);
+                desk.plan().expect("a plan");
+                assert_eq!(desk.at(there), desk.at("main"), "{refspec} {reset:?}");
+            }
+        }
+    }
+
     #[test]
     fn commits_that_only_the_remote_has_are_never_taken_away() {
         let mut desk = Desk::new(&[]);
