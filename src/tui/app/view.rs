@@ -229,7 +229,23 @@ pub struct RetroView {
     pub message: Option<StatusText>,
 }
 
+impl SprintReviewView {
+    /// Show `message` where the human can see it, even when the text was scrolled down.
+    pub(super) fn show_message(&mut self, message: StatusText) {
+        self.message = Some(message);
+        self.scroll.set(0);
+    }
+}
+
 impl RetroView {
+    /// Show `message` where the human can see it, even when the text was scrolled down
+    /// or a selected action asked to be brought into view.
+    pub(super) fn show_message(&mut self, message: StatusText) {
+        self.message = Some(message);
+        self.scroll.set(0);
+        self.show_action.set(false);
+    }
+
     pub(super) fn scroll_by(&self, lines: i16) {
         scroll_by(&self.scroll, lines);
     }

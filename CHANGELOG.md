@@ -14,7 +14,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
   rename or direct write fails and the board changes cannot be taken back, the command and the board
   report both reasons and what stayed on the board; notes written on the board are kept. Long messages
   in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
-  reasons and everything left on the board can be read in full.
+  reasons and everything left on the board can be read in full. Any new message returns the overlay to
+  the top, so it is visible however far the text was scrolled.
 - The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
   that puts a backup in place of the database now moves only `scrum.db`, `scrum.db-wal`
   and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name

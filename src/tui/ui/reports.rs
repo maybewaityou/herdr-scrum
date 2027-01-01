@@ -147,9 +147,7 @@ pub(super) fn draw_sprint_review(
 
     let width = usize::from(content.width);
     let mut lines = Vec::new();
-    if view.existing.is_none()
-        && view.feedback_input.is_none()
-        && let Some(message) = view.message.as_deref()
+    if let Some(message) = view.message.as_deref()
         && !message.is_empty()
     {
         lines.extend(message_lines(message, width));
@@ -180,9 +178,7 @@ pub(super) fn draw_sprint_review(
 /// them each proposed action has.
 fn retro_lines(view: &RetroView, width: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
     let mut lines = Vec::new();
-    if view.existing.is_none()
-        && !view.work.drafting
-        && let Some(message) = view.message.as_deref()
+    if let Some(message) = view.message.as_deref()
         && !message.is_empty()
     {
         lines.extend(message_lines(message, width));

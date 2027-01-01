@@ -228,11 +228,11 @@ impl App {
         match build_retro(&self.store, &self.board, &view.retro.sprint) {
             Ok(retro) => {
                 view.retro = retro;
-                view.message = Some(message);
+                view.show_message(message);
             }
             Err(error) => {
                 message.push(status_text!("refresh: {}", format_args!("{error:#}")));
-                view.message = Some(message);
+                view.show_message(message);
             }
         }
     }
@@ -256,7 +256,7 @@ impl App {
             view.work.changed = true;
             view.work.unedited_draft &= failure.is_some();
             view.selected_action = 0;
-            view.message = Some(match failure {
+            view.show_message(match failure {
                 None => status_text!("notes updated, not written yet"),
                 Some(why) => status_text!("your notes are here, e goes on from them: {}", why),
             });
@@ -326,10 +326,7 @@ impl App {
             self.retro_work.remove(&sprint_id);
         }
         match &mut self.view.retro {
-            Some(view) if is_open => {
-                view.message = Some(message);
-                view.show_action.set(!failed);
-            }
+            Some(view) if is_open => view.show_message(message),
             _ => self.report(message, failed),
         }
     }
@@ -341,19 +338,15 @@ impl App {
             return;
         };
         if view.work.unedited_draft {
-            view.message = Some(status_text!("edit the draft first, then write it"));
-            view.scroll.set(0);
-            view.show_action.set(false);
+            view.show_message(status_text!("edit the draft first, then write it"));
             self.edit_retro();
             return;
         }
         let sprint = view.retro.sprint.clone();
         let Some(path) = retro_doc_path(&self.board, &sprint) else {
-            view.message = Some(status_text!(
+            view.show_message(status_text!(
                 "not written: the board has no repository root"
             ));
-            view.scroll.set(0);
-            view.show_action.set(false);
             return;
         };
         let result = write_retro(
@@ -369,7 +362,10 @@ impl App {
             return;
         };
         match result {
-            Ok(written) if written.outcome == DocumentOutcome::Kept => view.existing = Some(shown),
+            Ok(written) if written.outcome == DocumentOutcome::Kept => {
+                view.existing = Some(shown);
+                view.message = None;
+            }
             Ok(written) => {
                 view.work.notes.drop_selected();
                 view.work.changed = false;
@@ -388,9 +384,7 @@ impl App {
                 self.refresh_retro(message);
             }
             Err(error) => {
-                view.message = Some(status_text!("write: {}", format_args!("{error:#}")));
-                view.scroll.set(0);
-                view.show_action.set(false);
+                view.show_message(status_text!("write: {}", format_args!("{error:#}")));
             }
         }
     }
@@ -948,5 +942,90 @@ mod tests {
         app.open_retro(&sprint);
         let reopened = app.view.retro.as_ref().expect("retro reopens");
         assert_eq!(reopened.work.notes.actions, actions);
+    }
+
+    /// What the board shows, with borders and line breaks flattened for checking.
+    fn readable(app: &App, width: u16, height: u16) -> String {
+        shown_on(app, ratatui::layout::Rect::new(0, 0, width, height))
+            .replace('│', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn messages_stay_visible_when_the_retrospective_was_scrolled_down() {
+        let (mut app, _sprint, _repo) = closed_app();
+        press(&mut app, KeyCode::Char('s'));
+        let actions = (1..=12)
+            .map(|number| ProposedAction {
+                text: format!("Action number {number} with a little more text"),
+                selected: false,
+            })
+            .collect::<Vec<_>>();
+        {
+            let view = app.view.retro.as_mut().expect("retro");
+            view.work.notes.actions = actions;
+            view.work.changed = true;
+            view.selected_action = 11;
+            view.show_action.set(true);
+        }
+        // The human chose an action at the bottom and scrolled there.
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Char('w'));
+        assert_eq!(app.view.retro.as_ref().unwrap().scroll.get(), 0);
+        let written = readable(&app, 120, 24);
+        assert!(written.contains("wrote docs/retro/s1.md"), "{written}");
+        assert!(
+            written.contains("added to the Product Backlog"),
+            "{written}"
+        );
+
+        app.view.retro.as_mut().unwrap().scroll.set(u16::MAX);
+        press(&mut app, KeyCode::Char('r'));
+        let refreshed = readable(&app, 120, 24);
+        assert!(refreshed.contains("retrospective refreshed"), "{refreshed}");
+
+        app.view.retro.as_mut().unwrap().scroll.set(u16::MAX);
+        press(&mut app, KeyCode::Char('w'));
+        assert!(app.view.retro.as_ref().unwrap().existing.is_some());
+        press(&mut app, KeyCode::Char('k'));
+        let kept = readable(&app, 120, 24);
+        assert!(
+            kept.contains("the document stays as it is and counts as held"),
+            "{kept}"
+        );
+
+        app.view.retro.as_mut().unwrap().scroll.set(u16::MAX);
+        app.apply_retro_text("## What went well\n\n- edited\n", None);
+        let edited = readable(&app, 120, 24);
+        assert!(
+            edited.contains("notes updated, not written yet"),
+            "{edited}"
+        );
+    }
+
+    #[test]
+    fn a_finished_draft_message_is_visible_when_scrolled_down() {
+        let (mut app, sprint, _repo) = closed_app();
+        press(&mut app, KeyCode::Char('s'));
+        {
+            let view = app.view.retro.as_mut().expect("retro");
+            view.work.notes.went_well = (1..=20)
+                .map(|number| format!("- note {number}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            view.scroll.set(u16::MAX);
+            view.show_action.set(true);
+        }
+        draft(&mut app, &sprint, Ok(sample_draft()));
+        let view = app.view.retro.as_ref().expect("retro stays open");
+        assert_eq!(view.scroll.get(), 0);
+        let screen = readable(&app, 120, 24);
+        assert!(
+            screen.contains("draft added · edit it before you write the document"),
+            "{screen}"
+        );
     }
 }
