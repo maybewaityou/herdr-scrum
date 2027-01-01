@@ -388,6 +388,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   built-in defaults, as the other commands do.
 - `hub machine` no longer reports that the machine is unknown after clearing the last alias
   or colour of a machine that was written with dotted keys or an inline table.
+- `hub machine NAME` on a computer that shows another machine's board now reads the alias, the
+  colour and the main machine from the copy even when `config.toml` here has a mistake, as it
+  already did when changing them.
 - The sprint planner detects skills that a Claude plugin declares in `.claude-plugin/plugin.json`
   as one path string, or as a directory that contains the skills.
 

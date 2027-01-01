@@ -352,7 +352,8 @@ Your comments, the order and all other settings stay as they are, and if `config
 example into your dotfiles, it stays one. Nothing is written if the alias or the colour is wrong, if
 another machine has the alias already, or if `config.toml` has a mistake already; the message says
 what is wrong. On a computer that shows the board of another machine, both say that you have to do
-this on its main machine, and leave the settings here alone.
+this on its main machine, and leave the settings here alone. Reading with `hub machine NAME` there
+shows the alias and the colour from the copy even if `config.toml` here has a mistake.
 
 ### While a machine is offline
 
