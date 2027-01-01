@@ -6,6 +6,8 @@
 
 `standup` reports yesterday (items that reached Review/Done in the window),
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.
+`--since` takes a positive duration such as `24h`, `7d` or `90m`, or an RFC3339
+timestamp in the past; negative and future values are refused with those examples.
 An item that another [machine](machines.md) works on says which one, such as
 `Blocked (on mini)`; in `--json` it is `machine`, which is `null` when the item is
 worked on here. The same holds in the board's standup, also in Chinese; there a machine with an

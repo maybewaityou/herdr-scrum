@@ -1382,8 +1382,9 @@ belongs to another Herdr session. For a board of another Machine it is what that
 has written down, up to ten seconds ago or more. `machine` is the name of the Machine that works on
 the item when that is another one, and `null` when it is worked on here; the
 Markdown and the board's standup say `(on NAME)` after the status, as the daily
-standup digest does. `--since` accepts `24h`, `7d`, `90m`, or an RFC3339
-timestamp.
+standup digest does. `--since` accepts a positive duration such as `24h`, `7d`
+or `90m`, or an RFC3339 timestamp in the past; negative and future values are
+refused with those examples.
 
 ### Automatic Review
 
