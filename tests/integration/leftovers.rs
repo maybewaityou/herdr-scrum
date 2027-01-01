@@ -26,6 +26,12 @@ const NEEDED_WHILE: &str = "HERDR_SCRUM_TEST_DIRECTORY";
 const TEST_PID: &str = "HERDR_SCRUM_TEST_PID";
 /// The pane of the user in the worktree of an item.
 const OWN_PANE: &str = "w70:p1";
+/// The program that `$@` is in the scripts of the tests: the test binary under this name.
+const DEV_SERVER: &str = "dev-server";
+/// The program of the system that the scripts leave behind.
+const SLEEP: &str = "sleep";
+/// The board's own program.
+const HERDR_SCRUM: &str = "herdr-scrum";
 
 /// Not a test, but a program that does nothing, for the others. It ends with the test that has
 /// started it, however that ends.
@@ -87,11 +93,22 @@ fn is_running(process: u32) -> bool {
     test_kill_process(pid(process)).is_ok()
 }
 
+/// Wait until the `programs` have ended. A program that has ended stays a zombie until its
+/// parent has taken it in, and `is_running` still sees it then; waiting here keeps a test from
+/// failing on a program that has just been asked to end. One that really goes on keeps the
+/// wait from ending.
+#[track_caller]
+fn wait_until_gone(programs: &[u32]) {
+    wait_until("the programs of the agent have ended", || {
+        !programs.iter().any(|it| is_running(*it))
+    });
+}
+
 impl Programs {
     fn new(socket: PathBuf, log: PathBuf) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let own = std::env::current_exe().expect("the tests");
-        symlink(own, dir.path().join("dev-server")).expect("link");
+        symlink(own, dir.path().join(DEV_SERVER)).expect("link");
         Self {
             dir,
             socket,
@@ -111,7 +128,7 @@ impl Programs {
         let file = self.dir.path().join(format!("pid-{number}"));
         let mut command = start("/bin/sh");
         command.args(["-c", script, "sh"]);
-        command.arg(self.dir.path().join("dev-server"));
+        command.arg(self.dir.path().join(DEV_SERVER));
         command.args(["--ignored", "--exact", "leftovers::stay"]);
         command.env("pid", &file).current_dir(at);
         command.env(NEEDED_WHILE, self.dir.path());
@@ -122,40 +139,40 @@ impl Programs {
 
     /// The program that `script` leaves behind once it has ended, without a terminal. That is how
     /// agents run their commands.
-    fn leave(&self, script: &str, pane: &str, at: &Path) -> u32 {
+    fn leave(&self, script: &str, program: &str, pane: &str, at: &Path) -> u32 {
         let (command, file) = self.command(script, pane, at);
-        self.run_apart(command, &file)
+        self.run_apart(command, &file, program)
     }
 
-    fn run_apart(&self, mut command: Command, file: &Path) -> u32 {
+    fn run_apart(&self, mut command: Command, file: &Path, program: &str) -> u32 {
         // SAFETY: this function may be called between fork and exec.
         unsafe { command.pre_exec(|| Ok(setsid().map(|_| ())?)) };
         let status = command.stdin(Stdio::null()).status().expect("run it");
         assert!(status.success(), "{status}");
-        let left = read_pid(file);
+        let left = read_pid(file, program);
         self.apart.borrow_mut().push(left);
         left
     }
 
     fn server(&self, pane: &str, at: &Path) -> u32 {
-        self.leave(SERVER, pane, at)
+        self.leave(SERVER, DEV_SERVER, pane, at)
     }
 
     /// A program of the system that is alone in its session, and does not know of any pane.
     fn lone_sleep(&self, at: &Path) -> u32 {
         let (mut command, file) = self.command(r#"sleep 60 & echo $! > "$pid""#, "", at);
         command.env_remove("HERDR_PANE_ID");
-        self.run_apart(command, &file)
+        self.run_apart(command, &file, SLEEP)
     }
 
     /// Herdr opens a terminal in which `script` runs. Returns its first process and the program.
-    fn open(&self, script: &str, pane: &str, at: &Path) -> (u32, u32) {
+    fn open(&self, script: &str, program: &str, pane: &str, at: &Path) -> (u32, u32) {
         let (command, file) = self.command(script, pane, at);
         let (user, terminal) = open_terminal();
         let shell = in_terminal(command, &terminal).spawn().expect("a shell");
         let first = shell.id();
         self.shells.borrow_mut().push((shell, user, terminal));
-        let program = read_pid(&file);
+        let program = read_pid(&file, program);
         self.apart.borrow_mut().push(program);
         (first, program)
     }
@@ -163,7 +180,7 @@ impl Programs {
     /// The same, for the pane of an agent. Its program has left the terminal.
     fn open_agent(&self, pane: &str, at: &Path) -> (u32, u32) {
         let leave = r#"exec 2> /dev/null; perl -e 'use POSIX; setsid; exec @ARGV' "$@" > /dev/null 2>&1 & echo $! > "$pid"; wait"#;
-        let (shell, program) = self.open(leave, pane, at);
+        let (shell, program) = self.open(leave, DEV_SERVER, pane, at);
         run_in_pane(&self.log, pane, shell);
         (shell, program)
     }
@@ -180,14 +197,48 @@ const BOARD: &str = r#"(cd / && exec env -u HERDR_PANE_ID sleep 60) |
 /// With a program of the system, in the same session. That is the one that counts.
 const WITH_SLEEP: &str = r#""$@" > /dev/null 2>&1 & sleep 60 & echo $! > "$pid""#;
 
-fn read_pid(file: &Path) -> u32 {
+fn read_pid(file: &Path, program: &str) -> u32 {
     let mut read = None;
     wait_until("the program runs", || {
         let text = fs::read_to_string(file).unwrap_or_default();
         read = text.strip_suffix('\n').and_then(|text| text.parse().ok());
         read.is_some()
     });
-    read.expect("a process id")
+    let process = read.expect("a process id");
+    // The pid is the child that the shell has just forked. It may still be the `/bin/sh`
+    // that forked it, or the `perl` that only makes a session for it. On macOS the
+    // environment of such a system program is not shown, so the board would not know that
+    // an agent has started the process and would not end it.
+    wait_until("the program has begun", || {
+        program_of(process).is_some_and(|running| running == program)
+    });
+    process
+}
+
+/// The name of the program that the process is running, from its command line.
+#[cfg(target_os = "linux")]
+fn program_of(process: u32) -> Option<String> {
+    let cmdline = fs::read(format!("/proc/{process}/cmdline")).ok()?;
+    let first = cmdline.split(|byte| *byte == 0).next()?;
+    program_name(&String::from_utf8_lossy(first))
+}
+
+/// The same on macOS.
+#[cfg(target_os = "macos")]
+fn program_of(process: u32) -> Option<String> {
+    let shown = start("ps")
+        .args(["-ww", "-o", "args=", "-p", &process.to_string()])
+        .output()
+        .ok()?;
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    let first = shown.split_whitespace().next()?;
+    program_name(first)
+}
+
+/// The file name of what a command line starts with.
+fn program_name(command: &str) -> Option<String> {
+    let name = Path::new(command).file_name()?.to_str()?;
+    Some(name.to_string())
 }
 
 /// The notes of the events of this kind in the history of S-1.
@@ -209,7 +260,7 @@ impl Others {
     /// `place` is the worktree of the item.
     fn begin(programs: &Programs, desk: &Desk, place: &Path, pane: &str) -> Self {
         // The user has a server in a terminal, and another one from a terminal that is closed.
-        let (shell, in_terminal) = programs.open(IN_TERMINAL, OWN_PANE, place);
+        let (shell, in_terminal) = programs.open(IN_TERMINAL, DEV_SERVER, OWN_PANE, place);
         let mut silent = vec![shell, in_terminal];
         let doubtful = [programs.server(OWN_PANE, place), programs.lone_sleep(place)];
 
@@ -224,7 +275,7 @@ impl Others {
         let state = ["state", "config"].map(|name| desk.0.temp.path().join(name));
         own.env("HERDR_PLUGIN_STATE_DIR", &state[0]);
         own.env("HERDR_PLUGIN_CONFIG_DIR", &state[1]);
-        silent.push(programs.run_apart(own, &file));
+        silent.push(programs.run_apart(own, &file, HERDR_SCRUM));
         Self { doubtful, silent }
     }
 
@@ -280,7 +331,7 @@ fn leave_three(programs: &Programs, state: &Path, pane: &str, place: &Path) -> V
     let (shell, child) = programs.open_agent(pane, place);
     begins_now(&Connection::open(state.join("scrum.db")).expect("open"));
     let orphan = programs.server(pane, place);
-    let sleep = programs.leave(WITH_SLEEP, pane, place);
+    let sleep = programs.leave(WITH_SLEEP, SLEEP, pane, place);
     vec![shell, child, orphan, sleep]
 }
 
@@ -291,7 +342,7 @@ fn a_cancelled_item_takes_along_what_its_agent_has_left_and_nothing_else() {
     let (desk, programs) = desk_with_agents();
     let (pane, place) = (pane_of(&desk, 1), desk.worktree(1));
     let mut left = leave_three(&programs, &state_of(&desk), &pane, &place);
-    left.push(programs.leave(STUBBORN, &pane, &place));
+    left.push(programs.leave(STUBBORN, DEV_SERVER, &pane, &place));
     let others = Others::begin(&programs, &desk, &place, &pane);
 
     let began = Instant::now();
@@ -302,6 +353,7 @@ fn a_cancelled_item_takes_along_what_its_agent_has_left_and_nothing_else() {
     wait_until("the human hears of the others", || {
         desk.0.events("leftovers_kept") == 1
     });
+    wait_until_gone(&left[1..]);
     assert_eq!(notes(&history(&desk), "leftovers_kept"), [others.note()]);
     let ended = THREE_ENDED.replace("(3)", "(4)");
     assert_eq!(notes(&history(&desk), "leftovers_ended"), [ended]);
@@ -331,7 +383,7 @@ fn a_merged_item_takes_along_what_its_agent_has_left_and_nothing_else() {
         desk.0.events("leftovers_kept") == 1
     });
     assert!(!place.exists());
-    assert!(!left[1..].iter().any(|it| is_running(*it)));
+    wait_until_gone(&left[1..]);
     others.go_on();
     assert_eq!(notes(&history(&desk), "leftovers_ended"), [THREE_ENDED]);
     assert_eq!(notes(&history(&desk), "leftovers_kept"), [others.note()]);
@@ -350,7 +402,7 @@ fn an_item_that_is_taken_back_leaves_nothing_running_on_the_other_machine() {
     let programs = Programs::new(mini.path("herdr.sock"), herdr_log(mini));
     let place = mini.path(take_back::WORKTREE);
     let left = leave_three(&programs, &mini.path("state"), PANE, &place);
-    let (shell, in_terminal) = programs.open(IN_TERMINAL, OWN_PANE, &place);
+    let (shell, in_terminal) = programs.open(IN_TERMINAL, DEV_SERVER, OWN_PANE, &place);
     let own = programs.server(OWN_PANE, &place);
     // Another agent works there, in the pane next to it.
     add_pane(&herdr_log(mini), "w1:p2", "w1:t2", "");
@@ -367,7 +419,7 @@ fn an_item_that_is_taken_back_leaves_nothing_running_on_the_other_machine() {
     wait_until("mini says what still runs", || {
         note("leftovers_kept").is_some()
     });
-    assert!(!left[1..].iter().any(|it| is_running(*it)));
+    wait_until_gone(&left[1..]);
     for process in [shell, in_terminal, own, other] {
         assert!(is_running(process));
     }
@@ -402,7 +454,7 @@ fn in_review_everything_goes_on_but_a_reviewer_takes_along_its_own() {
         desk.0.ok(&["sync"]);
         desk.0.events("leftovers_ended") == 1
     });
-    assert!(!is_running(child) && !is_running(its_own));
+    wait_until_gone(&[child, its_own]);
     assert!(left.iter().all(|it| is_running(*it)));
     assert_eq!(desk.item(1)["status"], "review");
     assert_eq!(
@@ -430,7 +482,7 @@ fn in_the_checkout_of_the_human_only_what_comes_from_the_agent_ends() {
     wait_until("the programs of the agent have ended", || {
         desk.0.events("leftovers_ended") == 1
     });
-    assert!(!left[1..].iter().any(|it| is_running(*it)));
+    wait_until_gone(&left[1..]);
     assert!(own.iter().all(|it| is_running(*it)));
     assert_eq!(notes(&history(&desk), "leftovers_ended"), [THREE_ENDED]);
     assert_eq!(desk.0.events("leftovers_kept"), 0);

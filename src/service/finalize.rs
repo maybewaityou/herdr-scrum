@@ -1742,7 +1742,7 @@ the item in Review and record why:\n  \
 优先级：P{priority}\n\n\
 描述：\n{description}\n\n\
 验收标准：\n{acceptance}\n\n\
-你是完成者（finalizer）。{accepted}，因此只有你的合并与清理成功，它才能进入 Done。\n\n\
+你是收尾 Agent（finalizer）。{accepted}，因此只有你的合并与清理成功，它才能进入 Done。\n\n\
 {merge}\n\n\
 规则：\n\
 - 只在本地合并。不要推送、不要改写历史、不要强制合并。\n\
@@ -2200,6 +2200,13 @@ mod tests {
             returns_unmerged,
             language,
         )
+    }
+
+    #[test]
+    fn the_chinese_brief_calls_itself_the_finalizer_by_the_glossary_term() {
+        let brief = brief(true, None, None, None, false, &AgentLanguage::Chinese);
+        assert!(brief.contains("你是收尾 Agent（finalizer）"), "{brief}");
+        assert!(!brief.contains("完成者"), "{brief}");
     }
 
     /// Rules that are in the brief twice sooner or later say two different things.
