@@ -48,7 +48,11 @@ pub(super) fn run(args: HubFollowArgs) -> anyhow::Result<()> {
             }
             (Some((base, Err(error))), _) => {
                 has_failed = true;
-                eprintln!("{slug}: {} could not follow: {error:#}", base.branch);
+                eprintln!(
+                    "{slug}: {} could not follow: {}",
+                    base.branch,
+                    one_line_reason(&format!("{error:#}"))
+                );
             }
         }
     }
@@ -91,11 +95,12 @@ fn describe(branch: &str, outcome: &FastForward) -> String {
             Reason::OwnCommits(own) => {
                 format!("is up to date, and has {} of its own", count(*own))
             }
-            reason => format!("stays as it is: {reason}"),
+            reason => format!("stays as it is: {}", one_line_reason(&reason.to_string())),
         },
         FastForward::Stayed { reason, behind } => format!(
-            "is {} behind and stays as it is: {reason}; what has arrived is at hub/{branch}",
-            count(*behind)
+            "is {} behind and stays as it is: {}; what has arrived is at hub/{branch}",
+            count(*behind),
+            one_line_reason(&reason.to_string())
         ),
     }
 }
@@ -278,4 +283,47 @@ pub(super) fn json_here(store: &Store, board: &JoinedBoard) -> Value {
         "reason": reason,
         "problem": base.stuck.as_ref().map(stuck_text).or(base.problem),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn untracked(name: &str) -> Reason {
+        Reason::UntrackedFiles {
+            checkout: PathBuf::from("/repo"),
+            files: vec![PathBuf::from(name)],
+        }
+    }
+
+    #[test]
+    fn a_reason_with_a_line_break_is_written_on_one_line() {
+        let reason = untracked("one\ntwo  three");
+        let behind = FastForward::Stayed {
+            reason: reason.clone(),
+            behind: 2,
+        };
+        assert_eq!(
+            describe("main", &behind),
+            "is 2 commits behind and stays as it is: untracked files in /repo would be \
+             overwritten: one two  three; what has arrived is at hub/main"
+        );
+        let not_behind = FastForward::Stayed { reason, behind: 0 };
+        assert_eq!(
+            describe("main", &not_behind),
+            "stays as it is: untracked files in /repo would be overwritten: one two  three"
+        );
+    }
+
+    #[test]
+    fn a_reason_without_a_line_break_is_written_as_before() {
+        let reason = untracked("one  two");
+        let outcome = FastForward::Stayed { reason, behind: 0 };
+        assert_eq!(
+            describe("main", &outcome),
+            "stays as it is: untracked files in /repo would be overwritten: one  two"
+        );
+    }
 }
