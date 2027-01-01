@@ -1112,6 +1112,15 @@ mod tests {
                 "config.toml 第 2 行：invalid type: integer `3`, expected a boolean；\
                  沿用之前的配置 · 按 , 修改",
             ),
+            (
+                "[extra_agent_args]\nclaude = [\"--effort\", \"high\"]\n",
+                "config.toml, line 2: `[extra_agent_args]` has no setting `claude`; write a \
+                 section `[extra_agent_args.claude]` with `easy`, `medium`, `hard`, `review` or \
+                 `finalize`; keeping the previous config · press , to correct it",
+                "config.toml 第 2 行：`[extra_agent_args]` 里没有 `claude` 这个设置；请写成 \
+                 `[extra_agent_args.claude]` 小节，里面可以写 `easy`、`medium`、`hard`、\
+                 `review` 或 `finalize`；沿用之前的配置 · 按 , 修改",
+            ),
         ] {
             assert_eq!(said_after(&mut app, text), [["", english], ["", chinese]]);
             assert!(app.view.notice_is_error);
