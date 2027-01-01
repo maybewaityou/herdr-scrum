@@ -245,6 +245,14 @@ pub(super) fn sample_new_item(title: &str) -> NewItem {
     }
 }
 
+/// What the board has asked the editor to open and not handed over yet.
+pub(in crate::tui) fn for_the_editor(app: &App) -> Option<String> {
+    let config = app.config_requested.then_some("config.toml");
+    let (item, text) = (&app.edit_requested, &app.long_text_request);
+    let is_asked = config.is_some() || item.is_some() || text.is_some();
+    is_asked.then(|| format!("{config:?} {item:?} {text:?}"))
+}
+
 /// What an editor that did not fail leaves.
 pub(super) fn edited(text: &str) -> EditedText {
     EditedText {

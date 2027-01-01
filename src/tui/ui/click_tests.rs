@@ -2,6 +2,7 @@
 //! and nothing else on the screen reacts.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
@@ -17,7 +18,7 @@ use super::test_support::*;
 use super::wheel_tests::{Content, content};
 use super::{draw, status_text};
 use crate::service::retro::ProposedAction;
-use crate::tui::app::test_support::{SCREEN, click_on, test_app, turn_wheel};
+use crate::tui::app::test_support::{SCREEN, click_on, for_the_editor, test_app, turn_wheel};
 use crate::tui::app::{App, BoardView, Modal, Target};
 
 /// Not high enough for all entries of the longer lists.
@@ -294,6 +295,11 @@ fn two_clicks_on_an_entry_do_what_its_key_does() {
                 Modal::FollowUps => {}
                 _ => keys.press(KeyCode::Enter),
             }
+            // `click_question` has which moves ask first.
+            if mouse.app.view.click_question.is_some() {
+                assert_eq!(modal, Modal::BatchMove);
+                mouse.press(KeyCode::Char('y'));
+            }
             let result = mouse.outcome();
             assert_eq!(result, keys.outcome(), "{modal:?}");
             assert_eq!(result != selected, does_something, "{modal:?}");
@@ -395,11 +401,13 @@ fn a_click_after_the_wheel_is_for_the_action_that_has_come_under_the_pointer() {
 enum Twice {
     /// The same as Enter there.
     Enter,
+    /// The same, after a question: Enter opens the editor.
+    Asks,
     /// No more than one: text is typed right into it.
     Nothing,
 }
 
-use Twice::{Enter, Nothing};
+use Twice::{Asks, Enter, Nothing};
 
 /// Every form with its fields as they are on the screen, in the order of Tab.
 const FORMS: [(Modal, &[(&str, Twice)]); 7] = [
@@ -413,8 +421,8 @@ const FORMS: [(Modal, &[(&str, Twice)]); 7] = [
             ("Points", Nothing),
             ("Difficulty", Enter),
             ("Labels", Nothing),
-            ("Description", Enter),
-            ("Acceptance", Enter),
+            ("Description", Asks),
+            ("Acceptance", Asks),
             ("[ Create item ]", Enter),
         ],
     ),
@@ -434,7 +442,7 @@ const FORMS: [(Modal, &[(&str, Twice)]); 7] = [
     ),
     (
         Modal::ReworkForm,
-        &[("type the reason", Enter), ("[ Return for rework ]", Enter)],
+        &[("type the reason", Asks), ("[ Return for rework ]", Enter)],
     ),
     (
         Modal::SprintForm,
@@ -519,13 +527,20 @@ fn a_click_on_a_field_goes_there_and_a_second_one_does_what_enter_does() {
                 let focused = mouse.outcome();
                 assert_eq!(focused, keys.outcome(), "{case}");
 
-                assert_eq!(mouse.click_again(at), *twice == Enter, "{case}");
-                if *twice == Enter {
+                let does_something = *twice != Nothing;
+                assert_eq!(mouse.click_again(at), does_something, "{case}");
+                if does_something {
                     keys.press(KeyCode::Enter);
+                }
+                assert_eq!(for_the_editor(&keys.app).is_some(), *twice == Asks);
+                let asks = mouse.app.view.click_question.is_some();
+                assert_eq!(asks, *twice == Asks, "{case}");
+                if asks {
+                    mouse.press(KeyCode::Char('y'));
                 }
                 let result = mouse.outcome();
                 assert_eq!(result, keys.outcome(), "{case}");
-                assert_eq!(result != focused, *twice == Enter, "{case}");
+                assert_eq!(result != focused, does_something, "{case}");
             }
         }
     }
@@ -705,5 +720,102 @@ fn clicks_on_nothing_change_nothing() {
             }
         }
         assert_eq!(format!("{:?}", desk.app.view), before, "{modal:?}");
+    }
+}
+
+/// Everything on the screen that reacts to a click, and where.
+fn targets(desk: &Desk) -> Vec<(Target, Position)> {
+    let Rect { width, height, .. } = desk.screen;
+    screen_cells(width, height, |frame| draw(frame, &desk.app.view));
+    let targets = desk.app.view.targets.borrow();
+    let mut found: Vec<(Target, Position)> = Vec::new();
+    for at in desk.screen.positions() {
+        if let Some(target) = targets.at(at.x, at.y)
+            && !found.iter().any(|(it, _)| *it == target)
+        {
+            found.push((target, at));
+        }
+    }
+    found
+}
+
+/// One click and two on everything that reacts, on the board and in every overlay, and on the hints
+/// for each field of a form. So a new way to the editor cannot be forgotten.
+#[test]
+fn no_click_opens_the_editor_without_a_question() {
+    let mut places: Vec<(String, Option<Modal>, bool)> = MODALS
+        .into_iter()
+        // The answer to its question pushes.
+        .filter(|modal| *modal != Modal::Push)
+        .map(|modal| (format!("{modal:?}"), Some(modal), false))
+        .collect();
+    places.push(("Board".to_string(), None, false));
+    places.push(("Retro with a draft".to_string(), Some(Modal::Retro), true));
+    let mut asked = BTreeSet::new();
+    for (name, modal, with_draft) in places {
+        let open = || {
+            let mut view = modal.map_or_else(sample_view, opened);
+            // Where the sample has an item.
+            view.selected_col = 1;
+            if with_draft {
+                let retro = view.retro.as_mut().expect("the retrospective");
+                retro.work.unedited_draft = true;
+            }
+            Desk::new(modal.unwrap_or(Modal::Help), view, SCREEN)
+        };
+        let mut check = |mut desk: Desk, target: Target, at: Position, from: &str| {
+            let case = format!("{name}{from}: {}", called(target));
+            desk.click(at);
+            assert_eq!(for_the_editor(&desk.app), None, "{case}");
+            // A hint is done with the first click.
+            if !matches!(target, Target::Key(..)) {
+                desk.click_again(at);
+                assert_eq!(for_the_editor(&desk.app), None, "{case}, twice");
+            }
+            let question = desk.app.view.click_question;
+            if question.is_some_and(|question| question.yes == "Edit") {
+                asked.insert(case);
+            }
+        };
+        for (target, at) in targets(&open()) {
+            check(open(), target, at, "");
+            let Target::Field(field) = target else {
+                continue;
+            };
+            let focused = || {
+                let mut desk = open();
+                desk.click(at);
+                desk
+            };
+            for (hint, at) in targets(&focused()) {
+                if matches!(hint, Target::Key(..)) {
+                    check(focused(), hint, at, &format!(" at {field:?}"));
+                }
+            }
+        }
+    }
+    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let expected = [
+        "Board: e",
+        "NewItem at NewItem(Acceptance): Enter",
+        "NewItem at NewItem(Description): Enter",
+        "NewItem: NewItem(Acceptance)",
+        "NewItem: NewItem(Description)",
+        "Retro with a draft: e",
+        "Retro with a draft: w",
+        "Retro: e",
+        "ReworkForm at Rework(Reason): Enter",
+        "ReworkForm: Enter",
+        "ReworkForm: Rework(Reason)",
+    ];
+    assert_eq!(asked, expected);
+}
+
+fn called(target: Target) -> String {
+    match target {
+        Target::Key(KeyCode::Char(key), _) => key.to_string(),
+        Target::Key(key, _) => format!("{key:?}"),
+        Target::Field(field) => format!("{field:?}"),
+        other => format!("{other:?}"),
     }
 }

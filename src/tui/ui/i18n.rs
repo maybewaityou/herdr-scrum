@@ -1695,6 +1695,13 @@ translations! {
         "Plan this sprint?" => "计划这个冲刺？",
         "Save the changes to this sprint?" => "保存对这个冲刺的修改？",
         "Save how {} looks?" => "保存 {} 的别名和颜色？",
+        "Edit {}?" => "编辑 {}？",
+        "Edit this text?" => "编辑这段文字？",
+        "Edit the notes?" => "编辑笔记？",
+        "Edit the draft first?" => "先编辑草稿？",
+        "{} This opens {}. Without a keyboard you cannot save there or come back to the board." => {
+            "{}会打开 {}。没有键盘就不能在里面保存，也回不到看板。"
+        }
         // Machines that are sent away
         "Take a machine out" => "机器离开",
         // The alias and the colour of a machine
