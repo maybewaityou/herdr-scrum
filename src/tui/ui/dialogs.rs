@@ -1276,6 +1276,7 @@ mod tests {
         view.pending_archive = Some(PendingArchive {
             keys: vec!["S-1".to_string()],
             active: vec![("S-1".to_string(), Status::Review)],
+            restoring: Vec::new(),
         });
 
         terminal
@@ -1303,6 +1304,7 @@ mod tests {
             active: (1..=5)
                 .map(|n| (format!("S-{n}"), Status::Review))
                 .collect(),
+            restoring: Vec::new(),
         });
 
         terminal
