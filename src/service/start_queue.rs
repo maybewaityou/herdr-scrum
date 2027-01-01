@@ -356,6 +356,17 @@ pub(super) fn end_interrupted(
     board: &Board,
     queued: &QueuedStart,
 ) -> anyhow::Result<()> {
+    end_interrupted_with(store, board, queued, QueuedStart::INTERRUPTED)
+}
+
+/// The same, with `note` as the reason that the Main Machine hears, if the item was dispatched to
+/// this computer.
+pub(super) fn end_interrupted_with(
+    store: &mut Store,
+    board: &Board,
+    queued: &QueuedStart,
+    note: &str,
+) -> anyhow::Result<()> {
     if !is_interrupted(store, queued) {
         return Ok(());
     }
@@ -364,7 +375,7 @@ pub(super) fn end_interrupted(
     let is_open = |(_, now): &(String, QueuedStart)| now.id == queued.id && now.is_starting();
     if queue.iter().any(is_open) {
         Alive::forget(store, &lock_name(queued.id));
-        store.fail_queued_start(queued.id, QueuedStart::INTERRUPTED)?;
+        store.fail_queued_start(queued.id, note)?;
     }
     Ok(())
 }
