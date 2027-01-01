@@ -86,14 +86,53 @@ fn parent_would_cycle(
     Ok(false)
 }
 
-/// True when adding `blocker -> blocked` would close a cycle, i.e. a path
-/// from `blocked` back to `blocker` already exists.
-fn dependency_would_cycle(
+/// What would keep a dependency from being added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyRule {
+    /// The item would wait for itself.
+    SelfDependency,
+    /// The blocker already waits, directly or through other items, for the blocked one.
+    Cycle,
+}
+
+/// What is wrong with making `blocked` wait for `blocker` next to the dependencies
+/// `edges`, each `(blocker, blocked)`, or `None` if the two may be added.
+///
+/// The store checks the dependencies of `item depend` and of a sprint plan with this.
+pub fn dependency_rule<N>(edges: &[(N, N)], blocker: &N, blocked: &N) -> Option<DependencyRule>
+where
+    N: std::hash::Hash + Eq,
+{
+    if blocker == blocked {
+        return Some(DependencyRule::SelfDependency);
+    }
+
+    let mut adjacency: HashMap<&N, Vec<&N>> = HashMap::new();
+    for (from, to) in edges {
+        adjacency.entry(from).or_default().push(to);
+    }
+
+    let mut stack = vec![blocked];
+    let mut seen: HashSet<&N> = HashSet::new();
+    while let Some(node) = stack.pop() {
+        if node == blocker {
+            return Some(DependencyRule::Cycle);
+        }
+        if !seen.insert(node) {
+            continue;
+        }
+        if let Some(next) = adjacency.get(node) {
+            stack.extend(next.iter().copied());
+        }
+    }
+    None
+}
+
+/// The dependencies of a board, each `(blocker id, blocked id)`.
+fn dependency_edges(
     tx: &rusqlite::Transaction<'_>,
     board_id: i64,
-    blocker_id: i64,
-    blocked_id: i64,
-) -> Result<bool, StoreError> {
+) -> Result<Vec<(i64, i64)>, StoreError> {
     let mut stmt = tx.prepare(
         "SELECT dep.blocker_id, dep.blocked_id
          FROM item_dependency dep
@@ -103,27 +142,61 @@ fn dependency_would_cycle(
     let rows = stmt.query_map([board_id], |row| {
         Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
     })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
 
-    let mut adjacency: HashMap<i64, Vec<i64>> = HashMap::new();
-    for row in rows {
-        let (blocker, blocked) = row?;
-        adjacency.entry(blocker).or_default().push(blocked);
+/// Mark `blocked_key` as waiting on `blocker_key` inside `tx`.
+///
+/// Adding a dependency that is there already does nothing. Self-dependencies and cycles
+/// are refused with the rules of [`dependency_rule`], and the blocked item records a
+/// `dependency_added` event.
+pub(super) fn insert_dependency_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    blocked_key: &str,
+    blocker_key: &str,
+    now: &str,
+) -> Result<(), StoreError> {
+    let blocked = query_item(tx, board_id, blocked_key)?
+        .ok_or_else(|| StoreError::ItemNotFound(blocked_key.to_string()))?;
+    let blocker = query_item(tx, board_id, blocker_key)?
+        .ok_or_else(|| StoreError::ItemNotFound(blocker_key.to_string()))?;
+
+    let exists: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM item_dependency WHERE blocker_id = ?1 AND blocked_id = ?2",
+        params![blocker.id, blocked.id],
+        |row| row.get(0),
+    )?;
+    if exists > 0 {
+        return Ok(());
     }
 
-    let mut stack = vec![blocked_id];
-    let mut seen = HashSet::new();
-    while let Some(node) = stack.pop() {
-        if node == blocker_id {
-            return Ok(true);
+    let edges = dependency_edges(tx, board_id)?;
+    match dependency_rule(&edges, &blocker.id, &blocked.id) {
+        Some(DependencyRule::SelfDependency) => {
+            return Err(StoreError::DependencySelf(blocked.key));
         }
-        if !seen.insert(node) {
-            continue;
+        Some(DependencyRule::Cycle) => {
+            return Err(StoreError::DependencyCycle(blocker.key, blocked.key));
         }
-        if let Some(next) = adjacency.get(&node) {
-            stack.extend(next);
-        }
+        None => {}
     }
-    Ok(false)
+
+    tx.execute(
+        "INSERT INTO item_dependency (blocker_id, blocked_id, created_at)
+         VALUES (?1, ?2, ?3)",
+        params![blocker.id, blocked.id, now],
+    )?;
+    tx.execute(
+        "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            blocked.id,
+            now,
+            "dependency_added",
+            format!("blocked by {}", blocker.key)
+        ],
+    )?;
+    Ok(())
 }
 
 /// See [`Store::set_parent`].
@@ -329,41 +402,8 @@ impl Store {
         blocker_key: &str,
     ) -> Result<(), StoreError> {
         let tx = self.write_tx()?;
-        let blocked = query_item(&tx, board_id, blocked_key)?
-            .ok_or_else(|| StoreError::ItemNotFound(blocked_key.to_string()))?;
-        let blocker = query_item(&tx, board_id, blocker_key)?
-            .ok_or_else(|| StoreError::ItemNotFound(blocker_key.to_string()))?;
-        if blocked.id == blocker.id {
-            return Err(StoreError::DependencySelf(blocked.key));
-        }
-
-        let exists: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM item_dependency WHERE blocker_id = ?1 AND blocked_id = ?2",
-            params![blocker.id, blocked.id],
-            |row| row.get(0),
-        )?;
-        if exists > 0 {
-            return Ok(());
-        }
-        if dependency_would_cycle(&tx, board_id, blocker.id, blocked.id)? {
-            return Err(StoreError::DependencyCycle(blocker.key, blocked.key));
-        }
-
         let now = now_rfc3339();
-        tx.execute(
-            "INSERT INTO item_dependency (blocker_id, blocked_id, created_at)
-             VALUES (?1, ?2, ?3)",
-            params![blocker.id, blocked.id, now],
-        )?;
-        tx.execute(
-            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                blocked.id,
-                now,
-                "dependency_added",
-                format!("blocked by {}", blocker.key)
-            ],
-        )?;
+        insert_dependency_in_tx(&tx, board_id, blocked_key, blocker_key, &now)?;
         tx.commit()?;
         Ok(())
     }

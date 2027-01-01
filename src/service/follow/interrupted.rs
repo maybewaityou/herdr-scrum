@@ -28,7 +28,8 @@ use rustix::process::Pid;
 
 use super::locks::{Date, LockFile, remove_left_locks, unlock, write_durably};
 use super::{
-    Reason, Step, Worktree, git_directory, once_free, settings_for, still_differing, worktrees,
+    Reason, Step, Worktree, git_directory, once_free, room, settings_for, still_differing,
+    worktrees,
 };
 use crate::process;
 use crate::service::bundle::{command, finished, git, has, is_commit_id, sha256};
@@ -169,17 +170,19 @@ impl Record {
         })
     }
 
-    /// Nobody is at this `attempt` any more. What tells how far it had got is written down before
-    /// anything changes: whoever puts it back can be interrupted as well.
-    fn note_over(&self, attempt: &Attempt, has_finished: bool) -> anyhow::Result<()> {
-        if attempt.over.is_some() {
-            return Ok(());
-        }
-        let (seconds, nanoseconds) = attempt.alive_at;
+    /// The attempt has failed and is about to put everything back, and can be interrupted there as
+    /// well. This has to say so before [`Self::note_back`], which changes the date of the record.
+    pub fn note_failed(&self) {
+        // The disk may be full. Then there are no such notes either.
+        let _ = self.date().and_then(|date| self.note_over(date, false));
+    }
+
+    /// Nobody is at the attempt any more, which was alive until then. What tells how far it had got
+    /// is written down before anything changes: whoever puts it back can be interrupted as well.
+    fn note_over(&self, alive_at: Date, has_finished: bool) -> anyhow::Result<()> {
+        let (seconds, nanoseconds) = alive_at;
         let finished = if has_finished { FINISHED } else { "" };
-        let over = format!("{OVER}{seconds} {nanoseconds}{finished}\0");
-        let added = self.add(&over);
-        added.with_context(|| format!("write {}", self.path.display()))
+        Ok(self.add(&format!("{OVER}{seconds} {nanoseconds}{finished}\0"))?)
     }
 
     /// Git has removed these, or has begun to write them, and they are about to be put back.
@@ -193,11 +196,25 @@ impl Record {
             .with_context(|| format!("write {}", self.path.display()))
     }
 
+    /// This file is about to be there again. If it is not later, the human has deleted it: at most
+    /// it is one that was about to be put back just when the process was killed.
+    pub fn note_back(&self, path: &Path) {
+        let entry = [BACK.as_bytes(), path.as_os_str().as_bytes(), b"\0"].concat();
+        let file = File::options().append(true).open(&self.path);
+        // Without it, the file is put back a second time.
+        let _ = file.and_then(|mut file| file.write_all(&entry));
+    }
+
     /// The files and the index are as they should be. It only has to say so for as long as the
     /// computer is on: after that, whoever reads this looks at the files.
     pub fn note_written(&self) -> anyhow::Result<()> {
         let added = self.add(&format!("{WRITTEN}\0"));
         added.with_context(|| format!("write {}", self.path.display()))
+    }
+
+    fn date(&self) -> anyhow::Result<Date> {
+        let found = self.path.metadata()?;
+        Ok((found.mtime(), found.mtime_nsec()))
     }
 
     fn add(&self, entry: &str) -> io::Result<()> {
@@ -218,6 +235,7 @@ const WRITTEN: &str = "written";
 const OVER: &str = "over, alive until ";
 const FINISHED: &str = " finished";
 const LOST: &str = "lost ";
+const BACK: &str = "back ";
 
 /// What a [`Record`] says.
 #[derive(Debug, PartialEq, Eq)]
@@ -237,6 +255,8 @@ pub(super) struct Attempt {
     over: Option<(Date, bool)>,
     /// The files that they were about to put back because Git had removed them.
     lost: HashSet<PathBuf>,
+    /// The files that they have put back since then.
+    back: HashSet<PathBuf>,
 }
 
 impl Attempt {
@@ -288,11 +308,15 @@ impl Attempt {
             alive_at: Date::default(),
             over: None,
             lost: HashSet::new(),
+            back: HashSet::new(),
         };
         // These were added one by one, so the last one may not be complete.
         for entry in entries.filter_map(|entry| entry.strip_suffix(b"\0")) {
             if let Some(path) = entry.strip_prefix(LOST.as_bytes()) {
                 attempt.lost.insert(OsStr::from_bytes(path).into());
+            }
+            if let Some(path) = entry.strip_prefix(BACK.as_bytes()) {
+                attempt.back.insert(OsStr::from_bytes(path).into());
             }
             let Ok(entry) = str::from_utf8(entry) else {
                 continue;
@@ -359,13 +383,15 @@ fn recover_in(repo: &Path, worktree: &Worktree, git_dir: &Path) -> anyhow::Resul
     let checkout = &worktree.path;
     let attempt = Attempt::read(record.mark());
     let attempt = attempt.filter(|it| has(repo, &it.new).unwrap_or(false));
+    let finished_at = attempt
+        .as_ref()
+        .and_then(|it| index_written_at(checkout, &it.new, record.mark()));
     let has_finished = attempt.as_ref().is_some_and(|it| {
-        it.is_written
-            || it.over.is_some_and(|(_, finished)| finished)
-            || has_written_index(checkout, &it.new, record.mark())
+        it.is_written || it.over.is_some_and(|(_, finished)| finished) || finished_at.is_some()
     });
-    if let Some(attempt) = &attempt {
-        record.note_over(attempt, has_finished)?;
+    if let Some(attempt) = attempt.as_ref().filter(|it| it.over.is_none()) {
+        let noted = record.note_over(attempt.alive_at, has_finished);
+        noted.with_context(|| format!("write {}", record.mark().display()))?;
     }
     HeldIndex::tidy_up(record.mark())?;
     let Some(attempt) = attempt else {
@@ -388,7 +414,9 @@ fn recover_in(repo: &Path, worktree: &Worktree, git_dir: &Path) -> anyhow::Resul
         let interruption = Interruption {
             alive_at: attempt.alive_at,
             has_finished,
+            finished_at,
             lost: &attempt.lost,
+            back: &attempt.back,
         };
         put_back(
             (repo, checkout, git_dir),
@@ -405,13 +433,15 @@ fn recover_in(repo: &Path, worktree: &Worktree, git_dir: &Path) -> anyhow::Resul
     Ok(())
 }
 
-/// Whether the Git that writes the files had got to the index that belongs to the record `mark`.
-/// It writes that last, in one step.
-fn has_written_index(checkout: &Path, new: &str, mark: &Path) -> bool {
+/// When the Git that writes the files had got to the index that belongs to the record `mark`, if
+/// it had. It writes that last, in one step.
+fn index_written_at(checkout: &Path, new: &str, mark: &Path) -> Option<Date> {
     let index = HeldIndex::own_of(mark);
+    let found = index.metadata().ok()?;
     let compare = ["diff-index", "--cached", "--quiet", new];
     let mut compare = command(checkout, &super::read_only(&compare));
-    index.exists() && super::run(compare.env("GIT_INDEX_FILE", index)).is_ok()
+    super::run(compare.env("GIT_INDEX_FILE", index)).ok()?;
+    Some((found.mtime(), found.mtime_nsec()))
 }
 
 /// The checkout is still at the old commit.
@@ -428,14 +458,17 @@ fn put_back(
         old: attempt.old.clone(),
         new: attempt.new.clone(),
         commits: 0,
-        changed: Vec::new(),
+        // All of them, which makes no difference here.
+        changed: attempt.files.paths(),
         added: Vec::new(),
         checkouts: vec![checkout.to_path_buf()],
         git_dirs: vec![git_dir.to_path_buf()],
         settings: settings_for(checkout),
     };
     let directories = step.directories()?;
-    step.rehearse(&directories)?;
+    room::check_again(&step, &directories)?;
+    step.rehearse(&directories)
+        .map_err(|error| room::explain(error, &step, &directories))?;
     // Until all is back, nobody can commit it. It is never released, so the branch stays.
     let _held = is_on_branch
         .then(|| once_free(|| step.hold_branch(limit())))
@@ -454,7 +487,7 @@ fn put_back(
         // The human has staged some of these files, and they fit the index as they are.
         files.leave_alone(&staged(checkout, &attempt.old)?);
     }
-    let left = step.put_back_files(&files, &directories[0]).left;
+    let left = step.put_back_files(&files, &directories[0], record).left;
     let mut others = attempt.files.paths();
     others.retain(|path| !left.contains(path));
     if !left.is_empty() {

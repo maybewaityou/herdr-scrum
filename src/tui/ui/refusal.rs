@@ -561,6 +561,29 @@ fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) ->
             base,
             restore
         ),
+        Refusal::CheckedOutByOthers {
+            key,
+            branch,
+            base,
+            place,
+            restore,
+        } => status_text!(
+            "{} is not merged: {} has commits that {} lacks, and is checked out in {}, which the \
+             board has not created and leaves as it is; get the branch back into the worktree of \
+             the item with `{}`, then accept the item again",
+            key,
+            branch,
+            base,
+            place,
+            restore
+        ),
+        Refusal::RepositoryAway { key, repo } => status_text!(
+            "{} stays in Review: its repository {} is not there, so nobody can tell whether its \
+             work is merged; bring that directory back, for example by mounting its disk, then \
+             accept the item again",
+            key,
+            repo
+        ),
         Refusal::NoWorktree { key } => status_text!(
             "{} has no worktree on this machine, so there is nothing to check or to report here",
             key
@@ -918,6 +941,33 @@ mod tests {
                 "S-1 还没有合并：scrum/demo/s-1 有 develop 没有的提交，但没有 worktree 在这个分支上，\
                  无法合并；用这条命令恢复它，再重新接受该工作项：\
                  `git -C '/demo' switch 'scrum/demo/s-1'`",
+            ),
+            (
+                Refusal::CheckedOutByOthers {
+                    key: key(),
+                    branch: branch(),
+                    base: base(),
+                    place: "/mine".to_string(),
+                    restore: "git -C '/mine' switch --detach".to_string(),
+                },
+                "S-1 is not merged: scrum/demo/s-1 has commits that develop lacks, and is checked \
+                 out in /mine, which the board has not created and leaves as it is; get the \
+                 branch back into the worktree of the item with \
+                 `git -C '/mine' switch --detach`, then accept the item again",
+                "S-1 还没有合并：scrum/demo/s-1 有 develop 没有的提交，但它检出在 /mine，\
+                 那里不是看板建的 worktree，看板不会动它；用这条命令把分支换回工作项的 worktree，\
+                 再重新接受该工作项：`git -C '/mine' switch --detach`",
+            ),
+            (
+                Refusal::RepositoryAway {
+                    key: key(),
+                    repo: repo(),
+                },
+                "S-1 stays in Review: its repository /demo is not there, so nobody can tell \
+                 whether its work is merged; bring that directory back, for example by mounting \
+                 its disk, then accept the item again",
+                "S-1 留在“评审”：找不到它的仓库目录 /demo，无法确认它的内容是否已经合并；\
+                 先让这个目录回来（例如挂载它所在的磁盘），再重新接受该工作项",
             ),
             (
                 Refusal::NoWorktree { key: key() },

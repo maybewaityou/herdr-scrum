@@ -185,9 +185,14 @@ when it does not run.
 
 - When the connection breaks, or nothing has come for a minute, it connects again by itself.
   Between two attempts it waits for a second at first, and for up to a minute later on.
-- An answer that will not get better is not tried again: another 4xx than a temporary one, or
-  what answers there is not a hub for herdr-scrum. It stops asking and says why and what to do in
-  `hub status`; after `hub connect`, `hub status` or an update has helped, it goes on.
+- If the hub refuses only the event stream for good, while the rest still answers, the live
+  connection goes on with the other requests. It tries the stream again after a minute, then with
+  pauses that double up to an hour, and connects by itself once the stream answers again.
+- When the hub refuses another request for good, such as another 4xx than a temporary one, or
+  what answers is not a hub for herdr-scrum, it stops asking and says why and what to do in
+  `hub status`. It goes on after `hub connect` or `hub status`; an update of herdr-scrum tries
+  once more, and if the hub still refuses, it stays stopped until the next update. A revoked
+  connection waits for a new connection code.
 - After an update it ends within seconds, and launchd or systemd starts the new version.
 - `watch status` shows whether it runs and where its log is, and [`hub
   status`](machines.md#see-your-machines) whether it is connected and what went wrong last.

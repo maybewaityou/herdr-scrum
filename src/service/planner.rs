@@ -49,6 +49,10 @@ pub struct SprintPlanItem {
     pub labels: Vec<String>,
     /// Reuse this backlog item instead of creating a new one.
     pub existing_key: Option<String>,
+    /// A short name that only this plan knows, for `depends_on` of other items.
+    pub id: Option<String>,
+    /// The ids in this plan and keys on the board that this item waits for.
+    pub depends_on: Vec<String>,
     /// The item directly serves the Sprint Goal.
     pub goal_item: bool,
     /// The Machine to assign the item to.
@@ -307,6 +311,17 @@ Adaptation for this headless planner:
         None => "",
     };
 
+    prompt.push_str(
+        "\n## Dependencies\n\
+         An item may wait for others. Give an item a short `id` (a name used only in this \
+         plan) when another item refers to it, and list what an item waits for in \
+         `depends_on`: the `id` of an item in this plan or the key of an item that is \
+         already on the board, such as \"S-20\". An item that reuses a backlog item may \
+         also be named by its key. Dependencies must not form a cycle and an item cannot \
+         depend on itself. Leave `id` `null` and `depends_on` empty when an item has \
+         neither.\n",
+    );
+
     prompt.push_str(&format!(
         r#"
 When the user asks for the final plan, reply with ONLY a JSON object. No markdown fences, no prose:
@@ -324,6 +339,8 @@ When the user asks for the final plan, reply with ONLY a JSON object. No markdow
       "description": "what to do",
       "acceptance": "- how to verify it\n- one list item per criterion",
       "existing_key": null,
+      "id": null,
+      "depends_on": [],
       "goal_item": true{machine_field}
     }}
   ]
@@ -370,10 +387,27 @@ struct RawItem {
     acceptance: Option<String>,
     #[serde(default)]
     existing_key: Option<String>,
+    #[serde(default, deserialize_with = "plan_id")]
+    id: Option<String>,
+    #[serde(default)]
+    depends_on: Option<Vec<String>>,
     #[serde(default)]
     goal_item: bool,
     #[serde(default)]
     machine: Option<String>,
+}
+
+/// An item's `id` in a plan is a string. A number, as `export --format json` writes the
+/// database id of an item, is not a plan id and is ignored, so that an export is still a plan.
+fn plan_id<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<serde_json::Value> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value {
+        serde_json::Value::String(id) => Some(id),
+        _ => None,
+    }))
 }
 
 /// Parse the planner's reply into a validated plan.
@@ -488,6 +522,12 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             &format!("item {number} acceptance"),
         )?;
 
+        let id = item
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
         let existing_key = item
             .existing_key
             .as_deref()
@@ -502,6 +542,65 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             return Err(PlannerError::Parse(format!(
                 "item {number} reuses {key} more than once"
             )));
+        }
+        if let Some(id) = &id {
+            for (earlier, seen) in items.iter().enumerate() {
+                if seen
+                    .id
+                    .as_deref()
+                    .is_some_and(|seen| seen.eq_ignore_ascii_case(id))
+                {
+                    return Err(PlannerError::Parse(format!(
+                        "item {number} has id `{id}`, which item {} already uses",
+                        earlier + 1
+                    )));
+                }
+                if seen
+                    .existing_key
+                    .as_deref()
+                    .is_some_and(|key| key.eq_ignore_ascii_case(id))
+                {
+                    return Err(PlannerError::Parse(format!(
+                        "item {number} has id `{id}`, which is the key of item {}",
+                        earlier + 1
+                    )));
+                }
+            }
+            if existing_key
+                .as_deref()
+                .is_some_and(|key| key.eq_ignore_ascii_case(id))
+            {
+                return Err(PlannerError::Parse(format!(
+                    "item {number} has id `{id}`, which is the key of an item in the plan"
+                )));
+            }
+        }
+        let label = plan_item_label(number, id.as_deref(), existing_key.as_deref());
+        let mut depends_on: Vec<String> = Vec::new();
+        for reference in item.depends_on.unwrap_or_default() {
+            let reference = reference.trim();
+            if reference.is_empty() {
+                return Err(PlannerError::Parse(format!(
+                    "{label} depends on an empty name"
+                )));
+            }
+            let itself = id
+                .as_deref()
+                .is_some_and(|own| own.eq_ignore_ascii_case(reference))
+                || existing_key
+                    .as_deref()
+                    .is_some_and(|key| key.eq_ignore_ascii_case(reference));
+            if itself {
+                return Err(PlannerError::Parse(format!(
+                    "{label} cannot depend on itself"
+                )));
+            }
+            if !depends_on
+                .iter()
+                .any(|seen: &String| seen.eq_ignore_ascii_case(reference))
+            {
+                depends_on.push(reference.to_string());
+            }
         }
 
         let machine = item.machine.as_deref().map(str::trim);
@@ -524,6 +623,8 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
             difficulty,
             labels,
             existing_key,
+            id,
+            depends_on,
             goal_item: item.goal_item,
             machine,
         });
@@ -537,6 +638,26 @@ pub fn parse_plan(text: &str, default_days: u32) -> Result<SprintPlan, PlannerEr
         items,
         requirements,
     })
+}
+
+/// How an error of a plan names one of its items.
+pub(super) fn plan_item_label(
+    number: usize,
+    id: Option<&str>,
+    existing_key: Option<&str>,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(id) = id {
+        parts.push(format!("id `{id}`"));
+    }
+    if let Some(key) = existing_key {
+        parts.push(format!("key `{key}`"));
+    }
+    if parts.is_empty() {
+        format!("item {number}")
+    } else {
+        format!("item {number} ({})", parts.join(", "))
+    }
 }
 
 fn clean_document(value: &str) -> Result<Option<String>, PlannerError> {
@@ -1112,6 +1233,8 @@ mod tests {
             description: None,
             acceptance: None,
             existing_key: None,
+            id: None,
+            depends_on: None,
             goal_item: false,
             machine: None,
         }
@@ -1237,6 +1360,101 @@ mod tests {
 
         let plan = parse_plan(r#"{"items":[{"title":"New"}]}"#, 14).expect("plan");
         assert_eq!(plan.items[0].existing_key, None);
+    }
+
+    #[test]
+    fn parses_ids_and_what_items_wait_for() {
+        let plan = parse_plan(
+            r#"{"items":[
+                {"title":"csv","id":" csv ","depends_on":[]},
+                {"title":"button","id":"button","depends_on":["CSV","S-20","s-20"]},
+                {"title":"mail","depends_on":null}
+            ]}"#,
+            14,
+        )
+        .expect("plan");
+        assert_eq!(plan.items[0].id.as_deref(), Some("csv"));
+        assert!(plan.items[0].depends_on.is_empty());
+        assert_eq!(plan.items[1].id.as_deref(), Some("button"));
+        assert_eq!(plan.items[1].depends_on, vec!["CSV", "S-20"]);
+        assert_eq!(plan.items[2].id, None);
+        assert!(plan.items[2].depends_on.is_empty());
+
+        let plan = parse_plan(r#"{"items":[{"title":"exported","id":1}]}"#, 14).expect("plan");
+        assert_eq!(
+            plan.items[0].id, None,
+            "a database id from an export is not a plan id"
+        );
+    }
+
+    #[test]
+    fn rejects_a_repeated_id() {
+        let error = parse_plan(
+            r#"{"items":[{"title":"a","id":"csv"},{"title":"b","id":" CSV "}]}"#,
+            14,
+        )
+        .expect_err("duplicate id");
+        assert!(
+            matches!(error, PlannerError::Parse(ref message)
+                if message.contains("item 2") && message.contains("already uses")),
+            "{error}"
+        );
+
+        let error = parse_plan(
+            r#"{"items":[{"title":"a","existing_key":"S-3","id":"S-3"}]}"#,
+            14,
+        )
+        .expect_err("id is a key");
+        assert!(
+            matches!(error, PlannerError::Parse(ref message)
+                if message.contains("item 1") && message.contains("key of an item")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn rejects_an_item_that_waits_for_itself() {
+        let error = parse_plan(
+            r#"{"items":[{"title":"a","id":"csv","depends_on":["CSV"]}]}"#,
+            14,
+        )
+        .expect_err("self");
+        assert!(
+            matches!(error, PlannerError::Parse(ref message)
+                if message.contains("item 1") && message.contains("itself")),
+            "{error}"
+        );
+
+        let error = parse_plan(
+            r#"{"items":[{"title":"a","existing_key":"S-3","depends_on":["s-3"]}]}"#,
+            14,
+        )
+        .expect_err("self by key");
+        assert!(
+            matches!(error, PlannerError::Parse(ref message)
+                if message.contains("item 1") && message.contains("itself")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_planner_hears_of_ids_and_dependencies() {
+        let board = Board {
+            id: 1,
+            slug: "demo".to_string(),
+            name: "Demo".to_string(),
+            repo_root: Some("/tmp/demo".to_string()),
+            workspace_id: None,
+            created_at: "2026-12-10T00:00:00Z".to_string(),
+            archived_at: None,
+        };
+        let prompt =
+            system_prompt_with_skills(&board, jiff::civil::date(2026, 12, 10), None, &[], None);
+        assert!(prompt.contains("\"id\": null,"), "{prompt}");
+        assert!(prompt.contains("\"depends_on\": [],"), "{prompt}");
+        assert!(prompt.contains("`depends_on`"), "{prompt}");
+        assert!(prompt.contains("`id`"), "{prompt}");
+        assert!(prompt.contains("cycle"), "{prompt}");
     }
 
     #[test]

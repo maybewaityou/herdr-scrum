@@ -42,6 +42,10 @@ pub struct ReworkDetail {
     /// details can name it as the one who returned the item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_kind: Option<String>,
+    /// The commit that was not accepted, if it is known. Automatic Review does
+    /// not judge it a second time, also after a backup has been restored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 /// Who returned an item.
@@ -300,6 +304,7 @@ mod tests {
             Some(ReworkDetail {
                 kind: Some(ReworkKind::Review),
                 agent_kind: Some("claude".to_string()),
+                commit: Some("abc123".to_string()),
             }),
         ))
         .expect("a rework");

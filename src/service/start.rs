@@ -2372,7 +2372,13 @@ fn worktree_target(
     let created = herdr
         .worktree_create(place.parent(repo), branch, base, label)
         .with_context(|| format!("create worktree {branch} for {}", item.key))?;
-    target_from_worktree(herdr, created, None).map(|target| (target, warning))
+    let target = target_from_worktree(herdr, created, None)?;
+    // Herdr may not say where it is. Git does, and without symbolic links in the path.
+    let path = item_worktree_path(board, item);
+    if let Some(path) = path.or_else(|| target.worktree_path.as_ref().map(PathBuf::from)) {
+        store.record_worktree(item.id, &path)?;
+    }
+    Ok((target, warning))
 }
 
 fn target_from_worktree(

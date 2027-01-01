@@ -325,17 +325,17 @@ impl Store {
             let item_id = item_ids[&item.key];
             if let Some(events) = payload.events.get(&item.key) {
                 for event in events {
-                    let payload = if let Some(detail) = event
-                        .rework
-                        .as_ref()
-                        .filter(|detail| detail.kind.is_some() || detail.agent_kind.is_some())
-                    {
+                    let payload = if let Some(detail) = event.rework.as_ref().filter(|detail| {
+                        detail.kind.is_some()
+                            || detail.agent_kind.is_some()
+                            || detail.commit.is_some()
+                    }) {
                         let kind = event.event_kind().unwrap_or(EventKind::ReworkRequested);
                         Some(
                             EventPayload::Rework(ReworkPayload {
                                 kind: detail.kind,
                                 agent_kind: detail.agent_kind.clone(),
-                                commit: None,
+                                commit: detail.commit.clone(),
                             })
                             .to_json_for(kind),
                         )
