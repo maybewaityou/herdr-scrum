@@ -32,7 +32,7 @@ herdr-scrum config template                  # 新文件的内容,可以从中�
   现在：1 ([boards.my-repo])
 ```
 
-- 括号里是这个值从哪里来:默认值、`config.toml`,或者用 `--board` 指定的看板自己的小节。不带 `--board` 时列出对所有看板有效的值,各看板自己的设置列在 `[boards.<slug>]` 里。
+- 括号里是这个值从哪里来:默认值、`config.toml`,或者用 `--board` 指定的看板自己的小节;接入的看板按它在本机的 slug 或主机上的名称找(见[单个看板的设置](#单个看板的设置))。不带 `--board` 时列出对所有看板有效的值,各看板自己的设置列在 `[boards.<slug>]` 里。
 - 它只知道这台电脑的设置,对其他机器的看板也一样。从那里派发来的工作项会[带来一部分设置](machines.zh-CN.md#工作项怎样在那里启动)。
 - 生效的值和写的不一样时,两个都会列出:`现在：300 (config.toml; 那里写的是 1000)`。
 - 像 `[machines.<name>]` 这样名称由你定的小节,会列出能设置什么,下面是已经给每一台设置的值。`config list machines.mini` 列出其中一台的全部设置。
@@ -142,6 +142,7 @@ agent = ""           # 这个看板接受后直接 Done,不启动收尾 Agent
 - `worktree`、`review`、`finalize` 和 `facilitator` 按字段合并:看板没写的字段沿用全局设置。`dod` 和 `dor` 则整节替换全局设置。只有 `[dod] max_running` 不受影响,因为它管的是这台电脑:看板不能有自己的上限。
 - 空字符串表示回到默认值,而不是沿用全局值:`finalize` 里写 `agent = ""` 会关闭门禁,`worktree` 里写 `setup = ""` 会关闭 setup,`base_branch = ""` 表示启动工作项时主检出所在的分支。
 - `base_branch` 原来在 `[finalize]` 里,旧写法在全局和看板里都仍然有效。两节都写时以 `[worktree]` 为准;看板的设置始终优先于全局设置。
+- 接入的另一台机器的看板有两个名称:它在这台电脑上的 slug(`herdr-scrum boards` 会列出),以及它在主机上的名称。用任一名称写的 `[boards.<slug>]` 都算这块看板的,`config list --board` 也一样。两个名称都写了同一个字段时,用本机 slug 下的那个,和主机派发来的工作项一样;`config list` 会写明值来自哪一节。
 - 覆盖的 slug 不对应任何看板时,`doctor` 会给出警告。
 
 ## 看板的外观
