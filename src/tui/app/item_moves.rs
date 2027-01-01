@@ -9,8 +9,8 @@ use crate::service::dod::why_uncheckable;
 use crate::service::finalize::why_unmergeable;
 use crate::service::moves;
 use crate::service::{
-    ArchiveAction, ArchiveOutcome, ArchiveResult, MoveOptions, MoveOutcome, Refusal, archive_items,
-    move_many, move_one,
+    ArchiveAction, ArchiveOutcome, ArchiveResult, LeftOpen, MoveOptions, MoveOutcome, Refusal,
+    archive_items, move_many, move_one,
 };
 use crate::store::{ReorderTarget, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
@@ -262,25 +262,81 @@ impl App {
             .filter(|item| item.archived_at.is_none() && item.status.is_in_flight())
             .map(|item| (item.key.clone(), item.column()))
             .collect();
+        let restoring: Vec<String> = keys
+            .iter()
+            .filter(|key| {
+                self.view
+                    .items
+                    .iter()
+                    .any(|item| &item.key == *key && item.archived_at.is_some())
+            })
+            .cloned()
+            .collect();
         if active.is_empty() {
-            self.apply_archive(keys);
+            self.apply_archive(keys, restoring);
         } else {
-            self.view.pending_archive = Some(PendingArchive { keys, active });
+            self.view.pending_archive = Some(PendingArchive {
+                keys,
+                active,
+                restoring,
+            });
         }
     }
 
-    pub(super) fn apply_archive(&mut self, keys: Vec<String>) {
+    pub(super) fn apply_archive(&mut self, keys: Vec<String>, restoring: Vec<String>) {
         let herdr = Herdr::new();
         let mode = self.workspace_mode();
-        let outcome = archive_items(
-            &herdr,
-            &mut self.store,
-            &self.board,
-            &keys,
-            ArchiveAction::Toggle,
-            mode,
-        );
-        let ArchiveOutcome { results, left_open } = outcome;
+        let mut groups = [
+            (ArchiveAction::Toggle, Vec::new()),
+            (ArchiveAction::Archive, Vec::new()),
+            (ArchiveAction::Restore, Vec::new()),
+        ];
+        for key in &keys {
+            let archived = self
+                .store
+                .get_item(self.board.id, key)
+                .ok()
+                .flatten()
+                .is_some_and(|item| item.archived_at.is_some());
+            let restoring = restoring.contains(key);
+            // Where the item is still as it was when the human chose, a toggle does what was
+            // meant. One that changed meanwhile goes the way that was meant all the same.
+            let group = match (archived, restoring) {
+                (archived, restoring) if archived == restoring => &mut groups[0],
+                (_, true) => &mut groups[2],
+                (_, false) => &mut groups[1],
+            };
+            group.1.push(key.clone());
+        }
+        let mut results = Vec::new();
+        let mut left_open = LeftOpen::default();
+        for (action, subset) in groups {
+            if subset.is_empty() {
+                continue;
+            }
+            let outcome =
+                archive_items(&herdr, &mut self.store, &self.board, &subset, action, mode);
+            let ArchiveOutcome {
+                results: part,
+                left_open: part_left_open,
+            } = outcome;
+            results.extend(part);
+            left_open.append(part_left_open);
+        }
+        fn key_of(result: &ArchiveResult) -> &str {
+            match result {
+                ArchiveResult::Archived { item, .. } | ArchiveResult::Restored { item, .. } => {
+                    item.key.as_str()
+                }
+                ArchiveResult::Failed { key, .. } => key.as_str(),
+            }
+        }
+        results.sort_by_key(|result| {
+            keys.iter()
+                .position(|key| key == key_of(result))
+                .unwrap_or(usize::MAX)
+        });
+        let ArchiveOutcome { results, left_open } = ArchiveOutcome { results, left_open };
         let mut archived = 0;
         let mut restored = 0;
         let mut restored_from_closed = 0;
@@ -399,6 +455,10 @@ impl App {
             ..MoveOptions::default()
         };
         match self.store.get_item(self.board.id, &undo.key) {
+            Ok(Some(item)) if item.archived_at.is_some() => self.view.error(status_text!(
+                "{} is archived; restore it first (Space · A)",
+                item.key
+            )),
             Ok(Some(item)) if item.status == undo.to => {
                 match self
                     .move_with_side_effects(&undo.key, undo.from, options)
@@ -768,6 +828,140 @@ mod tests {
             .collect();
         assert!(statuses.iter().all(|status| *status == Status::InProgress));
         assert!(app.view.marked.is_empty());
+    }
+
+    #[test]
+    fn marks_act_even_when_the_selected_card_is_archived() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("marked"), None)
+            .expect("item");
+        app.store
+            .create_item(app.board.id, &sample_new_item("archived"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        app.store
+            .archive_item(app.board.id, "S-2")
+            .expect("archive");
+        app.view.show_archived = true;
+        app.reload();
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.select_item("S-2");
+
+        app.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        let picker = app.view.batch_move.as_ref().expect("batch move");
+        assert_eq!(picker.item_keys, ["S-1"]);
+        assert!(!app.view.status_is_error, "{}", app.view.status);
+
+        app.view.batch_move = None;
+        app.view.clear_status();
+        app.handle_key(KeyCode::Char('s'), KeyModifiers::NONE);
+        let form = app.view.start_form.as_ref().expect("start form");
+        assert_eq!(form.item_keys, ["S-1"]);
+        assert!(!app.view.status_is_error, "{}", app.view.status);
+    }
+
+    #[test]
+    fn the_move_picker_follows_the_item_as_it_is_now() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        assert_eq!(
+            app.view.move_picker.as_ref().expect("picker").from,
+            Status::Ready
+        );
+
+        // Another process blocks it while the picker is open.
+        for status in [Status::InProgress, Status::Blocked] {
+            app.store.move_item(app.board.id, "S-1", status).unwrap();
+        }
+        let picker = app.view.move_picker.as_mut().expect("picker");
+        picker.selected = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::InProgress)
+            .expect("move to In Progress");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        let form = app.view.note_form.as_ref().expect("unblock note");
+        assert_eq!(form.action, crate::tui::app::forms::NoteAction::Unblock);
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert_eq!(item.status, Status::Blocked, "it waits for the note");
+
+        // Another process archives it while the picker is open.
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        app.store.archive_item(app.board.id, "S-1").unwrap();
+        let picker = app.view.move_picker.as_mut().expect("picker");
+        picker.selected = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::Backlog)
+            .expect("move to Backlog");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        assert!(app.view.status_is_error, "{}", app.view.status);
+        assert!(app.view.status.contains("archived"), "{}", app.view.status);
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert_eq!(item.status, Status::Ready, "an archived item is frozen");
+        assert!(item.archived_at.is_some());
+
+        // A move from a changed status can be undone to that status.
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char('m'), KeyModifiers::NONE);
+        for status in [Status::InProgress, Status::Review] {
+            app.store.move_item(app.board.id, "S-1", status).unwrap();
+        }
+        let picker = app.view.move_picker.as_mut().expect("picker");
+        picker.selected = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::InProgress)
+            .expect("move to In Progress");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(
+            app.store
+                .get_item(app.board.id, "S-1")
+                .unwrap()
+                .unwrap()
+                .status,
+            Status::InProgress
+        );
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+        assert_eq!(
+            app.store
+                .get_item(app.board.id, "S-1")
+                .unwrap()
+                .unwrap()
+                .status,
+            Status::Review
+        );
     }
 
     /// An undo skips the same rules as `--force`, but nobody has overridden them.
@@ -1350,6 +1544,34 @@ mod tests {
     }
 
     #[test]
+    fn confirming_an_archive_keeps_an_item_archived_meanwhile() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("work"), None)
+            .expect("item");
+        app.store
+            .move_item(app.board.id, "S-1", Status::Ready)
+            .expect("ready");
+        load_all_items(&mut app);
+        app.select_item("S-1");
+        app.handle_key(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+        let pending = app.view.pending_archive.clone().expect("confirmation");
+        assert_eq!(pending.keys, ["S-1"]);
+
+        // Another process archives the item while the question is open.
+        app.store
+            .archive_item(app.board.id, "S-1")
+            .expect("archive");
+        app.reload();
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert!(item.archived_at.is_some(), "it stays archived");
+        assert!(!app.view.status.contains("restored"), "{}", app.view.status);
+    }
+
+    #[test]
     fn uppercase_a_restores_marked_archived_items() {
         let mut app = test_app();
         app.store
@@ -1388,6 +1610,36 @@ mod tests {
             .expect("item");
         assert!(item.archived_at.is_none());
         assert!(app.view.marked.is_empty());
+    }
+
+    #[test]
+    fn ctrl_z_leaves_an_archived_item_alone() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("undo me"), None)
+            .expect("item");
+        load_all_items(&mut app);
+        app.view.sprint_view = SprintView::All;
+        app.select_item("S-1");
+        app.open_move_picker();
+        let picker = app.view.move_picker.as_mut().expect("picker");
+        picker.selected = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::Ready)
+            .expect("Ready");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.last_move.is_some());
+
+        app.store
+            .archive_item(app.board.id, "S-1")
+            .expect("archive");
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert!(item.archived_at.is_some());
+        assert_eq!(item.status, Status::Ready);
+        assert!(app.view.status.contains("archived"), "{}", app.view.status);
     }
 
     #[test]
