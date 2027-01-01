@@ -116,7 +116,8 @@ frame or blank part restores all columns. The board then shows only that column 
 neighbours: the columns on each side of it, or the two nearest when it is the first or the
 last. The neighbours keep the width that a column has when none is expanded (the window
 divided by the number of columns, including Cancelled and Archived when they are shown); the
-expanded column takes the rest. For example, 120 columns with six columns give 20, 80 and 20. A
+expanded column takes the rest. For example, 120 columns with six columns give 20, 80 and 20. In a
+[narrow window](#columns-in-a-narrow-window), there can be fewer neighbours. A
 board with two or three columns keeps all of them, and one with a single column cannot be
 expanded. The line above the columns names the hidden columns and their number of items,
 such as `hidden: Backlog 3 · Ready 5 · Blocked 1`, after what the last action came to; where
@@ -130,6 +131,30 @@ its status selects a card in a hidden column, that column is expanded, so the se
 is never out of sight. The expanded column belongs to the open board and is not saved in the
 config: closing the board or switching to another one restores all columns. It is the column
 that is remembered and not its place, so it stays the same after `C` or `H`.
+
+### Columns in a narrow window
+
+Every column needs room for the longest key on the board and for the number of items in its title.
+With keys such as `S-372` that is 9 cells, with the frame. As long as the window has this for every
+column, it shows all of them; 80 cells are enough for six columns. In a narrower window, the board
+shows only those that have room, next to each other and equally wide, and their titles also keep the
+beginning of the status. Of six columns, that is four in 40 cells and three in 34; in Chinese, whose
+characters are wider, it can be one less.
+
+The selected column is always among them. They move only when the selection goes to a hidden
+column, be it with `h` or `l`, `y`, the filter or a click, and only as far as it takes to show that
+one, as a list scrolls. On the way back they stay until the selection leaves them at the other end.
+
+`‹` on the left or `›` on the right of the columns means that there are more on that side. One click
+there, at any height between the header and the footer, goes to the nearest of them, to the card
+you had selected there. So taps alone lead to every column. The line above the columns names the
+hidden ones and their number of items, in the same way as while a column [is expanded](#columns).
+
+An expanded column has the room that two columns need here, or more. Beside it stay as many of its
+two neighbours as still have room, which can be none. Then you get to the hidden columns with the
+same keys and clicks, and the one you get to is expanded. When you restore the columns, those come
+back that were there before, as long as the selected one is among them. A window without room for a
+single column shows the selected one.
 
 ### Cards that change columns
 
@@ -334,7 +359,8 @@ time is left out, and then the points. A Done card tries those forms with its tw
 first, then with the one-unit time, such as `5·P1·1h`, and only then leaves the time out
 and shortens the points in the same order. If the priority does not fit next to the difficulty
 mark, the difficulty mark gives way to it first; if the priority has no room without the
-mark either, the mark stays. The key is never cut, and `✓`, `⛓` and `◎` keep their order.
+mark either, the mark stays. The key is never cut, and `✓`, `⛓` and `◎` keep their order; where
+there is only room for the key, the marks are left out.
 `diff: +1310 -366` becomes `diff: +1310-366`, then
 `+1310 -366` without the label, `+1310-366` and at last `+1k-366`. Where a bar would have fewer
 than four cells, only its number is left. A kind that does not fit into one line is left out. In
@@ -572,6 +598,7 @@ a double click on a card, while one on the title, frame or blank part restores a
 |---|---|---|
 | A card | selects it; if another column is expanded, expands this one instead | expands the column; if it was this column that was expanded before the first click, opens the details of the card |
 | The title of a column, its frame, or where it has no card | goes to the column, to the card you had selected there; the rest as on a card | expands the column; if it was this column that was expanded before the first click, restores all columns |
+| `‹` or `›` beside the columns, at any height | goes to the nearest column that is [hidden on that side](#columns-in-a-narrow-window); if another column is expanded, expands this one instead | goes on to the one behind it as well |
 | A list in an overlay | selects the entry | moves the item, assigns it to the machine, switches to the board, shows the sprint or takes the option |
 | The list of dependencies | selects the item | adds or removes it, like `Space` |
 | The list of follow-ups | selects the follow-up | nothing more |
@@ -601,8 +628,8 @@ The wheel or a trackpad scrolls what is under the pointer:
 
 - **A column**: the selection goes to it, to the card you had selected there, and up or down
   from there. It stops at the ends of the column and never goes on to another one. Over the
-  header and the footer, the wheel moves the selection in the current column; over an empty
-  column it does nothing.
+  header, the footer and `‹` or `›`, the wheel moves the selection in the current column; over an
+  empty column it does nothing.
 - **The Details panel**: its text scrolls, and the selection stays.
 - **An overlay**, wherever the pointer is: a text scrolls by one line for each event, and in
   a list the selected row moves and stops at the ends. A form's reason for not submitting
