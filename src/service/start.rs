@@ -31,7 +31,7 @@ use super::completion::{follow_up_section, report_instructions, review_section};
 use super::dod::{PassedChecks, head};
 use super::earlier_work::EarlierWork;
 use super::finalize::own_command;
-use super::finish_steps::Finish;
+use super::finish_steps::{Finish, FinishSteps};
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
 use super::quota;
@@ -517,6 +517,8 @@ fn launch(
     let base = base_branch.as_deref();
     let unmerged_base = rework.and_then(|rework| rework.unmerged_base);
     let steps = finish_steps(board, item, effective_mode, base, unmerged_base, options);
+    let template = options.prompt_template.clone();
+    let template = template.unwrap_or_else(|| default_prompt_template(&options.language, &steps));
     let report_steps = steps_instructions(board, item, Round::New, options);
     let what_was_done = earlier_work.as_ref().zip(base_branch.as_deref());
     let what_was_done = what_was_done.map_or_else(String::new, |(earlier, base)| {
@@ -563,15 +565,12 @@ fn launch(
                 item,
                 &board.slug,
                 repo_root,
-                options
-                    .prompt_template
-                    .as_deref()
-                    .unwrap_or_else(|| default_prompt_template(&options.language)),
+                &template,
                 &steps,
                 &options.language,
                 &options.dod,
                 &what_was_done,
-                &rework_section(store, item, rework, options)?,
+                &rework_section(store, item, rework, steps.has_item_check, options)?,
                 &report_steps,
             ),
             agent_args: options.agent_args.for_item(item),
@@ -663,7 +662,7 @@ fn launch(
         };
     }
 
-    let reworks = match rework_section(store, &item, rework, options) {
+    let reworks = match rework_section(store, &item, rework, steps.has_item_check, options) {
         Ok(reworks) => reworks,
         Err(error) => {
             close_start_target(&herdr, &target);
@@ -680,10 +679,7 @@ fn launch(
         &item,
         &board.slug,
         &prompt_repo,
-        options
-            .prompt_template
-            .as_deref()
-            .unwrap_or_else(|| default_prompt_template(&options.language)),
+        &template,
         &steps,
         &options.language,
         &options.dod,
@@ -928,11 +924,12 @@ fn reload_startable(
 
 /// What the brief says about every Rework: the recorded ones and the one that this
 /// launch is for. If the Main Machine has sent Earlier Work, the description of the item has
-/// them already.
+/// them already. `has_item_check` is that of [`FinishSteps`].
 fn rework_section(
     store: &Store,
     item: &Item,
     current: Option<NewRework<'_>>,
+    has_item_check: bool,
     options: &StartOptions,
 ) -> anyhow::Result<String> {
     if options.earlier_work.is_some() {
@@ -948,7 +945,8 @@ fn rework_section(
     }));
     let unmerged_base = current.and_then(|rework| rework.unmerged_base);
     let language = &options.language;
-    Ok(rework_brief_section(&reworks, unmerged_base, language))
+    let section = rework_brief_section(&reworks, unmerged_base, has_item_check, language);
+    Ok(section)
 }
 
 pub(crate) struct StartTarget {
@@ -2417,8 +2415,8 @@ pub(super) fn item_label(item: &Item) -> String {
     label
 }
 
-/// Built-in task brief. Placeholders are expanded by
-/// [`build_prompt_with_dod`].
+/// Built-in task brief, still without what [`default_prompt_template`] adds. Placeholders are
+/// expanded by [`build_prompt_with_dod`].
 ///
 /// `{commit_instructions}` expands to the steps of [`Finish`], which only
 /// `worktree` mode has.
@@ -2432,9 +2430,7 @@ Description:\n{description}\n\n\
 Acceptance criteria:\n{acceptance}\n\n\
 {earlier_work}{rework_reasons}{definition_of_done}\
 Instructions:\n\
-- Implement the item in this repository.\n\
-{steps_instructions}- Run the relevant tests.\n\
-{commit_instructions}- Do not mark the item done yourself; a human will review and accept it.\n\
+{steps_instructions}{commit_instructions}- Do not mark the item done yourself.\n\
 {report_instructions}";
 
 /// Chinese counterpart of [`DEFAULT_PROMPT_TEMPLATE`].
@@ -2448,18 +2444,19 @@ pub const DEFAULT_PROMPT_TEMPLATE_ZH: &str = "\
 验收标准：\n{acceptance}\n\n\
 {earlier_work}{rework_reasons}{definition_of_done}\
 要求：\n\
-- 在本仓库中实现该工作项。\n\
-{steps_instructions}- 运行相关测试。\n\
-{commit_instructions}- 不要自行把工作项标记为完成；由人工审核并接受。\n\
+{steps_instructions}{commit_instructions}- 不要自行把工作项标记为完成。\n\
 {report_instructions}";
 
-/// Pick the built-in task brief for a language.
-pub fn default_prompt_template(language: &AgentLanguage) -> &'static str {
-    if language.is_chinese() {
+/// The built-in task brief for a language. It asks for tests if nothing else does. Custom briefs
+/// say themselves what to test, so that is no placeholder.
+fn default_prompt_template(language: &AgentLanguage, finish: &FinishSteps) -> String {
+    let template = if language.is_chinese() {
         DEFAULT_PROMPT_TEMPLATE_ZH
     } else {
         DEFAULT_PROMPT_TEMPLATE
-    }
+    };
+    let commit = "{commit_instructions}";
+    template.replace(commit, &format!("{}{commit}", finish.run_tests(language)))
 }
 
 const PROMPT_PLACEHOLDERS: &[&str] = &[
@@ -2488,7 +2485,7 @@ pub(super) fn finish_steps(
     base_branch: Option<&str>,
     unmerged_base: Option<&str>,
     options: &StartOptions,
-) -> Vec<String> {
+) -> FinishSteps {
     // Whether a Finalizer merges it is up to the Main Machine, and does not matter here.
     let at_hub = options.hub_base.as_ref().map(|base| format!("hub/{base}"));
     let finish = Finish {
@@ -2505,12 +2502,16 @@ pub(super) fn finish_steps(
 }
 
 /// The `{definition_of_done}` section: a heading plus checklist, or empty
-/// when no DoD is configured.
-fn dod_brief_section(dod: &[DodItem], language: &AgentLanguage) -> String {
+/// when no DoD is configured. The checklist has the commands only if the agent runs them itself,
+/// and not with the `has_item_check` of [`FinishSteps`].
+fn dod_brief_section(dod: &[DodItem], has_item_check: bool, language: &AgentLanguage) -> String {
     if dod.is_empty() {
         return String::new();
     }
-    let checklist = crate::domain::dod::checklist(dod, language.is_chinese());
+    let checklist = match has_item_check {
+        true => crate::domain::dod::checklist_for_item_check(dod, language.is_chinese()),
+        false => crate::domain::dod::checklist(dod, language.is_chinese()),
+    };
     if language.is_chinese() {
         format!("完成定义（报告完成前每一项都必须满足）：\n{checklist}\n")
     } else {
@@ -2526,7 +2527,7 @@ fn build_prompt_with_dod(
     board_slug: &str,
     repo_root: &str,
     template: &str,
-    finish_steps: &[String],
+    finish: &FinishSteps,
     language: &AgentLanguage,
     dod: &[DodItem],
     earlier_work: &str,
@@ -2543,6 +2544,7 @@ fn build_prompt_with_dod(
         .map(|points| points.to_string())
         .unwrap_or_else(|| none.to_string());
     let report = report_instructions(&own_command(), board_slug, &item.key, language);
+    let dod_section = dod_brief_section(dod, finish.has_item_check, language);
     let values = [
         ("key", item.key.clone()),
         ("title", item.title.clone()),
@@ -2558,10 +2560,10 @@ fn build_prompt_with_dod(
             "acceptance",
             item.acceptance.clone().unwrap_or_else(|| none.to_string()),
         ),
-        ("commit_instructions", finish_steps.concat()),
+        ("commit_instructions", finish.steps.concat()),
         ("earlier_work", earlier_work.to_string()),
         ("rework_reasons", rework_section.to_string()),
-        ("definition_of_done", dod_brief_section(dod, language)),
+        ("definition_of_done", dod_section.clone()),
         ("steps_instructions", report_steps.to_string()),
         ("report_instructions", report.clone()),
     ];
@@ -2576,7 +2578,6 @@ fn build_prompt_with_dod(
     }
     // Like the commit step, the DoD is part of the contract: a custom brief
     // that omits the placeholder still carries it.
-    let dod_section = dod_brief_section(dod, language);
     if !dod_section.is_empty() && !prompt.contains(dod_section.trim_end()) {
         prompt.push('\n');
         prompt.push_str(&dod_section);
@@ -2586,7 +2587,7 @@ fn build_prompt_with_dod(
     // without the others its checks run twice. The check is on the expanded
     // prompt so placing the placeholder (or writing the exact instruction)
     // never duplicates one.
-    let left_out = finish_steps.iter().filter(|step| !prompt.contains(*step));
+    let left_out = finish.steps.iter().filter(|step| !prompt.contains(*step));
     let left_out: String = left_out.map(String::as_str).collect();
     if !left_out.is_empty() {
         prompt.push_str(if language.is_chinese() {
@@ -2680,6 +2681,7 @@ mod tests {
     use crate::config::TEST_HERDR_BIN;
     use crate::domain::{Item, ItemKind, ReworkBy};
     use crate::service::bundle::tests::identify;
+    use crate::service::finish_steps::tests::assert_said_once;
     use crate::test_fake::write_fake;
 
     fn item() -> Item {
@@ -2862,23 +2864,104 @@ mod tests {
             };
             let steps = |mode| finish_steps(&board(), &item(), mode, Some("main"), None, &options);
             let worktree = steps(WorkspaceMode::Worktree);
-            assert_eq!(worktree.len(), 4);
-            let written_out = format!("Do {{key}}.\n{}", worktree[1]);
-            let built_in = default_prompt_template(&language);
+            assert_eq!(worktree.steps.len(), 4);
+            let written_out = format!("Do {{key}}.\n{}", worktree.steps[1]);
+            let built_in = default_prompt_template(&language, &worktree);
             let placed = "Do {key}.\n{commit_instructions}";
-            for template in [built_in, placed, "Do {key}.", &written_out] {
-                let brief = |steps: &[String]| {
+            for template in [&built_in, placed, "Do {key}.", &written_out] {
+                let brief = |steps: &FinishSteps| {
                     let (item, dod) = (item(), &options.dod);
                     build_prompt_with_dod(
                         &item, "demo", "/repo", template, steps, &language, dod, "", "", "",
                     )
                 };
                 let prompt = brief(&worktree);
-                for step in &worktree {
+                for step in &worktree.steps {
                     assert_eq!(prompt.matches(step).count(), 1, "{step} in {prompt}");
                 }
                 let shared = brief(&steps(WorkspaceMode::Shared));
                 assert!(!shared.contains("item check"), "{shared}");
+            }
+        }
+    }
+
+    /// Where `item check` runs the checks, their commands are of no use to the agent, and it has
+    /// been told already what to test.
+    #[test]
+    fn a_brief_has_the_commands_and_the_rules_about_tests_only_where_they_are_needed() {
+        let rework = Rework {
+            at: "2026-12-20T10:00:00Z".to_string(),
+            by: ReworkBy::AutomaticReview,
+            reason: "a conflict".to_string(),
+            kind: None,
+            agent_kind: None,
+        };
+        let entry = |text: &str, check: Option<&str>| DodItem {
+            text: text.to_string(),
+            check: check.map(str::to_string),
+        };
+        for (language, by_item_check, by_hand) in [
+            (
+                AgentLanguage::English,
+                "- [ ] all green (checked by `item check`)\n- [ ] docs\n",
+                "- [ ] all green (verified by `make test`)\n- [ ] docs\n",
+            ),
+            (
+                AgentLanguage::Chinese,
+                "- [ ] all green（由 `item check` 校验）\n- [ ] docs\n",
+                "- [ ] all green（校验命令：`make test`）\n- [ ] docs\n",
+            ),
+        ] {
+            let brief = |mode, check, unmerged_base: Option<&str>, custom: Option<&str>| {
+                let options = StartOptions {
+                    language: language.clone(),
+                    dod: vec![entry("all green", check), entry("docs", None)],
+                    finalizer: true,
+                    ..StartOptions::default()
+                };
+                let (board, item) = (board(), item());
+                let base = Some("main");
+                let finish = finish_steps(&board, &item, mode, base, unmerged_base, &options);
+                let reworks = match unmerged_base {
+                    Some(_) => std::slice::from_ref(&rework),
+                    None => &[],
+                };
+                let checked = finish.has_item_check;
+                let reworks = rework_brief_section(reworks, unmerged_base, checked, &language);
+                let built_in = default_prompt_template(&language, &finish);
+                let (template, dod) = (custom.unwrap_or(&built_in), &options.dod);
+                build_prompt_with_dod(
+                    &item, "demo", "/repo", template, &finish, &language, dod, "", &reworks, "",
+                )
+            };
+            let check = Some("make test");
+            for unmerged_base in [None, Some("main")] {
+                let worktree = brief(WorkspaceMode::Worktree, check, unmerged_base, None);
+                assert!(worktree.contains(by_item_check), "{worktree}");
+                assert!(!worktree.contains("make test"), "{worktree}");
+                assert_said_once(&worktree, true);
+                let merges = worktree.matches("`git merge main`").count();
+                assert_eq!(merges, 1, "{worktree}");
+
+                let unchecked = brief(WorkspaceMode::Worktree, None, unmerged_base, None);
+                assert!(unchecked.contains("- [ ] all green\n"), "{unchecked}");
+                assert_said_once(&unchecked, false);
+            }
+            for mode in [WorkspaceMode::Shared, WorkspaceMode::PerItem] {
+                let own = brief(mode, check, None, None);
+                assert!(own.contains(by_hand), "{own}");
+                assert_said_once(&own, false);
+            }
+
+            // A custom brief gets the same list, and nothing about tests that it has left out.
+            let custom = Some("Do {key}.");
+            let worktree = brief(WorkspaceMode::Worktree, check, None, custom);
+            assert_eq!(worktree.matches(by_item_check).count(), 1, "{worktree}");
+            assert_said_once(&worktree, true);
+            let shared = brief(WorkspaceMode::Shared, check, None, custom);
+            assert_eq!(shared.matches(by_hand).count(), 1, "{shared}");
+            for asked in ["relevant tests", "运行相关测试"] {
+                assert!(!shared.contains(asked), "{shared}");
             }
         }
     }
@@ -2902,11 +2985,11 @@ mod tests {
                     let (board, item, mode) = (board(), item(), WorkspaceMode::Worktree);
                     finish_steps(&board, &item, mode, Some("main"), unmerged_base, &options)
                 };
-                let mut usual = steps(None);
+                let mut usual = steps(None).steps;
                 let merge = usual.remove(2);
                 assert!(merge.contains(&format!("`git merge {base}`")), "{merge}");
                 assert!(usual[2].contains(&format!("`{base}`")), "{usual:?}");
-                assert_eq!(steps(Some(base)), usual);
+                assert_eq!(steps(Some(base)).steps, usual);
             }
         }
     }
@@ -2946,9 +3029,9 @@ mod tests {
             (AgentLanguage::English, "\nSteps:\n"),
             (AgentLanguage::Chinese, "\n步骤：\n"),
         ] {
-            let built_in = default_prompt_template(&language);
+            let built_in = default_prompt_template(&language, &FinishSteps::default());
             for (template, appended) in [
-                (built_in, false),
+                (built_in.as_str(), false),
                 ("Do {key}.\n{steps_instructions}Thanks.", false),
                 ("Do {key}.", true),
             ] {
@@ -2964,7 +3047,7 @@ mod tests {
                         "demo",
                         "/repo",
                         template,
-                        &[],
+                        &FinishSteps::default(),
                         &language,
                         &[],
                         "",
@@ -3552,7 +3635,7 @@ mod tests {
                 "demo",
                 "/repo",
                 template,
-                &[],
+                &FinishSteps::default(),
                 language,
                 &[],
                 section,
@@ -3572,10 +3655,10 @@ mod tests {
                 "已有的进度：之前的 Agent 在这台电脑上已经做过一部分。",
             ),
         ] {
-            let built_in = default_prompt_template(&language);
+            let built_in = default_prompt_template(&language, &FinishSteps::default());
             for (from, opening) in [(Some("mini"), there), (None, here)] {
                 let section = EarlierWork::for_brief(from).brief_section("main", &language);
-                for template in [built_in, "Do {key}", "{earlier_work}\nDo {key}"] {
+                for template in [&built_in, "Do {key}", "{earlier_work}\nDo {key}"] {
                     let prompt = brief(template, &language, &section);
                     for part in [opening, "`git log main..HEAD`", "`git diff HEAD`"] {
                         assert_eq!(prompt.matches(part).count(), 1, "{part}: {prompt}");
@@ -3585,7 +3668,7 @@ mod tests {
             // Without any, the brief has nothing instead of it, not even an empty line.
             let without = built_in.replace("{earlier_work}", "");
             assert_eq!(
-                brief(built_in, &language, ""),
+                brief(&built_in, &language, ""),
                 brief(&without, &language, "")
             );
         }
@@ -3611,11 +3694,11 @@ mod tests {
                 "demo",
                 "/repo",
                 template,
-                &[],
+                &FinishSteps::default(),
                 language,
                 &[],
                 "",
-                &rework_brief_section(reworks, None, language),
+                &rework_brief_section(reworks, None, false, language),
                 "",
             )
         };
@@ -3633,14 +3716,14 @@ mod tests {
                 "\n2. 2026-12-20T10:00:00Z，由自动审核（Automatic Review）退回：\nstill {key}\n",
             ),
         ] {
-            let built_in = default_prompt_template(&language);
-            for template in [built_in, "Do {key}", "{rework_reasons}\nDo {key}"] {
+            let built_in = default_prompt_template(&language, &FinishSteps::default());
+            for template in [&built_in, "Do {key}", "{rework_reasons}\nDo {key}"] {
                 let prompt = brief(template, &language, &reworks);
                 for part in [count, human, automatic] {
                     assert_eq!(prompt.matches(part).count(), 1, "{part}: {prompt}");
                 }
             }
-            let first_time = brief(built_in, &language, &[]);
+            let first_time = brief(&built_in, &language, &[]);
             assert!(!first_time.contains("Rework"), "{first_time}");
             assert!(!first_time.contains("24h.\n\n\n"), "{first_time}");
         }

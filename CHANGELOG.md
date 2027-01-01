@@ -77,12 +77,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A column of the board can be expanded with `z`, or by a double click anywhere in it, also on
   a card: the board then shows only it and its two neighbours, which keep the width of a
   column, while it takes the rest, and the line above the columns names the hidden columns with
-  their item counts. `h`/`l` and the arrow keys move to the next column and expand it, and so
-  does a click anywhere in another column; the wheel never changes the widths. Two taps of a
-  finger that are a few cells apart count as a double click there. `Esc` restores all columns
-  after the marks and the filter, and `y`, the filter or an item that changes status expands
-  the column of the card it selects. The expanded column belongs to the open board and is not
-  saved; `[keys] toggle_expand = "..."` changes the key.
+  their item counts. In the expanded column a double click on a card opens the details of the
+  card, while one on its title, frame or blank part restores all columns. While another column
+  is expanded, a double click on a card expands that column instead without opening the
+  details; while a filter is typed, only the double click that opens the details ends the
+  input, keeping the filter. `h`/`l` and the arrow keys move to the next column and expand it,
+  and so does a click anywhere in another column; the wheel never changes the widths. Two taps
+  of a finger that are a few cells apart count as a double click there. `Esc` restores all
+  columns after the marks and the filter, and `y`, the filter or an item that changes status
+  expands the column of the card it selects. The expanded column belongs to the open board and
+  is not saved; `[keys] toggle_expand = "..."` changes the key.
 - The cards of an expanded column show more: the title is not cut and what a narrow column
   shortens or leaves out is written in full. Beyond the ordinary lines, at most three more
   show the beginning of the description, the labels and the items it waits for in Backlog,
@@ -698,6 +702,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   longer asks for a final message that nobody reads, and the brief of a Finalizer says what
   `finish` does as it is for the item: whether it merges, and what happens if the item is prepared
   ahead.
+- The task brief and the Rework message say each rule once. In `worktree` mode the Definition of
+  Done in the brief no longer has the check commands, but marks the entries that `item check`
+  checks; in `shared` and `per-item` mode, where the agent runs them itself, they are still
+  there. What to do after a failed check, to report right away once all have passed, and which
+  tests to run are no longer repeated. The brief no longer says that a human will accept the
+  item, which is wrong with `review.auto_done`. Custom briefs still get the parts that they
+  leave out.
 - `item check KEY` stops at the first check that fails, also on a timeout or when it cannot
   run, instead of running the rest, unless `--all` is given. The output names the checks that
   did not run and the one that stopped them, and gives the `--all` command. A check that did

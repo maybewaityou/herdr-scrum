@@ -23,6 +23,7 @@ use super::badges::item_workspace_mode;
 use super::completion::report_instructions;
 use super::dod::work_commit;
 use super::finalize::own_command;
+use super::finish_steps::FinishSteps;
 use super::moves::{
     MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
 };
@@ -247,7 +248,7 @@ fn tell_linked_agent(
         &board.slug,
         rework,
         &report_steps,
-        &steps.concat(),
+        &steps,
         &options.language,
     );
     let herdr = Herdr::new();
@@ -446,17 +447,33 @@ pub(super) fn finalize_failure(
 ///
 /// It holds whether or not the Finalizer has undone its merge, and with new commits
 /// on the Base Branch since. It takes the place of the merge at the end of the work, see
-/// [`Finish`](super::finish_steps::Finish).
-fn merge_first(base: &str, language: &AgentLanguage) -> String {
-    if language.is_chinese() {
+/// [`Finish`](super::finish_steps::Finish). With `has_item_check`, the steps there say what to
+/// test and that there is no second merge.
+fn merge_first(base: &str, has_item_check: bool, language: &AgentLanguage) -> String {
+    let zh = language.is_chinese();
+    let (and_test, only_once) = match (has_item_check, zh) {
+        (true, _) => ("", String::new()),
+        (false, true) => (
+            "并运行测试",
+            format!("报告前只合并这一次，不用再追 `{base}` 之后的新提交；"),
+        ),
+        (false, false) => (
+            " run the tests on it,",
+            format!(
+                "Merge `{base}` only this once before you report, and do not follow what is new \
+                 there later. "
+            ),
+        ),
+    };
+    if zh {
         format!(
             "\
 - 先在工作项的检出目录里运行 `git merge {base}`，把基础分支合入工作项的分支。\
 不管分支上有没有合并失败时留下的合并提交都要运行：`{base}` 可能又有了新提交。\
 如果 Git 说还有没完成的合并，先完成它，或者用 `git merge --abort` 撤销后重来。\n\
 - 有冲突时，保留双方改动的意图。不要变基，也不要改写已有的提交：它们审核过。\n\
-- 然后在合并后的代码上解决上面的问题并运行测试，把合并和修改都提交。\n\
-- 报告前只合并这一次，不用再追 `{base}` 之后的新提交；接下来按其余的步骤做。\n"
+- 然后在合并后的代码上解决上面的问题{and_test}，把合并和修改都提交。\n\
+- {only_once}接下来按其余的步骤做。\n"
         )
     } else {
         format!(
@@ -467,51 +484,45 @@ have new commits. If Git says that a merge is unfinished, conclude it, or undo i
 `git merge --abort` and merge again.\n\
 - Resolve conflicts so that both sides keep doing what they were meant to. Do not rebase or \
 rewrite the commits that are there: they were reviewed.\n\
-- Then solve the problem above in the merged code, run the tests on it, and commit both the \
-merge and your changes.\n\
-- Merge `{base}` only this once before you report, and do not follow what is new there later. Go \
-on with the other steps.\n"
+- Then solve the problem above in the merged code,{and_test} and commit both the merge and your \
+changes.\n\
+- {only_once}Go on with the other steps.\n"
         )
     }
 }
 
 /// What an agent that is still running is told. It knows the item, so this is
-/// much shorter than a brief. `report_steps` is what [`steps_instructions`] says, and
-/// `finish_steps` are those of [`Finish`](super::finish_steps::Finish).
+/// much shorter than a brief. `report_steps` is what [`steps_instructions`] says.
 fn message(
     item: &Item,
     board_slug: &str,
     rework: NewRework<'_>,
     report_steps: &str,
-    finish_steps: &str,
+    finish: &FinishSteps,
     language: &AgentLanguage,
 ) -> String {
     let Item { key, title, .. } = item;
     let reason = rework.reason;
     let zh = language.is_chinese();
-    let (outcome, first, acceptance) = match rework.unmerged_base {
+    let first = rework.unmerged_base.map_or_else(String::new, |base| {
+        merge_first(base, finish.has_item_check, language)
+    });
+    // Who accepts any other item is up to the settings of the board.
+    let (outcome, acceptance) = match rework.unmerged_base {
         Some(base) if zh => (
             format!("审核通过并已接受，但合并到 `{base}` 失败"),
-            merge_first(base, language),
-            "报告完工后，它会照常重新检查、审核，然后自动接受和合并。",
+            "；报告完工后，它会照常重新检查、审核，然后自动接受和合并",
         ),
         Some(base) => (
             format!("was approved and accepted, but its merge into `{base}` failed. It"),
-            merge_first(base, language),
-            "once you have reported it, it is checked and reviewed again, and then accepted and \
-             merged automatically.",
+            "; once you have reported it, it is checked and reviewed again, and then accepted and \
+             merged automatically",
         ),
-        None if zh => (
-            "没有被接受".to_string(),
-            String::new(),
-            "由人工审核并接受。",
-        ),
-        None => (
-            "was not accepted and".to_string(),
-            String::new(),
-            "a human will review and accept it.",
-        ),
+        None if zh => ("没有被接受".to_string(), ""),
+        None => ("was not accepted and".to_string(), ""),
     };
+    let run_tests = finish.run_tests(language);
+    let finish_steps = finish.steps.concat();
     let scrum = own_command();
     let report = report_instructions(&scrum, board_slug, key, language);
     let mut message = if language.is_chinese() {
@@ -523,8 +534,7 @@ fn message(
 - 在已有工作的基础上继续，逐条解决上面的问题。\n\
 {report_steps}\
 - 需要重看工作项、验收标准和历史时，运行 `{scrum} --board {board_slug} item show {key}`。\n\
-- 运行相关测试。\n\
-{finish_steps}- 不要自行把工作项标记为完成；{acceptance}\n\
+{run_tests}{finish_steps}- 不要自行把工作项标记为完成{acceptance}。\n\
 {report}"
         )
     } else {
@@ -536,8 +546,7 @@ Instructions:\n\
 - Continue from the work that is already there, and address every point above.\n\
 {report_steps}\
 - To see the item, its acceptance criteria and its history again, run `{scrum} --board {board_slug} item show {key}`.\n\
-- Run the relevant tests.\n\
-{finish_steps}- Do not mark the item done yourself; {acceptance}\n\
+{run_tests}{finish_steps}- Do not mark the item done yourself{acceptance}.\n\
 {report}"
         )
     };
@@ -550,10 +559,11 @@ Instructions:\n\
 
 /// The `{rework_reasons}` section of a task brief; empty for an item that never
 /// came back from Review. The last Rework is why the agent starts, with the
-/// `unmerged_base` of [`NewRework`].
+/// `unmerged_base` of [`NewRework`] and the `has_item_check` of [`FinishSteps`].
 pub(super) fn brief_section(
     reworks: &[Rework],
     unmerged_base: Option<&str>,
+    has_item_check: bool,
     language: &AgentLanguage,
 ) -> String {
     if reworks.is_empty() {
@@ -595,7 +605,7 @@ pub(super) fn brief_section(
                  again, and then accepted and merged automatically. Therefore:\n"
             )
         });
-        section.push_str(&merge_first(base, language));
+        section.push_str(&merge_first(base, has_item_check, language));
         section.push('\n');
     }
     section
@@ -659,8 +669,10 @@ fn push_reasons(section: &mut String, reworks: &[Rework], zh: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::DodItem;
     use crate::domain::{EntryVerdict, ItemKind, NewItem, ReviewVerdict};
     use crate::service::finish_steps::Finish;
+    use crate::service::finish_steps::tests::assert_said_once;
     use crate::store::{EntryVerdicts, NewFinalize, NewReview};
 
     struct Demo {
@@ -759,16 +771,14 @@ mod tests {
     }
 
     /// The end of the work in this `mode`, without any checks.
-    fn steps(mode: WorkspaceMode, language: &AgentLanguage) -> String {
+    fn steps(mode: WorkspaceMode, language: &AgentLanguage) -> FinishSteps {
         let finish = Finish {
             mode,
             dod: &[],
             merged_into: Some("main"),
             is_merged_first: false,
         };
-        finish
-            .steps("herdr-scrum", "demo", "S-1", language)
-            .concat()
+        finish.steps("herdr-scrum", "demo", "S-1", language)
     }
 
     fn verdict(text: &str, met: bool, note: Option<&str>) -> EntryVerdict {
@@ -1014,6 +1024,62 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_message_says_every_rule_once() {
+        let item = Demo::in_review().item;
+        let dod = [DodItem {
+            text: "all green".to_string(),
+            check: Some("make test".to_string()),
+        }];
+        for (language, never_again) in [
+            (
+                AgentLanguage::English,
+                [
+                    "Merge `main` only this once before you report",
+                    "Do not merge `main` a second time",
+                ],
+            ),
+            (
+                AgentLanguage::Chinese,
+                ["报告前只合并这一次", "不用第二次合并 `main`"],
+            ),
+        ] {
+            for (mode, dod, unmerged_base) in [
+                (WorkspaceMode::Worktree, &dod[..], None),
+                (WorkspaceMode::Worktree, &dod[..], Some("main")),
+                (WorkspaceMode::Worktree, &[], None),
+                (WorkspaceMode::Worktree, &[], Some("main")),
+                (WorkspaceMode::Shared, &dod[..], None),
+            ] {
+                let finish = Finish {
+                    mode,
+                    dod,
+                    merged_into: Some("main"),
+                    is_merged_first: unmerged_base.is_some(),
+                };
+                let finish = finish.steps("herdr-scrum", "demo", "S-1", &language);
+                let rework = NewRework {
+                    by: ReworkBy::Human,
+                    reason: "no docs",
+                    commit: None,
+                    unmerged_base,
+                    kind: None,
+                    agent_kind: None,
+                };
+                let told = message(&item, "demo", rework, "", &finish, &language);
+                let is_checked = mode == WorkspaceMode::Worktree && !dod.is_empty();
+                assert_said_once(&told, is_checked);
+                let merges = is_checked || unmerged_base.is_some();
+                let times = told.matches("`git merge main`").count();
+                assert_eq!(times, usize::from(merges), "{told}");
+                // It is said where the agent reads about the checks, or else with the merge.
+                let said = never_again.map(|rule| told.matches(rule).count());
+                let expected = [merges && !is_checked, is_checked].map(usize::from);
+                assert_eq!(said, expected, "{told}");
+            }
+        }
+    }
+
     /// Whether the agent is still there or a new one has to start.
     #[test]
     fn an_item_that_could_not_be_merged_begins_with_the_base_branch() {
@@ -1058,7 +1124,7 @@ mod tests {
         ] {
             let steps = steps(WorkspaceMode::Worktree, &language);
             let told = message(&item, "demo", rework, "", &steps, &language);
-            let brief = brief_section(slice::from_ref(&recorded), Some("main"), &language);
+            let brief = brief_section(slice::from_ref(&recorded), Some("main"), false, &language);
             for text in [&told, &brief] {
                 let merge = text.find("`git merge main`").expect("the first step");
                 assert!(text.find(reason).expect("the reason") < merge, "{text}");
@@ -1069,7 +1135,7 @@ mod tests {
             assert!(!told.contains("a human will review"), "{told}");
             assert!(!told.contains("由人工审核"), "{told}");
 
-            let other = brief_section(slice::from_ref(&recorded), None, &language);
+            let other = brief_section(slice::from_ref(&recorded), None, false, &language);
             assert!(!other.contains("git merge"), "{other}");
         }
     }

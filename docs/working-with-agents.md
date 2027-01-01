@@ -438,8 +438,9 @@ The steps before the report are to commit the work and, if the Definition of Don
 entry with a `check`, to get by with one full run of the checks per item: the agent runs
 only the tests of its changes while it works, commits, merges the [Base Branch](#base-branch)
 once if a [Finalizer](review-and-merge.md#accept-and-merge) is set, runs [`item
-check`](review-and-merge.md#item-check) once, and reports as soon as that has passed. A Rework
-message has the same steps.
+check`](review-and-merge.md#item-check) once, and reports as soon as that has passed. Without such
+an entry, and in `shared` and `per-item` mode, the built-in template only asks for the relevant
+tests. A Rework message says the same.
 
 <a id="merge-once"></a>The Base Branch often has new commits again by the time the checks have
 passed. The agent does not merge and check a second time because of them: that would repeat all
