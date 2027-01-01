@@ -1225,7 +1225,7 @@ pub(super) fn git_once_unlocked(checkout: &Path, args: &[&str]) -> anyhow::Resul
 }
 
 /// The checkout that is on `branch`, be it the main one or a linked worktree.
-fn checkout_on(repo: &Path, branch: &str) -> anyhow::Result<Option<PathBuf>> {
+pub(super) fn checkout_on(repo: &Path, branch: &str) -> anyhow::Result<Option<PathBuf>> {
     let listing = git(repo, &["worktree", "list", "--porcelain"])?;
     let on_branch = format!("branch refs/heads/{branch}");
     Ok(String::from_utf8_lossy(&listing)

@@ -35,6 +35,10 @@ pub const CHECKED_COMMIT_WITH_FAILURES_NOT_RUN: &str =
 /// The same when no check failed, but some did not run.
 pub const CHECKED_NOT_RUN: &str = "{}/{} DoD checks passed; not run: {}";
 pub const CHECKED_COMMIT_NOT_RUN: &str = "{}/{} DoD checks passed on {}; not run: {}";
+/// Who has pushed the work, the branch of the remote, and the commit that this is at.
+pub const PUSHED: &str = "{} pushed it to {} at {}";
+/// The same if the command came from an agent that works for a board: whose agent that was.
+pub const PUSHED_BY_AGENT: &str = "an agent of {} pushed it to {} at {}";
 pub const QUEUED: &str = "{} ahead";
 pub const UNQUEUED: &str = "taken out of the Merge Queue";
 pub const UNQUEUED_BY_HUMAN: &str = "a human went on with it before its turn";
@@ -286,6 +290,7 @@ impl EventKind {
                 ItemFinalize::CHECKED_OUT_BY_OTHERS,
                 ItemFinalize::REPOSITORY_AWAY,
             ],
+            Self::Pushed => vec![PUSHED_BY_AGENT, PUSHED],
             Self::DodChecked => vec![
                 CHECKED_COMMIT_WITH_FAILURES_NOT_RUN,
                 CHECKED_COMMIT_WITH_FAILURES,

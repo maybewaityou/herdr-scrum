@@ -62,6 +62,7 @@ herdr-scrum item move S-1 ready
 herdr-scrum item start S-1 --agent claude
 herdr-scrum item show S-1
 herdr-scrum item move S-1 done
+herdr-scrum push                    # what is merged, after one confirmation
 herdr-scrum sprint start --name sprint-1 --days 14 --goal "ship M1"
 herdr-scrum standup
 herdr-scrum doctor                  # is everything set up?
@@ -76,7 +77,7 @@ herdr-scrum doctor                  # is everything set up?
 | [Sprints](docs/sprints.md) | [planner](docs/sprints.md#sprint-planner), goals, Definition of Ready, Sprint Review and Retrospective |
 | [Reports](docs/reports.md) | standup, burndown, cumulative flow, velocity, Impediments |
 | [Working with agents](docs/working-with-agents.md) | starting them, [workspace modes](docs/working-with-agents.md#workspace-modes), worktree setup, task brief, messages, [Agent Skill](docs/working-with-agents.md#agent-skill) |
-| [Review and merge](docs/review-and-merge.md) | seeing the changes, [Definition of Done](docs/review-and-merge.md#definition-of-done), review, Rework, merge, [doing it without you](docs/review-and-merge.md#automatic-review) |
+| [Review and merge](docs/review-and-merge.md) | seeing the changes, [Definition of Done](docs/review-and-merge.md#definition-of-done), review, Rework, merge, [doing it without you](docs/review-and-merge.md#automatic-review), [pushing](docs/review-and-merge.md#push-what-is-merged) |
 | [Several machines](docs/machines.md) | [supported systems](docs/machines.md#supported-systems), connecting your computers, which are online, [sharing a board](docs/machines.md#share-a-board), [opening it on another machine](docs/machines.md#open-a-board-on-another-machine), [the latest commits on each](docs/machines.md#the-base-branch-on-every-machine), [what to do when it fails](docs/machines.md#when-something-is-wrong) |
 | [Facilitator and notifications](docs/facilitator-and-notifications.md) | reminders, [what you are told](docs/facilitator-and-notifications.md#notifications), [background timer](docs/facilitator-and-notifications.md#background-timer) |
 | [Configuration](docs/configuration.md) | [every setting](docs/configuration.md#all-settings), settings for one board, theme, language, keys |

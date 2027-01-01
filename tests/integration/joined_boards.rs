@@ -381,6 +381,8 @@ const CHANGES: &[&str] = &[
     "retro add-action better",
     "follow-up file 1",
     "follow-up dismiss 1",
+    "push",
+    "push --dry-run",
     "sync",
     "badges",
     "import github --repo a/b",

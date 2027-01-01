@@ -150,6 +150,7 @@ as `watch install`.
 | `sprint review` without `--print` | `sprint review --print --json` only reads the Increment |
 | `retro write` | `retro write --draft --json` only prints a draft, which you may do. They edit it and choose which actions enter the Product Backlog |
 | `follow-up file`, `follow-up dismiss` | `follow-up list --json` shows what agents left for later. Do not create an item for one yourself either |
+| `push`, also with `--yes` | sends what is merged to the remote, where others get it. `push --dry-run --json` shows what that would be, which you may always do. Once they have asked for this push, run `push --yes`: you have no terminal to confirm it in. Their confirmation is for one push, not for later ones. If it is refused, report why: do not merge, force or run `git push` instead |
 | `hub away`, `hub back` | only when they say that the machine leaves or is back, see [Send a machine away](#send-a-machine-away) |
 | `hub connect` | a connection code is a key: never write it into an item, a report or a file |
 | `hub invite` | prints such a code: have them run it themselves, because your output is recorded |
@@ -550,7 +551,7 @@ herdr-scrum item start S-20 S-21 S-22 S-23 --queue --json
 These stay with the user, also after they have confirmed the table:
 
 - **Pushing.** The work gets as far as the Base Branch on the main machine. Push nothing
-  until the user asks for it.
+  until the user asks for it, and then with [`push`](#only-when-the-user-asks).
 - **More items.** If something is missing, propose it in a new table. What becomes of the
   follow-ups is up to them as well.
 - **What waits for them**: an item to accept, an agent with a question, a block, a start that
@@ -735,6 +736,7 @@ What the sections above do not mention:
 | Goal | Command |
 |---|---|
 | Standup: what reached Review or Done, what is in progress, what is blocked | `standup --since 24h --json` |
+| What is merged, but not on the remote yet | `push --dry-run --json` |
 | Snapshot of the whole board | `export --format md --out board.md` (or `json`, `csv`, `html`) |
 | Which commit is this build from? | `--version` |
 

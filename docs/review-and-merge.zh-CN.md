@@ -2,7 +2,7 @@
 
 [← README](../README.zh-CN.md) · [English](review-and-merge.md) | **简体中文**
 
-工作项从 Agent 报告完工到 Done 的过程。Agent 用[完工报告](#完工报告completion-report)交付;你[查看改动](#查看改动),也可以请[另一个 Agent 审核](#agent-审核);然后[接受](#接受与合并)它(可以同时合并),或退回[返工](#返工rework)。[自动审核](#自动审核automatic-review)和[自动接受](#自动接受automatic-acceptance)可以替你完成这些步骤。
+工作项从 Agent 报告完工到 Done 的过程。Agent 用[完工报告](#完工报告completion-report)交付;你[查看改动](#查看改动),也可以请[另一个 Agent 审核](#agent-审核);然后[接受](#接受与合并)它(可以同时合并),或退回[返工](#返工rework)。[自动审核](#自动审核automatic-review)和[自动接受](#自动接受automatic-acceptance)可以替你完成这些步骤。已合并的内容留在这台电脑上,直到你[推送](#推送已合并的工作)。
 
 ## 完工报告(Completion Report)
 
@@ -335,7 +335,7 @@ agent = "claude"
 auto_done = false
 ```
 
-这意味着没有人看过的改动也会进入基础分支;理由和代价见 [ADR 0003](adr/0003-an-approval-can-accept-and-merge.md)。推送和启动下一个工作项仍由你来做。`doctor` 会列出哪些看板开启了它。
+这意味着没有人看过的改动也会进入基础分支;理由和代价见 [ADR 0003](adr/0003-an-approval-can-accept-and-merge.md)。[推送](#推送已合并的工作)和启动下一个工作项仍由你来做。`doctor` 会列出哪些看板开启了它。
 
 - 只接受审核过的内容。审核之后有新提交,或检出里有未提交的改动时,工作项留下来等你;收尾 Agent 也只能添加与基础分支的合并提交。`shared` 和 `per-item` 模式下工作项共用一个检出,其他工作项未提交的改动也算在内;`worktree` 模式没有这个问题。新文件也算改动,不管 `status.showUntrackedFiles` 怎么设置。仓库还没有任何提交时,工作项总是留下来等你。在[合并队列](#一次只合并一项)里等候的工作项,轮到时会再检查一次;有变化就留在 Review,并说明原因。
 - 工作项依赖的其他工作项还没有完成时,它也留下来等你。按 `d` 不检查这一点,要不要先接受它由你决定。
@@ -346,6 +346,41 @@ auto_done = false
 - `auto` 关闭时,它对你用 `v` 或 `item review start` 发起的审核生效。
 - 和其他步骤一样,它在 Herdr 标签页里运行。审核者的沙箱访问不到 Herdr 时,由下一次同步打开标签页。
 - 历史(`auto_accepted`)、`item show` 和详情会写明工作项是自动接受的,以及审核通过的是哪个提交。
+
+## 推送已合并的工作
+
+合并后的工作只在这台电脑的基础分支里。看板和 Agent 都不会自己推送,理由见 [ADR 0007](adr/0007-a-human-confirms-every-push.md)。想把它送到 GitHub 或其他远程仓库时,运行:
+
+```bash
+herdr-scrum push             # 显示那边还缺什么,问一次,然后推送
+herdr-scrum push --dry-run   # 只显示
+herdr-scrum push --yes       # 不问
+```
+
+它先问远程仓库分支在哪个提交,再列出那边缺多少个提交、其中包括哪些工作项、推送到哪个远程的哪个分支:
+
+```text
+board: my-repo
+from:  main, at 80fc2be
+to:    main on origin (github.com:me/my-repo.git), at 1a2b3c4 there
+
+5 commits, with the work of 2 items:
+  S-12 Retry failed uploads
+  S-14 Show the order number
+
+Push 5 commits to origin/main? [y/N]
+```
+
+- 推送的正好是它显示的那个提交。你看的时候又合并进来的留在这里,输出的最后会说明还有多少。标签不会一起推送。
+- 绝不强制推送。远程有基础分支没有的提交时,什么都不推送,并给出合并它们的命令;它自己不会去合并。
+- 推送到哪里由 Git 的设置决定:基础分支的 `pushRemote`,或者它的上游分支。都没有设置时,给出设置的命令。
+- 你的 `pre-push` 钩子照常运行。你能看到它的输出,它也可以拒绝推送。
+- 没有终端时(例如在脚本里),只有加上 `--yes` 才推送。Agent 只有在你要求推送时才能运行它。
+- 只能在看板的[主机](machines.zh-CN.md#共享看板)上使用。
+
+你自己动手合并的分支,工作项也会列出来。用 squash 合并的认不出来,但提交数仍然算上。每个工作项的历史会记下谁在什么时候把它推送到哪个分支、哪个提交。脚本可以用 `--json` 得到同样的内容:`pushed` 说明有没有推送,`left` 是这期间又合并进来的。
+
+<a id="push-password"></a>Git 不会问密码,所以这条命令不会一直等一个没有人给的回答。`ssh` 密钥有口令时,先运行 `ssh-add`。`https` 地址请让[凭据助手](https://git-scm.com/docs/gitcredentials)保存密码,或者在终端里运行 `GIT_TERMINAL_PROMPT=1 herdr-scrum push`。你设置过 `GIT_SSH_COMMAND`、`GIT_SSH` 或 `core.sshCommand` 时,就按你的设置来。远程仓库有一分钟的时间回答,推送连同钩子最多 30 分钟。失败时你会看到 Git 的原话;地址里如果有用户名和密码,它们不会显示出来。
 
 ## 遗留事项(Follow-up)
 

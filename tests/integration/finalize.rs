@@ -1500,3 +1500,29 @@ fn the_brief_names_the_command_without_a_path_when_a_link_leads_to_this_build() 
     fs::write(&link, "an older build").expect("older build");
     assert!(finish_command().starts_with(&with_path), "older build");
 }
+
+/// Nothing in Git names the item any more: there is no merge commit, and its branch is deleted.
+#[test]
+fn an_item_that_was_merged_without_a_merge_commit_is_among_what_is_pushed() {
+    let settings = format!("{}merge_args = [\"--ff-only\"]\n", WorktreeItem::CONFIG);
+    let item = WorktreeItem::in_review_with(&settings, |project| {
+        let origin = project.with_file_name("origin.git");
+        let origin = origin.to_str().expect("utf-8");
+        git_run(project, &["init", "-q", "--bare", "-b", "main", origin]);
+        git_run(project, &["remote", "add", "origin", origin]);
+        git_run(project, &["push", "-q", "-u", "origin", "main"]);
+    });
+    item.accept_and_merge();
+    let output = item.finish();
+    assert_eq!(item.status(), "done", "{output:?}");
+    assert!(!item.branch_exists());
+
+    let pushed = item.json(&["push", "--yes", "--json"]);
+    assert_eq!(pushed["commits"], 1);
+    assert_eq!(pushed["items"][0]["key"], "S-1");
+    assert_eq!(pushed["items"][0]["status"], "done");
+    assert_eq!(item.tip("origin/main"), item.tip("main"));
+    let shown = item.json(&["item", "show", "S-1", "--json"]);
+    let last = shown["events"].as_array().and_then(|all| all.last());
+    assert_eq!(last.expect("an event")["kind"], "pushed", "{shown}");
+}

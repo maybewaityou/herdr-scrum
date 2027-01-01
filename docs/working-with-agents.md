@@ -152,8 +152,8 @@ starts each one by the rules [above](#items-that-start-by-themselves).
 - Which machine does an item is your decision. The agent only proposes one, or leaves it to the
   queue if you have [said which machines come first](machines.md#let-the-queue-choose-the-machine).
 - Accepting the items, unless the board has [Automatic
-  Acceptance](review-and-merge.md#automatic-acceptance), adding further ones and pushing stay
-  with you as well.
+  Acceptance](review-and-merge.md#automatic-acceptance), adding further ones and
+  [pushing](review-and-merge.md#push-what-is-merged) stay with you as well.
 - The [skill](../skills/herdr-scrum/SKILL.md#split-requirements-and-queue-all-the-work) says
   how the agent goes about it, and has an example with two machines.
 
