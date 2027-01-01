@@ -652,16 +652,17 @@ mod tests {
             ),
         );
 
-        let (hook, heard) = with_enough_time(|limit| {
+        with_enough_time(|limit| {
             let _ = std::fs::remove_file(&pid);
-            let mut heard = String::new();
+            let mut heard = Vec::new();
             let command = remote.command(&["push", "origin", "main"]);
-            let ended = remote.tell(command, limit, &mut |text| heard.push_str(text));
+            let ended = remote.tell(command, limit, &mut |text| heard.push(text.to_string()));
             assert_eq!(ended, Err(Failure::TimeIsUp(limit)));
-            Some((pid_in(&pid)?, heard))
+            assert_gone(pid_in(&pid)?);
+            // A question has no end of the line, and is heard while the hook waits. What the shell
+            // may say about its end comes later, and on its own unless the limit was too short.
+            (heard.first()? == "Really? ").then_some(())
         });
-        assert_gone(hook);
-        assert_eq!(heard, "Really? ", "a question has no end of the line");
         assert_eq!(remote.commit(), Ok(None), "nothing has arrived");
     }
 }
