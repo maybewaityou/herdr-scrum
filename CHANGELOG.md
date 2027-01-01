@@ -69,6 +69,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `boards leave` no longer says that the hub did not answer in time when stopping the agents took
   longer than one request to the hub. After that the hub gets its own time again, and the board
   is left once it answers.
+- `boards join` no longer says that the hub did not answer in time when recording the board here
+  took longer than one request to the hub. After that the hub gets its own time again, and the
+  board is joined once it answers. `hub invite`, `hub revoke` and the other places that ask the
+  hub after local work do the same.
 - A pane of another Herdr session with the id of the agent of a dispatched item counted as that
   agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
   changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only

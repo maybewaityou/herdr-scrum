@@ -378,7 +378,9 @@ pub fn invite(store: &mut Store, name: &str) -> anyhow::Result<Invitation> {
     if known.iter().any(|machine| machine.name == name) {
         return Err(taken());
     }
-    let invited = hub.invite(name).map_err(|error| {
+    // Recording the Machines here may have taken longer than one request to the Hub may. The
+    // invitation gets its own time, because it is made only once.
+    let invited = hub.within(limit()).invite(name).map_err(|error| {
         if error == HubError::MachineNameTaken {
             return taken();
         }
@@ -395,7 +397,7 @@ pub fn invite(store: &mut Store, name: &str) -> anyhow::Result<Invitation> {
         }
     })?;
     // It can be chosen for items from now on. If this fails, that takes a minute longer.
-    let _ = refresh(store, &link, &hub);
+    let _ = refresh(store, &link, &hub.within(limit()));
     let is_local = credentials.url.is_loopback();
     let code = ConnectionCode {
         url: credentials.url,
@@ -433,8 +435,10 @@ pub fn revoke(store: &mut Store, name: &str) -> anyhow::Result<()> {
     guard_nothing_elsewhere(store, &refused, |there| {
         there.dispatch.machine_id == machine.id
     })?;
-    hub.revoke(&machine.id)?;
-    let _ = refresh(store, &link, &hub);
+    // Looking for items at other machines may have taken longer than one request to the Hub
+    // may. The revocation gets its own time.
+    hub.within(limit()).revoke(&machine.id)?;
+    let _ = refresh(store, &link, &hub.within(limit()));
     Ok(())
 }
 
