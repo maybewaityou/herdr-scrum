@@ -209,6 +209,7 @@ herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
 # Velocity, lead time and cycle time
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
+herdr-scrum report flow --sprint sprint-1 --json    # stage times, by machine, merge capacity
 herdr-scrum report aging --hours 48 --stale          # in-flight work sitting too long
 herdr-scrum report impediments --sprint sprint-1     # blocked periods, reasons, durations
 
