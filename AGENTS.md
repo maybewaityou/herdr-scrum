@@ -31,14 +31,9 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --all-targets --locked
 ```
 
-The tests take about 7 minutes of processor time, and several agents share the machine, so the Developer Agent runs all of this once per change, on its last commit:
+The tests take about 7 minutes of processor time, and several agents share the machine, so all of this runs once per change, on its last commit. While you work, run only the tests of what you change, such as `cargo test --locked --test integration all_boards::` or `cargo test --locked --bin herdr-scrum service::dod`.
 
-1. While you work, run only the tests of what you change, such as `cargo test --locked --test integration all_boards::` or `cargo test --locked --bin herdr-scrum service::dod`.
-2. Commit, then `git merge main`, once.
-3. For an item of the board, run `herdr-scrum item check KEY`, which records the result for that commit, so that nobody repeats it. Otherwise run the three commands.
-4. Once everything has passed, report right away. Do not merge and check again, even if `main` has new commits by then: the Finalizer merges the newest `main` and tests the result anyway.
-
-After a failed check, fix it, commit and check again, without another merge. Merge `main` once more in two cases only: the cause is already fixed there, or the item says that it waits for what another item brings.
+For an item of the board, your brief says when to commit, merge `main`, check and report. Without a brief, commit, then run the three commands.
 
 A Finalizer whose merge of `main` brings new commits runs only this, on the merged commit, each command in the way that its brief says, so that the board knows that it waits for them:
 
@@ -55,8 +50,6 @@ The module names are examples. After the merge, `git diff --stat main...HEAD` li
 - those of `tests/integration` with a file that the item adds or changes, or that you changed to resolve a conflict.
 
 Leave a command out if there is no module to name. Do not run all unit tests, the whole integration suite or `item check`: they passed before the report, clippy compiles everything together with the new `main`, and all of them run again before the next item's report and in CI after the push.
-
-CI also builds with Rust 1.89, the minimum version, so use only APIs that exist there.
 
 ## Design rules
 
