@@ -46,15 +46,10 @@ fn a_command_shows_what_has_just_changed_on_the_main_machine() {
     let Machines { mac, mini, .. } = &machines;
     // Nothing on `mini` gets new copies by itself.
     drop(mini_live);
-    // A command waits for the main machine for three seconds and polls the hub meanwhile. At
-    // the pace of a release build it stays below the hub's 600 calls of a minute, however often
-    // it has to be run again; the faster pace of other tests would use them up.
-    let run = |command: &[&str]| {
-        mini.command(command)
-            .env("HERDR_SCRUM_TEST_POLL_MS", "250")
-            .output()
-            .expect("run herdr-scrum")
-    };
+    // A command waits for the main machine for three seconds and polls the hub meanwhile. The
+    // tests poll at the pace of a release build, so however often a command has to be run again,
+    // it stays below the hub's 600 calls of a minute.
+    let run = |command: &[&str]| mini.command(command).output().expect("run herdr-scrum");
     // Have `command` show `shows` right after `change` on the main machine.
     let problem = |change: &[&str], command: &[&str], shows: &str| {
         forget_the_last_question(&machines);

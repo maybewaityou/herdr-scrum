@@ -53,20 +53,21 @@ impl App {
                 return;
             }
         };
-        let mut text = match self.rework_drafts.get(&item.key) {
+        let text = match self.rework_drafts.get(&item.key) {
             Some(draft) if draft.suggestion == suggestion => draft.text.clone(),
             _ => suggestion.clone(),
         };
+        let mut form = ReworkForm::new(item.key, suggestion, text, recipient);
         if let Some(FormDraft::Rework {
             item_key,
             text: saved,
-        }) = self.saved_draft(&drafts::rework_key(&item.key))
-            && item_key == item.key
+        }) = self.saved_draft(&drafts::rework_key(&form.item_key))
+            && item_key == form.item_key
         {
-            text = saved;
+            // `opened_with` stays the text without a draft, so the restored one
+            // is kept until the human changes it back to that.
+            form.text = saved;
         }
-
-        let form = ReworkForm::new(item.key, suggestion, text, recipient);
         self.view.rework_form = Some(form);
         self.long_text_request = None;
         self.view

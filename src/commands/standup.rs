@@ -63,6 +63,12 @@ pub fn run(args: StandupArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn parse_cutoff(value: &str, now: Timestamp) -> anyhow::Result<Timestamp> {
     let value = value.trim();
     if let Ok(timestamp) = value.parse::<Timestamp>() {
+        if timestamp > now {
+            return Err(anyhow!(
+                "invalid --since: {value} is in the future \
+                 (use 24h, 7d, 90m or an RFC3339 time before now)"
+            ));
+        }
         return Ok(timestamp);
     }
 
@@ -72,6 +78,11 @@ fn parse_cutoff(value: &str, now: Timestamp) -> anyhow::Result<Timestamp> {
     };
     let number = &value[..at];
     let amount: i64 = number.parse().map_err(|_| invalid())?;
+    if amount < 0 {
+        return Err(anyhow!(
+            "invalid --since: {value} is negative (use 24h, 7d, 90m or RFC3339)"
+        ));
+    }
     let duration = match unit {
         'm' => SignedDuration::from_mins(amount),
         'h' => SignedDuration::from_hours(amount),

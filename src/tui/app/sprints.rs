@@ -11,7 +11,7 @@ use crate::herdr::Herdr;
 use crate::service::flow::{EndedSprint, close_sprint};
 use crate::service::{
     ScopeChange, ScopeSkip, apply_scope_change, refresh_workspace_summary, release_items,
-    scope_change,
+    scope_change, scope_change_to_backlog,
 };
 use crate::store::SprintEdit;
 use crate::tui::ui::{self, StatusText, status_text};
@@ -365,6 +365,27 @@ impl App {
         }
     }
 
+    /// Carry out a return to the backlog that the human confirmed: compute again
+    /// from the board as it is now, so what was archived, finished or moved out of
+    /// the sprint meanwhile is skipped, and the direction stays to the backlog.
+    pub(super) fn confirm_scope_change(&mut self, sprint: &Sprint, change: &ScopeChange) {
+        let mut keys: Vec<String> = change
+            .items
+            .iter()
+            .map(|item| item.key.clone())
+            .chain(change.skipped.iter().map(|(key, _)| key.clone()))
+            .collect();
+        keys.sort_by_key(|key| (key.len(), key.clone()));
+        let change = match scope_change_to_backlog(&self.store, &self.board, sprint, &keys) {
+            Ok(change) => change,
+            Err(error) => {
+                self.view.error(status_text!("plan: {}", error));
+                return;
+            }
+        };
+        self.apply_scope_change(sprint, &change);
+    }
+
     pub(super) fn apply_scope_change(&mut self, sprint: &Sprint, change: &ScopeChange) {
         if let Err(error) = apply_scope_change(&mut self.store, &self.board, sprint, change) {
             self.view
@@ -454,6 +475,7 @@ fn skip_reasons(change: &ScopeChange) -> StatusText {
             ScopeSkip::AlreadyInSprint => status_text!("already in the sprint ({})", keys),
             ScopeSkip::Finished(status) => status_text!("{} ({})", ui::status_label(status), keys),
             ScopeSkip::Archived => status_text!("archived ({})", keys),
+            ScopeSkip::NotInSprint => status_text!("not in the sprint ({})", keys),
         }
     });
     StatusText::joined(&reasons.collect::<Vec<_>>(), "; ")
@@ -825,6 +847,92 @@ mod tests {
         assert_eq!(planned(&app, sprint), ["S-5"]);
         let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
         assert_eq!(item.status, Status::Ready);
+    }
+
+    #[test]
+    fn returning_marked_items_skips_what_changed_while_the_question_was_open() {
+        for (what, expected) in [
+            ("archived", "archived (S-1)"),
+            ("done", "Done (S-1)"),
+            ("cancelled", "Cancelled (S-1)"),
+        ] {
+            let (mut app, sprint) = board_to_plan();
+            for key in ["S-1", "S-2"] {
+                app.store
+                    .move_item(app.board.id, key, Status::Ready)
+                    .unwrap();
+            }
+            app.store
+                .set_item_sprint(app.board.id, "S-2", Some(sprint))
+                .unwrap();
+            app.reload();
+            mark(&mut app, &["S-1", "S-2"]);
+            press(&mut app, 'P');
+            assert!(app.view.pending_unplan.is_some(), "{what}");
+            let board = app.board.id;
+            match what {
+                "archived" => {
+                    app.store.archive_item(board, "S-1").unwrap();
+                }
+                "done" => {
+                    for status in [Status::InProgress, Status::Review, Status::Done] {
+                        app.store.move_item(board, "S-1", status).unwrap();
+                    }
+                }
+                "cancelled" => {
+                    app.store
+                        .move_item(board, "S-1", Status::Cancelled)
+                        .unwrap();
+                }
+                _ => unreachable!(),
+            }
+            press(&mut app, 'y');
+            assert!(app.view.pending_unplan.is_none(), "{what}");
+            assert_eq!(
+                app.view.status,
+                format!("1 item(s) returned to the backlog · 1 skipped: {expected}").as_str(),
+                "{what}"
+            );
+            let one = app.store.get_item(board, "S-1").unwrap().unwrap();
+            let two = app.store.get_item(board, "S-2").unwrap().unwrap();
+            assert_eq!(
+                one.sprint_id,
+                Some(sprint),
+                "{what}: S-1 stays in the sprint"
+            );
+            assert_eq!(two.sprint_id, None, "{what}: S-2 returns to the backlog");
+            assert_eq!(planned(&app, sprint), ["S-1", "S-5"], "{what}");
+        }
+    }
+
+    #[test]
+    fn returning_marked_items_does_not_join_one_that_left_the_sprint_meanwhile() {
+        let (mut app, sprint) = board_to_plan();
+        for key in ["S-1", "S-2"] {
+            app.store
+                .move_item(app.board.id, key, Status::Ready)
+                .unwrap();
+        }
+        app.store
+            .set_item_sprint(app.board.id, "S-2", Some(sprint))
+            .unwrap();
+        app.reload();
+        mark(&mut app, &["S-1", "S-2"]);
+        press(&mut app, 'P');
+        assert!(app.view.pending_unplan.is_some());
+        app.store
+            .set_item_sprint(app.board.id, "S-1", None)
+            .unwrap();
+        press(&mut app, 'y');
+        let one = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        let two = app.store.get_item(app.board.id, "S-2").unwrap().unwrap();
+        assert_eq!(one.sprint_id, None, "S-1 stays out of the sprint");
+        assert_eq!(two.sprint_id, None, "S-2 returns to the backlog");
+        assert_eq!(planned(&app, sprint), ["S-5"]);
+        assert_eq!(
+            app.view.status,
+            "1 item(s) returned to the backlog · 1 skipped: not in the sprint (S-1)"
+        );
     }
 
     #[test]

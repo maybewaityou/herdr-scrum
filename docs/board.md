@@ -454,7 +454,8 @@ confirmation it answers no and never yes. `[keys] quit` moves all of this to ano
 
 The footer shows the keys that help with the selected item, as `[keys]` binds
 them: `D`, `w`, `v` and `d` in Review, `D`, `f` and `p` once an agent works on it,
-`s` in Ready, and `y` while [items wait for you](#your-turn). In a narrow window the
+`s` in Ready, and `y` while [items wait for you](#your-turn). Where the board has only one
+column, the hint to expand it is left out, because it cannot be expanded. In a narrow window the
 most useful ones stay, and `?` and the quit key (`q` by default) are always there. `?` explains the [marks on the
 cards](#cards) and lists all keys as `[keys]` binds them, in two columns from 116 columns on;
 `no key` stands for an action that has [left its key to another one](configuration.md#keys), or
@@ -550,7 +551,9 @@ because it removes the item from sprint accounting. `P` moves all marked items i
 active sprint, or back to the backlog if they are all in it already. Items that are Done,
 Cancelled, archived or already in the sprint are skipped; the message says how many were
 moved, and how many were skipped and why. As with `A`, items that already entered the flow
-only leave the sprint after a confirmation. `M` assigns all marked items to a
+only leave the sprint after a confirmation. When you confirm, the marked items are looked at
+again: items that were archived, became Done or Cancelled, or left the sprint meanwhile are
+skipped and named in the message; the rest return to the backlog. `M` assigns all marked items to a
 [machine](commands.md#machines), or none if one of them cannot be. `Esc` and `q` clear the marks
 first, then the filter, then an expanded column, then leave a closed sprint view, one at a
 time, and only quit when there is none of these.
@@ -754,7 +757,9 @@ window of its own, keeps its file, and the next edit of the item goes on from th
 of a form that is open in the editor stays in `herdr-scrum-text-….md` in the directory for
 temporary files. What you typed into a built-in form is kept in a draft under `unsaved/` and
 is there again the next time that form opens; submitting the form or discarding it with `Esc`
-removes the draft. The same happens when you quit with `q` or `Ctrl-C`.
+removes the draft. Quitting with `q` or `Ctrl-C` keeps the draft, also when a restored draft is
+left unchanged; if the form is back at the values it would have without a draft, its old draft
+is removed.
 
 When the board is stopped with a SIGTSTP, such as `kill -TSTP PID`, it gives
 the terminal back before it stops: the shell gets a normal terminal with the first screen, not

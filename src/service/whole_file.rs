@@ -34,14 +34,22 @@ pub(super) fn write_whole_file(
     write_whole_file_if(path, contents, permissions, || Ok(true)).map(|_| ())
 }
 
-/// The same if `is_wanted` still says so right before the new file takes its place. Returns
-/// whether it has.
-fn write_whole_file_if(
-    path: &Path,
-    contents: &str,
-    permissions: Option<Permissions>,
-    is_wanted: impl FnOnce() -> io::Result<bool>,
-) -> io::Result<bool> {
+/// Write `contents` to `path` as a whole, but never replace a file that appeared meanwhile.
+/// Returns whether it was written; `false` when `path` exists.
+pub(super) fn write_whole_file_new(path: &Path, contents: &str) -> io::Result<bool> {
+    let mut file = temporary_beside(path)?;
+    file.write_all(contents.as_bytes())?;
+    file.as_file().sync_all()?;
+    match file.persist_noclobber(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error.error),
+    }
+}
+
+/// A temporary file beside `path` that takes its place when it is complete. It is deleted
+/// again if anything fails, or if it is not wanted any more.
+fn temporary_beside(path: &Path) -> io::Result<tempfile::NamedTempFile> {
     let dir = directory_of(path);
     let name = path
         .file_name()
@@ -52,14 +60,24 @@ fn write_whole_file_if(
         |candidate| is_partial_of(candidate, &name),
         ABANDONED_AFTER,
     );
-    // It is deleted again if anything fails from here on, or if it is not wanted any more.
-    let mut file = tempfile::Builder::new()
+    tempfile::Builder::new()
         .prefix(&format!("{name}."))
         .suffix(PARTIAL)
         .rand_bytes(RANDOM_CHARS)
         // Like any other file, and not only for the user.
         .permissions(Permissions::from_mode(0o666))
-        .tempfile_in(dir)?;
+        .tempfile_in(dir)
+}
+
+/// The same if `is_wanted` still says so right before the new file takes its place. Returns
+/// whether it has.
+fn write_whole_file_if(
+    path: &Path,
+    contents: &str,
+    permissions: Option<Permissions>,
+    is_wanted: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
+    let mut file = temporary_beside(path)?;
     if let Some(permissions) = permissions {
         file.as_file().set_permissions(permissions)?;
     }
@@ -142,7 +160,7 @@ pub(super) fn change_file(
 }
 
 /// Where `path` leads to in the end. That file need not be there.
-fn behind_links(path: &Path) -> io::Result<PathBuf> {
+pub(super) fn behind_links(path: &Path) -> io::Result<PathBuf> {
     /// As many as Linux follows.
     const MOST: usize = 40;
 

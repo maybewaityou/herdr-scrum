@@ -2169,7 +2169,7 @@ mod tests {
                 Locale::En,
                 "arrived from mini, on its way into Review",
             ),
-            (None, Locale::Zh, "已从 mini 送到，正在进入审核"),
+            (None, Locale::Zh, "已从 mini 送到，正在进入评审"),
             (Some(problem), Locale::En, problem),
         ] {
             TEST_LOCALE.set(Some(locale));
