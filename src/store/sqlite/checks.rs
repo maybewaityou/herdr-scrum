@@ -320,11 +320,13 @@ impl Store {
         )?)
     }
 
-    /// End a running round with its results.
+    /// End a running round with its results. `not_run` are the checks that did not run because
+    /// an earlier one failed.
     pub fn finish_check(
         &mut self,
         round: &CheckRound,
         results: &[DodCheckResult],
+        not_run: usize,
     ) -> Result<bool, StoreError> {
         let state = if results.iter().all(|result| result.passed) {
             CheckState::Passed
@@ -343,7 +345,7 @@ impl Store {
             ],
         )?;
         if finished == 1 {
-            insert_dod_check(&tx, round.item_id, results)?;
+            insert_dod_check(&tx, round.item_id, results, not_run)?;
         }
         tx.commit()?;
         Ok(finished == 1)
@@ -559,11 +561,17 @@ mod tests {
         assert!(!store.begin_check(round.id).unwrap());
 
         let results = [result("a", true, Some("abc")), result("b", false, None)];
-        assert!(store.finish_check(&round, &results).unwrap());
-        assert!(!store.finish_check(&round, &results).unwrap());
+        assert!(store.finish_check(&round, &results, 0).unwrap());
+        assert!(!store.finish_check(&round, &results, 0).unwrap());
         assert_eq!(state(&store, &item), Some(CheckState::Failed));
         let (_, recorded) = store.latest_dod_check(item.id).unwrap().expect("event");
         assert_eq!(recorded, results);
+        let events = store.events_for_item(item.id).unwrap();
+        assert_eq!(
+            events.last().expect("event").note.as_deref(),
+            Some("1/2 DoD checks passed on abc; failed: b"),
+            "a run in which every check ran reads as before"
+        );
         let passed = store.passed_checks(item.id, "abc").unwrap();
         assert_eq!(passed, results[..1]);
         assert!(store.passed_checks(item.id, "def").unwrap().is_empty());
@@ -583,7 +591,7 @@ mod tests {
         assert_ne!(new, old.id);
 
         assert!(!store.check_is_running(old.id).unwrap());
-        assert!(!store.finish_check(&old, &[]).unwrap(), "too late");
+        assert!(!store.finish_check(&old, &[], 0).unwrap(), "too late");
         assert_eq!(state(&store, &item), Some(CheckState::Pending));
         let unused = store.checks_with_unused_tabs(board.id).unwrap();
         assert_eq!(unused.len(), 1);
@@ -597,7 +605,7 @@ mod tests {
         store.set_check_tab(round.id, "w9", Some("w9:t2")).unwrap();
         store.begin_check(round.id).unwrap();
         let failed = [result("a", false, None)];
-        store.finish_check(&round, &failed).unwrap();
+        store.finish_check(&round, &failed, 0).unwrap();
         assert!(store.checks_with_unused_tabs(board.id).unwrap().is_empty());
 
         store
@@ -629,7 +637,7 @@ mod tests {
             store.begin_check(round.id).unwrap();
             if finished {
                 let passed = [result("a", true, Some("abc"))];
-                store.finish_check(&round, &passed).unwrap();
+                store.finish_check(&round, &passed, 0).unwrap();
             }
             // Its agent has a question in between.
             go(&mut store, Status::Blocked);
@@ -690,7 +698,7 @@ mod tests {
 
         store.begin_check(round.id).unwrap();
         let passed = [result("a", true, None)];
-        store.finish_check(&round, &passed).unwrap();
+        store.finish_check(&round, &passed, 0).unwrap();
         assert!(store.checks_with_unused_tabs(board.id).unwrap().is_empty());
         let shown = &store.current_checks(board.id).unwrap()[&item.id];
         assert_eq!(shown.state, CheckState::Passed);
@@ -766,5 +774,45 @@ mod tests {
         let event = events.last().expect("event");
         assert!(event.is(EventKind::DodCheckInterrupted));
         assert_eq!(event.note.as_deref(), Some("it was stopped"));
+    }
+
+    #[test]
+    fn a_run_that_stopped_says_how_many_checks_did_not_run() {
+        for (results, not_run, note) in [
+            (
+                vec![result("lint clean", false, Some("0123456789"))],
+                3,
+                "0/4 DoD checks passed on 0123456; failed: lint clean; not run: 3",
+            ),
+            (
+                vec![result("lint clean", false, None)],
+                3,
+                "0/4 DoD checks passed; failed: lint clean; not run: 3",
+            ),
+            (
+                vec![result("lint clean", false, Some("0123456789"))],
+                0,
+                "0/1 DoD checks passed on 0123456; failed: lint clean",
+            ),
+            (
+                vec![
+                    result("lint clean", true, Some("0123456789")),
+                    result("tests pass", true, Some("0123456789")),
+                ],
+                0,
+                "2/2 DoD checks passed on 0123456",
+            ),
+        ] {
+            let (mut store, board, item) = in_review();
+            let round = store.request_check(board.id, &item.key, None).unwrap();
+            store.begin_check(round.id).unwrap();
+            assert!(store.finish_check(&round, &results, not_run).unwrap());
+            let events = store.events_for_item(item.id).unwrap();
+            let event = events.last().expect("event");
+            assert!(event.is(EventKind::DodChecked));
+            assert_eq!(event.note.as_deref(), Some(note));
+            let (_, payload) = store.latest_dod_check(item.id).unwrap().expect("event");
+            assert_eq!(payload, results, "the payload holds only what ran");
+        }
     }
 }
