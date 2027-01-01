@@ -326,6 +326,12 @@ fn plan_lines(plan: &PushPlan, width: usize) -> Vec<Line<'static>> {
     let mut lines = vec![question];
     let addresses = plan.addresses.iter();
     lines.extend(addresses.map(|address| Line::from(fill("Address: {}", &[address]))));
+    if let Some(compared) = &plan.compared_with {
+        lines.push(Line::from(fill(
+            "Compared with {} (the first push address)",
+            &[compared],
+        )));
+    }
     let commit = short_commit(&plan.commit);
     if unpushed.commits == 0 {
         lines.push(Line::from(fill("It is at {} there.", &[commit])));

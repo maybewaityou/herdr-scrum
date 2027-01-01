@@ -91,6 +91,32 @@ intends to follow [Semantic Versioning](https://semver.org/).
   had been handed over, so joined machines showed these items as ready to start once another
   machine had room.
 
+- `herdr-scrum push`, and the question before a push on the board, ask a remote's `pushurl` where
+  the branch is instead of the address it fetches from, so the commits listed and pushed are those
+  that the push target lacks. With several push addresses the first is the one compared with, and
+  the output says so; user names and passwords in an address stay hidden.
+- The advice about a missing password after a push failure appears only when Git could not log in.
+  When a `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git
+  says is shown. Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify` to tell,
+  so no hook runs then and the hook of the push keeps the environment that you gave it.
+- Confirming the return of marked items to the backlog now looks at the items again: items
+  that became Done or Cancelled, were archived, or left the sprint while the question was open
+  are skipped and named in the message, and the rest return to the backlog; the direction never
+  turns into joining the sprint.
+- Quitting the board with a built-in form open keeps a draft that was restored and left
+  unchanged, including the prompt and Rework forms; changing it back to the values the form has
+  without a draft removes the old draft. Drafts of other forms stay.
+- If writing the checkout of a Base Branch fails because the disk is full even though the estimate
+  found room, for example because APFS reports about 2% more free room than it gives, `hub follow`
+  notes how much is needed with a margin in `scrum-follow-room` and no longer writes the files
+  again every minute until there is that much. Once there is room it goes on by itself. Failures
+  for other reasons are retried as before.
+- A review that ends while the sync is handling its Reviewer's exit is no longer written down
+  as a Reviewer that exited without a verdict, and the human is not told so after the review
+  was approved.
+- Accepting an item no longer takes Definition of Done checks as passed when the checkout got
+  another commit while they ran. With `enforce = "block"` the item stays in Review; with
+  `warn` it moves on with a warning that says to run the checks again.
 - `retro write` and `sprint review` now write the document as a whole through a temporary file,
   and the document and the items it creates on the board (action items and feedback) change
   together or not at all: if the file cannot be written, the board is left as it was and an
@@ -270,6 +296,17 @@ intends to follow [Semantic Versioning](https://semver.org/).
   commit too.
 - When Git fails to move the Base Branch and is then stuck a second time, the old files are back
   after 2 seconds, as documented. Until now they could wait for Git to end, for more than a minute.
+- On a board with only one column, the footer no longer shows the `z` hint to expand a column,
+  which does nothing there.
+- The line above the columns counts its separators by display width, so the hidden columns and
+  their counts fit whole one column longer before they are shortened.
+- The Chinese board says `恢复全部列` for restoring columns, `清除过滤` for clearing the filter and
+  `收尾 Agent` for the Finalizer in every message and in the Chinese Finalizer brief. The help now
+  says which layers the quit key leaves, and the start queue hint says that the machine it chooses
+  takes new items and can accept the item. Other messages use `这台电脑` for this computer, `评审`
+  for Review, `等待你确认` for Waiting for Approval, `报告了完工` for reporting completion,
+  `匹配过滤条件` for matching the filter, `跳过，直接整理回顾` for skipping to the Retrospective, and
+  `解除阻塞`/`解除关联` in the key help.
 
 ## [0.4.0] - 2027-01-01
 

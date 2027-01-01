@@ -159,13 +159,20 @@ fn not_pushed(why: &NotPushed) -> StatusText {
             branch,
             remote,
             how,
-        } => status_text!(
-            "Nothing has arrived in {} on {}; what Git wrote says why ({}).\n\n{}",
-            branch,
-            remote,
-            how,
-            tr(PASSWORD)
-        ),
+            needs_password,
+        } => {
+            let advice = match needs_password {
+                true => format!("\n\n{}", tr(PASSWORD)),
+                false => String::new(),
+            };
+            status_text!(
+                "Nothing has arrived in {} on {}; what Git wrote says why ({}).{}",
+                branch,
+                remote,
+                how,
+                advice
+            )
+        }
         NotPushed::TookTooLong {
             branch,
             remote,
@@ -1524,5 +1531,26 @@ mod tests {
                 ])
                 .map(|(error, text)| (error, text, text)),
         );
+    }
+
+    #[test]
+    fn the_advice_about_a_password_is_only_there_when_git_could_not_log_in() {
+        let refused = |needs_password| -> anyhow::Error {
+            NotPushed::Refused {
+                branch: "main".to_string(),
+                remote: "origin".to_string(),
+                how: "git ended with exit status: 1".to_string(),
+                needs_password,
+            }
+            .into()
+        };
+        let keymap = Keymap::default();
+        for (needs_password, expected) in [(false, false), (true, true)] {
+            let error = refused(needs_password);
+            let english = explain(&error, &keymap);
+            assert_eq!(english.contains("If a password is missing"), expected);
+            let chinese = in_chinese(|| explain(&error, &keymap));
+            assert_eq!(chinese.contains("如果是缺少密码"), expected);
+        }
     }
 }
