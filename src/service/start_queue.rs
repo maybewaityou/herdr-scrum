@@ -494,6 +494,17 @@ pub fn run_turn(
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     let queued = store.queued_start(&item)?;
     let queued = queued.filter(|queued| queued.id == id && queued.is_starting());
+    if config.settings_unreadable
+        && let Some(queued) = &queued
+    {
+        store.release_start(queued.id)?;
+        let _ = writeln!(
+            out,
+            "{key} is not started: config.toml cannot be read; it stays in the Start Queue and \
+             starts once the file is corrected"
+        );
+        return Ok(());
+    }
     let dispatch = received::current(store, &item)?;
     // What goes wrong is in the history; the transcript is for whoever watches.
     match queued {

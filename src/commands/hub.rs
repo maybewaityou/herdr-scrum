@@ -705,7 +705,13 @@ fn clean_up() -> anyhow::Result<()> {
 }
 
 fn rework(args: &HubReworkArgs) -> anyhow::Result<()> {
-    match received_rework::go_on(&mut open()?, &Config::load(), &args.dispatch)? {
+    let config = Config::load();
+    let outcome = received_rework::go_on(&mut open()?, &config, &args.dispatch)?;
+    if config.settings_unreadable {
+        println!("config.toml cannot be read; the Rework waits until the file is corrected");
+        return Ok(());
+    }
+    match outcome {
         Some(outcome) => println!("{}: {} has the reason", outcome.item.key, outcome.agent),
         None => println!("there is no rework to begin"),
     }

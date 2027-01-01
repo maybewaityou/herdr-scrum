@@ -14,7 +14,9 @@ use rustix::process::{Pid, Signal, kill_process, setsid};
 use serde_json::Value;
 
 use crate::auto_review::succeeded;
-use crate::common::{git, list_agents, wait_until, while_test_runs, with_git, write_script};
+use crate::common::{
+    git, list_agents, wait_until, while_test_runs, with_git, write_config, write_script,
+};
 use crate::merge_queue::{ACCEPT, FINALIZE, Queue, WORKTREE, developer_pane};
 
 const AHEAD: &str = "[boards.demo.finalize]\nprepare_ahead = true\n";
@@ -754,6 +756,48 @@ fn a_finalizer_that_is_gone_prepares_nothing_and_is_not_missed() {
     ahead.turn(2);
     ahead.finish(2);
     assert_eq!(ahead.files("main"), ["work-1", "work-2"]);
+}
+
+/// The tab for S-2 was opened just before `config.toml` became unreadable. It prepares nothing
+/// with the default settings, says why and gives the preparation back; once the file is
+/// readable again, the next sync prepares S-2 ahead.
+#[test]
+fn a_prepare_tab_with_an_unreadable_config_gives_the_preparation_back_until_it_is_fixed() {
+    let ahead = Ahead::new(2, "");
+    ahead.test(1);
+    let command = ahead.queue.board.tab_commands().pop().expect("a tab");
+    let wanted = " item finalize prepare S-2 --id ";
+    assert!(command.contains(wanted), "{command}");
+    assert_eq!(ahead.state(2), "starting");
+
+    let config = ahead.queue.board.temp.path().join("config/config.toml");
+    let saved = fs::read_to_string(&config).expect("config");
+    write_config(&ahead.queue.board.temp.path().join("config"), "broken = [");
+    let transcript = succeeded(ahead.queue.board.run_tab());
+    assert!(
+        transcript.contains("config.toml cannot be read"),
+        "{transcript}"
+    );
+    assert_eq!(
+        ahead.queue.finalizers(),
+        ["S-1"],
+        "no Finalizer starts ahead with default settings"
+    );
+    assert_eq!(ahead.queue.states(), ["pending", "queued"]);
+    assert_eq!(
+        ahead.state(2),
+        Value::Null,
+        "the preparation no longer holds its place"
+    );
+
+    write_config(&ahead.queue.board.temp.path().join("config"), &saved);
+    ahead.queue.board.ok(&["sync"]);
+    let command = ahead.queue.board.tab_commands().pop().expect("a tab");
+    assert!(command.contains(wanted), "{command}");
+    let transcript = succeeded(ahead.queue.board.run_tab());
+    assert!(transcript.contains("prepares S-2"), "{transcript}");
+    assert_eq!(ahead.state(2), "preparing");
+    assert_eq!(ahead.queue.finalizers(), ["S-1", "S-2"]);
 }
 
 /// The tab was closed before anything ran in it, or in the middle of it.

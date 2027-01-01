@@ -315,6 +315,108 @@ pub fn succeeded(output: Output) -> String {
     String::from_utf8(output.stdout).expect("UTF-8")
 }
 
+/// The tab for S-1 was opened just before `config.toml` became unreadable. It starts no
+/// Reviewer with the default settings, says why and gives the step back; once the file is
+/// readable again, the next sync starts the Reviewer.
+#[test]
+fn a_review_tab_with_an_unreadable_config_gives_the_step_back_until_it_is_fixed() {
+    let board = Board::new(AUTO);
+    let output = board.report();
+    assert!(output.contains("starting a Reviewer from tab"), "{output}");
+    let command = board.tab_commands().pop().expect("a tab");
+    assert!(
+        command.contains(" item review continue S-1 --id "),
+        "{command}"
+    );
+
+    let config = board.temp.path().join("config/config.toml");
+    let saved = fs::read_to_string(&config).expect("config");
+    write_config(&board.temp.path().join("config"), "broken = [");
+    let transcript = succeeded(board.run_tab());
+    assert!(
+        transcript.contains("config.toml cannot be read"),
+        "{transcript}"
+    );
+    let database = Connection::open(board.temp.path().join("state/scrum.db")).expect("open");
+    let (step, opened): (String, Option<String>) = database
+        .query_row(
+            "SELECT step, opened_at FROM auto_review ORDER BY id DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("auto review");
+    assert_eq!(step, "asking");
+    assert!(opened.is_none(), "the step is given back");
+    assert!(
+        board.review().is_null(),
+        "no Reviewer starts with default settings"
+    );
+    assert!(board.prompts("review-demo-s-1").is_empty());
+
+    write_config(&board.temp.path().join("config"), &saved);
+    board.ok(&["sync"]);
+    assert_eq!(
+        board.tab_commands().len(),
+        2,
+        "the next sync takes the step up again"
+    );
+    succeeded(board.run_tab());
+    assert_eq!(board.step(), "reviewing");
+    assert!(!board.prompts("review-demo-s-1").is_empty());
+}
+
+/// The tab for the checks of S-1 was opened just before `config.toml` became unreadable. It
+/// runs no checks with the default settings, says why and gives the round back, without a
+/// place in the Check Queue; once the file is readable again, the next sync runs them.
+#[test]
+fn a_check_tab_with_an_unreadable_config_gives_the_round_back_until_it_is_fixed() {
+    let board = Board::new(&format!("{AUTO}{CHECKS}"));
+    let output = board.report();
+    assert!(output.contains("running the DoD checks in tab"), "{output}");
+    let command = board.tab_commands().pop().expect("a tab");
+    assert!(command.contains(" item check S-1 --round "), "{command}");
+
+    let config = board.temp.path().join("config/config.toml");
+    let saved = fs::read_to_string(&config).expect("config");
+    write_config(&board.temp.path().join("config"), "broken = [");
+    let transcript = succeeded(board.run_tab());
+    assert!(
+        transcript.contains("config.toml cannot be read"),
+        "{transcript}"
+    );
+    assert_eq!(board.ran(), "", "no check runs with default settings");
+    assert_eq!(board.round()["state"], "pending");
+    assert!(
+        board.round()["opened_at"].is_null(),
+        "the round is given back"
+    );
+    let database = Connection::open(board.temp.path().join("state/scrum.db")).expect("open");
+    let step: String = database
+        .query_row(
+            "SELECT step FROM auto_review ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("auto review");
+    assert_eq!(step, "checking");
+    let queue = board.temp.path().join("state/scrum.db.check-queue");
+    assert!(
+        !queue.exists() || fs::read_dir(&queue).expect("dir").next().is_none(),
+        "no place in the Check Queue is kept"
+    );
+
+    write_config(&board.temp.path().join("config"), &saved);
+    board.ok(&["sync"]);
+    assert_eq!(
+        board.tab_commands().len(),
+        2,
+        "the next sync runs the checks again"
+    );
+    succeeded(board.run_tab());
+    assert!(board.ran().contains("lint"), "{}", board.ran());
+    assert_eq!(board.round()["state"], "failed");
+}
+
 #[test]
 fn a_reported_item_is_checked_in_a_tab() {
     let board = Board::new(&format!("{AUTO}{CHECKS}"));
