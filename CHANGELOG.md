@@ -8,6 +8,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A machine can have an alias for the board in `[machines.NAME]`, such as `alias = "M6 主机"`. It
+  may have Chinese, uppercase letters and spaces, is trimmed and at most 20 display columns wide,
+  and must be unique and not the name of another machine with a setting. The board shows it
+  everywhere a machine is named to the human: on cards, in the header and status line, in
+  swimlanes and charts, in the details and dialogs, in the list of `M`, and in desktop
+  notifications. The details and the item detail popup write `M6 主机 (next-m6)`, the list of `M`
+  writes the real name in the secondary colour after the alias, `hub status` writes
+  `next-m6 (M6 主机)` and `hub status --json` has `alias` (`null` when there is none). Commands,
+  `[machines.NAME]` and `[wip_limits.machines]`, `machine` in JSON, history, task briefs and
+  messages between machines keep the real name and accept no alias. A machine keeps the colour of
+  its name, the filter `/` finds both the alias and the real name, and a change counts at the next
+  refresh of an open board. A joined board of another machine keeps the real names.
 - `[extra_agent_args.<kind>]` in the configuration has more arguments for one kind of agent, by
   what the agent is for: `easy`, `medium` and `hard` for work on an item of this difficulty,
   `review` for Reviewers and `finalize` for Finalizers. So easy items can do with a lower reasoning

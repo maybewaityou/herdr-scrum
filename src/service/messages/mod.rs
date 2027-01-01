@@ -516,10 +516,11 @@ impl<'a> Exchange<'a> {
 
     /// Tell the human, once, what no later step repeats.
     fn tell(&self, text: &str) {
-        let config = &self.config.notifications;
-        if config.enabled {
+        let notifications = &self.config.notifications;
+        if notifications.enabled {
             // `hub status` has it as well.
-            let _ = notify(config, &notification_title(None), text);
+            let text = super::notify::with_aliases(text, self.config);
+            let _ = notify(notifications, &notification_title(None), &text);
         }
     }
 

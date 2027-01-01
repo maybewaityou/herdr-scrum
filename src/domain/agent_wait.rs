@@ -126,10 +126,16 @@ pub struct AgentWait {
 
 impl AgentWait {
     /// What the item needs the human for, as for an item in progress whose agent waits.
+    #[cfg(test)]
     pub fn reason(&self) -> String {
+        self.reason_with(|name| name.to_string())
+    }
+
+    /// [`Self::reason`], with the Machines shown through `display`.
+    pub fn reason_with(&self, display: impl Fn(&str) -> String) -> String {
         match (self.role, &self.machine) {
             (AgentRole::Developer, Some(machine)) => {
-                format!("its agent on {machine} is Waiting for Approval")
+                format!("its agent on {} is Waiting for Approval", display(machine))
             }
             (AgentRole::Developer, None) => "its agent is Waiting for Approval".to_string(),
             (role, _) => format!("its {} is Waiting for Approval", role.label()),

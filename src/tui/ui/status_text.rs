@@ -4,8 +4,10 @@ use std::fmt;
 use std::ops::Deref;
 
 use super::i18n::{fill, translate};
+use crate::config::Config;
 use crate::domain::Message;
 use crate::service::LeftOpen;
+use crate::tui::app::BoardView;
 
 /// A status message, in the language of the TUI.
 ///
@@ -25,6 +27,20 @@ impl StatusText {
     /// same words as in the CLI, or what [`explain`](super::explain) made of it.
     pub fn verbatim(text: impl Into<String>) -> Self {
         Self(text.into())
+    }
+
+    /// A service message in the language of the board, with the aliases of the Machines.
+    pub fn in_board(view: &BoardView, message: &Message) -> Self {
+        Self(super::translate_in(view, message))
+    }
+
+    /// The same for a message that came from the settings of this computer.
+    pub fn in_config(config: &Config, message: &Message) -> Self {
+        let view = BoardView {
+            machine_aliases: config.machine_aliases(),
+            ..BoardView::default()
+        };
+        Self(super::translate_in(&view, message))
     }
 
     /// Add something else that there is to say.

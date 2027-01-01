@@ -25,7 +25,9 @@ use super::theme::{
     red, yellow,
 };
 use super::wrap::{clamped_hanging, clamped_parts, hanging, wrapped};
-use super::{fit_count, fit_line, pending_label, points_label, selection_style, step_label};
+use super::{
+    fit_count, fit_line, pending_label, points_label, selection_style, step_label, translate_in,
+};
 use crate::domain::machine_choice::Lack;
 use crate::domain::{
     AGENT_CHECKING, AGENT_QUEUED, AgentStatus, AheadState, CheckRound, CheckState, Completion,
@@ -1446,7 +1448,7 @@ fn card_rounds(view: &BoardView, item: &Item, room: usize) -> Vec<StateLine> {
         } else {
             (gray(), Pace::Waits)
         };
-        states.push(("", start_label(queued), color, pace));
+        states.push(("", start_label(view, queued), color, pace));
     }
     // Worker operation in flight for this item, shown before SQLite knows
     // about it (herdr may take seconds to create the tab and boot the agent).
@@ -1599,9 +1601,9 @@ fn fitting_form(room: usize, forms: impl IntoIterator<Item = String>) -> String 
 }
 
 /// [`QueuedStart::standing`] in fewer words.
-fn start_label(queued: &QueuedStart) -> String {
+fn start_label(view: &BoardView, queued: &QueuedStart) -> String {
     if !queued.is_open() || queued.is_starting() {
-        return translate(&queued.standing());
+        return translate_in(view, &queued.standing());
     }
     if !queued.waits_for.is_empty() {
         return fill("starts after {}", &[queued.waits_for.join(", ")]);
@@ -1610,10 +1612,11 @@ fn start_label(queued: &QueuedStart) -> String {
         return fill("once {} is merged", &[queued.unmerged_items()]);
     }
     if let Some(machine) = queued.machine() {
+        let shown = view.display_name(machine);
         return match queued.ahead {
-            _ if queued.waits_until_online() => fill("once {} is online", &[machine]),
-            0 => fill("next on {}", &[machine]),
-            ahead => fill("on {} · {} ahead", &[machine, &ahead.to_string()]),
+            _ if queued.waits_until_online() => fill("once {} is online", &[shown]),
+            0 => fill("next on {}", &[shown]),
+            ahead => fill("on {} · {} ahead", &[shown, &ahead.to_string()]),
         };
     }
     match queued.choice.as_ref().and_then(|choice| choice.waits_for) {
@@ -4440,6 +4443,162 @@ pub(super) mod tests {
             let shown: String = rows[from..to].iter().map(|row| row.trim()).collect();
             assert_eq!(shown.replace("▣ ", ""), name, "{width}: {rows:?}");
         }
+    }
+
+    #[test]
+    fn a_card_shows_the_alias_and_keeps_the_colour_of_its_machine() {
+        let plain = assigned_cards(["mini", "m4-pro"]);
+        let mut aliased = assigned_cards(["mini", "m4-pro"]);
+        aliased
+            .machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        assert_eq!(states(&aliased)[0], "    ▣ M6 主机");
+        let second: Vec<String> = card_lines(&aliased, 2, 1, &aliased.items[1], 60)
+            .iter()
+            .map(Line::to_string)
+            .collect();
+        assert!(
+            second.iter().any(|line| line == "    ▣ m4-pro"),
+            "{second:?}"
+        );
+        let color = |view: &BoardView, row: usize| {
+            let lines = card_lines(view, 2, row, &view.items[row], 60);
+            let line = lines.iter().find(|line| line.to_string().contains('▣'));
+            line.expect("▣").spans.last().expect("the name").style.fg
+        };
+        assert_eq!(color(&plain, 0), color(&aliased, 0));
+        assert_eq!(color(&plain, 1), color(&aliased, 1));
+    }
+
+    #[test]
+    fn an_offline_machine_shows_its_alias_on_the_card_and_status_line() {
+        let mut view = work_elsewhere_since(5);
+        view.machine_aliases
+            .insert("studio".to_string(), "工作台".to_string());
+        for (locale, offline) in [(Locale::En, "offline 5m"), (Locale::Zh, "离线 5分钟")] {
+            TEST_LOCALE.set(Some(locale));
+            let rows = column_rows(&view, 200, 2);
+            assert_eq!(rows[2], format!("    ▣ 工作台 · {offline}"), "{rows:?}");
+        }
+        TEST_LOCALE.set(None);
+
+        let mut view = work_elsewhere_since(29);
+        view.machine_aliases
+            .insert("studio".to_string(), "工作台".to_string());
+        view.status = StatusText::default();
+        view.notice = StatusText::verbatim("WIP over: Review 3/2");
+        assert!(view.advance_to(view.now + SignedDuration::from_mins(1)));
+        view.work_by_machine.insert(
+            "studio".to_string(),
+            ["S-5", "S-7"].map(String::from).into(),
+        );
+        let line = |view: &BoardView| {
+            let cells = screen_cells(120, 40, |frame| draw(frame, view));
+            cells[1].concat().trim_matches(['│', ' ']).to_string()
+        };
+        let shown = line(&view);
+        assert!(shown.contains("工作台 offline 30m: S-5, S-7"), "{shown}");
+    }
+
+    #[test]
+    fn a_card_that_waits_for_a_machine_shows_its_alias() {
+        let mut view = sample_view();
+        view.items[0].status = Status::Ready;
+        let aliases = [("mini", "M6 主机"), ("air", "主机")]
+            .map(|(name, alias)| (name.to_string(), alias.to_string()));
+        view.machine_aliases.extend(aliases);
+        for (queued, english, chinese) in [
+            (
+                queued_anywhere("air", queued_start(1, &[], 0)),
+                "▣ any → 主机",
+                "▣ 由队列选 → 主机",
+            ),
+            (
+                queued_on("mini", false, queued_start(1, &[], 0)),
+                "once M6 主机 is online",
+                "等 M6 主机 上线",
+            ),
+            (
+                queued_on("mini", true, queued_start(1, &[], 0)),
+                "next on M6 主机",
+                "M6 主机 有空位就启动",
+            ),
+            (
+                queued_on("mini", true, queued_start(1, &[], 2)),
+                "on M6 主机 · 2 ahead",
+                "排在 M6 主机 上 · 前面 2 项",
+            ),
+        ] {
+            view.queued_starts.insert(1, queued);
+            for (locale, expected) in [(Locale::En, english), (Locale::Zh, chinese)] {
+                TEST_LOCALE.set(Some(locale));
+                let shown = states(&view);
+                assert!(
+                    shown.iter().any(|line| line.trim() == expected),
+                    "{locale:?}: {expected}: {shown:#?}"
+                );
+            }
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_chinese_alias_fits_narrow_and_expanded_columns_in_both_languages() {
+        let alias = "一二三四五六七八九十";
+        for locale in [Locale::En, Locale::Zh] {
+            TEST_LOCALE.set(Some(locale));
+            let mut view = assigned_cards(["next-m6", "mini"]);
+            view.machine_aliases
+                .insert("next-m6".to_string(), alias.to_string());
+            assert_eq!(states(&view)[0], format!("    ▣ {alias}"));
+            for width in 8..=60 {
+                let lines = card_lines(&view, 2, 1, &view.items[0], width);
+                let rows: Vec<String> = lines.iter().map(Line::to_string).collect();
+                assert!(
+                    lines.iter().all(|line| line.width() <= usize::from(width)),
+                    "{locale:?} {width}: {rows:?}"
+                );
+                let from = rows.iter().position(|row| row.contains('▣')).expect("▣");
+                let to = rows.iter().position(|row| row.contains('●')).expect("●");
+                let shown: String = rows[from..to].iter().map(|row| row.trim()).collect();
+                assert_eq!(
+                    shown.replace("▣ ", ""),
+                    alias,
+                    "{locale:?} {width}: {rows:?}"
+                );
+            }
+
+            // An expanded column has room for the whole alias.
+            let mut view = expanded_item_view(Status::InProgress);
+            view.items[0].machine = Some("next-m6".to_string());
+            view.machine_aliases
+                .insert("next-m6".to_string(), alias.to_string());
+            view.refresh_card_more();
+            let column = card_of(&view, Status::InProgress);
+            view.expand_column(column);
+            let inner = expanded_inner_width(&view, column);
+            let lines = expanded_card_lines(&view, column, 1);
+            for line in &lines {
+                assert!(line.width() <= inner, "{locale:?}: {line}");
+            }
+            let text: Vec<String> = lines.iter().map(Line::to_string).collect();
+            assert!(
+                text.iter().any(|line| line.contains(&format!("▣ {alias}"))),
+                "{locale:?}: {text:?}"
+            );
+        }
+        TEST_LOCALE.set(None);
+    }
+
+    #[test]
+    fn a_joined_board_shows_the_real_names_of_its_machines() {
+        let mut view = assigned_cards(["mini", "m4-pro"]);
+        view.machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        show_joined(&mut view, "mac");
+        assert_eq!(view.machine_alias("mini"), None);
+        assert_eq!(view.display_name("mini"), "mini");
+        assert_eq!(states(&view)[0], "    ▣ mini");
     }
 
     #[test]

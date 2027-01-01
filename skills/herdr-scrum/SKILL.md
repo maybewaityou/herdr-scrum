@@ -359,7 +359,9 @@ the board, it can only be changed on its main machine: ask the user to go on the
      only get items of a board that is in `shared_boards` and that it has joined: those that
      have are in its `base_branch.machines`. With `"connected": false`, or if no machine has
      joined the board, everything is done on this computer: leave the machines out of the
-     plan and the table. All other steps are the same.
+     plan and the table. All other steps are the same. `alias` is only what the board shows
+     for a machine (`null` if it has none): when the user speaks of a machine by its alias,
+     use the real `name` in commands, plans, settings and briefs.
    - **Room.** `[wip_limits]` in `config.toml` says how many items may be In Progress on a
      machine: `in_progress`, or its own number in `[wip_limits.machines]`. Without a limit,
      everything that waits for no other item starts at once. Count the items in

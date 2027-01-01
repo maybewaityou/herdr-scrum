@@ -111,7 +111,8 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
   notices it first, and in whichever Herdr session. If the sandbox of an agent keeps
   its command from notifying you, the next sync does.
 - If you have to see to it on another machine, the notification [names that
-  machine](machines.md#while-an-agent-works-on-another-machine).
+  machine](machines.md#while-an-agent-works-on-another-machine), by its
+  [alias](machines.md#machine-aliases) if it has one.
 - `sync --notify` does what `[notifications] enabled = true` does, for that one `sync`.
 - What happened more than a day ago is not announced any more.
 - A notification is titled `herdr-scrum · <board>`. It is sent by `[notifications]

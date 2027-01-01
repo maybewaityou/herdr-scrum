@@ -213,7 +213,8 @@ so is the priority in Done, Cancelled and Archived. The details, the form for a 
 the preview of a sprint plan use the same colours.
 
 An item that is [assigned to a machine](commands.md#machines) has the name of it below its
-title, also in Done. One without a machine gets that name [when the main machine starts
+title, also in Done; if the machine has an [alias](machines.md#machine-aliases), the card shows
+that instead. One without a machine gets that name [when the main machine starts
 it](machines.md#items-without-a-machine). Each machine has a colour of its own, which stays the same for as long
 as the board has the same machines; only from the seventh machine on do some share one. None
 of them is red, yellow or green, because these colours stand for states. With a
@@ -223,7 +224,9 @@ there](machines.md#while-a-machine-is-offline). `▣ mini · starting` is a Read
 is being started there](machines.md#start-an-item-on-another-machine). `▣ any → mini` is an item
 in the start queue whose machine [the queue
 chooses](machines.md#let-the-queue-choose-the-machine), and `mini` the one that it would be now.
-The details always say whether the machine is online.
+An alias takes the place of the name wherever the board shows one to you, also here. The
+details always say whether the machine is online, and write an alias with the real name beside
+it, as `M6 主机 (next-m6)`.
 
 An item that was returned for [Rework](review-and-merge.md#rework) and is being worked on again
 has a red line below its machine, above its agent: `↩ returned · review`, `↩ returned · checks`,
@@ -593,7 +596,8 @@ within about 250 ms. What is written while it reloads is shown right after that.
 
 ### Filter
 
-`/` filters by key, title, description, acceptance, external ref, agent, machine or label;
+`/` filters by key, title, description, acceptance, external ref, agent, machine or label; a
+machine is found by its name and by its alias;
 Enter or `Esc` ends the input and keeps the filter. After that, `Esc`, `q` or `c` clears it, and
 the selected item stays selected.
 

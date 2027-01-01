@@ -12,7 +12,7 @@ use crate::service::{
     plan_warnings, planner_cwd, run_turn, save_requirements_doc,
 };
 use crate::store::{ItemFilter, SprintFilter};
-use crate::tui::ui::{StatusText, status_text};
+use crate::tui::ui::status_text;
 
 impl App {
     /// Drain planner turns and fold each reply into the conversation. Returns whether
@@ -365,7 +365,7 @@ impl App {
                     message.push(status_text!("requirements: {}", document));
                 }
                 for warning in &warnings {
-                    message.push(StatusText::from(warning));
+                    message.push(self.message(warning));
                 }
                 self.view.info(message);
                 self.reload_requested = true;

@@ -8,7 +8,9 @@
 today (In Progress), and blockers. `--out` writes the Markdown report to a file.
 An item that another [machine](machines.md) works on says which one, such as
 `Blocked (on mini)`; in `--json` it is `machine`, which is `null` when the item is
-worked on here. The same holds in the board's standup, also in Chinese.
+worked on here. The same holds in the board's standup, also in Chinese; there a machine with an
+[alias](machines.md#machine-aliases) is shown by its alias, while `standup` and `--json` keep the
+real name.
 
 In the TUI, `t` opens the same report as a scrollable overlay over the whole
 board (not just the sprint currently in view). `↑`/`↓`, `j`/`k` and PageUp/

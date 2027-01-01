@@ -254,7 +254,7 @@ impl App {
                         let mut message =
                             status_text!("{} -> {}", item.key, ui::status_label(item.column()));
                         for warning in &outcome.warnings {
-                            message.push(StatusText::from(warning));
+                            message.push(self.message(warning));
                         }
                         message.push_left_open(&outcome.left_open);
                         for notice in &outcome.review_notices {

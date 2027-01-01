@@ -122,7 +122,9 @@ hub: https://hub.example.com
   be over.
 - `messages` says whether the hub has all [messages](#messages-between-machines) from here.
 - `away since` stands below a machine that you have [sent away](#take-a-machine-with-you).
-- `--json` has the same for programs. Neither shows the token or the key.
+- `--json` has the same for programs. Neither shows the token or the key. A machine with an
+  [alias](#machine-aliases) is shown as `next-m6 (M6 主机)`, and `--json` has `alias` with the
+  alias or `null`.
 
 ## Assign items
 
@@ -226,6 +228,35 @@ difficulty counts as medium.
 say after how long a machine [hands its items over](#when-a-machine-is-offline-for-too-long).
 `doctor` warns about a name that the hub does not know. How many items may be In Progress on a
 machine is a setting of its own, [`[wip_limits.machines]`](sprints.md#capacity-and-wip-limits).
+
+### Machine aliases
+
+The board can show a machine under a name of your own, such as `M6 主机`, while commands and
+settings keep its real name:
+
+```toml
+[machines.next-m6]
+alias = "M6 主机"
+```
+
+- An alias may have uppercase letters, spaces and Chinese. Leading and trailing spaces are
+  trimmed, and it must not be empty, contain control characters, or be wider than 20 display
+  columns; a Chinese character takes two.
+- Two machines cannot have the same alias, and an alias cannot be the name of another machine
+  that has a `[machines.NAME]` section. A wrong alias is reported with the machine that it
+  belongs to.
+- On the board, the alias takes the place of the name wherever the machine is shown to you: on
+  cards, in the header and status line, in swimlanes and charts, in the details, in dialogs, in
+  the list of `M` and in desktop notifications.
+- The details and the item detail popup write `M6 主机 (next-m6)`, with the real name in
+  parentheses, so that you know what to write in a command. The list of `M` writes the real name
+  in the secondary colour after the alias. `hub status` writes `next-m6 (M6 主机)`, and
+  `hub status --json` has `alias` for each machine, `null` when there is none.
+- Commands, `[machines.NAME]` and `[wip_limits.machines]`, `machine` in JSON, the history of an
+  item, task briefs and messages between machines keep the real name, and take no alias as
+  input. A machine keeps the colour that its name gives it, and the filter `/` finds items by
+  both the alias and the real name. A joined board of another machine keeps the real names.
+- A change to the alias counts at the next refresh of an open board, without reopening it.
 
 ### While a machine is offline
 

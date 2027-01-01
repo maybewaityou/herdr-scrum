@@ -244,7 +244,12 @@ pub(super) fn draw_retro(
     max_scroll > 0
 }
 
-pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect) -> bool {
+pub(super) fn draw_standup(
+    frame: &mut Frame,
+    view: &BoardView,
+    standup: &StandupView,
+    area: Rect,
+) -> bool {
     let width = (area.width.saturating_mul(84) / 100)
         .min(area.width.saturating_sub(2))
         .max(1);
@@ -266,17 +271,24 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
         )));
         lines.push(Line::from(""));
         if !goal.open.is_empty() {
-            standup_section(&mut lines, "Open goal items", &goal.open, text_width);
+            standup_section(&mut lines, view, "Open goal items", &goal.open, text_width);
         }
     }
     standup_section(
         &mut lines,
+        view,
         "Yesterday",
         &standup.report.yesterday,
         text_width,
     );
-    standup_section(&mut lines, "Today", &standup.report.today, text_width);
-    standup_section(&mut lines, "Blockers", &standup.report.blockers, text_width);
+    standup_section(&mut lines, view, "Today", &standup.report.today, text_width);
+    standup_section(
+        &mut lines,
+        view,
+        "Blockers",
+        &standup.report.blockers,
+        text_width,
+    );
     let lines = wrapped(lines, text_width);
 
     // Size the popup to the content, capped at 80% of the screen, so a mostly
@@ -332,6 +344,7 @@ pub(super) fn draw_standup(frame: &mut Frame, standup: &StandupView, area: Rect)
 /// Its items in lines of at most `width` columns, aligned behind their keys.
 fn standup_section(
     lines: &mut Vec<Line<'static>>,
+    view: &BoardView,
     title: &'static str,
     items: &[StandupItem],
     width: usize,
@@ -353,7 +366,10 @@ fn standup_section(
             );
             let blank = blanks(&key);
             let status = match &item.machine {
-                Some(machine) => fill("{} (on {})", &[tr(item.status.label()), machine.as_str()]),
+                Some(machine) => fill(
+                    "{} (on {})",
+                    &[tr(item.status.label()), view.display_name(machine)],
+                ),
                 None => tr(item.status.label()).to_string(),
             };
             let mut spans = vec![

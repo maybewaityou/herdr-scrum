@@ -89,6 +89,30 @@ fn wait_until_all_is_handled(machines: &Machines) {
 }
 
 #[test]
+fn a_notification_at_another_machine_shows_the_alias() {
+    let machines = at_mini();
+    let Machines { mac, mini, .. } = &machines;
+    mac.configure("enabled = true\n[machines.mini]\nalias = \"M6 主机\"\n");
+    let _live = [mac, mini].map(LiveConnection::of);
+
+    agent_is(mini, Some("blocked"));
+    wait_for_status(mac, "blocked");
+    wait_until("the notification with the alias", || {
+        mac.notifications()
+            .contains("S-1 needs you: its agent on M6 主机 is Waiting for Approval")
+    });
+    let told = mac.notifications();
+    assert!(!told.contains("its agent on mini"), "{told}");
+    // History and commands keep the real name.
+    let shown = mac.ok(&["item", "show", "S-1"]);
+    assert!(
+        shown.contains("machine:      mini") || shown.contains("mini"),
+        "{shown}"
+    );
+    assert!(!shown.contains("M6 主机"), "{shown}");
+}
+
+#[test]
 fn the_main_board_shows_within_seconds_what_the_agent_does_at_another_machine() {
     let machines = at_mini();
     let Machines { mac, mini, .. } = &machines;

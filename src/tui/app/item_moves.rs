@@ -216,8 +216,11 @@ impl App {
                     ui::status_label(target)
                 );
                 if !outcome.warnings.is_empty() {
-                    let warnings = outcome.warnings.iter().map(StatusText::from);
-                    let warnings: Vec<StatusText> = warnings.collect();
+                    let warnings: Vec<StatusText> = outcome
+                        .warnings
+                        .iter()
+                        .map(|warning| StatusText::in_config(&self.config, warning))
+                        .collect();
                     message.push(StatusText::joined(&warnings, "; "));
                 }
                 message.push_left_open(&outcome.left_open);
