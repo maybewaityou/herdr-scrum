@@ -29,10 +29,13 @@ use crate::service::refusal::Refusal;
 use crate::service::release::LeftOpen;
 use crate::service::start::{
     StartOutcome, agent_name_base, agent_token, close_start_target, create_side_tab,
-    unique_agent_name, worktree_branch,
+    unique_agent_name, worktree_branch, worktree_list_failure,
 };
 use crate::service::workspaces::{OwnWorkspace, is_opened_for, own_workspace};
-use crate::service::worktree::{hold_worktrees, started_base_branch};
+use crate::service::worktree::{
+    BranchCheckout, branch_checkout, hold_worktrees, local_branch_exists, recreate_command,
+    started_base_branch, switch_command,
+};
 use crate::store::{BuiltOn, NewFinalize, NewMerge, Store, StoreError, Tester};
 
 /// How long the worktree of a merged item waits for one that somebody else creates.
@@ -165,8 +168,10 @@ impl FinalizeFinish {
 
 /// Resolve the merge/cleanup target for an item.
 ///
-/// `None` means there is nothing for a finalizer to do: no worktree, no branch that is
-/// merged already and no Herdr surfaces. Boards without a repository also resolve to `None`.
+/// `None` means there is nothing for a finalizer to do: no worktree, no branch and no Herdr
+/// surfaces. Boards without a repository also resolve to `None`. A branch with commits that are
+/// not merged is an error if there is no worktree to merge them from: that only looks as if
+/// there were nothing to merge.
 fn finalize_target(
     store: &Store,
     herdr: &Herdr,
@@ -187,14 +192,9 @@ fn finalize_target(
     }
 
     let branch = worktree_branch(board, item);
-    let listed = herdr.worktree_list(&repo_root).ok();
-    let base = || started_base_branch(&repo_root, item, settings.base_branch.as_deref());
-    let merged_into = || {
-        let tip = rev_parse(&repo_root, &format!("refs/heads/{branch}"))?;
-        let base = base().ok()?;
-        let is_merged = branch_is_merged(&repo_root, &tip, &format!("refs/heads/{base}"));
-        is_merged.unwrap_or(false).then_some(base)
-    };
+    let listed = herdr.worktree_list(&repo_root);
+    let configured = settings.base_branch.as_deref();
+    let merged_into = || merged_into(&repo_root, item, &branch, configured);
     let mut on_branch = listed
         .iter()
         .flat_map(|listed| &listed.worktrees)
@@ -217,15 +217,34 @@ fn finalize_target(
 
     let source = listed
         .as_ref()
+        .ok()
         .and_then(|listed| listed.source.as_ref())
         .and_then(|source| source.source_checkout_path.clone())
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root.clone());
 
+    // Herdr also lists a worktree whose directory was deleted.
+    let has_place = worktree
+        .as_ref()
+        .is_some_and(|worktree| Path::new(&worktree.path).is_dir());
+    if !has_place && let Some(refusal) = why_unmergeable(store, board, item, configured)? {
+        return Err(refusal.into());
+    }
     let base_ref = match &worktree {
-        Some(_) => Some(base()?),
+        Some(_) => Some(started_base_branch(&repo_root, item, configured)?),
         None => merged_into(),
     };
+    if base_ref.is_none() && local_branch_exists(&repo_root, &branch) {
+        // Git has it checked out somewhere, but Herdr has not named that.
+        return Err(match listed {
+            Err(error) => worktree_list_failure(&repo_root, error),
+            Ok(_) => anyhow!(
+                "Herdr lists no worktree on {branch}, so nothing would merge it; \
+                 accept {} again",
+                item.key
+            ),
+        });
+    }
     // A merged branch is left to delete, and the merge to record, also if the item has lost its link.
     if base_ref.is_none() && !has_link {
         return Ok(None);
@@ -238,6 +257,64 @@ fn finalize_target(
         worktree,
         base_ref,
     }))
+}
+
+/// Why an item cannot be merged, if so: its branch has commits that its Base Branch lacks, and is
+/// not checked out anywhere. An interrupted `finish` leaves the worktree like that, on a detached
+/// HEAD (see [`merge_in_checkout`]), and somebody may have removed it.
+///
+/// Nothing is changed: a human may have their own work in that directory. The refusal has the
+/// command that brings the worktree back.
+pub fn why_unmergeable(
+    store: &Store,
+    board: &Board,
+    item: &Item,
+    configured: Option<&str>,
+) -> anyhow::Result<Option<Refusal>> {
+    let Some(repo) = board.repo_root.as_deref().map(Path::new) else {
+        return Ok(None);
+    };
+    let (key, branch) = (item.key.clone(), worktree_branch(board, item));
+    let restore = match branch_checkout(repo, &branch) {
+        BranchCheckout::Worktree(_) | BranchCheckout::Main | BranchCheckout::NoBranch => {
+            return Ok(None);
+        }
+        BranchCheckout::Elsewhere { switch } => Ok(switch),
+        BranchCheckout::Deleted { path, locked } => match locked {
+            Some(reason) => Err(Refusal::locked(repo, &key, &path, reason)),
+            None => Ok(recreate_command(repo, &path, &branch)),
+        },
+        BranchCheckout::Missing { reopen } => {
+            // It may be in a directory that is not named after its branch.
+            let round = store.current_finalize(item.id)?;
+            let left = round.and_then(|round| switch_back(repo, &round, &branch));
+            Ok(left.unwrap_or(reopen))
+        }
+    };
+    let base = started_base_branch(repo, item, configured)?;
+    let [head, into] = [&branch, &base].map(|name| format!("refs/heads/{name}"));
+    if branch_is_merged(repo, &head, &into)? {
+        return Ok(None);
+    }
+    Ok(Some(match restore {
+        Ok(restore) => Refusal::NothingToMergeFrom {
+            key,
+            branch,
+            base,
+            restore,
+        },
+        Err(locked) => locked,
+    }))
+}
+
+/// The command that switches the worktree of a `round` back to its `branch`. `None` if it has none
+/// any more.
+fn switch_back(repo: &Path, round: &ItemFinalize, branch: &str) -> Option<String> {
+    let path = round.worktree_path.as_deref()?;
+    let on = registered_at(repo, path).ok()??;
+    let path = Path::new(path);
+    path.is_dir()
+        .then(|| switch_command(path, branch, on.is_none()))
 }
 
 /// Accept a Review item and start its finalizer agent, or put it into the Merge Queue
@@ -309,7 +386,7 @@ pub(super) fn start_queued(
     // It would go to Done, and nobody is looking who could tell that nothing was merged.
     let target = target.ok_or_else(|| {
         let branch = round.head_ref.as_deref().unwrap_or("its branch");
-        anyhow!("the Worktree on {branch} is gone, so nothing would merge it")
+        anyhow!("{branch} does not exist any more, so there is nothing to merge")
     })?;
     store.guard_unattended(item)?;
     start_finalizer(store, &herdr, board, item, target, round, options, true)
@@ -328,8 +405,19 @@ pub(super) fn target_to_merge(
         return Err(outside_review(item).into());
     }
     let target = finalize_target(store, herdr, board, item, settings)?;
-    if options.auto_review.is_some() && target.as_ref().is_none_or(|it| it.worktree.is_none()) {
-        guard_unmerged_branch(board, item)?;
+    // A human sees that it was merged before. Nobody looks at what Automatic Review accepts, and
+    // without a worktree that cannot tell whether what was merged is what was reviewed.
+    if options.auto_review.is_some()
+        && let Some(FinalizeTarget {
+            worktree: None,
+            branch: Some(branch),
+            ..
+        }) = &target
+    {
+        return Err(anyhow!(
+            "{branch} was merged before and has no worktree any more; accept {} yourself",
+            item.key
+        ));
     }
     Ok(target)
 }
@@ -549,18 +637,19 @@ fn checked_commit(
     Ok(is_all.then_some(passed.commit))
 }
 
-/// Without its Worktree, the work of an item is not merged and the item goes to
-/// Done all the same. A human sees that; nobody looks at what Automatic Review
-/// accepts.
-fn guard_unmerged_branch(board: &Board, item: &Item) -> anyhow::Result<()> {
+/// Refuse to finish a `round` that has no branch to merge while the item has one: it has come back
+/// since, or an older version has not seen it. The item would be Done without its work.
+fn guard_branch_is_known(board: &Board, item: &Item, round: &ItemFinalize) -> anyhow::Result<()> {
     let branch = worktree_branch(board, item);
     let repo = board.repo_root.as_deref().map(Path::new);
-    match repo.and_then(|repo| rev_parse(repo, &format!("refs/heads/{branch}"))) {
-        Some(_) => Err(anyhow!(
-            "Herdr lists no Worktree on {branch}, so nothing would merge it"
-        )),
-        None => Ok(()),
+    if round.head_ref.is_some() || !repo.is_some_and(|repo| local_branch_exists(repo, &branch)) {
+        return Ok(());
     }
+    Err(anyhow!(
+        "{branch} exists, but this merge was started without it; nothing was changed. \
+         Accept {} again",
+        item.key
+    ))
 }
 
 /// Merge the tested work into the Base Branch, remove the worktree, move the
@@ -592,14 +681,13 @@ pub fn finish_finalize(
 
     let ahead = store.used_ahead(finalize.id)?;
     let reviewed = finalize.reviewed_commit.as_deref();
-    let merged = match merge_round(
-        store,
-        board,
-        &finalize,
-        ahead.as_ref(),
-        reviewed,
-        merge_args,
-    ) {
+    let merged = guard_branch_is_known(board, item, &finalize)
+        .map_err(MergeError::Refused)
+        .and_then(|()| {
+            let ahead = ahead.as_ref();
+            merge_round(store, board, &finalize, ahead, reviewed, merge_args)
+        });
+    let merged = match merged {
         Ok(merged) => merged,
         Err(MergeError::Retry(error)) => return Err(error),
         Err(MergeError::Refused(error)) => {
@@ -1696,6 +1784,20 @@ pub fn branch_is_merged(repo: &Path, head: &str, base: &str) -> anyhow::Result<b
         repo.display(),
         String::from_utf8_lossy(&output.stderr).trim()
     ))
+}
+
+/// The Base Branch of an item if that has all commits of its `branch`. `None` without a branch, and
+/// if Git cannot say. `configured` is the Base Branch in the settings of the board.
+pub(super) fn merged_into(
+    repo: &Path,
+    item: &Item,
+    branch: &str,
+    configured: Option<&str>,
+) -> Option<String> {
+    let tip = rev_parse(repo, &format!("refs/heads/{branch}"))?;
+    let base = started_base_branch(repo, item, configured).ok()?;
+    let is_merged = branch_is_merged(repo, &tip, &format!("refs/heads/{base}"));
+    is_merged.unwrap_or(false).then_some(base)
 }
 
 pub(super) fn worktree_registered(repo: &Path, path: &str) -> anyhow::Result<bool> {

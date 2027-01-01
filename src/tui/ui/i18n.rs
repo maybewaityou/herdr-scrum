@@ -1930,6 +1930,9 @@ translations! {
         "{}: Definition of Done checks skipped; the board has no repository checkout" => {
             "{}：已跳过完成定义校验；看板没有仓库检出目录"
         }
+        "{}: Definition of Done checks skipped; all commits of its branch are in {} already" => {
+            "{}：已跳过完成定义校验；它的分支的提交都已经在 {} 里"
+        }
         "{} does not meet the Definition of Done:\n  - {}" => {
             "{} 不满足完成定义：\n  - {}"
         }
@@ -2528,6 +2531,11 @@ translations! {
         "{}: the directory of its worktree {} was deleted; the worktree was created again at \
          the same place, and uncommitted changes that were in it are gone" => {
             "{}：它的 worktree 目录 {} 被删除了；已在原位置重新开出 worktree，其中没有提交的改动已经没有了"
+        }
+        "{} is not merged: {} has commits that {} lacks, and no worktree is on that branch to \
+         merge them from; bring it back with `{}`, then accept the item again" => {
+            "{} 还没有合并：{} 有 {} 没有的提交，但没有 worktree 在这个分支上，无法合并；\
+             用这条命令恢复它，再重新接受该工作项：`{}`"
         }
         "{} has no worktree on this machine, so there is nothing to check or to report here" => {
             "{} 在这台机器上没有 worktree，这里没有可以校验或报告的内容"

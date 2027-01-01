@@ -1112,6 +1112,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   branch of the item by then, with the files in it that Git ignores and without a warning. It also
   removed one of another branch in the directory where the worktree of the item had been. Both stay
   now, and a warning names them.
+- An item could get to Done without its merge, with its branch left behind: if `item finalize
+  finish` was killed in the middle of the merge and you accepted the item again, and also if its
+  worktree was gone for another reason or Herdr did not answer. As long as the branch of the item
+  has commits that the Base Branch lacks, it stays in Review now. The refusal and the Done dialog
+  give the command that brings the worktree back. `item move ... done --force` still skips the
+  merge, and items without new commits are accepted as before.
+- If the work of an item is in its Base Branch already and its worktree is gone, accepting it does
+  not ask for the worktree any more when checks of the Definition of Done have not passed on the
+  last commit. It skips them with a warning. The Finalizer of such an item opens its tab in the
+  workspace of the repository, and not in that of another checkout that is on the branch by then.
 - Backups have the burndowns of all sprints and remember which sprint an item has joined or left.
   Until now, `report burndown`, the burndown on the board and the data for a Retrospective were
   empty for every sprint of a restored board, also if it came from the last backup that
