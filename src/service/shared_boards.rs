@@ -16,14 +16,14 @@ use jiff::Timestamp;
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use serde_json::json;
 
-use super::hub::{self, LIMIT, connection, record_stop};
+use super::hub::{self, connection, limit, record_stop};
 use super::messages::Exchange;
 use super::repo_board::missing_repo;
 use super::shown_agents;
 use super::take_back::guard_nothing_elsewhere;
 use super::worktree::configured_or_current_branch;
 use crate::config::Config;
-use crate::domain::{Board, COPY_INTERVAL, SharedBoard};
+use crate::domain::{Board, SharedBoard, copy_interval};
 use crate::hub::{COPY_FORMAT, Hub, HubError, ListedBoard, Signed, sha256};
 use crate::process;
 use crate::store::{Store, StoreError};
@@ -148,7 +148,7 @@ pub(super) fn hand_over_copies(
     }
     let me = exchange.me;
     // Only what is read after this is as of the time in it.
-    let listed = exchange.hub.within(LIMIT).boards()?;
+    let listed = exchange.hub.within(limit()).boards()?;
     let mut wanted = Vec::new();
     for board in shared {
         let is_it = |other: &&ListedBoard| other.id == board.hub_id && other.main_machine_id == me;
@@ -197,16 +197,16 @@ pub(super) fn hand_over_copies(
             .and_then(|()| step.keep_current(store, exchange, &board, as_of.as_deref()));
         if as_of.is_some() && done.as_ref().is_err_and(is_bad_request) {
             // The clock of the Hub may have been set back since it was asked for the time.
-            let listed = exchange.hub.within(LIMIT).boards()?;
+            let listed = exchange.hub.within(limit()).boards()?;
             let on_hub = listed.into_iter().find(|other| other.id == board.hub_id);
             let as_of = on_hub.and_then(|on_hub| on_hub.server_time);
             done = step.keep_current(store, exchange, &board, as_of.as_deref());
         }
         next = next.min(match done {
             // As often as the protocol wants it, however long this step has taken.
-            Ok(Done::Confirmed) => COPY_INTERVAL.max(pause).saturating_sub(begun.elapsed()),
-            Ok(Done::HandedOver) => COPY_INTERVAL,
-            Ok(Done::Waits(wait)) => wait.max(COPY_INTERVAL),
+            Ok(Done::Confirmed) => copy_interval().max(pause).saturating_sub(begun.elapsed()),
+            Ok(Done::HandedOver) => copy_interval(),
+            Ok(Done::Waits(wait)) => wait.max(copy_interval()),
             Err(error) => {
                 // The database may be busy, for example.
                 let cause = error.downcast_ref::<HubError>();
@@ -400,7 +400,7 @@ impl CopyStep {
 /// Tell the Hub that the board was still as in its copy `last` when it was read after `as_of`.
 /// `false` if the Hub has another copy, or none.
 fn confirm(hub: &Hub, board: &SharedBoard, last: &str, as_of: &str) -> Result<bool, HubError> {
-    let confirmed = hub.within(LIMIT).confirm_copy(&board.hub_id, last, as_of);
+    let confirmed = hub.within(limit()).confirm_copy(&board.hub_id, last, as_of);
     match confirmed {
         Ok(()) => Ok(true),
         Err(HubError::NotCurrentCopy) => Ok(false),
@@ -423,6 +423,7 @@ pub(super) mod tests {
     use serde_json::Value;
 
     use super::super::hub::tests::{Computer, error};
+    use crate::domain::shared_board::COPY_INTERVAL;
     use crate::domain::{ItemKind, NewItem};
     use crate::hub::Secret;
     use crate::service::live_connection;

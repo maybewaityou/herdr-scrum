@@ -75,6 +75,10 @@ pub(super) const NOTES: &[&str] = &[AGENT_WORKING, AGENT_BLOCKED, STOPPED, EXITE
 /// and the agent actually transitioning to `working`.
 pub const AGENT_SETTLE_GRACE_SECS: i64 = 20;
 
+/// How long a Reviewer or a Finalizer that has not checked in yet is protected from being taken
+/// for stopped, and from the stale-review reaper. It is the same settle window used by agent sync.
+pub const REVIEW_SETTLE_GRACE_SECS: i64 = 20;
+
 /// What a board says about an agent instead of [`AgentStatus::Done`] or [`AgentStatus::Idle`]
 /// while that only waits for the checks of its item, see [`waits_for_checks`].
 pub const AGENT_CHECKING: &str = "checking";
@@ -89,12 +93,18 @@ pub const CHECKS_GRACE_SECS: i64 = 60;
 /// How long the board waits for one test of a Reviewer or a Finalizer, see [`ItemChecks::of_test`].
 const TEST_LIMIT: SignedDuration = SignedDuration::from_hours(1);
 
-/// The settle grace of this build. A test of a debug build can make it longer with
+/// The settle grace of this build. A test of a debug build can make it longer or shorter with
 /// [`SETTLE_GRACE`], so that the event hook has only a moment left to wait while a program
-/// that waited the whole grace would take an hour. Release builds ignore the variable, as the
-/// Live Connection does with its minute.
+/// that waited the whole grace would take an hour, and tests that do not check the grace do not
+/// wait it out. Release builds ignore the variable, as the Live Connection does with its minute.
 fn settle_grace() -> SignedDuration {
     configured_grace(SETTLE_GRACE, AGENT_SETTLE_GRACE_SECS)
+}
+
+/// The settle grace of a Reviewer or a Finalizer of this build, for the same reason as
+/// [`settle_grace`]. Integration tests shorten it with the same variable as the agent's.
+pub fn review_settle_grace() -> SignedDuration {
+    configured_grace(SETTLE_GRACE, REVIEW_SETTLE_GRACE_SECS)
 }
 
 /// The checks grace of this build, for the same reason as [`settle_grace`].
@@ -106,13 +116,9 @@ const SETTLE_GRACE: &str = "HERDR_SCRUM_TEST_SETTLE_GRACE_MS";
 const CHECKS_GRACE: &str = "HERDR_SCRUM_TEST_CHECKS_GRACE_MS";
 
 fn configured_grace(variable: &str, seconds: i64) -> SignedDuration {
-    let own = std::env::var(variable).ok();
-    let own = own.filter(|_| cfg!(debug_assertions));
-    let own = own.and_then(|ms| ms.parse::<u64>().ok());
-    own.and_then(|ms| i64::try_from(ms).ok()).map_or(
-        SignedDuration::from_secs(seconds),
-        SignedDuration::from_millis,
-    )
+    let default = std::time::Duration::from_secs(seconds.unsigned_abs());
+    let setting = super::test_setting(variable, default);
+    SignedDuration::try_from(setting).unwrap_or(SignedDuration::from_secs(seconds))
 }
 
 /// What the Definition of Done checks of an item mean for its agent. An agent can have them run

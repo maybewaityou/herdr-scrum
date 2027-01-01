@@ -622,7 +622,58 @@ pub fn with_git(program: impl AsRef<OsStr>) -> Command {
 }
 
 pub fn herdr_scrum() -> Command {
-    with_git(env!("CARGO_BIN_EXE_herdr-scrum"))
+    let mut command = with_git(env!("CARGO_BIN_EXE_herdr-scrum"));
+    shorten_fixed_times(&mut command);
+    command
+}
+
+/// How short the tests make the fixed times of the program, in milliseconds.
+///
+/// A freshly started agent, Reviewer or Finalizer is taken for stopped after `SETTLE_GRACE_MS`.
+/// It is short enough that a test that waits for the stop does not wait twenty seconds, and long
+/// enough for what a test does right after starting one. A test that relies on a fresh link not
+/// becoming a stop while it runs uses `LONG_SETTLE_GRACE_MS` instead.
+pub const SETTLE_GRACE_MS: &str = "1500";
+/// How long between two copies of a shared board, so that a copy follows a change at once.
+pub const COPY_INTERVAL_MS: &str = "50";
+/// The same as a [`Duration`], for a test that waits for the main machine to do its step.
+pub const COPY_INTERVAL: Duration = Duration::from_millis(50);
+/// The least time between two steps of the Live Connection, and how often it looks for a wake.
+pub const LIVE_MS: &str = "5";
+/// How long a step gives the Hub before it gives up on an answer. Shorter than five seconds, so
+/// that a step on a Hub that does not answer is over sooner; still long enough for a busy machine
+/// to answer what it asks for in one step.
+pub const HUB_LIMIT_MS: &str = "2500";
+/// How long an editor that ignores the hangup gets to save what it wrote.
+pub const EDITOR_GRACE_MS: &str = "1000";
+/// The settle grace of a test that relies on a fresh link not becoming a stop while it runs. It
+/// is long enough for a busy computer to finish the test, while aging a change by a minute or an
+/// hour still passes it.
+pub const LONG_SETTLE_GRACE_MS: &str = "30000";
+/// How often to look for a copy, so that a join or a command does not wait out a longer pause.
+pub const POLL_MS: &str = "20";
+/// How many times faster the animations of the board are, so that a test that waits for a light
+/// or a glide does not wait seconds.
+pub const ANIMATION_DIVISOR: &str = "10";
+
+/// Make the fixed times of the program shorter, so that tests that do not check them do not wait
+/// them out. Only a debug build reads these settings; release builds ignore them.
+pub fn shorten_fixed_times(command: &mut Command) {
+    command
+        .env("HERDR_SCRUM_TEST_SETTLE_GRACE_MS", SETTLE_GRACE_MS)
+        .env("HERDR_SCRUM_TEST_COPY_INTERVAL_MS", COPY_INTERVAL_MS)
+        .env("HERDR_SCRUM_TEST_LIVE_MS", LIVE_MS)
+        .env("HERDR_SCRUM_TEST_HUB_LIMIT_MS", HUB_LIMIT_MS)
+        .env("HERDR_SCRUM_TEST_EDITOR_GRACE_MS", EDITOR_GRACE_MS)
+        .env("HERDR_SCRUM_TEST_POLL_MS", POLL_MS)
+        .env("HERDR_SCRUM_TEST_ANIMATION_DIVISOR", ANIMATION_DIVISOR);
+}
+
+/// Have a test that relies on a fresh link not becoming a stop keep the settle grace long, so
+/// that it proves that nothing happens within the grace without waiting for the product's twenty
+/// seconds.
+pub fn keep_settle_grace(command: &mut Command) {
+    command.env("HERDR_SCRUM_TEST_SETTLE_GRACE_MS", LONG_SETTLE_GRACE_MS);
 }
 
 /// Worktree mode needs a real Git working tree, and a commit on `main` that a
@@ -659,7 +710,8 @@ pub fn scrum_json(state: &Path, config: &Path, cwd: &Path, args: &[&str]) -> Val
     serde_json::from_slice(&output.stdout).expect("valid json")
 }
 
-pub fn scrum_with_fake(
+/// The command of [`scrum_with_fake`], for a test that changes something else about it.
+pub fn command_with_fake(
     state: &Path,
     config: &Path,
     cwd: &Path,
@@ -667,7 +719,7 @@ pub fn scrum_with_fake(
     log: &Path,
     agent_status: Option<&str>,
     args: &[&str],
-) -> Output {
+) -> Command {
     let mut command = herdr_scrum();
     command
         .args(args)
@@ -684,8 +736,21 @@ pub fn scrum_with_fake(
     } else {
         command.env_remove("FAKE_AGENT_STATUS");
     }
+    command
+}
 
-    command.output().expect("run herdr-scrum")
+pub fn scrum_with_fake(
+    state: &Path,
+    config: &Path,
+    cwd: &Path,
+    herdr: &Path,
+    log: &Path,
+    agent_status: Option<&str>,
+    args: &[&str],
+) -> Output {
+    command_with_fake(state, config, cwd, herdr, log, agent_status, args)
+        .output()
+        .expect("run herdr-scrum")
 }
 
 pub fn scrum_json_with_fake(
@@ -1022,6 +1087,14 @@ pub fn try_in_terminal(program: Command, keys: &str) -> (ExitStatus, String) {
     let _ = pty.read_to_end(&mut output);
     let status = running.wait().expect("wait for the program");
     (status, String::from_utf8_lossy(&output).into_owned())
+}
+
+#[test]
+fn the_short_times_of_tests_are_what_they_say() {
+    assert_eq!(
+        COPY_INTERVAL,
+        Duration::from_millis(COPY_INTERVAL_MS.parse().unwrap())
+    );
 }
 
 #[test]

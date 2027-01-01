@@ -679,6 +679,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The tests of a debug build no longer wait out fixed times that they do not check: the
+  settle grace of agents, Reviewers and Finalizers, the interval between two copies of a
+  shared board, the pace of the Live Connection, the time a step gives the Hub, how long an
+  editor that ignores the hangup gets, how often a copy is looked for and the animations of
+  the board can be made shorter with environment variables that only a debug build reads. A
+  release build ignores them, and every default time stays as it was. New tests as a rule
+  take at most a second as a unit test and three seconds as an integration test; see
+  `AGENTS.md`, and `scripts/slow-tests.sh` lists the slowest tests, the time of each module
+  and the total.
 - `q` now does the same as `Esc` wherever you are not typing: each press steps back one
   layer, and only the outermost layer quits the board. On the board it clears the marks, the
   filter, an expanded column or a closed sprint chosen from the sprint history (back to

@@ -11,8 +11,9 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, herdr_scrum, open_workspace, path_with_git, restore_default_handlers,
-    track_workspaces, wait_until, write_config, write_script,
+    fake_herdr, herdr_scrum, keep_settle_grace, open_workspace, path_with_git,
+    restore_default_handlers, shorten_fixed_times, track_workspaces, wait_until, write_config,
+    write_script,
 };
 
 /// Stands in for `launchctl` and `systemctl`: remembers whether the timer (`loaded`) and
@@ -108,6 +109,8 @@ impl Home {
             .env("HERDR_PLUGIN_CONFIG_DIR", self.path("config"))
             .env("HERDR_SOCKET_PATH", "/sessions/work/herdr.sock")
             .env("FAKE_HERDR_TEST_PID", std::process::id().to_string());
+        shorten_fixed_times(&mut command);
+        keep_settle_grace(&mut command);
         command
     }
 
@@ -168,6 +171,8 @@ impl Home {
             .env("HOME", self.temp.path())
             .env("FAKE_HERDR_TEST_PID", std::process::id().to_string())
             .envs(&job.env);
+        shorten_fixed_times(&mut command);
+        keep_settle_grace(&mut command);
         command
     }
 

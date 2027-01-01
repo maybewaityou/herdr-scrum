@@ -39,14 +39,18 @@ pub mod start_queue;
 pub mod state_machine;
 pub mod status;
 pub mod steps;
+mod test_time;
 pub mod turn;
 pub mod verdict;
+
+pub use test_time::test_setting;
 
 pub use absence::{AWAY, Absence, Away, AwayPayload};
 pub use acceptance::{Acceptance, AcceptancePart, hanging};
 pub use agent_sync::{
     AGENT_CHECKING, AGENT_GONE, AGENT_QUEUED, AGENT_WORKING, AgentStatus, AgentSyncDecision,
-    ItemChecks, agent_settles_in, agent_sync_transition, is_waiting, waits_for_checks,
+    ItemChecks, agent_settles_in, agent_sync_transition, is_waiting, review_settle_grace,
+    waits_for_checks,
 };
 pub use agent_wait::{AgentRole, AgentWait, WaitsInHistory};
 pub use assignment::{Assignment, Waiting};
@@ -87,7 +91,7 @@ pub use rework::{
     CurrentRework, Rework, ReworkBy, ReworkDetail, ReworkKind, automatic_reworks, ordinal,
     reworks_since_acceptance,
 };
-pub use shared_board::{COPY_INTERVAL, SharedBoard};
+pub use shared_board::{SharedBoard, copy_interval};
 pub use sprint::{
     CfdPoint, GoalOutcome, GoalProgress, MAX_SPRINT_DAYS, ScrumEvent, Sprint, SprintProgress,
     SprintSnapshot, SprintState, is_valid_sprint_length,

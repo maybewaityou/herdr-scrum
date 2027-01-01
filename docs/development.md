@@ -58,6 +58,10 @@ rules, and which page to update for which change.
 to a file and a heading that exist, that a page has the same structure in both languages,
 and that the README links to every page.
 
+`scripts/slow-tests.sh` runs the tests and lists the slowest ones, the time of each module
+and the total; `scripts/slow-tests.sh unit` or `scripts/slow-tests.sh integration` runs only
+the unit tests or only the integration tests.
+
 ## Publishing
 
 This repository is a normal GitHub repo. Add the `herdr-plugin` topic so the

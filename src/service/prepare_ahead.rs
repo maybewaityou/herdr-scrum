@@ -44,12 +44,11 @@ use crate::domain::event_note::{
     AHEAD_NOT_QUEUED, AHEAD_NOT_THE_SAME, AHEAD_TOO_SLOW,
 };
 use crate::domain::{
-    AheadState, Assignment, Board, Item, ItemFinalize, MergeAhead, Message, short_commit,
+    AheadState, Assignment, Board, Item, ItemFinalize, MergeAhead, Message, review_settle_grace,
+    short_commit,
 };
 use crate::herdr::Herdr;
-use crate::store::{
-    AheadAgent, NewFinalize, NewMergeAhead, REVIEW_SETTLE_GRACE_SECS, Store, StoreError,
-};
+use crate::store::{AheadAgent, NewFinalize, NewMergeAhead, Store, StoreError};
 
 /// How long a sync waits for somebody who changes a branch or a worktree. The board on the screen
 /// stands still for that long, and the next sync looks again.
@@ -227,7 +226,7 @@ fn is_at_work(store: &Store, herdr: &Herdr, ahead: &MergeAhead) -> anyhow::Resul
     }
     let briefed_at = ahead.briefed_at.as_deref().map(str::parse::<Timestamp>);
     if let Some(Ok(briefed_at)) = briefed_at
-        && Timestamp::now().duration_since(briefed_at).as_secs() < REVIEW_SETTLE_GRACE_SECS
+        && Timestamp::now().duration_since(briefed_at) < review_settle_grace()
     {
         return Ok(true);
     }

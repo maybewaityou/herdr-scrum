@@ -17,12 +17,12 @@ use super::events::events_of;
 use super::items::query_item;
 use super::merge_ahead::use_ahead;
 use super::merge_queue::{drop_from_queue, guard_not_queued, leave_queue, queued_finalize};
-use super::reviews::{REVIEW_SETTLE_GRACE_SECS, pending_review};
+use super::reviews::pending_review;
 use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
     AgentStatus, AutoReview, ChosenAgent, EventKind, FinalizeState, Item, ItemChecks, ItemFinalize,
-    MergeAhead, ShownItem, Status, automatic_acceptance, event_note,
+    MergeAhead, ShownItem, Status, automatic_acceptance, event_note, review_settle_grace,
 };
 
 /// SQL condition: nothing else on the board of the round `m` is merged at the moment
@@ -171,10 +171,13 @@ pub(super) fn blocking_finalize(
 /// Whoever was to brief it may be gone, so that does not take forever either.
 fn settles_in(finalize: &ItemFinalize) -> Option<SignedDuration> {
     let (since, wait) = match &finalize.briefed_at {
-        Some(briefed_at) => (briefed_at, REVIEW_SETTLE_GRACE_SECS),
-        None => (&finalize.requested_at, BRIEFING_LIMIT_SECS),
+        Some(briefed_at) => (briefed_at, review_settle_grace()),
+        None => (
+            &finalize.requested_at,
+            SignedDuration::from_secs(BRIEFING_LIMIT_SECS),
+        ),
     };
-    let settled = since.parse::<Timestamp>().ok()? + SignedDuration::from_secs(wait);
+    let settled = since.parse::<Timestamp>().ok()? + wait;
     Some(Timestamp::now().duration_until(settled)).filter(SignedDuration::is_positive)
 }
 
@@ -719,7 +722,7 @@ impl Store {
             let fresh = finalize
                 .requested_at
                 .parse::<Timestamp>()
-                .map(|at| now.duration_since(at).as_secs() < REVIEW_SETTLE_GRACE_SECS)
+                .map(|at| now.duration_since(at) < review_settle_grace())
                 .unwrap_or(true);
             let mut listed = agents.listed().iter();
             if fresh || listed.any(|agent| agent.is_finalizer_of(&finalize)) {
@@ -853,7 +856,7 @@ impl Store {
             })
         };
         // One that is still being started normally gets its brief long before the limit.
-        let grace = SignedDuration::from_secs(REVIEW_SETTLE_GRACE_SECS);
+        let grace = review_settle_grace();
         let now = Timestamp::now();
         let tests = AgentTests::load(&self.conn, board_id, now)?;
         let longest = self
@@ -1106,6 +1109,18 @@ mod tests {
         let board = board(&mut store);
         let item = item_in_review(&mut store, board.id, "gone finalizer");
         start_test_finalize(&mut store, board.id, &item.key);
+
+        // Within the settle grace the round is left alone.
+        let fresh = store
+            .abort_stale_finalizes(board.id, &[])
+            .expect("abort fresh");
+        assert!(fresh.is_empty());
+        assert!(
+            store
+                .current_finalize(item.id)
+                .unwrap()
+                .is_some_and(|round| round.is_pending())
+        );
 
         store
             .conn
@@ -1416,6 +1431,9 @@ mod tests {
             .execute("UPDATE item_finalize SET briefed_at = NULL", [])
             .expect("take back the brief");
         let left = wait(&store, "w20:p1", "idle").expect("a while");
-        assert!(left <= REVIEW_SETTLE_GRACE_SECS, "{left}");
+        assert!(
+            left <= crate::domain::agent_sync::REVIEW_SETTLE_GRACE_SECS,
+            "{left}"
+        );
     }
 }
