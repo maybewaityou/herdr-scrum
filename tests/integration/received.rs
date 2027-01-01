@@ -506,6 +506,53 @@ fn nobody_but_the_agent_changes_an_item_that_was_dispatched_to_this_computer() {
     assert_eq!(mini.own("S-1", "status"), "in_progress");
 }
 
+/// Another Herdr session numbers its panes from 1 as well. A pane with the id of the item's
+/// agent in another session is somebody else's, and cannot change the item.
+#[test]
+fn only_the_herdr_session_of_the_item_changes_it_from_the_pane() {
+    let mini = Mini::new("");
+    mini.send(&mini.start(1, "S-1"));
+    mini.step();
+    mini.run_tab();
+    let pane = mini.own("S-1", "pane_id");
+    let pane = pane.as_str().expect("a pane").to_string();
+    let history = || {
+        mini.own(
+            "S-1",
+            "(SELECT count(*) FROM item_event WHERE item_id = item.id)",
+        )
+    };
+    let before = history();
+    let block = ["item", "block", "S-1", "--reason", "which one?"];
+    for args in [
+        &block[..],
+        &["item", "unblock", "S-1"],
+        &["item", "check", "S-1"],
+        &["item", "steps", "S-1", "1/3"],
+    ] {
+        let mut from_another = mini.home().command(args);
+        from_another
+            .current_dir(&mini.repo)
+            .env("HERDR_PANE_ID", &pane)
+            .env("HERDR_SOCKET_PATH", "/sessions/play/herdr.sock");
+        let refused =
+            crate::reports_from_machines::refused(from_another.output().expect("run herdr-scrum"));
+        for part in ["only the agent of S-1", "its pane or its worktree"] {
+            assert!(refused.contains(part), "{args:?}: no {part:?} in {refused}");
+        }
+    }
+    assert_eq!(mini.own("S-1", "status"), "in_progress");
+    assert_eq!(history(), before);
+
+    // In the session of the item, the same pane is its agent.
+    let mut from_pane = mini.home().command(&block);
+    from_pane
+        .current_dir(&mini.repo)
+        .env("HERDR_PANE_ID", &pane);
+    succeeded(from_pane.output().expect("run"));
+    assert_eq!(mini.own("S-1", "status"), "blocked");
+}
+
 /// The setup of S-1 takes long, and that of S-2 fails.
 #[test]
 fn items_that_come_together_are_started_together_and_do_not_wait_for_each_other() {
@@ -843,6 +890,128 @@ fn an_interrupted_start_is_told_and_leaves_no_agent_behind() {
     mini.run_tab();
     mini.step();
     assert_eq!(mini.answers().pop().as_deref(), Some("started 3"));
+}
+
+/// Dispatch S-1 from `mac` to `mini`, kill its tab while the setup runs, and have the entry in
+/// the Start Queue name the Herdr session `old`, as an earlier `watch install` session would.
+fn interrupted_start_in_old_session(mini: &Mini) {
+    let mac = &mini.machines.mac;
+    let wait = for_at_most(600, &mini.home().path(""));
+    let config = format!("[boards.demo.worktree]\nsetup = \"touch began; {wait}\"\n");
+    mini.home().configure(&config);
+    mac.ok(&["item", "start", "S-1", "--on", "mini"]);
+    mini.step();
+    let mut tab = mini.shell(&mini.tabs()[0]).spawn().expect("run the tab");
+    wait_until("the setup", || mini.herdr().join("wt/1/began").exists());
+    tab.kill().expect("kill");
+    tab.wait().expect("wait");
+    let old = "/sessions/old/herdr.sock";
+    let move_start = "UPDATE queued_start SET herdr_socket = ?1 WHERE state = 'queued'";
+    database(mini.home())
+        .execute(move_start, [old])
+        .expect("move the start to the old session");
+}
+
+/// The earlier agent's Herdr session never answers. The Main Machine hears why after a while, and
+/// the agent that may still be at work is left alone.
+#[test]
+fn an_interrupted_start_is_told_when_the_old_session_never_answers() {
+    let mini = Mini::with_mac("enabled = true");
+    let mac = &mini.machines.mac;
+    interrupted_start_in_old_session(&mini);
+    fs::write(mini.herdr().join("silent_sessions"), "old\n").expect("silence the old session");
+
+    mini.step();
+    assert_eq!(mini.answers(), [""; 0]);
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["dispatch"]["machine"], "mini", "{shown}");
+
+    let age = "UPDATE queued_start SET stop_failed_at = '2026-01-01T00:00:00Z'";
+    database(mini.home())
+        .execute(age, [])
+        .expect("age the failure");
+    mini.step();
+    mini.step_of_mac();
+    mini.has_answered(&["not_started"]);
+    let reason = mini.answer()["reason"]
+        .as_str()
+        .expect("a reason")
+        .to_string();
+    for part in [
+        "starting its agent was interrupted",
+        "earlier agent",
+        "within 10 minutes",
+        "in the Herdr session old",
+    ] {
+        assert!(reason.contains(part), "no {part:?} in {reason}");
+    }
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["dispatch"], Value::Null, "{shown}");
+    let history = mini.history_on_mac(1);
+    assert_eq!(history[0].0, "dispatch_failed");
+    assert_eq!(history[0].1, format!("on mini: {reason}"));
+    let told = mac.notifications();
+    assert!(
+        told.contains("S-1") && told.contains("earlier agent"),
+        "{told}"
+    );
+    assert_eq!(mini.calls("pane close "), [""; 0]);
+    let queued = "SELECT COUNT(*) FROM queued_start WHERE state = 'queued'";
+    let queued: i64 = database(mini.home())
+        .query_row(queued, [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(queued, 0);
+}
+
+/// The old session answers slowly. The interrupted start then ends as usual.
+#[test]
+fn a_slow_old_session_still_finishes_an_interrupted_start() {
+    let mini = Mini::with_mac("enabled = true");
+    interrupted_start_in_old_session(&mini);
+    fs::write(mini.herdr().join("slow_sessions"), "old\n").expect("slow the old session");
+    mini.step();
+    mini.step_of_mac();
+    mini.has_answered(&["not_started"]);
+    assert_eq!(
+        mini.answer()["reason"],
+        "starting its agent was interrupted"
+    );
+    let shown = mini.shown_on_mac();
+    assert_eq!(shown["item"]["status"], "ready");
+    assert_eq!(shown["dispatch"], Value::Null, "{shown}");
+}
+
+/// A start goes on as usual while an earlier agent's session answers slowly.
+#[test]
+fn a_start_goes_on_while_an_earlier_agents_session_answers_slowly() {
+    let mini = Mini::new("");
+    mini.send(&mini.start(1, "S-1"));
+    mini.step();
+    mini.run_tab();
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1"]);
+
+    let old = "/sessions/old/herdr.sock";
+    let database = database(mini.home());
+    let link_is_old = "UPDATE item_event
+        SET payload_json = json_set(payload_json, '$.herdr_socket', ?1)
+        WHERE item_id = (SELECT id FROM item WHERE key = 'S-1')
+          AND kind IN ('started', 'linked')";
+    database.execute(link_is_old, [old]).expect("move the link");
+    let start_was_old = "UPDATE queued_start SET herdr_socket = ?1";
+    database
+        .execute(start_was_old, [old])
+        .expect("move the start");
+    fs::write(mini.herdr().join("slow_sessions"), "old\n").expect("slow the old session");
+
+    mini.send(&mini.start(2, "S-1"));
+    mini.step();
+    let said = mini.run_tab();
+    assert!(said.contains(" works on S-1"), "{said}");
+    mini.step();
+    assert_eq!(mini.answers(), ["started 1", "started 2"]);
 }
 
 /// `mac` with the item S-1, which is Ready, and what it does itself.

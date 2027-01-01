@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use rustix::process::{Signal, kill_process};
 
+use super::super::room::tests::{follow_with, times_in, write_a_lot_and_fail};
 use super::super::tests::{Machines, assert_stays, at, filter_until, state, status};
 use super::super::{FastForward, fast_forward, look, note_in, note_of_interruption};
 use crate::process::{assert_gone, pid_in, with_enough_time};
@@ -44,6 +45,8 @@ enum Moment {
     BranchMoved,
     /// It is putting back what an earlier one has left, and some old files are not there.
     PuttingBack,
+    /// The same, and all are there again.
+    PutBack,
 }
 
 const MOMENTS: [Moment; 5] = [
@@ -120,6 +123,7 @@ case "{moment:?}: $* " in
     exit ;;
   "BranchMoved: "*" update-ref "*" --stdin "*) "$git" "$@" >/dev/null && stop ;;
   "PuttingBack: "*" checkout-index "*) stop ;;
+  "PutBack: "*" status "*" --ignored "*) is_here "$@" && stop ;;
 esac
 exec "$git" "$@"
 "#,
@@ -341,10 +345,10 @@ fn a_file_that_is_gone_in_the_new_commit_comes_back_if_there_is_no_other() {
     assert_eq!(status(here), "");
 }
 
-/// Delete one file and empty another one after the interruption. Only what is certainly from Git
-/// is put back.
+/// Delete one file and empty another one after the interruption, which is the last of these. Only
+/// what is certainly from Git is put back.
 fn what_the_human_removes_stays_removed(
-    moment: Moment,
+    moments: &[Moment],
     killed: Killed,
     deleted: Option<&str>,
     emptied: Option<&str>,
@@ -353,7 +357,9 @@ fn what_the_human_removes_stays_removed(
         let machines = Machines::new();
         let here = &machines.here;
         machines.merge_there();
-        kill_at(&machines, here, moment, killed);
+        for moment in moments {
+            kill_at(&machines, here, *moment, killed);
+        }
         if let Some(deleted) = deleted {
             fs::remove_file(here.join(deleted)).expect("remove");
         }
@@ -383,25 +389,108 @@ fn what_the_human_removes_stays_removed(
 #[test]
 fn what_the_human_removes_before_git_has_written_stays_removed() {
     let (moment, files) = (Moment::NothingWritten, (Some("goes"), Some("first")));
-    what_the_human_removes_stays_removed(moment, Killed::WithGit, files.0, files.1);
+    what_the_human_removes_stays_removed(&[moment], Killed::WithGit, files.0, files.1);
 }
 
 #[test]
 fn what_the_human_deletes_while_git_goes_on_stays_deleted() {
     let killed = Killed::Alone(Signal::KILL);
-    what_the_human_removes_stays_removed(Moment::HalfWritten, killed, Some("first"), None);
+    what_the_human_removes_stays_removed(&[Moment::HalfWritten], killed, Some("first"), None);
 }
 
 #[test]
 fn what_the_human_empties_after_the_computer_went_off_stays_empty() {
     let killed = Killed::WithGit;
-    what_the_human_removes_stays_removed(Moment::HalfWritten, killed, None, Some("first"));
+    what_the_human_removes_stays_removed(&[Moment::HalfWritten], killed, None, Some("first"));
 }
 
 #[test]
 fn what_the_human_deletes_when_all_was_written_stays_deleted() {
     let killed = Killed::Alone(Signal::KILL);
-    what_the_human_removes_stays_removed(Moment::AllWritten, killed, Some("first"), None);
+    what_the_human_removes_stays_removed(&[Moment::AllWritten], killed, Some("first"), None);
+}
+
+/// Git had removed both files, and the attempt after that has put them back before it was killed
+/// as well. This can take more than a second, because it is about two processes that are killed.
+#[test]
+fn what_the_human_removes_once_it_was_put_back_stays_removed() {
+    let (moments, files) = (
+        [Moment::Replacing, Moment::PutBack],
+        (Some("goes"), Some("first")),
+    );
+    let killed = Killed::Alone(Signal::KILL);
+    what_the_human_removes_stays_removed(&moments, killed, files.0, files.1);
+}
+
+/// Nothing can be put back without the new files, and they can be very large. This can take more
+/// than a second, because a process is killed and it is tried three times after that.
+#[test]
+fn an_attempt_that_was_interrupted_waits_for_room_as_well() {
+    let machines = Machines::new();
+    let here = &machines.here;
+    let new = machines.merge_there();
+    let killed = Killed::Alone(Signal::KILL);
+    kill_at(&machines, here, Moment::NothingWritten, killed);
+    let log = write_a_lot_and_fail(&machines);
+
+    for _ in 0..2 {
+        let error = follow_with(&machines, 20_000_000).expect_err("the disk is full");
+        let text = format!("{error:#}");
+        assert!(text.contains("interrupted: the disk of"), "{text}");
+    }
+    assert_eq!(times_in(&log), 1);
+
+    fs::remove_file(here.join(".git/info/attributes")).expect("remove");
+    let outcome = follow_with(&machines, 40_000_000).expect("there is room");
+    assert_eq!(outcome, FastForward::Advanced(2));
+    assert_eq!(at(here, "HEAD"), new);
+    assert_eq!(status(here), "");
+    assert_eq!(left_over(here), [] as [String; 0]);
+}
+
+/// A commit there in which `first` is empty, and a new file as well.
+fn empty_there(machines: &Machines) -> String {
+    let there = &machines.main_machine;
+    for name in ["first", "empty"] {
+        fs::write(there.join(name), "").expect("write");
+    }
+    git(there, &["add", "."]);
+    git(there, &["commit", "-q", "-m", "empty"]);
+    machines.send()
+}
+
+#[test]
+fn what_the_human_empties_stays_empty_also_if_it_is_empty_in_the_new_commit() {
+    let machines = Machines::new();
+    let here = &machines.here;
+    empty_there(&machines);
+    let killed = Killed::Alone(Signal::KILL);
+    kill_at(&machines, here, Moment::NothingWritten, killed);
+    fs::write(here.join("first"), "").expect("write");
+    // So the branch does not follow, which would make it empty too.
+    fs::write(here.join("goes"), "mine").expect("write");
+
+    let outcome = machines.follow();
+
+    assert_eq!(read(here, "first").as_deref(), Some(""));
+    let reason = interrupted(here, &machines.first, &["first"]);
+    assert_eq!(outcome, FastForward::Stayed { reason, behind: 1 });
+}
+
+/// Git went on after the last sign of the attempt, and only its index says for how long.
+#[test]
+fn an_empty_file_that_git_has_written_is_not_taken_for_one_of_the_human() {
+    let machines = Machines::new();
+    let here = &machines.here;
+    let new = empty_there(&machines);
+    let killed = Killed::Alone(Signal::KILL);
+    kill_at(&machines, here, Moment::FilesWritten, killed);
+    assert_eq!(read(here, "empty").as_deref(), Some(""));
+
+    assert_eq!(machines.follow(), FastForward::Advanced(1));
+
+    assert_eq!(at(here, "HEAD"), new);
+    assert_eq!(status(here), "");
 }
 
 #[test]
@@ -436,7 +525,7 @@ fn an_attempt_that_is_killed_while_it_puts_back_makes_no_difference() {
         let here = &machines.here;
         fs::write(here.join("notes"), "mine").expect("write");
         let new = machines.merge_there();
-        for moment in [Moment::HalfWritten, Moment::PuttingBack] {
+        for moment in [Moment::HalfWritten, Moment::PuttingBack, Moment::PutBack] {
             kill_at(&machines, here, moment, Killed::Alone(Signal::KILL));
             assert_eq!(at(here, "main"), machines.first);
         }
@@ -878,11 +967,13 @@ fn a_record_says_the_same_when_it_is_read() {
         (Pid::from_raw(4711), true)
     );
     assert_eq!(later.over, None);
-    let found = b"over, alive until 12 34 finished\0lost a\nb\0over, alive until 56 78\0";
+    let found =
+        b"over, alive until 12 34 finished\0lost a\nb\0lost c\0back a\nb\0over, alive until 56 78\0";
     let over = Attempt::parse(&[&more[..], found].concat()).expect("a record");
     // The first one who looks is the only one who can tell.
     assert_eq!(over.over, Some(((12, 34), true)));
-    assert_eq!(over.lost, HashSet::from(["a\nb".into()]));
+    assert_eq!(over.lost, HashSet::from(["a\nb".into(), "c".into()]));
+    assert_eq!(over.back, HashSet::from(["a\nb".into()]));
     // Its process was killed while it wrote the last entry.
     let torn = Attempt::parse(&more[..content.len() + 9]).expect("a record");
     assert_eq!((torn.writer, torn.is_written), (None, false));

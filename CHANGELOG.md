@@ -13,6 +13,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
   checks or merge is underway or queued for the item, names the item, its status, how long it
   has lasted and the machine (by alias in notifications), and changes neither status nor order.
+- A sprint plan can write what its items depend on. An item may have a short `id` that only
+  the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
+  already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps
+  its dependencies and can be named by its key. A repeated `id`, an unknown name, a
+  self-dependency or a cycle rejects the whole plan and names the item, and nothing is
+  written; dependencies are written with the items in the same transaction and checked like
+  `item depend`. The text and JSON dry run, the applied `--json` and the board's plan preview
+  show them, and the sprint planner prompt knows the fields. A plan without them behaves and
+  prints as before.
 - You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
   `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
   which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
@@ -26,6 +35,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
+  detached HEAD and you had its branch checked out in another directory, that directory was merged
+  from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
+  refusal has the command that gets the branch back into the item's worktree and leaves your files
+  alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
+  item's branch, and for the clean-up of an item on another machine. The database records for this
+  which worktree the board has created (schema v77).
+- An item that was started on a branch is no longer Done without a check while the directory of its
+  repository is not there, for example because a disk is not mounted. It stays in Review, and the
+  refusal names the directory. `item move ... done --force` still skips both.
 - A temporary file that a killed `backup --out` left beside its target is deleted by the next
   write to the same target once it is ten minutes old; other files and newer temporary files
   stay.
@@ -35,6 +54,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - A backup keeps the commit that a Rework returned, so a restored board still knows that
   Automatic Review does not judge that commit a second time. Older backups without it restore as
   usual.
+- A pane of another Herdr session with the id of the agent of a dispatched item counted as that
+  agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
+  changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only
+  if the link of the item is in the same Herdr session; the worktree still counts in every session.
+- If an interrupted start could not close an earlier agent because its Herdr session never
+  answered, the steps retried forever and the main machine went on showing the item as starting.
+  They retry for ten minutes, so that a slow computer can answer, and then tell the main machine
+  why the item did not start, with `not_started`. The earlier agent is left as it is if it is not
+  certain to have stopped, and its pane has to be closed there. The database moves to schema v76;
+  an older version cannot open the new copies and says so.
 - After the hub refuses this computer for good, an update of herdr-scrum makes the background
   timer and the live connection try once more. If it works, they go on; if the hub still refuses,
   they stay stopped until the next update. A revoked connection still needs a new connection code.
@@ -49,6 +78,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
   `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
   checks, and leaves out archived boards and boards joined from another machine.
+- If the disk has too little room for the new files of a Base Branch, `hub follow` does not write
+  them to `.git/objects` again every minute only to find that out. It notes how much is needed in
+  `scrum-follow-room` in the Git directory, and tries again once there is that much, when the main
+  machine has new commits, or after an hour. The reason now says how much has to be free in all.
+- Files that you delete or empty after `hub follow` was interrupted stay like that in three more
+  cases: if an attempt that was interrupted as well had already put them back, if the disk keeps
+  only whole seconds or no date at all (HFS+, FAT and exFAT), and if the file is empty in the new
+  commit too.
+- When Git fails to move the Base Branch and is then stuck a second time, the old files are back
+  after 2 seconds, as documented. Until now they could wait for Git to end, for more than a minute.
 
 ## [0.4.0] - 2027-01-01
 

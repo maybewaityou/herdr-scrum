@@ -81,11 +81,12 @@ pub(super) struct HeldBranch {
 }
 
 impl HeldBranch {
-    /// `update` is `git update-ref --stdin`, and `reference` the full name of the branch. Fails
-    /// if that is not at the `old` commit any more, and with [`NoAnswer`] if Git is stuck.
+    /// Have Git lock the branch. It is only held once [`Self::wait_for_the_locks`] says so. To drop
+    /// this can take much longer than that, if Git is stuck.
     ///
-    /// `limit` is how long each answer may take, see [`limit`].
-    pub fn take(
+    /// `update` is `git update-ref --stdin`, and `reference` the full name of the branch. `limit`
+    /// is how long each answer may take, see [`limit`].
+    pub fn begin(
         limit: Duration,
         mut update: Command,
         reference: &str,
@@ -133,7 +134,6 @@ impl HeldBranch {
             has_given_up: false,
         };
         held.say(&format!("start\nupdate {reference} {new} {old}\nprepare\n"));
-        held.wait_for_the_locks()?;
         Ok(held)
     }
 
@@ -146,7 +146,10 @@ impl HeldBranch {
     /// The files that are the locks do not tell whose they are, and another process may hold
     /// `HEAD.lock` or one of the tables while this Git updates another branch. So only what is
     /// known from that answer is its own.
-    fn wait_for_the_locks(&mut self) -> anyhow::Result<()> {
+    ///
+    /// Fails if the branch is not at the old commit any more, and with [`NoAnswer`] if Git is stuck.
+    /// Then it may still get the locks, but it never moves the branch.
+    pub fn wait_for_the_locks(&mut self) -> anyhow::Result<()> {
         let deadline = Instant::now() + self.limit;
         loop {
             match self.next_answer(deadline, LOOK)? {
@@ -556,7 +559,9 @@ pub(super) mod tests {
         fn hold_ref(&self, reference: &str) -> anyhow::Result<HeldBranch> {
             let update = command(&self.repo, &["update-ref", "--stdin"]);
             let [old, new] = &self.commits;
-            HeldBranch::take(super::limit(), update, reference, [old, new])
+            let mut held = HeldBranch::begin(super::limit(), update, reference, [old, new])?;
+            held.wait_for_the_locks()?;
+            Ok(held)
         }
 
         /// Whether somebody else can move the branch, and with it the HEAD.

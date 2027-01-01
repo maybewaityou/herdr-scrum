@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 /// The name of a directory, see [`OldFiles::look`].
 pub(super) const WRITTEN: &str = "written";
 
+/// A date as the disk has it: seconds, and nanoseconds.
+type Date = (i64, i64);
+
 /// The files of one checkout that Git is about to replace, remove or add.
 #[derive(Debug)]
 pub(super) struct OldFiles<'a> {
@@ -49,7 +52,7 @@ enum Found {
 struct Identity {
     file: (u64, u64),
     size: u64,
-    dates: [(i64, i64); 2],
+    dates: [Date; 2],
 }
 
 impl Identity {
@@ -132,11 +135,15 @@ impl Seen {
 #[derive(Debug)]
 pub(super) struct Interruption<'a> {
     /// The last moment at which it is known to have been at it.
-    pub alive_at: (i64, i64),
+    pub alive_at: Date,
     /// Whether Git had written all files.
     pub has_finished: bool,
+    /// When that was, if it is known. Git goes on if only the attempt is killed.
+    pub finished_at: Option<Date>,
     /// What [`OldFiles::lost`] has already said about it: `to_git`.
     pub lost: &'a HashSet<PathBuf>,
+    /// The files that somebody has put back since then, see [`OldFiles::put_back`].
+    pub back: &'a HashSet<PathBuf>,
 }
 
 /// The files that are gone or empty after an [`Interruption`].
@@ -247,12 +254,17 @@ impl<'a> OldFiles<'a> {
     ///
     /// So this goes by the dates: as long as the attempt was alive, nobody had reason to care
     /// for the files. If the directory of a file that is gone was changed later, the human may
-    /// have deleted it.
+    /// have deleted it. An empty file can also be all that the new commit has there.
+    ///
+    /// The dates say nothing any more about a file that was put back after that, and is gone or
+    /// empty once more: Git was not at it again.
     pub fn lost(&self, interruption: &Interruption<'_>) -> Lost {
         let Interruption {
             alive_at,
             has_finished,
+            finished_at,
             lost: known,
+            back,
         } = interruption;
         // It takes reading some files to tell, and most of the time nothing is gone.
         // On some disks, `A` is there before Git writes it, if there was an `a`.
@@ -272,16 +284,22 @@ impl<'a> OldFiles<'a> {
             let new = self.directory.join(WRITTEN).join(path).symlink_metadata();
             let is_from_git = match find(self.checkout, path) {
                 Some(Found::File(now)) => {
-                    let begins_empty = new.is_ok_and(|new| new.is_file() && new.len() > 0);
-                    if now.size > 0 || !begins_empty {
+                    let Some(new) = new.ok().filter(|new| new.is_file() && now.size == 0) else {
                         continue;
-                    }
-                    now.dates[1] <= *alive_at
+                    };
+                    // Git can also have written that after the last sign of the attempt.
+                    let finished_at = finished_at.filter(|_| new.len() == 0);
+                    was_by(
+                        now.dates[1],
+                        finished_at.unwrap_or(*alive_at).max(*alive_at),
+                    )
                 }
                 _ if !was_there => continue,
-                _ => self.directory_date(path) <= *alive_at || new.is_err() && *has_removed_all,
+                _ => {
+                    was_by(self.directory_date(path), *alive_at) || new.is_err() && *has_removed_all
+                }
             };
-            if is_from_git || known.contains(*path) {
+            if (is_from_git || known.contains(*path)) && !back.contains(*path) {
                 lost.to_git.push(path.to_path_buf());
             } else {
                 lost.to_human.insert(path.to_path_buf());
@@ -292,7 +310,7 @@ impl<'a> OldFiles<'a> {
 
     /// When something was last added to the directory of this file or removed from it. If that is
     /// gone as well, it is the one where it was.
-    fn directory_date(&self, path: &Path) -> (i64, i64) {
+    fn directory_date(&self, path: &Path) -> Date {
         let directories = path.ancestors().skip(1);
         let mut found = directories.filter_map(|it| self.checkout.join(it).symlink_metadata().ok());
         let found = found.find(Metadata::is_dir);
@@ -334,8 +352,13 @@ impl<'a> OldFiles<'a> {
     /// the human has changed in the meantime stays.
     ///
     /// `write` has Git write these files of the old commit to an empty directory, and says
-    /// whether it could.
-    pub fn put_back(&self, write: impl Fn(&[&Path], &Path) -> bool) -> PutBack {
+    /// whether it could. `note` hears of each file right before it is there again: if this is
+    /// interrupted, the human can have deleted it since.
+    pub fn put_back(
+        &self,
+        write: impl Fn(&[&Path], &Path) -> bool,
+        note: impl Fn(&Path),
+    ) -> PutBack {
         let mut result = PutBack::default();
         self.remove_new_files(&mut result);
         let lost = self.lost_files(&mut result);
@@ -355,6 +378,7 @@ impl<'a> OldFiles<'a> {
         for lost in &lost {
             // One that fails is not to keep back the others.
             let outcome = if has_all || write(&[lost.path]) {
+                note(lost.path);
                 self.put_back_file(lost, &directory.join(lost.path))
             } else {
                 Err(io::ErrorKind::Other.into())
@@ -463,6 +487,19 @@ impl<'a> OldFiles<'a> {
         matches!(find(self.checkout, path), Some(Found::File(_)))
             && is_beginning(&self.checkout.join(path), &written).unwrap_or(false)
     }
+}
+
+/// Whether what has this `date` on the disk certainly happened by that `moment`.
+///
+/// HFS+ only keeps whole seconds and FAT every other one, so it can have been up to two seconds
+/// later than the date says. And exFAT has none for the outermost directory, which is then 0.
+fn was_by(date: Date, moment: Date) -> bool {
+    const ROUNDED: i64 = 2;
+    let (mut seconds, nanoseconds) = date;
+    if nanoseconds == 0 {
+        seconds = seconds.saturating_add(ROUNDED);
+    }
+    date.0 > 0 && (seconds, nanoseconds) <= moment
 }
 
 /// What is at `path`. `None` if a directory on the way there is none.
@@ -625,13 +662,14 @@ mod tests {
             } else {
                 files
             };
-            files.put_back(|paths, to| {
+            let write_old = |paths: &[&Path], to: &Path| {
                 assert!(!self.temporary().join(WRITTEN).exists(), "takes up room");
                 paths.iter().all(|path| {
                     write(&to.join(path), &format!("old {}", path.display()));
                     can_write(path)
                 })
-            })
+            };
+            files.put_back(write_old, |_| ())
         }
     }
 
@@ -802,11 +840,13 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
             act(after);
 
-            let known = HashSet::new();
+            let [known, back] = [HashSet::new(), HashSet::new()];
             let mut interruption = Interruption {
                 alive_at: (sign.mtime(), sign.mtime_nsec()),
                 has_finished,
+                finished_at: None,
                 lost: &known,
+                back: &back,
             };
             let lost = files.lost(&interruption);
 
@@ -823,7 +863,101 @@ mod tests {
             let known = paths(to_human);
             interruption.lost = &known;
             assert_eq!(files.lost(&interruption).to_human, HashSet::new(), "{name}");
+
+            // They had put it back, and it is gone or empty all the same.
+            let back = paths(to_git);
+            interruption.back = &back;
+            assert_eq!(files.lost(&interruption).to_human, back, "{name}");
         }
+    }
+
+    /// Git writes an empty file there as well, so only the date tells.
+    #[test]
+    fn a_file_that_the_human_has_emptied_is_told_from_one_that_is_to_be_empty() {
+        let trial = Trial::new(&["before", "after", "goes"], &[]);
+        let names = ["before", "after", "goes", "added"].map(PathBuf::from);
+        for empty in ["before", "after", "added"] {
+            write(&trial.temporary().join(WRITTEN).join(empty), "");
+        }
+        let paths = (&names[..3], &names[3..]);
+        let files = OldFiles::look(&trial.checkout, paths, trial.temporary());
+        let [before, after, goes, added] = names.each_ref().map(|it| trial.checkout.join(it));
+        let date = |file: &Path| Identity::of(&file.symlink_metadata().expect("metadata")).dates[1];
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
+
+        replace(&before, "");
+        pause();
+        for file in [&after, &goes, &added] {
+            write(file, "");
+        }
+
+        let nothing = HashSet::new();
+        let (git, human) = (&names[..1], &names[1..2]);
+        for (finished_at, to_git, to_human) in [
+            (None, git.to_vec(), [human, &names[3..]].concat()),
+            // Only the attempt was killed, and Git went on.
+            (
+                Some(date(&added)),
+                names[..2].iter().chain(&names[3..]).cloned().collect(),
+                vec![],
+            ),
+        ] {
+            let lost = files.lost(&Interruption {
+                alive_at: date(&before),
+                has_finished: finished_at.is_some(),
+                finished_at,
+                lost: &nothing,
+                back: &nothing,
+            });
+            assert_eq!(lost.to_git, to_git);
+            assert_eq!(lost.to_human, HashSet::from_iter(to_human));
+        }
+    }
+
+    #[test]
+    fn a_date_that_a_disk_has_rounded_says_less() {
+        let moment = (100, 500);
+        for (date, expected) in [
+            ((100, 499), true),
+            ((100, 500), true),
+            ((100, 501), false),
+            ((98, 0), true),
+            // It may have been at 100.9.
+            ((99, 0), false),
+            ((100, 0), false),
+            // There is none.
+            ((0, 0), false),
+            ((i64::MAX, 0), false),
+        ] {
+            assert_eq!(was_by(date, moment), expected, "{date:?}");
+        }
+    }
+
+    /// Whoever is killed in between does not know whether it is there, and that says so.
+    #[test]
+    fn a_file_is_noted_before_it_is_back() {
+        let trial = Trial::new(&["a", "goes"], &["a"]);
+        let changed = ["a", "goes"].map(PathBuf::from);
+        let files = OldFiles::look(&trial.checkout, (&changed, &[]), trial.temporary());
+        replace(&trial.checkout.join("a"), "new a");
+        fs::remove_file(trial.checkout.join("goes")).expect("remove");
+        let noted = RefCell::new(Vec::new());
+
+        let result = files.put_back(
+            |paths, to| {
+                assert!(noted.borrow().is_empty(), "this takes a while");
+                paths.iter().for_each(|it| write(&to.join(it), "old"));
+                true
+            },
+            |path| {
+                let there = fs::read_to_string(trial.checkout.join(path)).ok();
+                assert_ne!(there.as_deref(), Some("old"));
+                noted.borrow_mut().push(path.to_path_buf());
+            },
+        );
+
+        assert_eq!(result.left, NOTHING);
+        assert_eq!(noted.into_inner(), changed);
     }
 
     #[test]
