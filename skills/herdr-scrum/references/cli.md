@@ -99,7 +99,7 @@ Consequences for agents:
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
-| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal |
+| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal. All of it is written or nothing. It fails with `changed on the board in the meantime: acceptance` if somebody has changed what it would replace (`acceptance`, `points`, `difficulty`, `description`) while the planner was at work: run it again |
 | `item estimate <key> [--runs N] [--json]` | Independent planner estimates with range/median; never writes points |
 | `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
 | `item unarchive <key> [--json]` | Make an archived item visible again |
@@ -143,6 +143,17 @@ the item out of the sprint.
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
 `unsaved/` in the state directory, and their next edit goes on from it: leave it alone.
+
+Only the fields that the flags name are written, and the editor only saves those that the human has
+changed there. So you can edit an item while the human has it open. If both of you have changed the
+same field, yours stays until the human decides.
+
+The `edited` event names the changed fields in its `note`: `changed: points, acceptance`, or
+`changed by an agent: acceptance` if the command ran in the pane of an agent that works for a board.
+`fields updated` is an edit that has changed nothing, or an old one. If the description or the
+acceptance criteria have changed, the event in `item show --json` also has
+`"edit": {"before": {"acceptance": "..."}, "by_human": false}`, with the text from before or `null`
+if there was none.
 
 ### `item start`
 
@@ -660,7 +671,8 @@ file, `-` from stdin; the two flags exclude each other.
   or exited, or `null`.
 - Only a report since the item last entered In Progress counts. Older ones are
   still in `events`.
-- The review brief contains the current report, or says that there is none.
+- The review brief contains the current report, with a `>` in front of each line, or says that
+  there is none.
 
 ### Reports from other machines
 
@@ -837,7 +849,8 @@ that; archiving is the way to merely hide a board.
 
 - `--status backlog|ready|in-progress|blocked|review|done|cancelled`; an item in Review whose
   agent [waits for the human](#an-agent-that-waits-in-review) is among the blocked ones
-- `--sprint all|current|backlog` (default `all`)
+- `--sprint all|current|backlog` (default `all`: without other filters it lists every item,
+  also all Done ones)
 - `--ready` only Ready items that are free to be claimed: no open blockers, not in the
   [start queue](#start-queue) and not assigned to another [machine](#machines) (overrides
   `--status`, `--sprint` and `--include-archived`). With `--machine NAME`, those of that
@@ -1085,8 +1098,8 @@ in one SQLite transaction.
 | `export --format md\|json\|csv\|html [--out FILE] [--include-events]` | Whole-board snapshot (read-only; events are JSON-only) |
 | `import markdown --from FILE\|- [--sprint S] [--dry-run] [--json]` | Import unchecked checklist bullets |
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
-| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history and follow-ups (read-only) |
-| `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; Herdr links are not restored |
+| `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups (read-only) |
+| `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links, queues, results of checks and reviews, and what other machines have are not restored |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |
 | `watch status [--json]` | Whether the background timer and the live connection work, and when the timer last ran (read-only) |
@@ -1437,6 +1450,9 @@ herdr-scrum --board <slug> item review finish <key> --verdict approved --note ".
 herdr-scrum --board <slug> item review finish <key> --verdict rejected --note "..." --criteria-json '[...]' --token <token>
 ```
 
+- If the acceptance criteria or the description have changed since the work on the item began, the
+  brief has the earlier text as well, with who changed it. Coming back from Blocked or for Rework
+  does not begin the work anew.
 - `--criteria-json` has one object per acceptance criterion:
   `{"index": 1, "met": true, "note": "..."}`, with the number from the brief, or with
   `text` instead of `index`. `note` is optional.
@@ -1672,7 +1688,7 @@ was said last. A change that `sync --watch` reports of it has the name of the ma
 
 When `[backup] dir` is configured, `sync` (and the TUI on startup) writes a
 timestamped full-board backup once the interval elapses, keeping the newest
-`keep` files.
+`keep` files. A file that ends in `.tmp` there is not finished: do not restore from it.
 
 The last step of every `sync` is the Facilitator, on boards that have it on: it may
 notify the human and record `escalated` events, also about a Reviewer or Finalizer that
@@ -1782,14 +1798,15 @@ a command. No command on this computer waits for that, so do not wait for a copy
 
 `boards join` runs in a clone of the repository on another machine and finds the board by the
 first commit. It fails in another repository, in a shallow clone (`git fetch --unshallow`
-helps) and if the repository already has items on this computer; what to do with those is for
+helps), if the hub reports a slug that is not lowercase letters, digits and single hyphens in
+between, and if the repository already has items on this computer; what to do with those is for
 the user to decide. It waits up to 75 seconds for the first copy, and succeeds with a warning if
 none comes. `--json` prints the fields of `joined_boards`; that of `boards leave` has `board` and
 `was_joined`.
 
 A joined board is read-only. Commands that read it, and `boards`, get the newest copy first, also
 with `--json`. Each waits until the main machine has confirmed that copy, about 2 seconds and never
-more than 3, so read several items with one `item list` rather than with many commands. On stderr
+more than 3, so read several items with one `item list --sprint current` rather than with many commands. On stderr
 they print a `note:` with one of these:
 
 - `up to date: nothing has changed there since TIME`: you see every change on the main machine from
@@ -1962,10 +1979,10 @@ TUI.
 | `plan` fails with `<sprint> is active` | Close it first; starting and closing are human decisions. |
 | Board appears empty in a worktree | The worktree resolved to its own board; use the main checkout or `--board <slug>`. |
 | `Error: ...` on stderr | The command failed; stdout stays clean for JSON consumers. |
-| `the command did its work, but its output is incomplete` | The output could not be written, for example because the disk is full. Do not run the command again; look at the result with `item show` or `item list`. |
+| `the command did its work, but its output is incomplete` | The output could not be written, for example because the disk is full. Do not run the command again; look at the result with `item show KEY` or `item list --sprint current`. |
 | `the database was not upgraded from schema ...` | The backup before the upgrade failed, so nothing was changed. Report the reason to the user; do not move or delete files in the state directory. |
 | `doctor` warns that nothing runs the Facilitator | Tell the user, who can run `herdr-scrum watch install`; do not start a `sync --watch` for it. |
-| `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list` in its new place; otherwise tell the user, who may want to archive or delete the board. |
+| `doctor` warns that the directory of a board no longer exists | If the repository was moved, run `item list --sprint current` in its new place; otherwise tell the user, who may want to archive or delete the board. |
 | `doctor` warns that something in `[keys]` has no effect | The board ignores that entry, and everything else in the file counts. Tell the user; change their keys only when they ask. |
 | `doctor` warns that `fallback_agent` has no effect, or that the quota is not known | Tell the user. Reviews go on with the configured `agent`. |
 | `doctor` warns that Git is too old | Tell the user to update Git. Until then, the [Base Branch](#hub-follow) of a board from another machine may not follow. |

@@ -8,10 +8,10 @@ use crate::herdr::Herdr;
 use crate::service::dod::why_uncheckable;
 use crate::service::moves;
 use crate::service::{
-    LeftOpen, MoveOptions, MoveOutcome, move_many, move_one, refresh_workspace_summary,
-    release_item,
+    ArchiveAction, ArchiveOutcome, ArchiveResult, MoveOptions, MoveOutcome, archive_items,
+    move_many, move_one,
 };
-use crate::store::ReorderTarget;
+use crate::store::{ReorderTarget, StoreError};
 use crate::tui::ui::{self, StatusText, status_text};
 
 /// Last single-item move, used by Ctrl-Z.
@@ -270,55 +270,68 @@ impl App {
 
     pub(super) fn apply_archive(&mut self, keys: Vec<String>) {
         let herdr = Herdr::new();
+        let mode = self.workspace_mode();
+        let outcome = archive_items(
+            &herdr,
+            &mut self.store,
+            &self.board,
+            &keys,
+            ArchiveAction::Toggle,
+            mode,
+        );
+        let ArchiveOutcome { results, left_open } = outcome;
         let mut archived = 0;
         let mut restored = 0;
         let mut restored_from_closed = 0;
-        let mut left_open = LeftOpen::default();
-        for key in &keys {
-            let Ok(Some(before)) = self.store.get_item(self.board.id, key) else {
-                continue;
-            };
-            if before.archived_at.is_some() {
-                match self.store.unarchive_item(self.board.id, key) {
-                    Ok(item) => {
-                        // In-flight work from a closed sprint is carried over
-                        // to the backlog on restore; say so, because it will
-                        // not reappear where it was archived.
-                        if item.sprint_id != before.sprint_id {
-                            restored_from_closed += 1;
-                        }
-                        restored += 1;
-                    }
-                    Err(error) => {
-                        self.view.error(status_text!("restore {}: {}", key, error));
-                        return;
-                    }
-                }
-                continue;
-            }
-            match self.store.archive_item(self.board.id, key) {
-                Ok(item) => {
-                    let mode = self.workspace_mode_of(&before);
-                    release_item(&herdr, &self.store, &before, mode, &mut left_open);
-                    if item.workspace_id.is_some()
-                        || item.tab_id.is_some()
-                        || item.pane_id.is_some()
-                        || item.agent_name.is_some()
-                    {
-                        let _ = self.store.unlink_item(self.board.id, &item.key);
-                    }
+        let mut failures = Vec::new();
+        let mut failed = false;
+        for result in results {
+            match result {
+                ArchiveResult::Archived { item } => {
+                    self.view.marked.remove(&item.key);
                     archived += 1;
                 }
-                Err(error) => {
-                    self.view.error(status_text!("archive {}: {}", key, error));
-                    return;
+                ArchiveResult::Restored {
+                    item,
+                    from_closed_sprint,
+                } => {
+                    self.view.marked.remove(&item.key);
+                    if from_closed_sprint {
+                        restored_from_closed += 1;
+                    }
+                    restored += 1;
+                }
+                ArchiveResult::Failed {
+                    key,
+                    restoring,
+                    error,
+                } => {
+                    failed = true;
+                    let failure = match error {
+                        StoreError::Dispatched { machine, .. } => {
+                            status_text!("{} dispatched to {}", key, machine)
+                        }
+                        error => {
+                            let reason = self.explain(&anyhow::Error::new(error));
+                            if restoring {
+                                status_text!("restore {}: {}", key, reason)
+                            } else {
+                                status_text!("archive {}: {}", key, reason)
+                            }
+                        }
+                    };
+                    failures.push(failure);
                 }
             }
         }
-        refresh_workspace_summary(&herdr, &self.store, &self.board, self.workspace_mode());
-        self.view.marked.clear();
         let mut message = StatusText::default();
-        if archived > 0 || restored == 0 {
+        // Failures and tabs that stay open come first: the status line is cut at
+        // its end, and a reason that is cut does not help.
+        for failure in failures {
+            message.push(failure);
+        }
+        message.push_left_open(&left_open);
+        if archived > 0 || (restored == 0 && !failed) {
             message.push(status_text!("archived {} item(s)", archived));
         }
         if restored > 0 {
@@ -330,8 +343,11 @@ impl App {
                 restored_from_closed
             ));
         }
-        message.push_left_open(&left_open);
-        self.view.info(message);
+        if failed {
+            self.view.error(message);
+        } else {
+            self.view.info(message);
+        }
         self.reload_requested = true;
     }
 
@@ -457,6 +473,9 @@ mod tests {
 
     use crossterm::event::{KeyCode, KeyModifiers};
 
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
     use crate::domain::Status;
     use crate::process;
     use crate::store::{ItemFilter, SprintFilter, Store};
@@ -464,7 +483,7 @@ mod tests {
     use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{BoardColumn, SprintView};
-    use crate::tui::ui::in_chinese;
+    use crate::tui::ui::{self, in_chinese};
 
     /// The status line has no room for the command, so it has to be here in full.
     #[test]
@@ -705,6 +724,195 @@ mod tests {
             assert_eq!(undone.from_status, Some(to));
             assert_eq!(undone.to_status, Some(from));
             assert_eq!(undone.note, None);
+        }
+    }
+
+    /// Three backlog items, the middle one at `mini`; all three marked.
+    fn batch_with_a_dispatched_middle() -> App {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("first"), None)
+            .expect("item");
+        let board = app.board.clone();
+        let refused = crate::store::dispatched_to_mini(&mut app.store, &board).key;
+        assert_eq!(refused, "S-2");
+        app.store
+            .create_item(app.board.id, &sample_new_item("third"), None)
+            .expect("item");
+        load_all_items(&mut app);
+        app.view.sprint_view = SprintView::All;
+        for key in ["S-1", "S-2", "S-3"] {
+            app.view.marked.insert(key.to_string());
+        }
+        app
+    }
+
+    fn is_archived(app: &App, key: &str) -> bool {
+        app.store
+            .get_item(app.board.id, key)
+            .expect("get")
+            .expect("item")
+            .archived_at
+            .is_some()
+    }
+
+    /// The status row of the board as it is rendered at `width` columns.
+    fn rendered_status(app: &App, width: u16) -> String {
+        let backend = TestBackend::new(width, 30);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        let frame = terminal
+            .draw(|frame| ui::draw(frame, &app.view))
+            .expect("draw");
+        let cells = frame.buffer.content.chunks(usize::from(width));
+        let row = cells.into_iter().nth(1).expect("status row");
+        row.iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn a_refused_item_does_not_stop_a_batch_archive() {
+        let mut app = batch_with_a_dispatched_middle();
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+        let pending = app.view.pending_archive.clone().expect("confirmation");
+        assert_eq!(
+            pending.keys,
+            vec!["S-1".to_string(), "S-2".to_string(), "S-3".to_string()]
+        );
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+
+        assert!(is_archived(&app, "S-1"));
+        assert!(!is_archived(&app, "S-2"));
+        assert!(is_archived(&app, "S-3"));
+        assert!(app.reload_requested);
+        assert_eq!(
+            app.view.marked.iter().cloned().collect::<Vec<_>>(),
+            vec!["S-2".to_string()]
+        );
+        assert!(app.view.status_is_error, "{}", app.view.status);
+        assert!(
+            app.view.status.contains("S-2 dispatched to mini"),
+            "{}",
+            app.view.status
+        );
+        assert!(
+            app.view.status.contains("archived 2 item(s)"),
+            "{}",
+            app.view.status
+        );
+
+        // The next `A` does not restore what was archived meanwhile.
+        load_all_items(&mut app);
+        app.reload_requested = false;
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+        let pending = app.view.pending_archive.clone().expect("confirmation");
+        assert_eq!(pending.keys, vec!["S-2".to_string()]);
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+        assert!(is_archived(&app, "S-1"));
+        assert!(is_archived(&app, "S-3"));
+        assert!(!is_archived(&app, "S-2"));
+        assert!(app.reload_requested);
+    }
+
+    #[test]
+    fn a_refused_batch_archive_says_why_in_chinese() {
+        let status = in_chinese(|| {
+            let mut app = batch_with_a_dispatched_middle();
+            app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+            app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+            app.view.status.to_string()
+        });
+        assert!(status.contains("已归档 2 个工作项"), "{status}");
+        assert!(status.contains("S-2 已派发给机器 mini"), "{status}");
+    }
+
+    /// Three items In Progress: S-1 with its tab in the Herdr session `work`, S-2
+    /// dispatched to `mini`, S-3 here. All three are marked.
+    #[test]
+    fn a_refused_batch_archive_keeps_the_failure_and_the_left_open_tab_visible() {
+        let run = || {
+            let dir = tempfile::tempdir().expect("dir");
+            let socket = dir.path().join("sessions/work/herdr.sock");
+            std::fs::create_dir_all(socket.parent().expect("dir")).expect("mkdir");
+            let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("listen");
+            let socket = socket.to_string_lossy().into_owned();
+            let mut app = test_app();
+            let first = app
+                .store
+                .create_item(app.board.id, &sample_new_item("first"), None)
+                .expect("item");
+            app.store
+                .move_item(app.board.id, "S-1", Status::Ready)
+                .expect("ready");
+            app.store
+                .start_item_link(app.board.id, "S-1", "w7", "w7:p3", Some("w7:t3"), "dev")
+                .expect("start");
+            crate::store::link_in_session(&app.store, first.id, Some(&socket));
+            let board = app.board.clone();
+            assert_eq!(
+                crate::store::dispatched_to_mini(&mut app.store, &board).key,
+                "S-2"
+            );
+            app.store
+                .create_item(app.board.id, &sample_new_item("third"), None)
+                .expect("item");
+            for status in [Status::Ready, Status::InProgress] {
+                app.store
+                    .move_item(app.board.id, "S-3", status)
+                    .expect("move");
+            }
+            load_all_items(&mut app);
+            app.view.sprint_view = SprintView::All;
+            for key in ["S-1", "S-2", "S-3"] {
+                app.view.marked.insert(key.to_string());
+            }
+
+            app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+            let pending = app.view.pending_archive.clone().expect("confirmation");
+            assert_eq!(
+                pending.keys,
+                vec!["S-1".to_string(), "S-2".to_string(), "S-3".to_string()]
+            );
+            app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+
+            assert!(is_archived(&app, "S-1"));
+            assert!(!is_archived(&app, "S-2"));
+            assert!(is_archived(&app, "S-3"));
+            assert!(app.reload_requested);
+            assert!(app.view.status_is_error, "{}", app.view.status);
+            assert_eq!(
+                app.view.marked.iter().cloned().collect::<Vec<_>>(),
+                vec!["S-2".to_string()]
+            );
+            (rendered_status(&app, 80), rendered_status(&app, 100))
+        };
+
+        let (rendered80, rendered100) = run();
+        for (width, rendered) in [(80, &rendered80), (100, &rendered100)] {
+            assert!(
+                rendered.contains("S-2 dispatched to mini"),
+                "{width}: {rendered}"
+            );
+            assert!(
+                rendered.contains("the tab of S-1 stays open in the Herdr session work"),
+                "{width}: {rendered}"
+            );
+        }
+        assert!(
+            !rendered80.contains("archived 2 item(s)"),
+            "the counts give way to the reason and the tab: {rendered80}"
+        );
+        assert!(rendered100.contains("archived 2 item(s)"), "{rendered100}");
+
+        let (chinese80, chinese100) = ui::in_chinese(run);
+        for (width, rendered) in [(80, &chinese80), (100, &chinese100)] {
+            let rendered = rendered.replace(' ', "");
+            assert!(
+                rendered.contains("S-2已派发给机器mini"),
+                "{width}: {rendered}"
+            );
+            assert!(
+                rendered.contains("S-1的标签页留在Herdr会话work里，没有关闭"),
+                "{width}: {rendered}"
+            );
         }
     }
 

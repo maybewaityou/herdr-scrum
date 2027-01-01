@@ -1213,6 +1213,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_board_with_a_slug_that_is_not_ours_is_not_joined() {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        let (mut mini, clone) = mini(&mut mac, &demo);
+        let mut before = "demo".to_string();
+        for slug in ["Bad_Slug", "bad slug", "bad--slug", "-bad", "看板"] {
+            hub.set_slug(&before, slug);
+            let says = error(join_in(&mut mini, &clone, None));
+            assert!(says.contains(slug), "{slug}: {says}");
+            assert!(says.contains("board slug"), "{slug}: {says}");
+            assert!(hub.joined(slug).is_empty(), "{slug}");
+            assert!(mini.store.joined_boards().expect("list").is_empty());
+            assert!(slugs(&mini).is_empty());
+            before = slug.to_string();
+        }
+    }
+
+    #[test]
     fn what_changes_on_the_main_machine_arrives_while_the_board_is_open() {
         let mut both = Joining::new();
         assert_eq!(both.titles(), None, "nobody has made a copy yet");

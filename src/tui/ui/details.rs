@@ -11,8 +11,8 @@ use super::board::{check_color, item_key_for_id};
 use super::dialogs::{acceptance_lines, check_failure_lines, dod_entry_lines, scroll_position};
 use super::follow_ups::{item_follow_ups, item_origin};
 use super::i18n::{
-    agent_status_label, cycle_label, event_label, fill, history_status, lasted_label,
-    rework_header, tr, translate,
+    agent_status_label, cycle_label, edited_field_label, event_label, fill, history_status,
+    lasted_label, rework_header, tr, translate,
 };
 use super::joined::clock;
 use super::machines::{machine_color, machine_detail_state};
@@ -26,9 +26,9 @@ use super::{
 };
 use super::{translate_in, translate_in_full};
 use crate::domain::{
-    AutoReview, CheckRound, Completion, CurrentRework, DodStatus, EventKind, FinalizeState, Item,
-    ItemEvent, ItemFinalize, ItemReview, Message, OpenCheck, ReviewState, Status, Value,
-    automatic_acceptance, reworks_since_acceptance,
+    AutoReview, CheckRound, Completion, CurrentRework, DodStatus, EditedField, EventKind,
+    FinalizeState, Item, ItemEvent, ItemFinalize, ItemReview, Message, OpenCheck, ReviewState,
+    Status, Value, automatic_acceptance, reworks_since_acceptance,
 };
 use crate::service::saved_progress::standing;
 use crate::store::ProgressElsewhere;
@@ -910,7 +910,24 @@ fn note_text(event: &ItemEvent, note: &str) -> String {
             }
         }
     }
+    if event.is(EventKind::Edited) {
+        for value in &mut message.values {
+            if let Value::Text(fields) = value {
+                *fields = edited_fields(fields);
+            }
+        }
+    }
     translate(&message)
+}
+
+/// The names of the fields that an edit has changed, which the history has in English.
+fn edited_fields(names: &str) -> String {
+    let names = names.split(", ");
+    let names = names.map(|name| match EditedField::parse(name) {
+        Some(field) => edited_field_label(field),
+        None => name,
+    });
+    names.collect::<Vec<_>>().join(tr(", "))
 }
 
 fn event_line(event: &ItemEvent) -> Line<'static> {
@@ -1141,6 +1158,7 @@ mod tests {
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Blocked),
                 note: Some("need API key".to_string()),
+                edit: None,
                 rework: None,
             }],
             scroll: Default::default(),
@@ -1176,6 +1194,7 @@ mod tests {
             from_status: Some(Status::Backlog),
             to_status: Some(Status::Ready),
             note: None,
+            edit: None,
             rework: None,
         }];
         view.events.insert(1, events.clone());
@@ -1212,6 +1231,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some(note.to_string()),
+            edit: None,
             rework: None,
         };
         let events = vec![
@@ -1343,6 +1363,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some("reviewer codex approved commit 0a1b2c3".to_string()),
+            edit: None,
             rework: None,
         }];
         let accepted = "automatically · reviewer codex approved commit 0a1b2c3";
@@ -1417,6 +1438,7 @@ mod tests {
                 from_status: None,
                 to_status: None,
                 note: Some(note.to_string()),
+                edit: None,
                 rework: None,
             };
             note_text(&event, note)
@@ -1899,6 +1921,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some(note.to_string()),
+            edit: None,
             rework: None,
         };
         let reason = "The merge into `main` failed:\n2 tests fail";
@@ -2013,6 +2036,7 @@ mod tests {
                     from_status: None,
                     to_status: None,
                     note: Some(text.to_string()),
+                    edit: None,
                     rework: None,
                 }],
             );
@@ -2155,6 +2179,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some(note.to_string()),
+            edit: None,
             rework: None,
         };
         let events = vec![
@@ -2190,6 +2215,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: review.note.clone(),
+            edit: None,
             rework: None,
         };
         let earlier = ItemEvent {
@@ -2305,6 +2331,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some(note.clone()),
+            edit: None,
             rework: None,
         };
         view.reviews.insert(
@@ -2413,6 +2440,48 @@ mod tests {
     }
 
     #[test]
+    fn the_history_names_the_fields_that_an_edit_has_changed() {
+        for (note, english, chinese) in [
+            (
+                "changed: points, acceptance",
+                Some("changed: points, acceptance"),
+                Some("修改了：点数、验收标准"),
+            ),
+            (
+                "changed by an agent: description",
+                Some("changed by an agent: description"),
+                Some("由 Agent 修改：描述"),
+            ),
+            // A newer version may know other fields.
+            (
+                "changed: title, color",
+                Some("changed: title, color"),
+                Some("修改了：标题、color"),
+            ),
+            ("fields updated", None, None),
+        ] {
+            let event = ItemEvent {
+                id: 1,
+                item_id: 1,
+                at: String::new(),
+                kind: EventKind::Edited.to_string(),
+                from_status: None,
+                to_status: None,
+                note: Some(note.to_string()),
+                edit: None,
+                rework: None,
+            };
+            let view = sample_view();
+            let shown = || {
+                let note = view.history_note(&event);
+                note.map(|note| note_text(&event, note))
+            };
+            assert_eq!(shown().as_deref(), english);
+            assert_eq!(in_chinese(shown).as_deref(), chinese);
+        }
+    }
+
+    #[test]
     fn the_history_says_in_chinese_how_many_checks_did_not_run() {
         let event = |note: &str| ItemEvent {
             id: 1,
@@ -2422,6 +2491,7 @@ mod tests {
             from_status: None,
             to_status: None,
             note: Some(note.to_string()),
+            edit: None,
             rework: None,
         };
         for (note, chinese) in [
@@ -2718,6 +2788,7 @@ mod tests {
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Blocked),
                 note: Some("need API key".to_string()),
+                edit: None,
                 rework: None,
             }],
         );
@@ -2760,6 +2831,7 @@ mod tests {
             from_status: Some(Status::Review),
             to_status: Some(Status::InProgress),
             note: Some(note.to_string()),
+            edit: None,
             rework: (kind.is_some() || agent_kind.is_some()).then(|| ReworkDetail {
                 kind,
                 agent_kind: agent_kind.map(str::to_string),

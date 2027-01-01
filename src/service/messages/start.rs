@@ -2,7 +2,7 @@
 //! that this gets on record: [`received`](crate::service::received) starts the agent.
 
 use crate::domain::dispatch::StartPayload;
-use crate::domain::{Incoming, NewItem, Outcome};
+use crate::domain::{Incoming, NewItem, Outcome, is_valid_item_key};
 use crate::service::bundle::is_commit_id;
 use crate::store::{Handling, StoreError};
 
@@ -34,8 +34,7 @@ pub(super) fn handle(message: &Incoming, handling: &Handling<'_>) -> Result<Outc
 /// moved to where the work begins: neither may be anything else. The commits of Earlier Work
 /// become arguments for Git.
 fn is_possible(start: &StartPayload) -> bool {
-    let number = start.key.strip_prefix("S-").unwrap_or_default();
-    let is_key = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    let is_key = is_valid_item_key(&start.key);
     let is_branch = start.branch.starts_with("scrum/");
     let item = &start.item;
     let new = NewItem {

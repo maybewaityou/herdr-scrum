@@ -26,7 +26,7 @@ use crate::domain::{
     CurrentRework, DodStatus, EventKind, FollowUp, HubLink, Item, ItemEvent, ItemFinalize,
     ItemReview, Machine, Message, OpenCheck, Presence, ProgressBar, QueuedStart, ReviewStages,
     ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress, SprintSnapshot, Status, Steps,
-    markdown_excerpt, markdown_plain,
+    event_note, markdown_excerpt, markdown_plain,
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
@@ -2095,8 +2095,8 @@ fn moved_row(before: &[i64], row: usize, after: &[i64]) -> usize {
 /// Notes worth showing under an event in the Details panel.
 ///
 /// Only events where the note carries information are shown: `created` stores
-/// the title (duplicates the title line) and `edited` stores a generic
-/// "fields updated" marker.
+/// the title (duplicates the title line), and an edit that has changed nothing or is from
+/// an older version only has a generic marker.
 fn visible_event_note(event: &ItemEvent) -> Option<&str> {
     if !matches!(
         event.kind.as_str(),
@@ -2130,6 +2130,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "leftovers_kept"
             | "report_not_used"
             | "prompt_not_delivered"
+            | "edited"
     ) {
         return None;
     }
@@ -2137,7 +2138,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
         .note
         .as_deref()
         .map(str::trim)
-        .filter(|note| !note.is_empty())
+        .filter(|note| !note.is_empty() && *note != event_note::FIELDS_UPDATED)
 }
 
 /// Move an offset that drawing will bring back into range if it went too far. The

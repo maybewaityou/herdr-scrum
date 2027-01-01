@@ -192,6 +192,7 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
         | StoreError::NewerCopy(_)
         | StoreError::MessageTooLong { .. }
         | StoreError::BoardSlugExists(_)
+        | StoreError::InvalidBoardSlug(_)
         | StoreError::BoardArchived(_)
         | StoreError::EmptyBoardName
         | StoreError::ActiveProductGoalExists(_)
@@ -199,7 +200,10 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
         // Backups.
         StoreError::UnsupportedBackupVersion(_)
         | StoreError::DuplicateItemKey(_)
+        | StoreError::InvalidItemKey(_)
         | StoreError::UnknownSprintReference { .. }
+        | StoreError::UnknownSnapshotSprint(_)
+        | StoreError::DuplicateSnapshot { .. }
         | StoreError::UnknownEventItem(_)
         | StoreError::MultipleActiveSprints
         | StoreError::DuplicateSprintId(_)
@@ -211,6 +215,7 @@ fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Op
         | StoreError::DuplicateDependency(..) => return None,
         // Other changes to an item.
         StoreError::Domain(_)
+        | StoreError::ChangedMeanwhile(_)
         | StoreError::FollowUpNotFound(_)
         | StoreError::FollowUpFiled { .. }
         | StoreError::ItemNotBlocked(_)

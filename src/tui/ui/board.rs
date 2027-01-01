@@ -6683,6 +6683,7 @@ pub(super) mod tests {
                 from_status: Some(Status::InProgress),
                 to_status: Some(Status::Blocked),
                 note: Some("waiting for the API key".to_string()),
+                edit: None,
                 rework: None,
             },
         );
@@ -7012,6 +7013,7 @@ pub(super) mod tests {
                     from_status: Some(Status::InProgress),
                     to_status: Some(Status::Blocked),
                     note: Some("agent blocked".to_string()),
+                    edit: None,
                     rework: None,
                 },
             );

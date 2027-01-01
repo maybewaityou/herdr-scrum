@@ -537,3 +537,76 @@ fn planner_plans_can_pull_improvements_and_mark_goal_items() {
     assert_eq!(applied["reused"][0]["goal_item"], true);
     assert_eq!(applied["reused"][0]["kind"], "improvement");
 }
+
+#[test]
+fn a_plan_that_cannot_mark_a_goal_item_or_link_its_document_leaves_nothing_behind() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "Reuse me", "--json"],
+    );
+    let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+    database
+        .execute_batch(
+            "CREATE TRIGGER refuse_goal BEFORE UPDATE OF goal_item ON item
+             BEGIN SELECT RAISE(ABORT, 'goal refused'); END",
+        )
+        .expect("trigger");
+    let plan = project.join("plan.json");
+    fs::write(
+        &plan,
+        r##"{"goal":"ship","days":7,"requirements":"# Spec","items":[
+            {"title":"Fresh"},
+            {"title":"Reuse me","existing_key":"S-1","goal_item":true}
+        ]}"##,
+    )
+    .expect("plan");
+    let document = project.join("docs/requirements/blocked.md");
+    let args = [
+        "plan",
+        "--from",
+        plan.to_str().unwrap(),
+        "--name",
+        "blocked",
+        "--json",
+    ];
+
+    let output = scrum(&state, &config, &project, &args);
+    assert!(!output.status.success(), "the goal mark is refused");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("goal refused"), "stderr: {stderr}");
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null());
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    let items = items.as_array().expect("items");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["goal_item"], false);
+    assert!(!document.exists(), "the document is removed again");
+
+    database
+        .execute_batch("DROP TRIGGER refuse_goal")
+        .expect("drop trigger");
+    database
+        .execute_batch(
+            "CREATE TRIGGER refuse_link BEFORE UPDATE OF requirements_path ON sprint
+             BEGIN SELECT RAISE(ABORT, 'link refused'); END",
+        )
+        .expect("trigger");
+    let output = scrum(&state, &config, &project, &args);
+    assert!(!output.status.success(), "the document link is refused");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("link refused"), "stderr: {stderr}");
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null());
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    let items = items.as_array().expect("items");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["goal_item"], false, "the goal mark is rolled back");
+    assert!(!document.exists(), "the document is removed again");
+}
