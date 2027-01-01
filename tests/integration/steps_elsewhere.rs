@@ -174,7 +174,8 @@ fn steps_and_checks_of_an_agent_elsewhere_are_shown_as_if_it_was_here() {
     machines.time_passes();
     let_go("other");
     shows(json!([steps(4, 5), { "state": "running" }]));
-    assert!(has_begun("own"));
+    // The board says so just before the command starts.
+    wait_until("its own one runs", || has_begun("own"));
     board.wait_to_see("checking");
     assert_eq!(checks().as_deref(), Some("checking"));
     assert!(
