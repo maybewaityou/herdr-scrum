@@ -1,15 +1,17 @@
 //! Closing and cancelling sprints: carry-over, velocity and scope changes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use jiff::ZonedDateTime;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use super::checks::end_checks;
 use super::error::StoreError;
 use super::items::{ITEM_COLUMNS, map_item};
-use super::metrics::SprintWork;
+use super::metrics::{SprintWork, local_day};
 use super::reviews::end_review_visit;
 use super::sprints::map_sprint;
 use super::start_queue::leave_start_queue;
@@ -54,33 +56,71 @@ enum SprintEnd<'a> {
 ///
 /// Additions count items still in the sprint (not cancelled); removals count
 /// items that left and did not come back. Work added on the first day is
-/// part of Sprint Planning, not a scope change.
-fn scope_changes(conn: &Connection, sprint: &Sprint) -> Result<(i64, i64), StoreError> {
-    let added: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(i.points), 0) FROM item i
+/// part of Sprint Planning, not a scope change. Sprint dates are local while
+/// events are stored in UTC, so days are compared in `tz`.
+fn scope_changes(
+    conn: &Connection,
+    sprint: &Sprint,
+    tz: &TimeZone,
+) -> Result<(i64, i64), StoreError> {
+    let Ok(start) = sprint.starts_on.parse::<Date>() else {
+        return Ok((0, 0));
+    };
+    let added = points_after_day(
+        conn,
+        sprint.id,
+        start,
+        tz,
+        "SELECT i.id, i.points, e.at FROM item i
+         JOIN item_event e ON e.item_id = i.id
          WHERE i.sprint_id = ?1 AND i.status != 'cancelled'
-           AND EXISTS (
-             SELECT 1 FROM item_event e
-             WHERE e.item_id = i.id AND e.kind = 'added_to_sprint'
-               AND json_extract(e.payload_json, '$.sprint_id') = ?1
-               AND substr(e.at, 1, 10) > ?2
-           )",
-        params![sprint.id, sprint.starts_on],
-        |row| row.get(0),
+           AND e.kind = 'added_to_sprint'
+           AND json_extract(e.payload_json, '$.sprint_id') = ?1",
     )?;
-    let removed: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(i.points), 0) FROM item i
+    let removed = points_after_day(
+        conn,
+        sprint.id,
+        start,
+        tz,
+        "SELECT i.id, i.points, e.at FROM item i
+         JOIN item_event e ON e.item_id = i.id
          WHERE (i.sprint_id IS NULL OR i.sprint_id != ?1)
-           AND EXISTS (
-             SELECT 1 FROM item_event e
-             WHERE e.item_id = i.id AND e.kind = 'removed_from_sprint'
-               AND json_extract(e.payload_json, '$.sprint_id') = ?1
-               AND substr(e.at, 1, 10) > ?2
-           )",
-        params![sprint.id, sprint.starts_on],
-        |row| row.get(0),
+           AND e.kind = 'removed_from_sprint'
+           AND json_extract(e.payload_json, '$.sprint_id') = ?1",
     )?;
     Ok((added, removed))
+}
+
+/// Each item's points once if any of the events of `sql` falls on a local day
+/// after `start`.
+fn points_after_day(
+    conn: &Connection,
+    sprint_id: i64,
+    start: Date,
+    tz: &TimeZone,
+    sql: &str,
+) -> Result<i64, StoreError> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([sprint_id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, Option<i64>>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut counted = HashSet::new();
+    let mut total = 0;
+    for row in rows {
+        let (id, points, at) = row?;
+        if counted.contains(&id) {
+            continue;
+        }
+        if local_day(&at, tz).is_some_and(|day| day > start) {
+            counted.insert(id);
+            total += points.unwrap_or(0);
+        }
+    }
+    Ok(total)
 }
 
 /// Record that an item joined or left a sprint. The sprint id lives in the
@@ -132,6 +172,23 @@ impl Store {
         self.close_sprint_with_goal(board_id, None, None)
     }
 
+    /// [`Self::close_sprint`] with scope-change days taken in `tz`.
+    #[cfg(test)]
+    pub fn close_sprint_in(
+        &mut self,
+        board_id: i64,
+        tz: &TimeZone,
+    ) -> Result<SprintCloseSummary, StoreError> {
+        self.end_sprint_in(
+            board_id,
+            SprintEnd::Close {
+                goal_met: None,
+                goal_note: None,
+            },
+            tz,
+        )
+    }
+
     /// Close the active sprint and record whether its Sprint Goal was met.
     pub fn close_sprint_with_goal(
         &mut self,
@@ -166,6 +223,15 @@ impl Store {
         board_id: i64,
         end: SprintEnd<'_>,
     ) -> Result<SprintCloseSummary, StoreError> {
+        self.end_sprint_in(board_id, end, &TimeZone::system())
+    }
+
+    fn end_sprint_in(
+        &mut self,
+        board_id: i64,
+        end: SprintEnd<'_>,
+        tz: &TimeZone,
+    ) -> Result<SprintCloseSummary, StoreError> {
         let (goal_met, goal_note, cancel_reason) = match end {
             SprintEnd::Close {
                 goal_met,
@@ -199,7 +265,7 @@ impl Store {
             [sprint.id],
             |row| row.get(0),
         )?;
-        let (scope_added, scope_removed) = scope_changes(&tx, &sprint)?;
+        let (scope_added, scope_removed) = scope_changes(&tx, &sprint, tz)?;
         let (goal_done, goal_total): (i64, i64) = tx.query_row(
             "SELECT COALESCE(SUM(status = 'done'), 0), COUNT(*) FROM item
              WHERE sprint_id = ?1 AND goal_item = 1 AND status != 'cancelled'
@@ -333,6 +399,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use jiff::civil::Date;
+    use jiff::tz::TimeZone;
 
     use crate::domain::{EventKind, ReviewState, SprintState, Status};
     use crate::store::sqlite::Store;
@@ -496,6 +563,140 @@ mod tests {
         assert_eq!(summary.scope_removed_points, 2);
         assert_eq!(summary.sprint.scope_added_points, Some(5));
         assert_eq!(summary.sprint.committed_points, Some(8));
+    }
+
+    #[test]
+    fn scope_changes_follow_local_days() {
+        let stamp = |tz: &TimeZone, local: &str| -> String {
+            let local: jiff::civil::DateTime = local.parse().unwrap();
+            local
+                .to_zoned_datetime(tz.clone())
+                .unwrap()
+                .timestamp()
+                .to_string()
+        };
+        let set_event_at = |store: &Store, item_id: i64, kind: &str, at: &str| {
+            let updated = store
+                .conn
+                .execute(
+                    "UPDATE item_event SET at = ?1 WHERE item_id = ?2 AND kind = ?3",
+                    rusqlite::params![at, item_id, kind],
+                )
+                .unwrap();
+            assert_eq!(updated, 1);
+        };
+
+        // UTC-5 puts a first-evening event on the next UTC day; UTC+8 puts a
+        // second-morning event on the previous UTC day. Neither is a scope
+        // change by local date.
+        for offset in [-5, 8] {
+            let tz = TimeZone::fixed(jiff::tz::offset(offset));
+            let day1_evening = "2026-01-01T19:30:00";
+            let day2_morning = "2026-01-02T07:30:00";
+            let day1_morning = "2026-01-01T09:00:00";
+            if offset < 0 {
+                assert!(stamp(&tz, day1_evening).starts_with("2026-01-02"));
+            } else {
+                assert!(stamp(&tz, day2_morning).starts_with("2026-01-01"));
+            }
+
+            let mut store = Store::open_in_memory().expect("store");
+            let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+            let sprint = store.start_sprint(board.id, "s1", 7, None).unwrap();
+            store
+                .backdate_sprint(sprint.id, "2026-01-01", "2026-01-07")
+                .unwrap();
+
+            let planned = store
+                .create_item(board.id, &new_item("planned", Some(3)), Some(sprint.id))
+                .unwrap();
+            set_event_at(
+                &store,
+                planned.id,
+                "added_to_sprint",
+                &stamp(&tz, day1_morning),
+            );
+
+            let added_evening = store
+                .create_item(
+                    board.id,
+                    &new_item("evening addition", Some(5)),
+                    Some(sprint.id),
+                )
+                .unwrap();
+            set_event_at(
+                &store,
+                added_evening.id,
+                "added_to_sprint",
+                &stamp(&tz, day1_evening),
+            );
+
+            let added_morning = store
+                .create_item(
+                    board.id,
+                    &new_item("morning addition", Some(7)),
+                    Some(sprint.id),
+                )
+                .unwrap();
+            set_event_at(
+                &store,
+                added_morning.id,
+                "added_to_sprint",
+                &stamp(&tz, day2_morning),
+            );
+
+            let removed_evening = store
+                .create_item(
+                    board.id,
+                    &new_item("evening removal", Some(11)),
+                    Some(sprint.id),
+                )
+                .unwrap();
+            set_event_at(
+                &store,
+                removed_evening.id,
+                "added_to_sprint",
+                &stamp(&tz, day1_morning),
+            );
+            store
+                .set_item_sprint(board.id, &removed_evening.key, None)
+                .unwrap();
+            set_event_at(
+                &store,
+                removed_evening.id,
+                "removed_from_sprint",
+                &stamp(&tz, day1_evening),
+            );
+
+            let removed_morning = store
+                .create_item(
+                    board.id,
+                    &new_item("morning removal", Some(13)),
+                    Some(sprint.id),
+                )
+                .unwrap();
+            set_event_at(
+                &store,
+                removed_morning.id,
+                "added_to_sprint",
+                &stamp(&tz, day1_morning),
+            );
+            store
+                .set_item_sprint(board.id, &removed_morning.key, None)
+                .unwrap();
+            set_event_at(
+                &store,
+                removed_morning.id,
+                "removed_from_sprint",
+                &stamp(&tz, day2_morning),
+            );
+
+            let summary = store.close_sprint_in(board.id, &tz).unwrap();
+            assert_eq!(summary.scope_added_points, 7, "offset {offset}");
+            assert_eq!(summary.scope_removed_points, 13, "offset {offset}");
+            assert_eq!(summary.sprint.scope_added_points, Some(7));
+            assert_eq!(summary.sprint.scope_removed_points, Some(13));
+        }
     }
 
     #[test]
