@@ -689,6 +689,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The task brief and the Rework message say each rule once. In `worktree` mode the Definition of
+  Done in the brief no longer has the check commands, but marks the entries that `item check`
+  checks; in `shared` and `per-item` mode, where the agent runs them itself, they are still
+  there. What to do after a failed check, to report right away once all have passed, and which
+  tests to run are no longer repeated. The brief no longer says that a human will accept the
+  item, which is wrong with `review.auto_done`. Custom briefs still get the parts that they
+  leave out.
 - `item check KEY` stops at the first check that fails, also on a timeout or when it cannot
   run, instead of running the rest, unless `--all` is given. The output names the checks that
   did not run and the one that stopped them, and gives the `--all` command. A check that did

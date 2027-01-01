@@ -234,18 +234,32 @@ pub fn parse_dod_verdicts(raw: &str, items: &[DodItem]) -> Result<Vec<EntryVerdi
     parse_verdicts("--dod-json", "Definition of Done", &texts, raw)
 }
 
-/// Render the DoD as a checklist for agent briefs.
+/// Render the DoD as a checklist for agent briefs, with the commands for an agent that runs them.
 pub fn checklist(items: &[DodItem], chinese: bool) -> String {
+    render(items, |check| match chinese {
+        true => format!("（校验命令：`{check}`）"),
+        false => format!(" (verified by `{check}`)"),
+    })
+}
+
+/// The same for an agent that has `item check` run them all.
+pub fn checklist_for_item_check(items: &[DodItem], chinese: bool) -> String {
+    render(items, |_| {
+        match chinese {
+            true => "（由 `item check` 校验）",
+            false => " (checked by `item check`)",
+        }
+        .to_string()
+    })
+}
+
+fn render(items: &[DodItem], how: impl Fn(&str) -> String) -> String {
     let mut out = String::new();
     for item in items {
         out.push_str("- [ ] ");
         out.push_str(item.text.trim());
         if let Some(check) = item.check() {
-            if chinese {
-                out.push_str(&format!("（校验命令：`{check}`）"));
-            } else {
-                out.push_str(&format!(" (verified by `{check}`)"));
-            }
+            out.push_str(&how(check));
         }
         out.push('\n');
     }
@@ -376,5 +390,12 @@ mod tests {
         let list = checklist(&items(), false);
         assert!(list.contains("- [ ] Tests pass (verified by `cargo test`)"));
         assert!(list.contains("- [ ] CHANGELOG updated\n"));
+
+        let marked = checklist_for_item_check(&items(), false);
+        let expected = "- [ ] Tests pass (checked by `item check`)\n- [ ] CHANGELOG updated\n";
+        assert_eq!(marked, expected);
+        let marked = checklist_for_item_check(&items(), true);
+        let expected = "- [ ] Tests pass（由 `item check` 校验）\n- [ ] CHANGELOG updated\n";
+        assert_eq!(marked, expected);
     }
 }

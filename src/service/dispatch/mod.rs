@@ -912,7 +912,7 @@ fn start_payload(
     let mut description = item.description.clone();
     // The agent that goes on with the work has to know what is wrong with it, and the message has no
     // other place for that. The same goes for one that begins anew, if nothing of the work is left.
-    let reworks = rework::brief_section(&store.reworks(item.id)?, None, &language);
+    let reworks = rework::brief_section(&store.reworks(item.id)?, None, false, &language);
     if !reworks.is_empty() {
         let own = description.map(|own| format!("{}\n\n", own.trim_end()));
         description = Some(format!("{}{}", own.unwrap_or_default(), reworks.trim_end()));
