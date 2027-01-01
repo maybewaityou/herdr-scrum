@@ -61,6 +61,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `herdr-scrum config list --board` now reads the settings of a joined board under the slug it has on
+  this computer or the one it has on its main machine, as an item dispatched there does: the value
+  under its own slug here wins when both set it, and the list names the section that it read.
 - `retro write` and `sprint review` now write the whole document to a temporary file before they commit
   the new items and the held record on the board, and only rename it into place at the end, so a
   document that cannot be written leaves the board as it was even when the disk is full. If the final
