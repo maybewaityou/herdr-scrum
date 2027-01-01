@@ -11,10 +11,11 @@ pub use sqlite::{
     NewQueuedStart, NewReport, NewReview, NewRework, NewStarts, NextStep, NotThere, OpenRework,
     ProgressElsewhere, ReceivedPrompt, ReceivedRework, RecordedAgent, RecordedReport,
     ReorderTarget, RestorePayload, ReusedItem, SprintCloseSummary, SprintEdit, SprintFilter,
-    StartAt, Starting, Store, StoreError, TakeOver, Tester, Told, Unmerged, UnusedTab, WentOn,
-    WorkGoesOn,
+    SprintPlanWrite, StartAt, Starting, Store, StoreError, TakeOver, Tester, Told, Unmerged,
+    UnusedTab, WentOn, WorkGoesOn,
 };
 #[cfg(test)]
 pub use sqlite::{
-    connect_to_sample_hub, dispatched_to_mini, link_in_session, rate_hard, received_from_mac,
+    StoredColumn, board_with_every_column, columns_of_board, connect_to_sample_hub,
+    dispatched_to_mini, link_in_session, rate_hard, received_from_mac,
 };

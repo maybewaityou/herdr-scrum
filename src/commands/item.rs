@@ -47,12 +47,12 @@ use crate::service::refine;
 use crate::service::saved_progress;
 use crate::service::take_back::{self, TakeBack};
 use crate::service::{
-    CopyHere, EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted, StartOptions, StartOutcome,
-    TakenIn, Undelivered, announce, arrived_reports, block_item, chosen_queue, copy_item,
-    edit_item_interactive, focus_item, guard_new_item, move_many, move_one, planner_cwd,
-    refresh_item_badges, refresh_workspace_summary, release_items, report_completion, report_steps,
-    review_progress, rework_item, send_prompt, take_in_arrived, take_in_by_hand, too_hard_by_now,
-    unblock_item, update_item,
+    ArchiveAction, ArchiveResult, CopyHere, EditedItem, LeftOpen, MoveOptions, PassedOn, Prompted,
+    StartOptions, StartOutcome, TakenIn, Undelivered, announce, archive_items, arrived_reports,
+    block_item, chosen_queue, copy_item, edit_item_interactive, focus_item, guard_new_item,
+    move_many, move_one, planner_cwd, refresh_item_badges, refresh_workspace_summary,
+    release_items, report_completion, report_steps, review_progress, rework_item, send_prompt,
+    take_in_arrived, take_in_by_hand, too_hard_by_now, unblock_item, update_item,
 };
 use crate::store::{ItemEdit, ItemFilter, NewReport, NewRework, ReorderTarget, Store};
 
@@ -139,7 +139,8 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let (updated, children) = refine::apply_refinement(&mut store, &board, &item, &refinement)?;
+    let (updated, children) =
+        refine::apply_refinement(&mut store, &item, &refinement, own_pane_id().as_deref())?;
     if let Some(warning) = too_hard_by_now(&store, config, &item, &updated)? {
         eprintln!("warning: {warning}");
     }
@@ -1642,7 +1643,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         || args.machine.is_some()
         || args.clear_machine;
     let has_parent_flags = args.parent.is_some() || args.clear_parent;
-    let original = item.clone();
+    let caller = own_pane_id();
     let parent = if args.clear_parent {
         None
     } else {
@@ -1650,76 +1651,38 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
 
     let updated = if has_field_flags {
-        let points = if args.clear_points {
-            None
-        } else {
-            args.points.or(item.points)
-        };
-        let difficulty = if args.clear_difficulty {
-            None
-        } else {
-            args.difficulty.map(Into::into).or(item.difficulty)
-        };
-        let description = if args.clear_desc {
-            None
-        } else {
-            args.desc.or(item.description)
-        };
-        let acceptance = if args.clear_accept {
-            None
-        } else {
-            args.accept.or(item.acceptance)
-        };
+        /// `None` leaves the field as it is.
+        fn field<T>(clear: bool, value: Option<T>) -> Option<Option<T>> {
+            if clear { Some(None) } else { value.map(Some) }
+        }
         let labels = if args.clear_labels {
-            Vec::new()
-        } else if args.labels.is_empty() {
-            item.labels
+            Some(Vec::new())
         } else {
-            args.labels
-        };
-        let external_ref = if args.clear_external_ref {
-            None
-        } else {
-            args.external_ref
-                .clone()
-                .or_else(|| item.external_ref.clone())
-        };
-        let due_on = if args.clear_due {
-            Some(None)
-        } else {
-            args.due.map(Some)
-        };
-        let estimate_minutes = if args.clear_estimate {
-            Some(None)
-        } else {
-            args.estimate.map(Some)
-        };
-        let spent_minutes = if args.clear_spent {
-            Some(None)
-        } else {
-            args.spent.map(Some)
-        };
-        let machine = if args.clear_machine {
-            Some(None)
-        } else {
-            args.machine.map(Some)
+            Some(args.labels).filter(|labels| !labels.is_empty())
         };
         let edit = ItemEdit {
-            title: args.title.unwrap_or(item.title),
-            kind: args.kind.map(Into::into).unwrap_or(item.kind),
-            priority: args.priority.unwrap_or(item.priority),
-            points,
-            difficulty,
-            description,
-            acceptance,
+            title: args.title,
+            kind: args.kind.map(Into::into),
+            priority: args.priority,
+            points: field(args.clear_points, args.points),
+            difficulty: field(args.clear_difficulty, args.difficulty.map(Into::into)),
+            description: field(args.clear_desc, args.desc),
+            acceptance: field(args.clear_accept, args.accept),
             labels,
-            external_ref,
-            due_on,
-            estimate_minutes,
-            spent_minutes,
-            machine,
+            external_ref: field(args.clear_external_ref, args.external_ref),
+            due_on: field(args.clear_due, args.due),
+            estimate_minutes: field(args.clear_estimate, args.estimate),
+            spent_minutes: field(args.clear_spent, args.spent),
+            machine: field(args.clear_machine, args.machine),
         };
-        let edited = update_item(&mut store, &board, ctx.config, &args.key, &edit)?;
+        let edited = update_item(
+            &mut store,
+            &board,
+            ctx.config,
+            &args.key,
+            &edit,
+            caller.as_deref(),
+        )?;
         let updated = saved(edited);
         if has_parent_flags {
             store.set_parent(board.id, &updated.key, parent)?
@@ -1729,10 +1692,14 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else if has_parent_flags {
         store.set_parent(board.id, &item.key, parent)?
     } else if args.goal_item || args.no_goal_item {
-        original
+        item
     } else {
         saved(edit_item_interactive(
-            &mut store, &board, ctx.config, &args.key,
+            &mut store,
+            &board,
+            ctx.config,
+            &args.key,
+            caller.as_deref(),
         )?)
     };
     let updated = if args.goal_item || args.no_goal_item {
@@ -1861,38 +1828,51 @@ fn rank(args: ItemRankArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 fn archive(args: ItemArchiveArgs, ctx: Ctx<'_>, archive: bool) -> anyhow::Result<()> {
     let mut store = Store::open_default().context("open scrum database")?;
     let board = resolve_board(&mut store, ctx)?.board;
-    let mut item = if archive {
-        let before = store.get_item(board.id, &args.key)?;
-        let item = store.archive_item(board.id, &args.key)?;
-        if let Some(before) = before.filter(|item| item.archived_at.is_none())
-            && before.status.is_in_flight()
-        {
-            eprintln!(
-                "warning: {} was {}; archiving removes it from sprint stats",
-                before.key,
-                before.column().as_str()
-            );
-        }
-        item
+    let before = archive
+        .then(|| store.get_item(board.id, &args.key))
+        .transpose()?
+        .flatten();
+    let herdr = Herdr::new();
+    let mode = ctx.config.workspace_mode_for(&board.slug);
+    let action = if archive {
+        ArchiveAction::Archive
     } else {
-        store.unarchive_item(board.id, &args.key)?
+        ArchiveAction::Restore
+    };
+    let outcome = archive_items(
+        &herdr,
+        &mut store,
+        &board,
+        slice::from_ref(&args.key),
+        action,
+        mode,
+    );
+    let result = outcome
+        .results
+        .into_iter()
+        .next()
+        .expect("one result for one key");
+    let item = match result {
+        ArchiveResult::Archived { item } => {
+            if let Some(before) = before.filter(|item| item.archived_at.is_none())
+                && before.status.is_in_flight()
+            {
+                eprintln!(
+                    "warning: {} was {}; archiving removes it from sprint stats",
+                    before.key,
+                    before.column().as_str()
+                );
+            }
+            item
+        }
+        ArchiveResult::Restored { item, .. } => item,
+        ArchiveResult::Failed { error, .. } => return Err(error.into()),
     };
 
     if archive {
         // Archive behaves like returning work to the backlog: release the
         // managed tab/badges so an agent does not keep running unnoticed.
-        let herdr = Herdr::new();
-        let mode = ctx.config.workspace_mode_for(&board.slug);
-        let left_open = release_items(&herdr, &store, slice::from_ref(&item), mode);
-        warn_left_open(&left_open);
-        if item.workspace_id.is_some()
-            || item.tab_id.is_some()
-            || item.pane_id.is_some()
-            || item.agent_name.is_some()
-        {
-            item = store.unlink_item(board.id, &item.key)?;
-        }
-        refresh_workspace_summary(&herdr, &store, &board, mode);
+        warn_left_open(&outcome.left_open);
         start_queue::go_on(&mut store, &board, ctx.config, args.json);
     }
 

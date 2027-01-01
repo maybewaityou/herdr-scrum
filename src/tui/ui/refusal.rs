@@ -179,6 +179,8 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::DuplicateItemKey(_)
         | StoreError::InvalidItemKey(_)
         | StoreError::UnknownSprintReference { .. }
+        | StoreError::UnknownSnapshotSprint(_)
+        | StoreError::DuplicateSnapshot { .. }
         | StoreError::UnknownEventItem(_)
         | StoreError::MultipleActiveSprints
         | StoreError::DuplicateSprintId(_)
@@ -190,6 +192,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         | StoreError::DuplicateDependency(..) => return None,
         // Other changes to an item.
         StoreError::Domain(_)
+        | StoreError::ChangedMeanwhile(_)
         | StoreError::FollowUpNotFound(_)
         | StoreError::FollowUpFiled { .. }
         | StoreError::ItemNotBlocked(_)

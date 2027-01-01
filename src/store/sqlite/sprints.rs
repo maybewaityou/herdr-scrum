@@ -8,6 +8,55 @@ use super::items::query_item;
 use super::{Store, now_rfc3339};
 use crate::domain::{GoalOutcome, GoalProgress, Item, Sprint, SprintState, is_valid_sprint_length};
 
+/// Mark or unmark an item as directly serving the Sprint Goal, in the caller's transaction.
+pub(super) fn set_goal_item_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    board_id: i64,
+    key: &str,
+    goal_item: bool,
+    now: &str,
+) -> Result<(), StoreError> {
+    let item =
+        query_item(tx, board_id, key)?.ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
+    if item.goal_item != goal_item {
+        tx.execute(
+            "UPDATE item SET goal_item = ?1, updated_at = ?2 WHERE id = ?3",
+            params![goal_item, now, item.id],
+        )?;
+        tx.execute(
+            "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'edited', ?3)",
+            params![
+                item.id,
+                now,
+                if goal_item {
+                    "marked as Sprint Goal item"
+                } else {
+                    "no longer a Sprint Goal item"
+                }
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Link a sprint to its requirements document, or clear the link, in the caller's
+/// transaction.
+pub(super) fn set_sprint_requirements_in_tx(
+    conn: &rusqlite::Connection,
+    board_id: i64,
+    sprint_id: i64,
+    path: Option<&str>,
+) -> Result<(), StoreError> {
+    let changed = conn.execute(
+        "UPDATE sprint SET requirements_path = ?1 WHERE id = ?2 AND board_id = ?3",
+        params![path, sprint_id, board_id],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::SprintNotFound(sprint_id.to_string()));
+    }
+    Ok(())
+}
+
 pub(super) fn map_sprint(row: &Row<'_>) -> rusqlite::Result<Sprint> {
     let state: String = row.get("state")?;
     Ok(Sprint {
@@ -318,27 +367,6 @@ impl Store {
             .ok_or_else(|| StoreError::SprintNotFound(name.to_string()))
     }
 
-    /// Link a sprint to its requirements document (or clear the link).
-    ///
-    /// The path is stored as given; callers normally pass a path relative to
-    /// the board's repository root.
-    pub fn set_sprint_requirements(
-        &mut self,
-        board_id: i64,
-        sprint_id: i64,
-        path: Option<&str>,
-    ) -> Result<Sprint, StoreError> {
-        let changed = self.conn.execute(
-            "UPDATE sprint SET requirements_path = ?1 WHERE id = ?2 AND board_id = ?3",
-            params![path, sprint_id, board_id],
-        )?;
-        if changed == 0 {
-            return Err(StoreError::SprintNotFound(sprint_id.to_string()));
-        }
-        self.sprint_by_id(sprint_id)?
-            .ok_or_else(|| StoreError::SprintNotFound(sprint_id.to_string()))
-    }
-
     fn sprint_name_taken(
         &self,
         board_id: i64,
@@ -450,27 +478,7 @@ impl Store {
         goal_item: bool,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
-        let item = query_item(&tx, board_id, key)?
-            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        if item.goal_item != goal_item {
-            let now = now_rfc3339();
-            tx.execute(
-                "UPDATE item SET goal_item = ?1, updated_at = ?2 WHERE id = ?3",
-                params![goal_item, now, item.id],
-            )?;
-            tx.execute(
-                "INSERT INTO item_event (item_id, at, kind, note) VALUES (?1, ?2, 'edited', ?3)",
-                params![
-                    item.id,
-                    now,
-                    if goal_item {
-                        "marked as Sprint Goal item"
-                    } else {
-                        "no longer a Sprint Goal item"
-                    }
-                ],
-            )?;
-        }
+        set_goal_item_in_tx(&tx, board_id, key, goal_item, &now_rfc3339())?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))

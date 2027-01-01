@@ -213,8 +213,9 @@ fn a_report_from_stdin_reaches_item_show_and_the_reviewer() {
     );
     assert_eq!(text.matches("tests pass").count(), 1, "{text}");
     assert!(
-        item.review_brief()
-            .contains("for you to verify):\nadded a `retry`\ntests pass\n\n"),
+        item.review_brief().contains(
+            "in front):\n> added a `retry`\n> tests pass\n(end of the Completion Report)\n\n"
+        ),
         "{}",
         item.review_brief()
     );
