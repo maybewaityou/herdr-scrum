@@ -780,6 +780,9 @@ struct Conductor<'a> {
     config: &'a Config,
     /// Why the next Reviewer that this process starts is the fallback, if that is known already.
     shortage: Option<Shortage>,
+    /// Whether the next Reviewer that this process starts is the configured one again, after it
+    /// stopped without a verdict and its quota was there again.
+    same_reviewer: bool,
     /// The moment at which this pass judges the agents, also for what follows from it.
     now: Timestamp,
 }
@@ -795,6 +798,7 @@ impl<'a> Conductor<'a> {
             board,
             config,
             shortage: None,
+            same_reviewer: false,
             now,
         }
     }
@@ -1253,8 +1257,10 @@ impl<'a> Conductor<'a> {
         }
     }
 
-    /// Have the fallback review if the quota of the Reviewer is used up. Otherwise it has
-    /// stopped for another reason, which is for the human to see.
+    /// Have the fallback review if the quota of the Reviewer is used up. If the quota is there
+    /// again, have the configured Reviewer review once more: it may have run out while it was at
+    /// work, and the board only came to look once the computer had slept for hours. Otherwise it
+    /// has stopped for another reason, which is for the human to see.
     ///
     /// One that is only short of its quota could still have gone on.
     fn check_quota(&mut self, review: &AutoReview, out: &mut dyn Write) -> anyhow::Result<bool> {
@@ -1262,23 +1268,35 @@ impl<'a> Conductor<'a> {
             return self.stop_without_verdict(review);
         };
         let _ = writeln!(out, "\nchecking the quota of {kind}…");
-        let shortage = match quota::read(&kind) {
-            Some(Ok(quota)) => quota.shortage(&kind).filter(|shortage| shortage.used_up),
+        let quota = match quota::read(&kind) {
+            Some(Ok(quota)) => quota,
             Some(Err(why)) => {
                 let _ = writeln!(out, "it is not known: {why}");
-                None
+                return self.stop_without_verdict(review);
             }
-            None => None,
+            None => return self.stop_without_verdict(review),
         };
-        let Some(shortage) = shortage else {
-            return self.stop_without_verdict(review);
-        };
-        let _ = writeln!(out, "{}", shortage.message());
-        // If it is too late for that, whoever was faster has decided what comes next.
-        if self.store.ask_another_reviewer(review, &kind)? {
-            self.shortage = Some(shortage);
+        match quota.shortage(&kind) {
+            Some(shortage) if shortage.used_up => {
+                let _ = writeln!(out, "{}", shortage.message());
+                // If it is too late for that, whoever was faster has decided what comes next.
+                if self.store.ask_another_reviewer(review, &kind)? {
+                    self.shortage = Some(shortage);
+                }
+                Ok(true)
+            }
+            // It is short, but could still have gone on.
+            Some(_) => self.stop_without_verdict(review),
+            None => {
+                if self.store.ask_same_reviewer_again(review)? {
+                    let _ = writeln!(out, "its quota is there again; asking {kind} once more");
+                    self.same_reviewer = true;
+                    Ok(true)
+                } else {
+                    self.stop_without_verdict(review)
+                }
+            }
         }
-        Ok(true)
     }
 
     fn ask(
@@ -1290,8 +1308,10 @@ impl<'a> Conductor<'a> {
         let _ = writeln!(out, "\nstarting a Reviewer for {}…", item.key);
         let options = match self.shortage.take() {
             Some(known) => ReviewOptions::with_shortage(self.config, self.board, Some(known)),
+            None if self.same_reviewer => ReviewOptions::from_config(self.config, self.board, None),
             None => ReviewOptions::for_next(self.config, self.board),
         };
+        self.same_reviewer = false;
         let options = ReviewOptions {
             auto_review: Some(review.id),
             ..options

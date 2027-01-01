@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 69;
+pub const SCHEMA_VERSION: i64 = 70;
 
 pub fn schema_version(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -427,6 +427,11 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         )?;
         conn.execute_batch(SCHEMA_V69)?;
         conn.pragma_update(None, "user_version", 69)?;
+    }
+
+    if version < 70 {
+        add_columns(conn, SCHEMA_V70_COLUMNS)?;
+        conn.pragma_update(None, "user_version", 70)?;
     }
 
     Ok(())
@@ -1950,3 +1955,15 @@ const SCHEMA_V69_COLUMNS: &[(&str, &str, &str)] = &[
 const SCHEMA_V69: &str = "
 CREATE INDEX IF NOT EXISTS idx_finalizer_test_item ON finalizer_test(item_id);
 ";
+
+/// v70 (M20) lets an Automatic Review ask its configured Reviewer once more when the Reviewer
+/// stopped without a verdict and its quota is there again.
+///
+/// `auto_review.quota_retried` says that it was asked once more already, so that it is not
+/// asked again and again. Like the rest of an Automatic Review, it is not backed up or
+/// restored. Copies have the column.
+const SCHEMA_V70_COLUMNS: &[(&str, &str, &str)] = &[(
+    "auto_review",
+    "quota_retried",
+    "INTEGER NOT NULL DEFAULT 0",
+)];
