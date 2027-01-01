@@ -41,8 +41,8 @@ use super::worktree::{CREATION_LIMIT, hold_worktrees};
 use super::{board_pane, finalize};
 use crate::config::Config;
 use crate::domain::event_note::{
-    AHEAD_AGENT_GONE, AHEAD_CHECKOUT_GONE, AHEAD_INTERRUPTED, AHEAD_MOVED_ON, AHEAD_NOT_MERGED,
-    AHEAD_NOT_QUEUED, AHEAD_NOT_THE_SAME, AHEAD_TOO_SLOW,
+    AHEAD_AGENT_GONE, AHEAD_CHECKOUT_GONE, AHEAD_CONFIG_UNREADABLE, AHEAD_INTERRUPTED,
+    AHEAD_MOVED_ON, AHEAD_NOT_MERGED, AHEAD_NOT_QUEUED, AHEAD_NOT_THE_SAME, AHEAD_TOO_SLOW,
 };
 use crate::domain::{
     AheadState, Assignment, Board, Item, ItemFinalize, MergeAhead, Message, Waiting,
@@ -65,6 +65,11 @@ const START_LIMIT: Duration = Duration::from_secs(120);
 /// Name of the lock that shows that some process starts to prepare an item.
 fn lock_name(ahead: i64) -> String {
     format!("ahead-{ahead}")
+}
+
+/// Whether the process that starts the preparation still exists.
+pub(super) fn is_starting(store: &Store, ahead: i64) -> bool {
+    Alive::is_held(store, &lock_name(ahead))
 }
 
 fn repo_of(board: &Board) -> Option<&Path> {
@@ -495,7 +500,7 @@ pub fn run(
             .merge_ahead(id)?
             .filter(|it| it.state == AheadState::Starting && it.agent.is_none())
         {
-            store.forget_ahead(ahead.id)?;
+            store.void_ahead(ahead.id, AHEAD_CONFIG_UNREADABLE)?;
         }
         let _ = writeln!(
             out,
