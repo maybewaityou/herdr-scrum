@@ -1,10 +1,11 @@
 //! Deleting a board, by default with a last backup of it.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 
-use super::backup::{automatic_backups, back_up_now};
+use super::backup::{automatic_backups, back_up_now, remove_abandoned};
 use super::unsaved::{HeldText, delete_form_drafts, hold_texts};
 use crate::config::{BackupConfig, unsaved_dir};
 use crate::domain::Board;
@@ -86,6 +87,8 @@ pub fn delete_board(
     if let Err(error) = delete_form_drafts(&unsaved_dir(), board) {
         problems.push(format!("{error:#}"));
     }
+    // Nobody needs one any more that another process is still writing.
+    remove_abandoned(board, config, Duration::ZERO);
     let mut deleted_backups = Vec::new();
     if backups == Backups::Delete {
         let existing = automatic_backups(board, config)

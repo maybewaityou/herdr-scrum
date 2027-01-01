@@ -344,13 +344,16 @@ fn the_automatic_backups_go_too_if_asked_but_not_those_of_other_boards() {
     for name in others.into_iter().chain(own.iter().map(String::as_str)) {
         fs::write(desk.path("backups").join(name), "{}").expect("write");
     }
+    // It does not count, but it has what is on the board as well.
+    let unfinished = "board-demo-20260103-000000.json.aB3dE6.tmp";
+    fs::write(desk.path("backups").join(unfinished), "{").expect("write");
     let args = ["boards", "delete", "demo", "--with-backups"];
 
     // Nothing happens to them before the confirmation.
     let refused = desk.refused(&args);
     assert!(refused.contains("2 automatic backups"), "{refused}");
     assert!(refused.contains("CANNOT be restored"), "{refused}");
-    assert_eq!(desk.backups().len(), 5);
+    assert_eq!(desk.backups().len(), 6);
 
     let (stdout, _) = desk.done(&[args.as_slice(), &["--yes"]].concat());
     assert!(stdout.contains("deleted 2 automatic backups"), "{stdout}");

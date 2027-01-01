@@ -7,31 +7,38 @@ use rusqlite::params;
 use super::boards::creation_time;
 use super::error::StoreError;
 use super::relations::ItemDependency;
+use super::sprint_close::scope_payload;
 use super::started_here::forget_old_name;
 use super::{Store, now_rfc3339};
 use crate::domain::{
     AgentRole, BlockedBy, Board, Difficulty, EditDetail, EventKind, FollowUp, FollowUpState,
-    GoalOutcome, Item, ItemEvent, ProductGoal, ProductGoalState, Sprint, SprintState, Status,
-    WaitsInHistory, is_valid_board_slug, is_valid_item_key,
+    GoalOutcome, Item, ItemEvent, ProductGoal, ProductGoalState, Sprint, SprintSnapshot,
+    SprintState, Status, WaitsInHistory, is_valid_board_slug, is_valid_item_key,
 };
 use crate::store::migrations::BY_HUMAN_BEFORE_V29;
 
 /// A backup payload prepared for insertion into a fresh board.
 ///
 /// A backup file carries database ids only so it is self-describing; restore
-/// ignores them and remaps every reference to the ids SQLite assigns.
+/// remaps every reference to the ids SQLite assigns. These come in the same order.
 #[derive(Debug, Clone)]
 pub struct RestorePayload {
     pub board_slug: String,
     pub board_name: String,
     pub board_repo_root: Option<String>,
     pub sprints: Vec<Sprint>,
+    /// The burndowns of the sprints. Empty for a backup from before it had them.
+    pub sprint_snapshots: Vec<SprintSnapshot>,
     pub items: Vec<Item>,
     /// Events keyed by item key.
     pub events: BTreeMap<String, Vec<ItemEvent>>,
     /// The ids of the events that are what the human did. `None` if the backup is
     /// from a version that did not record it.
     pub events_by_human: Option<HashSet<i64>>,
+    /// The sprints that items have joined or left, by the ids of the events that say so. Empty
+    /// for a backup from before it had them. Nothing in the database makes sure that an event
+    /// names a sprint that is there, so one that is not in the backup is no reason to refuse it.
+    pub event_sprints: BTreeMap<i64, i64>,
     /// Dependencies use item keys so a backup stays self-describing.
     pub dependencies: Vec<ItemDependency>,
     /// Product Goals, in any order; at most one may be active.
@@ -66,6 +73,19 @@ impl Store {
             .count();
         if active_sprints > 1 {
             return Err(StoreError::MultipleActiveSprints);
+        }
+
+        let mut snapshots = HashSet::with_capacity(payload.sprint_snapshots.len());
+        for snapshot in &payload.sprint_snapshots {
+            if !sprint_ids.contains(&snapshot.sprint_id) {
+                return Err(StoreError::UnknownSnapshotSprint(snapshot.sprint_id));
+            }
+            if !snapshots.insert((snapshot.sprint_id, &snapshot.day)) {
+                return Err(StoreError::DuplicateSnapshot {
+                    sprint_id: snapshot.sprint_id,
+                    day: snapshot.day.clone(),
+                });
+            }
         }
 
         let mut item_keys = HashSet::with_capacity(payload.items.len());
@@ -160,8 +180,8 @@ impl Store {
 
     /// Insert a validated payload into a brand-new board in one transaction.
     ///
-    /// Sprints, items and events are inserted in their recorded order. Old ids
-    /// are ignored except as keys while building the remap tables.
+    /// Sprints and items are inserted in the order of their old ids, because lists and
+    /// forecasts go by the new ones, and events in their recorded order.
     pub fn restore_board(&mut self, payload: &RestorePayload) -> Result<Board, StoreError> {
         self.validate_restore(payload)?;
 
@@ -180,8 +200,10 @@ impl Store {
         )?;
         let board_id = tx.last_insert_rowid();
 
-        let mut sprint_ids = HashMap::with_capacity(payload.sprints.len());
-        for sprint in &payload.sprints {
+        let mut sprints: Vec<&Sprint> = payload.sprints.iter().collect();
+        sprints.sort_by_key(|sprint| sprint.id);
+        let mut sprint_ids = HashMap::with_capacity(sprints.len());
+        for sprint in sprints {
             tx.execute(
                 "INSERT INTO sprint
                    (board_id, name, goal, starts_on, ends_on, state, velocity_points,
@@ -217,9 +239,23 @@ impl Store {
             )?;
             sprint_ids.insert(sprint.id, tx.last_insert_rowid());
         }
+        for snapshot in &payload.sprint_snapshots {
+            tx.execute(
+                "INSERT INTO sprint_snapshot (sprint_id, day, remaining_points, done_points)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    sprint_ids[&snapshot.sprint_id],
+                    snapshot.day,
+                    snapshot.remaining_points,
+                    snapshot.done_points
+                ],
+            )?;
+        }
 
-        let mut item_ids = HashMap::with_capacity(payload.items.len());
-        for item in &payload.items {
+        let mut items: Vec<&Item> = payload.items.iter().collect();
+        items.sort_by_key(|item| item.id);
+        let mut item_ids = HashMap::with_capacity(items.len());
+        for &item in &items {
             let sprint_id = item
                 .sprint_id
                 .map(|old_id| {
@@ -281,17 +317,23 @@ impl Store {
             let own = payload.events_by_human.as_ref();
             own.is_some_and(|own| own.contains(&event.id))
         };
-        for item in &payload.items {
+        let sprint_of = |event: &ItemEvent| {
+            let sprint = payload.event_sprints.get(&event.id)?;
+            sprint_ids.get(sprint).copied()
+        };
+        for &item in &items {
             let item_id = item_ids[&item.key];
             if let Some(events) = payload.events.get(&item.key) {
                 for event in events {
-                    let payload = event
+                    let rework = event
                         .rework
                         .as_ref()
                         .filter(|detail| detail.kind.is_some() || detail.agent_kind.is_some())
                         .map(serde_json::to_string)
-                        .transpose()?
-                        .or_else(|| event.edit.as_ref().map(EditDetail::payload));
+                        .transpose()?;
+                    let payload = rework
+                        .or_else(|| event.edit.as_ref().map(EditDetail::payload))
+                        .or_else(|| sprint_of(event).map(scope_payload));
                     tx.execute(
                         "INSERT INTO item_event (item_id, at, kind, from_status, to_status, note,
                                                  payload_json, announced_at, by_human)

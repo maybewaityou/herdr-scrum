@@ -7,7 +7,7 @@ use anyhow::Context;
 use serde::Deserialize;
 
 use crate::cli::RestoreArgs;
-use crate::domain::{FollowUp, Item, ItemEvent, ProductGoal, Sprint};
+use crate::domain::{FollowUp, Item, ItemEvent, ProductGoal, Sprint, SprintSnapshot};
 use crate::store::{ItemDependency, ItemFilter, RestorePayload, SprintFilter, Store, StoreError};
 
 #[derive(Debug, Deserialize)]
@@ -15,11 +15,15 @@ struct BackupFile {
     backup_version: u32,
     board: BackupBoard,
     sprints: Vec<Sprint>,
+    #[serde(default)]
+    sprint_snapshots: Vec<SprintSnapshot>,
     items: Vec<Item>,
     #[serde(default)]
     events: BTreeMap<String, Vec<ItemEvent>>,
     #[serde(default)]
     events_by_human: Option<HashSet<i64>>,
+    #[serde(default)]
+    event_sprints: BTreeMap<i64, i64>,
     #[serde(default)]
     dependencies: Vec<ItemDependency>,
     #[serde(default)]
@@ -50,9 +54,11 @@ fn parse_backup(
         board_name: backup.board.name,
         board_repo_root: repo_root.or(backup.board.repo_root),
         sprints: backup.sprints,
+        sprint_snapshots: backup.sprint_snapshots,
         items: backup.items,
         events: backup.events,
         events_by_human: backup.events_by_human,
+        event_sprints: backup.event_sprints,
         dependencies: backup.dependencies,
         product_goals: backup.product_goals,
         follow_ups: backup.follow_ups,
@@ -153,14 +159,66 @@ mod tests {
     };
     use crate::service::flow;
     use crate::service::{build_backup, file_follow_up};
-    use crate::store::{AgentStateUpdate, ItemEdit, NewReport, NewReview};
+    use crate::store::{
+        AgentStateUpdate, ItemEdit, NewReport, NewReview, StoredColumn, board_with_every_column,
+        columns_of_board,
+    };
+
+    /// What a restored board does not have, although it belongs to a board: whole tables, and
+    /// columns of the others. The user reads in `docs/commands.md`, under "Backup and restore",
+    /// what of it they can notice.
+    const LEFT_OUT: &[&str] = &[
+        // It is a new board, in use from now on, and nobody has opened a workspace for it.
+        "board.slug",
+        "board.created_at",
+        "board.archived_at",
+        "board.workspace_id",
+        "board_workspace",
+        "facilitator_mark",
+        // Where agents work in Herdr, how they are and how far they have come. None of them
+        // works on the restored items.
+        "item.workspace_id",
+        "item.pane_id",
+        "item.tab_id",
+        "item.agent_name",
+        "item.awaiting_agent_work",
+        "item.agent_waiting_since",
+        "item_steps",
+        "seen_agent",
+        "shown_agent",
+        "queued_start",
+        "finalizer_test",
+        // Checks, reviews and merges. The history says how they ended.
+        "item_check",
+        "item_review",
+        "auto_review",
+        "item_finalize",
+        "merge_ahead",
+        // What the board has to do with other Machines. See also v43 of the schema.
+        "item.branch",
+        "shared_board",
+        "joined_board",
+        "dispatch",
+        "hand_over",
+        "received_dispatch",
+        "received_prompt",
+        "report_attempt",
+        "saved_progress",
+        "sent_progress",
+        "progress_message",
+        // Nobody is notified of what is long past: it counts as announced when it happened.
+        "item_event.announced_at",
+        // Nothing reads since when one item waits for another, and Git knows the branches.
+        "item_dependency.created_at",
+        "item_dependency.unmerged_branch",
+        "item_dependency.unmerged_base",
+    ];
 
     const AGENT: Option<&str> = Some("w9:p1");
     const HUMAN: Option<&str> = None;
 
-    /// An item in progress, with an agent in the pane `AGENT`.
-    fn in_progress(store: &mut Store, board: &Board) -> String {
-        let new = NewItem {
+    fn new_item() -> NewItem {
+        NewItem {
             kind: ItemKind::Task,
             title: "work".to_string(),
             description: None,
@@ -179,8 +237,13 @@ mod tests {
             spent_minutes: None,
             goal_item: false,
             machine: None,
-        };
-        let key = store.create_item(board.id, &new, None).expect("item").key;
+        }
+    }
+
+    /// An item in progress, with an agent in the pane `AGENT`.
+    fn in_progress(store: &mut Store, board: &Board) -> String {
+        let item = store.create_item(board.id, &new_item(), None);
+        let key = item.expect("item").key;
         store
             .move_item(board.id, &key, Status::Ready)
             .expect("ready");
@@ -265,6 +328,174 @@ mod tests {
         assert_eq!(your_turns(&store, &restored), ["S-3", "S-4", "S-6", "S-7"]);
     }
 
+    fn restore(store: &mut Store, backup: &str, slug: &str) -> Board {
+        let payload = parse_backup(backup, slug.to_string(), None).expect("parse");
+        store.restore_board(&payload).expect("restore")
+    }
+
+    /// A new table or column fails this test until somebody has decided whether a backup has it.
+    #[test]
+    fn a_restored_board_has_all_but_what_is_left_out_on_purpose() {
+        let mut store = Store::open_in_memory().expect("store");
+        // The ids of the restored board are others than those of the first one.
+        board_with_every_column(&mut store, "other");
+        let board = board_with_every_column(&mut store, "demo");
+        let backup = build_backup(&store, &board).expect("backup");
+        let restored = restore(&mut store, &backup, "restored");
+
+        let before = columns_of_board(&store, &board);
+        let mut after = columns_of_board(&store, &restored);
+        let mut left_out = HashSet::new();
+        for (name, StoredColumn { default, values }) in before {
+            let table = name.split('.').next().expect("a table");
+            let after = after.remove(&name).expect("the same schema").values;
+            if LEFT_OUT.contains(&table) {
+                left_out.insert(table.to_string());
+                assert!(!values.is_empty(), "no row in {table}");
+                assert_eq!(
+                    after, [""; 0],
+                    "{name} is in `LEFT_OUT`, but it is restored"
+                );
+                continue;
+            }
+            assert!(
+                values.iter().any(|value| *value != default),
+                "`board_with_every_column` has only the default in {name}: give it a value, and \
+                 add the column to the backup, or to `LEFT_OUT` if a restored board can do \
+                 without it"
+            );
+            if LEFT_OUT.contains(&name.as_str()) {
+                assert_ne!(after, values, "{name} is in `LEFT_OUT`, but it is restored");
+                left_out.insert(name);
+            } else {
+                assert_eq!(
+                    after, values,
+                    "{name} is not as before: add it to the backup"
+                );
+            }
+        }
+        let gone: Vec<_> = LEFT_OUT
+            .iter()
+            .filter(|it| !left_out.contains(**it))
+            .collect();
+        assert!(gone.is_empty(), "not in the schema any more: {gone:?}");
+    }
+
+    #[test]
+    fn closing_a_restored_sprint_records_the_same_changes_of_its_scope() {
+        let mut store = Store::open_in_memory().expect("store");
+        let other = store.get_or_create_board("other", "Other", None);
+        let other = other.expect("another board").id;
+        store
+            .start_sprint(other, "s1", 7, None)
+            .expect("another sprint");
+        let board = store.get_or_create_board("demo", "Demo", None);
+        let board = board.expect("board");
+        let sprint = store.start_sprint(board.id, "s1", 7, None).expect("sprint");
+        let add = |store: &mut Store, points| {
+            let new = NewItem {
+                points: Some(points),
+                ..new_item()
+            };
+            let item = store.create_item(board.id, &new, Some(sprint.id));
+            item.expect("item").key
+        };
+        add(&mut store, 3);
+        let dropped = add(&mut store, 2);
+        store
+            .backdate_sprint(sprint.id, "2026-01-01", "2026-01-07")
+            .expect("backdate");
+        add(&mut store, 5);
+        store
+            .set_item_sprint(board.id, &dropped, None)
+            .expect("take out");
+
+        let backup = build_backup(&store, &board).expect("backup");
+        let restored = restore(&mut store, &backup, "restored");
+        let changes = [board, restored].map(|board| {
+            let closed = store.close_sprint(board.id).expect("close");
+            (closed.scope_added_points, closed.scope_removed_points)
+        });
+        assert_eq!(changes, [(5, 2); 2]);
+    }
+
+    /// Nothing in the database keeps an event from naming a sprint that is not there.
+    #[test]
+    fn a_sprint_of_an_event_that_is_not_in_the_backup_does_not_matter() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = board_with_every_column(&mut store, "demo");
+        let backup = build_backup(&store, &board).expect("backup");
+        let mut backup: serde_json::Value = serde_json::from_str(&backup).expect("json");
+        let sprints = backup["event_sprints"].as_object_mut().expect("sprints");
+        assert_eq!(sprints.len(), 2);
+        sprints.values_mut().for_each(|sprint| *sprint = 999.into());
+
+        let restored = restore(&mut store, &backup.to_string(), "restored");
+
+        assert_eq!(
+            store.event_sprints(restored.id).expect("none"),
+            BTreeMap::new()
+        );
+    }
+
+    #[test]
+    fn snapshots_that_cannot_be_right_are_refused() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = board_with_every_column(&mut store, "demo");
+        let backup = build_backup(&store, &board).expect("backup");
+        let backup: serde_json::Value = serde_json::from_str(&backup).expect("json");
+        let snapshot = &backup["sprint_snapshots"][0];
+        let mut unknown = snapshot.clone();
+        unknown["sprint_id"] = 999.into();
+        for (wrong, problem) in [
+            (snapshot.clone(), "two burndown"),
+            (unknown, "sprint id 999"),
+        ] {
+            let mut backup = backup.clone();
+            let snapshots = backup["sprint_snapshots"].as_array_mut();
+            snapshots.expect("snapshots").push(wrong);
+            let payload = parse_backup(&backup.to_string(), "wrong".to_string(), None);
+            let refused = store.restore_board(&payload.expect("parse"));
+            let error = refused.expect_err(problem).to_string();
+            assert!(error.contains(problem), "{error}");
+            assert!(store.board_by_slug("wrong").expect("board").is_none());
+        }
+    }
+
+    /// Both are from real programs: release 0.3.0, and the last version without burndowns.
+    #[test]
+    fn backups_from_older_versions_are_restored() {
+        for (slug, backup) in [
+            (
+                "release",
+                include_str!("../../tests/fixtures/backup-0.3.0.json"),
+            ),
+            (
+                "later",
+                include_str!("../../tests/fixtures/backup-without-burndown.json"),
+            ),
+        ] {
+            let mut store = Store::open_in_memory().expect("store");
+            let board = restore(&mut store, backup, slug);
+
+            let sprints = store.list_sprints(board.id).expect("sprints");
+            let names: Vec<_> = sprints.iter().map(|sprint| sprint.name.as_str()).collect();
+            assert_eq!(names, ["s2", "s1"], "the newest first");
+            for sprint in &sprints {
+                let snapshots = store.list_snapshots(sprint.id).expect("snapshots");
+                assert!(snapshots.is_empty());
+            }
+            let goals = store.product_goals(board.id).expect("goals");
+            assert_eq!(goals[0].text, "A demo that works");
+            let blocked = store.get_item(board.id, "S-3").expect("item");
+            assert_eq!(blocked.expect("S-3").status, Status::Blocked);
+            let closed = store.close_sprint(board.id).expect("close");
+            assert_eq!(closed.carryover_keys, ["S-3"]);
+            let events = store.events_for_board(board.id).expect("events");
+            assert_eq!(events.len(), 3);
+        }
+    }
+
     #[test]
     fn what_an_edit_has_replaced_survives_a_restore() {
         let mut store = Store::open_in_memory().expect("store");
@@ -322,10 +553,6 @@ mod tests {
         assert!(backup.contains("\"agent_waiting\""), "{backup}");
         assert!(!backup.contains("\"agent_wait_over\""), "{backup}");
 
-        let restore = |store: &mut Store, raw: &str, slug: &str| {
-            let payload = parse_backup(raw, slug.to_string(), None).expect("parse");
-            store.restore_board(&payload).expect("restore")
-        };
         let check = |store: &Store, restored: &Board| {
             let item = store
                 .get_item(restored.id, &key)
@@ -366,6 +593,8 @@ mod tests {
         let fields = old.as_object_mut().expect("object");
         for field in [
             "events_by_human",
+            "event_sprints",
+            "sprint_snapshots",
             "dependencies",
             "product_goals",
             "follow_ups",

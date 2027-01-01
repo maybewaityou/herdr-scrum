@@ -16,5 +16,6 @@ pub use sqlite::{
 };
 #[cfg(test)]
 pub use sqlite::{
-    connect_to_sample_hub, dispatched_to_mini, link_in_session, rate_hard, received_from_mac,
+    StoredColumn, board_with_every_column, columns_of_board, connect_to_sample_hub,
+    dispatched_to_mini, link_in_session, rate_hard, received_from_mac,
 };
