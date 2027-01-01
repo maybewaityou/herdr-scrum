@@ -24,6 +24,7 @@ pub use self::newest::{CopyDoubt, get_newest};
 use self::newest::Answers;
 
 use super::file_lock::FileLock;
+use super::finished_elsewhere::Cleaned;
 use super::hub::{self, connection, lock_step, record_stop, refresh};
 use super::live_connection;
 use super::messages::Exchange;
@@ -573,8 +574,13 @@ fn choose<'a>(
 
 /// Leave a joined board. What this computer had in its repository before is there again.
 /// Refused while this computer has an item of it, which its Main Machine waits for, or an agent
-/// that is still at work on one that was taken back.
-pub fn leave(store: &mut Store, joined: &JoinedBoard) -> anyhow::Result<()> {
+/// that is still at work on one that was taken back or is already finished. Returns what became
+/// of the finished items that were cleaned up here before leaving.
+pub fn leave(
+    store: &mut Store,
+    joined: &JoinedBoard,
+    config: &Config,
+) -> anyhow::Result<Vec<Cleaned>> {
     let (credentials, link) = connection(store)?;
     let hub = hub::hub(&credentials);
     if hub::is_revoked(Some(&link)) {
@@ -586,7 +592,7 @@ pub fn leave(store: &mut Store, joined: &JoinedBoard) -> anyhow::Result<()> {
     }
     let refused = format!("board {} cannot be left yet", joined.slug);
     guard_nothing_here(store, &refused, Some(joined))?;
-    guard_agents_stopped(store, &refused, Some(joined))?;
+    let cleaned = guard_agents_stopped(store, config, &refused, Some(joined))?;
     match hub.leave_board(&joined.hub_id) {
         Ok(()) => {}
         // The Hub has done so when this computer was revoked.
@@ -600,7 +606,7 @@ pub fn leave(store: &mut Store, joined: &JoinedBoard) -> anyhow::Result<()> {
     if let Some(files) = Files::of(store, joined.board_id) {
         files.remove();
     }
-    Ok(())
+    Ok(cleaned)
 }
 
 /// Remove all copies, now that this computer has left all boards.
@@ -1128,7 +1134,7 @@ pub(crate) mod tests {
         let files = mini.dir.path().join("copies");
         assert_eq!(fs::read_dir(&files).expect("list").count(), 1);
         drop(watch);
-        leave(&mut mini.store, &joined.joined).expect("leave");
+        leave(&mut mini.store, &joined.joined, &Config::default()).expect("leave");
         assert!(hub.joined("demo").is_empty());
         assert!(mini.store.list_boards().expect("boards").is_empty());
         assert_eq!(fs::read_dir(&files).expect("list").count(), 0);
@@ -1140,7 +1146,7 @@ pub(crate) mod tests {
         assert!(joined.own.is_same(&own));
         // The hub has unshared it meanwhile, which does not stand in the way.
         crate::service::shared_boards::unshare(&mut mac.store, &demo).expect("unshare");
-        leave(&mut mini.store, &joined.joined).expect("leave");
+        leave(&mut mini.store, &joined.joined, &Config::default()).expect("leave");
         assert_eq!(slugs(&mini), ["mine"]);
         assert!(mini.store.joined_boards().expect("list").is_empty());
     }
@@ -1201,7 +1207,7 @@ pub(crate) mod tests {
         let repo = PathBuf::from(demo.repo_root.as_deref().expect("a repository"));
         let own = error(join(&mut mac.store, &repo, None, &Config::default()));
         assert!(own.contains("is the main machine of board demo"), "{own}");
-        hub::disconnect(&mut mini.store).expect("disconnect");
+        hub::disconnect(&mut mini.store, &Config::default()).expect("disconnect");
         let says = error(join_in(&mut mini, &clone, None));
         assert!(says.contains("is not connected to a hub"), "{says}");
     }
@@ -1669,7 +1675,7 @@ pub(crate) mod tests {
         assert_eq!(both.titles().expect("a copy"), ["one"]);
         assert_eq!(both.trouble(), None);
 
-        hub::disconnect(&mut both.mini.store).expect("disconnect");
+        hub::disconnect(&mut both.mini.store, &Config::default()).expect("disconnect");
         assert!(both.mini.store.joined_boards().expect("list").is_empty());
         assert!(!both.mini.dir.path().join("copies").exists());
     }

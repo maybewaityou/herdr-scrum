@@ -521,7 +521,8 @@ fn a_window_follows_when_its_repository_joins_a_board_and_leaves_it() {
     let mut busy = Busy::new();
     let path = busy.both.mini.dir.path().join("scrum.db");
     let mut local = Store::open(&path).expect("open");
-    crate::service::joined_boards::leave(&mut local, &busy.both.joined).expect("leave");
+    crate::service::joined_boards::leave(&mut local, &busy.both.joined, &Config::default())
+        .expect("leave");
     let own = local.get_or_create_board("mine", "Mine", Some(&busy.clone()));
     let own = own.expect("a board");
     let store = Store::open(&path).expect("open");
@@ -548,7 +549,8 @@ fn a_window_follows_when_its_repository_joins_a_board_and_leaves_it() {
     );
     assert!(app.own_board().is_same(&own));
 
-    crate::service::joined_boards::leave(&mut local, &joined.joined).expect("leave");
+    crate::service::joined_boards::leave(&mut local, &joined.joined, &Config::default())
+        .expect("leave");
     assert!(app.reload_if_changed());
     assert!(app.view.joined.is_none());
     assert_eq!(
@@ -564,7 +566,8 @@ fn a_board_that_was_only_there_for_the_copy_is_gone_once_it_is_left() {
     let busy = Busy::new();
     let mut app = open_here(&busy.both, Config::default());
     let mut local = Store::open(&busy.both.mini.dir.path().join("scrum.db")).expect("open");
-    crate::service::joined_boards::leave(&mut local, &busy.both.joined).expect("leave");
+    crate::service::joined_boards::leave(&mut local, &busy.both.joined, &Config::default())
+        .expect("leave");
     assert!(app.notice_deleted_boards());
     assert_eq!(app.view.active_modal(), Some(Modal::Deleted));
     assert!(app.view.was_joined);

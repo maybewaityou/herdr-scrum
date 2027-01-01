@@ -20,7 +20,7 @@ use crate::domain::{Away, HubLink, JoinedBoard, MessageStatus, Presence, SharedB
 use crate::output;
 use crate::service::away::{ItemThere, SendAway, call_back, send_away};
 use crate::service::deliver_prompts;
-use crate::service::finished_elsewhere::{self, CleanedUp, Kept};
+use crate::service::finished_elsewhere::{self, Cleaned, CleanedUp, Kept};
 use crate::service::focus_requests;
 use crate::service::hub::{self, HubStatus, NotStopped};
 use crate::service::joined_boards::JoinedStatus;
@@ -658,6 +658,22 @@ fn revoke(args: HubNameArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Tell the human what a finished item has left here, once the board or the connection is gone.
+pub(super) fn warn_finished(item: &Cleaned) {
+    match &item.outcome {
+        CleanedUp::Removed => {}
+        CleanedUp::Kept(Kept { what, why }) => eprintln!(
+            "warning: {} on board {} is finished, but {what} stays here: {why}",
+            item.key, item.board
+        ),
+        CleanedUp::NotYet(why) => eprintln!(
+            "warning: the agent of {} on board {} may still be at work; close its pane yourself: \
+             {why}",
+            item.key, item.board
+        ),
+    }
+}
+
 /// Nobody waits for this or reads it, unless a human wants to know why something is still there.
 fn clean_up() -> anyhow::Result<()> {
     let cleaned_up = finished_elsewhere::clean_up(&mut open()?, &Config::load())?;
@@ -681,15 +697,20 @@ fn rework(args: &HubReworkArgs) -> anyhow::Result<()> {
 
 fn disconnect(args: &HubDisconnectArgs) -> anyhow::Result<()> {
     let mut store = open()?;
+    let config = Config::load();
     if args.force {
-        for NotStopped { board, key, why } in hub::give_up_items(&mut store)? {
+        let given_up = hub::give_up_items(&mut store, &config)?;
+        for NotStopped { board, key, why } in given_up.not_stopped {
             eprintln!(
                 "warning: the agent of {key} on board {board} may still be at work; close its \
                  pane yourself: {why}"
             );
         }
+        for item in &given_up.finished {
+            warn_finished(item);
+        }
     }
-    for (machine, key) in hub::tell_what_is_taken_back(&mut store, &Config::load())? {
+    for (machine, key) in hub::tell_what_is_taken_back(&mut store, &config)? {
         eprintln!(
             "warning: {machine} does not know yet that you have taken back {key}; stop its \
              agent there yourself"
@@ -708,7 +729,11 @@ fn disconnect(args: &HubDisconnectArgs) -> anyhow::Result<()> {
     let link = if args.force {
         hub::disconnect_anyway(&mut store)?
     } else {
-        hub::disconnect(&mut store)?
+        let disconnected = hub::disconnect(&mut store, &config)?;
+        for item in &disconnected.finished {
+            warn_finished(item);
+        }
+        disconnected.link
     };
     if let Err(error) = BackgroundTimer::new().uninstall_connection() {
         eprintln!(

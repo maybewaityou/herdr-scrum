@@ -54,16 +54,34 @@ pub struct NotStopped {
     pub why: String,
 }
 
+/// The slug of the board that an item is on, as its Main Machine calls it.
+pub(in crate::service) fn board_slug(store: &Store, board_id: i64) -> Result<String, StoreError> {
+    let board = match store.joined_board(board_id)? {
+        Some(joined) => Some(joined.slug),
+        None => store.board_by_id(board_id)?.map(|board| board.slug),
+    };
+    Ok(board.unwrap_or_default())
+}
+
 impl NotStopped {
-    fn new(store: &Store, item: Item, error: &anyhow::Error) -> Result<Self, StoreError> {
-        let board = match store.joined_board(item.board_id)? {
-            Some(joined) => Some(joined.slug),
-            None => store.board_by_id(item.board_id)?.map(|board| board.slug),
-        };
+    pub(in crate::service) fn new(
+        store: &Store,
+        item: Item,
+        error: &anyhow::Error,
+    ) -> Result<Self, StoreError> {
+        Self::because(store, item, format!("{error:#}"))
+    }
+
+    /// The same with the reason already in words.
+    pub(in crate::service) fn because(
+        store: &Store,
+        item: Item,
+        why: String,
+    ) -> Result<Self, StoreError> {
         Ok(Self {
-            board: board.unwrap_or_default(),
+            board: board_slug(store, item.board_id)?,
             key: item.key,
-            why: format!("{error:#}"),
+            why,
         })
     }
 }
@@ -87,32 +105,6 @@ pub(in crate::service) fn let_go(store: &mut Store) -> Result<Vec<NotStopped>, S
     if has_let_go {
         // The item may have been dispatched again, which waits for this.
         live_connection::wake(store);
-    }
-    Ok(not_stopped)
-}
-
-/// The same for somebody who is about to end the connection, on all boards or only on the one
-/// with the id `board`. As long as one agent is left, that does not happen, so no item changes:
-/// not even those whose agents have stopped. The next step lets go of these.
-///
-/// This does not hurry what waits for it: nothing new is to start here any more.
-pub(in crate::service) fn let_go_together(
-    store: &mut Store,
-    board: Option<i64>,
-) -> Result<Vec<NotStopped>, StoreError> {
-    let mut stopped = Vec::new();
-    let mut not_stopped = Vec::new();
-    for item in store.items_to_let_go()? {
-        if board.is_some_and(|board| board != item.board_id) {
-            continue;
-        }
-        match stop_agent(store, &item) {
-            Ok(()) => stopped.push(item.id),
-            Err(error) => not_stopped.push(NotStopped::new(store, item, &error)?),
-        }
-    }
-    if not_stopped.is_empty() {
-        store.let_go_of_taken_back(&stopped)?;
     }
     Ok(not_stopped)
 }
@@ -216,6 +208,7 @@ mod tests {
 
     use crate::config::{Config, TEST_HERDR_BIN};
     use crate::domain::{Board, Status};
+    use crate::service::finished_elsewhere::{self, CleanedUp};
     use crate::service::hub::tests::{Computer, error};
     use crate::service::hub::{
         connect, disconnect, disconnect_anyway, give_up_items, invite, revoke,
@@ -336,6 +329,14 @@ esac
         }
     }
 
+    /// S-1 at `mini` is Done or cancelled at its Main Machine, so its agent is to be stopped
+    /// there. It is still at work.
+    fn is_finished_but_at_work(pair: &Pair, reason: &str) {
+        let end = format!("UPDATE received_dispatch SET step = 'ended', stop_reason = '{reason}'");
+        let database = Connection::open(pair.mini.dir.path().join("scrum.db")).expect("open");
+        database.execute(&end, []).expect("end");
+    }
+
     #[test]
     fn the_other_machine_stops_the_agent_and_nothing_else() {
         let mut pair = Pair::new();
@@ -429,7 +430,7 @@ esac
         pair.herdr("runs");
         assert_eq!(pair.mini.check_in().expect("check in"), None);
         assert!(pair.has_let_go());
-        disconnect(&mut pair.mini.store).expect("disconnect");
+        disconnect(&mut pair.mini.store, &Config::default()).expect("disconnect");
     }
 
     #[test]
@@ -443,18 +444,19 @@ esac
     #[test]
     fn no_computer_disconnects_while_an_item_is_at_the_other_one() {
         let mut pair = Pair::new();
-        let refused = error(disconnect(&mut pair.mac.store));
+        let config = Config::default();
+        let refused = error(disconnect(&mut pair.mac.store, &config));
         assert!(
             refused.contains("this computer cannot disconnect yet")
                 && refused.contains("herdr-scrum --board demo item take-back S-1"),
             "{refused}"
         );
-        assert!(error(give_up_items(&mut pair.mac.store)).contains("take-back S-1"));
+        assert!(error(give_up_items(&mut pair.mac.store, &config)).contains("take-back S-1"));
 
         let joined = pair.mini.store.joined_boards().expect("list").remove(0);
         for refused in [
-            error(disconnect(&mut pair.mini.store)),
-            error(joined_boards::leave(&mut pair.mini.store, &joined)),
+            error(disconnect(&mut pair.mini.store, &config)),
+            error(joined_boards::leave(&mut pair.mini.store, &joined, &config)),
         ] {
             assert!(
                 refused.contains("demo: S-1; take them back on mac")
@@ -471,9 +473,9 @@ esac
 
         pair.take_back();
         pair.mini.check_in().expect("check in");
-        joined_boards::leave(&mut pair.mini.store, &joined).expect("leave");
+        joined_boards::leave(&mut pair.mini.store, &joined, &config).expect("leave");
         for computer in [&mut pair.mac, &mut pair.mini] {
-            disconnect(&mut computer.store).expect("disconnect");
+            disconnect(&mut computer.store, &config).expect("disconnect");
         }
     }
 
@@ -484,7 +486,7 @@ esac
         pair.take_back();
         unshare(&mut pair.mac.store, &pair.demo).expect("unshare");
         let joined = pair.mini.store.joined_boards().expect("list").remove(0);
-        joined_boards::leave(&mut pair.mini.store, &joined).expect("leave");
+        joined_boards::leave(&mut pair.mini.store, &joined, &Config::default()).expect("leave");
         pair.mini.check_in().expect("check in");
         assert_eq!(pair.closed().len(), 1);
     }
@@ -492,20 +494,19 @@ esac
     /// Nobody can take anything back then.
     #[test]
     fn a_computer_can_give_up_the_items_of_a_main_machine_that_is_gone() {
+        let config = Config::default();
         let mut pair = Pair::new();
-        assert!(
-            give_up_items(&mut pair.mini.store)
-                .expect("give up")
-                .is_empty()
-        );
+        let given = give_up_items(&mut pair.mini.store, &config).expect("give up");
+        assert!(given.not_stopped.is_empty() && given.finished.is_empty());
         assert!(pair.has_let_go());
-        disconnect(&mut pair.mini.store).expect("disconnect");
+        disconnect(&mut pair.mini.store, &config).expect("disconnect");
 
         let mut pair = Pair::new();
         pair.herdr("busy");
         // Also those that were already taken back.
         for _ in 0..2 {
-            let left = give_up_items(&mut pair.mini.store).expect("give up");
+            let given = give_up_items(&mut pair.mini.store, &config).expect("give up");
+            let left = given.not_stopped;
             assert_eq!(left.len(), 1);
             assert_eq!((&*left[0].board, &*left[0].key), ("demo", "S-1"));
             assert!(left[0].why.contains("try again"), "{}", left[0].why);
@@ -514,8 +515,8 @@ esac
         disconnect_anyway(&mut pair.mini.store).expect("disconnect");
         // There is nothing left to refuse, although the agent is still there.
         for _ in 0..2 {
-            let again = disconnect(&mut pair.mini.store);
-            assert!(again.expect("not connected").is_none());
+            let again = disconnect(&mut pair.mini.store, &config);
+            assert!(again.expect("not connected").link.is_none());
         }
         assert_eq!(pair.mini.store.items_to_let_go().expect("list").len(), 1);
     }
@@ -526,7 +527,7 @@ esac
     const WAYS_OUT: [(End, &str); 2] = [
         (leave_demo, "board demo cannot be left yet"),
         (
-            |store| disconnect(store).map(|_| ()),
+            |store| disconnect(store, &Config::default()).map(|_| ()),
             "this computer cannot disconnect yet",
         ),
     ];
@@ -534,7 +535,7 @@ esac
     fn leave_demo(store: &mut Store) -> anyhow::Result<()> {
         let joined = store.joined_boards()?.into_iter();
         let demo = { joined }.find(|joined| joined.slug == "demo");
-        joined_boards::leave(store, &demo.expect("demo is joined"))
+        joined_boards::leave(store, &demo.expect("demo is joined"), &Config::default()).map(drop)
     }
 
     #[test]
@@ -682,7 +683,157 @@ esac
 
         leave_demo(&mut pair.mini.store).expect("nobody is at work on demo");
         assert_eq!(pair.mini.store.items_to_let_go().expect("list").len(), 1);
-        let why = error(disconnect(&mut pair.mini.store));
+        let why = error(disconnect(&mut pair.mini.store, &Config::default()));
         assert!(why.contains("shop: S-2: ") && !why.contains("S-1"), "{why}");
+    }
+
+    #[test]
+    fn finished_items_stop_their_agents_before_the_board_or_the_connection_ends() {
+        for (end, _) in WAYS_OUT {
+            for reason in ["done", "cancelled"] {
+                let mut pair = Pair::new();
+                is_finished_but_at_work(&pair, reason);
+                let board = pair.there().board_id;
+                end(&mut pair.mini.store).expect("cleaned up");
+                assert_eq!(pair.closed().len(), 1, "{reason}");
+                let item = pair.mini.store.get_item(board, "S-1").expect("look up");
+                let item = item.expect("the item");
+                let expected = match reason {
+                    "done" => Status::Done,
+                    _ => Status::Cancelled,
+                };
+                assert_eq!((item.status, item.linked_to()), (expected, None));
+            }
+        }
+    }
+
+    #[test]
+    fn a_finished_item_whose_agent_cannot_be_stopped_changes_nothing_yet() {
+        for (end, refused) in WAYS_OUT {
+            let mut pair = Pair::new();
+            is_finished_but_at_work(&pair, "done");
+            let board = pair.there().board_id;
+            pair.herdr("busy");
+            let why = error(end(&mut pair.mini.store));
+            for part in [
+                refused,
+                "demo: S-1: look for the agent: ",
+                "try again",
+                "run this again once Herdr answers",
+                "hub disconnect --force",
+            ] {
+                assert!(why.contains(part), "no {part:?} in {why}");
+            }
+            let item = pair.mini.store.get_item(board, "S-1").expect("look up");
+            let item = item.expect("the item");
+            assert_eq!(item.status, Status::InProgress);
+            assert_eq!(item.pane_id.as_deref(), Some(PANE));
+            assert_eq!(pair.mini.store.joined_boards().expect("list").len(), 1);
+            assert!(pair.mini.store.hub().expect("hub").is_some());
+            assert_eq!(pair.hub.joined("demo"), ["mini"]);
+            assert!(pair.closed().is_empty());
+
+            pair.herdr("runs");
+            end(&mut pair.mini.store).expect("nobody is at work");
+            assert_eq!(pair.closed().len(), 1);
+            let item = pair.mini.store.get_item(board, "S-1").expect("look up");
+            let item = item.expect("the item");
+            assert_eq!((item.status, item.linked_to()), (Status::Done, None));
+            assert!(
+                pair.mini
+                    .store
+                    .finished_elsewhere()
+                    .expect("list")
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn a_running_clean_up_keeps_the_board_and_the_connection() {
+        for (end, refused) in WAYS_OUT {
+            let mut pair = Pair::new();
+            is_finished_but_at_work(&pair, "done");
+            let board = pair.there().board_id;
+            let cleaning = finished_elsewhere::hold(&pair.mini.store)
+                .expect("lock")
+                .expect("free");
+            let why = error(end(&mut pair.mini.store));
+            for part in [refused, "demo: S-1", "hub clean-up"] {
+                assert!(why.contains(part), "no {part:?} in {why}");
+            }
+            assert!(pair.closed().is_empty());
+            let item = pair.mini.store.get_item(board, "S-1").expect("look up");
+            assert_eq!(item.expect("the item").status, Status::InProgress);
+            drop(cleaning);
+            end(&mut pair.mini.store).expect("cleaned up");
+            assert_eq!(pair.closed().len(), 1);
+        }
+    }
+
+    #[test]
+    fn giving_up_finished_items_names_them_and_where_they_stay() {
+        let mut pair = Pair::new();
+        is_finished_but_at_work(&pair, "done");
+        pair.herdr("busy");
+        let given = give_up_items(&mut pair.mini.store, &Config::default()).expect("give up");
+        assert!(given.not_stopped.is_empty());
+        let [item] = &given.finished[..] else {
+            panic!("one finished item");
+        };
+        assert_eq!((&*item.board, &*item.key), ("demo", "S-1"));
+        let CleanedUp::NotYet(why) = &item.outcome else {
+            panic!("its agent is at work: {:?}", item.outcome);
+        };
+        for part in ["look for the agent", "try again", "scrum/demo/s-1"] {
+            assert!(why.contains(part), "no {part:?} in {why}");
+        }
+        disconnect_anyway(&mut pair.mini.store).expect("disconnect");
+    }
+
+    #[test]
+    fn a_finished_item_of_another_board_does_not_stand_in_the_way_of_leaving() {
+        let mut pair = Pair::new();
+        is_finished_but_at_work(&pair, "done");
+        let shop = NewJoin {
+            hub_id: "b_shop",
+            slug: "shop",
+            name: "Shop",
+            main_machine_id: "m_vps",
+            main_machine: "vps",
+        };
+        let repo = pair.mini.dir.path().join("shop");
+        let own = pair.mini.store.join_board(None, &repo, shop).expect("join");
+        let own = pair.mini.store.board_by_id(own.board_id).expect("look up");
+        let own = own.expect("a board");
+        for title in ["first", "second"] {
+            add_item(&mut pair.mini.store, &own, title);
+        }
+        let database = Connection::open(pair.mini.dir.path().join("scrum.db"));
+        let database = database.expect("open");
+        let dispatch = TestDispatch {
+            id: "0b0e5c1a-0000-4000-8000-000000000002".to_string(),
+            board: "b_shop".to_string(),
+            main_machine: "m_vps".to_string(),
+            key: "S-2".to_string(),
+        };
+        received(&database, &dispatch);
+        let link = "UPDATE item SET agent_name = 'scrum-demo-s-2', pane_id = 'w1:p3' \
+                    WHERE board_id = ?1 AND key = 'S-2'";
+        database.execute(link, [own.id]).expect("link");
+        let finish = "UPDATE received_dispatch SET step = 'ended', stop_reason = 'done' \
+                      WHERE key = 'S-2'";
+        database.execute(finish, []).expect("finish");
+
+        pair.herdr("stuck");
+        leave_demo(&mut pair.mini.store).expect("nobody is at work on shop");
+        assert_eq!(pair.closed().len(), 1);
+        assert_eq!(pair.closed()[0].1, PANE);
+        let left = pair.mini.store.finished_elsewhere().expect("list");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].0.key, "S-2");
+        let shops = pair.mini.store.joined_boards().expect("list");
+        assert_eq!(shops.len(), 1);
+        assert_eq!(shops[0].slug, "shop");
     }
 }

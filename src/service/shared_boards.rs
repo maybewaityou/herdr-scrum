@@ -1193,7 +1193,7 @@ pub(super) mod tests {
         git(&dir, &["commit", "-q", "--allow-empty", "-m", "third"]);
         assert_eq!(root_commit(&dir, Some("feature")).expect("a commit"), root);
 
-        hub::disconnect(&mut mac.store).expect("disconnect");
+        hub::disconnect(&mut mac.store, &Config::default()).expect("disconnect");
         let says = error(share(&mut mac.store, &demo, &config));
         assert!(says.contains("is not connected to a hub"), "{says}");
     }
