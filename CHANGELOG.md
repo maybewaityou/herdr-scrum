@@ -42,6 +42,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
   them, and a joined board goes by these and not by its own `config.toml`. The database moves to
   schema v74, so update the plugin on all machines: an older version cannot open the new copies.
   Set a `color` only after the update, because an older version cannot read a configuration with it.
+- You can set the alias and the colour of a machine without editing `config.toml`. On the board, press
+  `M`, select the machine and press `Ctrl-E`: the form shows each colour in its look, and the board
+  the result as soon as you save. `herdr-scrum hub machine NAME` does the same with `--alias`,
+  `--color`, `--clear-alias` and `--clear-color`, shows what is set without them, and has `--json`.
+  Only these two settings change: comments, order and everything else in the file stay as they are,
+  and a link to a file elsewhere stays one. What is wrong, or already was, is refused with the
+  reason. On a joined board both point to its main machine.
+- The list of `M` can be used without a keyboard: with a hub, or once an item is assigned to a
+  machine, the last line of the board has `M Machines`, which opens it with one tap, and there are
+  buttons below the list.
 
 ### Fixed
 

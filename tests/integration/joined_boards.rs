@@ -513,6 +513,7 @@ const OTHERS: &[&str] = &[
     "hub disconnect",
     "hub follow",
     "hub invite",
+    "hub machine",
     "hub revoke",
     "hub run",
     "hub status",

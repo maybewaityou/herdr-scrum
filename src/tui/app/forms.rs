@@ -138,6 +138,8 @@ impl SprintChoice {
 pub enum DropdownTarget {
     NewItem(NewItemField),
     AgentKind,
+    /// The colour of a Machine. Each option is shown in its colour.
+    MachineColor,
 }
 
 #[derive(Debug, Clone)]

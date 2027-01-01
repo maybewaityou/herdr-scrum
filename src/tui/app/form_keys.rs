@@ -315,6 +315,11 @@ impl App {
                             form.fallback = None;
                         }
                     }
+                    DropdownTarget::MachineColor => {
+                        if let Some(form) = &mut self.view.machine_form {
+                            form.choose_color(dropdown.selected);
+                        }
+                    }
                 }
             }
             _ => {}

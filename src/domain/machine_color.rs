@@ -85,7 +85,7 @@ impl ColorName {
     "color must be one of {names}, or like \"#a98bfb\", not {0:?}",
     names = ColorName::ALL.map(ColorName::as_str).join(", ")
 )]
-pub struct NoMachineColor(String);
+pub struct NoMachineColor(pub String);
 
 impl FromStr for MachineColor {
     type Err = NoMachineColor;
