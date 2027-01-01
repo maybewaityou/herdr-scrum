@@ -63,6 +63,7 @@ mod shared_boards;
 mod shown_agents;
 mod shown_queue;
 mod sprint_close;
+mod sprint_documents;
 mod sprint_plan;
 mod sprints;
 mod start_queue;

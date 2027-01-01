@@ -73,6 +73,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `retro write` and `sprint review` now write the document as a whole through a temporary file,
+  and the document and the items it creates on the board (action items and feedback) change
+  together or not at all: if the file cannot be written, the board is left as it was and an
+  existing document stays byte for byte; if the board cannot be written, no new document is
+  left and an existing one stays byte for byte. Writing them again after a failure does not
+  create duplicate action items or feedback. The board's Retrospective and Sprint Review use
+  the same path.
 - `item edit` with other fields and `--parent` or `--clear-parent` now writes either all of
   them or none. A refused parent, such as the item itself or one that would close a cycle,
   no longer leaves the other changes applied.
