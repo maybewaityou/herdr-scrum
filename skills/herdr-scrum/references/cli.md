@@ -1532,12 +1532,10 @@ a human starts, with `auto` on or off. `doctor` lists the boards.
   merge. With `auto` on, a new report starts another review.
 - <a id="reported-during-a-merge"></a>With `auto` on, a report that comes while the finalizer is
   at work starts no review; `item move <key> review` says `<key> is being merged; Automatic Review
-  looks for new commits after that`. There is nothing to do for the agent. If the branch has
-  commits that are newer than the acceptance, by the human or automatically, `item finalize finish`
-  fails and names one, reported or not, and nothing is merged. If they come while it runs, the
-  accepted work may be merged by then; the item stays in Review all the same. What was reported is
-  checked and reviewed once the finalizer has ended its turn. Otherwise the human is told, and can
-  accept the item again. Without new commits, the merge goes on.
+  looks for new commits after that`. There is nothing to do for the agent. What was reported is
+  checked and reviewed once the finalizer has ended its turn, unless it has no new commits: then the
+  merge goes on. The same holds for a report after `item finalize cancel` while that finalizer is
+  still at work: `<key>: Automatic Review begins once the Finalizer of its last merge is gone`.
 - While another item is being merged, the accepted one waits in the [merge
   queue](#merge-queue), with `auto_review.step` still `accepting`. When its turn comes, the
   commit, the checkout and the dependencies are checked again. If something has changed, it
@@ -1679,6 +1677,13 @@ command warns on stderr and records a plain failure for the human.
    not, it changes nothing, exits with an error and the round stays pending:
    merge and test again, then retry with the same token;
 2. fails if the worktree has uncommitted changes or untracked files;
+   <a id="only-what-was-accepted"></a>also if the branch has commits that are newer than the
+   acceptance, whoever accepted the item and whether or not they were reported. The `note` names
+   them. Merge commits do not count, but what they bring in from anywhere but the Base Branch
+   does, so put what resolves a conflict into the merge commit. The human looks at the new commits
+   and accepts the item again, or they are reviewed once the agent has reported them (with `auto`
+   on). If they come while `finish` runs, the accepted work may be merged by then; the item stays
+   in Review all the same. A queued item with such commits gets no finalizer at its turn;
 3. merges the item's branch into the Base Branch with `git merge <merge_args>`.
    A checkout on the Base Branch is fast-forwarded; if that would overwrite
    uncommitted or ignored files, nothing moves and the finalize fails. Checkouts
@@ -1686,8 +1691,8 @@ command warns on stderr and records a plain failure for the human.
 4. removes the worktree with `git worktree remove <path>`;
 5. clears the item link and moves Review -> Done;
 6. deletes the item's local branch, whatever the main checkout is on. If the branch
-   has commits newer than the merged one or is checked out in another worktree, it
-   stays and `finish` only warns (`--json`: `.warnings`);
+   is checked out in another worktree, it stays and `finish` only warns (`--json`:
+   `.warnings`);
 7. closes the implementation workspace/tab. A removed worktree's workspace is
    closed as a whole, together with a finalizer running in it. Any other
    finalizer keeps its tab until the next `sync` / TUI reload. A board that is
