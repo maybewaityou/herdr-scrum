@@ -118,7 +118,10 @@ enforce = "block"
 
 - The built-in task briefs (en/zh) include the checklist through the
   `{definition_of_done}` placeholder; a custom `[start]` template that omits
-  it still gets the checklist appended.
+  it still gets the checklist appended. In `worktree` mode the checklist leaves out the
+  check commands and marks the entries that [`item check`](#item-check) checks, because that is
+  what the agent runs. In `shared` and `per-item` mode the agent runs the commands itself, so
+  the checklist has them.
 - The reviewer brief asks for one verdict per entry with
   `item review finish ... --dod-json '[{"text":"Unit tests pass","met":true}]'`
   (entries are matched by `text` or 1-based `index`). With `enforce` other
