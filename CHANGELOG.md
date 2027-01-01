@@ -6,6 +6,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The event hook for agent status changes no longer waits while the checks or tests of an item
+  run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
+  dropped because the limit is reached. The process that ends the checks or test has the board
+  sync when the agent counts as stopped, also without an event, a background timer or a live
+  connection. When an agent counts as stopped is unchanged.
+
 ## [0.4.0] - 2027-01-01
 
 What is new since 0.3.0, in short:

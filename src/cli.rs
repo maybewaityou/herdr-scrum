@@ -1678,6 +1678,10 @@ pub struct SyncArgs {
     #[arg(long, hide = true, value_name = "N", requires = "watch")]
     pub polls: Option<u32>,
 
+    /// Wait this long before syncing; used for a sync after checks or tests have ended
+    #[arg(long, hide = true, value_name = "MS")]
+    pub after_ms: Option<u64>,
+
     #[arg(long)]
     pub json: bool,
 }

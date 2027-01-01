@@ -26,8 +26,8 @@ use crate::config::socket_path;
 use crate::domain::{
     AGENT_GONE, AGENT_WORKING, AgentLinkPayload, AgentRole, AgentStatus, AgentSyncDecision,
     AgentSyncPayload, BlockedBy, Board, CheckRound, EventKind, EventPayload, Item, ItemChecks,
-    ItemFinalize, ItemReview, Status, agent_settles_in, agent_sync_transition, ensure_transition,
-    waits_for_checks,
+    ItemFinalize, ItemReview, SettlesIn, Status, agent_stop_wait, agent_sync_transition,
+    ensure_transition, waits_for_checks,
 };
 
 /// The agents of one Herdr session.
@@ -978,7 +978,7 @@ impl Store {
     }
 
     /// How long until `apply_agent_states_at` accepts that the agent in `pane_id`
-    /// has stopped, if it has (see [`agent_settles_in`]). It is worked out as of `now`, the
+    /// has stopped, if it has (see [`agent_stop_wait`]). It is worked out as of `now`, the
     /// same moment at which the agents were judged. A stop that is due already is looked at
     /// again at once, not never, should the sync have judged it a moment before.
     pub fn agent_settles_in(
@@ -987,30 +987,37 @@ impl Store {
         pane_id: &str,
         updates: &[AgentStateUpdate],
         now: Timestamp,
-    ) -> Result<Option<SignedDuration>, StoreError> {
+    ) -> Result<Option<SettlesIn>, StoreError> {
         let checks = developer_tests(&self.conn, board_id, now)?;
         let pane_id = Some(pane_id);
-        Ok(linked_items(&self.conn, board_id, Agents::Here(updates))?
-            .iter()
-            .filter_map(|item| {
-                let agent = find_agent_update(item, updates);
-                let in_pane = item.pane_id.as_deref() == pane_id
-                    || agent.is_some_and(|agent| agent.pane_id.as_deref() == pane_id);
-                if !in_pane {
-                    return None;
+        let mut longest: Option<SettlesIn> = None;
+        for item in linked_items(&self.conn, board_id, Agents::Here(updates))? {
+            let agent = find_agent_update(&item, updates);
+            let in_pane = item.pane_id.as_deref() == pane_id
+                || agent.is_some_and(|agent| agent.pane_id.as_deref() == pane_id);
+            if !in_pane {
+                continue;
+            }
+            let checks = checks.get(&item.id).copied().unwrap_or_default();
+            let agent = agent.map(|agent| &agent.status);
+            let wait = agent_stop_wait(&item, agent, checks, now);
+            let wait = match wait {
+                Some(wait) => Some(wait),
+                None => {
+                    let due = agent_sync_transition(&item, agent, checks, now)
+                        .transition
+                        .is_some();
+                    due.then(|| SettlesIn {
+                        settle: Some(SignedDuration::ZERO),
+                        ..SettlesIn::default()
+                    })
                 }
-                let checks = checks.get(&item.id).copied().unwrap_or_default();
-                let agent = agent.map(|agent| &agent.status);
-                let wait = agent_settles_in(item, agent, checks, now);
-                if wait.is_some() {
-                    return wait;
-                }
-                let due = agent_sync_transition(item, agent, checks, now)
-                    .transition
-                    .is_some();
-                due.then_some(SignedDuration::ZERO)
-            })
-            .max())
+            };
+            if let Some(wait) = wait {
+                longest = Some(longest.map_or(wait, |it| it.joined(wait)));
+            }
+        }
+        Ok(longest)
     }
 }
 
@@ -1603,7 +1610,10 @@ mod tests {
         let wait = store
             .agent_settles_in(board.id, "w9:p1", std::slice::from_ref(&update), after)
             .expect("settle time");
-        assert_eq!(wait, Some(SignedDuration::ZERO));
+        assert_eq!(
+            wait.and_then(|wait| wait.wait()),
+            Some(SignedDuration::ZERO)
+        );
 
         // That next look moves the item, and afterwards there is nothing to wait for.
         let changes = store

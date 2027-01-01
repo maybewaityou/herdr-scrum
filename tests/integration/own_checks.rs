@@ -4,13 +4,18 @@
 use std::fs;
 use std::io::Read;
 use std::process::{Child, Command, Output, Stdio};
-use std::time::Duration;
+use std::sync::Barrier;
+use std::sync::Condvar;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::agent_event::hook_args;
 use crate::auto_review::{AUTO, Board, CHECKS, PANE, succeeded};
-use crate::common::{list_agent, list_agents, output_within, wait_until};
+use crate::common::{list_agent, list_agents, output_within_at_most, wait_until};
 
 const REFUSED: &str = "only In Progress and Review items can be checked";
 
@@ -38,20 +43,26 @@ impl Slow {
     }
 
     fn started_with(options: &[&str]) -> Self {
-        Self::started_on(Board::new(&format!("{AUTO}{}", slow())), None, options)
+        Self::started_on(Board::new(&format!("{AUTO}{}", slow())), None, options, &[])
     }
 
     /// The agent of S-1 has started them in the background and is still at work.
     fn by_the_agent(config: &str) -> Self {
         let board = Board::new(&format!("{config}{}", slow()));
         list_agent(&board.log, "dev", PANE, "working");
-        Self::started_on(board, Some(PANE), &[])
+        Self::started_on(board, Some(PANE), &[], &[])
     }
 
-    fn started_on(board: Board, pane: Option<&str>, options: &[&str]) -> Self {
+    fn started_on(
+        board: Board,
+        pane: Option<&str>,
+        options: &[&str],
+        envs: &[(&str, &str)],
+    ) -> Self {
         fs::write(board.temp.path().join("hold"), "").expect("hold the check");
         let mut run = board.command(&["item", "check", "S-1"]);
         run.envs(pane.map(|pane| ("HERDR_PANE_ID", pane)));
+        run.envs(envs.iter().copied());
         let run = run.args(options);
         let run = run.stdout(Stdio::piped()).stderr(Stdio::piped());
         let run = run.spawn().expect("item check");
@@ -496,10 +507,16 @@ fn an_item_whose_agent_waits_for_its_checks_keeps_its_place_in_progress() {
     assert_eq!(started(board), 1, "there is room now");
 }
 
-/// Herdr says that the agent has stopped, and nothing when the checks are through.
+/// Herdr says that the agent has stopped, and nothing when the checks are through. The hook
+/// ends at once, without waiting for the checks and without looking again and again.
 #[test]
-fn the_event_hook_comes_back_after_the_checks() {
-    let mut slow = Slow::by_the_agent("");
+fn the_event_hook_ends_while_the_checks_run() {
+    let mut slow = Slow::started_on(
+        Board::new(&format!("{AUTO}{}", slow())),
+        None,
+        &[],
+        &[("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "300")],
+    );
     let args = hook_args();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let hook = |board: &Board| -> Command {
@@ -509,10 +526,7 @@ fn the_event_hook_comes_back_after_the_checks() {
         });
         let mut hook = board.command(&args);
         hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
-        // The hook's own wait is what the stored time says. With an hour's grace and a check
-        // that ended 3598 seconds ago there are only seconds left, while a program that waited
-        // the whole grace from now would take an hour.
-        hook.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "3600000");
+        hook.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "300");
         hook.stdout(Stdio::piped());
         hook
     };
@@ -522,25 +536,188 @@ fn the_event_hook_comes_back_after_the_checks() {
         let log = fs::read_to_string(&slow.board.log).unwrap_or_default();
         log.matches("agent list").count()
     };
-    let before = calls();
-    let mut waiting = hook(&slow.board).spawn().expect("start the hook");
-    wait_until("the hook reads the agents", || calls() > before);
-    // The hook must still be waiting; a busy machine only keeps it waiting longer.
-    std::thread::sleep(Duration::from_millis(500));
-    let ended = waiting.try_wait().expect("ask for its end");
-    assert!(ended.is_none(), "it did not wait: {ended:?}");
-    waiting.kill().expect("kill");
-    waiting.wait().expect("wait");
+    let output = output_within_at_most(
+        hook(&slow.board),
+        Duration::from_secs(5),
+        "the hook while the checks run",
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(state(&slow.board), in_progress());
+    let read = calls();
+    // Nothing looks again, now or a few checks graces later, while they still run.
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(calls(), read, "the hook runs again and again");
+    succeeded(slow.end());
+}
+
+/// No background timer, no live connection and no event: the process that ends the checks has
+/// the board look again when the agent counts as stopped.
+#[test]
+fn the_board_follows_after_the_checks_end_without_a_timer() {
+    let board = Board::new(&format!("{AUTO}{}", slow()));
+    list_agent(&board.log, "dev", PANE, "working");
+    let mut slow = Slow::started_on(
+        board,
+        Some(PANE),
+        &[],
+        &[("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "1500")],
+    );
+    list_agent(&slow.board.log, "dev", PANE, "done");
+    slow.board.age("item", "updated_at", 60);
+    succeeded(slow.end());
+    wait_until("the board follows after the checks", || {
+        state(&slow.board) == in_review_for_the_human()
+    });
+    assert_eq!(slow.board.show()["completion_report"]["state"], "missing");
+    wait_until("the human is told", || {
+        slow.board.notifications().contains(STOPPED)
+    });
+    assert_eq!(slow.board.notifications().lines().count(), 1);
+}
+
+/// The agent was still at work when the checks ended, and stopped within their grace. The hook
+/// leaves the wait to a sync of its own as well, and ends at once.
+#[test]
+fn the_hook_hands_the_grace_after_the_checks_to_a_sync() {
+    let board = Board::new(&format!("{AUTO}{}", slow()));
+    list_agent(&board.log, "dev", PANE, "working");
+    let mut slow = Slow::started_on(
+        board,
+        Some(PANE),
+        &[],
+        &[("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "1500")],
+    );
+    slow.board.age("item", "updated_at", 60);
+    succeeded(slow.end());
     assert_eq!(state(&slow.board), in_progress());
 
-    succeeded(slow.end());
-    slow.board.age("item_check", "finished_at", 3598);
-    let said = succeeded(output_within(
-        hook(&slow.board),
-        "the hook after the checks",
-    ));
-    assert!(said.contains("S-1: In Progress -> Review"), "{said}");
-    assert_eq!(state(&slow.board), in_review_for_the_human());
+    list_agent(&slow.board.log, "dev", PANE, "done");
+    let event = json!({
+        "event": "pane_agent_status_changed",
+        "data": { "type": "pane_agent_status_changed", "pane_id": PANE },
+    });
+    let mut hook = slow.board.command(&["agent-event"]);
+    hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+    hook.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "1500");
+    hook.stdout(Stdio::piped());
+    let output = output_within_at_most(
+        hook,
+        Duration::from_secs(5),
+        "the hook after the checks ended",
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    wait_until("the board follows after the checks grace", || {
+        state(&slow.board) == in_review_for_the_human()
+    });
+    assert_eq!(slow.board.notifications().lines().count(), 1);
+}
+
+/// Herdr 0.9.5 runs at most 32 plugin commands at the same time and drops the rest. With
+/// several long checks and 40 events, every hook ends soon enough for all of them to run.
+#[test]
+fn forty_events_with_long_checks_do_not_use_up_the_herdr_slots() {
+    const EVENTS: usize = 40;
+    const SLOTS: usize = 32;
+    let boards: Vec<Board> = (0..4)
+        .map(|_| Board::new(&format!("{AUTO}{}", slow())))
+        .collect();
+    let mut checks: Vec<Child> = boards
+        .iter()
+        .map(|board| {
+            fs::write(board.temp.path().join("hold"), "").expect("hold the checks");
+            let mut check = board.command(&["item", "check", "S-1"]);
+            check
+                .env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "300")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("run the checks")
+        })
+        .collect();
+    for board in &boards {
+        board.wait_until_ran("begin");
+        list_agent(&board.log, "dev", PANE, "done");
+    }
+
+    let barrier = Barrier::new(EVENTS);
+    let slots = Mutex::new(0usize);
+    let freed = Condvar::new();
+    let dropped = AtomicUsize::new(0);
+    let completed = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        let mut hooks = Vec::new();
+        for event in 0..EVENTS {
+            let board = &boards[event % boards.len()];
+            let barrier = &barrier;
+            let slots = &slots;
+            let freed = &freed;
+            let dropped = &dropped;
+            let completed = &completed;
+            hooks.push(scope.spawn(move || {
+                barrier.wait();
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let mut count = slots.lock().expect("slots");
+                loop {
+                    if *count < SLOTS {
+                        *count += 1;
+                        break;
+                    }
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        dropped.fetch_add(1, Ordering::SeqCst);
+                        return;
+                    }
+                    let (guard, timeout) = freed.wait_timeout(count, left).expect("wait");
+                    count = guard;
+                    if timeout.timed_out() && *count >= SLOTS {
+                        dropped.fetch_add(1, Ordering::SeqCst);
+                        return;
+                    }
+                }
+                drop(count);
+                let event = json!({
+                    "event": "pane_agent_status_changed",
+                    "data": { "type": "pane_agent_status_changed", "pane_id": PANE },
+                });
+                let mut hook = board.command(&["agent-event"]);
+                hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+                hook.stdout(Stdio::null()).stderr(Stdio::null());
+                let mut child = hook.spawn().expect("start the hook");
+                let begun = Instant::now();
+                loop {
+                    if child.try_wait().expect("ask for its end").is_some() {
+                        completed.fetch_add(1, Ordering::SeqCst);
+                        break;
+                    }
+                    if begun.elapsed() >= Duration::from_secs(5) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let mut count = slots.lock().expect("slots");
+                *count -= 1;
+                freed.notify_one();
+            }));
+        }
+        for hook in hooks {
+            hook.join().expect("a hook");
+        }
+    });
+    assert_eq!(
+        dropped.load(Ordering::SeqCst),
+        0,
+        "events were lost when Herdr's slots were full"
+    );
+    assert_eq!(completed.load(Ordering::SeqCst), EVENTS, "every hook ended");
+
+    for board in &boards {
+        fs::remove_file(board.temp.path().join("hold")).expect("let the checks end");
+    }
+    for check in &mut checks {
+        assert!(check.wait().expect("wait").success());
+    }
 }
 
 /// It had to ask before it could run the command, so the board shows it as blocked.

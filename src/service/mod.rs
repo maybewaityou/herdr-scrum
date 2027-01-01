@@ -1,6 +1,7 @@
 //! What the CLI and the TUI can do, with the same guards and side effects for both.
 
 mod accept_plan;
+mod after_checks;
 pub mod agent_tests;
 mod archive;
 mod arrived_reports;
@@ -105,6 +106,7 @@ mod workspaces;
 pub mod worktree;
 
 pub use accept_plan::{AcceptedPlan, PlanTarget, accept_plan};
+pub use after_checks::sync_after;
 pub use archive::{ArchiveAction, ArchiveOutcome, ArchiveResult, archive_items};
 pub use arrived_reports::{
     ArrivedReport, TakenIn, arrived_reports, run as take_in_arrived, take_in_by_hand,

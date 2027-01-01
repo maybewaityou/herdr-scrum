@@ -31,6 +31,9 @@ const MIN_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_INTERVAL: Duration = Duration::from_secs(3600);
 
 pub fn run(args: SyncArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    if let Some(ms) = args.after_ms {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
     let mut store = Store::open_default().context("open scrum database")?;
     let target = if args.all_boards {
         Target::AllBoards
