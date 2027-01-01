@@ -2,9 +2,8 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
-use crate::common::{git, git_init, scrum, with_git};
+use crate::common::{git, git_init, scrum, start, with_git};
 
 #[test]
 fn version_and_doctor_show_the_same_build() {
@@ -64,7 +63,7 @@ fn build(dir: &Path, profile: &str) -> (String, bool) {
 
     let directory = if profile == "dev" { "debug" } else { profile };
     let program = dir.join("target").join(directory).join("probe");
-    let printed = Command::new(program).output().expect("run probe").stdout;
+    let printed = start(program).output().expect("run probe").stdout;
     let version = String::from_utf8(printed).expect("utf-8");
     (version.trim().to_string(), messages.contains("Compiling"))
 }

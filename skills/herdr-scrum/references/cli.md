@@ -1448,7 +1448,8 @@ herdr-scrum --board <slug> item review finish <key> --verdict rejected --note ".
 
 - If the acceptance criteria or the description have changed since the work on the item began, the
   brief has the earlier text as well, with who changed it. Coming back from Blocked or for Rework
-  does not begin the work anew.
+  does not begin the work anew. A change by an agent stays until the item is accepted, also when
+  the item goes back to Ready and is started again; accepting the item settles earlier changes.
 - `--criteria-json` has one object per acceptance criterion:
   `{"index": 1, "met": true, "note": "..."}`, with the number from the brief, or with
   `text` instead of `index`. `note` is optional.
