@@ -73,6 +73,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `retro write` no longer shows the done points of a cancelled sprint as its velocity: a
+  cancelled sprint records no velocity, so its Retrospective leaves the Velocity line out, as
+  `report velocity` leaves the sprint out.
 - `item edit` with other fields and `--parent` or `--clear-parent` now writes either all of
   them or none. A refused parent, such as the item itself or one that would close a cycle,
   no longer leaves the other changes applied.

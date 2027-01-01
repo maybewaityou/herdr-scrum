@@ -371,7 +371,8 @@ current branch) as `sprint/<name>`, anchoring the Increment.
 `retro write` writes the Retrospective to `docs/retro/<sprint-name>.md` (or
 `--out`). It starts with what the board recorded: dates, goal, capacity, committed
 points, velocity, remaining points at close, completed and returned items, every
-Rework and Impediment with its reason, and the time in each stage. The sections
+Rework and Impediment with its reason, and the time in each stage. A cancelled
+sprint records no velocity, so its Retrospective has no Velocity line. The sections
 "What went well / What to improve / Action items" are for your notes. An existing
 file is not overwritten unless `--force`; `--edit` opens it in [your
 editor](board.md#your-editor) when running in a terminal.

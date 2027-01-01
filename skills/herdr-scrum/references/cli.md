@@ -1216,7 +1216,8 @@ names such as `../secret` fail rather than escaping the directory:
 `retro write` writes `docs/retro/<sprint-name>.md` (or `--out`) with sprint
 dates, goal, capacity, committed points, velocity, remaining points at close,
 completed and returned items, every Rework and Impediment, the time in each
-stage, and sections for the human's notes. Defaults to the active sprint,
+stage, and sections for the human's notes. A cancelled sprint records no
+velocity, so its document has no Velocity line. Defaults to the active sprint,
 then the most recently closed one; `--sprint NAME` selects explicitly.
 If the file exists it fails unless `--force`; `--edit` opens `$VISUAL`/`$EDITOR`
 and requires a terminal. The file is written even if `--edit` is rejected for
