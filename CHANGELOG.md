@@ -6,6 +6,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A pane of another Herdr session with the id of the agent of a dispatched item counted as that
+  agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
+  changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only
+  if the link of the item is in the same Herdr session; the worktree still counts in every session.
+- If an interrupted start could not close an earlier agent because its Herdr session never
+  answered, the steps retried forever and the main machine went on showing the item as starting.
+  They retry for ten minutes, so that a slow computer can answer, and then tell the main machine
+  why the item did not start, with `not_started`. The earlier agent is left as it is if it is not
+  certain to have stopped, and its pane has to be closed there.
+
 ## [0.4.0] - 2027-01-01
 
 What is new since 0.3.0, in short:

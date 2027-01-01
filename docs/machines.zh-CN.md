@@ -441,7 +441,7 @@ herdr-scrum item start S-20 S-21 --queue --anywhere       # 不管怎样设置,�
   setup = "pnpm install --offline"
   ```
 
-- Agent 用的命令和平时一样。`item show`、`item check`、`item block`、`item unblock`、`item steps` 和 `item move KEY review` 只要是从 Agent 的窗格或它的 worktree 里运行的,操作的就是那台电脑上的工作项。在那里的其他地方,看到的都是副本,要改动工作项只能到主机上。
+- Agent 用的命令和平时一样。`item show`、`item check`、`item block`、`item unblock`、`item steps` 和 `item move KEY review` 只要是从 Agent 的窗格或它的 worktree 里运行的,操作的就是那台电脑上的工作项。窗格只在工作项的 Agent 所在的那个 Herdr 会话里算数:每个会话的窗格都从 `w1:p1` 开始编号。在那里的其他地方,看到的都是副本,要改动工作项只能到主机上。
 
 ### 在另一台机器上接着做
 
@@ -465,7 +465,7 @@ earlier:   S-12 goes on with the commits and the uncommitted changes on scrum/de
 条件和在主机上启动时一样。另外,那台机器要在线,并且已经加入看板;否则什么都不会发出,命令当场说明。加了 [`--queue`](#给其他机器的工作项排队) 时,只要求它已经加入。发出以后遇到下面的情况,工作项留在 Ready、[轮到你](board.zh-CN.md#轮到你),并[通知你一次](facilitator-and-notifications.zh-CN.md#通知),写明原因:
 
 - `mini` 两分钟内没有取走。这时会撤回,不会过了几小时又突然启动;
-- `mini` 没能启动 Agent:Herdr 会话没有打开;setup 失败,并附上它最后的输出;或者启动被中断,例如电脑关机了。只启动到一半的 Agent 会在那里被关掉。这个工作项先前的 Agent 在那里的另一个 Herdr 会话里、而那个会话没有应答时,也不会启动:这时请自己关掉它的窗格;
+- `mini` 没能启动 Agent:Herdr 会话没有打开;setup 失败,并附上它最后的输出;或者启动被中断,例如电脑关机了。只启动到一半的 Agent 会在那里被关掉。这个工作项先前的 Agent 在那里的另一个 Herdr 会话里、而那个会话没有应答时,不会启动;启动被中断时,后台步骤会继续尝试关掉它,从第一次失败起最多十分钟,好让忙着的电脑来得及应答,之后主机会收到工作项没能启动的原因。不能确定已经停下的 Agent 会保持原样:这时请自己关掉它的窗格;
 - `mini` 的 herdr-scrum 太旧,不认识送去的内容。请在那里更新;
 - 同步服务拒绝接收,或者提交没能送出;
 - `mini` 取走之前,同步服务上的提交已经不在了,它只保留一段时间。
