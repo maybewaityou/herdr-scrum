@@ -84,7 +84,7 @@ impl Observation {
     }
 }
 
-fn states(agents: &[Agent]) -> Vec<AgentStateUpdate> {
+pub(super) fn states(agents: &[Agent]) -> Vec<AgentStateUpdate> {
     let state = |agent: &Agent| AgentStateUpdate {
         pane_id: agent.pane_id.clone(),
         agent_name: agent.name.clone(),
@@ -232,8 +232,8 @@ fn apply(
 ) -> anyhow::Result<AgentChanges> {
     let mut items = store.record_waiting_agents(board.id, updates)?;
     // After the agents were read: one that has ended its turn has started its checks before.
-    auto_review::end_abandoned(store, board)?;
-    agent_tests::end_abandoned(store, board)?;
+    auto_review::end_abandoned(store, board, config)?;
+    agent_tests::end_abandoned(store, board, config)?;
     items.extend(store.apply_agent_states_at(board.id, updates, at)?);
     let mut changes = AgentChanges {
         items,
