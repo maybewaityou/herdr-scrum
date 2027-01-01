@@ -108,7 +108,7 @@ pub fn review_settle_grace() -> SignedDuration {
 }
 
 /// The checks grace of this build, for the same reason as [`settle_grace`].
-fn checks_grace() -> SignedDuration {
+pub fn checks_grace() -> SignedDuration {
     configured_grace(CHECKS_GRACE, CHECKS_GRACE_SECS)
 }
 
@@ -176,10 +176,12 @@ impl ItemChecks {
 /// Whether an agent has ended its turn only until the checks of its `item` are through. An item
 /// that waits for its agent to begin does not count: that has not asked for these checks.
 pub fn waits_for_checks(item: &Item, agent: Option<&AgentStatus>, checks: ItemChecks) -> bool {
-    checks == ItemChecks::Running
-        && agent.is_some_and(AgentStatus::is_at_rest)
-        && is_active_work(item)
-        && !item.awaiting_agent_work
+    checks == ItemChecks::Running && waits_for_checks_only(item, agent)
+}
+
+/// Whether the checks of `item` would hold back the stop of `agent` if they still ran.
+fn waits_for_checks_only(item: &Item, agent: Option<&AgentStatus>) -> bool {
+    agent.is_some_and(AgentStatus::is_at_rest) && is_active_work(item) && !item.awaiting_agent_work
 }
 
 /// A status change the sync should apply to an item.
@@ -320,38 +322,102 @@ pub fn is_waiting(agent: Option<&AgentStatus>) -> Option<bool> {
     }
 }
 
+/// How long until an agent that has ended its turn counts as stopped, and what holds it back.
+/// `None` when no stop is due.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SettlesIn {
+    /// A stop that only the settle grace holds back, due after this time. Zero or less means
+    /// that it is due already and is looked at again at once.
+    pub settle: Option<SignedDuration>,
+    /// A stop that the grace after checks that have ended holds back, due after this time.
+    pub checks_ended: Option<SignedDuration>,
+    /// Checks that still run hold a stop back, as if they ended now after this time. Their
+    /// end is no event: the process that ends them looks again.
+    pub checks_running: Option<SignedDuration>,
+}
+
+impl SettlesIn {
+    /// Adds what another item, round or agent waits for.
+    pub fn joined(self, other: Self) -> Self {
+        Self {
+            settle: self.settle.max(other.settle),
+            checks_ended: self.checks_ended.max(other.checks_ended),
+            checks_running: self.checks_running.max(other.checks_running),
+        }
+    }
+
+    /// How long until a stop is due, whichever of them holds it back.
+    pub fn wait(&self) -> Option<SignedDuration> {
+        self.settle.max(self.checks_ended).max(self.checks_running)
+    }
+}
+
 /// How long until the agent's stop moves its item, if only the settle grace or
 /// the checks of the item hold that back. While the checks run, it is the least time
 /// that it can take.
 ///
 /// Whoever polls sees the agent again later. The event hook runs once per
-/// change, and the end of the checks is none, so it has to wait this long and look again.
+/// change, and the end of the checks is none, so a process that polls has to wait this
+/// long and look again.
 pub fn agent_settles_in(
     item: &Item,
     agent: Option<&AgentStatus>,
     checks: ItemChecks,
     now: Timestamp,
 ) -> Option<SignedDuration> {
+    agent_stop_wait(item, agent, checks, now)
+        .and_then(|wait| wait.wait())
+        .filter(SignedDuration::is_positive)
+}
+
+/// What holds the stop of the agent back, as of `now`: the settle grace, the grace after
+/// checks that have ended, or checks that still run.
+pub fn agent_stop_wait(
+    item: &Item,
+    agent: Option<&AgentStatus>,
+    checks: ItemChecks,
+    now: Timestamp,
+) -> Option<SettlesIn> {
+    let at_rest = agent.is_some_and(AgentStatus::is_at_rest);
     let mut settled_at = item
         .updated_at
         .parse::<Timestamp>()
         .ok()?
         .checked_add(settle_grace())
         .ok()?;
-    if agent.is_some_and(AgentStatus::is_at_rest) {
-        let excused = checks.excuse_until(now);
-        settled_at = excused.map_or(settled_at, |until| settled_at.max(until));
+    if at_rest {
+        let excuse = checks.excuse_until(now);
+        settled_at = excuse.map_or(settled_at, |until| settled_at.max(until));
     }
     let moves_at = |checks, at| {
         let decision = agent_sync_transition(item, agent, checks, at);
         decision.transition.is_some()
     };
+    // The stop becomes possible because the checks have ended, even if their grace is over
+    // already: it is due at once then.
+    let held_by_checks = waits_for_checks_only(item, agent) && checks != ItemChecks::None;
+    if moves_at(checks, now) {
+        return (held_by_checks && matches!(checks, ItemChecks::Ended(_))).then(|| SettlesIn {
+            checks_ended: Some(SignedDuration::ZERO),
+            ..SettlesIn::default()
+        });
+    }
     let through = match checks {
         ItemChecks::Running => ItemChecks::Ended(now),
         ended => ended,
     };
-    (!moves_at(checks, now) && moves_at(through, settled_at))
-        .then(|| settled_at.duration_since(now))
+    let wait = moves_at(through, settled_at).then(|| settled_at.duration_since(now))?;
+    let mut waits = SettlesIn::default();
+    if held_by_checks {
+        match checks {
+            ItemChecks::Running => waits.checks_running = Some(wait),
+            ItemChecks::Ended(_) => waits.checks_ended = Some(wait),
+            ItemChecks::None => unreachable!("held_by_checks requires checks"),
+        }
+    } else {
+        waits.settle = Some(wait);
+    }
+    Some(waits)
 }
 
 fn link_is_fresh(item: &Item, now: Timestamp) -> bool {

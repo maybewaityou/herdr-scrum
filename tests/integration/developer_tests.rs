@@ -5,13 +5,12 @@
 use std::fs;
 use std::io::Write;
 use std::process::{Child, Command, Output, Stdio};
-use std::thread;
 use std::time::Duration;
 
 use serde_json::json;
 
-use crate::auto_review::{Board, PANE, slow, succeeded};
-use crate::common::{herdr_scrum, list_agent, write_config};
+use crate::auto_review::{Board, PANE, slow};
+use crate::common::{herdr_scrum, list_agent, output_within_at_most, wait_until, write_config};
 use crate::notifications::everybody_syncs;
 use crate::own_checks::{
     STOPPED, agent_is, agent_status, in_progress, in_review_for_the_human, state,
@@ -147,11 +146,20 @@ fn a_command_that_does_not_end_does_not_keep_the_item_in_progress_forever() {
     assert_stopped(&board);
 }
 
-/// Herdr says that the agent has stopped, and nothing when its command is through.
+/// Herdr says that the agent has stopped, and nothing when its command is through. The hook
+/// ends at once; the process that ends the command has the board look again after the grace.
 #[test]
-fn the_event_hook_waits_for_the_command_and_looks_again() {
+fn the_event_hook_leaves_the_wait_for_the_command_to_its_end() {
     let board = at_work();
-    let mut test = slow_test(&board);
+    fs::write(board.temp.path().join("hold"), "").expect("hold the test");
+    let mut command = test(&board, "S-1", &["sh", "-c", &slow()]);
+    command.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "1500");
+    let mut test = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the test");
+    board.wait_until_ran("begin");
     list_agent(&board.log, "dev", PANE, "done");
     let event = json!({
         "event": "pane_agent_status_changed",
@@ -159,17 +167,22 @@ fn the_event_hook_waits_for_the_command_and_looks_again() {
     });
     let mut hook = board.command(&["agent-event"]);
     hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
-    hook.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "300");
-    let mut hook = hook.stdout(Stdio::piped()).spawn().expect("run the hook");
-    // It looks several times.
-    thread::sleep(Duration::from_secs(1));
-    assert!(hook.try_wait().expect("look").is_none(), "the hook is gone");
+    hook.stdout(Stdio::piped());
+    let output = output_within_at_most(
+        hook,
+        Duration::from_secs(5),
+        "the hook while the command runs",
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_goes_on(&board);
     let_it_end(&board);
     test.wait().expect("wait");
-    let said = succeeded(hook.wait_with_output().expect("wait"));
-    assert!(said.contains("S-1: In Progress -> Review"), "{said}");
-    assert_stopped(&board);
+    wait_until("the board follows after the command", || {
+        state(&board) == in_review_for_the_human()
+    });
+    let told = board.notifications();
+    assert_eq!(told.lines().count(), 1, "{told}");
+    assert!(told.contains(STOPPED), "{told}");
 }
 
 /// Run a command that reads its input, and compare all that can be seen of it.

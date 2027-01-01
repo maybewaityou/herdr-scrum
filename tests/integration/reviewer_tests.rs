@@ -4,13 +4,12 @@
 
 use std::fs;
 use std::process::{Child, Command, Stdio};
-use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::auto_review::{AUTO, Board, PANE, slow, succeeded};
-use crate::common::{list_agents, write_config};
+use crate::common::{list_agents, output_within_at_most, wait_until, write_config};
 use crate::notifications::everybody_syncs;
 
 /// S-1 in Automatic Review. Its Reviewer had its brief a while ago.
@@ -258,24 +257,32 @@ fn a_reviewer_that_waits_for_the_checks_of_its_item_has_not_stopped() {
     reviewing.assert_stopped();
 }
 
-/// Herdr says that the Reviewer has stopped, and nothing when its test is through.
+/// Herdr says that the Reviewer has stopped, and nothing when its test is through. The hook
+/// ends at once; the process that ends the test has Automatic Review look again after the grace.
 #[test]
-fn the_event_hook_waits_for_the_test_and_looks_again() {
+fn the_event_hook_leaves_the_wait_for_the_test_to_its_end() {
     let reviewing = Reviewing::new("");
-    let mut test = reviewing.slow_test();
+    reviewing.hold();
+    let mut command = reviewing.test(&["sh", "-c", &slow()]);
+    command.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "1500");
+    let mut test = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the test");
+    reviewing.board.wait_until_ran("begin");
     reviewing.herdr_says("done");
     let mut hook = reviewing.hook();
-    hook.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "300");
-    let mut hook = hook.stdout(Stdio::piped()).spawn().expect("run the hook");
-    // It looks several times.
-    thread::sleep(Duration::from_secs(1));
-    assert!(hook.try_wait().expect("look").is_none(), "the hook is gone");
+    hook.stdout(Stdio::piped());
+    let output =
+        output_within_at_most(hook, Duration::from_secs(5), "the hook while the test runs");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     reviewing.assert_goes_on();
     reviewing.let_it_end();
     test.wait().expect("wait");
-    let said = succeeded(hook.wait_with_output().expect("wait"));
-    let why = format!("S-1 needs you: {} ended without", reviewing.name);
-    assert!(said.contains(&why), "{said}");
+    wait_until("Automatic Review follows after the test", || {
+        reviewing.board.step() == "stopped"
+    });
     reviewing.assert_stopped();
 }
 
