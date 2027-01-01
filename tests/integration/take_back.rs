@@ -139,7 +139,6 @@ fn item(home: &Home) -> Value {
 #[test]
 fn an_item_comes_back_from_a_machine_that_is_online() {
     let three = Three::new();
-    let _mini_live = LiveConnection::of(three.mini());
     let mac = three.mac();
     // The list of the machines is from before `mini` was there again.
     wait_until("mac knows that mini is online", || {
@@ -166,6 +165,9 @@ fn an_item_comes_back_from_a_machine_that_is_online() {
     let taken_back = history.iter().filter(|it| it["kind"] == "taken_back");
     let notes: Vec<&Value> = taken_back.map(|it| &it["note"]).collect();
     assert_eq!(notes, ["taken back from mini"]);
+    // `mini` hears of it and lets go. Its Live Connection starts only now, so that it has not
+    // saved progress of the worktree here before the item is taken back.
+    let _mini_live = LiveConnection::of(three.mini());
     three.wait_for_mini();
 
     let again = refused(mac, &["item", "take-back", "S-1"]);

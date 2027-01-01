@@ -440,21 +440,33 @@ fn an_editor_ends_with_the_terminal_and_nothing_that_it_wrote_is_lost() {
         // As one that has a window of its own.
         ("trap '' HUP; write", false, false),
     ] {
-        for start in [Start::Untold, Start::First] {
-            let mut board = Board::open(start, &editor(begin), "");
-            board.press("e");
-            let pid = board.wait_for_pid();
+        // The two starts do not wait for one another: each board is its own.
+        std::thread::scope(|scope| {
+            let runs: Vec<_> = [Start::Untold, Start::First]
+                .into_iter()
+                .map(|start| {
+                    let editor = editor(begin);
+                    scope.spawn(move || {
+                        let mut board = Board::open(start, &editor, "");
+                        board.press("e");
+                        let pid = board.wait_for_pid();
 
-            let status = board.lose_terminal();
-            assert!(status.success(), "{start:?}, {begin}: {status}");
-            assert_eq!(is_running(&pid), !ends, "{start:?}, {begin}");
-            let title = if saved { "second" } else { "first" };
-            assert_eq!(board.title(), title, "{start:?}, {begin}");
-            let kept = files_in(&board.path("state/unsaved")).into_iter();
-            let mut kept = kept.filter_map(|file| fs::read_to_string(file).ok());
-            let is_kept = kept.any(|text| text.contains("title: second"));
-            assert_eq!(is_kept, !saved, "{start:?}, {begin}");
-        }
+                        let status = board.lose_terminal();
+                        assert!(status.success(), "{start:?}, {begin}: {status}");
+                        assert_eq!(is_running(&pid), !ends, "{start:?}, {begin}");
+                        let title = if saved { "second" } else { "first" };
+                        assert_eq!(board.title(), title, "{start:?}, {begin}");
+                        let kept = files_in(&board.path("state/unsaved")).into_iter();
+                        let mut kept = kept.filter_map(|file| fs::read_to_string(file).ok());
+                        let is_kept = kept.any(|text| text.contains("title: second"));
+                        assert_eq!(is_kept, !saved, "{start:?}, {begin}");
+                    })
+                })
+                .collect();
+            for run in runs {
+                run.join().expect("a board");
+            }
+        });
     }
 }
 
@@ -662,24 +674,35 @@ fn a_suspended_board_gives_the_terminal_back_and_draws_again() {
 /// comes later, so that it finds the board at any point on its way.
 #[test]
 fn a_board_goes_on_after_both_signals_from_a_script() {
-    for start in [Start::First, Start::Untold] {
-        let mut board = Board::open(start, "", "");
-        let pid = board.process.id().to_string();
-        for round in 0..60 {
-            if round % 2 == 0 {
-                let mut script = with_git("sh");
-                script.args(["-c", "kill -TSTP \"$1\"; kill -CONT \"$1\"", "sh", &pid]);
-                assert!(script.status().expect("run it").success());
-            } else {
-                board.signal(Signal::TSTP);
-                std::thread::sleep(Duration::from_millis(round * 5));
-                board.signal(Signal::CONT);
-            }
-            board.assert_in_use();
-            let modes = board.modes();
-            assert!(!modes.contains(LocalModes::ICANON), "{start:?}, {round}");
+    // The two starts do not wait for one another: each board is its own.
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = [Start::First, Start::Untold]
+            .into_iter()
+            .map(|start| {
+                scope.spawn(move || {
+                    let mut board = Board::open(start, "", "");
+                    let pid = board.process.id().to_string();
+                    for round in 0..60 {
+                        if round % 2 == 0 {
+                            let mut script = with_git("sh");
+                            script.args(["-c", "kill -TSTP \"$1\"; kill -CONT \"$1\"", "sh", &pid]);
+                            assert!(script.status().expect("run it").success());
+                        } else {
+                            board.signal(Signal::TSTP);
+                            std::thread::sleep(Duration::from_millis(round * 5));
+                            board.signal(Signal::CONT);
+                        }
+                        board.assert_in_use();
+                        let modes = board.modes();
+                        assert!(!modes.contains(LocalModes::ICANON), "{start:?}, {round}");
+                    }
+                })
+            })
+            .collect();
+        for run in runs {
+            run.join().expect("a board");
         }
-    }
+    });
 }
 
 /// It takes as long to give the terminal back as nobody reads what the board writes.

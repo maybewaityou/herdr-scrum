@@ -71,6 +71,7 @@ CI also builds with Rust 1.89, the minimum version, so use only APIs that exist 
 - **Processes**: start them with the functions of `src/process.rs`, in unit tests as well. The comment on `spawn` explains why, and a test checks it. Unit tests write the programs that they replace with `write_fake` of `src/test_fake.rs`, because macOS takes a quarter of a second for each new executable file. When a tab closes, Herdr ends all that was started in there, so what has to go on is started with `begin_apart`.
 - **Write transactions** in the store go through `write_tx`; its comment explains why.
 - **Config**: one unknown key invalidates the whole file, so renaming or removing a key breaks existing users. Keep the old name as an alias.
+- **Test time**: a new unit test takes at most 1 second on its own, and a new integration test at most 3 seconds. A test that needs longer says in a comment why.
 
 ## Keep in step
 

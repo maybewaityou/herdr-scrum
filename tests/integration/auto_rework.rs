@@ -929,9 +929,10 @@ fn the_hook_waits_for_a_reviewer_that_stopped_at_once() {
         let gone = [("dev", PANE, "done")];
         let idle = [("dev", PANE, "done"), (REVIEWER, pane, "idle")];
         list_agents(&board.log, if exited { &gone } else { &idle });
-        // Two seconds before the board believes it. No other event will come.
-        board.age("item_review", "requested_at", 18);
-        board.age("auto_review", "opened_at", 18);
+        // Two seconds before the board believes it, with the long grace of the test. No other
+        // event will come.
+        board.age("item_review", "requested_at", 28);
+        board.age("auto_review", "opened_at", 28);
         let event = serde_json::json!({
             "event": "pane_agent_status_changed",
             "data": { "pane_id": pane, "agent_status": "idle" },

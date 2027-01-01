@@ -57,6 +57,8 @@ scripts/modules.sh service
 
 `cargo test --test integration docs` 只检查文档:每个链接指向的文件和标题都存在,每一页的中英文结构相同,README 链接到了每一页。
 
+`scripts/slow-tests.sh` 运行测试并列出最慢的测试、各模块的用时和总和;`scripts/slow-tests.sh unit` 或 `scripts/slow-tests.sh integration` 只运行单元测试或只运行集成测试。
+
 ## 发布
 
 本仓库是一个普通的 GitHub 仓库。添加 `herdr-plugin` topic,让 Herdr 市场索引能收录它,然后用户就可以这样安装:

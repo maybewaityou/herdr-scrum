@@ -47,8 +47,8 @@ use super::notify::{Undelivered, announce, notification_title, notify};
 use crate::config::Config;
 use crate::domain::dispatch::{PROGRESS, START};
 use crate::domain::{
-    ANSWER_MAY_TAKE, Failure, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage, Outcome,
-    Outgoing, Topic, is_about_focus,
+    ANSWER_MAY_TAKE, Failure, FailureKind, Incoming, MESSAGE_FORMAT, NOT_UNDERSTOOD, NewMessage,
+    Outcome, Outgoing, Topic, is_about_focus,
 };
 use crate::hub::{
     Credentials, Hub, HubError, MESSAGES_AT_ONCE, Received, SignatureError, Signed, Withdrawn,
@@ -647,7 +647,8 @@ impl<'a> Exchange<'a> {
                 Some(Outcome::Later(why)) => {
                     let text = format!("{what} from {from} has to wait: {why}");
                     let before = message.problem.as_ref();
-                    let problem = Failure::after(before, Timestamp::now(), text, true);
+                    let problem =
+                        Failure::after(before, Timestamp::now(), text, FailureKind::Temporary);
                     store.message_has_to_wait(&message.id, &problem)?;
                 }
                 // It may have been dealt with while its file was on its way.
@@ -655,7 +656,12 @@ impl<'a> Exchange<'a> {
             }
             return Ok(());
         }
-        let is_temporary = cause.is_none_or(HubError::is_temporary);
+        let kind = match cause {
+            Some(&HubError::DamagedFile) => FailureKind::DamagedFile,
+            Some(error) if error.is_temporary() => FailureKind::Temporary,
+            Some(_) => FailureKind::Permanent,
+            None => FailureKind::Temporary,
+        };
         let text = format!("{what} from {from} has to wait for its file: {error:#}");
         let before = message.problem.as_ref();
         if cause == Some(&HubError::DamagedFile)
@@ -664,7 +670,7 @@ impl<'a> Exchange<'a> {
         {
             self.tell(&text);
         }
-        let problem = Failure::after(before, Timestamp::now(), text, is_temporary);
+        let problem = Failure::after(before, Timestamp::now(), text, kind);
         store.message_has_to_wait(&message.id, &problem)?;
         Ok(())
     }
@@ -755,8 +761,12 @@ fn not_sent(store: &mut Store, message: &Outgoing, error: HubError) -> anyhow::R
     let what = describe(&message.kind, message.key.as_deref());
     let text = format!("{what} is not sent yet: {error}");
     // The Hub may have removed the file again, and can have it once more.
-    let is_temporary = error.is_temporary() || error == HubError::FileIncomplete;
-    let problem = Failure::after(message.problem.as_ref(), now, text, is_temporary);
+    let kind = if error.is_temporary() || error == HubError::FileIncomplete {
+        FailureKind::Temporary
+    } else {
+        FailureKind::Permanent
+    };
+    let problem = Failure::after(message.problem.as_ref(), now, text, kind);
     store.message_is_not_sent(&message.id, &problem)?;
     Ok(problem.wait(now))
 }

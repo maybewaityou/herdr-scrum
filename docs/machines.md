@@ -104,10 +104,16 @@ hub: https://hub.example.com
 - A machine that is online without a [live
   connection](facilitator-and-notifications.md#live-connection) asks the hub only once a minute.
   So it shows changes up to a minute late, and items that you start there begin later. Once that
-  has lasted for two minutes, `hub status`, `doctor` and `M` on the board say so. An update of the
-  plugin, which interrupts the connection for some seconds, is not reported. Run `herdr-scrum
-  watch install` on that machine; if it is still late then, `watch status` there says why. An
-  older version of the hub does not know who has a live connection, so nothing is said.
+  has lasted for two minutes, `hub status`, `doctor` and `M` on the board say so. This computer
+  counts those two minutes itself, from when it first heard that the machine has no live
+  connection; a query more than two and a half minutes after the previous one starts the count
+  again. So it is never shown only if every query comes more than two and a half minutes after
+  the previous one; if the other machine stays online without a live connection, running
+  `hub status` again 125 seconds later shows it, with no board open.
+  An update of the plugin, which interrupts the connection for some seconds, is not reported.
+  Run `herdr-scrum watch install` on that machine; if it is still late then, `watch status`
+  there says why. An older version of the hub does not know who has a live connection, so
+  nothing is said.
 - `hub status` asks the hub at that moment. The board shows what this computer heard last.
   That is at most seconds old with the live connection, and a minute with only the background
   timer. After two and a half minutes without news it shows `unknown`.
@@ -1209,7 +1215,7 @@ starts them without the variables of your shell.
 | The clock differs from that of the hub by more than 5 minutes | Have both computers set their time automatically. |
 | A message is not signed with the key of your machines | If the machine that is named was invited by an earlier first machine, revoke it and invite it again. If not, somebody has changed the message in the hub: find out who can get at it. |
 | A machine does not understand a message | Update herdr-scrum on both computers. |
-| The hub has refused a message, or a file that came with one is damaged or lost | Update the hub and herdr-scrum. The text names the item that the message is about. |
+| The hub has refused a message, or a file that came with one is damaged or lost | Update the hub and herdr-scrum. The text names the item that the message is about. A damaged file is downloaded again after 1 minute, then with a pause that doubles each time, up to 1 hour; once it is whole, the message is handled as usual. |
 | Unfinished work was not sent, or not saved | The text says why. If a large file is the reason and does not belong into the repository, add it to `.gitignore`. |
 | The live connection does not run | Run `herdr-scrum watch install`. Until then, changes arrive once a minute. |
 | The signature of a copy is wrong | As for a message that is not signed with the key of your machines. |

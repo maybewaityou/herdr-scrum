@@ -172,14 +172,16 @@ fn step_to_the_end(computer: &mut Computer, handler: &dyn Handler) {
     assert!(is_through, "it never ends");
 }
 
-/// Do the step in a process that starts anew, a minute after what was tried before.
+/// Do the step in a process that starts anew, once the pause that was set for each problem is
+/// over.
 fn step_later(computer: &mut Computer, handler: &dyn Handler) {
     let path = computer.dir.path().join("scrum.db");
     computer.store = Store::open(&path).expect("open");
     let store = &mut computer.store;
     let earlier = |mut problem: Failure| {
-        problem.at -= Duration::from_secs(60);
-        problem.retry_at -= Duration::from_secs(60);
+        let pause = problem.retry_at.duration_since(problem.at).unsigned_abs();
+        problem.at -= pause;
+        problem.retry_at -= pause;
         problem
     };
     for message in store.outgoing_messages().expect("list") {
@@ -539,6 +541,48 @@ fn a_damaged_file_is_announced_once() {
     let texts = notified.texts();
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].contains("is damaged"), "{texts:?}");
+}
+
+#[test]
+fn a_damaged_file_is_fetched_again_less_and_less_often() {
+    let mut pair = Pair::new();
+    let name = sha256(b"right");
+    pair.write_with("ping", "S-1", Some("right"));
+    step(&mut pair.mac, &Handlers).expect("a step");
+    pair.hub.set_file("demo", &name, Some(b"wrong"));
+    let mut pauses = Vec::new();
+    for _ in 0..8 {
+        // Each step is a process that starts anew, and picks up the pause from the database.
+        step_later(&mut pair.mini, &Does(pong));
+        let message = pair.mini.store.waiting_messages().expect("list").remove(0);
+        let problem = message.problem.expect("a problem");
+        pauses.push(problem.retry_at.duration_since(problem.at).as_secs() / 60);
+    }
+    assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60]);
+    assert_eq!(pair.hub.times("blobs.get").len(), 8);
+}
+
+#[test]
+fn a_damaged_file_that_is_good_again_is_handled() {
+    let mut pair = Pair::new();
+    let name = sha256(b"right");
+    let id = pair.write_with("ping", "S-1", Some("right"));
+    step(&mut pair.mac, &Handlers).expect("a step");
+    pair.hub.set_file("demo", &name, Some(b"wrong"));
+    step_later(&mut pair.mini, &Does(pong));
+    step_later(&mut pair.mini, &Does(pong));
+    let message = pair.mini.store.waiting_messages().expect("list").remove(0);
+    let problem = message.problem.expect("a problem");
+    assert_eq!(
+        problem.retry_at.duration_since(problem.at).as_secs(),
+        2 * 60
+    );
+
+    pair.hub.set_file("demo", &name, Some(b"right"));
+    step_later(&mut pair.mini, &Does(pong));
+    assert_eq!(pair.effects(), [id]);
+    assert_eq!(waiting(&pair.mini), 0);
+    assert!(pair.sent("ping")[0].is_done);
 }
 
 /// The Hub may remove a file once the message is done with, and lose it at any time.

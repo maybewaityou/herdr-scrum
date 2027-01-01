@@ -4,10 +4,17 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::failure::Failure;
+use super::failure::{Failure, FailureKind};
 
 /// The Hub gets no more than one copy of a board in this time.
 pub const COPY_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The time between two copies in this build. Tests of a debug build can make it shorter with
+/// `HERDR_SCRUM_TEST_COPY_INTERVAL_MS`, so that a copy follows a change at once; a release build
+/// ignores it.
+pub fn copy_interval() -> Duration {
+    super::test_setting("HERDR_SCRUM_TEST_COPY_INTERVAL_MS", COPY_INTERVAL)
+}
 
 /// From the beginning of one copy to that of the next, there is this many times as long as the
 /// first one took. So copies fill a slow connection for no more than a quarter of the time.
@@ -48,7 +55,7 @@ impl SharedBoard {
     pub fn next_copy_in(&self, now: Timestamp) -> Duration {
         let (begun, due) = match (&self.problem, self.copied_at) {
             (Some(problem), _) => return problem.wait(now),
-            (None, Some(at)) => (at, self.next_copy_at.unwrap_or(at + COPY_INTERVAL)),
+            (None, Some(at)) => (at, self.next_copy_at.unwrap_or(at + copy_interval())),
             (None, None) => return Duration::ZERO,
         };
         if begun.duration_since(now) > CLOCK_IS_AHEAD {
@@ -70,7 +77,7 @@ impl SharedBoard {
         keeps_replaced: bool,
     ) -> Duration {
         if keeps_replaced {
-            COPY_INTERVAL.max(took * TIMES_AS_LONG)
+            copy_interval().max(took * TIMES_AS_LONG)
         } else {
             self.stays(at, size)
         }
@@ -87,7 +94,7 @@ impl SharedBoard {
     fn stays(&self, at: Timestamp, size: usize) -> Duration {
         let chunks_before_last = size.saturating_sub(1) / CHUNK;
         let Some(last) = self.copied_at.filter(|_| chunks_before_last > 0) else {
-            return COPY_INTERVAL;
+            return copy_interval();
         };
         // Rounded, so that the periods stay the same while the size changes a little.
         let enough = (chunks_before_last as u64 * TIME_OF_CHUNK).next_power_of_two();
@@ -101,12 +108,12 @@ impl SharedBoard {
                 period_of(at) != period_of(last)
                     && stayed < SignedDuration::from_secs(*enough as i64)
             })
-            .map_or(COPY_INTERVAL, |(enough, _)| Duration::from_secs(enough))
+            .map_or(copy_interval(), |(enough, _)| Duration::from_secs(enough))
     }
 
     /// The problem to record when a copy has failed `now` because of `text`.
-    pub fn failed(&self, now: Timestamp, text: String, is_temporary: bool) -> Failure {
-        Failure::after(self.problem.as_ref(), now, text, is_temporary)
+    pub fn failed(&self, now: Timestamp, text: String, kind: FailureKind) -> Failure {
+        Failure::after(self.problem.as_ref(), now, text, kind)
     }
 
     /// The time for a copy that is made `now`. Whoever gets it ignores one that is older
@@ -259,9 +266,9 @@ mod tests {
     #[test]
     fn after_a_failure_the_next_copy_waits_for_its_time() {
         let mut board = copied(0);
-        board.problem = Some(board.failed(at(100), "slow".to_string(), true));
+        board.problem = Some(board.failed(at(100), "slow".to_string(), FailureKind::Temporary));
         assert_eq!(board.next_copy_in(at(100)), Duration::from_secs(2));
-        board.problem = Some(board.failed(at(102), "slow".to_string(), true));
+        board.problem = Some(board.failed(at(102), "slow".to_string(), FailureKind::Temporary));
         assert_eq!(board.next_copy_in(at(103)), Duration::from_secs(3));
     }
 

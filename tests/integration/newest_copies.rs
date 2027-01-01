@@ -11,7 +11,7 @@ use jiff::SignedDuration;
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::common::wait_until;
+use crate::common::{COPY_INTERVAL, wait_until};
 use crate::joined_boards::{
     LiveConnection, Machines, json_of, open_board, problem_until_confirmed,
 };
@@ -50,7 +50,7 @@ fn a_command_shows_what_has_just_changed_on_the_main_machine() {
     let problem = |change: &[&str], command: &[&str], shows: &str| {
         forget_the_last_question(&machines);
         // By then the main machine knows that nobody is waiting for a copy.
-        sleep(Duration::from_millis(2_500));
+        sleep(COPY_INTERVAL + Duration::from_millis(500));
         mac.wait_until_a_copy_may_follow();
         mac.ok(change);
         let [shown, says] = texts(mini.run(command));
@@ -259,6 +259,13 @@ fn commands_on_an_own_board_or_on_an_item_that_is_here_ask_nobody() {
     let live = LiveConnection::of(mac);
     mini.ok(&["boards", "join"]);
     drop(live);
+    // A request of the connection that just ended may still arrive at the Hub.
+    let quiet = || {
+        let before = hub.requests().len();
+        sleep(Duration::from_millis(100));
+        hub.requests().len() == before
+    };
+    wait_until("the live connection to be gone", quiet);
     let requests = hub.requests().len();
     for args in [
         &["item", "show", "S-1"][..],
