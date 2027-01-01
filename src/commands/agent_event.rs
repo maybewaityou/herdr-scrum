@@ -36,6 +36,10 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
     }
 
     let mut store = Store::open_default().context("open scrum database")?;
+    // A look without waiting is allowed once: if the next look still asks for one, nothing
+    // has changed, and waiting for an event that may never come would spin on zero waits.
+    // Leave the next look to the next sync.
+    let mut looked_again = false;
     loop {
         let sync = sync_agents(&mut store, &herdr, config, &boards)?;
         // What was judged by the sync and what follows from it are judged at one moment, so
@@ -82,6 +86,13 @@ pub fn run(config: &Config) -> anyhow::Result<()> {
         let Some(wait) = settles_in else {
             return Ok(());
         };
-        std::thread::sleep(wait.unsigned_abs());
+        if wait.is_positive() {
+            looked_again = false;
+            std::thread::sleep(wait.unsigned_abs());
+        } else if looked_again {
+            return Ok(());
+        } else {
+            looked_again = true;
+        }
     }
 }
