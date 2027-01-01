@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::auto_accept::{BOTH, status};
 use crate::auto_review::{AUTO, Board, succeeded};
-use crate::common::{git, list_agents, with_git};
+use crate::common::{git, list_agents, record_worktree, with_git};
 use crate::own_worktree::{BRANCH, canonical, checkout, commit, ran, returned_commits};
 
 const WORKTREE: &str = "[boards.demo]\nworkspace_mode = \"worktree\"\n";
@@ -115,6 +115,28 @@ impl Item {
         let to_text = to.to_str().expect("UTF-8");
         git(&self.board.project, &["worktree", "move", from, to_text]);
         fs::write(self.checkout.with_file_name("worktree_path"), to_text).expect("write");
+        // As if it had been created there.
+        let database = self.board.temp.path().join("state/scrum.db");
+        record_worktree(&database, "demo", "S-1", to);
+    }
+
+    /// The human checks out the branch in a directory of their own, with a file there that Git
+    /// ignores. Returns that file.
+    fn check_out_elsewhere(&self) -> PathBuf {
+        let project = &self.board.project;
+        let mine = self.board.temp.path().join("mine");
+        let path = mine.to_str().expect("UTF-8");
+        git(project, &["worktree", "add", "--quiet", path, BRANCH]);
+        // Herdr lists what Git does.
+        let entry = serde_json::json!({
+            "path": path, "branch": BRANCH, "is_linked_worktree": true,
+        });
+        let listed = self.checkout.with_file_name("earlier_worktrees");
+        fs::write(listed, format!("{entry},")).expect("list it");
+        fs::write(project.join(".git/info/exclude"), "local.env\n").expect("ignore it");
+        let file = mine.join("local.env");
+        fs::write(&file, "mine\n").expect("write my file");
+        file
     }
 
     /// Why Automatic Review has stopped. It has left the item to the human, once, and not to
@@ -691,4 +713,106 @@ fn a_worktree_on_another_branch_is_not_touched_by_a_review() {
     run_in_shell(&command);
     board.ok(&["item", "review", "start", "S-1", "--agent", "claude"]);
     assert_eq!(git(&moved, &["branch", "--show-current"]), BRANCH);
+}
+
+const START: [&str; 5] = ["item", "start", "S-1", "--agent", "claude"];
+const REVIEW: [&str; 6] = ["item", "review", "start", "S-1", "--agent", "claude"];
+
+#[test]
+fn a_restart_does_not_work_in_the_checkout_of_others() {
+    nobody_works_in_the_checkout_of_others("ready", &START, |item| {
+        item.lose_worktree(Lost::Removed);
+    });
+}
+
+#[test]
+fn a_restart_does_not_leave_a_detached_worktree_for_the_checkout_of_others() {
+    nobody_works_in_the_checkout_of_others("ready", &START, |item| {
+        git(&item.checkout, &["switch", "--quiet", "--detach"]);
+    });
+}
+
+#[test]
+fn a_reviewer_does_not_work_in_the_checkout_of_others() {
+    nobody_works_in_the_checkout_of_others("review", &REVIEW, |item| {
+        item.lose_worktree(Lost::Removed);
+    });
+}
+
+/// The human has the branch in a directory of their own, after something has happened to the
+/// worktree of the item. Every agent works in the worktree of the item, and the checks run there.
+fn nobody_works_in_the_checkout_of_others(status: &str, launch: &[&str], lose: impl Fn(&Item)) {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    lose(&item);
+    let file = item.check_out_elsewhere();
+    let mine = file.parent().expect("its directory");
+    let before = fs::read_to_string(&board.log).expect("log");
+
+    let check = board.fails(&["item", "check", "S-1"]);
+    board.ok(&["item", "move", "S-1", status]);
+    let errors = [check, board.fails(launch)];
+
+    let calls = fs::read_to_string(&board.log).expect("log");
+    let calls = calls.strip_prefix(&before).expect("only more calls");
+    for call in ["agent start", "worktree open", "tab create"] {
+        assert!(!calls.contains(call), "{calls}");
+    }
+    assert!(ran(board).is_empty());
+    let place = canonical(mine).display().to_string();
+    let why = format!("its branch {BRANCH} is checked out in {place}");
+    for error in &errors {
+        assert!(error.contains(&why), "{error}");
+    }
+    assert_eq!(git(mine, &["branch", "--show-current"]), BRANCH);
+
+    run_in_shell(&command_in(&errors[1]));
+    let listed = item.checkout.with_file_name("worktree_path");
+    fs::write(listed, item.checkout.to_str().expect("UTF-8")).expect("list it");
+    board.ok(launch);
+    assert_eq!(git(&item.checkout, &["branch", "--show-current"]), BRANCH);
+    let prompts = fs::read_to_string(&board.log).expect("log");
+    assert!(
+        !prompts.contains(&format!("{}", mine.display())),
+        "{prompts}"
+    );
+    // Nothing has changed there but that it is on no branch.
+    assert_eq!(fs::read_to_string(&file).expect("my file"), "mine\n");
+    assert_eq!(git(mine, &["rev-parse", "HEAD"]), item.commit);
+    assert_eq!(git(mine, &["status", "--porcelain"]), "");
+}
+
+/// Nobody has started the item: the human works on it in a directory of their own. The checks and a
+/// Reviewer look at it there, but the board does not take that for the worktree of the item.
+#[test]
+fn what_a_human_does_by_hand_is_reviewed_in_their_checkout() {
+    let item = Item::started("block", "");
+    let board = &item.board;
+    item.lose_worktree(Lost::Removed);
+    let database = rusqlite::Connection::open(board.temp.path().join("state/scrum.db"));
+    let database = database.expect("open database");
+    database
+        .execute_batch(
+            "UPDATE item SET worktree_path = NULL, base_branch = NULL, branch = NULL;
+             DELETE FROM item_event WHERE kind = 'started'",
+        )
+        .expect("as if nobody had started it");
+    let file = item.check_out_elsewhere();
+    let mine = file.parent().expect("its directory");
+
+    board.ok(&["item", "check", "S-1"]);
+    assert!(!ran(board).is_empty());
+    board.ok(&["item", "move", "S-1", "review"]);
+    board.ok(&REVIEW);
+
+    let calls = fs::read_to_string(&board.log).expect("log");
+    let (_, brief) = calls.rsplit_once("agent prompt ").expect("a brief");
+    assert!(brief.contains(mine.to_str().expect("UTF-8")), "{brief}");
+    let recorded = "SELECT worktree_path FROM item WHERE key = 'S-1'";
+    let recorded: Option<String> = database
+        .query_row(recorded, [], |row| row.get(0))
+        .expect("the item");
+    assert_eq!(recorded, None);
+    assert_eq!(git(mine, &["branch", "--show-current"]), BRANCH);
+    assert_eq!(fs::read_to_string(&file).expect("my file"), "mine\n");
 }

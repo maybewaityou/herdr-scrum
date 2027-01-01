@@ -151,6 +151,17 @@ impl ItemFinalize {
          board has not created and leaves as it is; get the branch back into the worktree of the \
          item with `{}`, then accept the item again";
 
+    /// The same if nothing says that the board has ever started the item: the item, its branch, its
+    /// Base Branch and the command that merges the branch.
+    pub const NOT_STARTED_BY_BOARD: &str = "{} is not merged: {} has commits that {} lacks, but the board has no record of \
+         starting the item, so it does not know whose work that is and neither merges nor removes \
+         it; merge it yourself with `{}`, then accept the item again";
+
+    /// Why an item has no Base Branch that it could be merged into: the item, its branch and the
+    /// repository.
+    pub const OWN_BASE_BRANCH: &str = "the base branch of {} is not known: {} is its own branch, and the main checkout is on \
+         that; switch the main checkout to the base branch, or set `[worktree] base_branch`: {}";
+
     /// Why an item stays in Review whose repository is not there: the item and the directory.
     pub const REPOSITORY_AWAY: &str = "{} stays in Review: its repository {} is not there, so nobody can tell whether its work \
          is merged; bring that directory back, for example by mounting its disk, then accept the \

@@ -89,6 +89,7 @@ pub(super) fn content(view: &BoardView, modal: Modal) -> Content {
         | Modal::NoteForm
         | Modal::RenameForm
         | Modal::NewItem
+        | Modal::MachineForm
         | Modal::SprintForm
         | Modal::SprintEditForm
         | Modal::PendingCloseSprint

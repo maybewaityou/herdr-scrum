@@ -2,9 +2,7 @@
 //! ones.
 
 use std::collections::BTreeMap;
-use std::fs::Permissions;
-use std::io::{ErrorKind, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -16,16 +14,9 @@ use crate::config::BackupConfig;
 use crate::domain::{Board, FollowUp, Item, ItemEvent, ProductGoal, Sprint, SprintSnapshot};
 use crate::store::{ItemDependency, ItemFilter, SprintFilter, Store, StoreError};
 
-/// The end of the name of a backup that is still being written. What is between the name that it
-/// will have and this tells two processes apart that write at the same time.
-const PARTIAL: &str = ".tmp";
-
-/// How many random alphanumeric characters `tempfile` puts between the name of a backup and
-/// `.tmp`.
-const RANDOM_CHARS: usize = 6;
-
-/// How old one is that nobody writes any more. Writing takes seconds at most.
-const ABANDONED_AFTER: Duration = Duration::from_secs(10 * 60);
+use super::whole_file::{
+    ABANDONED_AFTER, PARTIAL, matching_files, remove_abandoned_files, write_whole_file,
+};
 
 #[derive(Serialize)]
 struct BoardHeader<'a> {
@@ -113,37 +104,7 @@ pub fn write_backup_to(path: &Path, text: &str) -> anyhow::Result<()> {
         Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(error) => return Err(error).with_context(|| format!("write {}", path.display())),
     };
-    let dir = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "backup".to_string());
-    remove_abandoned_files(
-        dir,
-        |candidate| is_partial_of(candidate, &name),
-        ABANDONED_AFTER,
-    );
-    let write = || -> std::io::Result<()> {
-        // It is deleted again if anything fails from here on.
-        let mut file = tempfile::Builder::new()
-            .prefix(&format!("{name}."))
-            .suffix(PARTIAL)
-            .rand_bytes(RANDOM_CHARS)
-            // Like any other file, and not only for the user.
-            .permissions(Permissions::from_mode(0o666))
-            .tempfile_in(dir)?;
-        if let Some(permissions) = existing {
-            file.as_file().set_permissions(permissions)?;
-        }
-        file.write_all(text.as_bytes())?;
-        file.as_file().sync_all()?;
-        file.persist(path).map_err(|error| error.error)?;
-        Ok(())
-    };
-    write().with_context(|| format!("write {}", path.display()))
+    write_whole_file(path, text, existing).with_context(|| format!("write {}", path.display()))
 }
 
 /// Write a backup to `dir`. Under `name`, it is there as a whole or not at all, whatever ends
@@ -151,19 +112,7 @@ pub fn write_backup_to(path: &Path, text: &str) -> anyhow::Result<()> {
 fn write_backup(store: &Store, board: &Board, dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let text = build_backup(store, board)?;
     let path = dir.join(name);
-    let write = || {
-        // It is deleted again if anything fails from here on.
-        let mut file = tempfile::Builder::new()
-            .prefix(&format!("{name}."))
-            .suffix(PARTIAL)
-            // Like any other file, and not only for the user.
-            .permissions(Permissions::from_mode(0o666))
-            .tempfile_in(dir)?;
-        file.write_all(text.as_bytes())?;
-        file.as_file().sync_all()?;
-        file.persist(&path).map_err(|error| error.error)
-    };
-    write().with_context(|| format!("write {}", path.display()))?;
+    write_whole_file(&path, &text, None).with_context(|| format!("write {}", path.display()))?;
     Ok(path)
 }
 
@@ -252,18 +201,6 @@ fn is_partial(name: &str, prefix: &str) -> bool {
     backup.is_some_and(|(backup, _)| is_backup(backup, prefix))
 }
 
-/// Whether `name` is that of a temporary file that [`write_backup_to`] writes for the backup
-/// named `target`: its name, a dot, [`RANDOM_CHARS`] alphanumeric characters and [`PARTIAL`].
-fn is_partial_of(name: &str, target: &str) -> bool {
-    let Some(rest) = name.strip_prefix(&format!("{target}.")) else {
-        return false;
-    };
-    let Some(random) = rest.strip_suffix(PARTIAL) else {
-        return false;
-    };
-    random.len() == RANDOM_CHARS && random.chars().all(|c| c.is_ascii_alphanumeric())
-}
-
 /// Delete what processes have left behind that were killed while they wrote a backup of the board,
 /// if nobody has written to it for `age`. They are no backups, so failing to is no reason to go
 /// without one.
@@ -273,40 +210,6 @@ pub(super) fn remove_abandoned(board: &Board, config: &BackupConfig, age: Durati
     };
     let prefix = prefix(board);
     remove_abandoned_files(dir, |name| is_partial(name, &prefix), age);
-}
-
-/// Delete the files in `dir` whose names match that nobody has written to for `age`.
-fn remove_abandoned_files(dir: &Path, matches: impl Fn(&str) -> bool, age: Duration) {
-    let partial = matching_files(dir, matches);
-    for (path, modified) in partial.unwrap_or_default() {
-        if modified.elapsed().is_ok_and(|elapsed| elapsed >= age) {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-/// The files in `dir` whose names match, and when they were written.
-fn matching_files(
-    dir: &Path,
-    matches: impl Fn(&str) -> bool,
-) -> std::io::Result<Vec<(PathBuf, SystemTime)>> {
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if !path.is_file() || !matches(name) {
-            continue;
-        }
-        let modified = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        files.push((path, modified));
-    }
-    Ok(files)
 }
 
 fn prune_backups(dir: &Path, prefix: &str, keep: usize) -> anyhow::Result<()> {
@@ -327,6 +230,8 @@ mod tests {
     use super::*;
 
     use std::collections::HashSet;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
 
     use crate::domain::{ItemKind, NewItem};
 

@@ -2,13 +2,15 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, BorderType, Borders, Cell, ListItem, Padding, Paragraph, Row, Table,
 };
 
 use super::i18n::{fill, tr};
+use super::machines::color_with;
+use super::marks::MACHINE;
 use super::theme::{cyan, gray, green, muted_text, priority_color};
 use super::wrap::wrapped;
 use super::{
@@ -127,7 +129,7 @@ pub(super) fn draw_new_item_modal(
         .borders(Borders::TOP)
         .border_type(BorderType::Rounded);
     let button = Button {
-        field: FormField::NewItem(NewItemField::Create),
+        target: Target::Field(FormField::NewItem(NewItemField::Create)),
         label: tr("[ Create item ]"),
         style: create_style,
     };
@@ -143,7 +145,11 @@ fn text_value(form: &NewItemForm, field: NewItemField, value: &str) -> String {
     }
 }
 
-fn form_row(label: &'static str, value: impl Into<Cell<'static>>, active: bool) -> Row<'static> {
+pub(super) fn form_row(
+    label: &'static str,
+    value: impl Into<Cell<'static>>,
+    active: bool,
+) -> Row<'static> {
     let style = if active {
         active_style()
     } else {
@@ -187,7 +193,7 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
     let popup = centered_rect_fixed(width, rows + 2, area);
     clear_popup(frame, popup);
 
-    let has_priorities = dropdown.target == DropdownTarget::NewItem(NewItemField::Priority);
+    let has_colors = dropdown.target == DropdownTarget::MachineColor;
     let items = dropdown
         .options
         .iter()
@@ -206,14 +212,14 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
             };
             let pointer = if cursor { "▸ " } else { "  " };
             let check = if current { "  ✓" } else { "" };
-            let option_style = if has_priorities {
-                style.fg(priority_color(index as u8 + 1))
-            } else {
-                style
+            let option_style = match option_color(view, dropdown.target, index, option) {
+                Some(color) => style.fg(color),
+                None => style,
             };
+            let sign = if has_colors { MACHINE.symbol } else { "" };
             ListItem::new(Line::from(vec![
                 Span::styled(pointer, style),
-                Span::styled(option.as_str(), option_style),
+                Span::styled(format!("{sign}{option}"), option_style),
                 Span::styled(check, style),
             ]))
         })
@@ -225,6 +231,26 @@ pub(super) fn draw_dropdown(frame: &mut Frame, view: &BoardView, dropdown: &Drop
         .title(format!(" {} ", tr(dropdown.title)));
     let (modal, selected) = (Modal::Dropdown, Some(dropdown.selected));
     draw_popup_list(frame, view, modal, block, items, selected, popup);
+}
+
+/// The colour of its own that an option of a list has, where it stands for one.
+fn option_color(
+    view: &BoardView,
+    target: DropdownTarget,
+    index: usize,
+    option: &str,
+) -> Option<Color> {
+    match target {
+        DropdownTarget::NewItem(NewItemField::Priority) => Some(priority_color(index as u8 + 1)),
+        DropdownTarget::NewItem(_) | DropdownTarget::AgentKind => None,
+        DropdownTarget::MachineColor => {
+            let form = view.machine_form.as_ref()?;
+            // The first one leaves it to the board, and the last one is a number to be written.
+            let chosen = option.parse().ok();
+            let has_color = index == 0 || chosen.is_some();
+            has_color.then(|| color_with(view, &form.machine, chosen))
+        }
+    }
 }
 
 pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartForm, area: Rect) {
@@ -315,7 +341,7 @@ pub(super) fn draw_start_form(frame: &mut Frame, view: &BoardView, form: &StartF
         "[ Start ]"
     };
     let button = Button {
-        field: FormField::Start(StartField::Start),
+        target: Target::Field(FormField::Start(StartField::Start)),
         label: tr(button),
         style: button_style,
     };
@@ -426,7 +452,7 @@ pub(super) fn draw_link_form(
         Style::default().fg(gray())
     };
     let button = Button {
-        field: FormField::Link(LinkField::Link),
+        target: Target::Field(FormField::Link(LinkField::Link)),
         label: tr("[ Link ]"),
         style: button_style,
     };
@@ -490,7 +516,7 @@ fn draw_text_form(
 
 /// The rows of a form below its header, each of which a click selects. The labels take
 /// `label_width` columns.
-fn draw_fields(
+pub(super) fn draw_fields(
     frame: &mut Frame,
     view: &BoardView,
     fields: &[FormField],
@@ -508,26 +534,40 @@ fn draw_fields(
     frame.render_widget(table, area);
 }
 
-/// What submits a form, below its fields.
-struct Button {
-    field: FormField,
-    label: &'static str,
-    style: Style,
+/// What a click on `label` does, below the fields of a form or below a list.
+pub(super) struct Button {
+    pub target: Target,
+    pub label: &'static str,
+    pub style: Style,
 }
 
 /// The label is in the middle of `area`. Only that can be clicked, and not what is next to it.
 fn draw_button(frame: &mut Frame, view: &BoardView, button: Button, area: Rect) {
-    let label = Line::from(Span::styled(button.label, button.style));
-    let width = u16::try_from(label.width()).unwrap_or(u16::MAX);
-    let left = (area.width / 2).saturating_sub(width / 2);
-    let place = Rect {
-        x: area.x + left,
-        width: width.min(area.width - left),
-        ..area
+    draw_buttons(frame, view, &[button], area);
+}
+
+/// The same with several ones next to each other.
+pub(super) fn draw_buttons(frame: &mut Frame, view: &BoardView, buttons: &[Button], area: Rect) {
+    const GAP: u16 = 2;
+
+    let width = |button: &Button| {
+        let width = Span::raw(button.label).width();
+        u16::try_from(width).unwrap_or(u16::MAX)
     };
-    frame.render_widget(label, place);
+    let gaps = GAP * (buttons.len() as u16).saturating_sub(1);
+    let all = buttons.iter().map(width).sum::<u16>() + gaps;
+    let mut left = (area.width / 2).saturating_sub(all / 2);
     let mut targets = view.targets.borrow_mut();
-    targets.add(place, Target::Field(button.field));
+    for button in buttons {
+        let place = Rect {
+            x: area.x + left.min(area.width),
+            width: width(button).min(area.width.saturating_sub(left)),
+            ..area
+        };
+        frame.render_widget(Span::styled(button.label, button.style), place);
+        targets.add(place, button.target);
+        left += width(button) + GAP;
+    }
 }
 
 /// The text of an input that takes several lines, in lines of at most `width` columns.
@@ -612,7 +652,7 @@ pub(super) fn draw_rework_form(
         active_style()
     };
     let button = Button {
-        field: FormField::Rework(ReworkField::Send),
+        target: Target::Field(FormField::Rework(ReworkField::Send)),
         label: tr("[ Return for rework ]"),
         style: button_style,
     };
@@ -695,7 +735,7 @@ pub(super) fn draw_sprint_form(
         Style::default().fg(gray())
     };
     let button = Button {
-        field: FormField::Sprint(SprintField::Start),
+        target: Target::Field(FormField::Sprint(SprintField::Start)),
         label: button,
         style: button_style,
     };
@@ -755,7 +795,7 @@ pub(super) fn draw_sprint_edit_form(
         Style::default().fg(gray())
     };
     let button = Button {
-        field: FormField::SprintEdit(SprintEditField::Save),
+        target: Target::Field(FormField::SprintEdit(SprintEditField::Save)),
         label: tr("[ Save sprint ]"),
         style: button_style,
     };

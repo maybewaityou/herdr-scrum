@@ -591,20 +591,32 @@ mod tests {
         app.config = toml::from_str("workspace_mode = \"worktree\"").expect("settings");
         assert!(!dialog(&mut app).contains(&command));
         app.config.finalize.agent = Some("claude".to_string());
+        // Nobody knows yet whose work that is.
+        let english = dialog(&mut app);
+        let expected = "buttheboardhasnorecordofstartingtheitem";
+        assert!(english.contains(expected), "{english}");
+        assert!(
+            english.contains("merge--no-edit'scrum/demo/s-1'`"),
+            "{english}"
+        );
+        let base = |app: &mut App, base: &str| {
+            let recorded = app.store.record_base_branch(app.board.id, "S-1", base);
+            recorded.expect("as its start does");
+            app.reload();
+        };
+        base(&mut app, "main");
         let english = dialog(&mut app);
         let expected = "S-1isnotmerged:scrum/demo/s-1hascommitsthatmainlacks";
         assert!(english.contains(expected), "{english}");
         assert!(english.contains(&command), "{english}");
 
         // The main checkout has the branch, so it has to let go of it first.
-        app.store
-            .record_base_branch(app.board.id, "S-1", "main")
-            .expect("as its start does");
-        app.reload();
         git(&["-C", "demo", "switch", "-q", "scrum/demo/s-1"]);
         let main = repo.canonicalize().expect("the main checkout");
         let main = main.display();
-        let both = format!("`git-C'{main}'switch'main'&&{}", &command[1..]);
+        let repo_at = repo.display();
+        let back = format!("git-C'{repo_at}'worktreeadd--force--'");
+        let both = format!("`git-C'{main}'switch'main'&&{back}");
         let english = dialog(&mut app);
         let expected = format!("andischeckedoutin{main},whichtheboardhasnotcreated");
         assert!(english.contains(&expected), "{english}");
@@ -612,6 +624,14 @@ mod tests {
         let chinese = in_chinese(|| dialog(&mut app));
         let expected = format!("再重新接受该工作项：{both}");
         assert!(chinese.contains(&expected), "{chinese}");
+
+        // That branch is not the Base Branch, whoever says so.
+        base(&mut app, "scrum/demo/s-1");
+        let english = dialog(&mut app);
+        let expected = "thebasebranchofS-1isnotknown:scrum/demo/s-1isitsownbranch";
+        assert!(english.contains(expected), "{english}");
+        let chinese = in_chinese(|| dialog(&mut app));
+        assert!(chinese.contains("不知道S-1的基础分支"), "{chinese}");
 
         // Nobody can look into a repository that is not there.
         std::fs::rename(&repo, dir.path().join("away")).expect("unmount it");

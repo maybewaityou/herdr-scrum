@@ -48,6 +48,7 @@ pub mod leaving;
 pub mod leftovers;
 pub mod live_connection;
 mod machine_choice;
+pub mod machine_look;
 pub mod merge_queue;
 mod messages;
 pub mod moves;
@@ -62,6 +63,7 @@ pub mod progress_back;
 #[cfg(test)]
 mod progress_tests;
 pub mod prompt;
+pub mod push;
 pub mod queue;
 pub mod quota;
 pub mod received;
@@ -70,6 +72,7 @@ pub mod received_rework;
 pub mod refine;
 mod refusal;
 pub mod release;
+mod remote;
 pub mod removed_checkouts;
 mod replaced_texts;
 mod repo_board;
@@ -82,6 +85,7 @@ mod running_build;
 pub mod saved_progress;
 mod scope;
 mod sessions;
+mod setting_text;
 pub mod shared_boards;
 mod shell;
 mod shown_agents;
@@ -103,6 +107,7 @@ mod unmerged;
 mod unsaved;
 pub(crate) mod warnings;
 pub mod watch;
+mod whole_file;
 mod wip_limits;
 mod workspaces;
 pub mod worktree;
@@ -182,7 +187,7 @@ pub use start::{
 };
 pub use start_queue::{
     QueueFor, QueuedAgent, preview_new_starts, preview_starts, queue_new_starts, queue_starts,
-    start_claimed,
+    ready_to_start, start_claimed,
 };
 pub use steps::report_steps;
 pub use sync::{

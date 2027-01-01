@@ -8,11 +8,26 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
+  is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
+  it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
+  does not ask, and `--json` is for scripts. It never forces a push and merges nothing: if the remote
+  has other commits, or Git has no remote for the branch, it says what to do. Git asks for no
+  password, each step has a limit, and a user name or password in the address is never shown. The
+  history of each item says who pushed it, when and up to which commit. Neither the board nor an
+  agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
   checks or merge is underway or queued for the item, names the item, its status, how long it
   has lasted and the machine (by alias in notifications), and changes neither status nor order.
+- Facilitator: `[facilitator] refine_below` (default 3, `0` turns it off, and a board can
+  override it) reminds the human once a day when fewer Ready items can start than that while
+  the Backlog has items. With an active sprint it counts what `item list --ready` shows and
+  leaves out items in the start queue, names how many Ready items can start and how many items
+  are in the Backlog, tells how many of them miss the Definition of Ready, and lists the three
+  highest-priority Backlog items with their key, title and what each misses. It only goes to
+  boards with activity in the last 7 days, never to an archived one, and changes no item.
 - A sprint plan can write what its items depend on. An item may have a short `id` that only
   the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
   already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps
@@ -23,15 +38,27 @@ intends to follow [Semantic Versioning](https://semver.org/).
   show them, and the sprint planner prompt knows the fields. A plan without them behaves and
   prints as before.
 - You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
-  `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
+  `color = "violet"`: one of the 16 names `cyan`, `sky`, `blue`, `violet`, `lavender`, `pink`,
+  `teal`, `mint`, `indigo`, `purple`, `magenta`, `rose`, `coral`, `orange`, `brown` and `silver`,
   which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
   ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
   a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
   the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
+  A new `config.toml`, which `,` opens, lists all names in a section for machines.
 - The colours need to be set only on the main machine, like the aliases: its copies of a board have
   them, and a joined board goes by these and not by its own `config.toml`. The database moves to
   schema v74, so update the plugin on all machines: an older version cannot open the new copies.
   Set a `color` only after the update, because an older version cannot read a configuration with it.
+- You can set the alias and the colour of a machine without editing `config.toml`. On the board, press
+  `M`, select the machine and press `Ctrl-E`: the form shows each colour in its look, and the board
+  the result as soon as you save. `herdr-scrum hub machine NAME` does the same with `--alias`,
+  `--color`, `--clear-alias` and `--clear-color`, shows what is set without them, and has `--json`.
+  Only these two settings change: comments, order and everything else in the file stay as they are,
+  and a link to a file elsewhere stays one. What is wrong, or already was, is refused with the
+  reason. On a joined board both point to its main machine.
+- The list of `M` can be used without a keyboard: with a hub, or once an item is assigned to a
+  machine, the last line of the board has `M Machines`, which opens it with one tap, and there are
+  buttons below the list.
 
 ### Fixed
 
@@ -46,6 +73,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
   other default keys, and leave the hint out when the action has no key.
 - The Chinese message for an item that no machine takes says that no machine accepts it,
   instead of saying that there is no machine to choose.
+- When Codex's quota cannot be looked up, the last shortage that a review recorded on any board
+  decides who reviews: while the renewal it names has not passed, the fallback reviews instead of
+  Codex, also when a Reviewer of an automatic review stops without a verdict and the quota cannot
+  be looked up again. The recorded reason and renewal time appear as before, and `doctor` names
+  the same next Reviewer. Once that time has passed, or if no shortage was ever recorded, Codex
+  reviews as before; when the quota can be looked up, nothing changes.
 - The event hook for agent status changes no longer waits while the checks or tests of an item
   run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
   dropped because the limit is reached. The process that ends the checks or test has the board
@@ -69,12 +102,30 @@ intends to follow [Semantic Versioning](https://semver.org/).
   alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
   item's branch, and for the clean-up of an item on another machine. The database records for this
   which worktree the board has created (schema v77).
+- Accepting an old item, whose worktree is not on record, no longer deletes a checkout of your own
+  that happens to have the same directory name. The board takes a worktree for its own only if it
+  has started the item and the worktree is exactly where Herdr creates it, so items that an older
+  version has started are merged and cleaned up as before. If there is no record that the board has
+  started an item, its branch is not merged and nothing is removed: the refusal has the command with
+  which you merge it yourself.
+- No agent works in a checkout of your own any more. If the item's worktree was gone and you had its
+  branch checked out in another directory, a restart, a Rework with a new agent, a Reviewer and the
+  checks went on in there. Now they are refused, with the command that gets the branch back into the
+  item's worktree and leaves your files alone. Work that arrives from another machine waits in the
+  same way.
+- An item whose branch is not merged is no longer Done because the main checkout is on that branch.
+  If no Base Branch was recorded or configured, the branch counted as its own Base Branch, so that
+  nothing seemed to be left to merge. Accepting it is refused now until the main checkout is on
+  another branch or `base_branch` is set.
 - An item that was started on a branch is no longer Done without a check while the directory of its
   repository is not there, for example because a disk is not mounted. It stays in Review, and the
   refusal names the directory. `item move ... done --force` still skips both.
 - A temporary file that a killed `backup --out` left beside its target is deleted by the next
   write to the same target once it is ten minutes old; other files and newer temporary files
   stay.
+- A temporary file that a killed save of a requirements document left under `docs/requirements`
+  is deleted by the next save of the same document once it is ten minutes old; other files and
+  newer temporary files stay.
 - Accepting a plan whose requirements document cannot be saved removes the empty
   `docs/requirements` and `docs` directories that it had just made; directories that were there
   before stay.
@@ -84,6 +135,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - `boards leave` no longer says that the hub did not answer in time when stopping the agents took
   longer than one request to the hub. After that the hub gets its own time again, and the board
   is left once it answers.
+- `boards join` no longer says that the hub did not answer in time when recording the board here
+  took longer than one request to the hub. After that the hub gets its own time again, and the
+  board is joined once it answers. `hub invite`, `hub revoke` and the other places that ask the
+  hub after local work do the same.
 - A pane of another Herdr session with the id of the agent of a dispatched item counted as that
   agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
   changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only
