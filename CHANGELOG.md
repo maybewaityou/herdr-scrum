@@ -6,6 +6,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- If the disk has too little room for the new files of a Base Branch, `hub follow` does not write
+  them to `.git/objects` again every minute only to find that out. It notes how much is needed in
+  `scrum-follow-room` in the Git directory, and tries again once there is that much, when the main
+  machine has new commits, or after an hour. The reason now says how much has to be free in all.
+- Files that you delete or empty after `hub follow` was interrupted stay like that in three more
+  cases: if an attempt that was interrupted as well had already put them back, if the disk keeps
+  only whole seconds or no date at all (HFS+, FAT and exFAT), and if the file is empty in the new
+  commit too.
+- When Git fails to move the Base Branch and is then stuck a second time, the old files are back
+  after 2 seconds, as documented. Until now they could wait for Git to end, for more than a minute.
+
 ## [0.4.0] - 2027-01-01
 
 What is new since 0.3.0, in short:
