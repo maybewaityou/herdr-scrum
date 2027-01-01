@@ -99,7 +99,7 @@ Consequences for agents:
 | `item depend <key> --on BLOCKER [--json]` | Make `key` wait for `BLOCKER` |
 | `item undepend <key> --on BLOCKER [--json]` | Remove that dependency |
 | `item transfer <key> --to-board BOARD [--copy] [--json]` | Copy or move an item to another board |
-| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal |
+| `item refine <key> [--from FILE] [--apply] [--json]` | **Human-confirmed**: planner suggests acceptance, points, difficulty and a split; `--apply` writes it. Without it, the human is asked on stderr, or nothing is written if stdin or stderr is no terminal. All of it is written or nothing. It fails with `changed on the board in the meantime: acceptance` if somebody has changed what it would replace (`acceptance`, `points`, `difficulty`, `description`) while the planner was at work: run it again |
 | `item estimate <key> [--runs N] [--json]` | Independent planner estimates with range/median; never writes points |
 | `item archive <key> [--json]` | Soft-archive: hide but keep history and events |
 | `item unarchive <key> [--json]` | Make an archived item visible again |
@@ -143,6 +143,10 @@ the item out of the sprint.
 Pass at least one flag. Without flags the command opens `$VISUAL` / `$EDITOR`, or
 else `nvim`, `vim` or `vi`; agents must never do that. What the human wrote there and could not save is kept in
 `unsaved/` in the state directory, and their next edit goes on from it: leave it alone.
+
+Only the fields that the flags name are written, and the editor only saves those that the human has
+changed there. So you can edit an item while the human has it open. If both of you have changed the
+same field, yours stays until the human decides.
 
 ### `item start`
 

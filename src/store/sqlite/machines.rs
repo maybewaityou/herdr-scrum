@@ -343,7 +343,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::domain::{DomainError, ItemKind, Status};
+    use crate::domain::{DomainError, Status};
     use crate::store::sqlite::test_support::*;
     use crate::store::{ItemEdit, NewQueuedStart};
 
@@ -598,19 +598,8 @@ mod tests {
         let refused = store.assign_items(board.id, &both, Some("old"));
         assert!(is_not_registered(refused, "old"));
         let edit = ItemEdit {
-            title: "work".to_string(),
-            kind: ItemKind::Task,
-            priority: 2,
-            points: None,
-            difficulty: None,
-            description: None,
-            acceptance: None,
-            labels: Vec::new(),
-            external_ref: None,
-            due_on: None,
-            estimate_minutes: None,
-            spent_minutes: None,
             machine: Some(Some("new".to_string())),
+            ..ItemEdit::default()
         };
         let refused = store.update_item(board.id, "S-1", &edit);
         assert!(is_not_registered(refused, "new"));

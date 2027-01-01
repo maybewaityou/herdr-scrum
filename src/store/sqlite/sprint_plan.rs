@@ -308,7 +308,11 @@ impl Store {
         self.items_by_keys(board_id, &keys)
     }
 
-    fn items_by_keys(&self, board_id: i64, keys: &[String]) -> Result<Vec<Item>, StoreError> {
+    pub(super) fn items_by_keys(
+        &self,
+        board_id: i64,
+        keys: &[String],
+    ) -> Result<Vec<Item>, StoreError> {
         let mut items = Vec::with_capacity(keys.len());
         for key in keys {
             if let Some(item) = self.get_item(board_id, key)? {

@@ -1043,6 +1043,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Saving an item in your editor no longer undoes what others have changed in the meantime. Only
+  the fields that you have changed are saved, so the points that an agent sets while you write a
+  title stay. Until now all fields went back to what they were when the editor opened, and the
+  history only said `fields updated`. If a field that you have changed has got another value on the
+  board as well, nothing is saved: the message names the field, your text is kept, and the next
+  edit goes on from it, so that you can decide. `item edit` with flags only writes the fields that
+  they name.
+- `item refine` keeps what has changed on the board while the planner was at work or the question
+  was open, such as the title and the priority; split items get the new priority and labels. If the
+  acceptance criteria, the points or the difficulty have changed in that time and the proposal
+  would replace them, it is refused and says so. The item and its split items are written together
+  or not at all, so after a failure none of them are left over, and the next try creates none twice.
 - `boards join` refused a board whose slug the hub reported with anything but what herdr-scrum
   makes (lowercase letters, digits and single hyphens in between). It stored that text and wrote
   it into the commands that agents run. The join is now refused with the slug named, and nothing

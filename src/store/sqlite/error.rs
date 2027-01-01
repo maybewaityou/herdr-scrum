@@ -44,6 +44,10 @@ pub enum StoreError {
         reason: String,
     },
 
+    /// The fields that an edit sets, and that somebody else has changed since it began.
+    #[error("changed on the board in the meantime: {0}")]
+    ChangedMeanwhile(String),
+
     #[error("board not found: {0}")]
     BoardNotFound(String),
 
