@@ -33,7 +33,7 @@ use crate::domain::{
 };
 use crate::herdr::{Herdr, PluginContext, own_pane_id};
 use crate::output;
-use crate::service::auto_review::{self, CheckRun, check_item};
+use crate::service::auto_review::{self, CheckRequest, CheckRun, check_item};
 use crate::service::check_queue;
 use crate::service::dod::dod_status;
 use crate::service::focus::FocusError;
@@ -1144,13 +1144,16 @@ fn check(args: ItemCheckArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         output::stdout()
     };
     let caller = own_pane_id();
+    let request = match args.round {
+        Some(id) => CheckRequest::Round(id),
+        None => CheckRequest::ByHand { all: args.all },
+    };
     let run = check_item(
         &mut store,
         &board,
         config,
         key,
-        args.round,
-        args.all,
+        request,
         caller.as_deref(),
         &mut out,
     );

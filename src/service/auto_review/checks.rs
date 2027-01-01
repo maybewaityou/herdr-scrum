@@ -276,25 +276,38 @@ pub enum CheckRun {
     NotNeeded,
 }
 
+/// Who asks for the checks, and how a failure is treated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckRequest {
+    /// The round of the board that opened a tab. It runs every check, so that the item goes
+    /// back to its agent with all reasons.
+    Round(i64),
+    /// A human or the item's agent, from their pane. It stops at the first failure unless
+    /// `all` is set.
+    ByHand { all: bool },
+}
+
 /// Run the checks of an item that is In Progress or in Review in this process.
 ///
-/// `automatic` is the round that a tab was opened for. Without it, a human or the
-/// item's agent asks for the checks from `caller_pane`, whatever the settings of
-/// Automatic Review say. Such a run stops at the first failure unless `all` is set;
-/// a round of the board and a run with `all` go on, so that one run shows every failure.
+/// `request` says whether a round of the board asked for them, whatever the settings of
+/// Automatic Review say, or a human or the item's agent from `caller_pane`.
 pub fn check_item(
     store: &mut Store,
     board: &Board,
     config: &Config,
     key: &str,
-    automatic: Option<i64>,
-    all: bool,
+    request: CheckRequest,
     caller_pane: Option<&str>,
     out: &mut dyn Write,
 ) -> anyhow::Result<CheckRun> {
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| anyhow!("item not found: {key}"))?;
+    let (automatic, on_failure) = match request {
+        CheckRequest::Round(id) => (Some(id), OnFailure::Continue),
+        CheckRequest::ByHand { all: true } => (None, OnFailure::Continue),
+        CheckRequest::ByHand { all: false } => (None, OnFailure::Stop),
+    };
     let round = match automatic {
         Some(id) => store.current_check(item.id)?.filter(|it| it.id == id),
         None => Some(request_by_hand(store, board, config, &item, caller_pane)?),
@@ -309,11 +322,6 @@ pub fn check_item(
         return Ok(CheckRun::NotNeeded);
     };
 
-    let on_failure = if automatic.is_some() || all {
-        OnFailure::Continue
-    } else {
-        OnFailure::Stop
-    };
     let mut round = round;
     match check_in_turn(store, board, config, &item, &mut round, on_failure, out) {
         Ok((Some(outcome), warning)) => Ok(CheckRun::Finished {
