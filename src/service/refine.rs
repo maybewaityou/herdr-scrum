@@ -9,11 +9,11 @@
 use std::path::Path;
 use std::str::FromStr;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{DorConfig, SprintPlannerConfig};
-use crate::domain::{Board, Difficulty, EventKind, Item, ItemKind, NewItem};
+use crate::domain::{Board, Difficulty, Item, ItemKind, NewItem};
 use crate::store::{ItemEdit, Store};
 
 use super::planner::{DIFFICULTY_RULES, PlannerError, extract_json, new_session_id, run_turn};
@@ -215,78 +215,68 @@ pub fn request_refinement(
     parse_refinement(&reply)
 }
 
-/// Write a confirmed refinement back: acceptance, points and difficulty replace the
-/// item's, the description only fills a missing one, and split items become
-/// backlog children of the refined item. `caller_pane` is as for [`Store::update_item`].
+/// Write a confirmed refinement of `item`, which is as the planner has seen it: all of it, or
+/// nothing. Acceptance, points and difficulty replace the item's, the description only fills a
+/// missing one, and split items become backlog children of the refined item. What the refinement
+/// does not mention stays as it is on the board by then.
+///
+/// It is refused if somebody else has changed in the meantime what it would replace.
+/// `caller_pane` is as for [`Store::update_item`].
 pub fn apply_refinement(
     store: &mut Store,
-    board: &Board,
     item: &Item,
     refinement: &Refinement,
     caller_pane: Option<&str>,
 ) -> anyhow::Result<(Item, Vec<Item>)> {
-    let description = match (&item.description, &refinement.description) {
-        (Some(existing), _) if !existing.trim().is_empty() => Some(existing.clone()),
-        (_, Some(suggested)) => Some(suggested.clone()),
-        (existing, None) => existing.clone(),
-    };
     let edit = ItemEdit {
-        title: item.title.clone(),
-        kind: item.kind,
+        points: refinement.points.map(Some),
+        difficulty: refinement.difficulty.map(Some),
+        description: refinement.description.clone().map(Some),
+        acceptance: refinement.acceptance.clone().map(Some),
+        ..ItemEdit::default()
+    };
+    let children: Vec<NewItem> = refinement
+        .split
+        .iter()
+        .map(|child| new_child(item, child))
+        .collect();
+    store
+        .refine_item(
+            item,
+            &edit,
+            &children,
+            refinement.notes.as_deref(),
+            caller_pane,
+        )
+        .with_context(|| format!("{} was not refined, and nothing was written", item.key))
+}
+
+fn new_child(item: &Item, child: &SplitItem) -> NewItem {
+    let kind = child
+        .kind
+        .as_deref()
+        .and_then(|kind| ItemKind::from_str(kind).ok())
+        .unwrap_or(ItemKind::Task);
+    NewItem {
+        kind,
+        title: child.title.clone(),
+        description: child.description.clone(),
+        acceptance: child.acceptance.clone(),
         priority: item.priority,
-        points: refinement.points.or(item.points),
-        difficulty: refinement.difficulty.or(item.difficulty),
-        description,
-        acceptance: refinement
-            .acceptance
-            .clone()
-            .or_else(|| item.acceptance.clone()),
+        points: child.points,
+        difficulty: child.difficulty,
         labels: item.labels.clone(),
-        external_ref: item.external_ref.clone(),
+        external_ref: None,
+        workspace_id: None,
+        pane_id: None,
+        tab_id: None,
+        agent_name: None,
         due_on: None,
         estimate_minutes: None,
         spent_minutes: None,
+        goal_item: false,
         machine: None,
-    };
-    let updated = store.update_item(board.id, &item.key, &edit, caller_pane)?;
-    store.record_item_event(
-        board.id,
-        &item.key,
-        EventKind::Refined,
-        refinement.notes.as_deref(),
-    )?;
-
-    let mut children = Vec::new();
-    for child in &refinement.split {
-        let kind = child
-            .kind
-            .as_deref()
-            .and_then(|kind| ItemKind::from_str(kind).ok())
-            .unwrap_or(ItemKind::Task);
-        let new = NewItem {
-            kind,
-            title: child.title.clone(),
-            description: child.description.clone(),
-            acceptance: child.acceptance.clone(),
-            priority: item.priority,
-            points: child.points,
-            difficulty: child.difficulty,
-            labels: item.labels.clone(),
-            external_ref: None,
-            workspace_id: None,
-            pane_id: None,
-            tab_id: None,
-            agent_name: None,
-            due_on: None,
-            estimate_minutes: None,
-            spent_minutes: None,
-            goal_item: false,
-            machine: None,
-        };
-        let created = store.create_item(board.id, &new, None)?;
-        children.push(store.set_parent(board.id, &created.key, Some(&item.key))?);
     }
-    Ok((updated, children))
 }
 
 /// One independent estimate.
@@ -407,6 +397,8 @@ pub fn spread(estimates: &[Estimate]) -> Option<EstimateSpread> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::moves::tests::new_item;
+    use crate::store::{ItemFilter, SprintFilter};
 
     #[test]
     fn parses_a_refinement_and_rejects_bad_splits() {
@@ -468,8 +460,7 @@ mod tests {
             r#"{"difficulty":"hard","split":[{"title":"a","difficulty":"easy"},{"title":"b"}]}"#,
         );
         let refinement = refinement.expect("parse");
-        let (refined, parts) =
-            apply_refinement(&mut store, &board, &item, &refinement, None).unwrap();
+        let (refined, parts) = apply_refinement(&mut store, &item, &refinement, None).unwrap();
         assert_eq!(refined.difficulty, Some(Difficulty::Hard));
         let parts: Vec<_> = parts.iter().map(|part| part.difficulty).collect();
         assert_eq!(parts, [Some(Difficulty::Easy), None]);
@@ -481,11 +472,85 @@ mod tests {
                 .unwrap()
                 .contains("difficulty")
         );
-        let (kept, _) = apply_refinement(&mut store, &board, &refined, &silent, None).unwrap();
+        let (kept, _) = apply_refinement(&mut store, &refined, &silent, None).unwrap();
         assert_eq!(kept.difficulty, Some(Difficulty::Hard));
         let error = parse_refinement(r#"{"difficulty":"tricky"}"#).expect_err("a name");
         let error = error.to_string();
         assert!(error.contains("`easy`, `medium`, `hard`"), "{error}");
+    }
+
+    fn everything(store: &Store, board: &Board) -> Vec<Item> {
+        let filter = ItemFilter {
+            status: None,
+            sprint: SprintFilter::All,
+            include_archived: true,
+        };
+        store.list_items(board.id, filter).expect("items")
+    }
+
+    #[test]
+    fn a_refinement_only_writes_what_it_proposes() {
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let seen = store.create_item(board.id, &new_item("sync"), None);
+        let seen = seen.unwrap();
+        let change = ItemEdit {
+            title: Some("sync all".to_string()),
+            priority: Some(1),
+            labels: Some(vec!["data".to_string()]),
+            description: Some(Some("Written by hand.".to_string())),
+            ..ItemEdit::default()
+        };
+        store.update_item(board.id, "S-1", &change, None).unwrap();
+
+        let proposal = r#"{"points":5,"description":"Drafted.","split":[{"title":"a"}]}"#;
+        let proposal = parse_refinement(proposal).expect("parse");
+        let (item, children) = apply_refinement(&mut store, &seen, &proposal, None).unwrap();
+        assert_eq!((item.title.as_str(), item.priority), ("sync all", 1));
+        assert_eq!(item.points, Some(5));
+        assert_eq!(item.description.as_deref(), Some("Written by hand."));
+        assert_eq!(children[0].parent_id, Some(item.id));
+        assert_eq!(children[0].priority, 1);
+        assert_eq!(children[0].labels, ["data"]);
+    }
+
+    #[test]
+    fn a_refinement_that_fails_halfway_leaves_nothing() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path = root.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store.get_or_create_board("demo", "Demo", None).unwrap();
+        let item = store.create_item(board.id, &new_item("sync"), None);
+        let item = item.unwrap();
+        let state = |store: &Store| {
+            let events = store.events_for_item(item.id).unwrap().len();
+            (format!("{:?}", everything(store, &board)), events)
+        };
+        let before = state(&store);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON item WHEN NEW.title = 'b'
+             BEGIN SELECT RAISE(ABORT, 'not today'); END",
+        )
+        .unwrap();
+
+        let proposal =
+            r#"{"points":5,"acceptance":"- works","split":[{"title":"a"},{"title":"b"}]}"#;
+        let proposal = parse_refinement(proposal).expect("parse");
+        let error = apply_refinement(&mut store, &item, &proposal, None).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains("S-1 was not refined"), "{error}");
+        assert!(error.contains("not today"), "{error}");
+        assert_eq!(state(&store), before);
+
+        // So it can be written again, and nothing is there twice.
+        db.execute_batch("DROP TRIGGER refuse").unwrap();
+        let (item, _) = apply_refinement(&mut store, &item, &proposal, None).unwrap();
+        assert_eq!(item.points, Some(5));
+        let titles = everything(&store, &board)
+            .into_iter()
+            .map(|item| item.title);
+        assert_eq!(titles.collect::<Vec<_>>(), ["sync", "a", "b"]);
     }
 
     #[test]

@@ -273,21 +273,9 @@ mod tests {
             .expect("board");
         let key = in_progress(&mut store, &board);
         for (acceptance, caller) in [("- fast", HUMAN), ("- done", AGENT)] {
-            let item = store.get_item(board.id, &key).unwrap().unwrap();
             let edit = ItemEdit {
-                title: item.title,
-                kind: item.kind,
-                priority: item.priority,
-                points: item.points,
-                difficulty: None,
-                description: None,
-                acceptance: Some(acceptance.to_string()),
-                labels: Vec::new(),
-                external_ref: None,
-                due_on: None,
-                estimate_minutes: None,
-                spent_minutes: None,
-                machine: None,
+                acceptance: Some(Some(acceptance.to_string())),
+                ..ItemEdit::default()
             };
             store
                 .update_item(board.id, &key, &edit, caller)
@@ -441,7 +429,7 @@ mod tests {
         ] {
             let mut broken = json.clone();
             broken["follow_ups"][0][field] = value.into();
-            let name = format!("broken-{field}");
+            let name = format!("broken-{}", field.replace('_', "-"));
             let payload = parse_backup(&broken.to_string(), name.clone(), None).expect("parse");
             let error = store.restore_board(&payload).expect_err(field).to_string();
             assert!(error.contains(problem), "{error}");

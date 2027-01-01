@@ -264,7 +264,7 @@ fn the_queue_chooses_only_for_what_is_too_hard_for_this_computer() {
     unassigned.expect("assign");
     app.config = toml::from_str("[machines.mini]\nmax_difficulty = \"medium\"\n").expect("config");
     edit(&mut app, "S-1", |edit| {
-        edit.difficulty = Some(Difficulty::Hard)
+        edit.difficulty = Some(Some(Difficulty::Hard))
     });
     mark(&mut app, &["S-1", "S-3"]);
     press(&mut app, KeyCode::Char('s'));
@@ -307,7 +307,7 @@ fn the_queue_chooses_only_for_what_is_too_hard_for_this_computer() {
     };
     let on_air = Some("chosen by the queue, now air".to_string());
     assert_eq!(goes_to(&mut app), on_air);
-    edit(&mut app, "S-1", |edit| edit.difficulty = None);
+    edit(&mut app, "S-1", |edit| edit.difficulty = Some(None));
     assert_eq!(goes_to(&mut app), None, "this computer takes it");
     app.config = toml::from_str("[machines.mini]\nmax_difficulty = \"easy\"\n").expect("config");
     assert_eq!(goes_to(&mut app), on_air);
@@ -330,7 +330,7 @@ fn an_item_that_is_too_hard_for_all_machines_cannot_be_queued() {
         .map(|name| format!("[machines.{name}]\nmax_difficulty = \"medium\"\n"));
     app.config = toml::from_str(&limits.concat()).expect("config");
     edit(&mut app, "S-3", |edit| {
-        edit.difficulty = Some(Difficulty::Hard)
+        edit.difficulty = Some(Some(Difficulty::Hard))
     });
     app.select_item("S-3");
     let texts = both(&mut app, |app| {
@@ -366,9 +366,13 @@ fn the_board_says_that_an_edited_item_is_too_hard_for_its_machine() {
     let mut app = board();
     app.config = toml::from_str("[machines.air]\nmax_difficulty = \"medium\"\n").expect("config");
     let texts = both(&mut app, |app| {
-        edit(app, "S-1", |edit| edit.difficulty = Some(Difficulty::Easy));
+        edit(app, "S-1", |edit| {
+            edit.difficulty = Some(Some(Difficulty::Easy))
+        });
         let fits = app.view.status.to_string();
-        edit(app, "S-1", |edit| edit.difficulty = Some(Difficulty::Hard));
+        edit(app, "S-1", |edit| {
+            edit.difficulty = Some(Some(Difficulty::Hard))
+        });
         assert!(!app.view.status_is_error, "it is saved");
         [fits, app.view.status.to_string()]
     });

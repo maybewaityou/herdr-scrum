@@ -139,13 +139,8 @@ fn refine_item(args: ItemRefineArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let (updated, children) = refine::apply_refinement(
-        &mut store,
-        &board,
-        &item,
-        &refinement,
-        own_pane_id().as_deref(),
-    )?;
+    let (updated, children) =
+        refine::apply_refinement(&mut store, &item, &refinement, own_pane_id().as_deref())?;
     if let Some(warning) = too_hard_by_now(&store, config, &item, &updated)? {
         eprintln!("warning: {warning}");
     }
@@ -1648,7 +1643,6 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         || args.machine.is_some()
         || args.clear_machine;
     let has_parent_flags = args.parent.is_some() || args.clear_parent;
-    let original = item.clone();
     let caller = own_pane_id();
     let parent = if args.clear_parent {
         None
@@ -1657,74 +1651,29 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     };
 
     let updated = if has_field_flags {
-        let points = if args.clear_points {
-            None
-        } else {
-            args.points.or(item.points)
-        };
-        let difficulty = if args.clear_difficulty {
-            None
-        } else {
-            args.difficulty.map(Into::into).or(item.difficulty)
-        };
-        let description = if args.clear_desc {
-            None
-        } else {
-            args.desc.or(item.description)
-        };
-        let acceptance = if args.clear_accept {
-            None
-        } else {
-            args.accept.or(item.acceptance)
-        };
+        /// `None` leaves the field as it is.
+        fn field<T>(clear: bool, value: Option<T>) -> Option<Option<T>> {
+            if clear { Some(None) } else { value.map(Some) }
+        }
         let labels = if args.clear_labels {
-            Vec::new()
-        } else if args.labels.is_empty() {
-            item.labels
+            Some(Vec::new())
         } else {
-            args.labels
-        };
-        let external_ref = if args.clear_external_ref {
-            None
-        } else {
-            args.external_ref
-                .clone()
-                .or_else(|| item.external_ref.clone())
-        };
-        let due_on = if args.clear_due {
-            Some(None)
-        } else {
-            args.due.map(Some)
-        };
-        let estimate_minutes = if args.clear_estimate {
-            Some(None)
-        } else {
-            args.estimate.map(Some)
-        };
-        let spent_minutes = if args.clear_spent {
-            Some(None)
-        } else {
-            args.spent.map(Some)
-        };
-        let machine = if args.clear_machine {
-            Some(None)
-        } else {
-            args.machine.map(Some)
+            Some(args.labels).filter(|labels| !labels.is_empty())
         };
         let edit = ItemEdit {
-            title: args.title.unwrap_or(item.title),
-            kind: args.kind.map(Into::into).unwrap_or(item.kind),
-            priority: args.priority.unwrap_or(item.priority),
-            points,
-            difficulty,
-            description,
-            acceptance,
+            title: args.title,
+            kind: args.kind.map(Into::into),
+            priority: args.priority,
+            points: field(args.clear_points, args.points),
+            difficulty: field(args.clear_difficulty, args.difficulty.map(Into::into)),
+            description: field(args.clear_desc, args.desc),
+            acceptance: field(args.clear_accept, args.accept),
             labels,
-            external_ref,
-            due_on,
-            estimate_minutes,
-            spent_minutes,
-            machine,
+            external_ref: field(args.clear_external_ref, args.external_ref),
+            due_on: field(args.clear_due, args.due),
+            estimate_minutes: field(args.clear_estimate, args.estimate),
+            spent_minutes: field(args.clear_spent, args.spent),
+            machine: field(args.clear_machine, args.machine),
         };
         let edited = update_item(
             &mut store,
@@ -1743,7 +1692,7 @@ fn edit(args: ItemEditArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     } else if has_parent_flags {
         store.set_parent(board.id, &item.key, parent)?
     } else if args.goal_item || args.no_goal_item {
-        original
+        item
     } else {
         saved(edit_item_interactive(
             &mut store,

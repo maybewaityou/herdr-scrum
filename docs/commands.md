@@ -478,7 +478,11 @@ auto|current|backlog` and report imported keys, skipped refs and truncated bodie
 
 `backup` writes the versioned JSON backup format, including every sprint, its item
 events and the follow-ups; `--out` writes a file. `restore` inserts a backup into a
-fresh board named by `--as-slug`; the slug must not already exist. `--repo-root`
+fresh board named by `--as-slug`; the slug must not already exist, and must be one that
+herdr-scrum makes: lowercase letters, digits and single hyphens in between, such as
+`herdr-scrum`. Every item key in the backup must be `S-` followed by digits, such as `S-12`.
+`restore` and `--dry-run` refuse either and name the value, without writing anything. Slugs and
+keys already in a board stay as they are. `--repo-root`
 overrides the saved repository path, and `--dry-run` validates and prints counts without
 writing. Herdr workspace/pane/tab/agent links are **not** restored — run `item start`
 again after restoring. A backup written while an agent was [Waiting for

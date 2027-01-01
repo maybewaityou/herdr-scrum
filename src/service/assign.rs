@@ -156,8 +156,8 @@ pub struct EditedItem {
     pub warning: Option<Message>,
 }
 
-/// Save an item that somebody has edited, who may have assigned it as well. `caller_pane` is the
-/// Herdr pane that the request comes from, see [`Store::update_item`].
+/// Save what the human has changed of an item, who may have assigned it as well. `caller_pane` is
+/// the Herdr pane that the request comes from, see [`Store::update_item`].
 pub fn update_item(
     store: &mut Store,
     board: &Board,
@@ -166,11 +166,39 @@ pub fn update_item(
     edit: &ItemEdit,
     caller_pane: Option<&str>,
 ) -> anyhow::Result<EditedItem> {
-    let before = store.get_item(board.id, key)?;
+    save_edit(store, config, board.id, key, edit, |store| {
+        store.update_item(board.id, key, edit, caller_pane)
+    })
+}
+
+/// The same for a human who began some time ago, when the item was as in `seen`: see
+/// [`Store::update_item_since`].
+pub(super) fn update_item_since(
+    store: &mut Store,
+    config: &Config,
+    seen: &Item,
+    edit: &ItemEdit,
+    caller_pane: Option<&str>,
+) -> anyhow::Result<EditedItem> {
+    save_edit(store, config, seen.board_id, &seen.key, edit, |store| {
+        store.update_item_since(seen, edit, caller_pane)
+    })
+}
+
+fn save_edit(
+    store: &mut Store,
+    config: &Config,
+    board_id: i64,
+    key: &str,
+    edit: &ItemEdit,
+    write: impl FnOnce(&mut Store) -> Result<Item, StoreError>,
+) -> anyhow::Result<EditedItem> {
+    let before = store.get_item(board_id, key)?;
     if let (Some(to), Some(item)) = (&edit.machine, &before) {
-        guard_assignable(store, config, item, edit.difficulty, to.as_deref())?;
+        let difficulty = edit.difficulty.unwrap_or(item.difficulty);
+        guard_assignable(store, config, item, difficulty, to.as_deref())?;
     }
-    let item = store.update_item(board.id, key, edit, caller_pane)?;
+    let item = write(store)?;
     let warning = match &before {
         Some(before) => too_hard_by_now(store, config, before, &item)?,
         None => None,
@@ -424,22 +452,10 @@ mod tests {
         let (mut store, board, _) = demo();
         let config = limited();
         let edit = |store: &mut Store, difficulty, machine: &str| {
-            let item = store.get_item(board.id, "S-2").expect("get");
-            let item = item.expect("item");
             let edit = ItemEdit {
-                title: item.title,
-                kind: item.kind,
-                priority: item.priority,
-                points: item.points,
-                difficulty,
-                description: item.description,
-                acceptance: item.acceptance,
-                labels: item.labels,
-                external_ref: item.external_ref,
-                due_on: None,
-                estimate_minutes: None,
-                spent_minutes: None,
+                difficulty: Some(difficulty),
                 machine: Some(Some(machine.to_string())),
+                ..ItemEdit::default()
             };
             let updated = update_item(store, &board, &config, "S-2", &edit, None);
             updated.map(|_| ()).map_err(|error| error.to_string())
@@ -487,7 +503,7 @@ mod tests {
             )
         };
         let set = |store: &mut Store, difficulty| {
-            let edited = edit(store, &|edit| edit.difficulty = difficulty);
+            let edited = edit(store, &|edit| edit.difficulty = Some(difficulty));
             assert_eq!(edited.0, difficulty, "it is saved in any case");
             edited.1
         };
@@ -502,7 +518,9 @@ mod tests {
         };
         assert_eq!(set(&mut store, hard), warning("vps", "hard", "medium"));
         // Only the difficulty is a reason to say so, and not what it was before.
-        let renamed = edit(&mut store, &|edit| edit.title = "other work".to_string());
+        let renamed = edit(&mut store, &|edit| {
+            edit.title = Some("other work".to_string())
+        });
         assert_eq!(renamed, (hard, None));
         assert_eq!(set(&mut store, None), None);
         assert_eq!(set(&mut store, easy), None);
@@ -510,12 +528,12 @@ mod tests {
         // The other one takes it, or takes even less.
         let elsewhere = edit(&mut store, &|edit| {
             edit.machine = Some(Some("mini".to_string()));
-            edit.difficulty = hard;
+            edit.difficulty = Some(hard);
         });
         assert_eq!(elsewhere, (hard, None));
         let easy_on_air = edit(&mut store, &|edit| {
             edit.machine = Some(Some("air".to_string()));
-            edit.difficulty = easy;
+            edit.difficulty = Some(easy);
         });
         assert_eq!(easy_on_air, (easy, None));
         assert_eq!(
@@ -524,7 +542,7 @@ mod tests {
         );
         let nobody = edit(&mut store, &|edit| {
             edit.machine = Some(None);
-            edit.difficulty = hard;
+            edit.difficulty = Some(hard);
         });
         assert_eq!(nobody, (hard, None));
     }
@@ -544,7 +562,7 @@ mod tests {
             let warnings = [Difficulty::Easy, Difficulty::Hard].map(|difficulty| {
                 let item = store.get_item(board.id, "S-1").expect("get").expect("item");
                 let mut edit = parse_template(&render_template(&item)).expect("template");
-                edit.difficulty = Some(difficulty);
+                edit.difficulty = Some(Some(difficulty));
                 let edited = update_item(&mut store, &board, &config, "S-1", &edit, None);
                 edited.expect("saved").warning.is_some()
             });

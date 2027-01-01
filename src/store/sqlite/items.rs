@@ -178,22 +178,177 @@ pub(super) fn validate_due_on(value: Option<&str>) -> Result<Option<String>, Sto
     Ok(Some(value.to_string()))
 }
 
-#[derive(Debug, Clone)]
+/// What an edit sets. `None` keeps the value that the item has when the edit is written, which may
+/// be another one than the editor has seen; `Some(None)` clears it.
+#[derive(Debug, Clone, Default)]
 pub struct ItemEdit {
-    pub title: String,
-    pub kind: ItemKind,
-    pub priority: u8,
-    pub points: Option<u32>,
-    pub difficulty: Option<Difficulty>,
-    pub description: Option<String>,
-    pub acceptance: Option<String>,
-    pub labels: Vec<String>,
-    pub external_ref: Option<String>,
-    /// `None` keeps the current value; `Some(None)` clears it.
+    pub title: Option<String>,
+    pub kind: Option<ItemKind>,
+    pub priority: Option<u8>,
+    pub points: Option<Option<u32>>,
+    pub difficulty: Option<Option<Difficulty>>,
+    pub description: Option<Option<String>>,
+    pub acceptance: Option<Option<String>>,
+    pub labels: Option<Vec<String>>,
+    pub external_ref: Option<Option<String>>,
     pub due_on: Option<Option<String>>,
     pub estimate_minutes: Option<Option<u32>>,
     pub spent_minutes: Option<Option<u32>>,
     pub machine: Option<Option<String>>,
+}
+
+impl ItemEdit {
+    /// Sets every field to what `item` has.
+    pub fn of(item: &Item) -> Self {
+        Self {
+            title: Some(item.title.clone()),
+            kind: Some(item.kind),
+            priority: Some(item.priority),
+            points: Some(item.points),
+            difficulty: Some(item.difficulty),
+            description: Some(item.description.clone()),
+            acceptance: Some(item.acceptance.clone()),
+            labels: Some(item.labels.clone()),
+            external_ref: Some(item.external_ref.clone()),
+            due_on: Some(item.due_on.clone()),
+            estimate_minutes: Some(item.estimate_minutes),
+            spent_minutes: Some(item.spent_minutes),
+            machine: Some(item.machine.clone()),
+        }
+    }
+
+    /// Leaves out what `other` sets to the same.
+    pub fn without(self, other: &Self) -> Self {
+        fn new<T: PartialEq>(mine: Option<T>, other: &Option<T>) -> Option<T> {
+            mine.filter(|mine| other.as_ref() != Some(mine))
+        }
+        Self {
+            title: new(self.title, &other.title),
+            kind: new(self.kind, &other.kind),
+            priority: new(self.priority, &other.priority),
+            points: new(self.points, &other.points),
+            difficulty: new(self.difficulty, &other.difficulty),
+            description: new(self.description, &other.description),
+            acceptance: new(self.acceptance, &other.acceptance),
+            labels: new(self.labels, &other.labels),
+            external_ref: new(self.external_ref, &other.external_ref),
+            due_on: new(self.due_on, &other.due_on),
+            estimate_minutes: new(self.estimate_minutes, &other.estimate_minutes),
+            spent_minutes: new(self.spent_minutes, &other.spent_minutes),
+            machine: new(self.machine, &other.machine),
+        }
+    }
+
+    /// The names of the fields that it sets, as the human's editor shows them.
+    pub fn fields(&self) -> Vec<&'static str> {
+        [
+            ("title", self.title.is_some()),
+            ("kind", self.kind.is_some()),
+            ("priority", self.priority.is_some()),
+            ("points", self.points.is_some()),
+            ("difficulty", self.difficulty.is_some()),
+            ("labels", self.labels.is_some()),
+            ("external_ref", self.external_ref.is_some()),
+            ("due_on", self.due_on.is_some()),
+            ("estimate_minutes", self.estimate_minutes.is_some()),
+            ("spent_minutes", self.spent_minutes.is_some()),
+            ("machine", self.machine.is_some()),
+            ("description", self.description.is_some()),
+            ("acceptance", self.acceptance.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(field, is_set)| is_set.then_some(field))
+        .collect()
+    }
+
+    fn validate(&self) -> Result<(), DomainError> {
+        if self.title.as_deref().is_some_and(|it| it.trim().is_empty()) {
+            return Err(DomainError::EmptyTitle);
+        }
+        if self.priority.is_some_and(|it| !(1..=5).contains(&it)) {
+            return Err(DomainError::InvalidPriority);
+        }
+        if self.points.flatten().is_some_and(|points| points > 100) {
+            return Err(DomainError::InvalidPoints);
+        }
+        Ok(())
+    }
+}
+
+/// Refuse an `edit` of somebody who has seen the item as in `seen`, if it sets a field that has
+/// got another value since. They would replace what they do not know of.
+pub(super) fn guard_seen(now: &Item, seen: &Item, edit: &ItemEdit) -> Result<(), StoreError> {
+    let now = ItemEdit::of(now);
+    let mut fields = edit.clone().without(&now).fields();
+    let changed = now.without(&ItemEdit::of(seen)).fields();
+    fields.retain(|field| changed.contains(field));
+    if fields.is_empty() {
+        return Ok(());
+    }
+    Err(StoreError::ChangedMeanwhile(fields.join(", ")))
+}
+
+/// See [`Store::update_item`]. The `item` has been read in the same transaction.
+pub(super) fn update_in_tx(
+    tx: &Transaction<'_>,
+    item: &Item,
+    edit: &ItemEdit,
+    caller_pane: Option<&str>,
+    now: &str,
+) -> Result<(), StoreError> {
+    edit.validate()?;
+    let title = edit.title.as_deref().unwrap_or(&item.title).trim();
+    let labels = serde_json::to_string(edit.labels.as_ref().unwrap_or(&item.labels))?;
+    let description = match &edit.description {
+        Some(text) => clean_text(text.as_deref()),
+        None => item.description.clone(),
+    };
+    let acceptance = match &edit.acceptance {
+        Some(text) => clean_text(text.as_deref()),
+        None => item.acceptance.clone(),
+    };
+    let due_on = match &edit.due_on {
+        Some(value) => validate_due_on(value.as_deref())?,
+        None => item.due_on.clone(),
+    };
+    let difficulty = edit.difficulty.unwrap_or(item.difficulty);
+
+    tx.execute(
+        "UPDATE item
+         SET title = ?1, kind = ?2, priority = ?3, points = ?4,
+             description = ?5, acceptance = ?6, labels = ?7,
+             external_ref = ?8, updated_at = ?9,
+             due_on = ?10, estimate_minutes = ?11, spent_minutes = ?12,
+             difficulty = ?13
+         WHERE id = ?14",
+        params![
+            title,
+            edit.kind.unwrap_or(item.kind).as_str(),
+            edit.priority.unwrap_or(item.priority),
+            edit.points.unwrap_or(item.points),
+            description,
+            acceptance,
+            labels,
+            edit.external_ref.as_ref().unwrap_or(&item.external_ref),
+            now,
+            due_on,
+            edit.estimate_minutes.unwrap_or(item.estimate_minutes),
+            edit.spent_minutes.unwrap_or(item.spent_minutes),
+            difficulty.map(Difficulty::as_str),
+            item.id
+        ],
+    )?;
+    let mut edited = query_item(tx, item.board_id, &item.key)?
+        .ok_or_else(|| StoreError::ItemNotFound(item.key.clone()))?;
+    if let Some(machine) = &edit.machine {
+        edited.machine = machine.as_deref().map(machine_name).transpose()?;
+    }
+    let by_agent = is_any_agent(tx, caller_pane)?;
+    record_edit(tx, item, &edited, by_agent, now)?;
+    if let Some(machine) = &edit.machine {
+        assign_in_tx(tx, item, machine.as_deref(), now)?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -768,9 +923,10 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
-    /// Save what somebody has edited. `caller_pane` is the Herdr pane the request comes from: the
-    /// history says whether it was one of an agent, because an agent can change the criteria that
-    /// its own work is judged by.
+    /// Write what `edit` sets. All other fields keep what they have by now.
+    ///
+    /// `caller_pane` is the Herdr pane the request comes from: the history says whether it was one
+    /// of an agent, because an agent can change the criteria that its own work is judged by.
     pub fn update_item(
         &mut self,
         board_id: i64,
@@ -778,75 +934,35 @@ impl Store {
         edit: &ItemEdit,
         caller_pane: Option<&str>,
     ) -> Result<Item, StoreError> {
-        let title = edit.title.trim();
-        if title.is_empty() {
-            return Err(DomainError::EmptyTitle.into());
-        }
-        if !(1..=5).contains(&edit.priority) {
-            return Err(DomainError::InvalidPriority.into());
-        }
-        if let Some(points) = edit.points
-            && points > 100
-        {
-            return Err(DomainError::InvalidPoints.into());
-        }
+        self.update(board_id, key, edit, None, caller_pane)
+    }
 
+    /// The same for somebody who began some time ago, when the item was as in `seen`. It is refused
+    /// as a whole if it sets a field that has got another value since.
+    pub fn update_item_since(
+        &mut self,
+        seen: &Item,
+        edit: &ItemEdit,
+        caller_pane: Option<&str>,
+    ) -> Result<Item, StoreError> {
+        self.update(seen.board_id, &seen.key, edit, Some(seen), caller_pane)
+    }
+
+    fn update(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        edit: &ItemEdit,
+        seen: Option<&Item>,
+        caller_pane: Option<&str>,
+    ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        let now = now_rfc3339();
-        let labels = serde_json::to_string(&edit.labels)?;
-        let description = clean_text(edit.description.as_deref());
-        let acceptance = clean_text(edit.acceptance.as_deref());
-        let due_on = match &edit.due_on {
-            Some(value) => validate_due_on(value.as_deref())?,
-            None => item.due_on.clone(),
-        };
-        let estimate_minutes = match edit.estimate_minutes {
-            Some(value) => value,
-            None => item.estimate_minutes,
-        };
-        let spent_minutes = match edit.spent_minutes {
-            Some(value) => value,
-            None => item.spent_minutes,
-        };
-
-        tx.execute(
-            "UPDATE item
-             SET title = ?1, kind = ?2, priority = ?3, points = ?4,
-                 description = ?5, acceptance = ?6, labels = ?7,
-                 external_ref = ?8, updated_at = ?9,
-                 due_on = ?10, estimate_minutes = ?11, spent_minutes = ?12,
-                 difficulty = ?13
-             WHERE id = ?14",
-            params![
-                title,
-                edit.kind.as_str(),
-                edit.priority,
-                edit.points,
-                description,
-                acceptance,
-                labels,
-                edit.external_ref.as_deref(),
-                now,
-                due_on,
-                estimate_minutes,
-                spent_minutes,
-                edit.difficulty.map(Difficulty::as_str),
-                item.id
-            ],
-        )?;
-        let mut edited = query_item(&tx, board_id, key)?
-            .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
-        if let Some(machine) = &edit.machine {
-            edited.machine = machine.as_deref().map(machine_name).transpose()?;
+        if let Some(seen) = seen {
+            guard_seen(&item, seen, edit)?;
         }
-        let by_agent = is_any_agent(&tx, caller_pane)?;
-        record_edit(&tx, &item, &edited, by_agent, &now)?;
-        if let Some(machine) = &edit.machine {
-            assign_in_tx(&tx, &item, machine.as_deref(), &now)?;
-        }
-
+        update_in_tx(&tx, &item, edit, caller_pane, &now_rfc3339())?;
         tx.commit()?;
         self.get_item(board_id, key)?
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
@@ -1404,14 +1520,14 @@ mod tests {
             .expect("item");
 
         let edit = ItemEdit {
-            title: "updated title".to_string(),
-            kind: ItemKind::Bug,
-            priority: 1,
-            points: Some(8),
+            title: Some("updated title".to_string()),
+            kind: Some(ItemKind::Bug),
+            priority: Some(1),
+            points: Some(Some(8)),
             difficulty: None,
-            description: Some("new description".to_string()),
-            acceptance: Some("new acceptance".to_string()),
-            labels: vec!["a".to_string(), "b".to_string()],
+            description: Some(Some("new description".to_string())),
+            acceptance: Some(Some("new acceptance".to_string())),
+            labels: Some(vec!["a".to_string(), "b".to_string()]),
             external_ref: None,
             due_on: Some(Some("2027-01-15".to_string())),
             estimate_minutes: Some(Some(90)),
@@ -1436,7 +1552,7 @@ mod tests {
         assert_eq!(events.last().expect("event").kind, "edited");
 
         let invalid = ItemEdit {
-            title: "  ".to_string(),
+            title: Some("  ".to_string()),
             ..edit.clone()
         };
         assert!(matches!(
@@ -1454,25 +1570,6 @@ mod tests {
         ));
     }
 
-    /// What an edit of `item` leaves alone.
-    fn same(item: &Item) -> ItemEdit {
-        ItemEdit {
-            title: item.title.clone(),
-            kind: item.kind,
-            priority: item.priority,
-            points: item.points,
-            difficulty: item.difficulty,
-            description: item.description.clone(),
-            acceptance: item.acceptance.clone(),
-            labels: item.labels.clone(),
-            external_ref: item.external_ref.clone(),
-            due_on: None,
-            estimate_minutes: None,
-            spent_minutes: None,
-            machine: None,
-        }
-    }
-
     #[test]
     fn the_history_says_what_an_edit_has_changed() {
         let mut store = store();
@@ -1484,7 +1581,10 @@ mod tests {
         let item = store.create_item(board.id, &new, None).expect("item");
         let mut edit = |change: &dyn Fn(&mut ItemEdit)| {
             let item = store.get_item(board.id, &item.key).unwrap().unwrap();
-            let mut edit = same(&item);
+            let mut edit = ItemEdit {
+                machine: None,
+                ..ItemEdit::of(&item)
+            };
             change(&mut edit);
             store
                 .update_item(board.id, &item.key, &edit, None)
@@ -1500,7 +1600,7 @@ mod tests {
         let unchanged = ("fields updated".to_string(), nothing.clone());
         assert_eq!(edit(&|_| ()), unchanged);
         let some = edit(&|edit| {
-            edit.points = Some(2);
+            edit.points = Some(Some(2));
             edit.due_on = Some(Some("2027-01-15".to_string()));
             edit.machine = Some(Some("mini".to_string()));
         });
@@ -1509,9 +1609,9 @@ mod tests {
             ("changed: points, due_on, machine".to_string(), nothing)
         );
         let texts = edit(&|edit| {
-            edit.title = "download".to_string();
-            edit.acceptance = Some("- fast".to_string());
-            edit.description = Some("why".to_string());
+            edit.title = Some("download".to_string());
+            edit.acceptance = Some(Some("- fast".to_string()));
+            edit.description = Some(Some("why".to_string()));
         });
         assert_eq!(texts.0, "changed: title, description, acceptance");
         let before = serde_json::json!({ "acceptance": "- fast\n- safe", "description": null });
@@ -1535,8 +1635,8 @@ mod tests {
             count += 1;
             let item = store.get_item(board.id, key).unwrap().unwrap();
             let edit = ItemEdit {
-                acceptance: Some(format!("version {count}")),
-                ..same(&item)
+                acceptance: Some(Some(format!("version {count}"))),
+                ..ItemEdit::default()
             };
             store.update_item(board.id, key, &edit, pane).expect("edit");
             let event = store.events_for_item(item.id).expect("events").pop();
@@ -1562,5 +1662,51 @@ mod tests {
         let item = store.get_item(board.id, &agent).unwrap().unwrap();
         link_in_session(&store, item.id, Some("/sessions/other/herdr.sock"));
         assert!(by_human(&mut store, &agent, Some("w5:p1")));
+    }
+
+    #[test]
+    fn an_edit_leaves_the_other_fields_as_they_are_by_now() {
+        let mut store = store();
+        let board = board(&mut store);
+        let seen = store
+            .create_item(board.id, &new_item("original", Some(1)), None)
+            .expect("item");
+        let points = ItemEdit {
+            points: Some(Some(8)),
+            labels: Some(Vec::new()),
+            ..ItemEdit::default()
+        };
+        store
+            .update_item(board.id, "S-1", &points, None)
+            .expect("edit");
+
+        let title = ItemEdit {
+            title: Some("other".to_string()),
+            ..ItemEdit::default()
+        };
+        let item = store.update_item_since(&seen, &title, None).expect("edit");
+        assert_eq!((item.title.as_str(), item.points), ("other", Some(8)));
+        assert_eq!(item.labels, [] as [String; 0]);
+
+        // Both have set the points to the same, so nobody loses anything.
+        store
+            .update_item_since(&seen, &points, None)
+            .expect("the same");
+        let both = ItemEdit {
+            priority: Some(1),
+            points: Some(Some(5)),
+            labels: Some(vec!["a".to_string()]),
+            ..ItemEdit::default()
+        };
+        let refused = store.update_item_since(&seen, &both, None).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "changed on the board in the meantime: points, labels"
+        );
+        let item = store.get_item(board.id, "S-1").unwrap().unwrap();
+        assert_eq!((item.priority, item.points), (seen.priority, Some(8)));
+        store
+            .update_item_since(&item, &both, None)
+            .expect("seen by now");
     }
 }

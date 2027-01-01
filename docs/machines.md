@@ -398,6 +398,10 @@ read-only · main machine mac offline 5m · as of 14:02
 - The board is found by the first commit of the repository, whatever the directory is called.
   It is refused in another repository, and in a shallow clone, until you run `git fetch
   --unshallow` there.
+- The slug that the hub reports for the board has to be one that herdr-scrum makes: lowercase
+  letters, digits and single hyphens in between, such as `herdr-scrum`. If the hub reports any
+  other text, the join is refused and names the slug, and nothing of the board is left on this
+  computer. Boards already here work as before.
 - It is also refused if this repository already has items on this computer, because you would
   not see them any more. The command says how many there are and how to make room: archive or
   delete that board, or move the items to another one.
