@@ -40,7 +40,7 @@ fn is_turn(
     id: i64,
     limit: Option<u32>,
 ) -> Result<bool, StoreError> {
-    let mut queue = start_queue(conn, board_id)?.into_iter();
+    let mut queue = start_queue(conn, board_id, false)?.into_iter();
     let Some((_, queued)) = queue.find(|(_, queued)| queued.id == id) else {
         return Ok(false);
     };

@@ -73,16 +73,21 @@ pub(super) fn chosen_queue(
     conn: &Connection,
     board_id: i64,
     rules: &MachineRules,
+    shown: bool,
 ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
-    let mut queue = start_queue_within(conn, board_id, rules.max_difficulty_here)?;
+    let mut queue = start_queue_within(conn, board_id, rules.max_difficulty_here, shown)?;
     if queue.iter().all(|(_, queued)| queued.choice.is_none()) {
         return Ok(queue);
     }
-    if let Some(link) = hub_link(conn)?
-        && let Some(mut machines) = candidates(conn, board_id, &link, rules)?
-    {
-        choose(&mut queue, &mut machines, rules);
-        count_ahead(&mut queue, Some(&link.name));
+    if let Some(link) = hub_link(conn)? {
+        if let Some(mut machines) = candidates(conn, board_id, &link, rules)? {
+            choose(&mut queue, &mut machines, rules);
+            count_ahead(&mut queue, Some(&link.name));
+        } else if shown {
+            // The copy has the choice that the Main Machine has written down; only the number
+            // ahead depends on which of the Machines is the Main Machine.
+            count_ahead(&mut queue, Some(&link.name));
+        }
     }
     Ok(queue)
 }
@@ -94,7 +99,7 @@ fn chosen_now(
     id: i64,
     rules: &MachineRules,
 ) -> Result<Option<String>, StoreError> {
-    let queue = chosen_queue(conn, board_id, rules)?.into_iter();
+    let queue = chosen_queue(conn, board_id, rules, false)?.into_iter();
     let mut queue = queue.map(|(_, queued)| queued);
     let queued = queue.find(|queued| queued.id == id);
     Ok(queued.and_then(|queued| queued.next_machine().map(str::to_string)))
@@ -135,7 +140,7 @@ impl Store {
         board_id: i64,
         rules: &MachineRules,
     ) -> Result<Vec<(String, QueuedStart)>, StoreError> {
-        chosen_queue(&self.conn, board_id, rules)
+        chosen_queue(&self.conn, board_id, rules, self.is_copy)
     }
 
     /// [`Self::claim_start`] for an item that the queue chooses a Machine for. `false` as well if

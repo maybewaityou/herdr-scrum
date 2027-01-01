@@ -189,6 +189,7 @@ mod tests {
         "item_steps",
         "seen_agent",
         "shown_agent",
+        "shown_acceptance",
         "queued_start",
         "finalizer_test",
         // Checks, reviews and merges. The history says how they ended.

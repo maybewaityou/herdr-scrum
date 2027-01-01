@@ -329,8 +329,20 @@ impl CheckQueue {
     /// its turn or for the checkout directory of another run.
     pub fn before_acceptance(&self, config: &Config, item_id: i64) -> Option<u32> {
         let standing = *self.0.get(&Runner::Acceptance(item_id))?;
-        let limit = config.max_running_checks()?;
-        (standing.blocked || standing.ahead >= limit).then_some(standing.ahead)
+        waiting_ahead(standing, config)
+    }
+
+    /// The items whose acceptance waits for its turn, each with how many runs are before it.
+    pub fn acceptances_ahead(&self, config: &Config) -> Vec<(i64, u32)> {
+        self.0
+            .iter()
+            .filter_map(|(runner, standing)| {
+                let Runner::Acceptance(item_id) = *runner else {
+                    return None;
+                };
+                Some((item_id, waiting_ahead(*standing, config)?))
+            })
+            .collect()
     }
 
     /// Note in `rounds` how many runs are before each one that waits for its turn or its
@@ -351,6 +363,12 @@ impl CheckQueue {
     }
 }
 
+/// How many runs are before an acceptance that `standing` describes, if it waits.
+fn waiting_ahead(standing: Standing, config: &Config) -> Option<u32> {
+    let limit = config.max_running_checks()?;
+    (standing.blocked || standing.ahead >= limit).then_some(standing.ahead)
+}
+
 /// [`Store::current_check`] with its place in the Check Queue, and how many runs are before an
 /// acceptance of the item that waits there. The copy of a board has the place that a round has on
 /// its Main Machine, and the queue of this computer has nothing to do with it.
@@ -361,7 +379,8 @@ pub fn current_check(
 ) -> anyhow::Result<(Option<CheckRound>, Option<u32>)> {
     let mut round = store.current_check(item_id)?;
     if store.is_copy() {
-        return Ok((round, None));
+        let acceptance = store.shown_acceptance(item_id)?;
+        return Ok((round, acceptance));
     }
     let queue = CheckQueue::read(store, config)?;
     queue.note_in(&mut round);
@@ -520,6 +539,36 @@ mod tests {
         // Its turn has come, and it is just about to begin.
         drop(second);
         assert_eq!(look(), (true, None));
+    }
+
+    /// The copy has the place that the Main Machine has written down for an acceptance.
+    #[test]
+    fn a_copy_says_how_many_runs_are_before_an_acceptance() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (mut store, board, round) = store_with_a_round(temp.path());
+        let queue = directory(&store).expect("a directory");
+        let config: Config = toml::from_str("[dod]\nmax_running = 1\n").expect("config");
+        let other = take(&queue, 100);
+        let place = Place::take(&queue, Runner::Acceptance(round.item_id), None).expect("place");
+        crate::service::shown_agents::show(&mut store, &config, board.id).expect("show");
+        let copy = store.copy_of_board(board.id).expect("copy");
+        let copy = Store::open_copy(&copy.database).expect("copy");
+        let (_, ahead) = current_check(&copy, &Config::default(), round.item_id).expect("look");
+        assert_eq!(ahead, Some(1));
+        assert_eq!(
+            copy.shown_acceptances(board.id).expect("read"),
+            [(round.item_id, 1)].into()
+        );
+
+        // Once the run is over, no copy says it any more.
+        drop(place);
+        drop(other);
+        crate::service::shown_agents::show(&mut store, &config, board.id).expect("show");
+        let copy = store.copy_of_board(board.id).expect("copy");
+        let copy = Store::open_copy(&copy.database).expect("copy");
+        let (_, ahead) = current_check(&copy, &Config::default(), round.item_id).expect("look");
+        assert_eq!(ahead, None);
+        assert!(copy.shown_acceptances(board.id).expect("read").is_empty());
     }
 
     #[test]

@@ -377,7 +377,8 @@ fn focus_on_copy(
         }
         return Err(away(item, dispatch).into());
     }
-    // Nothing was dispatched: the ids in the copy are those of the Main Machine's Herdr.
+    // Nothing is dispatched any more. What is linked to the item is of the Main Machine, or of
+    // the one that has worked on it last.
     let seat = Seat {
         agent: item.agent_name.clone().or_else(|| item.pane_id.clone()),
         tab: item.tab_id.clone(),
@@ -386,14 +387,30 @@ fn focus_on_copy(
         is_before_start: false,
     };
     if !seat.is_empty() {
+        let machine = link_machine(store, item, &main_machine)?;
         return Err(Nowhere::AtMachine {
             key: item.key.clone(),
-            machine: main_machine,
+            machine,
             agent: seat.agent,
         }
         .into());
     }
     Err(nowhere(store, item, &seat)?.into())
+}
+
+/// The Machine that the agent of a link in a copy is on: the one that has worked on the item
+/// last, if its Dispatch is over, or else the one that the item is assigned to. The Main Machine
+/// if neither says another one.
+fn link_machine(store: &Store, item: &Item, main_machine: &str) -> Result<String, StoreError> {
+    if let Some(machine) = store.ended_dispatch(item)? {
+        return Ok(machine);
+    }
+    if item.pane_id.is_none()
+        && let Some(machine) = item.machine.clone()
+    {
+        return Ok(machine);
+    }
+    Ok(main_machine.to_string())
 }
 
 /// Focus on what is recorded in `store`, which is this computer's board.
@@ -554,7 +571,7 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::config::TEST_HERDR_BIN;
-    use crate::domain::dispatch::{DispatchEnd, NewDispatch, StartPayload};
+    use crate::domain::dispatch::{DispatchEnd, NewDispatch, StartPayload, StopReason};
     use crate::domain::{Incoming, ItemKind, Machine, NewItem};
     use crate::service::joined_boards::main_machine_link;
     use crate::store::{NewFinalize, NewJoin, NewReview};
@@ -1175,5 +1192,78 @@ esac
         let focused = focus(&mut pair).expect("focus");
         assert_eq!(focused.place, Place::Agent("new".to_string()));
         assert_eq!(fake.focused(), ["agent focus new"]);
+    }
+
+    /// A Dispatch that is over leaves the copy and the Main Machine saying the same.
+    #[test]
+    fn an_ended_dispatch_shows_the_same_on_the_copy_and_at_home() {
+        for case in ["done", "cancelled", "taken back"] {
+            let mut pair = Pair::new();
+            let key = ready_item(&mut pair.mac, pair.mac_board.id, "away");
+            let away = dispatch(&mut pair.mac, pair.mac_board.id, &key, "air");
+            pair.mac
+                .in_one_transaction(|handling| handling.agent_has_started(&away, "air-dev"))
+                .expect("started");
+            match case {
+                "done" => {
+                    for status in [Status::Review, Status::Done] {
+                        pair.mac
+                            .move_item(pair.mac_board.id, &key, status)
+                            .expect("move");
+                    }
+                }
+                "cancelled" => {
+                    pair.mac
+                        .move_item(pair.mac_board.id, &key, Status::Cancelled)
+                        .expect("move");
+                }
+                _ => {
+                    pair.mac
+                        .take_back(pair.mac_board.id, std::slice::from_ref(&key))
+                        .expect("take back");
+                }
+            }
+            let (mut copy, board) = pair.copy();
+            let (fake, herdr) = FakeHerdr::new(&[], &[], &[], "");
+            let copied = focus_item(&mut copy, &herdr, &board, &key, Some(pair.here()))
+                .expect_err("nowhere")
+                .to_string();
+            let home = focus_item(&mut pair.mac, &herdr, &pair.mac_board, &key, None)
+                .expect_err("nowhere")
+                .to_string();
+            assert_eq!(copied, home, "{case}");
+            assert_eq!(fake.focused(), [""; 0], "{case}");
+        }
+    }
+
+    /// The link that the Main Machine recorded belongs to the Machine that has worked on the
+    /// item, even if its Dispatch is over.
+    #[test]
+    fn an_ended_dispatch_names_the_machine_that_worked_on_the_item() {
+        let mut pair = Pair::new();
+        let key = ready_item(&mut pair.mac, pair.mac_board.id, "away");
+        let away = dispatch(&mut pair.mac, pair.mac_board.id, &key, "air");
+        pair.mac
+            .in_one_transaction(|handling| handling.agent_has_started(&away, "air-dev"))
+            .expect("started");
+        pair.mac
+            .in_one_transaction(|handling| {
+                handling.end_dispatch(&away.id, &DispatchEnd::Stopped(StopReason::Done))
+            })
+            .expect("end");
+        let (mut copy, board) = pair.copy();
+        let (fake, herdr) = FakeHerdr::new(&[], &[], &[], "");
+        let refused = nowhere(
+            focus_item(&mut copy, &herdr, &board, &key, Some(pair.here())).expect_err("nowhere"),
+        );
+        assert_eq!(
+            refused,
+            Nowhere::AtMachine {
+                key,
+                machine: "air".to_string(),
+                agent: Some("air-dev".to_string()),
+            }
+        );
+        assert_eq!(fake.focused(), [""; 0]);
     }
 }
