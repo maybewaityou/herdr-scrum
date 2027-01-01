@@ -389,6 +389,11 @@ pub struct Config {
     /// See [`misplaced_keys`]. Some are actions, because `start` and `review` are sections too.
     #[serde(skip)]
     pub misplaced_keys: HashSet<String>,
+    /// Whether [`Config::load`] could not read `config.toml` and fell back to the built-in
+    /// defaults. A Hub step then keeps the aliases, colours and queue that the copies have, see
+    /// [`crate::service::hub::check_in`].
+    #[serde(skip)]
+    pub settings_unreadable: bool,
     /// Definition of Done applied to every board unless overridden.
     pub dod: DodConfig,
     /// Definition of Ready applied to every board unless overridden.
@@ -1453,11 +1458,20 @@ impl Config {
     /// changes behaviour (for example `workspace_mode` becomes `shared` and the
     /// finalize gate disappears) without any signal to the user.
     pub fn load() -> Self {
-        match Self::try_load() {
+        Self::load_from_or_default(&plugin_config_dir().join("config.toml"))
+    }
+
+    /// [`Config::load`] for a file that is known: a file that cannot be read is reported, and
+    /// the built-in defaults stand in, marked in [`Config::settings_unreadable`].
+    fn load_from_or_default(path: &std::path::Path) -> Self {
+        match Self::load_from(path) {
             Ok(config) => config,
             Err(error) => {
                 warn_config_error(&error);
-                Config::default()
+                Config {
+                    settings_unreadable: true,
+                    ..Config::default()
+                }
             }
         }
     }
@@ -2307,6 +2321,27 @@ mod tests {
         std::fs::write(&path, "not = [valid").expect("write");
         let error = Config::load_from(&path).expect_err("must fail");
         assert!(error.to_string().contains("parse"), "{error}");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_marked_as_unreadable_defaults() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[machines.mini\nbroken = ").expect("write");
+        let fallback = Config::load_from_or_default(&path);
+        assert!(fallback.settings_unreadable);
+
+        std::fs::write(&path, "[machines.mini]\nalias = \"M4\"\n").expect("write");
+        let config = Config::load_from_or_default(&path);
+        assert!(!config.settings_unreadable);
+        assert_eq!(
+            config.machine_aliases().get("mini").map(String::as_str),
+            Some("M4")
+        );
+
+        // A missing file is no mistake: there are simply no settings.
+        let missing = Config::load_from_or_default(&dir.path().join("missing.toml"));
+        assert!(!missing.settings_unreadable);
     }
 
     #[test]

@@ -22,7 +22,8 @@ use super::transitions::apply_transition;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
     AgentStatus, AutoReview, ChosenAgent, EventKind, FinalizeState, Item, ItemChecks, ItemFinalize,
-    MergeAhead, ShownItem, Status, automatic_acceptance, event_note, review_settle_grace,
+    MergeAhead, SettlesIn, ShownItem, Status, automatic_acceptance, event_note,
+    review_settle_grace,
 };
 
 /// SQL condition: nothing else on the board of the round `m` is merged at the moment
@@ -863,7 +864,7 @@ impl Store {
         pane_id: &str,
         live: &[AgentStateUpdate],
         now: Timestamp,
-    ) -> Result<Option<SignedDuration>, StoreError> {
+    ) -> Result<Option<SettlesIn>, StoreError> {
         let rests = |finalize: &ItemFinalize| {
             find_finalizer(finalize, live).is_some_and(|agent| {
                 agent.pane_id.as_deref() == Some(pane_id) && agent.status.is_at_rest()
@@ -872,16 +873,34 @@ impl Store {
         // One that is still being started normally gets its brief long before the limit.
         let grace = review_settle_grace();
         let tests = AgentTests::load(&self.conn, board_id, now)?;
-        let longest = self
-            .pending_finalizes(board_id, Agents::Here(live))?
-            .iter()
-            .filter(|(_, finalize)| !finalize.has_stopped() && rests(finalize))
-            .filter_map(|(_, finalize)| {
-                let settles =
-                    settles_in(finalize, now).map(|wait| wait.max(SignedDuration::ZERO).min(grace));
-                settles.max(tests.of_merge(finalize).excuse_for(now))
-            })
-            .max();
+        let mut longest: Option<SettlesIn> = None;
+        for (_, finalize) in self.pending_finalizes(board_id, Agents::Here(live))? {
+            if finalize.has_stopped() || !rests(&finalize) {
+                continue;
+            }
+            let settles =
+                settles_in(&finalize, now).map(|wait| wait.max(SignedDuration::ZERO).min(grace));
+            let tests = tests.of_merge(&finalize);
+            let excuse = tests.excuse_for(now);
+            let wait = match tests {
+                ItemChecks::Running => excuse.map(|excuse| SettlesIn {
+                    checks_running: Some(settles.map_or(excuse, |it| it.max(excuse))),
+                    ..SettlesIn::default()
+                }),
+                ItemChecks::Ended(_) => settles.max(excuse).map(|wait| SettlesIn {
+                    checks_ended: Some(wait),
+                    ..SettlesIn::default()
+                }),
+                ItemChecks::None => settles.map(|wait| SettlesIn {
+                    settle: Some(wait),
+                    ..SettlesIn::default()
+                }),
+            };
+            let Some(wait) = wait else {
+                continue;
+            };
+            longest = Some(longest.map_or(wait, |it| it.joined(wait)));
+        }
         Ok(longest)
     }
 
@@ -1431,7 +1450,7 @@ mod tests {
             let wait = store
                 .finalizer_settles_in(board_id, pane, &live, Timestamp::now())
                 .unwrap();
-            wait.map(|wait| wait.as_secs())
+            wait.and_then(|wait| wait.wait()).map(|wait| wait.as_secs())
         };
         let stopped = first_store
             .record_stopped_finalizers(first_board.id, &finalizer("done"))
@@ -1492,7 +1511,11 @@ mod tests {
                 wait.expect("settle time")
             };
             age(&store, "briefed_at", 5);
-            assert!(wait(&store, "w20:p1").is_some_and(|wait| wait.is_positive()));
+            assert!(
+                wait(&store, "w20:p1")
+                    .and_then(|wait| wait.wait())
+                    .is_some_and(|wait| wait.is_positive())
+            );
             assert_eq!(wait(&store, "w9:p9"), None, "that one is not looked at");
 
             age(&store, "briefed_at", 60);
@@ -1533,7 +1556,10 @@ mod tests {
         let wait = store
             .finalizer_settles_in(board.id, "w20:p1", &live, after)
             .expect("settle time");
-        assert_eq!(wait, Some(SignedDuration::ZERO));
+        assert_eq!(
+            wait.and_then(|wait| wait.wait()),
+            Some(SignedDuration::ZERO)
+        );
 
         // That next look stops it, and afterwards there is nothing to wait for.
         let stopped = store

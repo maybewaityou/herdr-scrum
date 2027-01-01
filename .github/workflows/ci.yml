@@ -54,15 +54,12 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      # Cargo keeps each package's output under target/<profile>/build/<package>. Remove this
-      # repository's own package, its incremental data and the linked binary before
-      # actions/cache saves target after the job, so that only dependencies are cached.
+      # Remove this repository's own output before actions/cache saves target after the job, so
+      # that only dependencies are cached. scripts/ci-drop-own-output.sh covers both the layout
+      # of current Cargo and the older one of 1.89.
       - name: Remove this repository's output before caching
         if: always()
-        run: |
-          rm -rf target/*/build/herdr-scrum \
-            target/*/incremental \
-            target/*/herdr-scrum target/*/herdr-scrum.d
+        run: scripts/ci-drop-own-output.sh
 
   unit:
     name: Unit tests
@@ -101,10 +98,7 @@ jobs:
 
       - name: Remove this repository's output before caching
         if: always()
-        run: |
-          rm -rf target/*/build/herdr-scrum \
-            target/*/incremental \
-            target/*/herdr-scrum target/*/herdr-scrum.d
+        run: scripts/ci-drop-own-output.sh
 
   integration:
     name: Integration tests (${{ matrix.shard }}/3)
@@ -155,10 +149,7 @@ jobs:
 
       - name: Remove this repository's output before caching
         if: always()
-        run: |
-          rm -rf target/*/build/herdr-scrum \
-            target/*/incremental \
-            target/*/herdr-scrum target/*/herdr-scrum.d
+        run: scripts/ci-drop-own-output.sh
 
   release:
     name: Release build
@@ -197,10 +188,7 @@ jobs:
 
       - name: Remove this repository's output before caching
         if: always()
-        run: |
-          rm -rf target/*/build/herdr-scrum \
-            target/*/incremental \
-            target/*/herdr-scrum target/*/herdr-scrum.d
+        run: scripts/ci-drop-own-output.sh
 
   msrv:
     name: MSRV 1.89
@@ -239,7 +227,4 @@ jobs:
 
       - name: Remove this repository's output before caching
         if: always()
-        run: |
-          rm -rf target/*/build/herdr-scrum \
-            target/*/incremental \
-            target/*/herdr-scrum target/*/herdr-scrum.d
+        run: scripts/ci-drop-own-output.sh

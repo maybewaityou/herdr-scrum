@@ -14,6 +14,7 @@ use std::process::{Command, ExitStatus};
 
 use anyhow::{Context, anyhow};
 
+use super::after_checks;
 use super::auto_review::tab::Alive;
 use super::prepare_ahead;
 use crate::config::{AgentLanguage, Config};
@@ -38,10 +39,31 @@ fn begin(store: &Store, test: i64) -> anyhow::Result<Alive> {
     Ok(alive)
 }
 
-fn end(store: &Store, test: i64, alive: Alive) {
+fn end(
+    store: &Store,
+    board: &Board,
+    config: &Config,
+    item_id: Option<i64>,
+    test: i64,
+    alive: Alive,
+) {
     // If this fails, the next sync finds that nobody has the lock.
-    let _ = store.end_agent_test(test);
+    let ended = store.end_agent_test(test);
     drop(alive);
+    if ended.is_ok()
+        && let Some(item_id) = item_id
+    {
+        let _ = after_checks::checks_ended(store, board, config, item_id);
+    }
+}
+
+/// The item that the test belongs to, while it can be found.
+fn item_of(store: &Store, board: &Board, key: &str) -> Option<i64> {
+    store
+        .get_item(board.id, key)
+        .ok()
+        .flatten()
+        .map(|item| item.id)
 }
 
 /// Run a command to its end, with the input, the output and the directory of this process.
@@ -63,6 +85,7 @@ pub fn run(
     token: &str,
     command: &[String],
 ) -> anyhow::Result<ExitStatus> {
+    let item_id = item_of(store, board, key);
     let test = store.new_agent_test(board.id, tester, key, token)?;
     let alive = begin(store, test)?;
     if tester == Tester::Finalizer {
@@ -70,7 +93,7 @@ pub fn run(
         let _ = prepare_ahead::prepare_next(store, &Herdr::new(), board, config);
     }
     let status = execute(command);
-    end(store, test, alive);
+    end(store, board, config, item_id, test, alive);
     status
 }
 
@@ -82,17 +105,19 @@ pub fn run(
 /// stopped when it ends its turn, as it would without this.
 pub fn run_for_item(
     place: Option<(Store, Board)>,
+    config: &Config,
     key: &str,
     command: &[String],
 ) -> anyhow::Result<ExitStatus> {
     let begun = place.and_then(|(mut store, board)| {
+        let item_id = item_of(&store, &board, key);
         let test = store.new_item_test(board.id, key).ok()??;
         let alive = begin(&store, test).ok()?;
-        Some((store, test, alive))
+        Some((store, board, item_id, test, alive))
     });
     let status = execute(command);
-    if let Some((store, test, alive)) = begun {
-        end(&store, test, alive);
+    if let Some((store, board, item_id, test, alive)) = begun {
+        end(&store, &board, config, item_id, test, alive);
     }
     status
 }
@@ -114,12 +139,13 @@ pub(super) fn awaited_by_developers(
 
 /// End the tests whose process is gone. In the database they go on, and their agent would seem to
 /// wait for them.
-pub(super) fn end_abandoned(store: &Store, board: &Board) -> anyhow::Result<()> {
-    for test in store.open_agent_tests(board.id)? {
+pub(super) fn end_abandoned(store: &Store, board: &Board, config: &Config) -> anyhow::Result<()> {
+    for (test, item_id) in store.open_agent_tests_with_items(board.id)? {
         let lock = lock_name(test);
         if !Alive::is_held(store, &lock) {
             store.end_agent_test(test)?;
             Alive::forget(store, &lock);
+            let _ = after_checks::checks_ended(store, board, config, item_id);
         }
     }
     Ok(())

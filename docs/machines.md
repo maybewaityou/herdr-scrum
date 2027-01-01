@@ -266,7 +266,8 @@ aliases in the `config.toml` of the computer that shows it: those count for the 
 computer itself, and for its `hub status` and notifications. If the main machine has an older
 herdr-scrum whose copies have no aliases, the board shows the real names. If `config.toml` there
 cannot be read for a while, the copies keep the aliases and colours that they have and no new copy
-is sent because of it; once it can be read again, a change arrives with the next copy.
+is sent because of it, whether the background timer, the live connection or a command that does a
+Hub step; once it can be read again, a change arrives with the next copy.
 
 ### Machine colours
 
@@ -972,10 +973,10 @@ once](facilitator-and-notifications.md#notifications) why, if
 - `mini` cannot start the agent: the Herdr session is not open, the setup has failed, with the end
   of its output, or the start was interrupted, for example because the computer was switched off.
   An agent that was only half started is closed there. Nothing starts while an earlier agent of the
-  item is in another Herdr session there that does not answer; if the start was interrupted, the
-  steps keep trying to close it for ten minutes after the first failure, so that a busy computer
-  can answer, and then tell the main machine why the item did not start. An agent that is not
-  certain to have stopped is left as it is: close its pane yourself then;
+  item is in another Herdr session there that does not answer: the steps keep trying to close it
+  for ten minutes after the first failure, so that a busy computer can answer, and then tell the
+  main machine why the item did not start. An error that waiting will not mend is reported at once.
+  An agent that is not certain to have stopped is left as it is: close its pane yourself then;
 - the herdr-scrum at `mini` is too old for what it was sent. Update it there;
 - the hub refuses it, or the commits cannot be sent;
 - the hub has lost the commits before `mini` got them, which it only keeps for a limited time.

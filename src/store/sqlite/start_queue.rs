@@ -657,8 +657,8 @@ impl Store {
         Ok(failed)
     }
 
-    /// Take down that stopping the earlier agents of the interrupted start `id` failed just now,
-    /// and return since when it has been failing: the time of the first failure is kept.
+    /// Take down that stopping the earlier agents of the start `id` failed just now, and return
+    /// since when it has been failing: the time of the first failure is kept.
     pub fn stop_failed_since(&mut self, id: i64) -> Result<Option<String>, StoreError> {
         let tx = self.write_tx()?;
         let now = now_rfc3339();
