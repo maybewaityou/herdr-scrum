@@ -94,9 +94,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
   has the recorded agent session, so a renamed agent, one in another tab, and one whose session
   Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
   nothing and says why, and `item rework` starts a new agent and says why.
-- A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
-  behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
-  that was cut.
+- A card in a very narrow column, as in a window of 40 cells or at 80 with Cancelled and Archived
+  shown, says whether it is marked. Where its marks have no room behind the key, the first of `✓`,
+  `⛓` and `◎` goes into the free cell before it, as in `▸✓S-372`. The key stays whole and at its
+  place. Until now it ended in `…`, which looked like a longer key that was cut.
+- Two columns no longer have the same title in a narrow window. Ready and Review could both be `Re…`,
+  and Cancelled and Archived both `已…` in Chinese. Where the beginning of the status is not enough,
+  the title has a short name, such as `Rdy (5)` and `Rev (4)`.
+  [More](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#what-a-narrow-column-shortens).
 
 ## [0.5.0] - 2027-01-01
 
