@@ -42,6 +42,7 @@ mod focus;
 mod focus_elsewhere;
 mod follow_ups;
 mod gone_worktree;
+mod herdr_restart;
 mod hub;
 mod import_export;
 mod increment;

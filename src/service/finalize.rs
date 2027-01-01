@@ -22,6 +22,7 @@ use crate::service::board_pane::{close_tab, close_workspace};
 use crate::service::boot::{Boot, close_waiting, is_waiting};
 use crate::service::dod::{PassedChecks, changes};
 use crate::service::earlier_work;
+use crate::service::herdr_runs::recognize_link;
 use crate::service::leftovers::Leftovers;
 use crate::service::merge_queue;
 use crate::service::moves::tell_its_machine;
@@ -572,6 +573,7 @@ fn start_finalizer(
             store.abandon_finalize(round.id, &note)
         };
     };
+    let item = &recognize_link(store, herdr, item).inspect_err(|error| give_up(store, error))?;
     close_waiting(herdr, board, item);
     // A test command run without a path has to test the item's checkout.
     let worktree_path = target.worktree_path();

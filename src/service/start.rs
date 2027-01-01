@@ -32,6 +32,7 @@ use super::dod::{PassedChecks, head};
 use super::earlier_work::EarlierWork;
 use super::finalize::own_command;
 use super::finish_steps::{Finish, FinishSteps};
+use super::herdr_runs::recognize_link;
 use super::moves::guard_blockers;
 use super::prepare::{PreparationStep, Prepared, prepare};
 use super::quota;
@@ -476,6 +477,11 @@ fn launch(
     report: &mut dyn FnMut(PreparationStep),
 ) -> anyhow::Result<StartOutcome> {
     guard_launch(store, board, item, occasion, options.force)?;
+    let herdr = Herdr::new();
+    let item = &match options.dry_run {
+        true => item.clone(),
+        false => recognize_link(store, &herdr, item)?,
+    };
     let rework = occasion.rework();
     let requested = match occasion {
         Occasion::Rework(_) => mode_of_the_work(store, board, item, options.workspace_mode),
@@ -557,7 +563,6 @@ fn launch(
         }),
     ]);
     let setup = branch.as_ref().and(options.setup.command.clone());
-    let herdr = Herdr::new();
 
     if options.dry_run {
         let known_worktree = branch
@@ -1133,6 +1138,11 @@ pub fn request_review(
         }
         .into());
     }
+    let herdr = Herdr::new();
+    let item = &match options.dry_run {
+        true => item.clone(),
+        false => recognize_link(store, &herdr, item)?,
+    };
 
     let Launch {
         repo_root,
@@ -1153,7 +1163,6 @@ pub fn request_review(
     let base_branch = branch.as_deref().and_then(|branch| {
         started_base_branch(repo, item, branch, options.base_branch.as_deref()).ok()
     });
-    let herdr = Herdr::new();
     // Whoever has not chosen the agent has to know that it is not the one of the settings.
     let fallback = |reviewer: &str| {
         let shortage = options.instead_of.as_ref()?;
@@ -2542,7 +2551,12 @@ pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<Str
 }
 
 pub(super) fn item_label(item: &Item) -> String {
-    let mut label = format!("[{}] {}", item.key, item.title);
+    label_of(&item.key, &item.title)
+}
+
+/// What the board calls the tab and the workspace of an item.
+pub(super) fn label_of(key: &str, title: &str) -> String {
+    let mut label = format!("[{key}] {title}");
     if label.chars().count() > 80 {
         label = label.chars().take(77).collect::<String>() + "...";
     }

@@ -5,12 +5,14 @@ use rusqlite::{OptionalExtension, params};
 
 use super::agents::{LINK_SERVER, in_session, round_server, this_server};
 use super::error::StoreError;
+use super::herdr_runs::original_id;
 use super::{Store, parse_rfc3339};
 use crate::domain::{EventKind, Item};
 
 /// The pane of an agent, as it is on record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentPane {
+    /// What its programs know it as, also if the board takes the id for somebody else's by now.
     pub id: String,
     /// The agent was in it at this time. Herdr can have given the id to another pane since.
     pub seen_at: Timestamp,
@@ -51,7 +53,7 @@ impl Store {
             return Ok(None);
         };
         Ok(Some(AgentPane {
-            id,
+            id: original_id(&id).to_string(),
             seen_at,
             since: (kind != EventKind::Started.as_str()).then_some(seen_at),
         }))
@@ -143,6 +145,11 @@ impl AgentPane {
     /// That of a round, which was opened for its agent. Without a time, the agent is there now.
     pub fn of_round(id: String, seen_at: Option<&str>) -> Self {
         let seen_at = seen_at.and_then(parse_rfc3339);
+        // Somebody else's would count as the agent's.
+        let id = match seen_at {
+            Some(_) => original_id(&id).to_string(),
+            None => id,
+        };
         Self {
             id,
             seen_at: seen_at.unwrap_or_else(Timestamp::now),

@@ -33,6 +33,7 @@ mod focus_requests;
 mod follow_ups;
 mod goals;
 mod hand_over;
+mod herdr_runs;
 mod hub;
 mod items;
 mod joined_boards;
@@ -90,6 +91,9 @@ pub use self::error::StoreError;
 pub use self::finalize::NewFinalize;
 pub use self::focus_requests::FocusedDispatch;
 pub use self::hand_over::{HandOver, NotThere, WentOn, WorkGoesOn};
+pub use self::herdr_runs::{
+    HerdrRun, IdOf, RecordedId, SeenAgent, SeenWorkspace, SeenWorkspaces, workspace_of,
+};
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
 pub use self::joined_boards::NewJoin;
 pub use self::leftovers::AgentPane;

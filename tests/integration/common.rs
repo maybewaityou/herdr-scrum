@@ -719,6 +719,11 @@ pub fn list_agents(log: &Path, agents: &[(&str, &str, &str)]) {
             })
         })
         .collect();
+    list_agents_as(log, agents);
+}
+
+/// The same with all that Herdr says about each agent.
+pub fn list_agents_as(log: &Path, agents: Vec<Value>) {
     let list = serde_json::json!({ "result": { "agents": agents }});
     let state = PathBuf::from(format!("{}.state", log.display()));
     fs::create_dir_all(&state).expect("fake herdr state dir");

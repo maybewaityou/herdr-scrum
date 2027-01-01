@@ -3,6 +3,7 @@
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -112,6 +113,21 @@ impl Herdr {
     pub fn socket(&self) -> PathBuf {
         let own = || config::socket_path();
         self.session.as_ref().map_or_else(own, PathBuf::from)
+    }
+
+    /// What tells the run of the server that this asks from the ones before and after it. `None`
+    /// if it cannot be seen from here.
+    ///
+    /// Every server makes its socket anew, also one that gets the panes of the one before it, as
+    /// during an update. Herdr itself has nothing that says when it has started.
+    pub fn run(&self) -> Option<String> {
+        // Unit tests may run inside Herdr, whose socket has nothing to do with them.
+        if cfg!(test) && self.session.is_none() {
+            return None;
+        }
+        let socket = std::fs::metadata(self.socket()).ok()?;
+        let (inode, secs, nanos) = (socket.ino(), socket.mtime(), socket.mtime_nsec());
+        Some(format!("{inode}:{secs}.{nanos:09}"))
     }
 
     pub(super) fn bin(&self) -> &str {

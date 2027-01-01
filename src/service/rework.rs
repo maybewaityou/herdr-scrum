@@ -24,6 +24,7 @@ use super::completion::report_instructions;
 use super::dod::work_commit;
 use super::finalize::own_command;
 use super::finish_steps::FinishSteps;
+use super::herdr_runs::recognize_link;
 use super::moves::{
     MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
 };
@@ -87,7 +88,7 @@ pub(super) fn guard_rework(
 /// An agent that is Waiting for Approval cannot take a message, and a second
 /// agent next to it would work on the same files. Only a human can answer it.
 pub fn rework_recipient(
-    store: &Store,
+    store: &mut Store,
     board: &Board,
     config: &Config,
     item: &Item,
@@ -104,20 +105,21 @@ pub fn rework_recipient(
             Recipient::Elsewhere(machine)
         });
     }
-    let new = || guard_assignment(store, item).map(|()| Recipient::New);
+    let new = |store: &Store| guard_assignment(store, item).map(|()| Recipient::New);
     if item.pane_id.is_none() && item.agent_name.is_none() {
-        return new();
+        return new(store);
     }
     // Here, its pane is somebody else's. The human takes the item to this session.
     if !store.is_in_this_session(item.id)? {
-        return new();
+        return new(store);
     }
 
-    let running = Herdr::new()
-        .agents()
-        .with_context(|| Refusal::AgentUnknown {
-            key: item.key.clone(),
-        })?;
+    let herdr = Herdr::new();
+    let unknown = || Refusal::AgentUnknown {
+        key: item.key.clone(),
+    };
+    let item = &recognize_link(store, &herdr, item).with_context(unknown)?;
+    let running = herdr.agents().with_context(unknown)?;
     // The pane is the better match: an agent can be renamed.
     let in_pane =
         |agent: &&crate::herdr::Agent| item.pane_id.is_some() && agent.pane_id == item.pane_id;
@@ -125,10 +127,10 @@ pub fn rework_recipient(
         |agent: &&crate::herdr::Agent| item.agent_name.is_some() && agent.name == item.agent_name;
     let agents = &running.agents;
     let Some(agent) = agents.iter().find(in_pane).or(agents.iter().find(by_name)) else {
-        return new();
+        return new(store);
     };
     let Some(target) = agent.name.clone().or_else(|| agent.pane_id.clone()) else {
-        return new();
+        return new(store);
     };
     if agent.status() == AgentStatus::Blocked {
         return Err(waiting_for_approval(item, target).into());
@@ -173,6 +175,10 @@ pub fn rework_item(
     };
 
     let recipient = rework_recipient(store, board, config, &before, options.force)?;
+    // That may have found out that its link leads to somebody else by now.
+    let before = store
+        .get_item(board.id, key)?
+        .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
     match rework.by {
         ReworkBy::Human => store.take_over_item(before.id)?,
         // They may have begun to deal with it in the meantime.
