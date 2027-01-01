@@ -163,11 +163,7 @@ fn long_preview(text: &str) -> String {
 
     let lines = text.lines().count();
     let first = text.lines().next().unwrap_or("");
-    let mut preview = if first.chars().count() > 46 {
-        format!("{}…", first.chars().take(45).collect::<String>())
-    } else {
-        first.to_string()
-    };
+    let mut preview = fit_line(Line::from(first.to_string()), 46).to_string();
     if lines > 1 {
         preview.push_str(&fill("  ({} lines)", &[lines.to_string()]));
     }
@@ -1369,6 +1365,26 @@ mod tests {
                 );
             }
         }
+        TEST_LOCALE.set(None);
+    }
+    #[test]
+    fn a_preview_is_cut_by_columns_not_by_characters() {
+        TEST_LOCALE.set(Some(Locale::En));
+        let long = "重试".repeat(20);
+        let preview = super::long_preview(&long);
+        assert!(preview.ends_with('…'), "{preview}");
+        let width = ratatui::text::Span::raw(preview.as_str()).width();
+        assert!(width <= 46, "{width}: {preview}");
+
+        let short = "重试一次失败后显示原因";
+        assert_eq!(super::long_preview(short), short);
+
+        let ascii = "a".repeat(46);
+        assert_eq!(super::long_preview(&ascii), ascii);
+        assert!(super::long_preview(&"a".repeat(47)).ends_with('…'));
+
+        let multi = format!("{long}\nsecond");
+        assert!(super::long_preview(&multi).ends_with("(2 lines)"));
         TEST_LOCALE.set(None);
     }
 }
