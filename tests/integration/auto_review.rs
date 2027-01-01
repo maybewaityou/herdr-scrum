@@ -730,3 +730,54 @@ fn doctor_names_the_boards_without_dod_checks() {
         "{stdout}"
     );
 }
+
+#[test]
+fn doctor_names_only_real_boards_when_a_board_override_turns_automatic_review_on() {
+    let board = Board::new(
+        "[boards.demo.review]\nauto = true\n\
+         [boards.other.review]\nauto = true\n\
+         [boards.third.review]\nauto = true\n",
+    );
+    for name in ["other", "third"] {
+        let repo = board.temp.path().join(name);
+        fs::create_dir_all(&repo).expect("repo dir");
+        git_init(&repo);
+        let mut command = board.command(&["item", "new", "second"]);
+        command.current_dir(&repo);
+        succeeded(command.output().expect("run herdr-scrum"));
+    }
+    let reviews = || {
+        let output = board.ok(&["doctor"]);
+        let lines = output.lines().filter(|line| line.contains("review]"));
+        lines.map(str::to_string).collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(
+        reviews(),
+        "[boards.demo.review]: OK (auto = true, max_rework = 2, \
+         no DoD checks to run before the Reviewer)\n\
+         [boards.other.review]: OK (auto = true, max_rework = 2, \
+         no DoD checks to run before the Reviewer)\n\
+         [boards.third.review]: OK (auto = true, max_rework = 2, \
+         no DoD checks to run before the Reviewer)"
+    );
+
+    // An archived board does not count, also when its own section turns it on.
+    board.ok(&["boards", "archive", "other"]);
+    // Nor does a board joined from another Machine.
+    Connection::open(board.temp.path().join("state/scrum.db"))
+        .expect("open database")
+        .execute(
+            "INSERT INTO joined_board (board_id, hub_board_id, slug, main_machine_id, \
+             main_machine, is_new) \
+             SELECT id, 'hub-third', slug, 'main-1', 'mac', 0 FROM board WHERE slug = 'third'",
+            [],
+        )
+        .expect("join");
+    assert_eq!(
+        reviews(),
+        "[boards.demo.review]: OK (auto = true, max_rework = 2, \
+         no DoD checks to run before the Reviewer)\n\
+         [boards.other.review]: OK (auto = true, max_rework = 2)\n\
+         [boards.third.review]: OK (auto = true, max_rework = 2)"
+    );
+}

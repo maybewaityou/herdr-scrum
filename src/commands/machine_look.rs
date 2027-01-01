@@ -26,7 +26,11 @@ pub fn run(args: HubMachineArgs, board: Option<&str>) -> anyhow::Result<()> {
         && change_look(&store, board.as_ref(), &path, &args.name, &change)?;
 
     let config = Config::load_from(&path)?;
-    guard_known(&store, &config, &args.name)?;
+    // A change already checked the name before writing; clearing its last setting can remove
+    // the only place the name was known from the file.
+    if change == LookChange::default() {
+        guard_known(&store, &config, &args.name)?;
+    }
     let decided = decided_elsewhere(&store, board.as_ref())?;
     let (alias, color) = match &decided {
         Some(joined) => look_in_copy(&store, joined, &args.name)?,
