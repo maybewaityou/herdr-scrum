@@ -1,4 +1,4 @@
-//! v78 (M20) records from which run of a Herdr server the ids on record are, and what it showed
+//! v79 (M20) records from which run of a Herdr server the ids on record are, and what it showed
 //! under them, so that the board does not take a workspace or an agent for that of an item because
 //! Herdr has used an id again.
 //!

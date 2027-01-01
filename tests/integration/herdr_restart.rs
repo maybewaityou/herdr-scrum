@@ -176,7 +176,7 @@ impl Herdr {
     fn forget_the_run(&self) {
         let database = self.desk.0.temp.path().join("state/scrum.db");
         let database = rusqlite::Connection::open(database).expect("open");
-        let older = "DROP TABLE herdr_run; PRAGMA user_version = 77;";
+        let older = "DROP TABLE herdr_run; PRAGMA user_version = 78;";
         database.execute_batch(older).expect("the older version");
     }
 }
