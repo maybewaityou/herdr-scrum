@@ -23,7 +23,6 @@ use serde_json::Value;
 mod signals;
 #[path = "../../src/test_script.rs"]
 mod test_script;
-pub use signals::restore_default_handlers;
 pub use test_script::{for_at_most, while_test_runs, write_script};
 
 const FAKE_HERDR: &str = r#"#!/bin/sh
@@ -735,7 +734,7 @@ pub fn add_pane(log: &Path, pane: &str, tab: &str, tokens: &str) {
 pub fn start(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     command.env("FAKE_HERDR_TEST_PID", process::id().to_string());
-    test_signals::restore_default_handlers(&mut command);
+    signals::restore_default_handlers(&mut command);
     command
 }
 
