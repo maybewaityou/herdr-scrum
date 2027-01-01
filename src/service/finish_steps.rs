@@ -4,6 +4,8 @@
 use crate::config::{AgentLanguage, WorkspaceMode};
 use crate::domain::DodItem;
 
+use super::finalize::shell_word;
+
 /// What the steps depend on.
 pub(super) struct Finish<'a> {
     pub mode: WorkspaceMode,
@@ -108,6 +110,7 @@ const FEW_TESTS_ZH: &str = "\
 - 改的过程中只运行和改动有关的测试。完成定义的全部校验留到最后一起运行一次。\n";
 
 fn merge_step(base: &str, zh: bool) -> String {
+    let base = shell_word(base);
     if zh {
         format!(
             "\
@@ -160,6 +163,7 @@ Once they have passed, do not merge and check again, even if `{base}` has new co
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::service::bundle::tests::{branches, shell};
 
     /// Checks what an agent is told in its brief or after a Rework: nothing of this twice, and
     /// what belongs to `item check` only if it is to run that.
@@ -330,6 +334,32 @@ pub(super) mod tests {
                     is_merged_first: false,
                 };
                 assert!(steps(&finish, language).is_empty(), "{mode:?}");
+            }
+        }
+    }
+
+    /// A branch name that the shell would split or expand still reaches Git as one word.
+    #[test]
+    fn a_base_branch_with_shell_characters_is_quoted_when_it_is_merged() {
+        const SPECIAL: [&str; 4] = ["fix\"x", "a$b", "a;b", "it's"];
+        let dod = [entry(Some("cargo test"))];
+        for base in SPECIAL {
+            let (_dir, repo) = branches(&[base]);
+            for language in &LANGUAGES {
+                let finish = Finish {
+                    mode: WorkspaceMode::Worktree,
+                    dod: &dod,
+                    merged_into: Some(base),
+                    is_merged_first: false,
+                };
+                let text = steps(&finish, language).concat();
+                let command = text
+                    .split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .find(|part| part.starts_with("git merge "))
+                    .unwrap_or_else(|| panic!("no merge command in {text}"));
+                shell(&repo, command);
             }
         }
     }
