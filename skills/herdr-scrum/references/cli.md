@@ -484,6 +484,10 @@ machine](#start-on-another-machine).
 - `item new ... --machine mini` and `item edit KEY --machine mini` assign it, and
   `item edit KEY --clear-machine` cancels that. A name has 1 to 32 lowercase letters, digits
   or hyphens; any other is refused.
+- `[machines.NAME] alias = "M6 主机"` changes only how the board and notifications show the
+  machine; `hub status` writes `NAME (alias)`. Commands, `--machine`, settings keys, `machine`
+  in JSON, history and briefs keep `NAME` and accept no alias. When the user names a machine by
+  its alias, use its real `name` in commands.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
@@ -1749,9 +1753,11 @@ and returns:
 
 - `url`, `machine` (the name of this computer) and `can_invite` (whether it is the first
   machine, which alone can use `invite` and `revoke`).
-- `machines`: `name`, `this_computer`, `platform`, `program_version`, `last_seen_at`,
-  `state` (`online`, `offline`, `never_connected`, or `unknown` while the hub does not answer),
-  what [`[machines]`](#machines) in the `config.toml` of this computer says, which is `priority`
+- `machines`: `name`, `alias` (what the board shows for the machine, or `null`; only for
+  display, commands and JSON keep `name`), `this_computer`, `platform`, `program_version`,
+  `last_seen_at`, `state` (`online`, `offline`, `never_connected`, or `unknown` while the hub
+  does not answer), what [`[machines]`](#machines) in the `config.toml` of this computer says,
+  which is `priority`
   (1 to 5), `assign` (`false` if the machine gets no new items), `max_difficulty` (the hardest
   that it takes, `null` for all) and `hand_over_after_mins` (or `null`), `away` (`null`, or since
   when the user has [sent it away](#machines) as `since`, with `keep` if it finishes what it has),
@@ -1915,6 +1921,7 @@ mini = 2                  # instead of in_progress, on this machine
 priority = 5              # 1 (first) to 5 (last), 3 by default
 max_difficulty = "medium" # the hardest items that it takes: easy | medium | hard; all by default
 assign = false            # this machine gets no new items
+# alias = "VPS 主机"      # only what the board shows; commands still use vps
 
 [backup]
 dir = "/path/to/backups"

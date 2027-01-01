@@ -13,7 +13,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState};
 
-use crate::domain::ReviewState;
+use crate::domain::{Message, ReviewState};
 use crate::service::PreparationStep;
 use crate::tui::app::{BoardView, Modal, PendingOperation, Target};
 
@@ -66,10 +66,26 @@ pub use self::i18n::in_chinese;
 pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};
 pub use self::joined::joined_label;
 pub use self::marks::difficulty_label;
-pub use self::refusal::explain;
+pub use self::refusal::{explain_elsewhere, explain_in};
 pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};
 pub use self::theme::set_theme;
+
+/// A service message in the language of the board, with the aliases of the Machines.
+pub fn translate_in(view: &BoardView, message: &Message) -> String {
+    self::i18n::translate_with(message, &|name| {
+        let shown = view.display_name(name);
+        (shown != name).then(|| shown.to_string())
+    })
+}
+
+/// [`translate_in`] with the real name in parentheses, for the details.
+pub(super) fn translate_in_full(view: &BoardView, message: &Message) -> String {
+    self::i18n::translate_with(message, &|name| {
+        let shown = view.display_name(name);
+        (shown != name).then(|| format!("{shown} ({name})"))
+    })
+}
 
 use self::board::{board_layout, draw_columns, draw_header, first_to_fit};
 use self::boards::{draw_boards, draw_deleted};
@@ -261,7 +277,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::Standup => {
             if let Some(standup) = &view.standup {
-                return draw_standup(frame, standup, area);
+                return draw_standup(frame, view, standup, area);
             }
         }
         Modal::SprintReview => {
@@ -296,7 +312,7 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         }
         Modal::Swimlane => {
             if let Some(swimlane) = &view.swimlane {
-                draw_swimlane(frame, swimlane, area);
+                draw_swimlane(frame, view, swimlane, area);
             }
         }
         Modal::PendingDone => {
@@ -312,17 +328,17 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
                     open_checks: item.and_then(|item| view.open_checks(item.id)),
                     uncheckable: view.done_uncheckable.as_deref(),
                 };
-                return draw_done_modal(frame, key, &evidence, &view.done_scroll, area);
+                return draw_done_modal(frame, view, key, &evidence, &view.done_scroll, area);
             }
         }
         Modal::TakeBack => {
             if let Some(dialog) = &view.take_back {
-                draw_take_back(frame, dialog, area);
+                draw_take_back(frame, view, dialog, area);
             }
         }
         Modal::Away => {
             if let Some(dialog) = &view.away {
-                return draw_away(frame, dialog, area);
+                return draw_away(frame, view, dialog, area);
             }
         }
         Modal::Round => {

@@ -532,5 +532,6 @@ fn is_over_soon(error: &anyhow::Error) -> bool {
 fn tell(config: &Config, board: &Board, text: &str) {
     // `hub status` and `item show` have it as well.
     let title = notification_title(Some(&board.name));
-    let _ = notify(&config.notifications, &title, text);
+    let text = super::notify::with_aliases(text, config);
+    let _ = notify(&config.notifications, &title, &text);
 }
