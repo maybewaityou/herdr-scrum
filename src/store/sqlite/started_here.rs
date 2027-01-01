@@ -139,6 +139,7 @@ mod tests {
         pane_id: "w1:p1",
         agent_name: "dev",
         kind: "claude",
+        agent_session: None,
     };
 
     const CLAUDE: NewQueuedStart<'static> = NewQueuedStart {

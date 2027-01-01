@@ -140,6 +140,13 @@ const LINK_KIND: &str = "(SELECT json_extract(e.payload_json, '$.agent_kind')
                           WHERE e.item_id = i.id AND e.kind IN ('created', 'started', 'linked')
                           ORDER BY e.id DESC LIMIT 1)";
 
+/// SQL: the session that the agent of the link of the item `i` calls its own, if the link
+/// recorded one.
+const LINK_SESSION: &str = "(SELECT json_extract(e.payload_json, '$.agent_session')
+                             FROM item_event e
+                             WHERE e.item_id = i.id AND e.kind IN ('created', 'started', 'linked')
+                             ORDER BY e.id DESC LIMIT 1)";
+
 /// SQL condition: what is in Review is the work of the agent that `LINK_KIND` is about, even
 /// if the item `i` has no link any more. A new agent for a Rework that could not start leaves
 /// it like that. An agent from before the item was accepted, or back in Ready, is of an
@@ -211,8 +218,9 @@ pub(super) fn waiting_for_tests(
     conn: &Connection,
     board_id: i64,
     updates: &[AgentStateUpdate],
+    limit: SignedDuration,
 ) -> Result<Vec<(i64, i64)>, StoreError> {
-    let mut tests = running_item_tests(conn, board_id, Timestamp::now())?;
+    let mut tests = running_item_tests(conn, board_id, Timestamp::now(), limit)?;
     if tests.is_empty() {
         return Ok(tests);
     }
@@ -571,6 +579,7 @@ impl Store {
             pane_id,
             agent_name,
             kind: "claude",
+            agent_session: None,
         };
         self.start_item(board_id, key, agent)
     }
@@ -601,6 +610,7 @@ impl Store {
             pane_id,
             agent_name,
             kind,
+            agent_session,
         } = agent;
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
@@ -635,6 +645,7 @@ impl Store {
                 EventPayload::AgentLink(AgentLinkPayload {
                     herdr_socket: this_server(),
                     agent_kind: Some(kind.to_string()),
+                    agent_session: agent_session.map(str::to_string),
                 })
                 .to_json_for(EventKind::Started)
             ],
@@ -647,8 +658,59 @@ impl Store {
             .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))
     }
 
+    /// The session that the agent of the link of an item calls its own, if the link recorded
+    /// one.
+    pub fn linked_agent_session(&self, item_id: i64) -> Result<Option<String>, StoreError> {
+        let query = format!("SELECT {LINK_SESSION} FROM item i WHERE i.id = ?1");
+        Ok(self.conn.query_row(&query, [item_id], |row| row.get(0))?)
+    }
+
+    /// Take down the session of the agents that run in the panes of linked items, for links
+    /// that have none on record yet. `agents` pairs each pane with the session of the agent in
+    /// it. What is already on record stays: it is what tells the agent of the item from another
+    /// one that takes its pane or name later.
+    pub fn record_linked_agent_sessions(
+        &mut self,
+        socket: &str,
+        agents: &[(String, String)],
+    ) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        let here = on_this_server();
+        let find = format!(
+            "SELECT e.id, e.kind, e.payload_json
+             FROM item_event e JOIN item i ON i.id = e.item_id
+             WHERE i.pane_id = ?1 AND e.kind IN ('created', 'started', 'linked')
+               AND e.payload_json IS NOT NULL
+               AND json_extract(e.payload_json, '$.agent_session') IS NULL
+               AND {here}
+             ORDER BY e.id DESC LIMIT 1"
+        );
+        for (pane, session) in agents {
+            let found: Option<(i64, String, String)> = tx
+                .query_row(&find, params![pane, socket], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .optional()?;
+            let Some((id, kind, payload)) = found else {
+                continue;
+            };
+            let Some(kind) = EventKind::parse(&kind) else {
+                continue;
+            };
+            let mut payload: AgentLinkPayload = serde_json::from_str(&payload)?;
+            payload.agent_session = Some(session.clone());
+            tx.execute(
+                "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
+                params![EventPayload::AgentLink(payload).to_json_for(kind), id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Link an item to what is in this Herdr session. What is not given stays as it
     /// is, unless the item was linked in another session.
+    #[cfg(test)]
     pub fn link_item(
         &mut self,
         board_id: i64,
@@ -657,6 +719,30 @@ impl Store {
         pane_id: Option<&str>,
         tab_id: Option<&str>,
         agent_name: Option<&str>,
+    ) -> Result<Item, StoreError> {
+        self.link_item_with_session(
+            board_id,
+            key,
+            workspace_id,
+            pane_id,
+            tab_id,
+            agent_name,
+            None,
+        )
+    }
+
+    /// The same as [`Self::link_item`], with what the agent calls its session, as Herdr said
+    /// it. Without one, the session of the same agent stays on record.
+    #[allow(clippy::too_many_arguments)]
+    pub fn link_item_with_session(
+        &mut self,
+        board_id: i64,
+        key: &str,
+        workspace_id: Option<&str>,
+        pane_id: Option<&str>,
+        tab_id: Option<&str>,
+        agent_name: Option<&str>,
+        agent_session: Option<&str>,
     ) -> Result<Item, StoreError> {
         let tx = self.write_tx()?;
         let item = query_item(&tx, board_id, key)?
@@ -692,6 +778,15 @@ impl Store {
         let keeps_agent = forgotten == 0
             && is_same(pane_id, &item.pane_id)
             && is_same(agent_name, &item.agent_name);
+        let session: Option<String> = match agent_session {
+            Some(session) => Some(session.to_string()),
+            None if keeps_agent => tx.query_row(
+                &format!("SELECT {LINK_SESSION} FROM item i WHERE i.id = ?1"),
+                [item.id],
+                |row| row.get(0),
+            )?,
+            None => None,
+        };
         let kind: Option<String> = match keeps_agent {
             true => tx.query_row(
                 &format!("SELECT {LINK_KIND} FROM item i WHERE i.id = ?1"),
@@ -713,6 +808,7 @@ impl Store {
                 EventPayload::AgentLink(AgentLinkPayload {
                     herdr_socket: this_server(),
                     agent_kind: kind,
+                    agent_session: session,
                 })
                 .to_json_for(EventKind::Linked)
             ],
@@ -830,18 +926,25 @@ impl Store {
         board_id: i64,
         updates: &[AgentStateUpdate],
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_at(board_id, updates, Timestamp::now())
+        self.apply_agent_states_at(
+            board_id,
+            updates,
+            Timestamp::now(),
+            crate::domain::DEFAULT_TEST_LIMIT,
+        )
     }
 
-    /// The same, with what the agents mean judged as of `now`. The event hook passes the same
-    /// moment to [`Self::agent_settles_in`], so that a stop it has to wait for is not missed.
+    /// The same, with what the agents mean judged as of `now`, and `limit` how long a test of an
+    /// agent counts. The event hook passes the same moment to [`Self::agent_settles_in`], so that a
+    /// stop it has to wait for is not missed.
     pub fn apply_agent_states_at(
         &mut self,
         board_id: i64,
         updates: &[AgentStateUpdate],
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_where(board_id, Agents::Here(updates), |_| true, now)
+        self.apply_agent_states_where(board_id, Agents::Here(updates), |_| true, now, limit)
     }
 
     /// The same for the items whose agents were in the Herdr session `socket`, which is
@@ -850,8 +953,15 @@ impl Store {
         &mut self,
         board_id: i64,
         socket: &str,
+        limit: SignedDuration,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
-        self.apply_agent_states_where(board_id, Agents::Gone(socket), |_| true, Timestamp::now())
+        self.apply_agent_states_where(
+            board_id,
+            Agents::Gone(socket),
+            |_| true,
+            Timestamp::now(),
+            limit,
+        )
     }
 
     /// Like `apply_agent_states`, but only for those of the items `keys` that
@@ -861,12 +971,14 @@ impl Store {
         board_id: i64,
         keys: &[&str],
         updates: &[AgentStateUpdate],
+        limit: SignedDuration,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
         self.apply_agent_states_where(
             board_id,
             Agents::Here(updates),
             |item| item.awaiting_agent_work && keys.contains(&item.key.as_str()),
             Timestamp::now(),
+            limit,
         )
     }
 
@@ -876,9 +988,10 @@ impl Store {
         agents: Agents<'_>,
         included: impl Fn(&Item) -> bool,
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<Vec<AgentSyncChange>, StoreError> {
         let tx = self.write_tx()?;
-        let checks = developer_tests(&tx, board_id, now)?;
+        let checks = developer_tests(&tx, board_id, now, limit)?;
         let mut changes = Vec::new();
         for item in linked_items(&tx, board_id, agents)? {
             if !included(&item) {
@@ -1005,12 +1118,14 @@ impl Store {
 
     /// The same for what the agents run with `item test`: the items, each with a test that goes on
     /// according to the database. An item whose agent runs several is there several times.
+    /// `limit` is how long a test counts.
     pub fn agents_waiting_for_tests(
         &self,
         board_id: i64,
         updates: &[AgentStateUpdate],
+        limit: SignedDuration,
     ) -> Result<Vec<(i64, i64)>, StoreError> {
-        waiting_for_tests(&self.conn, board_id, updates)
+        waiting_for_tests(&self.conn, board_id, updates, limit)
     }
 
     /// How long until `apply_agent_states_at` accepts that the agent in `pane_id`
@@ -1023,8 +1138,9 @@ impl Store {
         pane_id: &str,
         updates: &[AgentStateUpdate],
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<Option<SettlesIn>, StoreError> {
-        let checks = developer_tests(&self.conn, board_id, now)?;
+        let checks = developer_tests(&self.conn, board_id, now, limit)?;
         let pane_id = Some(pane_id);
         let mut longest: Option<SettlesIn> = None;
         for item in linked_items(&self.conn, board_id, Agents::Here(updates))? {
@@ -1283,6 +1399,7 @@ mod tests {
             pane_id,
             agent_name,
             kind,
+            agent_session: None,
         };
         let rework = NewRework {
             by: ReworkBy::Human,
@@ -1332,6 +1449,48 @@ mod tests {
         assert_eq!(recorded(&store), [(None, None)]);
         store.unlink_item(board.id, &key).expect("unlink");
         assert_eq!(recorded(&store), []);
+    }
+
+    /// What is on record is what tells the agent from another one that takes its pane or name.
+    #[test]
+    fn the_session_of_the_linked_agent_stays_on_record() {
+        let mut store = store();
+        let board = board(&mut store);
+        let item = item_in_review(&mut store, board.id, "work");
+        let pane = item.pane_id.clone().expect("a pane");
+        assert_eq!(store.linked_agent_session(item.id).unwrap(), None);
+
+        let told = [(pane.clone(), "first".to_string())];
+        store
+            .record_linked_agent_sessions(&this_server(), &told)
+            .expect("record");
+        assert_eq!(
+            store.linked_agent_session(item.id).unwrap().as_deref(),
+            Some("first")
+        );
+        let told = [(pane, "second".to_string())];
+        store
+            .record_linked_agent_sessions(&this_server(), &told)
+            .expect("record again");
+        assert_eq!(
+            store.linked_agent_session(item.id).unwrap().as_deref(),
+            Some("first")
+        );
+
+        let linked = store.link_item_with_session(
+            board.id,
+            &item.key,
+            None,
+            Some("w9:p1"),
+            None,
+            Some("dev"),
+            Some("second"),
+        );
+        let linked = linked.expect("link");
+        assert_eq!(
+            store.linked_agent_session(linked.id).unwrap().as_deref(),
+            Some("second")
+        );
     }
 
     #[test]
@@ -1638,13 +1797,24 @@ mod tests {
 
         // The decision still sees the grace: the agent has not stopped.
         let changes = store
-            .apply_agent_states_at(board.id, std::slice::from_ref(&update), before)
+            .apply_agent_states_at(
+                board.id,
+                std::slice::from_ref(&update),
+                before,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("fresh idle sync");
         assert!(changes.is_empty());
 
         // The grace ends before the wait is worked out: look again at once, not never.
         let wait = store
-            .agent_settles_in(board.id, "w9:p1", std::slice::from_ref(&update), after)
+            .agent_settles_in(
+                board.id,
+                "w9:p1",
+                std::slice::from_ref(&update),
+                after,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("settle time");
         assert_eq!(
             wait.and_then(|wait| wait.wait()),
@@ -1653,12 +1823,23 @@ mod tests {
 
         // That next look moves the item, and afterwards there is nothing to wait for.
         let changes = store
-            .apply_agent_states_at(board.id, std::slice::from_ref(&update), after)
+            .apply_agent_states_at(
+                board.id,
+                std::slice::from_ref(&update),
+                after,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("settled idle sync");
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].to, Status::Review);
         let wait = store
-            .agent_settles_in(board.id, "w9:p1", std::slice::from_ref(&update), after)
+            .agent_settles_in(
+                board.id,
+                "w9:p1",
+                std::slice::from_ref(&update),
+                after,
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("settle time");
         assert_eq!(wait, None);
     }

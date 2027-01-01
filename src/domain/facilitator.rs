@@ -594,6 +594,7 @@ mod tests {
             to_status: to,
             note: None,
             edit: None,
+            extra_changes: None,
             rework: None,
         }
     }

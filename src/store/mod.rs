@@ -13,7 +13,8 @@ pub use sqlite::{
     ReceivedPrompt, ReceivedRework, RecordedAgent, RecordedId, RecordedReport, ReorderTarget,
     RestorePayload, ReusedItem, SeenAgent, SeenWorkspace, SeenWorkspaces, SprintCloseSummary,
     SprintEdit, SprintFilter, SprintPlanWrite, StartAt, Starting, Store, StoreError, TakeOver,
-    Tester, Told, Unmerged, UnusedTab, WentOn, WorkGoesOn, Written, dependency_rule, workspace_of,
+    Tester, Told, Unmerged, UnusedTab, WentOn, WorkGoesOn, Written, dependency_rule, original_id,
+    workspace_of,
 };
 #[cfg(test)]
 pub use sqlite::{

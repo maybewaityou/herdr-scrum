@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, Row, params};
 
 use super::checks::item_checks;
@@ -37,19 +37,22 @@ pub(super) struct AgentTests {
 }
 
 /// What a test means for its agent, from a row with `started_at` and `ended_at`.
-fn map_test(row: &Row<'_>, now: Timestamp) -> rusqlite::Result<ItemChecks> {
+fn map_test(row: &Row<'_>, now: Timestamp, limit: SignedDuration) -> rusqlite::Result<ItemChecks> {
     let started: String = row.get("started_at")?;
     let ended: Option<String> = row.get("ended_at")?;
     let ended = ended.as_deref().and_then(parse_rfc3339);
-    Ok(parse_rfc3339(&started).map_or(ItemChecks::None, |at| ItemChecks::of_test(at, ended, now)))
+    Ok(parse_rfc3339(&started).map_or(ItemChecks::None, |at| {
+        ItemChecks::of_test(at, ended, now, limit)
+    }))
 }
 
 /// What the Developer Agents of a board run with `item test` in this round of work: the ids of the
-/// item and of the test, and what that means as of `now`.
+/// item and of the test, and what that means as of `now`, with `limit` how long a test counts.
 fn item_tests(
     conn: &Connection,
     board_id: i64,
     now: Timestamp,
+    limit: SignedDuration,
 ) -> Result<Vec<(i64, i64, ItemChecks)>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT t.item_id, t.id, t.started_at, t.ended_at
@@ -57,7 +60,7 @@ fn item_tests(
          WHERE i.board_id = ?1 AND t.superseded_at IS NULL AND t.started_at IS NOT NULL",
     )?;
     let tests = stmt.query_map([board_id], |row| {
-        Ok((row.get(0)?, row.get(1)?, map_test(row, now)?))
+        Ok((row.get(0)?, row.get(1)?, map_test(row, now, limit)?))
     })?;
     Ok(tests.collect::<rusqlite::Result<_>>()?)
 }
@@ -69,9 +72,10 @@ pub(super) fn developer_tests(
     conn: &Connection,
     board_id: i64,
     now: Timestamp,
+    limit: SignedDuration,
 ) -> Result<HashMap<i64, ItemChecks>, StoreError> {
     let mut all = item_checks(conn, board_id)?;
-    for (item_id, _, test) in item_tests(conn, board_id, now)? {
+    for (item_id, _, test) in item_tests(conn, board_id, now, limit)? {
         let tests = all.entry(item_id).or_default();
         *tests = test.max(*tests);
     }
@@ -84,8 +88,9 @@ pub(super) fn running_item_tests(
     conn: &Connection,
     board_id: i64,
     now: Timestamp,
+    limit: SignedDuration,
 ) -> Result<Vec<(i64, i64)>, StoreError> {
-    let tests = item_tests(conn, board_id, now)?.into_iter();
+    let tests = item_tests(conn, board_id, now, limit)?.into_iter();
     let running = tests.filter(|(_, _, test)| *test == ItemChecks::Running);
     Ok(running.map(|(item_id, id, _)| (item_id, id)).collect())
 }
@@ -106,6 +111,7 @@ impl AgentTests {
         conn: &Connection,
         board_id: i64,
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<Self, StoreError> {
         let mut stmt = conn.prepare_cached(
             "SELECT t.review_id, t.finalize_id, t.started_at, t.ended_at FROM finalizer_test t
@@ -120,7 +126,7 @@ impl AgentTests {
                 Some(review) => (Tester::Reviewer, review),
                 None => (Tester::Finalizer, row.get(1)?),
             };
-            Ok((round, map_test(row, now)?))
+            Ok((round, map_test(row, now, limit)?))
         })?;
         let mut own = HashMap::new();
         for test in tests {
@@ -242,14 +248,16 @@ impl Store {
         Ok(tests.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// What the Reviewer of a pending round may wait for if it has ended its turn, as of `now`.
+    /// What the Reviewer of a pending round may wait for if it has ended its turn, as of `now`,
+    /// with `limit` how long a test counts.
     pub fn tests_of_reviewer(
         &self,
         board_id: i64,
         review: &ItemReview,
         now: Timestamp,
+        limit: SignedDuration,
     ) -> Result<ItemChecks, StoreError> {
-        let tests = AgentTests::load(&self.conn, board_id, now)?;
+        let tests = AgentTests::load(&self.conn, board_id, now, limit)?;
         Ok(tests.of_review(review))
     }
 }
@@ -297,7 +305,13 @@ mod tests {
             agent_name: None,
             status,
         }];
-        let wait = store.finalizer_settles_in(board_id, PANE, &live, Timestamp::now());
+        let wait = store.finalizer_settles_in(
+            board_id,
+            PANE,
+            &live,
+            Timestamp::now(),
+            crate::domain::DEFAULT_TEST_LIMIT,
+        );
         wait.expect("wait")
             .and_then(|wait| wait.wait())
             .map(|wait| wait.as_secs())
@@ -310,7 +324,13 @@ mod tests {
             status,
         }];
         store
-            .finalizer_settles_in(board_id, PANE, &live, Timestamp::now())
+            .finalizer_settles_in(
+                board_id,
+                PANE,
+                &live,
+                Timestamp::now(),
+                crate::domain::DEFAULT_TEST_LIMIT,
+            )
             .expect("wait")
             .expect("a wait")
     }
@@ -358,7 +378,12 @@ mod tests {
         let mut store = store();
         let (board_id, round) = merging(&mut store);
         let of = |store: &Store| {
-            let tests = AgentTests::load(&store.conn, board_id, Timestamp::now());
+            let tests = AgentTests::load(
+                &store.conn,
+                board_id,
+                Timestamp::now(),
+                crate::domain::DEFAULT_TEST_LIMIT,
+            );
             tests.expect("load").of_merge(&round)
         };
         let test = store.new_agent_test(board_id, Tester::Finalizer, "S-1", TOKEN);
@@ -419,7 +444,12 @@ mod tests {
             test
         };
         let of = |store: &Store, review| {
-            let tests = store.tests_of_reviewer(board.id, review, Timestamp::now());
+            let tests = store.tests_of_reviewer(
+                board.id,
+                review,
+                Timestamp::now(),
+                crate::domain::DEFAULT_TEST_LIMIT,
+            );
             tests.expect("load")
         };
         assert_eq!(of(&store, &review), ItemChecks::None);
@@ -443,7 +473,12 @@ mod tests {
 
         let merge = start_test_finalize(&mut store, board.id, key);
         assert_eq!(merge.id, review.id);
-        let tests = AgentTests::load(&store.conn, board.id, Timestamp::now());
+        let tests = AgentTests::load(
+            &store.conn,
+            board.id,
+            Timestamp::now(),
+            crate::domain::DEFAULT_TEST_LIMIT,
+        );
         assert_eq!(tests.expect("load").of_merge(&merge), ItemChecks::None);
     }
 
@@ -564,12 +599,22 @@ mod tests {
         for rest in ["idle", "done"] {
             let (mut store, board_id, item, test) = developing();
             let waiting = |store: &Store, status: &str| {
-                let waiting = store.agents_waiting_for_tests(board_id, &developer(status));
+                let waiting = store.agents_waiting_for_tests(
+                    board_id,
+                    &developer(status),
+                    crate::domain::DEFAULT_TEST_LIMIT,
+                );
                 waiting.expect("read")
             };
             let hook_waits = |store: &Store| {
                 let (live, now) = (developer(rest), Timestamp::now());
-                let wait = store.agent_settles_in(board_id, DEVELOPER, &live, now);
+                let wait = store.agent_settles_in(
+                    board_id,
+                    DEVELOPER,
+                    &live,
+                    now,
+                    crate::domain::DEFAULT_TEST_LIMIT,
+                );
                 wait.expect("wait").expect("a wait")
             };
             assert_eq!(moves_to(&mut store, board_id, rest), None);
@@ -611,12 +656,20 @@ mod tests {
         assert_eq!(moves_to(&mut store, board_id, "idle"), None);
 
         set_times(&store, "started_at", now - SignedDuration::from_mins(60));
-        let waiting = store.agents_waiting_for_tests(board_id, &developer("idle"));
+        let waiting = store.agents_waiting_for_tests(
+            board_id,
+            &developer("idle"),
+            crate::domain::DEFAULT_TEST_LIMIT,
+        );
         assert_eq!(waiting.expect("read"), []);
         // Another one that it has begun since counts for itself.
         let next = begin_item_test(&mut store, board_id);
         assert_eq!(moves_to(&mut store, board_id, "idle"), None);
-        let waiting = store.agents_waiting_for_tests(board_id, &developer("idle"));
+        let waiting = store.agents_waiting_for_tests(
+            board_id,
+            &developer("idle"),
+            crate::domain::DEFAULT_TEST_LIMIT,
+        );
         assert_eq!(waiting.expect("read"), [(item.id, next)]);
 
         set_times(&store, "started_at", now - SignedDuration::from_mins(60));
@@ -636,13 +689,20 @@ mod tests {
             .expect("move");
         let review = start_test_review(&mut store, board_id, &item.key);
         let now = Timestamp::now();
-        let tests = store.tests_of_reviewer(board_id, &review, now);
+        let tests =
+            store.tests_of_reviewer(board_id, &review, now, crate::domain::DEFAULT_TEST_LIMIT);
         assert_eq!(tests.expect("load"), ItemChecks::None);
         store
             .cancel_review(board_id, &item.key, None, None)
             .expect("cancel");
         let merge = start_test_finalize(&mut store, board_id, &item.key);
-        let tests = AgentTests::load(&store.conn, board_id, now).expect("load");
+        let tests = AgentTests::load(
+            &store.conn,
+            board_id,
+            now,
+            crate::domain::DEFAULT_TEST_LIMIT,
+        )
+        .expect("load");
         assert_eq!(tests.of_merge(&merge), ItemChecks::None);
     }
 

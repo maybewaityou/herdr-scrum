@@ -130,6 +130,7 @@ mod tests {
         pane_id: "w9:p1",
         agent_name: "scrum-s-1",
         kind: "claude",
+        agent_session: None,
     };
 
     /// A board whose S-1 is In Progress with an agent that has reported [`STEPS`].

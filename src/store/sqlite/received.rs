@@ -435,6 +435,7 @@ mod tests {
             tab_id: None,
             agent_name: "dev",
             kind: "codex",
+            agent_session: None,
         };
         let started = store.start_queued_item(board, "S-1", link, turn);
         assert_eq!(started.expect("start").status, Status::InProgress);

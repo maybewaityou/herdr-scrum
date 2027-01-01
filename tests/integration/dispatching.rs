@@ -526,6 +526,35 @@ fn an_item_that_cannot_start_there_says_why_and_stays_as_it_was() {
     assert!(machines.starts().is_empty());
 }
 
+/// Another Machine follows the Base Branch as its own local branch. A remote-tracking branch
+/// or a tag is refused before anything is dispatched, with what to set instead.
+#[test]
+fn an_item_with_a_remote_branch_or_tag_as_base_is_not_dispatched() {
+    for (base, reference) in [
+        ("origin/main", "refs/remotes/origin/main"),
+        ("v1", "refs/tags/v1"),
+    ] {
+        let machines = Machines::new();
+        let mac = &machines.mac;
+        let repo = mac.path("demo");
+        let main = git(&repo, &["rev-parse", "main"]);
+        git(&repo, &["update-ref", reference, &main]);
+        mac.configure(&format!(
+            "enabled = true\n[boards.demo.worktree]\nbase_branch = \"{base}\"\n"
+        ));
+
+        let why = machines.refused(&["item", "start", "S-1", "--on", "mini"]);
+        let not_local = format!("base branch {base} is not a local branch");
+        assert!(why.contains(&not_local), "{base}: {why}");
+        assert!(why.contains("[worktree] base_branch"), "{base}: {why}");
+        assert!(machines.starts().is_empty(), "{base}");
+        let shown = machines.show("S-1");
+        assert_eq!(shown["item"]["status"], "ready", "{base}");
+        assert_eq!(shown["item"]["machine"], Value::Null, "{base}");
+        assert_eq!(shown["dispatch"], Value::Null, "{base}");
+    }
+}
+
 #[test]
 fn an_agent_that_could_not_start_is_up_to_the_human() {
     let machines = Machines::new();

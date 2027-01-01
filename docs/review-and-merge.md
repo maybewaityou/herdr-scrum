@@ -366,10 +366,14 @@ item to In Progress, tells the Developer Agent why, and keeps the whole reason i
 the item's history as a `rework_requested` event. `--from-file FILE` reads the
 reason from a file, `-` from stdin.
 
-- If the item's agent is still running, it gets the reason as a message.
-- If it is gone, a new agent starts where the work is; in `worktree` mode that is
-  the same worktree. Its brief lists every reason so far. `--agent` and
-  `--agent-arg` choose the agent, as for `item start`.
+- If the item's agent is still running and can be confirmed as the same one (see
+  [Send a message to an agent](working-with-agents.md#send-a-message-to-an-agent)), it gets the
+  reason as a message.
+- If it is gone, or another agent has its name or pane and nothing confirms that it is the
+  same one, a new agent starts where the work is; in `worktree` mode that is the same
+  worktree. Its brief lists every reason so far. `--agent` and `--agent-arg` choose the
+  agent, as for `item start`. When another agent had its name or pane, the command and the
+  board say why the new one gets the reason.
 - If it is Waiting for Approval, nothing happens: answer it first, then return
   the item again. A second agent would work on the same files.
 
@@ -441,6 +445,17 @@ The Base Branch only moves in that command, after the tests:
   when it brings in the Base Branch and resolves conflicts. What a merge brings in from elsewhere
   does count. An item that was accepted before herdr-scrum kept a record of that commit has to be
   accepted once more.
+- <a id="extra-changes"></a>If such a merge commit also changes files that had no conflict, it is
+  merged all the same, and you can see which files these are. `finish` makes every merge commit
+  since the acceptance again in memory and compares the two. What differs is often in order: a
+  migration got another number, or code follows a rename on the other side. So nothing waits for you,
+  and you are not notified. The history of the item names the commit, up to eight of the files and
+  how many more there are, and the command that shows them, such as
+  `git -C ~/demo show --remerge-diff 1a2b3c4d5e6f`. That also shows how the conflicts were resolved,
+  which are not listed. The details have the files under `Extra Changes`; `item finalize finish`,
+  `item finalize show` and `item show` print them too, with `--json` in `extra_changes`. This needs
+  [Git 2.38 or newer](machines.md#supported-systems); without it, or if Git fails or takes longer
+  than 5 seconds, the item is merged as usual.
 - A checkout that is on the Base Branch, usually the main one, is
   fast-forwarded. If that would overwrite uncommitted or ignored files, nothing
   moves, they stay as they are and the finalize fails. Checkouts on other
@@ -630,7 +645,9 @@ The command prints and returns what the test does.
   still runs. A question that it only writes in its tab is noticed when the test has ended.
 - Only what runs like this counts, and an [`item check`](#item-check) of the item. A server that
   the finalizer or a test leaves running does not keep the queue waiting. A test that takes
-  longer than an hour does not either: you are told as above, and the test itself goes on.
+  longer than `[agent_tests] max_mins` (an hour by default; see [Commands that an agent waits
+  for](working-with-agents.md#item-test)) does not either: you are told as above, and the test
+  itself goes on.
 
 ## Automatic Review
 
@@ -684,8 +701,8 @@ Good to know:
   turn until they are through has not stopped, and the item is still being reviewed. For that,
   its brief has it run each test with `item review test S-1 --token ... -- cargo test`. The
   rules are the same as [for the tests of a finalizer](#finalizer-tests): it has a minute to go
-  on after the test, a test counts for an hour at most, and a Reviewer that waits for an
-  approval or is gone needs you at once.
+  on after the test, a test counts for `[agent_tests] max_mins` at most (an hour by default), and
+  a Reviewer that waits for an approval or is gone needs you at once.
 - The sandbox of an agent or a Reviewer may keep it from reaching Herdr. The next sync,
   which the event hook, the TUI and `sync` all do, then takes the next step.
 - If a process is killed or the computer restarts in between, the next sync goes on with what

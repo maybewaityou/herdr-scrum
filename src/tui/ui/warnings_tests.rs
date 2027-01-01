@@ -12,11 +12,11 @@ use crate::service::warnings::{
     dod_coverage_unmet, dod_json_ignored, dod_no_worktree, dod_not_met, dod_skipped_merged,
     dod_skipped_no_checkout, hand_back_unknown, handed_back_blocked, handed_back_exited,
     hub_not_have_dispatch, incoming_branch_left_behind, incoming_worktree_replaced,
-    merge_queue_failed, no_listener_for_answer, no_listener_to_hub, not_copied, not_ready,
-    not_ready_bypassed, notification_failed, notifications_failed, other_work_not_begun,
-    other_work_stays_here, plan_points_ignored, reviewer_failure, rework_offline,
-    round_cleanup_failed, start_queue_failed, timebox_failed, too_hard_by_now, uncommitted_review,
-    wip_limit, with_key, worktree_mode_fallback,
+    linked_agent_replaced, merge_queue_failed, no_listener_for_answer, no_listener_to_hub,
+    not_copied, not_ready, not_ready_bypassed, notification_failed, notifications_failed,
+    other_work_not_begun, other_work_stays_here, plan_points_ignored, reviewer_failure,
+    rework_offline, round_cleanup_failed, start_queue_failed, timebox_failed, too_hard_by_now,
+    uncommitted_review, wip_limit, with_key, worktree_mode_fallback,
 };
 
 /// The English to display and the Chinese on the board.
@@ -35,6 +35,15 @@ fn every_warning_template_has_its_chinese() {
             "add the Chinese for this warning to src/tui/ui/i18n.rs: {template}"
         );
     }
+}
+
+#[test]
+fn a_rework_does_not_go_to_another_agent_of_the_same_name() {
+    both(
+        linked_agent_replaced("S-1", "claude"),
+        "the linked agent of S-1 is gone; claude is another agent, so a new one gets the reason",
+        "S-1 关联的 Agent 已经不在；claude 是另一个 Agent，所以改由新启动的 Agent 接收退回原因",
+    );
 }
 
 #[test]

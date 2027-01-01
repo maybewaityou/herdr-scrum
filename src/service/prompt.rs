@@ -1,6 +1,6 @@
 //! Sending a message to the agent of an item, here or on another Machine.
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use serde::Serialize;
 
 use crate::domain::dispatch::Dispatch;
@@ -93,7 +93,7 @@ fn find(store: &Store, board: &Board, key: &str) -> anyhow::Result<Item> {
 }
 
 /// The agent linked to an item, if Herdr can give it a message from here.
-pub(super) fn agent_of(store: &Store, herdr: &Herdr, item: &Item) -> anyhow::Result<String> {
+pub(super) fn agent_of(store: &mut Store, herdr: &Herdr, item: &Item) -> anyhow::Result<String> {
     let key = &item.key;
     let agent = item.agent_name.clone().ok_or_else(|| {
         anyhow!(
@@ -101,7 +101,34 @@ pub(super) fn agent_of(store: &Store, herdr: &Herdr, item: &Item) -> anyhow::Res
         )
     })?;
     guard_this_session(herdr, store, item)?;
-    Ok(agent)
+    let look = super::herdr_runs::running_agent(store, herdr, item)
+        .with_context(|| format!("cannot tell whether the agent of {key} is still running"))?;
+    let Some(live) = look.same else {
+        if let Some(other) = look.other {
+            let other = other
+                .name
+                .clone()
+                .filter(|name| !name.is_empty())
+                .or_else(|| other.pane_id.clone())
+                .unwrap_or_default();
+            return Err(Refusal::AgentTakenOver {
+                key: key.clone(),
+                agent,
+                other,
+            }
+            .into());
+        }
+        return Err(Refusal::AgentNotRunning {
+            key: key.clone(),
+            agent,
+        }
+        .into());
+    };
+    live.name
+        .clone()
+        .filter(|name| !name.is_empty())
+        .or_else(|| live.pane_id.clone())
+        .ok_or_else(|| anyhow!("{key}: its agent has neither a name nor a pane"))
 }
 
 /// Send a message to the agent already linked to an item, which works on this computer.

@@ -92,7 +92,7 @@ pub use self::finalize::{FinalizeOutcome, NewFinalize};
 pub use self::focus_requests::FocusedDispatch;
 pub use self::hand_over::{HandOver, NotThere, WentOn, WorkGoesOn};
 pub use self::herdr_runs::{
-    HerdrRun, IdOf, RecordedId, SeenAgent, SeenWorkspace, SeenWorkspaces, workspace_of,
+    HerdrRun, IdOf, RecordedId, SeenAgent, SeenWorkspace, SeenWorkspaces, original_id, workspace_of,
 };
 pub use self::items::{ItemEdit, ItemFilter, ReorderTarget};
 pub use self::joined_boards::NewJoin;

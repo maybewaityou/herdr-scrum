@@ -87,7 +87,7 @@ pub fn workspace_of(id: &str) -> &str {
 }
 
 /// What Herdr called a pane, whether or not its id may be somebody else's by now.
-pub(super) fn original_id(id: &str) -> &str {
+pub fn original_id(id: &str) -> &str {
     id.strip_prefix(GONE).unwrap_or(id)
 }
 

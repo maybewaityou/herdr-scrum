@@ -91,7 +91,7 @@ pub const AGENT_QUEUED: &str = "queued";
 pub const CHECKS_GRACE_SECS: i64 = 60;
 
 /// How long the board waits for one test that an agent runs, see [`ItemChecks::of_test`].
-const TEST_LIMIT: SignedDuration = SignedDuration::from_hours(1);
+pub const DEFAULT_TEST_LIMIT: SignedDuration = SignedDuration::from_mins(60);
 
 /// The settle grace of this build. A test of a debug build can make it longer or shorter with
 /// [`SETTLE_GRACE`], so that the event hook has only a moment left to wait while a program
@@ -142,14 +142,20 @@ pub enum ItemChecks {
 }
 
 impl ItemChecks {
-    /// What a test means for the agent that has started it.
+    /// What a test means for the agent that has started it. It counts while it runs for less
+    /// than `limit`.
     ///
     /// One that takes too long counts no more until it ends. It may hang, or never have been
     /// meant to end, and the board would wait for it forever.
-    pub fn of_test(started: Timestamp, ended: Option<Timestamp>, now: Timestamp) -> Self {
+    pub fn of_test(
+        started: Timestamp,
+        ended: Option<Timestamp>,
+        now: Timestamp,
+        limit: SignedDuration,
+    ) -> Self {
         match ended {
             Some(ended) => Self::Ended(ended),
-            None if now.duration_since(started) < TEST_LIMIT => Self::Running,
+            None if now.duration_since(started) < limit => Self::Running,
             None => Self::None,
         }
     }
@@ -783,7 +789,7 @@ pub(super) mod tests {
     fn a_test_counts_until_it_has_ended_or_takes_too_long() {
         let now: Timestamp = NOW.parse().unwrap();
         let ago = |secs| now - SignedDuration::from_secs(secs);
-        let limit = TEST_LIMIT.as_secs();
+        let limit = DEFAULT_TEST_LIMIT.as_secs();
         for (started, runs) in [(0, true), (limit - 1, true), (limit, false)] {
             let expected = if runs {
                 ItemChecks::Running
@@ -791,10 +797,38 @@ pub(super) mod tests {
                 ItemChecks::None
             };
             let started = ago(started);
-            assert_eq!(ItemChecks::of_test(started, None, now), expected);
+            assert_eq!(
+                ItemChecks::of_test(started, None, now, DEFAULT_TEST_LIMIT),
+                expected
+            );
             // However long it took.
-            assert_eq!(ItemChecks::of_test(started, Some(ago(0)), now), ended(0));
+            assert_eq!(
+                ItemChecks::of_test(started, Some(ago(0)), now, DEFAULT_TEST_LIMIT),
+                ended(0)
+            );
         }
+    }
+
+    #[test]
+    fn a_test_counts_for_the_limit_that_it_is_given() {
+        let now: Timestamp = NOW.parse().unwrap();
+        let started = now - SignedDuration::from_mins(90);
+        let running =
+            |mins| ItemChecks::of_test(started, None, now, SignedDuration::from_mins(mins));
+        assert_eq!(running(91), ItemChecks::Running);
+        assert_eq!(running(90), ItemChecks::None);
+        assert_eq!(running(120), ItemChecks::Running);
+
+        let young = now - SignedDuration::from_mins(10);
+        let short = SignedDuration::from_mins(5);
+        assert_eq!(
+            ItemChecks::of_test(young, None, now, short),
+            ItemChecks::None
+        );
+        assert_eq!(
+            ItemChecks::of_test(young, None, now, SignedDuration::from_mins(11)),
+            ItemChecks::Running
+        );
     }
 
     #[test]

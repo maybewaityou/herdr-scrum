@@ -168,7 +168,7 @@ pub fn move_one(
         None => store.move_item(board.id, key, target)?,
     };
     if let Some(hand_back) = hand_back {
-        let warnings = hand_back.finish(store, slice::from_mut(&mut after));
+        let warnings = hand_back.finish(store, slice::from_mut(&mut after), config);
         outcome.warn(warnings);
     }
     if target == Status::Review {
@@ -268,7 +268,7 @@ pub fn unblock_item(
     let mut after = store.unblock_item(board.id, key, note, caller_pane)?;
     // As in `block_item`.
     live_connection::wake(store);
-    let warnings = hand_back.finish(store, slice::from_mut(&mut after));
+    let warnings = hand_back.finish(store, slice::from_mut(&mut after), config);
 
     let mode = mode_of_the_work_in(store, board, config, &after);
     refresh_item_badges(&herdr, store, &after, mode);
@@ -534,7 +534,7 @@ pub fn move_many(
     let hand_back = begin_hand_back(store, &before, target, options);
     let mut moved = store.move_items(board.id, &unique, target)?;
     if let Some(hand_back) = hand_back {
-        outcome.warn(hand_back.finish(store, &mut moved));
+        outcome.warn(hand_back.finish(store, &mut moved, config));
     }
     if target == Status::Review {
         for item in &moved {
@@ -1147,14 +1147,16 @@ pub(super) mod tests {
                 handling.agent_is(&dispatch, status, Timestamp::now())
             });
             handled.expect("handle");
-            agent_statuses(store, &board, &[]).unwrap().remove(&id)
+            agent_statuses(store, &board, &[], &Config::default())
+                .unwrap()
+                .remove(&id)
         };
         let to_work = |store: &mut Store| {
             let before = store.get_item(board.id, &key).unwrap();
             let hand_back = HandBack::begin(store, &Herdr::new(), before.as_slice());
             let moved = store.move_item(board.id, &key, Status::InProgress);
             let mut after = moved.expect("move");
-            let warnings = hand_back.finish(store, slice::from_mut(&mut after));
+            let warnings = hand_back.finish(store, slice::from_mut(&mut after), &Config::default());
             let warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
             (after.status, warnings)
         };

@@ -23,7 +23,6 @@ use super::completion::report_instructions;
 use super::dod::work_commit;
 use super::finalize::{own_command, shell_word};
 use super::finish_steps::FinishSteps;
-use super::herdr_runs::recognize_link;
 use super::moves::{
     MoveOptions, MoveOutcome, guard_blockers, merge_next, push_flow_warnings, settle_move,
 };
@@ -44,6 +43,9 @@ pub enum Recipient {
     Linked(String),
     /// There is no agent to send anything to, so a new one has to start.
     New,
+    /// Another agent has the name or pane of the linked one, which cannot be taken for it. A
+    /// new one starts.
+    Replaced(String),
     /// The Machine with this name, where the item is. It finds out by itself which of the two
     /// it is over there.
     Elsewhere(String),
@@ -104,32 +106,39 @@ pub fn rework_recipient(
             Recipient::Elsewhere(machine)
         });
     }
-    let new = |store: &Store| guard_assignment(store, item).map(|()| Recipient::New);
+    let new = |store: &Store, recipient| guard_assignment(store, item).map(|()| recipient);
     if item.pane_id.is_none() && item.agent_name.is_none() {
-        return new(store);
+        return new(store, Recipient::New);
     }
     // Here, its pane is somebody else's. The human takes the item to this session.
     if !store.is_in_this_session(item.id)? {
-        return new(store);
+        return new(store, Recipient::New);
     }
 
     let herdr = Herdr::new();
     let unknown = || Refusal::AgentUnknown {
         key: item.key.clone(),
     };
-    let item = &recognize_link(store, &herdr, item).with_context(unknown)?;
-    let running = herdr.agents().with_context(unknown)?;
-    // The pane is the better match: an agent can be renamed.
-    let in_pane =
-        |agent: &&crate::herdr::Agent| item.pane_id.is_some() && agent.pane_id == item.pane_id;
-    let by_name =
-        |agent: &&crate::herdr::Agent| item.agent_name.is_some() && agent.name == item.agent_name;
-    let agents = &running.agents;
-    let Some(agent) = agents.iter().find(in_pane).or(agents.iter().find(by_name)) else {
-        return new(store);
+    let look = super::herdr_runs::running_agent(store, &herdr, item).with_context(unknown)?;
+    let Some(agent) = look.same else {
+        if let Some(other) = look.other {
+            let other = other
+                .name
+                .clone()
+                .filter(|name| !name.is_empty())
+                .or_else(|| other.pane_id.clone())
+                .unwrap_or_default();
+            return new(store, Recipient::Replaced(other));
+        }
+        return new(store, Recipient::New);
     };
-    let Some(target) = agent.name.clone().or_else(|| agent.pane_id.clone()) else {
-        return new(store);
+    let Some(target) = agent
+        .name
+        .clone()
+        .filter(|name| !name.is_empty())
+        .or_else(|| agent.pane_id.clone())
+    else {
+        return new(store, Recipient::New);
     };
     if agent.status() == AgentStatus::Blocked {
         return Err(waiting_for_approval(item, target).into());
@@ -203,10 +212,20 @@ pub fn rework_item(
         Recipient::Linked(agent) => {
             tell_linked_agent(store, board, config, before, agent, rework, options)
         }
-        Recipient::New => {
+        Recipient::New | Recipient::Replaced(_) => {
+            let replaced = match &recipient {
+                Recipient::Replaced(other) => Some(other.clone()),
+                _ => None,
+            };
             let mut started = start_rework(store, board, &before, rework, options, report)?;
             let mut outcome = MoveOutcome::default();
             outcome.warn(started.warning.take());
+            if let Some(other) = replaced {
+                outcome.warn(Some(super::warnings::linked_agent_replaced(
+                    &before.key,
+                    &other,
+                )));
+            }
             push_flow_warnings(
                 store,
                 board,
@@ -272,6 +291,7 @@ fn tell_linked_agent(
         &report_steps,
         &steps,
         &options.language,
+        options.agent_test_max_mins,
     );
     let herdr = Herdr::new();
     if let Err(error) = herdr.agent_prompt(&agent, &message) {
@@ -296,7 +316,7 @@ fn tell_linked_agent(
             )
         })?;
     let mut outcome = MoveOutcome::default();
-    outcome.warn(hand_back.finish(store, slice::from_mut(&mut after)));
+    outcome.warn(hand_back.finish(store, slice::from_mut(&mut after), config));
     settle_move(
         store,
         board,
@@ -509,6 +529,7 @@ fn message(
     report_steps: &str,
     finish: &FinishSteps,
     language: &AgentLanguage,
+    agent_test_max_mins: u64,
 ) -> String {
     let Item { key, title, .. } = item;
     let reason = rework.reason;
@@ -533,7 +554,7 @@ fn message(
     let run_tests = finish.run_tests(language);
     let finish_steps = finish.steps.concat();
     let scrum = own_command();
-    let report = report_instructions(&scrum, board_slug, key, language);
+    let report = report_instructions(&scrum, board_slug, key, language, agent_test_max_mins);
     let mut message = if language.is_chinese() {
         format!(
             "Scrum 工作项 {key}（{title}）{outcome}，已退回返工（Rework）。\n\n\
@@ -1003,7 +1024,15 @@ mod tests {
             let again = steps_instructions(&board, &item, Round::Again, &options);
             let text = |mode| {
                 let steps = steps(mode, &language);
-                message(&item, "demo", rework, &again, &steps, &language)
+                message(
+                    &item,
+                    "demo",
+                    rework,
+                    &again,
+                    &steps,
+                    &language,
+                    crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+                )
             };
 
             let worktree = text(WorkspaceMode::Worktree);
@@ -1077,7 +1106,15 @@ mod tests {
                     kind: None,
                     agent_kind: None,
                 };
-                let told = message(&item, "demo", rework, "", &finish, &language);
+                let told = message(
+                    &item,
+                    "demo",
+                    rework,
+                    "",
+                    &finish,
+                    &language,
+                    crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+                );
                 let is_checked = mode == WorkspaceMode::Worktree && !dod.is_empty();
                 assert_said_once(&told, is_checked);
                 let merges = is_checked || unmerged_base.is_some();
@@ -1134,7 +1171,15 @@ mod tests {
             ),
         ] {
             let steps = steps(WorkspaceMode::Worktree, &language);
-            let told = message(&item, "demo", rework, "", &steps, &language);
+            let told = message(
+                &item,
+                "demo",
+                rework,
+                "",
+                &steps,
+                &language,
+                crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
+            );
             let brief = brief_section(slice::from_ref(&recorded), Some("main"), false, &language);
             for text in [&told, &brief] {
                 let merge = text.find("`git merge main`").expect("the first step");

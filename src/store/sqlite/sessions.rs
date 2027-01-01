@@ -146,7 +146,9 @@ mod tests {
             store.conn.execute_batch(long_ago).expect("age");
 
             let mut end = |socket: &str| {
-                let items = store.apply_gone_session(board.id, socket).unwrap();
+                let items = store
+                    .apply_gone_session(board.id, socket, crate::domain::DEFAULT_TEST_LIMIT)
+                    .unwrap();
                 let items = items.into_iter().map(|change| change.key);
                 let reviews = store
                     .abort_reviews_of_gone_session(board.id, socket)

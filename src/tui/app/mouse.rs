@@ -277,7 +277,9 @@ impl App {
             (Target::Field(field), _) if field.is_typed_into() => return false,
             // The others are done with the first click.
             (Target::Key(code, _), _) => code,
-            (Target::Scroll(..), _) => return self.view.select_target(first.target),
+            (Target::Arrow(_) | Target::Scroll(..), _) => {
+                return self.view.select_target(first.target);
+            }
             (Target::Entry(_) | Target::Field(_) | Target::Push, _) => KeyCode::Enter,
         };
         self.handle_key(key, KeyModifiers::NONE);
@@ -523,6 +525,12 @@ impl BoardView {
         match target {
             Target::Card(column, row) => self.select(column, row),
             Target::Column(column) => self.choose_column(column),
+            Target::Arrow(step) => {
+                // Behind the last one there is nothing more.
+                if let Some(column) = self.hidden_beside(step) {
+                    self.choose_column(column);
+                }
+            }
             Target::Entry(row) => {
                 let overlay = self.active_modal();
                 overlay.and_then(|overlay| self.select_entry(overlay, row));

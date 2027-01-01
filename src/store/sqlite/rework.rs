@@ -42,6 +42,8 @@ pub struct NewAgentLink<'a> {
     pub agent_name: &'a str,
     /// Such as `claude`.
     pub kind: &'a str,
+    /// What the agent calls its session, as Herdr said it, if known.
+    pub agent_session: Option<&'a str>,
 }
 
 /// An item can go back unless a Reviewer or a Finalizer is still at work on it:
@@ -145,6 +147,7 @@ impl Store {
                         EventPayload::AgentLink(AgentLinkPayload {
                             herdr_socket: this_server(),
                             agent_kind: Some(agent.kind.to_string()),
+                            agent_session: agent.agent_session.map(str::to_string),
                         })
                         .to_json_for(EventKind::Started)
                     ],
@@ -231,6 +234,7 @@ mod tests {
             pane_id: "w12:p2",
             agent_name: "scrum-s-1-2",
             kind: "codex",
+            agent_session: None,
         };
         let item = store
             .rework_item(board.id, &key, by_human("no tests"), Some(agent))

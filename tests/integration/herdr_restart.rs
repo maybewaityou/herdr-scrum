@@ -95,6 +95,11 @@ impl Herdr {
     /// The workspace of S-1 is closed and Herdr starts again. Somebody else's gets its id, with
     /// the agent `other` in it, in the same pane as the one of S-1 was. Returns that id.
     fn give_its_ids_to_another(&mut self, status: &str) -> String {
+        self.give_its_ids_to("other", status, None)
+    }
+
+    /// The same, with an agent of this `name` and `session`.
+    fn give_its_ids_to(&mut self, name: &str, status: &str, session: Option<&str>) -> String {
         let item = self.desk.item(1);
         let id = item["workspace_id"].as_str().expect("a workspace");
         list_agents(&self.desk.0.log, &[]);
@@ -107,7 +112,13 @@ impl Herdr {
             self.desk.open_tab(id, self.desk.0.temp.path());
         }
         self.start_shells();
-        list_agents(&self.desk.0.log, &[("other", pane, status)]);
+        let mut agent = json!({
+            "agent": "claude", "name": name, "pane_id": pane, "agent_status": status,
+        });
+        if let Some(session) = session {
+            agent["agent_session"] = json!({ "value": session });
+        }
+        self.agents_are(json!([agent]));
         id.to_string()
     }
 
@@ -343,10 +354,17 @@ fn a_new_server_that_takes_over_the_panes_changes_nothing() {
 }
 
 #[test]
-fn an_agent_in_another_pane_is_still_found_by_its_name() {
+fn an_agent_in_another_pane_is_still_found_by_its_session() {
     let mut herdr = Herdr::in_review("worktree");
     let workspace = herdr.link()[0].as_str().expect("a workspace").to_string();
-    herdr.agent_is(json!({ "pane_id": "w1:p2" }));
+    herdr.agent_is(json!({
+        "agent_session": { "value": "5f0c" },
+    }));
+    herdr.sync();
+    herdr.agent_is(json!({
+        "pane_id": "w1:p2",
+        "agent_session": { "value": "5f0c" },
+    }));
     herdr.desk.herdr(&["workspace", "close", &workspace]);
     herdr.restart();
     herdr.open_another(&workspace);
@@ -357,6 +375,60 @@ fn an_agent_in_another_pane_is_still_found_by_its_name() {
     assert_eq!(prompts.len(), 2, "{prompts:?}");
     assert!(prompts[1].contains("no tests"), "{}", prompts[1]);
     assert_eq!(herdr.desk.workspaces(), ["mine", "other"]);
+}
+
+/// The pane id is given to another agent of the same name, with another session.
+#[test]
+fn an_agent_with_the_same_name_on_a_reused_pane_does_not_get_the_reason() {
+    let mut herdr = Herdr::in_review("worktree");
+    herdr.agent_is(json!({
+        "agent_session": { "value": "5f0c" },
+    }));
+    herdr.sync();
+    herdr.give_its_ids_to(AGENT, "idle", Some("9a1"));
+
+    herdr.desk.0.ok(&["item", "rework", "S-1", "no tests"]);
+
+    let prompts = herdr.desk.0.prompts(AGENT);
+    assert!(
+        prompts.iter().all(|prompt| !prompt.contains("no tests")),
+        "{prompts:?}"
+    );
+    assert_eq!(herdr.desk.item(1)["status"], "in_progress");
+    assert_ne!(herdr.desk.item(1)["agent_name"], AGENT);
+}
+
+/// Herdr restarts and restores the session, so the same agent keeps its work.
+#[test]
+fn an_item_goes_on_after_herdr_has_restored_its_session() {
+    for mode in ["shared", "per-item", "worktree"] {
+        let mut herdr = Herdr::in_review(mode);
+        herdr.agent_is(json!({
+            "agent_session": { "value": "5f0c" },
+        }));
+        herdr.sync();
+        herdr.restart();
+
+        herdr.is_reworked_by(AGENT);
+    }
+}
+
+/// The same after a restart, for a prompt.
+#[test]
+fn a_prompt_reaches_the_agent_of_a_session_that_herdr_has_restored() {
+    let mut herdr = Herdr::in_review("worktree");
+    herdr.agent_is(json!({
+        "agent_session": { "value": "5f0c" },
+    }));
+    herdr.sync();
+    herdr.restart();
+    let before = herdr.desk.0.prompts(AGENT).len();
+
+    herdr.desk.0.ok(&["item", "prompt", "S-1", "go on"]);
+
+    let prompts = herdr.desk.0.prompts(AGENT);
+    assert_eq!(prompts.len(), before + 1, "{prompts:?}");
+    assert!(prompts[before].contains("go on"), "{}", prompts[before]);
 }
 
 /// The database has nothing yet that tells the runs of Herdr apart.

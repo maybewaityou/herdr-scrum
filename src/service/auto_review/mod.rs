@@ -1351,9 +1351,12 @@ impl<'a> Conductor<'a> {
         {
             return Ok(false);
         }
-        let tests = self
-            .store
-            .tests_of_reviewer(self.board.id, round, self.now)?;
+        let tests = self.store.tests_of_reviewer(
+            self.board.id,
+            round,
+            self.now,
+            self.config.agent_test_limit(),
+        )?;
         Ok(tests.excuse_for(self.now).is_none())
     }
 
@@ -1891,7 +1894,8 @@ pub fn reviewer_settles_in(
                 ..SettlesIn::default()
             }),
             Some(_) => {
-                let tests = store.tests_of_reviewer(board.id, &round, now)?;
+                let tests =
+                    store.tests_of_reviewer(board.id, &round, now, config.agent_test_limit())?;
                 let excuse = tests.excuse_for(now);
                 match tests {
                     ItemChecks::Running => excuse.map(|excuse| SettlesIn {

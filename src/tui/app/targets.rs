@@ -81,6 +81,9 @@ pub enum Target {
     Card(usize, usize),
     /// The title of a column, its frame and where it has no card.
     Column(usize),
+    /// The arrow beside the columns that leads to the nearest hidden one on the left, for -1, or
+    /// on the right, for 1.
+    Arrow(isize),
     /// An entry in the list of an overlay, by its row there.
     Entry(usize),
     Field(FormField),
@@ -98,7 +101,12 @@ impl Target {
     pub(super) fn column(self) -> Option<usize> {
         match self {
             Self::Card(column, _) | Self::Column(column) => Some(column),
-            Self::Entry(_) | Self::Field(_) | Self::Push | Self::Scroll(..) | Self::Key(..) => None,
+            Self::Arrow(_)
+            | Self::Entry(_)
+            | Self::Field(_)
+            | Self::Push
+            | Self::Scroll(..)
+            | Self::Key(..) => None,
         }
     }
 }

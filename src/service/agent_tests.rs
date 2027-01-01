@@ -128,8 +128,9 @@ pub(super) fn awaited_by_developers(
     store: &Store,
     board: &Board,
     updates: &[AgentStateUpdate],
+    config: &Config,
 ) -> Result<HashSet<i64>, StoreError> {
-    let tests = store.agents_waiting_for_tests(board.id, updates)?;
+    let tests = store.agents_waiting_for_tests(board.id, updates, config.agent_test_limit())?;
     // No sync may have seen yet that a process is gone.
     let running = tests
         .into_iter()
@@ -152,8 +153,15 @@ pub(super) fn end_abandoned(store: &Store, board: &Board, config: &Config) -> an
 }
 
 /// The rule for tests in the brief of an agent. `test_command` is the command that it runs each of
-/// them with, up to the `--`.
-pub(super) fn brief_rule(tester: Tester, test_command: &str, language: &AgentLanguage) -> String {
+/// them with, up to the `--`. `max_mins` is how long the board waits for one, and only another
+/// time than the default is named.
+pub(super) fn brief_rule(
+    tester: Tester,
+    test_command: &str,
+    language: &AgentLanguage,
+    max_mins: u64,
+) -> String {
+    let limit = limit_sentence(language, max_mins);
     if language.is_chinese() {
         let otherwise = match tester {
             Tester::Reviewer => "停止自动审核，并交给人处理",
@@ -165,12 +173,17 @@ pub(super) fn brief_rule(tester: Tester, test_command: &str, language: &AgentLan
 这样看板知道你在等它，等它时结束这一轮也不算停下；它结束后，你要在一分钟内继续。\
 否则看板会当成你停下了：{otherwise}。\
 它的输出和退出码就是那条命令的。管道等 shell 语法写成 `sh -c '...'`。\
-自己不会结束的命令（例如开发服务器）不要这样运行。"
+自己不会结束的命令（例如开发服务器）不要这样运行。{limit}"
         );
     }
     let otherwise = match tester {
         Tester::Reviewer => "ends the automatic review and leaves the item to the human",
         Tester::Finalizer => "tells the human and starts to merge the next item",
+    };
+    let limit = if limit.is_empty() {
+        limit
+    } else {
+        format!(" {limit}")
     };
     format!(
         "Run each test or build command like this, also in the background:\n  \
@@ -178,6 +191,44 @@ pub(super) fn brief_rule(tester: Tester, test_command: &str, language: &AgentLan
 The board then knows that you wait for it, even if you end your turn meanwhile. Go on within a \
 minute after it has ended. Otherwise the board takes you for stopped, {otherwise}. Output and \
 exit code are those of the command. Write shell syntax such as a pipe as `sh -c '...'`. Do not run \
-anything like this that does not end by itself, such as a server."
+anything like this that does not end by itself, such as a server.{limit}"
     )
+}
+
+/// The sentence that a brief adds about how long the board waits for a test, when the human has
+/// set another time than the default. Empty otherwise, so that the brief does not get longer for
+/// those who did not set it.
+pub(super) fn limit_sentence(language: &AgentLanguage, max_mins: u64) -> String {
+    if max_mins == crate::config::DEFAULT_AGENT_TEST_MAX_MINS {
+        return String::new();
+    }
+    if language.is_chinese() {
+        format!("看板最多等它 {max_mins} 分钟。")
+    } else {
+        format!("The board waits for it for at most {max_mins} minutes.")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::DEFAULT_AGENT_TEST_MAX_MINS;
+
+    #[test]
+    fn the_brief_names_the_limit_only_when_it_is_not_the_default() {
+        for language in [AgentLanguage::English, AgentLanguage::Chinese] {
+            for tester in [Tester::Reviewer, Tester::Finalizer] {
+                let default = brief_rule(
+                    tester,
+                    "item test S-1 --",
+                    &language,
+                    DEFAULT_AGENT_TEST_MAX_MINS,
+                );
+                assert!(!default.contains("60"), "{default}");
+                let custom = brief_rule(tester, "item test S-1 --", &language, 90);
+                assert!(custom.contains("90"), "{custom}");
+                assert!(custom.len() > default.len(), "{custom}");
+            }
+        }
+    }
 }

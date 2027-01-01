@@ -9,6 +9,7 @@ use ratatui::layout::Size;
 
 use super::away::AwayDialog;
 use super::click_question::ClickQuestion;
+use super::column_window::ColumnWindow;
 use super::follow_ups::FollowUpsView;
 use super::forms::{
     BatchMovePicker, CloseSprintPreview, DependencyPicker, Dropdown, FormProblem, LinkForm,
@@ -230,7 +231,23 @@ pub struct RetroView {
     pub message: Option<StatusText>,
 }
 
+impl SprintReviewView {
+    /// Show `message` where the human can see it, even when the text was scrolled down.
+    pub(super) fn show_message(&mut self, message: StatusText) {
+        self.message = Some(message);
+        self.scroll.set(0);
+    }
+}
+
 impl RetroView {
+    /// Show `message` where the human can see it, even when the text was scrolled down
+    /// or a selected action asked to be brought into view.
+    pub(super) fn show_message(&mut self, message: StatusText) {
+        self.message = Some(message);
+        self.scroll.set(0);
+        self.show_action.set(false);
+    }
+
     pub(super) fn scroll_by(&self, lines: i16) {
         scroll_by(&self.scroll, lines);
     }
@@ -707,6 +724,8 @@ pub struct BoardView {
     /// only it and its neighbours, and it takes the width of the columns that are hidden.
     /// This belongs to the open board, not to the config: leaving the board lets go of it.
     pub expanded: Option<BoardColumn>,
+    /// Which columns have room, see [`Self::fit_columns`].
+    pub column_window: Cell<ColumnWindow>,
     /// The item id selected last in each column that the selection has left.
     pub last_selected: HashMap<BoardColumn, i64>,
     pub column_scroll: RefCell<HashMap<BoardColumn, ColumnScroll>>,
@@ -1584,57 +1603,6 @@ impl BoardView {
         columns
     }
 
-    /// The columns on the screen, with their places in [`Self::columns`]. While a column
-    /// is expanded and the board has more than three, only it and its two neighbours stay.
-    pub fn visible_columns(&self) -> Vec<(usize, BoardColumn)> {
-        let columns = self.columns();
-        let shown = self.shown_columns(&columns);
-        shown
-            .into_iter()
-            .map(|index| (index, columns[index]))
-            .collect()
-    }
-
-    /// The columns that an expanded column hides, with their places in [`Self::columns`].
-    /// Empty while no column is expanded.
-    pub fn hidden_columns(&self) -> Vec<(usize, BoardColumn)> {
-        let columns = self.columns();
-        let shown = self.shown_columns(&columns);
-        let hidden = (0..columns.len()).filter(|index| !shown.contains(index));
-        hidden.map(|index| (index, columns[index])).collect()
-    }
-
-    /// The places in `columns` that the board shows.
-    fn shown_columns(&self, columns: &[BoardColumn]) -> Vec<usize> {
-        let all: Vec<usize> = (0..columns.len()).collect();
-        let Some(expanded) = self.expanded else {
-            return all;
-        };
-        let Some(at) = columns.iter().position(|column| *column == expanded) else {
-            return all;
-        };
-        if columns.len() <= 3 {
-            return all;
-        }
-        // The two next to it; at an end of the board, the two nearest.
-        let start = at.saturating_sub(1).min(columns.len() - 3);
-        (start..start + 3).collect()
-    }
-
-    /// The expanded column, if any; see [`Self::expanded`].
-    pub fn expanded_column(&self) -> Option<BoardColumn> {
-        self.expanded
-    }
-
-    /// Whether the column at `index` in [`Self::columns`] is the expanded one. Its cards
-    /// have more room and show more than those of the others.
-    pub fn is_expanded(&self, index: usize) -> bool {
-        let columns = self.columns();
-        columns
-            .get(index)
-            .is_some_and(|column| self.expanded == Some(*column))
-    }
-
     /// Expand the current column, or restore all columns if it is expanded already. A
     /// board with one column has nothing to expand.
     pub fn toggle_expand(&mut self) {
@@ -1682,7 +1650,7 @@ impl BoardView {
         let Some(at) = columns.iter().position(|other| *other == column) else {
             return;
         };
-        if !self.shown_columns(&columns).contains(&self.selected_col) {
+        if !self.is_shown_beside(self.selected_col, at) {
             self.select_column(at);
         }
     }
@@ -1708,19 +1676,7 @@ impl BoardView {
     /// there, that column becomes the expanded one. If the expanded column is gone, as
     /// when the Cancelled column is hidden, all columns show again.
     fn reveal_selection(&mut self) {
-        let Some(expanded) = self.expanded else {
-            return;
-        };
-        let columns = self.columns();
-        if !columns.contains(&expanded) {
-            self.expanded = None;
-            return;
-        }
-        if self.selected_col < columns.len()
-            && !self.shown_columns(&columns).contains(&self.selected_col)
-        {
-            self.expanded = Some(columns[self.selected_col]);
-        }
+        self.expanded = self.expanded_column();
     }
 
     /// Toggle the Cancelled column and keep the selection inside the board.
@@ -2180,6 +2136,7 @@ fn visible_event_note(event: &ItemEvent) -> Option<&str> {
             | "auto_done_failed"
             | "finalize_failed"
             | "finalize_stopped"
+            | "extra_changes"
             | "rework_requested"
             | "auto_rework_requested"
             | "dod_checked"

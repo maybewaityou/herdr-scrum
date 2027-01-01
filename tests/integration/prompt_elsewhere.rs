@@ -24,6 +24,10 @@ use crate::watch::Home;
 /// - `slow`: Herdr waits until the file is gone.
 const HERDR: &str = r#"#!/bin/sh
 home=$(dirname "$0")/..
+[ "$1 $2" = "agent list" ] && {
+  echo '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[{"agent":"claude","name":"scrum-demo-s-1","pane_id":"w1:p1","agent_status":"idle","agent_session":{"value":"mini-session"}}]}}'
+  exit 0
+}
 [ "$1 $2" = "agent prompt" ] || exec "$home/bin/other-herdr" "$@"
 # Between that process and this one there is a shell.
 caller=$(ps -o ppid= -p $PPID)

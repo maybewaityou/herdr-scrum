@@ -331,6 +331,57 @@ fn an_item_whose_machine_is_gone_for_good_leaves_the_queue() {
     }
 }
 
+/// Another Machine follows the Base Branch as its own local branch. An item whose Base Branch
+/// is a remote-tracking branch or a tag leaves the queue once, the human hears why, and
+/// nobody tries again.
+#[test]
+fn an_item_whose_base_branch_is_not_local_leaves_the_start_queue() {
+    for (base, reference) in [
+        ("origin/main", "refs/remotes/origin/main"),
+        ("v1", "refs/tags/v1"),
+    ] {
+        let machines = with_limits("in_progress = 1");
+        let Machines { hub, mac, .. } = &machines;
+        let repo = mac.path("demo");
+        let main = git(&repo, &["rev-parse", "main"]);
+        git(&repo, &["update-ref", reference, &main]);
+        let config = format!(
+            "enabled = true\n[wip_limits]\nin_progress = 1\n\
+             [boards.demo.worktree]\nbase_branch = \"{base}\"\n"
+        );
+        mac.configure(&config);
+        hub.last_seen("mini", SignedDuration::from_mins(5));
+        mac.ok(&["item", "start", "S-1", "--queue"]);
+        machines.tick();
+        hub.last_seen("mini", SignedDuration::ZERO);
+        machines.tick();
+
+        let not_local = format!("base branch {base} is not a local branch");
+        machines.is_told("S-1", &not_local);
+        let failed = machines.history("S-1", "queued_start_failed");
+        assert_eq!(failed.len(), 1, "{base}: {failed:?}");
+        assert!(
+            failed[0].contains("[worktree] base_branch"),
+            "{base}: {failed:?}"
+        );
+        assert!(machines.starts().is_empty(), "{base}");
+        assert_eq!(machines.show("S-1")["dispatch"], Value::Null, "{base}");
+
+        // Nobody tries again.
+        let told = mac.notifications();
+        machines.tick();
+        machines.tick();
+        mac.ok(&["sync"]);
+        assert_eq!(mac.notifications(), told, "{base}");
+        assert_eq!(
+            machines.history("S-1", "queued_start_failed").len(),
+            1,
+            "{base}"
+        );
+        assert!(machines.starts().is_empty(), "{base}");
+    }
+}
+
 #[test]
 fn an_item_that_no_machine_could_ever_get_is_not_queued() {
     let machines = with_limits("");

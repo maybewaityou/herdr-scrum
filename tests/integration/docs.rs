@@ -360,7 +360,7 @@ fn command_for_going_back() -> String {
         let command = text
             .split("```")
             .filter_map(|block| block.strip_prefix("bash\n"))
-            .find(|block| block.contains("mv scrum.db*"));
+            .find(|block| block.contains("backup="));
         command.expect(page).to_string()
     });
     assert_eq!(english, chinese);
@@ -392,9 +392,9 @@ fn going_back_to_an_older_version_never_loses_the_upgraded_database() {
     fs::set_permissions(&fails, fs::Permissions::from_mode(0o755)).expect("executable");
 
     let path = format!("{}:{}", failing.display(), std::env::var("PATH").unwrap());
-    let succeeds = || {
+    let succeeds_with = |command: &str| {
         start("/bin/bash")
-            .args(["-c", &command])
+            .args(["-c", command])
             .env("HOME", home.path())
             .env("PATH", &path)
             .output()
@@ -402,6 +402,7 @@ fn going_back_to_an_older_version_never_loses_the_upgraded_database() {
             .status
             .success()
     };
+    let succeeds = || succeeds_with(&command);
     let upgrade = |content: &str| {
         for name in ["scrum.db", "scrum.db-shm", "scrum.db-wal"] {
             fs::write(state.join(name), format!("{content} {name}")).expect(name);
@@ -445,5 +446,38 @@ fn going_back_to_an_older_version_never_loses_the_upgraded_database() {
     let second = upgrade("second");
     assert!(succeeds(), "once more");
     assert_eq!(database(&state), ["backup"]);
-    assert_eq!(kept(), [earlier, first, second].into());
+    assert_eq!(
+        kept(),
+        [earlier.clone(), first.clone(), second.clone()].into()
+    );
+
+    // A backup renamed so that it starts with `scrum.db` is not moved with the database.
+    fs::rename(state.join(backup), state.join("scrum.db.bak")).expect("rename the backup");
+    let third = upgrade("third");
+    let renamed = command.replace(backup, "scrum.db.bak");
+    assert!(succeeds_with(&renamed), "with the backup renamed");
+    assert_eq!(database(&state), ["backup"]);
+    assert_eq!(
+        fs::read_to_string(state.join("scrum.db.bak")).expect("the renamed backup"),
+        "backup"
+    );
+    assert_eq!(
+        kept(),
+        [
+            earlier.clone(),
+            first.clone(),
+            second.clone(),
+            third.clone()
+        ]
+        .into()
+    );
+
+    // The upgraded database may have no `-wal` or `-shm` file.
+    fs::rename(state.join("scrum.db.bak"), state.join(backup)).expect("rename the backup back");
+    fs::write(state.join("scrum.db"), "fourth scrum.db").expect("scrum.db");
+    assert_eq!(database(&state), ["fourth scrum.db"], "only the database");
+    let fourth = vec!["fourth scrum.db".to_string()];
+    assert!(succeeds(), "without the companions");
+    assert_eq!(database(&state), ["backup"]);
+    assert_eq!(kept(), [earlier, first, second, third, fourth].into());
 }

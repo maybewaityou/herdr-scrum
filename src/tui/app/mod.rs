@@ -40,6 +40,7 @@ mod away;
 mod boards;
 mod changes;
 mod click_question;
+mod column_window;
 mod dependencies;
 #[cfg(test)]
 mod dispatch_tests;
@@ -100,6 +101,7 @@ pub use self::forms::{
 };
 // Only the UI tests name these directly.
 pub use self::away::AwayDialog;
+pub use self::column_window::ColumnNeeds;
 #[cfg(test)]
 pub use self::forms::{PlannedOutcome, PlannedStart, SprintChoice, TextTarget};
 pub use self::keymap::{KeyAction, Keymap};
@@ -874,7 +876,7 @@ impl App {
         }
 
         // Not before: what is done above can bring an item another agent.
-        match agent_statuses(&self.store, &self.board, agents) {
+        match agent_statuses(&self.store, &self.board, agents, &self.config) {
             Ok(statuses) => self.view.agent_status = statuses,
             Err(error) => problems.push(status_text!("agents: {}", error)),
         }

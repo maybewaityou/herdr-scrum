@@ -119,6 +119,8 @@ pub struct StartOptions {
     pub prompt_template: Option<String>,
     /// Language for the brief and the agent's replies.
     pub language: AgentLanguage,
+    /// How long the board waits for a command that the agent runs in the background.
+    pub agent_test_max_mins: u64,
     /// Definition of Done entries briefed to the agent.
     pub dod: Vec<DodItem>,
     /// Whether a Finalizer merges what is accepted.
@@ -141,6 +143,7 @@ impl Default for StartOptions {
             setup: SetupSettings::default(),
             prompt_template: None,
             language: AgentLanguage::English,
+            agent_test_max_mins: crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
             dod: Vec::new(),
             finalizer: false,
             force: false,
@@ -171,6 +174,7 @@ impl StartOptions {
                 .start_prompt_template()
                 .context("load start prompt template")?,
             language: config.agent_language(),
+            agent_test_max_mins: config.agent_test_max_mins(),
             dod: config.dod_for(&board.slug).items.clone(),
             finalizer: config.finalize_for(&board.slug).agent.is_some(),
             force: false,
@@ -602,6 +606,7 @@ fn launch(
                 &what_was_done,
                 &rework_section(store, item, rework, steps.has_item_check, options)?,
                 &report_steps,
+                options.agent_test_max_mins,
             ),
             agent_args: options.agent_args.for_item(item),
             dry_run: true,
@@ -731,6 +736,7 @@ fn launch(
         &what_was_done,
         &reworks,
         &report_steps,
+        options.agent_test_max_mins,
     );
 
     // Not before: the human may have changed the difficulty while the worktree was prepared.
@@ -760,7 +766,11 @@ fn launch(
             guard_launch(store, board, &now, occasion, options.force)
         }
     };
-    let booted = boot.start().and_then(|()| still_wanted());
+    let mut session = None;
+    let booted = boot.start().and_then(|started| {
+        session = started;
+        still_wanted()
+    });
     let briefed = booted.and_then(|()| match boot.brief(&prompt) {
         // An agent on a Ready item can be briefed by hand, if somebody is there. A Rework
         // is nothing but its reasons, so without them the item stays where it was.
@@ -778,12 +788,14 @@ fn launch(
         }
     };
 
+    let session = session.or_else(|| super::herdr_runs::session_in_pane(&herdr, &target.pane_id));
     let agent = NewAgentLink {
         workspace_id: &target.workspace_id,
         tab_id: target.tab_id.as_deref(),
         pane_id: &target.pane_id,
         agent_name: &agent_name,
         kind: &options.agent_kind,
+        agent_session: session.as_deref(),
     };
     let linked = match occasion {
         Occasion::Rework(rework) => store.rework_item(board.id, &item.key, rework, Some(agent)),
@@ -949,7 +961,7 @@ fn unlink_stale(
         // Over there it may even be alive. It is not asked, and its tab stays.
         left_open.add(herdr, item, &socket);
     } else {
-        if linked_agent_alive(herdr, item) {
+        if linked_agent_alive(store, herdr, item) {
             let or_none = |name: &Option<String>| name.clone().unwrap_or_else(|| "-".to_string());
             return Err(Refusal::AlreadyLinked {
                 key: item.key.clone(),
@@ -1055,6 +1067,8 @@ pub struct ReviewOptions {
     pub base_branch: Option<String>,
     /// Language for the brief and the reviewer's replies.
     pub language: AgentLanguage,
+    /// How long the board waits for a command that the reviewer runs in the background.
+    pub agent_test_max_mins: u64,
     /// Definition of Done entries the reviewer must judge one by one.
     pub dod: Vec<DodItem>,
     /// The Automatic Review that asks. It returns a rejected item for Rework.
@@ -1075,6 +1089,7 @@ impl Default for ReviewOptions {
             workspace_mode: WorkspaceMode::Shared,
             base_branch: None,
             language: AgentLanguage::English,
+            agent_test_max_mins: crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
             dod: Vec::new(),
             auto_review: None,
             auto_done: false,
@@ -1097,6 +1112,7 @@ impl ReviewOptions {
             workspace_mode: config.workspace_mode_for(&board.slug),
             base_branch: config.base_branch_for(&board.slug),
             language: config.agent_language(),
+            agent_test_max_mins: config.agent_test_max_mins(),
             dod: config.dod_for(&board.slug).items.clone(),
             auto_review: None,
             auto_done: settings.auto_done,
@@ -1338,7 +1354,7 @@ pub fn request_review(
         return Err(Refusal::ReviewCancelled { key }.into());
     }
 
-    if let Err(error) = started.and_then(|()| boot.brief(&prompt)) {
+    if let Err(error) = started.and_then(|_| boot.brief(&prompt)) {
         if is_waiting(&error) {
             // The tab of a finished round is closed.
             let _ = store.clear_review_tab(round.id);
@@ -1465,7 +1481,12 @@ fn build_review_prompt(
     let key = &item.key;
     let test_command =
         format!("{scrum} --board {board_slug} item review test {key} --token {token} --");
-    let how_to_test = brief_rule(Tester::Reviewer, &test_command, language);
+    let how_to_test = brief_rule(
+        Tester::Reviewer,
+        &test_command,
+        language,
+        options.agent_test_max_mins,
+    );
     let show_item = format!("{scrum} --board {board_slug} item show {key}");
     let replaced = replaced_texts::review_brief_section(&record.replaced, &show_item, language);
     let reworks = review_brief_section(&record.reworks, language);
@@ -2542,17 +2563,22 @@ fn is_own_base_branch(error: &anyhow::Error) -> bool {
     matches!(error.downcast_ref(), Some(Refusal::OwnBaseBranch { .. }))
 }
 
-fn linked_agent_alive(herdr: &Herdr, item: &Item) -> bool {
-    let Ok(list) = herdr.agents() else {
-        return true;
-    };
-    list.agents.iter().any(|agent| is_agent_of(agent, item))
+fn linked_agent_alive(store: &mut Store, herdr: &Herdr, item: &Item) -> bool {
+    match super::herdr_runs::running_agent(store, herdr, item) {
+        Ok(look) => look.same.is_some(),
+        Err(_) => true,
+    }
 }
 
 /// Whether this is the agent that `item` is linked to.
+///
+/// A pane on record is the better match: an agent can be renamed, while another agent can take
+/// its name later.
 pub(super) fn is_agent_of(agent: &Agent, item: &Item) -> bool {
-    (item.pane_id.is_some() && agent.pane_id == item.pane_id)
-        || (item.agent_name.is_some() && agent.name == item.agent_name)
+    match item.pane_id.as_deref() {
+        Some(pane) => agent.pane_id.as_deref() == Some(pane),
+        None => item.agent_name.is_some() && agent.name == item.agent_name,
+    }
 }
 
 pub(crate) fn unique_agent_name(base: &str, herdr: &Herdr) -> anyhow::Result<String> {
@@ -2712,6 +2738,7 @@ fn build_prompt_with_dod(
     earlier_work: &str,
     rework_section: &str,
     report_steps: &str,
+    agent_test_max_mins: u64,
 ) -> String {
     let none = if language.is_chinese() {
         "（无）"
@@ -2722,7 +2749,13 @@ fn build_prompt_with_dod(
         .points
         .map(|points| points.to_string())
         .unwrap_or_else(|| none.to_string());
-    let report = report_instructions(&own_command(), board_slug, &item.key, language);
+    let report = report_instructions(
+        &own_command(),
+        board_slug,
+        &item.key,
+        language,
+        agent_test_max_mins,
+    );
     let dod_section = dod_brief_section(dod, finish.has_item_check, language);
     let values = [
         ("key", item.key.clone()),
@@ -2929,6 +2962,7 @@ mod tests {
             "",
             "",
             &report_steps,
+            crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
         )
     }
 
@@ -3053,7 +3087,17 @@ mod tests {
                 let brief = |steps: &FinishSteps| {
                     let (item, dod) = (item(), &options.dod);
                     build_prompt_with_dod(
-                        &item, "demo", "/repo", template, steps, &language, dod, "", "", "",
+                        &item,
+                        "demo",
+                        "/repo",
+                        template,
+                        steps,
+                        &language,
+                        dod,
+                        "",
+                        "",
+                        "",
+                        crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
                     )
                 };
                 let prompt = brief(&worktree);
@@ -3112,7 +3156,17 @@ mod tests {
                 let built_in = default_prompt_template(&language, &finish);
                 let (template, dod) = (custom.unwrap_or(&built_in), &options.dod);
                 build_prompt_with_dod(
-                    &item, "demo", "/repo", template, &finish, &language, dod, "", &reworks, "",
+                    &item,
+                    "demo",
+                    "/repo",
+                    template,
+                    &finish,
+                    &language,
+                    dod,
+                    "",
+                    &reworks,
+                    "",
+                    crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
                 )
             };
             let check = Some("make test");
@@ -3234,6 +3288,7 @@ mod tests {
                         "",
                         "",
                         &steps,
+                        crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
                     )
                 };
                 let prompt = brief(None);
@@ -3883,6 +3938,7 @@ mod tests {
                 section,
                 "",
                 "",
+                crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
             )
         };
         for (language, there, here) in [
@@ -3942,6 +3998,7 @@ mod tests {
                 "",
                 &rework_brief_section(reworks, None, false, language),
                 "",
+                crate::config::DEFAULT_AGENT_TEST_MAX_MINS,
             )
         };
         for (language, count, human, automatic) in [

@@ -8,6 +8,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A merge commit that also changes files without a conflict is no longer merged unnoticed. Since only
+  accepted commits are merged, such a commit could still bring in something else. `item finalize
+  finish` now makes every merge commit that is newer than the acceptance again in memory and compares
+  the two. The item is merged as before; its history, the details on the board, `item finalize show`
+  and `extra_changes` in `item show --json` name the commit, up to eight files and the Git command
+  that shows them. Nobody is notified, because most of these changes are in order. This needs Git 2.38
+  or newer, and `doctor` says so if yours is older. See [Accept and
+  merge](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/review-and-merge.md#extra-changes).
+- `[agent_tests] max_mins` sets how many minutes the board waits for a command that an agent runs
+  in the background with `item test`, `item review test` or `item finalize test` (default 60,
+  from 1 to 1440). The setting of the machine that runs the command counts, and a command that
+  already runs follows the setting as it is read now, without a restart. Other values are refused
+  with the allowed range. `doctor` shows a value other than the default, and the task briefs name
+  it when it is not the default.
 - Every hint in the last line of the board that names a single key can be clicked or tapped, which is
   the same as pressing that key, also one that you have chosen under `[keys]`. So far only
   `M Machines` could. It works in every overlay as well, so that whatever opens with a tap also closes
@@ -20,9 +34,56 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A window that is too narrow for all columns shows only those that have room, instead of cutting
+  the keys of the cards to `S-…` and the numbers out of the column titles. The selected column is
+  always among them, and they move only as far as it takes to show it, with `h` and `l`, `y`, the
+  filter and clicks alike. `‹` and `›` beside the columns lead to the hidden ones with one tap, so a
+  tablet needs no keyboard for that, and the line above the columns names them and their number of
+  items. With six columns and keys such as `S-372`, this begins below 54 cells; wider windows look
+  as before. An expanded column keeps only the neighbours that have room.
+  [More](https://github.com/maybewaityou/herdr-scrum/blob/main/docs/board.md#columns-in-a-narrow-window).
 - A click on a hint asks first if its key acts at once and `Ctrl-Z` cannot take that back, for example
   to accept an item, start an agent or archive the marked items. The keyboard asks no more than
   before.
+
+### Fixed
+
+- `retro write` and `sprint review` now write the whole document to a temporary file before they commit
+  the new items and the held record on the board, and only rename it into place at the end, so a
+  document that cannot be written leaves the board as it was even when the disk is full. If the final
+  rename or direct write fails and the board changes cannot be taken back, the command and the board
+  report both reasons and what stayed on the board; notes written on the board are kept. Long messages
+  in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
+  reasons and everything left on the board can be read in full. Any new message returns the overlay to
+  the top, so it is visible however far the text was scrolled.
+- The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files
+  of the repository under the tag of the version instead of relative paths, so that they
+  open on the release page.
+- Preparing the next item of the Merge Queue ahead (`[finalize] prepare_ahead`) and bringing
+  saved progress back after `item take-back` prefixed the Base Branch with `refs/heads/`, so a
+  Base Branch such as `origin/main` or a tag never resolved: the next item was not prepared, and
+  progress that was already merged there was put on the branch again. Sharing or joining a board
+  looked for the first commit of such a Base Branch the same way. All of them now resolve the
+  Base Branch as Git does.
+- Dispatching an item to another Machine prefixed its Base Branch with `refs/heads/` when it
+  packed the commits, so a Base Branch such as `origin/main` or a tag failed after the dispatch
+  was under way. Another Machine follows the Base Branch as a local branch: if it is a
+  remote-tracking branch or a tag, the dispatch is now refused before anything is sent, with a
+  message to set `[worktree] base_branch` to the local branch to follow; an item in the Start
+  Queue leaves the queue once, with the same reason, and is not tried again.
+- The command in [Updating and going back](docs/updating.md#go-back-to-an-older-version)
+  that puts a backup in place of the database now moves only `scrum.db`, `scrum.db-wal`
+  and `scrum.db-shm`, and the last two only when they exist. A backup renamed to a name
+  that starts with `scrum.db`, such as `scrum.db.bak`, stays where it is and can be used
+  as the backup.
+- `item prompt` and `item rework` no longer send a message to another agent that has taken the
+  name or pane of the item's agent. An agent counts as the same when it is in the item's pane or
+  has the recorded agent session, so a renamed agent, one in another tab, and one whose session
+  Herdr restored after a restart still get it. If nothing confirms it, `item prompt` sends
+  nothing and says why, and `item rework` starts a new agent and says why.
+- A card whose marks have no room behind its key shows the whole key alone. It ended in `…` right
+  behind the key, as at 80 columns with Cancelled and Archived shown, which looked like a longer key
+  that was cut.
 
 ## [0.5.0] - 2027-01-01
 

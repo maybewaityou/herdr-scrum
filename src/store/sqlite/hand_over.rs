@@ -837,6 +837,7 @@ mod tests {
             pane_id: "w9:p1",
             agent_name: "scrum-s-1",
             kind: "claude",
+            agent_session: None,
         };
         store
             .start_queued_item(board.id, &dispatch.key, agent, s1.id)
