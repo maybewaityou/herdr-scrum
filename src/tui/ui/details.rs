@@ -1629,13 +1629,15 @@ mod tests {
                            answer it (`f` on the board), then start the review again (`v`)";
         let old_start = "the Developer Agent codex is Waiting for Approval in ~/work/demo; \
                          answer it (`f` on the board), then start the item again (`s`)";
+        let old_rework = "the Developer Agent codex is Waiting for Approval in ~/work/demo; \
+                          answer it (`f` on the board), then return the item again (`w`)";
         let old_finalize = "the Finalizer codex is Waiting for Approval in ~/work/demo; \
                             answer it (`f` on the board), then accept the item again (`d`)";
         let events = [
             (EventKind::QueuedStartFailed, old_start),
             (EventKind::ReviewCancelled, old_review),
-            (EventKind::StartFailed, old_start),
-            (EventKind::FinalizeCancelled, old_finalize),
+            (EventKind::AutoReviewStopped, old_rework),
+            (EventKind::FinalizeFailed, old_finalize),
         ]
         .into_iter()
         .enumerate()
