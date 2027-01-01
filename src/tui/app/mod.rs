@@ -20,6 +20,7 @@ use crate::service::focus_elsewhere::{Asking, ShownElsewhere};
 use crate::service::moves;
 use crate::service::queue;
 use crate::service::retro::RetroDraft;
+use crate::service::worktree::mode_of_the_work_in;
 use crate::service::{
     DispatchOutcome, ExceededLimit, PassedOn, PreparationStep, PromptOutcome, ReworkOutcome,
     RunningBuild, StartOutcome, Undelivered, agent_kinds, agent_statuses, aliases_in_copy,
@@ -611,9 +612,9 @@ impl App {
         self.config.workspace_mode_for(&self.board.slug)
     }
 
-    /// The workspace mode of an item of this board.
+    /// The workspace mode of the work on an item of this board.
     pub(super) fn workspace_mode_of(&self, item: &Item) -> WorkspaceMode {
-        self.config.workspace_mode_of(&self.board, item)
+        mode_of_the_work_in(&self.store, &self.board, &self.config, item)
     }
 
     /// Bring up to date what follows from what has changed since the last frame. Called
@@ -772,7 +773,7 @@ impl App {
                                 &self.store,
                                 &self.board,
                                 &changes.items,
-                                self.workspace_mode(),
+                                &self.config,
                             );
                         }
                         Err(error) => {

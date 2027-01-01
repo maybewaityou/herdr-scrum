@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::boot::waiting_agent;
+use super::herdr_runs::recognize;
 use super::sessions::has_ended;
 use super::start::{item_label, worktree_branch};
 use super::workspaces::{OPENING_LIMIT, hold_workspaces, repository_workspace};
@@ -317,6 +318,8 @@ pub fn focus_item(
     key: &str,
     copy: Option<CopyHere<'_>>,
 ) -> Result<Focused, FocusError> {
+    // Nothing happens for a copy, whose ids are not used here.
+    recognize(store, herdr)?;
     let item = store
         .get_item(board.id, key)?
         .ok_or_else(|| StoreError::ItemNotFound(key.to_string()))?;
@@ -359,9 +362,11 @@ fn focus_on_copy(
         .into());
     }
     if let Some(dispatch) = store.open_dispatch(item.id)? {
-        if copy.is_here(&dispatch.machine_id)?
-            && let Some((local_board, local_item)) = copy.item_of(&item.key, &dispatch)?
-        {
+        let is_here = copy.is_here(&dispatch.machine_id)?;
+        if is_here {
+            recognize(copy.local, herdr)?;
+        }
+        if is_here && let Some((local_board, local_item)) = copy.item_of(&item.key, &dispatch)? {
             let starting = dispatch.is_starting();
             let seat = Seat::of(copy.local, &local_item)?;
             match focus_here(copy.local, herdr, &local_board, &local_item, seat) {

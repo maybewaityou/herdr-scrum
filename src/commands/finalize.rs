@@ -18,6 +18,7 @@ use crate::domain::{
 use crate::herdr::Herdr;
 use crate::output;
 use crate::service::auto_review::fail_merge;
+use crate::service::worktree::mode_of_the_work_in;
 use crate::service::{
     FinalizeOptions, Merge, MoveOutcome, Undelivered, announce, cancel_merge, finish_finalize,
     merge_queue, prepare_ahead, queue, refresh_item_badges, refresh_workspace_summary,
@@ -201,7 +202,7 @@ fn finish(args: FinalizeFinishArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
             return Err(error).context("finish finalize");
         }
     };
-    let mode = ctx.config.workspace_mode_of(&board, &outcome.item);
+    let mode = mode_of_the_work_in(&store, &board, ctx.config, &outcome.item);
     refresh_item_badges(&herdr, &store, &outcome.item, mode);
     let mode = ctx.config.workspace_mode_for(&board.slug);
     refresh_workspace_summary(&herdr, &store, &board, mode);

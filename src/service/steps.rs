@@ -9,6 +9,7 @@ use super::badges::{refresh_item_badges, refresh_workspace_summary};
 use super::finalize::own_command;
 use super::start::StartOptions;
 use super::steps_back;
+use super::worktree::mode_of_the_work_in;
 
 /// Take down how far the agent of an item In Progress says that it has come. That changes neither
 /// the status nor the history of the item, unless its agent had to get approval for this.
@@ -27,7 +28,7 @@ pub fn report_steps(
     if before.is_some_and(|before| before.status != item.status) {
         // The next sync finds nothing to change, so it would leave the badges as they are.
         let herdr = Herdr::new();
-        let mode = config.workspace_mode_of(board, &item);
+        let mode = mode_of_the_work_in(store, board, config, &item);
         refresh_item_badges(&herdr, store, &item, mode);
         refresh_workspace_summary(&herdr, store, board, config.workspace_mode_for(&board.slug));
     }

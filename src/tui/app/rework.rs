@@ -35,15 +35,15 @@ impl App {
         }
         // Find out now that the agent waits for an answer, not after the human
         // wrote the reason.
-        let recipient = match rework_recipient(&self.store, &self.board, &self.config, &item, false)
-        {
-            Ok(recipient) => recipient,
-            Err(error) => {
-                let why = shortened(&self.explain(&error));
-                self.view.error(StatusText::verbatim(why));
-                return;
-            }
-        };
+        let recipient =
+            match rework_recipient(&mut self.store, &self.board, &self.config, &item, false) {
+                Ok(recipient) => recipient,
+                Err(error) => {
+                    let why = shortened(&self.explain(&error));
+                    self.view.error(StatusText::verbatim(why));
+                    return;
+                }
+            };
         let language = self.config.agent_language();
         let suggestion = match suggested_reason(&self.store, &item, &language) {
             Ok(suggestion) => suggestion.unwrap_or_default(),

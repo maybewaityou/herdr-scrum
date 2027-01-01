@@ -465,6 +465,9 @@ if needed.
   its tab, workspace or worktree. For every other item, including one in review or merge, it asks
   the main machine, never using the Herdr ids recorded in the copy.
 - It changes nothing on the board.
+- An id that starts with `gone:`, such as `"pane_id": "gone:w5:p1"` in `item show --json`, counts
+  as closed: Herdr has started again and may have given that id to somebody else. Never take the
+  `gone:` off to use it. `item rework` or `item start` brings the item a new agent.
 
 ### Cross-board transfer
 
@@ -1042,7 +1045,8 @@ in one SQLite transaction.
   `"S-3"`) to move that item into the sprint instead of creating a duplicate.
   Only keys from `item list --sprint backlog` are valid; an unknown key aborts
   the whole plan. Done/Cancelled items cannot be reused, and a key may appear
-  once.
+  once. A reused item keeps the points it has on the board; `points` in the
+  plan does not change them.
 - `id` is optional: a short name that only this plan knows. Another item can
   name it in `depends_on`.
 - `depends_on` is optional: what the item waits for, by an `id` in the plan or
@@ -1070,7 +1074,8 @@ in one SQLite transaction.
 - `--mode new` (default) starts a new sprint; `--mode append` adds items to the
   active sprint without creating another one.
 - `--dry-run` validates and prints the preview; it writes nothing. It checks
-  `--name` as applying would: trimmed, not empty and not already used.
+  `--name` as applying would: trimmed, not empty and not already used, and
+  refuses a reused item that is missing, Done or Cancelled.
 - `--json` prints machine-readable output.
 
 ### Behaviour
@@ -1086,15 +1091,18 @@ in one SQLite transaction.
 - An existing document gets a `-2`, `-3`, … suffix.
 - New items are attached to the sprint in the `backlog` status, matching the
   TUI planner. Reused items keep their fields, except for a `machine` or a `difficulty` in
-  the plan, and get `sprint_id` set in the same transaction. Reused items keep their
-  dependencies and only gain the ones that the plan names; the TUI plan preview shows each
-  item's `id` and dependencies too.
+  the plan, and their points always stay those on the board; they get `sprint_id` set in the
+  same transaction. Reused items keep their dependencies and only gain the ones that the plan
+  names; the TUI plan preview shows each item's `id` and dependencies too.
 - Dry-run output includes `mode` and each item's `existing_key` and `machine`, and its
-  `difficulty` if the plan has one. Each item's `id` and `depends_on` are in the text and
-  `--json` preview when the plan has them.
+  `difficulty` if the plan has one. A reused item's `points` and `total_points` show the
+  points it has on the board; when the plan wrote different `points` for it, the item has
+  those in `ignored_points` and a warning says that they do not take effect. Each item's
+  `id` and `depends_on` are in the text and `--json` preview when the plan has them.
 - If the plan changes a reused item's difficulty so that it is too hard for its machine, the plan
   is still applied and warns like `item edit`; `warnings` in `--json` (dry run or applied) holds
-  those warnings, and the text preview shows them under `warning:`.
+  those warnings, and the text preview shows them under `warning:`. The same warnings carry
+  points that a reused item ignores.
 - `--dry-run --json` returns:
 
 ```json

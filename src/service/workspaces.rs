@@ -419,7 +419,12 @@ fn claimed_workspace(store: &Store, board_id: i64) -> anyhow::Result<String> {
 }
 
 pub(super) fn shared_workspace_label(board: &Board) -> String {
-    format!("{} · scrum", board.name)
+    shared_label(&board.name)
+}
+
+/// The same for the board called `name`.
+pub(super) fn shared_label(name: &str) -> String {
+    format!("{name} · scrum")
 }
 
 /// What is open in Herdr while the tabs of finished rounds are closed.

@@ -40,6 +40,7 @@ mod follow_up;
 pub mod git_version;
 mod held_branch;
 mod held_index;
+mod herdr_runs;
 pub mod hub;
 mod incoming;
 pub mod increment;
@@ -145,6 +146,7 @@ pub use edit::edit_item_interactive;
 pub use finalize::{FinalizeOptions, Merge, finish_finalize, shell_quote};
 pub use focus::{CopyHere, FocusError, focus_item};
 pub use follow_up::file_follow_up;
+pub use herdr_runs::recognize;
 pub use machine_choice::{chosen_queue, settling_since};
 pub use messages::prompts::{PassedOn, deliver_prompts};
 pub use moves::{
@@ -155,8 +157,8 @@ pub use notify::{Undelivered, announce, as_of, your_turns};
 pub use overview::{BoardOverview, JoinedOverview, board_overview, joined_overview};
 pub use plan_dependencies::resolve_plan_dependencies;
 pub use planner::{
-    PLAN_REQUEST, SprintPlan, parse_plan, planner_cwd, requirements_dir, requirements_doc_path,
-    run_turn, validate_requirements_document,
+    PLAN_REQUEST, SprintPlan, check_plan_reuse, parse_plan, planner_cwd, requirements_dir,
+    requirements_doc_path, resolve_plan_points, run_turn, validate_requirements_document,
 };
 pub use prepare::PreparationStep;
 #[cfg(test)]
