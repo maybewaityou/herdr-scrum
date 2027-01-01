@@ -31,8 +31,8 @@ use super::start::{create_side_tab, item_label};
 use super::start_queue::repository;
 use crate::config::Config;
 use crate::domain::{
-    Board, DodCheckResult, Failure, Incoming, Item, Message, Outcome, REPORT, ReportPayload,
-    Status, event_note, short_commit,
+    Board, DodCheckResult, Failure, FailureKind, Incoming, Item, Message, Outcome, REPORT,
+    ReportPayload, Status, event_note, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::hub::is_sha256;
@@ -501,7 +501,12 @@ fn has_to_wait(
     let text = format!("the report of {key} from {from} has to wait: {error:#}");
     let before = message.problem.as_ref();
     let is_news = before.is_none_or(|before| before.text != text);
-    let problem = Failure::after(before, Timestamp::now(), text.clone(), true);
+    let problem = Failure::after(
+        before,
+        Timestamp::now(),
+        text.clone(),
+        FailureKind::Temporary,
+    );
     store.message_has_to_wait(&message.id, &problem)?;
     if tells && is_news && !is_over_soon(error) {
         tell(config, board, &text);

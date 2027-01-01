@@ -23,7 +23,7 @@ use super::shown_agents;
 use super::take_back::guard_nothing_elsewhere;
 use super::worktree::configured_or_current_branch;
 use crate::config::Config;
-use crate::domain::{Board, COPY_INTERVAL, SharedBoard};
+use crate::domain::{Board, COPY_INTERVAL, FailureKind, SharedBoard};
 use crate::hub::{COPY_FORMAT, Hub, HubError, ListedBoard, Signed, sha256};
 use crate::process;
 use crate::store::{Store, StoreError};
@@ -170,7 +170,7 @@ pub(super) fn hand_over_copies(
                     board.slug
                 );
                 if board.problem.as_ref().is_none_or(|it| it.text != text) {
-                    let problem = board.failed(Timestamp::now(), text, false);
+                    let problem = board.failed(Timestamp::now(), text, FailureKind::Permanent);
                     store.record_copy_problem(&board, Some(&problem))?;
                 }
             }
@@ -210,9 +210,12 @@ pub(super) fn hand_over_copies(
             Err(error) => {
                 // The database may be busy, for example.
                 let cause = error.downcast_ref::<HubError>();
-                let is_temporary = cause.is_none_or(HubError::is_temporary);
+                let kind = match cause {
+                    Some(error) if !error.is_temporary() => FailureKind::Permanent,
+                    _ => FailureKind::Temporary,
+                };
                 let now = Timestamp::now();
-                let problem = board.failed(now, format!("{error:#}"), is_temporary);
+                let problem = board.failed(now, format!("{error:#}"), kind);
                 store.record_copy_problem(&board, Some(&problem))?;
                 Duration::try_from(problem.retry_at.duration_since(now))?
             }
