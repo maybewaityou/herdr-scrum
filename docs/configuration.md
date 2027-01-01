@@ -197,7 +197,7 @@ entries does not matter.
 Some actions came with version 0.4.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
 `toggle_details` (`i`), `toggle_expand` (`z`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`),
 `follow_ups` (`O`), `assign` (`M`) and `edit_config` (`,`). `flow` (`Q`) and `push` (`>`) came
-after it. If you bind another action to one of these keys, it is yours, also after an update that
+with 0.5.0. If you bind another action to one of these keys, it is yours, also after an update that
 brings such an action. The later action then has no key until you give it one; the help (`?`)
 shows it with `no key` and the name to set.
 

@@ -150,7 +150,7 @@ herdr plugin install maybewaityou/herdr-scrum --yes
 GitHub 的发布说明最多 125,000 个字符。一节超过这个长度时,说明里只有摘要,也就是第一个 `###` 标题之前的内容,再加上指向整节的链接。打 tag 之前想看说明,运行:
 
 ```bash
-scripts/release-notes.sh v0.4.0
+scripts/release-notes.sh v0.5.0
 ```
 
 没有这个版本的一节,或者一节太长又没有摘要时,脚本会失败。

@@ -190,7 +190,7 @@ only have the summary, which is what comes before its first `###` heading, and a
 the whole section. To see the notes before you tag, run:
 
 ```bash
-scripts/release-notes.sh v0.4.0
+scripts/release-notes.sh v0.5.0
 ```
 
 It fails if the version has no section, or if a section that is too long has no summary.
