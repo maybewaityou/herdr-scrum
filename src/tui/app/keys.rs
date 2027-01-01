@@ -542,24 +542,39 @@ impl App {
             return;
         };
         let sprint_id = view.review.sprint.id;
-        if let Some(input) = &mut view.feedback_input {
+        if view.feedback_input.is_some() {
             match code {
                 KeyCode::Esc => {
                     view.feedback_input = None;
                     self.discard_draft(&drafts::sprint_review_key(sprint_id));
                 }
                 KeyCode::Enter => {
-                    let text = input.trim().to_string();
-                    view.feedback_input = None;
-                    self.discard_draft(&drafts::sprint_review_key(sprint_id));
-                    if !text.is_empty() {
-                        self.add_review_feedback(&text);
+                    let text = view
+                        .feedback_input
+                        .as_deref()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string();
+                    if text.is_empty() {
+                        view.feedback_input = None;
+                        self.discard_draft(&drafts::sprint_review_key(sprint_id));
+                    } else if self.add_review_feedback(&text) {
+                        if let Some(view) = &mut self.view.sprint_review {
+                            view.feedback_input = None;
+                        }
+                        self.discard_draft(&drafts::sprint_review_key(sprint_id));
                     }
                 }
                 KeyCode::Backspace => {
-                    input.pop();
+                    if let Some(input) = view.feedback_input.as_mut() {
+                        input.pop();
+                    }
                 }
-                KeyCode::Char(character) => input.push(character),
+                KeyCode::Char(character) => {
+                    if let Some(input) = view.feedback_input.as_mut() {
+                        input.push(character);
+                    }
+                }
                 _ => {}
             }
             return;

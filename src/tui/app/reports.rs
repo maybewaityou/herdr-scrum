@@ -321,12 +321,13 @@ impl App {
         }
     }
 
-    pub(super) fn add_review_feedback(&mut self, text: &str) {
+    pub(super) fn add_review_feedback(&mut self, text: &str) -> bool {
         let Some(view) = &self.view.sprint_review else {
-            return;
+            return false;
         };
         let sprint = &view.review.sprint;
         let result = add_feedback(&mut self.store, &self.board, sprint, text);
+        let added = result.is_ok();
         let message = match result {
             Ok(item) => {
                 self.reload_requested = true;
@@ -335,6 +336,7 @@ impl App {
             Err(error) => status_text!("feedback: {}", format_args!("{error:#}")),
         };
         self.refresh_sprint_review(Some(message));
+        added
     }
 
     pub(super) fn refresh_sprint_review(&mut self, message: Option<StatusText>) {
@@ -468,7 +470,10 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
     use jiff::ZonedDateTime;
 
+    use crate::config::Config;
     use crate::domain::{Status, Wording};
+    use crate::store::Store;
+    use crate::tui::app::App;
     use crate::tui::app::keymap::Keymap;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{ItemDetailView, SwimlaneGroup};
@@ -700,6 +705,44 @@ mod tests {
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.sprint_review.is_none());
+    }
+
+    #[test]
+    fn feedback_that_fails_stays_in_the_input() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        store
+            .start_sprint(board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        let mut app = App::for_board(store, board, Config::default());
+        app.reload();
+        rusqlite::Connection::open(&path)
+            .expect("database")
+            .execute_batch(
+                "CREATE TRIGGER refuse_feedback BEFORE INSERT ON item
+                 WHEN NEW.external_ref LIKE 'review:%'
+                 BEGIN SELECT RAISE(ABORT, 'feedback refused'); END",
+            )
+            .expect("trigger");
+
+        app.handle_key(KeyCode::Char('I'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('a'), KeyModifiers::NONE);
+        for character in "dark mode".chars() {
+            app.handle_key(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        let view = app.view.sprint_review.as_ref().expect("review");
+        assert_eq!(view.feedback_input.as_deref(), Some("dark mode"));
+        let message = view.message.as_ref().expect("the reason");
+        assert!(
+            message.to_string().contains("feedback refused"),
+            "{message}"
+        );
     }
 
     #[test]
