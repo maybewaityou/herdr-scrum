@@ -18,6 +18,7 @@ enabled = true
 standup_at = "09:00"         # local time; "off" disables the digest
 approval_after_mins = 10     # Waiting for Approval -> Escalation
 impediment_after_hours = 4   # Impediment -> Escalation
+aging_after_hours = 48       # In Progress / Review -> one reminder; 0 turns it off
 
 # Any setting can be overridden per board; unset fields are inherited.
 [boards.my-repo.facilitator]
@@ -42,6 +43,15 @@ enabled` is set.
   item event, counted by `report impediments` and `retro write`. If the Developer Agent
   is on another machine, the reminder [names that
   machine](machines.md#while-an-agent-works-on-another-machine).
+- **WIP aging**: the human is reminded once per visit to a status when an item
+  has been In Progress or in Review for 48 hours (`aging_after_hours`). Leaving
+  and coming back restarts the clock, and `0` turns the reminder off. How long
+  it has stayed in its status is that of `report aging`; Blocked has its
+  Escalations instead. Nothing is said while a review, checks or merge is
+  underway or queued for the item, as nobody is needed then. The reminder names
+  the item, its status, how long it has lasted and the machine it is on, with
+  the alias in a notification where there is one, and is recorded as an
+  `escalated` item event. It never moves the item or messages an agent.
 - **Offline machines**: once a [machine](machines.md#while-a-machine-is-offline) has been
   offline for 30 minutes while items of the board are In Progress or Blocked on it, or [wait to
   start there](machines.md#queue-items-for-other-machines), one notification names all of them. It is not repeated until the machine was back and has gone
@@ -100,6 +110,7 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
 | An agent, Reviewer or Finalizer is Waiting for Approval, on a board without the Facilitator | `[notifications] enabled` |
 | An agent, Reviewer or Finalizer has been Waiting for Approval for too long | `[facilitator] enabled` |
 | An Impediment lasts, a Scrum event or the daily standup is due, or the sprint is overdue | `[facilitator] enabled` |
+| An item has stayed In Progress or in Review for longer than `aging_after_hours` | `[facilitator] enabled` |
 | A machine that works on items, or is to start some, has been offline for 30 minutes | `[facilitator] enabled` |
 
 - Both are off by default. `[facilitator]` can differ per board; it needs
@@ -112,7 +123,8 @@ for you](board.md#your-turn) in any case. Two settings decide what you are told:
   its command from notifying you, the next sync does.
 - If you have to see to it on another machine, the notification [names that
   machine](machines.md#while-an-agent-works-on-another-machine), by its
-  [alias](machines.md#machine-aliases) if it has one.
+  [alias](machines.md#machine-aliases) if it has one. The title of an item and other text in
+  the notification stay as they are.
 - `sync --notify` does what `[notifications] enabled = true` does, for that one `sync`.
 - What happened more than a day ago is not announced any more.
 - A notification is titled `herdr-scrum · <board>`. It is sent by `[notifications]
@@ -184,9 +196,14 @@ when it does not run.
 
 - When the connection breaks, or nothing has come for a minute, it connects again by itself.
   Between two attempts it waits for a second at first, and for up to a minute later on.
-- An answer that will not get better is not tried again: another 4xx than a temporary one, or
-  what answers there is not a hub for herdr-scrum. It stops asking and says why and what to do in
-  `hub status`; after `hub connect`, `hub status` or an update has helped, it goes on.
+- If the hub refuses only the event stream for good, while the rest still answers, the live
+  connection goes on with the other requests. It tries the stream again after a minute, then with
+  pauses that double up to an hour, and connects by itself once the stream answers again.
+- When the hub refuses another request for good, such as another 4xx than a temporary one, or
+  what answers is not a hub for herdr-scrum, it stops asking and says why and what to do in
+  `hub status`. It goes on after `hub connect` or `hub status`; an update of herdr-scrum tries
+  once more, and if the hub still refuses, it stays stopped until the next update. A revoked
+  connection waits for a new connection code.
 - After an update it ends within seconds, and launchd or systemd starts the new version.
 - `watch status` shows whether it runs and where its log is, and [`hub
   status`](machines.md#see-your-machines) whether it is connected and what went wrong last.

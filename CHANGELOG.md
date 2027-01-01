@@ -13,6 +13,95 @@ intends to follow [Semantic Versioning](https://semver.org/).
   dropped because the limit is reached. The process that ends the checks or test has the board
   sync when the agent counts as stopped, also without an event, a background timer or a live
   connection. When an agent counts as stopped is unchanged.
+### Added
+
+- Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
+  override it) reminds the human once per visit when an item has stayed In Progress or in Review
+  for too long, with the same time in status as `report aging`. It stays quiet while a review,
+  checks or merge is underway or queued for the item, names the item, its status, how long it
+  has lasted and the machine (by alias in notifications), and changes neither status nor order.
+- A sprint plan can write what its items depend on. An item may have a short `id` that only
+  the plan knows, and `depends_on` lists what it waits for: ids in the plan or keys of items
+  already on the board, such as `["csv", "S-20"]`. An item reused with `existing_key` keeps
+  its dependencies and can be named by its key. A repeated `id`, an unknown name, a
+  self-dependency or a cycle rejects the whole plan and names the item, and nothing is
+  written; dependencies are written with the items in the same transaction and checked like
+  `item depend`. The text and JSON dry run, the applied `--json` and the board's plan preview
+  show them, and the sprint planner prompt knows the fields. A plan without them behaves and
+  prints as before.
+- You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
+  `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
+  which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
+  ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
+  a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
+  the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
+- The colours need to be set only on the main machine, like the aliases: its copies of a board have
+  them, and a joined board goes by these and not by its own `config.toml`. The database moves to
+  schema v74, so update the plugin on all machines: an older version cannot open the new copies.
+  Set a `color` only after the update, because an older version cannot read a configuration with it.
+
+### Fixed
+
+- A machine name in the title of an item or in other text of a notification is no longer replaced
+  by the machine's alias. The alias appears only where the notification names a machine.
+- On a joined board, messages in the status line show the machines with the aliases from the copy,
+  as the rest of the board does, and not with those of this computer.
+- When `config.toml` on the main machine cannot be read for a moment, the background timer and the
+  live connection keep the aliases and colours that the copies already have and send no new copy
+  because of it. Once the file is readable again, a change arrives with the next copy.
+- Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
+  detached HEAD and you had its branch checked out in another directory, that directory was merged
+  from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
+  refusal has the command that gets the branch back into the item's worktree and leaves your files
+  alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
+  item's branch, and for the clean-up of an item on another machine. The database records for this
+  which worktree the board has created (schema v77).
+- An item that was started on a branch is no longer Done without a check while the directory of its
+  repository is not there, for example because a disk is not mounted. It stays in Review, and the
+  refusal names the directory. `item move ... done --force` still skips both.
+- A temporary file that a killed `backup --out` left beside its target is deleted by the next
+  write to the same target once it is ten minutes old; other files and newer temporary files
+  stay.
+- Accepting a plan whose requirements document cannot be saved removes the empty
+  `docs/requirements` and `docs` directories that it had just made; directories that were there
+  before stay.
+- A backup keeps the commit that a Rework returned, so a restored board still knows that
+  Automatic Review does not judge that commit a second time. Older backups without it restore as
+  usual.
+- A pane of another Herdr session with the id of the agent of a dispatched item counted as that
+  agent there: `item check`, `item block`, `item unblock`, `item steps` and `item move KEY review`
+  changed the item, although every session numbers its panes from `w1:p1`. The pane now counts only
+  if the link of the item is in the same Herdr session; the worktree still counts in every session.
+- If an interrupted start could not close an earlier agent because its Herdr session never
+  answered, the steps retried forever and the main machine went on showing the item as starting.
+  They retry for ten minutes, so that a slow computer can answer, and then tell the main machine
+  why the item did not start, with `not_started`. The earlier agent is left as it is if it is not
+  certain to have stopped, and its pane has to be closed there. The database moves to schema v76;
+  an older version cannot open the new copies and says so.
+- After the hub refuses this computer for good, an update of herdr-scrum makes the background
+  timer and the live connection try once more. If it works, they go on; if the hub still refuses,
+  they stay stopped until the next update. A revoked connection still needs a new connection code.
+  The database moves to schema v75; an older version cannot open the new copies and says so.
+- When the hub refuses only the event stream for good while the rest still answers, the live
+  connection goes on with the other requests and tries the stream again after a minute, then with
+  pauses that double up to an hour. Once the stream answers again, it connects by itself.
+- With several boards, the acceptances that the Check Queue shows on the copies of a shared
+  board are only those of that board. A waiting acceptance of another board no longer keeps a
+  row in `shown_acceptance` or makes a copy change, and rows that an earlier version wrote for a
+  board that is not shared any more are cleared.
+- `doctor` no longer says `no DoD checks to run before the Reviewer` based only on the global
+  `[dod]`. It looks at the boards here that have Automatic Review on, names the ones with no
+  checks, and leaves out archived boards and boards joined from another machine.
+- If the disk has too little room for the new files of a Base Branch, `hub follow` does not write
+  them to `.git/objects` again every minute only to find that out. It notes how much is needed in
+  `scrum-follow-room` in the Git directory, and tries again once there is that much, when the main
+  machine has new commits, or after an hour. The reason now says how much has to be free in all.
+- Files that you delete or empty after `hub follow` was interrupted stay like that in three more
+  cases: if an attempt that was interrupted as well had already put them back, if the disk keeps
+  only whole seconds or no date at all (HFS+, FAT and exFAT), and if the file is empty in the new
+  commit too.
+- When Git fails to move the Base Branch and is then stuck a second time, the old files are back
+  after 2 seconds, as documented. Until now they could wait for Git to end, for more than a minute.
 
 ## [0.4.0] - 2027-01-01
 

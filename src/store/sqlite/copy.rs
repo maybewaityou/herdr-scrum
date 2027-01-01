@@ -33,7 +33,7 @@ const LEFT_OUT: [&str; 10] = [
 
 /// What belongs to the computer and not to a board, and is in every copy all the same: the other
 /// Machines show it with the board.
-const IN_EVERY_COPY: [&str; 1] = ["machine_alias"];
+const IN_EVERY_COPY: [&str; 2] = ["machine_alias", "machine_color"];
 
 /// A board as it was at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,6 +230,8 @@ mod tests {
         connect_to_sample_hub(&mut store);
         let aliases = [("mini".to_string(), "M6 主机".to_string())].into();
         store.show_machine_aliases(&aliases).expect("show");
+        let colors = [("air".to_string(), "violet".to_string())].into();
+        store.show_machine_colors(&colors).expect("show");
         let other = board_with_everything(&mut store, "elsewhere");
         let board = board_with_everything(&mut store, "demo");
 

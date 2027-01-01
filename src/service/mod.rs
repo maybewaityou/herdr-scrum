@@ -54,6 +54,7 @@ pub mod moves;
 pub mod notify;
 mod old_files;
 mod overview;
+mod plan_dependencies;
 pub mod planner;
 mod prepare;
 pub mod prepare_ahead;
@@ -85,6 +86,7 @@ pub mod shared_boards;
 mod shell;
 mod shown_agents;
 mod shown_aliases;
+mod shown_colors;
 mod shown_queue;
 pub mod skills;
 mod snapshot;
@@ -144,6 +146,7 @@ pub use moves::{
 };
 pub use notify::{Undelivered, announce, as_of, your_turns};
 pub use overview::{BoardOverview, JoinedOverview, board_overview, joined_overview};
+pub use plan_dependencies::resolve_plan_dependencies;
 pub use planner::{
     PLAN_REQUEST, SprintPlan, parse_plan, planner_cwd, requirements_dir, requirements_doc_path,
     run_turn, validate_requirements_document,
@@ -167,6 +170,7 @@ pub use running_build::RunningBuild;
 pub use running_build::test_support::install as install_plugin;
 pub use scope::{ScopeChange, ScopeSkip, apply_scope_change, scope_change};
 pub use shown_aliases::aliases_in_copy;
+pub use shown_colors::colors_in_copy;
 pub use skills::detect_workflow;
 pub use standup::{
     StandupItem, StandupReport, attach_sprint_goal, build_standup_report, machines_elsewhere,

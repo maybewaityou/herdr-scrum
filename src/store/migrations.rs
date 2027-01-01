@@ -22,6 +22,10 @@ versions! {
     // Those after v71 in order, one per line: `v72,` is the one in `migrations/v72.rs`.
     v72,
     v73,
+    v74,
+    v75,
+    v76,
+    v77,
 }
 
 /// The last version whose step is in this file.

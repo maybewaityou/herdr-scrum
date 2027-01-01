@@ -220,7 +220,7 @@ impl App {
                     let warnings: Vec<StatusText> = outcome
                         .warnings
                         .iter()
-                        .map(|warning| StatusText::in_config(&self.config, warning))
+                        .map(|warning| StatusText::in_board(&self.view, warning))
                         .collect();
                     message.push(StatusText::joined(&warnings, "; "));
                 }
@@ -320,7 +320,7 @@ impl App {
                     failed = true;
                     let failure = match error {
                         StoreError::Dispatched { machine, .. } => {
-                            let shown = self.config.display_name(&machine);
+                            let shown = self.view.display_name(&machine);
                             status_text!("{} dispatched to {}", key, shown)
                         }
                         error => {
@@ -595,6 +595,29 @@ mod tests {
         let expected = "S-1isnotmerged:scrum/demo/s-1hascommitsthatmainlacks";
         assert!(english.contains(expected), "{english}");
         assert!(english.contains(&command), "{english}");
+
+        // The main checkout has the branch, so it has to let go of it first.
+        app.store
+            .record_base_branch(app.board.id, "S-1", "main")
+            .expect("as its start does");
+        app.reload();
+        git(&["-C", "demo", "switch", "-q", "scrum/demo/s-1"]);
+        let main = repo.canonicalize().expect("the main checkout");
+        let main = main.display();
+        let both = format!("`git-C'{main}'switch'main'&&{}", &command[1..]);
+        let english = dialog(&mut app);
+        let expected = format!("andischeckedoutin{main},whichtheboardhasnotcreated");
+        assert!(english.contains(&expected), "{english}");
+        assert!(english.contains(&both), "{english}");
+        let chinese = in_chinese(|| dialog(&mut app));
+        let expected = format!("再重新接受该工作项：{both}");
+        assert!(chinese.contains(&expected), "{chinese}");
+
+        // Nobody can look into a repository that is not there.
+        std::fs::rename(&repo, dir.path().join("away")).expect("unmount it");
+        let english = dialog(&mut app);
+        let expected = format!("S-1staysinReview:itsrepository{}isnotthere", repo.display());
+        assert!(english.contains(&expected), "{english}");
     }
 
     #[test]

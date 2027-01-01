@@ -356,3 +356,119 @@ fn an_overdue_sprint_is_announced_once_a_day_until_it_is_over() {
     let sent = fs::read_to_string(&notifications).expect("notifications");
     assert!(!sent.contains("sprint s2 ended"), "{sent}");
 }
+
+/// An item that stays In Progress for longer than `aging_after_hours` is reminded of
+/// once, with the alias of its Machine. Later syncs do not repeat it.
+#[test]
+fn an_item_that_stays_in_progress_too_long_is_reminded_once_with_its_machine_alias() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo");
+    fs::create_dir_all(&project).expect("project dir");
+    let notifications = temp.path().join("notifications");
+    let command = notifier(temp.path(), &notifications);
+    write_config(
+        &config,
+        &format!(
+            "[notifications]\ncommand = \"{command}\"\n\
+             [facilitator]\nenabled = true\nstandup_at = \"off\"\n\
+             [machines.mini]\nalias = \"M6 主机\"\n"
+        ),
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "stuck work", "--json"],
+    );
+    let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+    database
+        .execute_batch(
+            "UPDATE item
+             SET status = 'in_progress', machine = 'mini',
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-49 hours')",
+        )
+        .expect("age the item");
+
+    let (herdr, log) = fake_herdr(temp.path());
+    let sync = || {
+        let args = ["sync", "--json"];
+        let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &args);
+        assert!(output.status.success(), "{output:?}");
+    };
+    sync();
+    let sent = fs::read_to_string(&notifications).expect("notifications");
+    let expected = "herdr-scrum · demo|S-1 stuck work has been in progress for 2d 1h \
+                    (on M6 主机); check whether it is stuck";
+    assert_eq!(sent.lines().collect::<Vec<_>>(), [expected]);
+    assert!(!sent.contains("mini"), "the real name stays out: {sent}");
+
+    sync();
+    assert_eq!(
+        fs::read_to_string(&notifications).expect("notifications"),
+        sent,
+        "once per visit"
+    );
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["status"], "in_progress");
+    assert_eq!(shown["item"]["machine"], "mini");
+}
+
+#[test]
+fn aging_reminders_are_off_with_zero_or_when_the_facilitator_is_off() {
+    for settings in [
+        "[facilitator]\nenabled = true\nstandup_at = \"off\"\naging_after_hours = 0\n",
+        "[facilitator]\nenabled = false\nstandup_at = \"off\"\naging_after_hours = 1\n",
+    ] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let state = temp.path().join("state");
+        let config = temp.path().join("config");
+        let project = temp.path().join("demo");
+        fs::create_dir_all(&project).expect("project dir");
+        let notifications = temp.path().join("notifications");
+        let command = notifier(temp.path(), &notifications);
+        write_config(
+            &config,
+            &format!("[notifications]\ncommand = \"{command}\"\n{settings}"),
+        );
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+        );
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "new", "stuck work", "--json"],
+        );
+        let database = rusqlite::Connection::open(state.join("scrum.db")).expect("database");
+        database
+            .execute_batch(
+                "UPDATE item
+                 SET status = 'in_progress',
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-49 hours')",
+            )
+            .expect("age the item");
+
+        let (herdr, log) = fake_herdr(temp.path());
+        let args = ["sync", "--json"];
+        let output = scrum_with_fake(&state, &config, &project, &herdr, &log, None, &args);
+        assert!(output.status.success(), "{output:?}");
+        let sent = fs::read_to_string(&notifications).unwrap_or_default();
+        assert!(!sent.contains("has been in progress"), "{settings}: {sent}");
+    }
+}

@@ -1,10 +1,11 @@
 //! Agent links, blocks and syncing item state from live agent panes.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::types::Type;
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use super::agent_tests::{developer_tests, running_item_tests};
@@ -506,6 +507,28 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Record where the board has created the worktree of an item.
+    pub fn record_worktree(&mut self, item_id: i64, path: &Path) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        tx.execute(
+            "UPDATE item SET worktree_path = ?1 WHERE id = ?2",
+            params![path.to_string_lossy(), item_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Where the board has created the worktree of an item, which may be gone by now. `None` if
+    /// it has created none, or an older version has, which did not record it.
+    pub fn recorded_worktree(&self, item_id: i64) -> Result<Option<PathBuf>, StoreError> {
+        let path: Option<Option<String>> = self
+            .conn
+            .prepare_cached("SELECT worktree_path FROM item WHERE id = ?1")?
+            .query_row([item_id], |row| row.get(0))
+            .optional()?;
+        Ok(path.flatten().map(PathBuf::from))
     }
 
     /// Take down that a human has started an agent on a Ready item.

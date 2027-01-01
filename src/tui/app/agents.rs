@@ -11,8 +11,7 @@ use super::forms::{
     StartMode,
 };
 use super::view::PromptPreview;
-use super::{App, KeyAction, Keymap, SpawnKind, StartResult, WorkerUpdate};
-use crate::config::Config;
+use super::{App, BoardView, KeyAction, Keymap, SpawnKind, StartResult, WorkerUpdate};
 use crate::domain::{EventKind, Item, Message, QueuedStart, Status, short_commit};
 use crate::herdr::Herdr;
 use crate::service::quota;
@@ -45,7 +44,12 @@ pub(super) struct StartReport {
 }
 
 impl StartReport {
-    fn add(&mut self, key: String, outcome: Result<Option<StartOutcome>, String>, config: &Config) {
+    fn add(
+        &mut self,
+        key: String,
+        outcome: Result<Option<StartOutcome>, String>,
+        view: &BoardView,
+    ) {
         match outcome {
             Ok(Some(outcome)) => {
                 if let Some(error) = outcome.prompt_error {
@@ -53,10 +57,10 @@ impl StartReport {
                     self.notes.push(note);
                 }
                 if let Some(earlier_work) = &outcome.earlier_work {
-                    self.note(StatusText::in_config(config, earlier_work));
+                    self.note(StatusText::in_board(view, earlier_work));
                 }
                 if let Some(warning) = outcome.warning {
-                    self.note(StatusText::in_config(config, &warning));
+                    self.note(StatusText::in_board(view, &warning));
                 }
                 self.left_open.append(outcome.left_open);
                 self.started.push((key, outcome.agent_name));
@@ -70,17 +74,17 @@ impl StartReport {
         &mut self,
         key: String,
         outcome: Result<DispatchOutcome, String>,
-        config: &Config,
+        view: &BoardView,
     ) {
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(error) => return self.fail(&key, &error),
         };
         if let Some(earlier_work) = &outcome.earlier_work {
-            self.note(StatusText::in_config(config, earlier_work));
+            self.note(StatusText::in_board(view, earlier_work));
         }
         if let Some(warning) = outcome.warning {
-            let warning = StatusText::in_config(config, &warning).to_string();
+            let warning = StatusText::in_board(view, &warning).to_string();
             self.note(StatusText::verbatim(one_line(&warning)));
         }
         let mut machines = self.dispatched.iter_mut();
@@ -109,13 +113,13 @@ impl StartReport {
     }
 
     /// Failures come first: the status line may cut off the end.
-    fn message(&self, config: &Config) -> StatusText {
+    fn message(&self, view: &BoardView) -> StatusText {
         let mut parts = self.errors.clone();
         let dispatched = self.dispatched.iter();
         parts.extend(dispatched.map(|(machine, keys)| {
             status_text!(
                 "dispatched to {}: {}",
-                config.display_name(machine),
+                view.display_name(machine),
                 keys.join(", ")
             )
         }));
@@ -165,7 +169,7 @@ fn planned(starts: NewStarts) -> Vec<PlannedStart> {
 pub(super) fn accepted(
     key: String,
     moved: anyhow::Result<MoveOutcome>,
-    config: &Config,
+    aliases: &BTreeMap<String, String>,
     keymap: &Keymap,
 ) -> WorkerUpdate {
     let (outcome, warnings) = match moved {
@@ -174,7 +178,7 @@ pub(super) fn accepted(
             let left_open = moved.left_open.messages();
             let warnings = moved.warnings.iter().chain(&left_open);
             let warnings = warnings
-                .map(|it| StatusText::in_config(config, it).to_string())
+                .map(|it| StatusText::with_aliases(aliases, it).to_string())
                 .collect();
             if let Some(queued) = moved.merge_queued {
                 let standing = queued.standing();
@@ -187,7 +191,7 @@ pub(super) fn accepted(
             (Ok(moved.finalize_started), warnings)
         }
         Err(error) => (
-            Err(ui::explain_elsewhere(config, &error, keymap)),
+            Err(ui::explain_elsewhere(aliases, &error, keymap)),
             Vec::new(),
         ),
     };
@@ -202,26 +206,18 @@ pub(super) fn accepted(
 impl App {
     /// An error for the status line, see [`ui::explain`].
     pub(super) fn explain(&self, error: &anyhow::Error) -> String {
-        if self.view.joined.is_some() {
-            ui::explain_in(&self.view, error, &self.view.keymap)
-        } else {
-            ui::explain_elsewhere(&self.config, error, &self.view.keymap)
-        }
+        ui::explain_in(&self.view, error, &self.view.keymap)
     }
 
     /// A notice of Automatic Review and the queues, with the aliases of the Machines.
     pub(super) fn notice(&self, notice: &crate::service::auto_review::Notice) -> StatusText {
-        let text = notice.text_with(|name| self.config.display_name(name).to_string());
+        let text = notice.text_with(|name| self.view.display_name(name).to_string());
         StatusText::verbatim(text)
     }
 
     /// A service message for the status line, with the aliases of the Machines.
     pub(super) fn message(&self, message: &Message) -> StatusText {
-        if self.view.joined.is_some() {
-            StatusText::in_board(&self.view, message)
-        } else {
-            StatusText::in_config(&self.config, message)
-        }
+        StatusText::in_board(&self.view, message)
     }
 
     /// Show what a worker or a reload came to. The next key clears the status
@@ -323,7 +319,7 @@ impl App {
                                 status = status_text!("{} (prompt warning: {})", status, error);
                             }
                             if let Some(warning) = outcome.warning {
-                                status.push(StatusText::in_config(&self.config, &warning));
+                                status.push(StatusText::in_board(&self.view, &warning));
                             }
                             if let Some(warnings) = warnings {
                                 status.push(warnings);
@@ -381,7 +377,7 @@ impl App {
         // The card of a success moves, and the history of a failure may have
         // grown.
         self.reload_requested = true;
-        self.start_report.add(key, outcome, &self.config);
+        self.start_report.add(key, outcome, &self.view);
         if self.is_under_way(SpawnKind::Start) || self.is_under_way(SpawnKind::Dispatch) {
             return;
         }
@@ -407,7 +403,7 @@ impl App {
             .collect();
         let exceeded = exceeded_by_work(&self.store, &self.board, &self.config, &items);
         for limit in exceeded.unwrap_or_default() {
-            report.note(StatusText::in_config(&self.config, &limit.warning()));
+            report.note(StatusText::in_board(&self.view, &limit.warning()));
         }
     }
 
@@ -423,7 +419,7 @@ impl App {
         for (key, result) in results {
             self.starting.remove(&key);
             self.view.pending.remove(&key);
-            self.start_report.add_dispatched(key, result, &self.config);
+            self.start_report.add_dispatched(key, result, &self.view);
         }
         for key in &waiting {
             self.starting.remove(key);
@@ -435,7 +431,7 @@ impl App {
             self.start_report.note(note);
         }
         for warning in warnings {
-            let warning = StatusText::in_config(&self.config, warning).to_string();
+            let warning = StatusText::in_board(&self.view, warning).to_string();
             let warning = StatusText::verbatim(one_line(&warning));
             self.start_report.note(warning);
         }
@@ -460,7 +456,7 @@ impl App {
         if let Some(key) = report.only_item() {
             self.pending_select = Some(key.clone());
         }
-        self.report(report.message(&self.config), !report.errors.is_empty());
+        self.report(report.message(&self.view), !report.errors.is_empty());
     }
 
     /// Ask how to start the marked items, or the selected one without marks.
@@ -730,7 +726,7 @@ impl App {
             parts.push(status_text!(
                 "dispatching {} to {}…",
                 keys.join(", "),
-                self.config.display_name(machine)
+                self.view.display_name(machine)
             ));
         }
         if !waiting.is_empty() {
@@ -766,6 +762,7 @@ impl App {
     fn dispatch(&self, queued: Vec<(Item, QueuedStart)>) {
         let (board, config) = (self.board.clone(), self.config.clone());
         let (tx, keymap) = (self.start_tx.clone(), self.view.keymap.clone());
+        let aliases = self.view.machine_aliases.clone();
         std::thread::spawn(move || {
             let dispatched =
                 Store::open_default()
@@ -774,7 +771,7 @@ impl App {
                         look_around(&mut store, &board);
                         dispatch_queued(&mut store, &board, &config, &queued)
                     });
-            let explain = |error| ui::explain_elsewhere(&config, &error, &keymap);
+            let explain = |error| ui::explain_elsewhere(&aliases, &error, &keymap);
             let due = queued.iter().filter(|(_, queued)| queued.is_starting());
             let due = due.filter(|(_, queued)| queued.destination.is_some());
             let mut waiting: Vec<String> = due.map(|(item, _)| item.key.clone()).collect();
@@ -973,7 +970,7 @@ impl App {
     fn worker_report(&self, kind: SpawnKind) -> impl FnMut(&str, StartUpdate) + Send + 'static {
         let tx = self.start_tx.clone();
         let keymap = self.view.keymap.clone();
-        let config = self.config.clone();
+        let aliases = self.view.machine_aliases.clone();
         move |key: &str, update: StartUpdate| {
             let key = key.to_string();
             let _ = tx.send(match update {
@@ -983,7 +980,7 @@ impl App {
                         Ok(outcome) => Ok(Some(*outcome)),
                         // Whoever cancelled it knows.
                         Err(error) if is_cancelled_start(&error) => Ok(None),
-                        Err(error) => Err(ui::explain_elsewhere(&config, &error, &keymap)),
+                        Err(error) => Err(ui::explain_elsewhere(&aliases, &error, &keymap)),
                     };
                     WorkerUpdate::Finished(Box::new(StartResult {
                         key,
@@ -1046,6 +1043,7 @@ impl App {
         let board = self.board.clone();
         let config = self.config.clone();
         let keymap = self.view.keymap.clone();
+        let aliases = self.view.machine_aliases.clone();
         std::thread::spawn(move || {
             // The move service runs the DoD gate (which may run slow checks)
             // and the finalize gate, so the whole accept stays off the UI
@@ -1056,7 +1054,7 @@ impl App {
                     let options = MoveOptions::default();
                     move_one(&mut store, &board, &config, &key, Status::Done, options)
                 });
-            let _ = tx.send(accepted(key, moved, &config, &keymap));
+            let _ = tx.send(accepted(key, moved, &aliases, &keymap));
         });
     }
 

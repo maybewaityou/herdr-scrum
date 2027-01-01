@@ -28,6 +28,7 @@ pub mod item;
 pub mod joined_board;
 pub mod machine;
 pub mod machine_choice;
+pub mod machine_color;
 pub mod machine_message;
 pub mod markdown;
 pub mod merge_ahead;
@@ -85,10 +86,11 @@ pub use follow_up::{FollowUp, FollowUpSource, FollowUpState};
 pub use item::{BlockedBy, DomainError, Item, ItemKind, NewItem, ShownItem, is_valid_item_key};
 pub use joined_board::JoinedBoard;
 pub use machine::{
-    AliasProblem, HubLink, HubStop, Machine, Presence, guard_own_alias, machine_alias,
-    machine_display_name, machine_name, valid_aliases,
+    HubLink, HubStop, Machine, Presence, guard_own_alias, machine_alias, machine_display_name,
+    machine_name, valid_aliases,
 };
 pub use machine_choice::{MachineRule, MachineRules, QueueChoice};
+pub use machine_color::{MachineColor, valid_machine_colors};
 pub use machine_message::{
     Incoming, LARGEST_PAYLOAD, MESSAGE_FORMAT, MessageStatus, NOT_UNDERSTOOD, NewMessage, Outcome,
     Outgoing, Topic,

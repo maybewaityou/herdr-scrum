@@ -92,7 +92,12 @@ fn accept(app: &mut App) {
         Status::Done,
         options,
     );
-    let update = accepted("S-1".to_string(), moved, &app.config, &app.view.keymap);
+    let update = accepted(
+        "S-1".to_string(),
+        moved,
+        &app.view.machine_aliases,
+        &app.view.keymap,
+    );
     app.start_tx.send(update).expect("send");
     app.poll_start_results();
 }

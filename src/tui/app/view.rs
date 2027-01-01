@@ -24,9 +24,9 @@ use crate::domain::dispatch::Dispatch;
 use crate::domain::{
     Acceptance, AutoReview, AutoReviewStep, CfdPoint, CheckRound, CheckState, Completion,
     CurrentRework, DodStatus, EventKind, FollowUp, HubLink, Item, ItemEvent, ItemFinalize,
-    ItemReview, Machine, Message, OpenCheck, Presence, ProgressBar, QueuedStart, ReviewStages,
-    ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress, SprintSnapshot, Status, Steps,
-    event_note, markdown_excerpt, markdown_plain,
+    ItemReview, Machine, MachineColor, Message, OpenCheck, Presence, ProgressBar, QueuedStart,
+    ReviewStages, ReviewState, ScrumEvent, SharedBoard, Sprint, SprintProgress, SprintSnapshot,
+    Status, Steps, event_note, markdown_excerpt, markdown_plain,
 };
 use crate::service::joined_boards::CopyTrouble;
 use crate::service::live_connection::LiveStatus;
@@ -659,6 +659,9 @@ pub struct BoardView {
     /// What the Machines are called on the board, by their names. For the board of another
     /// Machine, its copy says that.
     pub machine_aliases: BTreeMap<String, String>,
+    /// The colours that the human has chosen for Machines, by their names, from where the aliases
+    /// are. The others have one that depends on [`Self::machines`].
+    pub machine_colors: BTreeMap<String, MachineColor>,
     /// The connection of this computer to the Hub, which knows all Machines there are.
     pub hub: Option<HubLink>,
     /// The keys of the items that are being worked on on each Machine, in this view or not.
