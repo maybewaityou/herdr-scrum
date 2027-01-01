@@ -176,6 +176,7 @@ impl App {
                 | Modal::PendingCloseSprint
                 | Modal::SprintHistory
                 | Modal::Boards
+                | Modal::Push
                 | Modal::EventPrompt
                 | Modal::Deleted,
             ) => None,

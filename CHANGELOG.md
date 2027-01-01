@@ -27,6 +27,15 @@ intends to follow [Semantic Versioning](https://semver.org/).
   password, each step has a limit, and a user name or password in the address is never shown. The
   history of each item says who pushed it, when and up to which commit. Neither the board nor an
   agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
+- The board says in the border of the header how much is merged and not pushed yet, such as
+  `3 items not pushed (>)`, without asking the remote. `>`, or one click or tap there, shows where it
+  goes, how many commits and which items, and asks; **Cancel** is chosen, and nothing is pushed
+  before you have confirmed it. The push runs in the background and is done to its end even if you
+  close the board. The line above the columns says what has come of it, and after a failure `>` shows
+  the whole reason, with all that Git and your `pre-push` hook have written, however long that is.
+  All of it works with taps alone and in a narrow window: what does not fit has buttons that turn its
+  pages, and a long reason also has a scroll bar. The board of another machine does not show it. The key is `push` under `[keys]`; if you have bound another
+  action to `>`, that one keeps it.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
