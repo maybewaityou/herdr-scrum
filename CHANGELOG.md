@@ -1057,6 +1057,19 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Archiving several marked items on the board no longer stops at the first item that is refused,
+  for example because it has been dispatched to another machine. The other items are archived,
+  the board refreshes, the marks of the archived items are cleared, and the status line names
+  each item that stayed and why, such as `S-2 dispatched to mini`, before the count and any hint
+  that a tab stays open in another Herdr session, so both fit an 80-column window. Pressing `A`
+  again does not restore the items that were just archived. The board and `item archive` /
+  `item unarchive` now share one path for releasing tabs, clearing links and refreshing badges.
+- Accepting a sprint plan, in the board's planner and in `plan`, writes the sprint and its items,
+  its Sprint Goal items and the link to the requirements document in one transaction. If a
+  Sprint Goal item or the document cannot be recorded, nothing stays behind: no sprint, no new
+  item, no goal mark, and a requirements document just written is removed again. The board and
+  `plan` share this path, and the JSON output of `plan` is unchanged. An error that the board
+  used to overwrite with `started ...` is now shown in the planner.
 - Saving an item in your editor no longer undoes what others have changed in the meantime. Only
   the fields that you have changed are saved, so the points that an agent sets while you write a
   title stay. Until now all fields went back to what they were when the editor opened, and the

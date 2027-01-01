@@ -26,8 +26,10 @@ should achieve; the assistant asks clarifying questions. When the requirements
 are clear, press `Ctrl+G`: the assistant is asked for a strict JSON plan, and a
 preview opens with the goal, timebox and work items.
 
-- `y` / Enter starts the sprint and creates every item in **one SQLite
-  transaction**, so a bad plan cannot leave an empty sprint behind
+- `y` / Enter starts the sprint and writes its new items, reused items, Sprint
+  Goal items and the link to the requirements document in **one SQLite
+  transaction**, so a bad plan cannot leave an empty sprint behind; if any of
+  these writes fails, nothing stays and the planner says why
 - `n` / Esc returns to the conversation to refine it
 - `Ctrl+L` clears the whole conversation and starts a fresh headless session
 - Esc closes the planner but keeps the conversation; `G` reopens it. A message
@@ -58,7 +60,8 @@ the complete Markdown requirements document. Accepting the plan writes it to
 `docs/requirements/<sprint-name>.md` in the board's repository (an existing
 file gets a `-2`, `-3`, … suffix). The document is written before the sprint
 transaction; if it cannot be saved, the preview stays open so you can fix the
-problem and retry. Each backend runs without write-capable tools (`pi`/`omp`
+problem and retry. If writing the board then fails, the document is removed
+again. Each backend runs without write-capable tools (`pi`/`omp`
 use `--no-tools`, Claude Code uses `--tools ""`, Codex uses
 `--sandbox read-only`); the app writes the document.
 
@@ -150,9 +153,10 @@ file instead of a chat:
   preview, the applied plan and `warnings` of `--json` warn.
 - `--dry-run` validates and prints the preview without writing anything,
   including which items would be reused.
-- Without `--dry-run`, the document is written first, then the sprint and every
-  item are created in one SQLite transaction. New mode rejects an active
-  sprint; append mode requires one.
+- Without `--dry-run`, the document is written first, then the sprint and its
+  items, its Sprint Goal items and the document link are written in one SQLite
+  transaction; if any of these fails, nothing stays and the document is removed
+  again. New mode rejects an active sprint; append mode requires one.
 - `--name` defaults to `sprint-YYYY-MM-DD`; `--days` overrides the plan's `days`.
   Append mode takes neither.
 

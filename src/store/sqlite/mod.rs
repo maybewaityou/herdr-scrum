@@ -104,7 +104,7 @@ pub use self::said_away::{ItemHere, Told};
 pub use self::saved_progress::{ArrivedProgress, ProgressElsewhere};
 pub use self::sent_progress::{DueProgress, KnownProgress};
 pub use self::sprint_close::SprintCloseSummary;
-pub use self::sprint_plan::ReusedItem;
+pub use self::sprint_plan::{ReusedItem, SprintPlanWrite};
 pub use self::sprints::{SprintEdit, SprintFilter};
 pub use self::start_queue::{NewQueuedStart, NewStarts, StartAt};
 pub use self::take_back::ItemElsewhere;
