@@ -617,6 +617,7 @@ fn a_reason_of_more_than_one_line_is_shown_on_one_line() {
         has_arrived: true,
         behind: Some(1),
         not_followed: Some(known),
+        problem: None,
     };
     let report = not_followed_report(&place, "mini", "main").expect("a report");
     let report = report.to_string();

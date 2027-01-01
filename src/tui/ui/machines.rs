@@ -585,6 +585,7 @@ mod tests {
                 code: "uncommitted_changes".to_string(),
                 reason: "/srv/demo has uncommitted changes".to_string(),
             }),
+            problem: None,
         };
         view.machine_picker
             .as_mut()
@@ -646,6 +647,7 @@ mod tests {
                     code: "write_failed".to_string(),
                     reason: reason.to_string(),
                 }),
+                problem: None,
             };
             view.machine_picker
                 .as_mut()

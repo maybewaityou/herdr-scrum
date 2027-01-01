@@ -1043,6 +1043,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The live connection and the background timer no longer try again what cannot get better: a
+  refusal of the hub other than a temporary one, a certificate that is not valid, or an answer
+  from something that is not a hub for herdr-scrum. They stop asking and say why and what to do
+  in `hub status`; `hub connect`, `hub status` or an update lets them go on.
+- When the hub no longer has a shared board, as after its data was cleared, the main machine
+  stops trusting the machines it listed before: items in the start queue that wait for another
+  machine leave it, become Your Turn and are announced once.
+- The main machine finishes a copy of a board that it has begun to upload to the hub before it
+  makes a newer one, and sends only the parts that the hub still lacks. A slow connection
+  completes a copy even while the board changes all the time.
+- A base branch whose commits for a machine are larger than the 64 MB that one file on the hub
+  may be is not sent. Instead of a refusal without advice, `hub status` on the main machine
+  says to fetch the commits on that machine with Git and run `boards join` there again.
+- The database moves to schema v70.
 - `boards join` refused a board whose slug the hub reported with anything but what herdr-scrum
   makes (lowercase letters, digits and single hyphens in between). It stored that text and wrote
   it into the commands that agents run. The join is now refused with the slug named, and nothing

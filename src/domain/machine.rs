@@ -68,12 +68,15 @@ pub struct HubLink {
 }
 
 /// What does not get better by trying again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HubStop {
     /// The Hub does not accept the token of this Machine (any more).
     Revoked,
     /// The Hub does not know this version of the protocol, which this computer spoke then.
     Protocol(u32),
+    /// The Hub refused what this computer asked for good, or what answers is not a Hub for
+    /// herdr-scrum, such as another 4xx than a temporary one or another address.
+    Unusable { reason: String },
 }
 
 /// Where a Machine is, for somebody who wants to give it work.

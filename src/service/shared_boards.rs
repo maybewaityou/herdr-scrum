@@ -7,17 +7,21 @@
 //! that every Machine does at least once a minute, see [`super::hub::check_in`]. Neither the board
 //! nor any other command waits for it.
 
-use std::path::Path;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use jiff::Timestamp;
 use miniz_oxide::deflate::compress_to_vec_zlib;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::dispatch::queued;
 use super::hub::{self, connection, limit, record_stop};
-use super::messages::Exchange;
+use super::messages::{Exchange, announce_shared};
 use super::repo_board::missing_repo;
 use super::shown_agents;
 use super::take_back::guard_nothing_elsewhere;
@@ -30,7 +34,7 @@ use crate::store::{Store, StoreError};
 
 /// How long all copies of one step may take. A Hub far away needs longer for a whole file
 /// than for a question, but the others must not take this Machine for Offline meanwhile. A
-/// copy that is not through by then goes on with the next step, unless the board has changed.
+/// copy that is not through by then goes on with the next step, where it stopped.
 /// Messages that are passed on meanwhile have time of their own.
 const COPY_LIMIT: Duration = Duration::from_secs(60);
 
@@ -70,6 +74,7 @@ pub fn share(store: &mut Store, board: &Board, config: &Config) -> anyhow::Resul
         .inspect_err(|error| record_stop(store, Some(&link), error))
         .with_context(|| format!("share board {}", board.slug))?;
     store.share_board(board.id, &hub_id)?;
+    NewCopy::forget(store, board.id);
     Ok(())
 }
 
@@ -93,6 +98,7 @@ pub fn unshare(store: &mut Store, board: &Board) -> anyhow::Result<bool> {
         }
     }
     store.unshare_board(board.id)?;
+    NewCopy::forget(store, board.id);
     Ok(true)
 }
 
@@ -173,6 +179,14 @@ pub(super) fn hand_over_copies(
                     let problem = board.failed(Timestamp::now(), text, FailureKind::Permanent);
                     store.record_copy_problem(&board, Some(&problem))?;
                 }
+                // The Hub knows no joined Machine any more, so nothing can be dispatched.
+                NewCopy::forget(store, board.board_id);
+                store.keep_machines(&board.hub_id, &[])?;
+                if let Some(own) = store.board_by_id(board.board_id)?
+                    && queued::give_up_not_shared(store, &own, exchange.config)?
+                {
+                    announce_shared(store, exchange.config);
+                }
             }
         }
     }
@@ -197,6 +211,8 @@ pub(super) fn hand_over_copies(
             .and_then(|()| step.keep_current(store, exchange, &board, as_of.as_deref()));
         if as_of.is_some() && done.as_ref().is_err_and(is_bad_request) {
             // The clock of the Hub may have been set back since it was asked for the time.
+            // The copy on hand was read before the new time, so a new one is made.
+            NewCopy::forget(store, board.board_id);
             let listed = exchange.hub.within(limit()).boards()?;
             let on_hub = listed.into_iter().find(|other| other.id == board.hub_id);
             let as_of = on_hub.and_then(|on_hub| on_hub.server_time);
@@ -250,13 +266,33 @@ enum Done {
 
 /// A copy that the Hub does not have.
 struct NewCopy {
-    /// [`Store::data_version`] and [`Store::own_writes`] from before and after it was made.
-    version: i64,
-    written: u64,
+    /// [`Store::data_version`] and [`Store::own_writes`] from before and after it was made, if
+    /// it was made in this process.
+    version: Option<i64>,
+    written: Option<u64>,
     at: Timestamp,
     file: Vec<u8>,
     sha256: String,
     schema_version: i64,
+    /// The time of the Hub's list after which the board was read, for `setCopy`.
+    as_of: Option<String>,
+    /// Whether it is already kept as the copy on hand, in which case it is not written again.
+    is_kept: bool,
+}
+
+/// What belongs to a copy on hand, before its bytes.
+#[derive(Debug, Serialize, Deserialize)]
+struct KeptCopy {
+    hub_id: String,
+    sha256: String,
+    made_at: String,
+    schema_version: i64,
+    as_of: Option<String>,
+}
+
+/// Where the copies on hand of a database are kept, next to it.
+fn copies_on_hand(store: &Store) -> Option<PathBuf> {
+    store.path().map(|path| path.with_file_name("hub-copies"))
 }
 
 impl NewCopy {
@@ -265,6 +301,7 @@ impl NewCopy {
         store: &mut Store,
         board: &SharedBoard,
         last: Option<&str>,
+        as_of: Option<&str>,
     ) -> anyhow::Result<Option<Self>> {
         let version = store.data_version()?;
         let at = board.time_of_copy(Timestamp::now());
@@ -278,13 +315,111 @@ impl NewCopy {
             return Ok(None);
         }
         Ok(Some(Self {
-            version,
-            written,
+            version: Some(version),
+            written: Some(written),
             at,
             file,
             sha256,
             schema_version: copy.schema_version,
+            as_of: as_of.map(str::to_string),
+            is_kept: false,
         }))
+    }
+
+    /// The copy that an earlier attempt began to send, unless none is there or it belongs to
+    /// another board or was damaged.
+    fn load(store: &Store, board: &SharedBoard) -> anyhow::Result<Option<Self>> {
+        let Some(path) = Self::path(store, board.board_id) else {
+            return Ok(None);
+        };
+        let contents = match fs::read(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(error).with_context(|| format!("read {}", path.display()));
+            }
+        };
+        let Some(end) = contents.iter().position(|byte| *byte == b'\n') else {
+            let _ = fs::remove_file(&path);
+            return Ok(None);
+        };
+        let head: KeptCopy = match serde_json::from_slice(&contents[..end]) {
+            Ok(head) => head,
+            Err(_) => {
+                let _ = fs::remove_file(&path);
+                return Ok(None);
+            }
+        };
+        let file = contents[end + 1..].to_vec();
+        let at: Option<Timestamp> = head.made_at.parse().ok();
+        let is_valid = head.hub_id == board.hub_id && sha256(&file) == head.sha256 && at.is_some();
+        if !is_valid {
+            let _ = fs::remove_file(&path);
+            return Ok(None);
+        }
+        if board.copied_sha256.as_deref() == Some(&head.sha256) {
+            // The Hub has it already, as when the process ended before the file was removed.
+            let _ = fs::remove_file(&path);
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            version: None,
+            written: None,
+            at: at.expect("checked"),
+            file,
+            sha256: head.sha256,
+            schema_version: head.schema_version,
+            as_of: head.as_of,
+            is_kept: true,
+        }))
+    }
+
+    fn path(store: &Store, board_id: i64) -> Option<PathBuf> {
+        copies_on_hand(store).map(|directory| directory.join(board_id.to_string()))
+    }
+
+    /// Keep it for the next attempt, so that a slow upload goes on where it stopped rather
+    /// than beginning a new copy from the start.
+    fn keep(&mut self, store: &Store, board: &SharedBoard) -> anyhow::Result<()> {
+        if self.is_kept {
+            return Ok(());
+        }
+        let Some(path) = Self::path(store, board.board_id) else {
+            self.is_kept = true;
+            return Ok(());
+        };
+        let context = || format!("write {}", path.display());
+        if let Some(directory) = path.parent() {
+            fs::create_dir_all(directory).with_context(context)?;
+        }
+        let head = KeptCopy {
+            hub_id: board.hub_id.clone(),
+            sha256: self.sha256.clone(),
+            made_at: self.at.to_string(),
+            schema_version: self.schema_version,
+            as_of: self.as_of.clone(),
+        };
+        let mut contents = serde_json::to_vec(&head)?;
+        contents.push(b'\n');
+        contents.extend(&self.file);
+        let new = path.with_extension("new");
+        fs::write(&new, contents).with_context(context)?;
+        fs::rename(&new, &path).with_context(context)?;
+        self.is_kept = true;
+        Ok(())
+    }
+
+    fn forget(store: &Store, board_id: i64) {
+        if let Some(path) = Self::path(store, board_id) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Remove all copies on hand, now that this computer is not connected any more.
+pub(super) fn forget_pending(store: &Store) {
+    if let Some(directory) = copies_on_hand(store) {
+        let _ = fs::remove_dir_all(directory);
     }
 }
 
@@ -306,10 +441,20 @@ impl CopyStep {
             return Ok(Done::Waits(wait));
         }
         let time_left = self.hub.time_left();
+        // A copy that an earlier attempt began to send comes first, even if the board has
+        // changed since: otherwise a slow upload would begin anew every time and never end.
+        if let Some(pending) = NewCopy::load(store, board)? {
+            if !wait.is_zero() {
+                store.remember_change(board);
+                return Ok(Done::Waits(wait));
+            }
+            self.send(store, exchange, board, pending, time_left)?;
+            return Ok(Done::HandedOver);
+        }
         let last = board.copied_sha256.as_deref();
         let mut new = None;
         if store.may_differ_from_copy(board.board_id)? {
-            new = NewCopy::of(store, board, last)?;
+            new = NewCopy::of(store, board, last, as_of)?;
         }
         if new.is_none() {
             let is_there = match (as_of, last) {
@@ -328,7 +473,7 @@ impl CopyStep {
                 });
             }
             // It may have lost the last one, for example with a backup that was restored.
-            new = NewCopy::of(store, board, None)?;
+            new = NewCopy::of(store, board, None, as_of)?;
         }
         let Some(new) = new else {
             return Ok(Done::HandedOver);
@@ -337,7 +482,7 @@ impl CopyStep {
             store.remember_change(board);
             return Ok(Done::Waits(wait));
         }
-        self.send(store, exchange, board, &new, as_of, time_left)?;
+        self.send(store, exchange, board, new, time_left)?;
         Ok(Done::HandedOver)
     }
 
@@ -347,11 +492,10 @@ impl CopyStep {
         store: &mut Store,
         exchange: &mut Exchange<'_>,
         board: &SharedBoard,
-        new: &NewCopy,
-        as_of: Option<&str>,
+        mut new: NewCopy,
         time_left: Duration,
     ) -> anyhow::Result<()> {
-        let NewCopy { file, sha256, .. } = new;
+        new.keep(store, board)?;
         let hub = &self.hub;
         let payload = json!({
             "format": COPY_FORMAT,
@@ -364,11 +508,13 @@ impl CopyStep {
             kind: "copy",
             board_id: &board.hub_id,
             from: exchange.me,
-            file: Some(sha256),
+            file: Some(&new.sha256),
             payload: &payload,
             ..Signed::default()
         };
         let signature = signed.sign(&exchange.credentials.key)?;
+        let file = &new.file;
+        let sha256 = &new.sha256;
         let mut upload = || {
             hub.upload(&board.hub_id, sha256, file, || {
                 hub.meanwhile(|| exchange.keep_up(store));
@@ -376,25 +522,52 @@ impl CopyStep {
             })
         };
         // However long the file takes, this stays the time before the board was read.
-        let set_copy = || hub.set_copy(&board.hub_id, sha256, &payload, &signature, as_of);
-        upload()?;
-        match set_copy() {
-            // The Hub has cleaned up in between.
-            Err(HubError::FileIncomplete) => {
-                upload()?;
-                set_copy()?;
+        let set_copy = || {
+            hub.set_copy(
+                &board.hub_id,
+                sha256,
+                &payload,
+                &signature,
+                new.as_of.as_deref(),
+            )
+        };
+        let sent: anyhow::Result<()> = (|| {
+            upload()?;
+            match set_copy() {
+                // The Hub has cleaned up in between.
+                Err(HubError::FileIncomplete) => {
+                    upload()?;
+                    set_copy()?;
+                }
+                result => result?,
             }
-            result => result?,
+            Ok(())
+        })();
+        if let Err(error) = sent {
+            // A file that the Hub refuses for good, or one that is older than the copy that the
+            // Hub has, will not arrive by trying the same again.
+            let give_up = error.downcast_ref::<HubError>().is_some_and(|error| {
+                matches!(error, HubError::NotCurrentCopy)
+                    || (error != &HubError::FileIncomplete && !error.is_temporary())
+            });
+            if give_up {
+                NewCopy::forget(store, board.board_id);
+            }
+            return Err(error);
         }
+        NewCopy::forget(store, board.board_id);
         // By a message, which this store has written like everything here.
-        let has_changed = store.own_writes() != new.written;
+        let has_changed = match (new.written, new.version) {
+            (Some(written), Some(_)) => store.own_writes() != written,
+            _ => true,
+        };
         // Without the messages that were passed on meanwhile, and without what an earlier attempt
         // has sent of the same file.
         let took = time_left.saturating_sub(hub.time_left());
         let pause = board.pause_after(new.at, file.len(), took, self.keeps_replaced);
         store.record_copy(board, new.at, sha256, pause)?;
-        if !has_changed {
-            store.remember_copy(board.board_id, new.version);
+        if !has_changed && let Some(version) = new.version {
+            store.remember_copy(board.board_id, version);
         }
         Ok(())
     }
@@ -427,9 +600,11 @@ pub(super) mod tests {
 
     use super::super::hub::tests::{Computer, error};
     use crate::domain::shared_board::COPY_INTERVAL;
-    use crate::domain::{ItemKind, NewItem};
+    use crate::domain::{ItemKind, NewItem, Status};
     use crate::hub::Secret;
     use crate::service::live_connection;
+    use crate::service::start_queue::{QueueFor, QueuedAgent};
+    use crate::test_fake::write_fake;
     use crate::test_hub::{Copy, Fault, TestHub};
 
     pub fn git(repo: &Path, args: &[&str]) -> String {
@@ -456,6 +631,10 @@ pub(super) mod tests {
     }
 
     pub fn add_item(store: &mut Store, board: &Board, title: &str) {
+        add_item_for(store, board, title, None);
+    }
+
+    fn add_item_for(store: &mut Store, board: &Board, title: &str, machine: Option<&str>) {
         let item = NewItem {
             kind: ItemKind::Task,
             title: title.to_string(),
@@ -474,7 +653,7 @@ pub(super) mod tests {
             estimate_minutes: None,
             spent_minutes: None,
             goal_item: false,
-            machine: None,
+            machine: machine.map(str::to_string),
         };
         store.create_item(board.id, &item, None).expect("an item");
     }
@@ -1138,6 +1317,113 @@ pub(super) mod tests {
         assert_eq!(hub.boards(), [""; 0]);
         assert!(unshare(&mut mac.store, &demo).expect("unshare"));
         assert_eq!(mac.store.shared_boards().expect("list"), []);
+    }
+
+    #[test]
+    fn a_copy_on_its_way_is_finished_before_a_newer_one() {
+        let hub = TestHub::start();
+        hub.set_chunk_size(1000);
+        let (mut mac, demo) = main_machine(&hub);
+        add_item(&mut mac.store, &demo, "one");
+        hub.watch("demo", true);
+        hub.fail_after(2, "blobs.put", Some(Fault::Disconnect));
+        assert_eq!(mac.check_in().expect("the hub itself answers"), SOON);
+        assert!(problem(&mac).is_some());
+        // The board changes before the next attempt.
+        add_item(&mut mac.store, &demo, "two");
+        let_a_minute_pass(&mac);
+        hub.fail_after(0, "blobs.put", None);
+        let before = hub.requests().len();
+        mac.check_in().expect("check in");
+        assert_eq!(titles(&hub, "demo"), ["one"], "the copy on hand came first");
+        let copy = hub.copies("demo").pop().expect("a copy");
+        let chunks = hub.file("demo", &copy.file).len().div_ceil(1000);
+        let requests = hub.requests().split_off(before);
+        let puts = requests.iter().filter(|name| *name == "blobs.put").count();
+        assert_eq!(puts, chunks - 2, "only what was still missing was sent");
+        assert_eq!(problem(&mac), None);
+        // Then the newest copy follows.
+        let_a_minute_pass(&mac);
+        mac.check_in().expect("check in");
+        assert_eq!(titles(&hub, "demo"), ["one", "two"]);
+    }
+
+    #[test]
+    fn items_waiting_for_another_machine_leave_when_the_hub_lost_the_board() {
+        let hub = TestHub::start();
+        let (mut mac, demo) = main_machine(&hub);
+        hub::invite(&mut mac.store, "mini").expect("invite");
+        hub.join("demo", "mini");
+        hub.last_seen("mini", SignedDuration::from_mins(5));
+        mac.check_in().expect("learn who has joined");
+        add_item_for(&mut mac.store, &demo, "work", Some("mini"));
+        let key = "S-1".to_string();
+        mac.store
+            .move_item(demo.id, &key, Status::Ready)
+            .expect("ready");
+        let queued = crate::service::start_queue::queue_starts(
+            &mut mac.store,
+            &demo,
+            &Config::default(),
+            std::slice::from_ref(&key),
+            QueueFor::Usual,
+            &QueuedAgent {
+                kind: "claude".to_string(),
+                args: None,
+            },
+        )
+        .expect("queue");
+        assert_eq!(queued.len(), 1);
+        assert!(queued[0].1.machine() == Some("mini"));
+        assert!(!queued[0].1.is_starting());
+
+        let calls = mac.dir.path().join("calls");
+        let notifier = mac.dir.path().join("notifier");
+        write_fake(
+            &notifier,
+            format!("#!/bin/sh\necho \"$1|$2\" >> '{}'\n", calls.display()),
+        );
+        let mut config = Config::default();
+        config.notifications.enabled = true;
+        config.notifications.command = Some(notifier.display().to_string());
+
+        // The Hub has lost the board, as when its data was cleared.
+        hub.forget_board("demo");
+        hub::check_in(&mut mac.store, &config).expect("check in");
+        assert_eq!(mac.store.start_queue(demo.id).expect("queue"), []);
+        let item = mac
+            .store
+            .get_item(demo.id, &key)
+            .expect("item")
+            .expect("there");
+        assert_eq!(item.status, Status::Ready);
+        let events = mac.store.events_for_item(item.id).expect("history");
+        let last = events.last().expect("an event");
+        assert_eq!(
+            last.event_kind(),
+            Some(crate::domain::EventKind::QueuedStartFailed)
+        );
+        assert!(
+            last.note.as_deref().is_some_and(|note| {
+                note.contains("the board is not shared with mini any more")
+            })
+        );
+        assert!(item_notified(&calls, &key));
+        // The step goes on, and nobody hears of it again.
+        hub::check_in(&mut mac.store, &config).expect("check in");
+        assert_eq!(
+            std::fs::read_to_string(&calls)
+                .expect("told")
+                .lines()
+                .count(),
+            1
+        );
+    }
+
+    fn item_notified(path: &Path, key: &str) -> bool {
+        let told = std::fs::read_to_string(path).unwrap_or_default();
+        told.lines()
+            .any(|line| line.contains(key) && line.contains("not shared with mini"))
     }
 
     #[test]

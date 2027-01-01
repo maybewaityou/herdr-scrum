@@ -119,6 +119,9 @@ pub(super) fn lines_elsewhere(store: &Store, board: &SharedBoard, config: &Confi
         if let Some(report) = not_followed_report(place, machine, branch) {
             return report.to_string();
         }
+        if let Some(problem) = &place.problem {
+            return format!("{branch} on {machine}: WARNING {problem}");
+        }
         let text = match (place.state, place.has_arrived) {
             (PlaceState::UpToDate, _) => "up to date".to_string(),
             (PlaceState::Behind(behind), false) => format!("{} behind", count(behind)),
@@ -184,13 +187,17 @@ pub(super) fn json_elsewhere(store: &Store, board: &SharedBoard, config: &Config
                 "advice": text.advice.to_string(),
             })
         });
-        json!({
+        let mut json = json!({
             "machine": machine,
             "state": state,
             "behind": place.behind,
             "has_arrived": place.has_arrived,
             "not_followed": not_followed,
-        })
+        });
+        if let Some(problem) = &place.problem {
+            json["problem"] = json!(problem);
+        }
+        json
     };
     json!({
         "branch": base.branch,
