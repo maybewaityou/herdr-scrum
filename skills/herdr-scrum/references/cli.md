@@ -810,15 +810,16 @@ for S-1. It is separate from the runtime `Blocked` status. A `plan` writes the
 dependencies of its items in the same transaction; `item depend` is for an item that is
 already on the board.
 
-- `item move <key> in-progress` and `item start <key>` fail while any blocker is
-  not Done or Cancelled. `--force` overrides the guard; use it only when the user agrees.
+- `item move <key> in-progress` and `item start <key>` fail while any blocker that is
+  not archived is not Done or Cancelled. An archived blocker no longer counts as open.
+  `--force` overrides the guard; use it only when the user agrees.
   `item start <key> --queue` [waits](#start-queue) until they are Done.
 - [Automatic Acceptance](#automatic-acceptance) leaves such an item to the human.
 - `item list --ready` leaves out items with an open blocker.
 - `item show --json` includes
   `"dependencies": {"blocked_by": ["S-1"], "blocks": ["S-7"]}`.
-- Self-dependencies, duplicate edges and cycles are rejected. Adding an edge
-  that already exists is a no-op.
+- Self-dependencies and cycles are rejected. Adding an edge that already exists
+  is a no-op.
 - Events `dependency_added` / `dependency_removed` are recorded on the blocked
   item.
 - Backups include `dependencies` as blocker/blocked item keys; restores remap
