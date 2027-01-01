@@ -435,6 +435,7 @@ translations! {
         "Open only" => "只看未处理",
         "Details" => "详情",
         "Full details" => "完整详情",
+        "Enter opens details (window too low)" => "按 Enter 打开完整详情（窗口太矮）",
         "New" => "新建",
         "Move" => "移动",
         "Start" => "启动",

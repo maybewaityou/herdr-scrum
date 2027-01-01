@@ -68,12 +68,31 @@ pub(super) struct BoardLayout {
 }
 
 pub(super) fn board_layout(view: &BoardView, area: Rect) -> BoardLayout {
-    let details_height = if view.show_details { 9 } else { 0 };
+    /// The least rows of the columns.
+    const COLUMNS_LEAST: u16 = 6;
+    /// The height of the Details panel when there is room for it.
+    const DETAILS_HEIGHT: u16 = 9;
+    /// The frame of the panel and at least one row of text in it.
+    const DETAILS_LEAST: u16 = 3;
+
+    // The header and the footer keep their rows, also in a very low window.
+    let header_height = 3.min(area.height);
+    let rest = area.height - header_height;
+    let footer_height = 1.min(rest);
+    let usable = rest - footer_height;
+    // Where the panel would have no row of text while the columns keep their own, it
+    // takes no rows at all and the columns have them.
+    let details_height = if view.show_details && usable >= COLUMNS_LEAST + DETAILS_LEAST {
+        (usable - COLUMNS_LEAST).min(DETAILS_HEIGHT)
+    } else {
+        0
+    };
+    let columns_height = usable - details_height;
     let [header, columns, details, footer] = Layout::vertical([
-        Constraint::Length(3),
-        Constraint::Min(6),
+        Constraint::Length(header_height),
+        Constraint::Length(columns_height),
         Constraint::Length(details_height),
-        Constraint::Length(1),
+        Constraint::Length(footer_height),
     ])
     .areas(area);
     let visible = view.visible_columns();
@@ -105,7 +124,7 @@ pub(super) fn board_layout(view: &BoardView, area: Rect) -> BoardLayout {
     BoardLayout {
         header,
         columns,
-        details: view.show_details.then_some(details),
+        details: (view.show_details && details_height > 0).then_some(details),
         footer,
     }
 }
@@ -125,8 +144,9 @@ pub fn sprint_view_label(view: &BoardView) -> String {
     }
 }
 
-/// The board and its sprint in the border, and the status line inside.
-pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
+/// The board and its sprint in the border, and the status line inside. `details_hidden`
+/// says that the human asked for the Details panel and the window is too low for it.
+pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect, details_hidden: bool) {
     let width = usize::from(area.width.saturating_sub(2));
     let mut block = Block::default()
         .borders(Borders::ALL)
@@ -149,7 +169,8 @@ pub(super) fn draw_header(frame: &mut Frame, view: &BoardView, area: Rect) {
     if view.new_version {
         block = block.title_bottom(new_version_line(view, room));
     }
-    let status = Paragraph::new(fit_line(status_line(view, width), width)).block(block);
+    let line = status_line(view, width, details_hidden);
+    let status = Paragraph::new(fit_line(line, width)).block(block);
     frame.render_widget(status, area);
 }
 
@@ -444,7 +465,7 @@ fn news_of_version(view: &BoardView, template: &'static str) -> Line<'static> {
 ///
 /// While a column is expanded, the hidden columns and their numbers are on this line
 /// too, after what the last action came to.
-fn status_line(view: &BoardView, width: usize) -> Line<'static> {
+fn status_line(view: &BoardView, width: usize, details_hidden: bool) -> Line<'static> {
     // Errors stand out in red so a failed action is not mistaken for the
     // normal item count.
     let style = |is_error| {
@@ -470,6 +491,12 @@ fn status_line(view: &BoardView, width: usize) -> Line<'static> {
     // It stays until somebody corrects the file, so it does not push out what is new.
     let ignored_keys = view.ignored_keys.to_string();
     after.push((ignored_keys, Style::default().fg(yellow())));
+    let details = if details_hidden {
+        tr("Enter opens details (window too low)").to_string()
+    } else {
+        String::new()
+    };
+    after.push((details, Style::default().fg(muted_text())));
     after.push((item_count(view), style(false)));
 
     let clean = |(text, style): (String, Style)| {
@@ -2569,7 +2596,7 @@ pub(super) mod tests {
         view.info(StatusText::verbatim("config read again"));
         view.notice = StatusText::verbatim("WIP over: Review 3/2");
         view.ignored_keys = StatusText::verbatim("check config.toml: x");
-        let line = status_line(&view, 200);
+        let line = status_line(&view, 200, false);
         assert_eq!(
             line.to_string(),
             "config read again  ·  WIP over: Review 3/2  ·  check config.toml: x  ·  1 items"
@@ -2592,12 +2619,12 @@ pub(super) mod tests {
             .insert("S-1".to_string(), SpawnKind::Review.into());
         view.error(StatusText::verbatim("git failed:\n\n  not a repository\n"));
         assert_eq!(
-            status_line(&view, 200).to_string(),
+            status_line(&view, 200, false).to_string(),
             "git failed: · not a repository  ·  1 marked  ·  reviewing S-1, \
              starting S-2 (copying ignored files (3))  ·  WIP over: Review 3/2  ·  1 items"
         );
         assert_eq!(
-            status_line(&BoardView::default(), 200).to_string(),
+            status_line(&BoardView::default(), 200, false).to_string(),
             "0 items"
         );
 
@@ -2609,7 +2636,7 @@ pub(super) mod tests {
         view.info(StatusText::verbatim("switched to demo"));
         view.notice = StatusText::verbatim("WIP over: Review 3/2");
         assert_eq!(
-            status_line(&view, 200).to_string(),
+            status_line(&view, 200, false).to_string(),
             "switched to demo  ·  WIP over: Review 3/2  ·  web: a result waits  ·  1 items"
         );
     }
@@ -2756,19 +2783,19 @@ pub(super) mod tests {
         ]);
         view.select_column(1);
         view.toggle_expand();
-        let line = status_line(&view, 200).to_string();
+        let line = status_line(&view, 200, false).to_string();
         assert_eq!(line, "hidden: Blocked 1 · Review 4 · Done 2  ·  17 items");
 
         // What the last action came to comes first.
         view.info(StatusText::verbatim("cancelled column shown"));
-        let line = status_line(&view, 200).to_string();
+        let line = status_line(&view, 200, false).to_string();
         assert!(
             line.starts_with("cancelled column shown  ·  hidden: Blocked 1"),
             "{line}"
         );
 
         // In Chinese the columns are named as their titles are.
-        let chinese = in_chinese(|| status_line(&view, 200).to_string());
+        let chinese = in_chinese(|| status_line(&view, 200, false).to_string());
         assert!(
             chinese.contains("已隐藏：阻塞 1 · 评审 4 · 完成 2"),
             "{chinese}"
@@ -7596,5 +7623,57 @@ pub(super) mod tests {
                 "    blocked: waiting for the API key"
             ]
         );
+    }
+
+    #[test]
+    fn a_details_panel_without_room_for_a_line_leaves_its_rows_to_the_columns() {
+        TEST_LOCALE.set(Some(Locale::En));
+        for (width, height) in [(40, 8), (40, 12), (80, 9), (120, 12)] {
+            let mut view = sample_view();
+            view.selected_col = 1;
+            view.show_details = true;
+            assert!(view.selected_item().is_some(), "{width}x{height}");
+            let cells = screen_cells(width, height, |frame| draw(frame, &view));
+            let shown = cells
+                .iter()
+                .map(|row| row.concat())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                !shown.contains("┌ Details "),
+                "{width}x{height}: the panel took rows without showing anything:\n{shown}"
+            );
+            assert!(
+                cells[1].concat().contains("Enter opens details"),
+                "{width}x{height}: nothing says how to see the details:\n{shown}"
+            );
+            let above_footer = cells[usize::from(height) - 2].concat();
+            assert!(
+                above_footer.contains('└') && above_footer.contains('┘'),
+                "{width}x{height}: the columns do not reach the footer:\n{shown}"
+            );
+            let chinese = in_chinese(|| {
+                let cells = screen_cells(width, height, |frame| draw(frame, &view));
+                cells[1].concat()
+            });
+            assert!(
+                chinese.contains("按 Enter 打开完整详情"),
+                "{width}x{height}: the hint is not translated:\n{chinese}"
+            );
+        }
+
+        // A window with room for the panel shows it as before.
+        let mut view = sample_view();
+        view.selected_col = 1;
+        view.show_details = true;
+        let cells = screen_cells(120, 30, |frame| draw(frame, &view));
+        let shown = cells
+            .iter()
+            .map(|row| row.concat())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(shown.contains("┌ Details "), "{shown}");
+        assert!(!shown.contains("Enter opens details"), "{shown}");
+        TEST_LOCALE.set(None);
     }
 }

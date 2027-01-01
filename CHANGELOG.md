@@ -82,6 +82,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In a low window, such as a tablet with the on-screen keyboard, the forms scroll their fields:
+  the field with the keys is always in sight, the wheel, a touch scroll and the keys scroll the
+  others, and the buttons stay visible at the bottom. The sprint planner keeps the line being
+  typed and the frame of its input, giving the room to the conversation above it. The Details
+  panel takes no rows when there is not even room for one line of its text, and the status line
+  says that Enter opens the details in the full popup. High windows look as before.
 - The form for starting one item no longer disappears in a window of 40 columns or narrower:
   it keeps the room for its fields, the agent and the button. The form for linking an item is
   also wide enough for its values there, instead of shrinking to a column of labels.
