@@ -1,7 +1,7 @@
-//! The mouse: a click selects what is under the pointer, a double click opens the card or
-//! expands the column there, and the wheel scrolls what is under the pointer.
+//! The mouse: a click selects what is under the pointer, a double click expands the column
+//! there or does what Enter does in an overlay, and the wheel scrolls what is under the pointer.
 //!
-//! Neither the wheel nor a single click is a key. They leave the result of the last action on
+//! Only a double click in an overlay is a key. All else leaves the result of the last action on
 //! the screen, and the wheel also leaves the question whether to discard what was entered.
 
 use std::cell::Cell;
@@ -19,6 +19,16 @@ use crate::tui::ui::{self, BoardPart};
 
 /// Two clicks at the same place are a double click if they are no further apart than this.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+/// How many cells the hand may move to the side, and up or down, between the two clicks of a
+/// double click on an entry or a field. The next one is often in the next line.
+const REACH: (u16, u16) = (1, 1);
+
+/// The same in a column of the board, where it makes no difference which card the second click
+/// hits. A finger on a tablet covers several cells and rarely comes down on the same one twice;
+/// a cell is about twice as high as it is wide. Even the shortest card has two lines, so this
+/// reaches the card next to it at most. Two clicks that are further apart only select.
+const COLUMN_REACH: (u16, u16) = (3, 2);
 
 /// Events of the wheel that are closer together than this are one scroll. A trackpad goes
 /// on sending them after the fingers have left it.
@@ -57,27 +67,33 @@ pub(super) struct Click {
     at: Instant,
     target: Target,
     /// What was where when the human clicked. Selecting a card that is cut off at the bottom
-    /// scrolls its column, and the second click still means the card that was there before.
+    /// scrolls its column, and a click next to the expanded column gives all of them another
+    /// width. The second click still means what was there before.
     targets: Targets,
+    /// Whether it hit the column that was expanded then. This decides what a double click
+    /// does, because the click itself may have expanded the column.
+    was_expanded: bool,
     selected: Selected,
 }
 
 impl Click {
     /// Whether a click at this place, which did not come before `after`, makes it a double
-    /// click. The hand may move by a cell between them, but not to another card or entry.
+    /// click. The hand may move a little between them, but not to another column or entry.
     fn is_repeated(&self, x: u16, y: u16, after: Instant) -> bool {
-        let is_near = self.x.abs_diff(x) <= 1 && self.y.abs_diff(y) <= 1;
+        let column = self.target.column();
+        let (right, down) = column.map_or(REACH, |_| COLUMN_REACH);
+        let is_near = self.x.abs_diff(x) <= right && self.y.abs_diff(y) <= down;
         let is_soon = after.saturating_duration_since(self.at) <= DOUBLE_CLICK;
-        let is_same = match (self.target, self.targets.at(x, y)) {
-            // Just past its edge, where nothing else can be meant.
-            (_, None) | (Target::Card(..), Some(Target::Column(_))) => true,
-            (target, there) => there == Some(target),
-        };
+        // Without a target there it is just past the edge, and nothing else can be meant.
+        let is_same = self.targets.at(x, y).is_none_or(|there| match column {
+            Some(_) => there.column() == column,
+            None => there == self.target,
+        });
         is_near && is_soon && is_same
     }
 }
 
-/// What Enter is for: a card, an entry or a field, and the overlay that it is in. A reload
+/// What a click selects: a card, an entry or a field, and the overlay that it is in. A reload
 /// can change the place of an entry, so whatever has an id goes by that.
 #[derive(Debug, PartialEq)]
 struct Selected(Option<Modal>, Option<Selection>);
@@ -145,12 +161,14 @@ impl App {
             && last.is_repeated(x, y, came.after)
             && last.selected == self.view.selected()
         {
-            return self.double_click(last.target);
+            return self.double_click(&last);
         }
         let targets = self.view.targets.borrow().clone();
         let Some(target) = targets.at(x, y) else {
             return false;
         };
+        let column = target.column();
+        let was_expanded = column.is_some_and(|column| self.view.is_expanded(column));
         let changed = self.view.select_target(target);
         self.last_click = Some(Click {
             x,
@@ -158,23 +176,25 @@ impl App {
             at: came.read,
             target,
             targets,
+            was_expanded,
             selected: self.view.selected(),
         });
         changed
     }
 
-    /// Do what Enter does for `target`, which is selected already.
-    fn double_click(&mut self, target: Target) -> bool {
-        let key = match (target, self.view.active_modal()) {
-            // Not for the card that is selected there: the pointer is somewhere else.
-            (Target::Column(column), _) => {
-                self.view.toggle_expand_column(column);
-                return true;
-            }
-            (Target::Card(..), _) => {
-                // While a filter is typed, the first Enter only ends that.
-                self.view.filter_mode = false;
-                KeyCode::Enter
+    /// The second click after `first`, whose target is selected already. Returns whether
+    /// there is anything new to draw.
+    fn double_click(&mut self, first: &Click) -> bool {
+        let key = match (first.target, self.view.active_modal()) {
+            // Only Enter opens the details of a card.
+            (Target::Card(column, _) | Target::Column(column), _) => {
+                let before = self.view.expanded_column();
+                if first.was_expanded {
+                    self.view.collapse_columns();
+                } else {
+                    self.view.expand_column(column);
+                }
+                return self.view.expanded_column() != before;
             }
             // Enter does not choose in these lists, but Space does.
             (Target::Entry(_), Some(Modal::Dependencies | Modal::Retro)) => KeyCode::Char(' '),
@@ -233,9 +253,11 @@ impl App {
         }
         let changed = match place {
             Place::Column(column) => {
-                let columns = self.view.columns();
-                let index = columns.iter().position(|it| *it == column);
-                index.is_some_and(|index| self.view.step_in_column(index, step.into()))
+                // If another one has been expanded since the scroll began, it may be hidden
+                // now. To select a card there would expand it.
+                let mut columns = self.view.visible_columns().into_iter();
+                let shown = columns.find(|(_, it)| *it == column);
+                shown.is_some_and(|(index, _)| self.view.step_in_column(index, step.into()))
             }
             Place::Overlay(overlay) => self.step_in_list(overlay, step.into()).is_some(),
             Place::Details => false,
@@ -353,9 +375,10 @@ impl BoardView {
         Some(())
     }
 
-    /// Select what the human clicks on. Returns whether there is anything new to draw.
+    /// Select what the human clicks on. While a column is expanded, the one with the click
+    /// becomes the expanded one. Returns whether there is anything new to draw.
     fn select_target(&mut self, target: Target) -> bool {
-        let before = self.selected();
+        let before = (self.selected(), self.expanded_column());
         let mut changed = false;
         match target {
             Target::Card(column, row) => self.select(column, row),
@@ -372,7 +395,12 @@ impl BoardView {
                 changed = std::mem::take(&mut self.asks_to_discard);
             }
         }
-        changed || self.selected() != before
+        if let Some(column) = target.column()
+            && self.expanded_column().is_some()
+        {
+            self.expand_column(column);
+        }
+        changed || (self.selected(), self.expanded_column()) != before
     }
 
     fn focus(&mut self, field: FormField) -> Option<()> {
@@ -540,6 +568,21 @@ mod tests {
         fn visible(&self) -> Vec<usize> {
             let columns = self.app.view.visible_columns();
             columns.into_iter().map(|(index, _)| index).collect()
+        }
+
+        /// The expanded column, by its place in `view.columns()`.
+        fn expanded(&self) -> Option<usize> {
+            let expanded = self.app.view.expanded_column()?;
+            let columns = self.app.view.columns();
+            columns.into_iter().position(|column| column == expanded)
+        }
+
+        /// Cells of a column that has two cards at least, as it is on the screen now: in its
+        /// title, its frame, its second card and the blank part below the cards.
+        fn places(&self, column: usize) -> [(u16, u16); 4] {
+            let (left, top) = self.cells(Target::Column(column))[0];
+            let card = self.cells(Target::Card(column, 1))[0];
+            [(left + 4, top), (left, top + 10), card, (left + 5, 30)]
         }
 
         /// The key of the item whose details are open, which is the only overlay then.
@@ -882,238 +925,268 @@ mod tests {
     }
 
     #[test]
-    fn two_clicks_beside_the_cards_expand_and_restore_the_column() {
-        let mut desk = Desk::new(3);
-        let review = Target::Column(REVIEW);
-        let at = desk.at(review, 3);
-        assert!(desk.click(at, 0), "the first click selects the column");
-        assert_eq!(desk.selected().0, REVIEW);
-        assert_eq!(desk.app.view.expanded_column(), None);
-        assert!(desk.click(at, 100), "the second click expands it");
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Review))
-        );
-        assert_eq!(desk.visible(), [3, 4, 5]);
-        assert_eq!(desk.app.view.active_modal(), None);
+    fn two_clicks_anywhere_in_a_column_expand_and_restore_it() {
+        for place in 0..4 {
+            let mut desk = Desk::new(3);
+            let at = desk.places(REVIEW)[place];
+            assert!(desk.click(at, 0), "the first click selects");
+            let selected = (REVIEW, usize::from(place == 2));
+            assert_eq!((desk.selected(), desk.expanded()), (selected, None));
+            assert!(desk.click(at, 100), "the second one expands");
+            assert_eq!(desk.expanded(), Some(REVIEW), "{place}");
+            assert_eq!(desk.visible(), [3, 4, 5]);
+            assert_eq!((desk.selected(), desk.opened()), (selected, None));
 
-        // Two more clicks restore all columns.
-        desk.click(desk.at(review, 3), 1000);
-        desk.click(desk.at(review, 3), 1100);
-        assert_eq!(desk.app.view.expanded_column(), None);
-        assert_eq!(desk.visible(), [0, 1, 2, 3, 4, 5]);
+            // Two more restore all columns, and the first of them changes nothing.
+            let at = desk.places(REVIEW)[place];
+            assert!(!desk.click(at, 1000));
+            assert_eq!(desk.expanded(), Some(REVIEW), "{place}");
+            assert!(desk.click(at, 1100));
+            assert_eq!(desk.expanded(), None, "{place}");
+            assert_eq!(desk.visible(), [0, 1, 2, 3, 4, 5]);
+            assert_eq!((desk.selected(), desk.opened()), (selected, None));
 
-        // The blank place below the cards does the same.
-        let done = Target::Column(DONE);
-        let at = desk.at(done, 30);
-        desk.click(at, 2000);
-        desk.click(at, 2100);
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Done))
-        );
-        assert_eq!(desk.visible(), [3, 4, 5]);
-
-        // A click on the next column moves there; the next one expands it.
-        let review = desk.at(Target::Column(REVIEW), 3);
-        desk.click(review, 3000);
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Done))
-        );
-        desk.click(review, 3100);
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Review))
-        );
-        assert_eq!(desk.app.view.active_modal(), None);
+            // The details are what Enter is for.
+            let key = desk.selected_key().to_string();
+            desk.press(KeyCode::Enter);
+            assert_eq!(desk.opened(), Some(key.as_str()));
+        }
     }
 
     #[test]
-    fn a_card_next_to_an_expanded_column_opens_and_selects_without_changing_it() {
+    fn a_click_on_another_column_expands_that_one_instead() {
+        for place in 0..4 {
+            for twice in [false, true] {
+                let case = format!("{place}, twice: {twice}");
+                let mut desk = Desk::new(3);
+                desk.app.view.select(REVIEW, 0);
+                desk.press(KeyCode::Char('z'));
+                for (column, time) in [(DONE, 1000), (REVIEW, 2000), (DONE, 3000)] {
+                    let at = desk.places(column)[place];
+                    assert!(desk.click(at, time), "{case}");
+                    let selected = (column, usize::from(place == 2));
+                    assert_eq!(desk.expanded(), Some(column), "{case}");
+                    assert_eq!(desk.selected(), selected, "{case}");
+                    if twice {
+                        // It does not take back what the first one did.
+                        assert!(!desk.click(at, time + 100), "{case}");
+                        assert_eq!(desk.expanded(), Some(column), "{case}");
+                        assert_eq!(desk.selected(), selected, "{case}");
+                    }
+                    assert_eq!(desk.opened(), None, "{case}");
+                }
+            }
+        }
+    }
+
+    /// The first click gives all columns another width, so the second one comes down on
+    /// another column than the first.
+    #[test]
+    fn two_clicks_on_another_column_leave_that_one_expanded_wherever_it_has_gone() {
+        const IN_PROGRESS: usize = 2;
+        const BLOCKED: usize = 3;
         let mut desk = Desk::new(3);
-        // Review is expanded: Blocked, Review and Done are on the screen.
-        let at = desk.at(Target::Column(REVIEW), 3);
-        desk.click(at, 0);
-        desk.click(at, 100);
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Review))
-        );
+        desk.app.view.select(REVIEW, 0);
+        desk.press(KeyCode::Char('z'));
+        // It has no card.
+        let at = desk.at(Target::Column(BLOCKED), 20);
+        assert!(desk.click(at, 0));
+        assert_eq!(desk.expanded(), Some(BLOCKED));
+        assert!(desk.cells(Target::Column(IN_PROGRESS)).contains(&at));
+        assert!(!desk.click(at, 100));
+        assert_eq!(desk.expanded(), Some(BLOCKED));
+        assert_eq!(desk.app.view.selected_col, BLOCKED);
+        // A third one is a new one.
+        assert!(desk.click(at, 200));
+        assert_eq!(desk.expanded(), Some(IN_PROGRESS));
+    }
 
-        // One click on a card of the neighbour only selects it.
-        let review_widths = desk.app.view.visible_columns();
-        let card = desk.cells(Target::Card(DONE, 1))[0];
-        assert!(desk.click(card, 1000));
-        assert_eq!(desk.selected(), (DONE, 1));
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Review))
-        );
-        assert_eq!(desk.app.view.visible_columns(), review_widths);
-        // The card is still where the hand clicked.
-        assert!(desk.cells(Target::Card(DONE, 1)).contains(&card));
-        let key = desk.selected_key().to_string();
-
-        // A double click on it opens its details, and the column stays expanded.
-        desk.click(card, 2000);
-        assert_eq!(desk.opened(), None);
-        desk.click(card, 2100);
-        assert_eq!(desk.opened(), Some(key.as_str()));
-        desk.press(KeyCode::Esc);
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Review))
-        );
+    /// Only a Backlog, with more cards than fit, which are higher while it is expanded.
+    fn long_backlog() -> Desk {
+        let mut desk = Desk::new(0);
+        for _ in 0..30 {
+            let mut item = sample_new_item("a title that is too long for one line of its card");
+            item.description = Some("What it is about.".to_string());
+            item.labels = vec!["tui".to_string()];
+            let item = desk.app.store.create_item(desk.app.board.id, &item, None);
+            item.expect("item");
+        }
+        desk.app.reload();
+        desk
     }
 
     #[test]
-    fn clicks_and_the_wheel_act_on_the_column_under_the_pointer_while_one_is_expanded() {
+    fn a_card_that_expands_its_column_is_on_the_screen_as_a_whole() {
+        let mut desk = long_backlog();
+        let narrow = desk.card(BACKLOG, 0).len();
+        desk.app.view.expand_column(BACKLOG);
+        let whole = desk.card(BACKLOG, 0).len();
+        assert_ne!(whole, narrow);
+        let mut rows = 0;
+        loop {
+            desk.app.view.select(BACKLOG, 0);
+            desk.app.view.expand_column(READY);
+            let cells = desk.cells(Target::Card(BACKLOG, rows));
+            let Some(at) = cells.last() else { break };
+            assert!(desk.click(*at, rows as u64 * 1000));
+            assert_eq!(desk.selected(), (BACKLOG, rows));
+            assert_eq!(desk.expanded(), Some(BACKLOG));
+            assert_eq!(desk.card(BACKLOG, rows).len(), whole, "{rows}");
+            rows += 1;
+        }
+        assert!(rows > 5, "{rows}");
+    }
+
+    #[test]
+    fn the_wheel_never_changes_which_column_is_expanded() {
         let mut desk = Desk::new(3);
         let at = desk.at(Target::Column(DONE), 3);
         desk.click(at, 0);
         desk.click(at, 100);
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Done))
-        );
+        assert_eq!(desk.expanded(), Some(DONE));
         assert_eq!(desk.visible(), [3, 4, 5]);
         assert_eq!(desk.selected(), (DONE, 0));
 
-        // The wheel over the expanded column scrolls it.
+        // Over the expanded column it scrolls that one.
         assert!(desk.mouse(ScrollDown, (100, 20), 1000));
-        assert_eq!(desk.selected(), (DONE, 1));
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Done))
-        );
+        assert_eq!((desk.selected(), desk.expanded()), ((DONE, 1), Some(DONE)));
+        // Over the neighbour the selection goes there, and the widths stay.
+        for (time, row) in [(2000, 1), (2100, 2), (2200, 2)] {
+            desk.mouse(ScrollDown, (40, 20), time);
+            assert_eq!(desk.selected(), (REVIEW, row));
+            assert_eq!(desk.expanded(), Some(DONE));
+            assert_eq!(desk.visible(), [3, 4, 5]);
+        }
 
-        // Over the neighbour it moves the selection there, and keeps the expansion.
-        assert!(desk.mouse(ScrollDown, (40, 20), 2000));
-        assert_eq!(desk.selected().0, REVIEW);
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Done))
-        );
-        assert_eq!(desk.visible(), [3, 4, 5]);
-
-        // A card of the neighbour comes under the pointer and is selected.
+        // A click there does, also on the card that is selected already.
         let card = desk.cells(Target::Card(REVIEW, 2))[0];
         assert!(desk.click(card, 3000));
-        assert_eq!(desk.selected(), (REVIEW, 2));
         assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Done))
-        );
-
-        // So is the frame of the expanded column.
-        let card = desk.cells(Target::Card(DONE, 3))[0];
-        assert!(desk.click(card, 4000));
-        assert_eq!(desk.selected(), (DONE, 3));
-        assert_eq!(
-            desk.app.view.expanded_column(),
-            Some(BoardColumn::Status(Status::Done))
+            (desk.selected(), desk.expanded()),
+            ((REVIEW, 2), Some(REVIEW))
         );
     }
 
+    /// A trackpad goes on sending events after the fingers have left it.
     #[test]
-    fn two_clicks_on_a_card_open_its_details() {
-        let place = |(x, y): (u16, u16), right: i16, down: i16| {
-            (
-                x.saturating_add_signed(right),
-                y.saturating_add_signed(down),
-            )
-        };
-        for (right, down, apart, opens) in [
+    fn the_rest_of_a_scroll_does_not_expand_the_column_that_a_click_has_hidden() {
+        let mut desk = Desk::new(3);
+        desk.app.view.expand_column(READY);
+        assert!(desk.mouse(ScrollDown, over(BACKLOG), 0));
+        assert_eq!(desk.selected(), (BACKLOG, 1));
+        // Two clicks on, the Backlog is out of sight.
+        for (column, row, time) in [(READY + 1, 10, 50), (READY + 2, 30, 100)] {
+            assert!(desk.click(desk.at(Target::Column(column), row), time));
+            assert_eq!(desk.expanded(), Some(column));
+        }
+        assert!(!desk.visible().contains(&BACKLOG));
+        assert!(!desk.mouse(ScrollDown, over(BACKLOG), 200));
+        assert_eq!(desk.expanded(), Some(READY + 2));
+        assert_eq!(desk.app.view.selected_col, READY + 2);
+    }
+
+    #[test]
+    fn two_clicks_near_each_other_are_a_double_click() {
+        for (right, down, apart, expands) in [
             (0, 0, 0, true),
             (0, 0, 400, true),
             (0, 0, 401, false),
-            // The hand is not quite still.
-            (1, 0, 100, true),
-            (-1, 1, 100, true),
-            (2, 0, 100, false),
+            // A finger does not come down on the same cell twice.
+            (3, 2, 100, true),
+            (-3, -2, 100, true),
+            (4, 0, 100, false),
+            (-4, 0, 100, false),
+            (0, 3, 100, false),
+            (0, -3, 100, false),
         ] {
             let case = format!("{right} right, {down} down, {apart} ms");
             let mut desk = Desk::new(3);
-            let at = desk.card(DONE, 1)[0];
-            assert!(desk.click(at, 1000));
-            assert_eq!((desk.selected(), desk.opened()), ((DONE, 1), None));
-            let key = desk.selected_key().to_string();
-            assert_eq!(
-                desk.click(place(at, right, down), 1000 + apart),
-                opens,
-                "{case}"
+            let (x, y) = desk.card(DONE, 2)[0];
+            assert!(desk.click((x, y), 1000));
+            assert_eq!((desk.selected(), desk.expanded()), ((DONE, 2), None));
+            let again = (
+                x.saturating_add_signed(right),
+                y.saturating_add_signed(down),
             );
-            assert_eq!(desk.selected(), (DONE, 1), "{case}");
-            assert_eq!(desk.opened(), opens.then_some(key.as_str()), "{case}");
+            desk.click(again, 1000 + apart);
+            assert_eq!(desk.expanded(), expands.then_some(DONE), "{case}");
+            if expands {
+                assert_eq!(desk.selected(), (DONE, 2), "{case}");
+            }
+            assert_eq!(desk.opened(), None, "{case}");
         }
     }
 
     #[test]
-    fn a_card_that_is_selected_already_opens_with_two_clicks_as_well() {
-        let mut desk = Desk::new(3);
-        let at = desk.card(BACKLOG, 0)[0];
-        assert!(!desk.click(at, 0));
-        assert!(desk.click(at, 100));
-        assert_eq!(desk.opened(), Some("S-1"));
-    }
-
-    #[test]
-    fn further_clicks_do_not_close_what_the_second_one_opened() {
-        let mut desk = Desk::new(3);
-        let at = desk.card(BACKLOG, 1)[0];
-        for (time, opened) in [
-            (0, None),
-            (100, Some("S-2")),
-            (200, Some("S-2")),
-            (300, Some("S-2")),
-            (400, Some("S-2")),
-        ] {
-            desk.click(at, time);
-            assert_eq!(desk.opened(), opened, "{time}");
-        }
-
-        // Once it is closed, the first click is a first click again.
-        desk.press(KeyCode::Esc);
-        desk.click(at, 500);
-        assert_eq!(desk.opened(), None);
-        desk.click(at, 600);
-        assert_eq!(desk.opened(), Some("S-2"));
-    }
-
-    #[test]
-    fn two_clicks_on_two_cards_only_select() {
+    fn two_clicks_on_a_card_and_the_one_next_to_it_select_the_first() {
         let mut desk = Desk::new(3);
         let (first, second) = (desk.card(BACKLOG, 1), desk.card(BACKLOG, 2));
         // The last line of one is right above the first line of the other.
         let border = [first[first.len() - 1], second[0]];
         assert_eq!(border[0].1 + 1, border[1].1);
-        for (start, clicks) in [(0, border), (1000, [first[0], desk.card(DONE, 0)[0]])] {
-            desk.click(clicks[0], start);
-            assert_eq!(desk.selected(), (BACKLOG, 1));
-            desk.click(clicks[1], start + 50);
-            assert_ne!(desk.selected(), (BACKLOG, 1));
-            assert_eq!(desk.opened(), None);
+        desk.click(border[0], 0);
+        desk.click(border[1], 100);
+        assert_eq!(desk.expanded(), Some(BACKLOG));
+        assert_eq!((desk.selected(), desk.opened()), ((BACKLOG, 1), None));
+    }
+
+    #[test]
+    fn two_clicks_far_from_each_other_or_in_two_columns_only_select() {
+        let mut desk = Desk::new(3);
+        let cards = [desk.card(DONE, 0)[0], desk.card(DONE, 3)[0]];
+        for (time, row) in [(0, 0), (50, 3), (100, 0), (150, 3)] {
+            desk.click(cards[usize::from(row == 3)], time);
+            assert_eq!((desk.selected(), desk.expanded()), ((DONE, row), None));
         }
-        // The second one counts as the first of the next two.
-        desk.click(border[1], 2000);
-        desk.click(border[0], 2050);
-        desk.click(border[0], 2100);
-        assert_eq!(desk.opened(), Some("S-2"));
+        // The last one counts as the first of the next two.
+        desk.click(cards[1], 200);
+        assert_eq!((desk.selected(), desk.expanded()), ((DONE, 3), Some(DONE)));
+        desk.press(KeyCode::Esc);
+
+        // The frames of two columns are side by side.
+        let done = desk.at(Target::Column(DONE), 20);
+        let review = (done.0 - 1, 20);
+        assert!(desk.cells(Target::Column(REVIEW)).contains(&review));
+        for (at, time, column) in [(review, 1000, REVIEW), (done, 1050, DONE)] {
+            desk.click(at, time);
+            assert_eq!((desk.selected().0, desk.expanded()), (column, None));
+        }
+        assert_eq!(desk.opened(), None);
+    }
+
+    #[test]
+    fn two_clicks_on_the_card_that_is_selected_already_expand_as_well() {
+        let mut desk = Desk::new(3);
+        let at = desk.card(BACKLOG, 0)[0];
+        assert!(!desk.click(at, 0));
+        assert!(desk.click(at, 100));
+        assert_eq!((desk.expanded(), desk.opened()), (Some(BACKLOG), None));
+    }
+
+    #[test]
+    fn a_third_click_is_a_new_one() {
+        let mut desk = Desk::new(3);
+        let at = desk.card(BACKLOG, 1)[0];
+        let expanded = Some(BACKLOG);
+        for (time, expected) in [
+            (0, None),
+            (100, expanded),
+            (200, expanded),
+            (300, None),
+            (400, None),
+            (500, expanded),
+        ] {
+            desk.click(at, time);
+            assert_eq!((desk.expanded(), desk.opened()), (expected, None), "{time}");
+        }
     }
 
     /// The first click brings all of the card into view, so another one is at that place
     /// when the second click comes.
     #[test]
-    fn two_clicks_on_a_card_that_is_cut_off_open_that_one() {
-        for down in [0, 1] {
-            let mut desk = Desk::new(0);
-            for _ in 0..30 {
-                let item = sample_new_item("a title that is too long for one line of its card");
-                let item = desk.app.store.create_item(desk.app.board.id, &item, None);
-                item.expect("item");
-            }
-            desk.app.reload();
+    fn two_clicks_on_a_card_that_is_cut_off_select_that_one() {
+        for down in 0..=2 {
+            let mut desk = long_backlog();
             let whole = desk.card(BACKLOG, 0).len();
             let rows = (0..30).filter(|row| !desk.card(BACKLOG, *row).is_empty());
             let last = rows.last().expect("a card");
@@ -1123,11 +1196,61 @@ mod tests {
 
             assert!(desk.click((x, y), 0));
             assert_eq!(desk.selected(), (BACKLOG, last));
-            let key = desk.selected_key().to_string();
             assert_eq!(desk.card(BACKLOG, last).len(), whole, "it has scrolled in");
             desk.click((x, y + down), 100);
-            assert_eq!(desk.opened(), Some(key.as_str()), "{down} down");
+            assert_eq!(desk.expanded(), Some(BACKLOG), "{down} down");
+            assert_eq!((desk.selected(), desk.opened()), ((BACKLOG, last), None));
+            let shown = desk.card(BACKLOG, last).len();
+            desk.app.view.select(BACKLOG, 0);
+            assert_eq!(shown, desk.card(BACKLOG, 0).len(), "it is there as a whole");
         }
+    }
+
+    #[test]
+    fn two_clicks_do_nothing_where_there_is_only_one_column() {
+        let mut desk = Desk::new(3);
+        desk.app.view.columns = vec![Status::Backlog];
+        for (place, time) in [(0, 0), (1, 1000), (2, 2000), (3, 3000)] {
+            let at = desk.places(BACKLOG)[place];
+            desk.click(at, time);
+            assert!(!desk.click(at, time + 100), "{place}");
+            assert_eq!((desk.expanded(), desk.opened()), (None, None), "{place}");
+        }
+        assert_eq!(desk.selected(), (BACKLOG, 1));
+        desk.press(KeyCode::Enter);
+        assert_eq!(desk.opened(), Some("S-2"));
+    }
+
+    #[test]
+    fn clicks_do_the_same_while_a_closed_sprint_is_shown() {
+        let mut desk = Desk::new(0);
+        let (store, board) = (&mut desk.app.store, desk.app.board.id);
+        let sprint = store.start_sprint(board, "s1", 7, None).expect("sprint");
+        let item = store.create_item(board, &sample_new_item("work"), Some(sprint.id));
+        let key = item.expect("item").key;
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board, &key, status).expect("move");
+        }
+        store.close_sprint(board).expect("close");
+        desk.app.view.sprint_view = SprintView::Sprint(sprint.id);
+        desk.app.reload();
+        assert!(desk.app.view.viewing_closed_sprint());
+
+        let at = desk.card(DONE, 0)[0];
+        desk.click(at, 0);
+        desk.click(at, 100);
+        assert_eq!((desk.expanded(), desk.opened()), (Some(DONE), None));
+        let at = desk.at(Target::Column(REVIEW), 20);
+        assert!(desk.click(at, 1000));
+        assert_eq!(
+            (desk.app.view.selected_col, desk.expanded()),
+            (REVIEW, Some(REVIEW))
+        );
     }
 
     #[test]
@@ -1187,7 +1310,10 @@ mod tests {
         desk.app.reload();
         assert_eq!(desk.selected(), (BACKLOG, 2));
         desk.click(at, 100);
-        assert_eq!(desk.opened(), Some("S-2"));
+        assert_eq!(
+            (desk.selected_key(), desk.expanded()),
+            ("S-2", Some(BACKLOG))
+        );
         desk.press(KeyCode::Esc);
 
         // Now it goes away itself.
@@ -1197,7 +1323,7 @@ mod tests {
         moved.expect("move");
         desk.app.reload();
         desk.click(at, 1100);
-        assert_eq!((desk.selected_key(), desk.opened()), ("S-3", None));
+        assert_eq!((desk.selected_key(), desk.expanded()), ("S-3", None));
     }
 
     #[test]
@@ -1207,13 +1333,13 @@ mod tests {
         desk.click(at, 0);
         desk.press(KeyCode::Char('i'));
         desk.click(at, 100);
-        assert_eq!(desk.opened(), None);
+        assert_eq!(desk.expanded(), None);
 
         desk.click(at, 1000);
         assert!(desk.mouse(ScrollDown, over(DONE), 1050));
         assert_eq!(desk.selected(), (DONE, 1));
         desk.click(at, 1100);
-        assert_eq!((desk.selected(), desk.opened()), ((DONE, 0), None));
+        assert_eq!((desk.selected(), desk.expanded()), ((DONE, 0), None));
 
         // The other events of a mouse belong to clicking.
         desk.click(at, 2000);
@@ -1221,12 +1347,12 @@ mod tests {
             assert!(!desk.mouse(kind, at, 2050));
         }
         desk.click(at, 2100);
-        assert!(desk.opened().is_some());
+        assert_eq!(desk.expanded(), Some(DONE));
     }
 
     #[test]
     fn a_double_click_counts_also_if_the_board_was_busy_in_between() {
-        for (after, opens) in [(400, true), (401, false)] {
+        for (after, expands) in [(400, true), (401, false)] {
             let mut desk = Desk::new(3);
             let at = desk.card(BACKLOG, 0)[0];
             desk.click(at, 0);
@@ -1242,12 +1368,12 @@ mod tests {
                 read: desk.start + Duration::from_secs(3),
             };
             desk.app.handle_mouse(click, came, SCREEN);
-            assert_eq!(desk.opened().is_some(), opens, "{after}");
+            assert_eq!(desk.expanded().is_some(), expands, "{after}");
         }
     }
 
     #[test]
-    fn clicks_while_a_filter_is_typed_choose_and_open_a_card() {
+    fn clicks_while_a_filter_is_typed_select_and_expand_and_the_input_goes_on() {
         let mut desk = Desk::new(3);
         for key in "/s-".chars() {
             desk.press(KeyCode::Char(key));
@@ -1271,22 +1397,46 @@ mod tests {
         desk.press(KeyCode::Backspace);
         assert_eq!(desk.selected(), (BACKLOG, 0));
 
-        // Two do what Enter does twice: end the input and open the card.
-        desk.click(at, 2000);
-        desk.click(at, 2100);
-        assert!(desk.opened().is_some() && !desk.app.view.filter_mode);
-        assert_eq!(desk.app.view.filter, "s-");
+        // And so do two, on a title and on a card.
+        for key in [KeyCode::Backspace; 2] {
+            desk.press(key);
+        }
+        for key in "wor".chars() {
+            desk.press(KeyCode::Char(key));
+        }
+        for (place, start) in [(0, 2000), (2, 4000)] {
+            for (time, expanded) in [(start, Some(REVIEW)), (start + 1000, None)] {
+                let at = desk.places(REVIEW)[place];
+                desk.click(at, time);
+                desk.click(at, time + 100);
+                assert_eq!((desk.expanded(), desk.opened()), (expanded, None));
+                assert!(desk.app.view.filter_mode);
+                desk.press(KeyCode::Char('k'));
+                assert_eq!(desk.app.view.filter, "work");
+                desk.press(KeyCode::Backspace);
+            }
+        }
     }
 
     #[test]
-    fn a_click_leaves_the_result_of_the_last_action_and_a_double_click_does_not() {
+    fn only_a_double_click_in_an_overlay_takes_the_result_of_the_last_action_away() {
         let mut desk = Desk::new(3);
         desk.app.view.error(status_text!("no item selected"));
         let at = desk.card(DONE, 0)[0];
-        desk.click(at, 0);
+        for time in [0, 100] {
+            desk.click(at, time);
+            assert_eq!(desk.app.view.status, "no item selected");
+            assert!(desk.app.view.status_is_error);
+        }
+        assert_eq!(desk.expanded(), Some(DONE));
+
+        desk.app.view.select(BACKLOG, 0);
+        desk.press(KeyCode::Char('m'));
+        desk.app.view.error(status_text!("no item selected"));
+        let at = desk.cells(Target::Entry(0))[0];
+        desk.click(at, 1000);
         assert_eq!(desk.app.view.status, "no item selected");
-        assert!(desk.app.view.status_is_error);
-        desk.click(at, 100);
-        assert_eq!(desk.app.view.status, "");
+        desk.click(at, 1100);
+        assert_ne!(desk.app.view.status, "no item selected");
     }
 }

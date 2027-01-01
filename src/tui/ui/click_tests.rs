@@ -315,6 +315,29 @@ fn two_clicks_on_two_entries_only_select() {
     }
 }
 
+/// Unlike in a column of the board, where a finger may miss by more.
+#[test]
+fn two_clicks_in_an_overlay_have_to_be_next_to_each_other() {
+    for (mut desk, texts) in lists(SCREEN, |_| 0) {
+        desk.show_all();
+        let at = entry(&desk.overlay(), &texts[1])[0].as_position();
+        desk.click(at);
+        let selected = desk.outcome();
+        desk.click_again(Position::new(at.x + 2, at.y));
+        assert_eq!(desk.outcome(), selected, "{:?}", desk.modal);
+    }
+    for (modal, fields) in FORMS {
+        for (name, _) in fields {
+            let mut desk = form(modal);
+            let at = field(&desk.overlay(), name)[0];
+            desk.click(at);
+            let focused = desk.outcome();
+            desk.click_again(Position::new(at.x + 2, at.y));
+            assert_eq!(desk.outcome(), focused, "{modal:?}, {name}");
+        }
+    }
+}
+
 /// What the actions of the Retrospective are, and which of them the human wants.
 fn actions(desk: &Desk) -> Vec<ProposedAction> {
     let retro = desk.app.view.retro.as_ref().expect("the retrospective");
