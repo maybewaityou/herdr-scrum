@@ -1967,9 +1967,10 @@ pub(super) mod tests {
     use crate::domain::dispatch::Dispatch;
     use crate::domain::machine_choice::Lack;
     use crate::domain::{
-        AGENT_QUEUED, AgentRole, Assignment, AutoReviewStep, Difficulty, FailureKind, HubLink,
-        ItemEvent, ItemFinalize, ItemKind, Message, OpenCheck, ReviewStages, ReviewState, Rework,
-        ReworkBy, ReworkKind, Sprint, SprintState, StageState, Status, Steps, StopCause, Waiting,
+        AGENT_QUEUED, Absence, AgentRole, Assignment, AutoReviewStep, Difficulty, FailureKind,
+        HubLink, ItemEvent, ItemFinalize, ItemKind, Message, OpenCheck, ReviewStages, ReviewState,
+        Rework, ReworkBy, ReworkKind, Sprint, SprintState, StageState, Status, Steps, StopCause,
+        Waiting,
     };
     use crate::service::PreparationStep;
     use crate::tui::app::{BoardColumn, BoardView, ItemDetailView, Keymap, SpawnKind, SprintView};
@@ -4332,13 +4333,19 @@ pub(super) mod tests {
         assert!(card(&view).iter().all(|line| !line.contains('▣')));
     }
 
-    /// Work on `studio`, which was last heard from so many minutes ago, and on `air`, which
-    /// is online.
+    /// Work on `studio`, which was last heard from so many minutes ago and has been seen
+    /// offline for the two minutes since, and on `air`, which is online.
     fn work_elsewhere_since(minutes: i64) -> BoardView {
         let mut view = assigned_cards(["studio", "air"]);
         view.now = Timestamp::now();
         let mut hub = HubLink::sample(view.now);
-        hub.machines[2].last_seen_at = Some(view.now - SignedDuration::from_mins(minutes));
+        let studio = &mut hub.machines[2];
+        studio.last_seen_at = Some(view.now - SignedDuration::from_mins(minutes));
+        studio.absence = Some(Absence {
+            since: view.now - SignedDuration::from_mins(minutes),
+            noticed_at: view.now - SignedDuration::from_mins(2),
+            back_since: None,
+        });
         view.hub = Some(hub);
         let work = [("studio", "S-5"), ("air", "S-45")];
         let work = work.map(|(name, key)| (name.to_string(), vec![key.to_string()]));

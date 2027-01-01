@@ -244,6 +244,13 @@ board stops saying so within seconds after the machine is back.
   itself](#when-a-machine-is-offline-for-too-long) after some time.
 - While this computer does not reach the hub itself, it does not know which machines are
   offline. After two and a half minutes it shows and reports none.
+- The board only says that a machine is offline on its cards and in the status line once this
+  computer has seen for two minutes that it is gone. After the hub was down, it says that it has
+  not heard from any machine for all that time, so until the machines report again, cards and the
+  status line say nothing about it. A machine that reports within those two minutes never shows
+  as offline. Once it does, the time counts from when the hub last heard from the machine, not
+  from when the hub came back. `hub status` and the list of `M` show what the hub says right
+  away.
 
 ### While an agent works on another machine
 
