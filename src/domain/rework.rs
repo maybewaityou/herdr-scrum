@@ -21,16 +21,6 @@ pub enum ReworkKind {
 }
 
 impl ReworkKind {
-    /// As the database, the Hub and `--json` name it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Review => "review",
-            Self::Checks => "checks",
-            Self::Merge => "merge",
-            Self::Human => "human",
-        }
-    }
-
     /// What a card calls it in English.
     pub fn label(self) -> &'static str {
         match self {

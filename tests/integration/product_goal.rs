@@ -225,6 +225,69 @@ fn definition_of_ready_gates_backlog_to_ready_and_refine_fixes_it() {
     assert_eq!(from_file["item"]["points"], 2);
 }
 
+/// The hint of `item refine` says to save the JSON and pass it back with `--from FILE --apply`.
+#[test]
+fn a_saved_refinement_json_can_be_applied_and_an_empty_one_is_refused() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).expect("project dir");
+    let planner = fake_planner(
+        temp.path(),
+        r#"{"acceptance":"- exports a CSV","points":5,"split":[{"title":"Writer"}]}"#,
+    );
+    write_config(&config, &planner);
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "Export data", "--json"],
+    );
+
+    let preview = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "refine", "S-1", "--json"],
+    );
+    assert!(preview.status.success(), "{preview:?}");
+    let file = temp.path().join("refinement.json");
+    fs::write(&file, &preview.stdout).expect("save the printed refinement");
+    let file = file.to_str().expect("UTF-8");
+    let applied = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "refine", "S-1", "--from", file, "--apply", "--json"],
+    );
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["item"]["points"], 5);
+    assert_eq!(applied["item"]["acceptance"], "- exports a CSV");
+    assert_eq!(applied["children"][0]["title"], "Writer");
+
+    // A refinement with nothing in it fails instead of writing nothing and saying it worked.
+    let empty = temp.path().join("empty.json");
+    fs::write(&empty, r#"{"key":"S-1","applied":false,"refinement":{}}"#).expect("empty");
+    let empty = empty.to_str().expect("UTF-8");
+    let refused = scrum(
+        &state,
+        &config,
+        &project,
+        &["item", "refine", "S-1", "--from", empty, "--apply"],
+    );
+    assert!(!refused.status.success(), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("empty"), "{stderr}");
+    let shown = scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "show", "S-1", "--json"],
+    );
+    assert_eq!(shown["item"]["points"], 5);
+}
+
 /// The planner takes minutes, and others go on working on the board.
 #[test]
 fn a_refinement_keeps_what_has_changed_while_the_planner_was_at_work() {

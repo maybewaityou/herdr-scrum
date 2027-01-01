@@ -694,7 +694,10 @@ digits.
 ### Your editor
 
 `item edit` without flags opens your editor on a simple template. The TUI `e` key does the
-same with terminal suspend/resume.
+same with terminal suspend/resume. The template divides the description from the acceptance
+criteria with `# Description` and `# Acceptance`. A line of either text that looks like such a
+heading, in any capitalisation, is written with a `\` in front, and a line that starts with
+`\` gets another one, as in Markdown; saved, the text is as it was.
 
 Your editor is what `$VISUAL` names, or else `$EDITOR`. An empty variable counts as not set. If
 neither is set, it is the first of `nvim`, `vim` and `vi` that is installed. A board that Herdr

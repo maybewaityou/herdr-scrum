@@ -33,7 +33,8 @@ use crate::domain::agent_message::{
 };
 use crate::domain::dispatch::Dispatch;
 use crate::domain::{
-    BlockedBy, EventKind, Item, MESSAGE_FORMAT, NewMessage, OpenCheck, Outcome, Status,
+    BlockedBy, EventKind, EventPayload, Item, MESSAGE_FORMAT, MachinePayload, NewMessage,
+    OpenCheck, Outcome, Status,
 };
 
 /// SQL condition: the agent of this `received_dispatch` has started, and the Main Machine wants
@@ -575,8 +576,14 @@ impl Handling<'_> {
         };
         // The human is told of the Machine as well.
         tx.execute(
-            "UPDATE item_event SET payload_json = json_object('machine', ?1) WHERE id = ?2",
-            params![dispatch.machine, event_id],
+            "UPDATE item_event SET payload_json = ?1 WHERE id = ?2",
+            params![
+                EventPayload::Machine(MachinePayload {
+                    machine: dispatch.machine.clone(),
+                })
+                .to_json_for(EventKind::Blocked),
+                event_id
+            ],
         )?;
         Ok(Outcome::Done)
     }

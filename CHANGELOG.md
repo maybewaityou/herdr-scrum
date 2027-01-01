@@ -1072,6 +1072,26 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Saving an item in `item edit` or the board's editor keeps a description or acceptance criteria
+  that has a line `# Description` or `# Acceptance` in any capitalisation. Until now that line was
+  lost and the text after it moved to the other field. In the template such a line, and a line
+  that starts with `\`, gets a `\` in front, as in Markdown, and saving restores the text as it
+  was. See [Your editor](docs/board.md#your-editor).
+- Unarchiving an item that was archived in Review after its sprint closed ends its Review visit,
+  as closing the sprint does for an item that was still there. Until now the item went back to
+  Backlog, but the next time it entered Review the earlier verdict was shown as the current one.
+- `item refine KEY --from FILE --apply` accepts the file that `item refine KEY --json` prints as
+  it is, also after `--apply`. Until now it found no fields under `refinement` and reported
+  success without writing anything. A refinement that proposes nothing now fails with a non-zero
+  exit code.
+- `backup --out FILE` writes a new file or replaces an existing regular file through a temporary
+  file beside it that is renamed at the end, so a full disk or a killed process leaves an earlier
+  file of that name as it was. A symbolic link, pipe or device is written through directly, as
+  before. See [Backup and restore](docs/commands.md#backup-and-restore).
+- The test that guards what a backup restores compares the fields inside
+  `item_event.payload_json` one by one, so a new kind of event content fails it until a backup
+  keeps it or it is listed in what a restored board leaves out on purpose. The results of checks,
+  agent links, prompts and what other machines sent stay left out, as documented.
 - The item detail popup (`Enter`) now has every piece of information of the Details panel: the
   dependencies, parent and children, due date, estimate and spent time, Sprint Goal, Definition
   of Ready problems, archive state, operations in progress, and the summaries of the acceptance

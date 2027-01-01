@@ -164,11 +164,20 @@ fn check_points(points: Option<u32>, what: &str) -> anyhow::Result<Option<u32>> 
     }
 }
 
-/// Parse and validate a refinement reply (or a hand-written JSON file).
+/// Parse and validate a refinement reply (or a hand-written JSON file). A saved output of
+/// `item refine --json`, which wraps the refinement under `refinement`, is accepted as well.
+/// A refinement that proposes nothing is an error, so that applying it cannot seem to succeed.
 pub fn parse_refinement(text: &str) -> anyhow::Result<Refinement> {
     let json = extract_json(text).ok_or_else(|| anyhow!("reply did not contain a JSON object"))?;
-    let raw: Refinement =
+    let value: serde_json::Value =
         serde_json::from_str(json).map_err(|error| anyhow!("invalid refinement JSON: {error}"))?;
+    let proposal = match value.get("refinement") {
+        Some(inner) if inner.is_object() => inner,
+        Some(_) => return Err(anyhow!("refinement must be a JSON object")),
+        None => &value,
+    };
+    let raw: Refinement = serde_json::from_value(proposal.clone())
+        .map_err(|error| anyhow!("invalid refinement JSON: {error}"))?;
     if raw.split.len() > MAX_SPLIT {
         return Err(anyhow!(
             "a split may propose at most {MAX_SPLIT} items, got {}",
@@ -194,14 +203,24 @@ pub fn parse_refinement(text: &str) -> anyhow::Result<Refinement> {
             description: clean(child.description, &format!("{what} description"))?,
         });
     }
-    Ok(Refinement {
+    let refinement = Refinement {
         description: clean(raw.description, "description")?,
         acceptance: clean(raw.acceptance, "acceptance")?,
         points: check_points(raw.points, "item")?,
         difficulty: raw.difficulty,
         split,
         notes: clean(raw.notes, "notes")?,
-    })
+    };
+    if refinement.description.is_none()
+        && refinement.acceptance.is_none()
+        && refinement.points.is_none()
+        && refinement.difficulty.is_none()
+        && refinement.split.is_empty()
+        && refinement.notes.is_none()
+    {
+        return Err(anyhow!("the refinement is empty: nothing to apply"));
+    }
+    Ok(refinement)
 }
 
 /// Ask the configured planner backend for a refinement.
@@ -417,6 +436,31 @@ mod tests {
         assert!(parse_refinement(r#"{"split":[{"title":"x","kind":"epic"}]}"#).is_err());
         assert!(parse_refinement(r#"{"points":500}"#).is_err());
         assert!(parse_refinement("no json").is_err());
+    }
+
+    #[test]
+    fn a_saved_json_refinement_is_read_and_an_empty_one_is_refused() {
+        let saved = r#"{"key":"S-1","applied":false,
+                        "refinement":{"acceptance":"- works","points":5}}"#;
+        let refinement = parse_refinement(saved).expect("parse saved output");
+        assert_eq!(refinement.acceptance.as_deref(), Some("- works"));
+        assert_eq!(refinement.points, Some(5));
+
+        let applied = r#"{"key":"S-1","applied":true,"refinement":{"points":2},
+                          "item":{},"children":[]}"#;
+        assert_eq!(parse_refinement(applied).expect("parse").points, Some(2));
+
+        for empty in [
+            r#"{"key":"S-1","applied":false,"refinement":{}}"#,
+            r#"{"key":"S-1","applied":false,"refinement":
+                {"description":null,"acceptance":null,"points":null,"split":[]}}"#,
+            "{}",
+        ] {
+            let error = parse_refinement(empty).expect_err(empty).to_string();
+            assert!(error.contains("empty"), "{error}");
+        }
+        let error = parse_refinement(r#"{"key":"S-1","refinement":null}"#).expect_err("null");
+        assert!(error.to_string().contains("JSON object"), "{error}");
     }
 
     #[test]

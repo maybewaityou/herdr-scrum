@@ -744,6 +744,91 @@ fn a_restored_board_has_every_burndown_and_closes_its_sprint_as_before() {
     assert_eq!(scope, [2, 2]);
 }
 
+/// `backup --out` into an existing file leaves the old backup there until the new one is whole.
+#[test]
+fn a_backup_out_that_fails_keeps_the_old_file() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (state, config) = (temp.path().join("state"), temp.path().join("config"));
+    let project = temp.path().join("demo");
+    fs::create_dir(&project).expect("project");
+    let (herdr, log) = fake_herdr(temp.path());
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "long", "--json"],
+    );
+    let file = temp.path().join("backup.json");
+    let existing = file.to_str().expect("path");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["backup", "--out", existing, "--json"],
+    );
+    let before = fs::read(&file).expect("old backup");
+    // Each of these characters takes six in JSON: the backup does not fit, but the database does.
+    rusqlite::Connection::open(state.join("scrum.db"))
+        .and_then(|database| {
+            let text = "\u{1}".repeat(1_000_000);
+            database.execute("UPDATE item SET description = ?1", [text])
+        })
+        .expect("a long description");
+
+    let limited = |signal: &str| {
+        let command = command_with_fake(
+            &state,
+            &config,
+            &project,
+            &herdr,
+            &log,
+            None,
+            &["backup", "--out", existing],
+        );
+        let mut sh = start("sh");
+        let limit = format!("ulimit -c 0; ulimit -f 5000; {signal} exec \"$@\"");
+        sh.args(["-c", &limit, "sh"])
+            .arg(command.get_program())
+            .args(command.get_args())
+            .current_dir(&project);
+        for (name, value) in command.get_envs() {
+            match value {
+                Some(value) => sh.env(name, value),
+                None => sh.env_remove(name),
+            };
+        }
+        sh.output().expect("run backup")
+    };
+
+    // The disk is full, or the process is killed while it writes.
+    let output = limited("trap '' XFSZ;");
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(fs::read(&file).expect("the old backup"), before);
+
+    let output = limited("");
+    assert!(output.status.signal().is_some(), "{output:?}");
+    assert_eq!(fs::read(&file).expect("the old backup"), before);
+    rusqlite::Connection::open(state.join("scrum.db"))
+        .and_then(|database| database.execute("UPDATE item SET description = NULL", []))
+        .expect("forget the long description");
+
+    // A symbolic link is still written through.
+    let target = temp.path().join("target.json");
+    fs::write(&target, "old").expect("target");
+    let link = temp.path().join("link.json");
+    std::os::unix::fs::symlink(&target, &link).expect("symlink");
+    let link = link.to_str().expect("path");
+    let output = scrum(&state, &config, &project, &["backup", "--out", link]);
+    assert!(output.status.success(), "{output:?}");
+    let is_link = fs::symlink_metadata(link)
+        .expect("link")
+        .file_type()
+        .is_symlink();
+    assert!(is_link, "the link was replaced");
+    let written = fs::read_to_string(&target).expect("target");
+    assert!(written.contains("\"backup_version\""), "{written}");
+}
+
 /// The system stops the process at the first write beyond a size: with an error, as on a full
 /// disk, or by killing it.
 #[test]
