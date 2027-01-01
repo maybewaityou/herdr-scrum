@@ -263,7 +263,11 @@ impl App {
                 );
                 message.push_left_open(&left_open);
                 for (key, note) in &saved {
-                    message.push(status_text!("{}: {}", key, StatusText::from(note)));
+                    message.push(status_text!(
+                        "{}: {}",
+                        key,
+                        StatusText::in_config(&self.config, note)
+                    ));
                 }
                 match crate::service::increment::tag_increment(
                     &self.config,

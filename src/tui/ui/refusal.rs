@@ -2,36 +2,56 @@
 
 use super::i18n::{lasted_label, status_label, tr, translate};
 use super::status_text::{StatusText, status_text};
+use super::translate_in;
 use crate::domain::{Difficulty, Message, Status, TransitionError, Waiting};
 use crate::service::{GivenUp, NotStartable, Refusal};
 use crate::store::StoreError;
-use crate::tui::app::{KeyAction, Keymap, Lasted};
+use crate::tui::app::{BoardView, KeyAction, Keymap, Lasted};
 
 /// An error for the status line. If the board refused something, this says why in the
 /// language of the TUI, and what can be done about it there, where nothing can be forced.
 /// What failed, such as a command, stays in its own words.
+#[cfg(test)]
 pub fn explain(error: &anyhow::Error, keymap: &Keymap) -> String {
+    explain_in(&BoardView::default(), error, keymap)
+}
+
+/// [`explain_in`] with the aliases from the settings, for work that has no view at hand.
+pub fn explain_elsewhere(
+    config: &crate::config::Config,
+    error: &anyhow::Error,
+    keymap: &Keymap,
+) -> String {
+    let view = BoardView {
+        machine_aliases: config.machine_aliases(),
+        ..BoardView::default()
+    };
+    explain_in(&view, error, keymap)
+}
+
+/// [`explain`] for a board, where the Machines show their aliases.
+pub fn explain_in(view: &BoardView, error: &anyhow::Error, keymap: &Keymap) -> String {
     if let Some(NotStartable(problems)) = error.downcast_ref() {
         let lines: Vec<String> = problems
             .iter()
-            .map(|problem| explain(problem, keymap))
+            .map(|problem| explain_in(view, problem, keymap))
             .collect();
         return lines.join("\n");
     }
     if let Some(refusal) = error.downcast_ref::<Refusal>() {
         // Only `AgentUnknown` has one.
         let cause = error.chain().nth(1).map(ToString::to_string);
-        return refused(refusal, &cause.unwrap_or_default(), keymap).to_string();
+        return refused(view, refusal, &cause.unwrap_or_default(), keymap).to_string();
     }
     if let Some(waiting) = error.downcast_ref::<Waiting>() {
         let values = [waiting.agent.clone(), waiting.repo.clone()];
-        return translate(&Message::new(waiting.assignment.waiting(), values));
+        return translate_in(view, &Message::new(waiting.assignment.waiting(), values));
     }
     if let Some(GivenUp(why)) = error.downcast_ref() {
-        return translate(why);
+        return translate_in(view, why);
     }
     let by_store = error.downcast_ref::<StoreError>();
-    match by_store.and_then(|error| refused_by_store(error, keymap)) {
+    match by_store.and_then(|error| refused_by_store(view, error, keymap)) {
         Some(text) => text.to_string(),
         None => format!("{error:#}"),
     }
@@ -42,7 +62,7 @@ pub fn explain(error: &anyhow::Error, keymap: &Keymap) -> String {
 ///
 /// Those are listed one by one, so that a new error does not compile until somebody has
 /// decided whether it needs a translation here.
-fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
+fn refused_by_store(view: &BoardView, error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
     let text = match error {
         StoreError::UnderReview { key, agent } => status_text!(
             "{} is being reviewed by {}; wait for the verdict, or press {} to cancel the review",
@@ -81,7 +101,7 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
         StoreError::Dispatched { key, machine } => status_text!(
             "{} has been dispatched to {}; take it back first (select it and press {})",
             key,
-            machine,
+            view.display_name(machine),
             keymap.label(KeyAction::Assign)
         ),
         StoreError::NotDispatched(key) => status_text!("{} is not at another machine", key),
@@ -89,11 +109,14 @@ fn refused_by_store(error: &StoreError, keymap: &Keymap) -> Option<StatusText> {
             "{} came from the main machine of its board, which accepts and merges it",
             key
         ),
-        StoreError::MachineNotRegistered { name, registered } => status_text!(
-            "no machine named {} is registered with the hub; there are: {}",
-            name,
-            registered.join(", ")
-        ),
+        StoreError::MachineNotRegistered { name, registered } => {
+            let shown: Vec<&str> = registered.iter().map(|it| view.display_name(it)).collect();
+            status_text!(
+                "no machine named {} is registered with the hub; there are: {}",
+                view.display_name(name),
+                shown.join(", ")
+            )
+        }
         StoreError::ReviewAlreadyPending(key) | StoreError::PendingReviewBlocksFinalize(key) => {
             status_text!(
                 "{} is being reviewed already; wait for the verdict, \
@@ -230,12 +253,12 @@ fn archived(key: &str) -> StatusText {
 }
 
 /// The status line loses its end first, so what may get long comes last.
-fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
+fn refused(view: &BoardView, refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
     match refusal {
-        Refusal::OnMainMachine { machine, .. } => {
+        Refusal::OnMainMachine { machine, .. } | Refusal::WorkedOnHere { machine, .. } => {
             status_text!(
                 "this board is read-only here; change it on its main machine {}",
-                machine
+                view.display_name(machine)
             )
         }
         Refusal::OpenDependencies { key, blockers } => status_text!(
@@ -302,25 +325,25 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             "{} is assigned to the machine {}, so it cannot be started here; \
              press {} to cancel the assignment",
             key,
-            machine,
+            view.display_name(machine),
             keymap.label(KeyAction::Assign)
         ),
         Refusal::AssignedButNotShared { key, machine } => status_text!(
             "{} is assigned to the machine {}, but its board is not shared; \
              run `herdr-scrum boards share` first, or press {} to cancel the assignment",
             key,
-            machine,
+            view.display_name(machine),
             keymap.label(KeyAction::Assign)
         ),
         Refusal::MachineExcluded { machine } => status_text!(
             "{} gets no new items: `[machines.{}] assign = false` in config.toml",
-            machine,
+            view.display_name(machine),
             machine
         ),
         Refusal::MachineAway { machine, lasted } => status_text!(
             "{} has been away for {} and gets no new items; press Ctrl-O on it to say that it is \
              back",
-            machine,
+            view.display_name(machine),
             lasted_label(Lasted::of(*lasted))
         ),
         Refusal::StartAway {
@@ -331,7 +354,7 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             "{} cannot be started on {}, which has been away for {}; press {} to choose another \
              machine, or Ctrl-O there to say that it is back",
             key,
-            machine,
+            view.display_name(machine),
             lasted_label(Lasted::of(*lasted)),
             keymap.label(KeyAction::Assign)
         ),
@@ -339,7 +362,7 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
             "{} cannot be started on {}, which gets no new items: \
              `[machines.{}] assign = false` in config.toml; press {} to choose another machine",
             key,
-            machine,
+            view.display_name(machine),
             machine,
             keymap.label(KeyAction::Assign)
         ),
@@ -354,7 +377,7 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
              change the difficulty of the item or this setting, or choose another machine",
             item,
             translate(&Difficulty::rating(*difficulty)),
-            machine,
+            view.display_name(machine),
             tr(limit.as_str()),
             machine,
             limit
@@ -378,34 +401,34 @@ fn refused(refusal: &Refusal, cause: &str, keymap: &Keymap) -> StatusText {
         } => status_text!(
             "{} cannot be started on {}, which has been offline for {}",
             keys.join(", "),
-            machine,
+            view.display_name(machine),
             lasted_label(Lasted::of(*lasted))
         ),
         Refusal::MachineNeverConnected { keys, machine } => status_text!(
             "{} cannot be started on {}: nobody has used its connection code yet",
             keys.join(", "),
-            machine
+            view.display_name(machine)
         ),
         Refusal::MachineNotJoined { keys, machine, .. } => status_text!(
             "{} cannot be started on {}, which has not joined this board; \
              run `herdr-scrum boards join` there",
             keys.join(", "),
-            machine
+            view.display_name(machine)
         ),
         Refusal::DispatchStarting { key, machine } => status_text!(
             "{} has been dispatched to {}, where its agent has not started yet",
             key,
-            machine
+            view.display_name(machine)
         ),
         Refusal::DispatchEnded { key, machine } => status_text!(
             "{} is not worked on at {} any more: its dispatch is over",
             key,
-            machine
+            view.display_name(machine)
         ),
         Refusal::CodeElsewhere { key, machine } => status_text!(
             "the code of {} is still on {}; its commits come here with the Completion Report",
             key,
-            machine
+            view.display_name(machine)
         ),
         Refusal::ReviewOutsideReview { key, status } => status_text!(
             "{} is {}; only Review items can be reviewed",
@@ -622,6 +645,25 @@ mod tests {
     }
 
     /// The others are in `tui::app::refusal_tests` and `another_session_tests`.
+    #[test]
+    fn a_machine_is_shown_by_its_alias_and_its_config_key_stays_real() {
+        let mut view = BoardView::default();
+        view.machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        let error = anyhow::Error::new(Refusal::MachineExcluded {
+            machine: "mini".to_string(),
+        });
+        let shown = explain_in(&view, &error, &Keymap::default());
+        assert_eq!(
+            shown,
+            "M6 主机 gets no new items: `[machines.mini] assign = false` in config.toml"
+        );
+        // A joined board keeps the real names.
+        crate::tui::ui::test_support::show_joined(&mut view, "mini");
+        let shown = explain_in(&view, &error, &Keymap::default());
+        assert!(shown.starts_with("mini gets no new items"), "{shown}");
+    }
+
     #[test]
     fn what_a_guard_refuses() {
         let key = || "S-1".to_string();

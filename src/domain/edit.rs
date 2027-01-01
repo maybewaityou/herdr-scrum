@@ -143,19 +143,38 @@ pub struct Replaced {
 ///
 /// What the same side has changed in several steps is one change, and its first text counts. A
 /// field that says the same again as when the work began is left out.
+///
+/// A change by an agent stays until the item is accepted, however often its work begins anew. A
+/// change by a human counts only since the work last began. What was changed before the item was
+/// accepted is settled once it is accepted.
 pub fn replaced_since_start(events: &[ItemEvent], item: &Item) -> Vec<Replaced> {
-    let since = &events[work_began(events)..];
+    let beginnings = work_beginnings(events);
+    let accepted = since_acceptance(events);
+    let human_since = beginnings.last().copied().unwrap_or(0).max(accepted);
+    let agent_since = beginnings
+        .iter()
+        .copied()
+        .find(|&at| at >= accepted)
+        .unwrap_or(accepted);
     let mut all = Vec::new();
     for (field, now) in [
         (EditedField::Acceptance, &item.acceptance),
         (EditedField::Description, &item.description),
     ] {
         let mut replaced: Vec<Replaced> = Vec::new();
-        for event in since {
+        for (index, event) in events.iter().enumerate() {
             let Some(edit) = &event.edit else { continue };
             let Some(before) = edit.before.get(&field) else {
                 continue;
             };
+            let since = if edit.by_human {
+                human_since
+            } else {
+                agent_since
+            };
+            if index < since {
+                continue;
+            }
             let goes_on = |last: &Replaced| last.by_human == edit.by_human;
             if !replaced.last().is_some_and(goes_on) {
                 replaced.push(Replaced {
@@ -181,14 +200,20 @@ pub fn replaced_since_start(events: &[ItemEvent], item: &Item) -> Vec<Replaced> 
     all
 }
 
-/// The event with which the current work on the item began.
+/// The index just after the item was last accepted.
+fn since_acceptance(events: &[ItemEvent]) -> usize {
+    let accepted = |event: &ItemEvent| event.to_status == Some(Status::Done);
+    events.iter().rposition(accepted).map_or(0, |at| at + 1)
+}
+
+/// The events with which the work on the item began.
 ///
 /// An item that comes back from Blocked or from Review goes on with the same work. If that counted
 /// as a start, an agent that has changed its criteria would only have to be blocked or returned
 /// once for nobody to hear of it. An item for another Machine is sent with its texts, and its agent
 /// starts there later, so what changes in between has changed after the start as well.
-fn work_began(events: &[ItemEvent]) -> usize {
-    let mut began = 0;
+fn work_beginnings(events: &[ItemEvent]) -> Vec<usize> {
+    let mut began = Vec::new();
     let mut sent = None;
     for (index, event) in events.iter().enumerate() {
         let goes_on = matches!(
@@ -202,7 +227,7 @@ fn work_began(events: &[ItemEvent]) -> usize {
             Some(EventKind::DispatchFailed | EventKind::TakenBack) => sent = None,
             Some(EventKind::MoveUndone) => {}
             _ if event.to_status == Some(Status::InProgress) && !goes_on => {
-                began = sent.take().unwrap_or(index);
+                began.push(sent.take().unwrap_or(index));
             }
             _ => {}
         }
@@ -323,11 +348,52 @@ mod tests {
         // The same without an agent of the board.
         let by_hand = vec![moved(Ready, InProgress), by_agent("fast")];
         assert_eq!(said(by_hand, "slow"), first);
-        // Somebody begins anew with what the criteria are by then.
-        for from in [Ready, Done] {
-            let again = vec![start(), by_agent("fast"), moved(from, InProgress)];
-            assert_eq!(said(again, "slow"), [], "from {from}");
+        // A human begins anew with what the criteria are by then.
+        let human = vec![start(), by_human("fast"), moved(Ready, InProgress)];
+        assert_eq!(said(human, "slow"), []);
+    }
+
+    #[test]
+    fn a_change_by_an_agent_stays_until_the_item_is_accepted() {
+        let start = || event(EventKind::Started, Some(Ready), Some(InProgress));
+        let first = texts(&[("fast", false)]);
+        for again in [
+            moved(Ready, InProgress),
+            event(EventKind::Started, Some(Ready), Some(InProgress)),
+        ] {
+            for restarts in 1..=3 {
+                let mut events = vec![start(), by_agent("fast")];
+                for _ in 0..restarts {
+                    events.extend([moved(InProgress, Ready), again.clone()]);
+                }
+                assert_eq!(said(events, "slow"), first, "{restarts} restarts");
+            }
         }
+        for accepted in [
+            moved(Review, Done),
+            event(EventKind::Finalized, Some(Review), Some(Done)),
+            event(EventKind::AutoAccepted, Some(Review), Some(Done)),
+        ] {
+            let opened = vec![
+                start(),
+                by_agent("fast"),
+                accepted.clone(),
+                moved(Done, InProgress),
+            ];
+            assert_eq!(said(opened.clone(), "slow"), [], "{accepted:?}");
+            let mut changed_again = opened;
+            changed_again.push(by_agent("slow"));
+            assert_eq!(said(changed_again, "weaker"), texts(&[("slow", false)]));
+        }
+        // A human's change still begins anew when the work does.
+        let mut human = vec![start(), by_human("fast"), moved(Review, Done)];
+        human.extend([
+            moved(Done, InProgress),
+            moved(InProgress, Ready),
+            moved(Ready, InProgress),
+            by_human("slower"),
+        ]);
+        assert_eq!(said(human, "at all"), texts(&[("slower", true)]));
     }
 
     #[test]

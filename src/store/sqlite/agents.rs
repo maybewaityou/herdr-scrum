@@ -180,23 +180,29 @@ pub(super) fn find_agent_update<'a>(
     item: &Item,
     updates: &'a [AgentStateUpdate],
 ) -> Option<&'a AgentStateUpdate> {
-    if let Some(pane_id) = item.pane_id.as_deref()
-        && let Some(update) = updates
-            .iter()
-            .find(|update| update.pane_id.as_deref() == Some(pane_id))
-    {
-        return Some(update);
-    }
+    find_agent(item.pane_id.as_deref(), item.agent_name.as_deref(), updates)
+}
 
-    if let Some(name) = item.agent_name.as_deref()
-        && let Some(update) = updates
-            .iter()
-            .find(|update| update.agent_name.as_deref() == Some(name))
-    {
-        return Some(update);
-    }
+/// The one agent that is on record with this pane and this name. Two can match, one in the pane
+/// and another one with the name. Then the one in the pane counts, in whatever order Herdr lists
+/// them, so that all who ask mean the same one.
+fn find_agent<'a>(
+    pane_id: Option<&str>,
+    name: Option<&str>,
+    updates: &'a [AgentStateUpdate],
+) -> Option<&'a AgentStateUpdate> {
+    let in_pane = |it: &&AgentStateUpdate| pane_id.is_some() && it.pane_id.as_deref() == pane_id;
+    let with_name = |it: &&AgentStateUpdate| name.is_some() && it.agent_name.as_deref() == name;
+    let found = updates.iter().find(in_pane);
+    found.or_else(|| updates.iter().find(with_name))
+}
 
-    None
+/// The Finalizer of a round, if it is among `updates`.
+pub(super) fn find_finalizer<'a>(
+    finalize: &ItemFinalize,
+    updates: &'a [AgentStateUpdate],
+) -> Option<&'a AgentStateUpdate> {
+    find_agent(finalize.pane_id.as_deref(), Some(&finalize.agent), updates)
 }
 
 /// See [`Store::agents_waiting_for_tests`].

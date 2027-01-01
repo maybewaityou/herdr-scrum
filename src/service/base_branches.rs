@@ -463,6 +463,8 @@ pub struct Place {
     /// Why its branch did not follow, as it last told. `None` if it followed, or if the Machine
     /// is an older version that does not tell.
     pub not_followed: Option<NotFollowed>,
+    /// Why the last message about the Base Branch to it was refused, if it was.
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -490,10 +492,14 @@ pub fn base_elsewhere(
     let base = base_branch(store, board, config)?;
     let mut machines = Vec::new();
     for told in told {
+        let problem = store.refused_base_problem(&board.hub_id, &told.machine_id)?;
         let name = store
             .machine_name(&told.machine_id)?
             .unwrap_or(told.machine_id);
-        machines.push((name, place(&base, &told.commits, told.not_followed)?));
+        machines.push((
+            name,
+            place(&base, &told.commits, told.not_followed, problem)?,
+        ));
     }
     machines.sort_by(|one, other| one.0.cmp(&other.0));
     Ok(Some(BaseElsewhere {
@@ -508,6 +514,7 @@ fn place(
     base: &BaseBranch,
     commits: &[String],
     not_followed: Option<NotFollowed>,
+    problem: Option<String>,
 ) -> anyhow::Result<Place> {
     let BaseBranch { repo, commit, .. } = base;
     let at = commits.first().filter(|it| is_commit_id(it));
@@ -541,6 +548,7 @@ fn place(
         has_arrived: commits.contains(commit),
         behind,
         not_followed,
+        problem,
     })
 }
 

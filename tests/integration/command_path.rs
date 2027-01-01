@@ -11,8 +11,8 @@ use rustix::process::setsid;
 use serde_json::Value;
 
 use crate::common::{
-    fake_herdr, git_init, in_terminal, is_running, open_terminal, path_with_git,
-    restore_default_handlers, scrum_json, wait_until, walk_to_review, write_config, write_script,
+    fake_herdr, git_init, in_terminal, is_running, open_terminal, path_with_git, scrum_json, start,
+    wait_until, walk_to_review, write_config, write_script,
 };
 
 /// The setup and the check run `probe`, which only the user's shell finds.
@@ -104,8 +104,7 @@ impl User {
     }
 
     fn within_herdr(&self, program: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(program);
-        restore_default_handlers(&mut command);
+        let mut command = start(program);
         command
             .args(args)
             .current_dir(&self.project)
@@ -118,7 +117,6 @@ impl User {
             .env("HERDR_PLUGIN_CONFIG_DIR", self.path("config"))
             .env("HERDR_BIN_PATH", &self.herdr)
             .env("FAKE_HERDR_LOG", &self.log)
-            .env("FAKE_HERDR_TEST_PID", std::process::id().to_string())
             .env_remove("HERDR_PLUGIN_ID")
             .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
             .env_remove("HERDR_PANE_ID");

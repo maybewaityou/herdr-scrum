@@ -8,6 +8,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A machine can have an alias for the board in `[machines.NAME]`, such as `alias = "M6 主机"`. It
+  may have Chinese, uppercase letters and spaces, is trimmed and at most 20 display columns wide,
+  and must be unique and not the name of another machine with a setting. The board shows it
+  everywhere a machine is named to the human: on cards, in the header and status line, in
+  swimlanes and charts, in the details and dialogs, in the list of `M`, and in desktop
+  notifications. The details and the item detail popup write `M6 主机 (next-m6)`, the list of `M`
+  writes the real name in the secondary colour after the alias, `hub status` writes
+  `next-m6 (M6 主机)` and `hub status --json` has `alias` (`null` when there is none). Commands,
+  `[machines.NAME]` and `[wip_limits.machines]`, `machine` in JSON, history, task briefs and
+  messages between machines keep the real name and accept no alias. A machine keeps the colour of
+  its name, the filter `/` finds both the alias and the real name, and a change counts at the next
+  refresh of an open board. A joined board of another machine keeps the real names.
 - The history says what an edit of an item has changed: `changed: points, acceptance`, or `changed
   by an agent: acceptance` if it came from the pane of an agent that works for a board. If the
   description or the acceptance criteria have changed, it keeps the text from before, which
@@ -17,8 +29,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the review brief also has the earlier text and says who changed it and when. The Reviewer judges
   whether the change is justified. If an agent has made a requirement weaker without a reason that
   can be verified, the Reviewer goes by the earlier text. So with `review.auto_done`, an agent
-  cannot lower its own bar without anybody noticing. Who may edit or accept an item stays the same,
-  and so does the brief of an item whose texts have not changed.
+  cannot lower its own bar without anybody noticing. What an agent has changed stays in the brief
+  until the item is accepted, also when the item goes back to Ready and is started again; accepting
+  it settles earlier changes once it is opened again. Who may edit or accept an item stays the
+  same, and so does the brief of an item whose texts have not changed.
 - `[extra_agent_args.<kind>]` in the configuration has more arguments for one kind of agent, by
   what the agent is for: `easy`, `medium` and `hard` for work on an item of this difficulty,
   `review` for Reviewers and `finalize` for Finalizers. So easy items can do with a lower reasoning
@@ -1078,6 +1092,36 @@ intends to follow [Semantic Versioning](https://semver.org/).
   `item_event.payload_json` one by one, so a new kind of event content fails it until a backup
   keeps it or it is listed in what a restored board leaves out on purpose. The results of checks,
   agent links, prompts and what other machines sent stay left out, as documented.
+- If an item was dispatched again to a computer on which `herdr-scrum watch install` had been run
+  in two Herdr sessions, an earlier agent in the first session was not closed, and worked on in the
+  same worktree next to the new one. It is closed in every session in which an agent of the item
+  was started. If such a session does not answer, nothing starts, and the main machine says why.
+- On a computer that has joined a board, `item check`, `item block`, `item unblock`, `item steps`
+  and `item move KEY review` changed an item that was dispatched to it also if they did not come
+  from its agent, although everybody else sees the board of the main machine there. They are
+  refused now unless they come from the pane of the agent or its worktree.
+- When an item was dispatched again to the same computer, `f` and `item focus` could go to the agent
+  of the time before, which was about to be closed, also from the main machine. They say that the
+  agent has not started yet, until the new one is there.
+- If Herdr listed one agent in the pane of a finalizer and another one with its name, it could take
+  until the next sync before the board noticed that the finalizer had stopped.
+- `boards leave` and `hub disconnect` could miss an item that arrived and was finished while they
+  were cleaning up, and leave its agent, its worktree and its branch behind. They keep messages from
+  being handled until they are through, and first wait up to ten seconds for those that are.
+- The live connection and the background timer no longer try again what cannot get better: a
+  refusal of the hub other than a temporary one, a certificate that is not valid, or an answer
+  from something that is not a hub for herdr-scrum. They stop asking and say why and what to do
+  in `hub status`; `hub connect`, `hub status` or an update lets them go on.
+- When the hub no longer has a shared board, as after its data was cleared, the main machine
+  stops trusting the machines it listed before: items in the start queue that wait for another
+  machine leave it, become Your Turn and are announced once.
+- The main machine finishes a copy of a board that it has begun to upload to the hub before it
+  makes a newer one, and sends only the parts that the hub still lacks. A slow connection
+  completes a copy even while the board changes all the time.
+- A base branch whose commits for a machine are larger than the 64 MB that one file on the hub
+  may be is not sent. Instead of a refusal without advice, `hub status` on the main machine
+  says to fetch the commits on that machine with Git and run `boards join` there again.
+- The database moves to schema v70.
 - If `item finalize finish` was interrupted after it had merged an item and removed its worktree,
   accepting the item again moved it to Done, but its branch stayed and the merge was missing in the
   history of the item. Now the branch is deleted and the merge recorded, and the finalizer is told

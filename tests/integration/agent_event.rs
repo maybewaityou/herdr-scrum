@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::common::{
     fake_herdr, git_init, herdr_scrum, list_agent, list_agents, output_within, scrum_json,
-    scrum_json_with_fake, wait_until, while_test_runs, write_config, write_script,
+    scrum_json_with_fake, start, wait_until, while_test_runs, write_config, write_script,
 };
 
 const AGENT: &str = "dev";
@@ -303,7 +303,7 @@ fn has_open(pid: u32, file: &Path) -> bool {
         let mut files = files.into_iter().flatten().flatten();
         return files.any(|open| fs::read_link(open.path()).is_ok_and(|path| path == file));
     }
-    let lsof = Command::new("/usr/sbin/lsof")
+    let lsof = start("/usr/sbin/lsof")
         .args(["-w", "-Fn", "-p", &pid.to_string()])
         .output()
         .expect("run lsof");
@@ -548,12 +548,12 @@ fn an_agent_that_stops_soon_after_a_change_reaches_review_later() {
     assert_eq!(board.status(), "review");
 }
 
-/// Two records match the Finalizer of a round: the first one is at work, the other has
-/// stopped in the pane of the event. The stop cannot be recorded from the first one, while
-/// the wait still sees the second, so the hook asks to look again at once. Nothing changes,
-/// so after that one look it leaves the rest to the next sync instead of spinning.
+/// Two agents match the Finalizer of a round: the first one has its name and is at work, the
+/// other has stopped in its pane, which the event is about. The one in the pane counts, so the
+/// hook records the stop at once. It neither leaves that to the next sync nor looks again and
+/// again.
 #[test]
-fn a_hook_leaves_a_finalizer_that_still_seems_to_settle_to_the_next_sync() {
+fn a_hook_records_the_stop_of_a_finalizer_whose_name_another_agent_has() {
     let board = Board::new();
     git_init(&board.project);
     write_config(&board.config, "[finalize]\nagent = \"claude\"\n");
@@ -564,7 +564,7 @@ fn a_hook_leaves_a_finalizer_that_still_seems_to_settle_to_the_next_sync() {
     assert_eq!(round["state"], "pending", "{round}");
     let pane = round["pane_id"].as_str().expect("a pane").to_string();
     let name = round["agent"].as_str().expect("a name").to_string();
-    // Its grace is over, so the hook wants to look at once.
+    // Its grace is over, so there is nothing to wait for.
     board
         .database()
         .execute(
@@ -583,24 +583,22 @@ fn a_hook_leaves_a_finalizer_that_still_seems_to_settle_to_the_next_sync() {
         ],
     );
 
-    let output = board.hook_within(
-        &pane,
-        Duration::from_secs(5),
-        "the hook after it has looked again",
+    let output = board.hook_within(&pane, Duration::from_secs(5), "the hook after the stop");
+    let said = stdout(output);
+    assert!(
+        said.contains(&format!("{name} stopped without a result")),
+        "{said}"
     );
-    assert_eq!(stdout(output), "");
     assert_eq!(board.status(), "review");
     let shown = board.item();
     let events = shown["events"].as_array().expect("events");
-    assert!(
-        events
-            .iter()
-            .all(|event| event["kind"] != "finalize_stopped"),
-        "{events:?}"
-    );
+    let stops = events
+        .iter()
+        .filter(|event| event["kind"] == "finalize_stopped");
+    assert_eq!(stops.count(), 1, "{events:?}");
     let round = &board.json(&["item", "finalize", "show", "S-1", "--json"])["current"];
     assert_eq!(round["state"], "pending", "{round}");
-    assert!(round["stopped_at"].is_null(), "{round}");
+    assert!(round["stopped_at"].is_string(), "{round}");
 }
 
 /// The hook is first to see almost every change, but `--notify` and `--json`

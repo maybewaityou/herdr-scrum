@@ -84,20 +84,37 @@ pub(super) fn rework_header(rework: &Rework, count: usize, at: &str) -> String {
 /// A message from the service, in the language of the TUI. Values that are
 /// messages of their own are translated with it; the others stay as they are.
 pub fn translate(message: &Message) -> String {
-    let mut parts = tr(message.template).split("{}");
-    let mut output = parts.next().unwrap_or_default().to_string();
+    translate_with(message, &|_| None)
+}
+
+/// [`translate`], with the Machines of a board shown through `machine`, which returns the
+/// text of a Machine value if it is one that is shown otherwise than by its name. Machine
+/// names that stand in a `[machines.NAME]` key stay as they are.
+pub fn translate_with(message: &Message, machine: &dyn Fn(&str) -> Option<String>) -> String {
+    let template = tr(message.template);
+    let literals: Vec<&str> = template.split("{}").collect();
+    let mut output = literals.first().copied().unwrap_or_default().to_string();
     let mut values = message.values.iter();
     let has_time = Shortage::says(message.template);
-    for part in parts {
+    for (index, part) in literals.iter().enumerate().skip(1) {
+        let before = literals[index - 1];
+        let is_config_key = before.ends_with("[machines.") || before.ends_with("machines.");
         match values.next() {
             Some(Value::Text(text)) if has_time => output.push_str(&format_timestamp(text)),
+            Some(Value::Text(text)) if !is_config_key => match machine(text) {
+                Some(shown) => output.push_str(&shown),
+                None => output.push_str(text),
+            },
             Some(Value::Text(text)) => output.push_str(text),
-            Some(Value::Message(message)) => output.push_str(&translate(message)),
+            Some(Value::Message(message)) => output.push_str(&translate_with(message, machine)),
             Some(Value::Joined {
                 separator,
                 messages,
             }) => {
-                let texts: Vec<String> = messages.iter().map(translate).collect();
+                let texts: Vec<String> = messages
+                    .iter()
+                    .map(|it| translate_with(it, machine))
+                    .collect();
                 output.push_str(&texts.join(separator));
             }
             None => output.push_str("{}"),
@@ -636,6 +653,9 @@ translations! {
         "the hub does not know this version of herdr-scrum; `herdr-scrum hub status` \
          says more" => {
             "同步服务不认识这里的插件版本；`herdr-scrum hub status` 有详细说明"
+        }
+        "the hub cannot be used any more; `herdr-scrum hub status` says what to do" => {
+            "同步服务已经不能用了；`herdr-scrum hub status` 说明该怎么办"
         }
         "{} has herdr-scrum {} (database version {}), which is newer than {} here ({}); \
          update the plugin on this computer" => {

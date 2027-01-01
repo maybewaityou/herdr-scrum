@@ -3,9 +3,9 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
-use crate::common::with_git;
+use crate::common::{start, with_git};
 
 /// `scripts/refresh-cli-link.sh` as it lies in one installation of the plugin.
 fn install(root: &Path, number: &str) -> PathBuf {
@@ -119,7 +119,7 @@ fn fake_binary(path: &Path, marker: &str) {
 
 /// Run `scrum.sh` in `cwd` with a clean environment and no `herdr-scrum` on `PATH`.
 fn run_wrapper(script: &Path, home: &Path, cwd: &Path) -> Output {
-    Command::new("/bin/sh")
+    start("/bin/sh")
         .arg(script)
         .args(["item", "list", "--sprint", "current", "--json"])
         .current_dir(cwd)
@@ -179,7 +179,7 @@ fn the_wrapper_does_not_run_a_binary_from_the_current_directory() {
 
 /// What `scripts/show-diff.sh` prints around `command`, when nobody presses a key.
 fn show_diff(command: &str) -> String {
-    let output = Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/show-diff.sh"))
+    let output = start(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/show-diff.sh"))
         .env("HERDR_SCRUM_DIFF_COMMAND", command)
         .stdin(Stdio::null())
         .output()

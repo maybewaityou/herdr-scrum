@@ -147,7 +147,7 @@ impl App {
             })();
             let result = result
                 .map(Box::new)
-                .map_err(|error| ui::explain(&error, &keymap));
+                .map_err(|error| ui::explain_elsewhere(&config, &error, &keymap));
             let _ = tx.send(WorkerUpdate::Reworked { key, result });
         });
     }
@@ -171,14 +171,16 @@ impl App {
                 }
                 let agent = &outcome.agent;
                 let mut status = if let Some(from) = &outcome.handed_over_from {
+                    let shown = self.config.display_name(from);
                     status_text!(
                         "{} is Ready again and first in the start queue: {} is away, so another \
                          machine goes on with it",
                         key,
-                        from
+                        shown
                     )
                 } else if let Some(machine) = &outcome.machine {
-                    status_text!("{} is back In Progress; {} goes on with it", key, machine)
+                    let shown = self.config.display_name(machine);
+                    status_text!("{} is back In Progress; {} goes on with it", key, shown)
                 } else if outcome.started.is_some() {
                     status_text!(
                         "{} is back In Progress; started {} with the reason",
@@ -189,7 +191,8 @@ impl App {
                     status_text!("{} is back In Progress; sent the reason to {}", key, agent)
                 };
                 for warning in &outcome.warnings {
-                    status.push(StatusText::verbatim(shortened(&ui::translate(warning))));
+                    let warning = ui::translate_in(&self.view, warning);
+                    status.push(StatusText::verbatim(shortened(&warning)));
                 }
                 if let Some(started) = &outcome.started {
                     status.push_left_open(&started.left_open);

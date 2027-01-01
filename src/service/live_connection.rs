@@ -387,9 +387,10 @@ impl<Say: FnMut(&str)> Keeper<Say> {
         match Standing::of(store) {
             Ok(Standing::NotConnected) => return false,
             Ok(Standing::Stopped(stop)) => {
-                if self.stopped.replace(stop) != Some(stop) {
+                if self.stopped.as_ref() != Some(&stop) {
                     self.listener = None;
-                    let reason = HubError::from(stop).to_string();
+                    let reason = HubError::from(stop.clone()).to_string();
+                    self.stopped = Some(stop);
                     self.log.problem(STOPPED, &reason);
                     self.record.set_connected(false);
                     self.record.set_problem(reason);
@@ -735,6 +736,11 @@ mod tests {
             }
             mac.wait_until("refused", || mac.problem().contains("HTTP 404"));
             assert_eq!(mac.live().state, LiveState::Disconnected);
+            assert_eq!(
+                mac.hub.times(STREAM).len(),
+                1,
+                "the stream is not tried again"
+            );
             mac.stop();
         });
     }
@@ -901,6 +907,11 @@ mod tests {
             for (code, status, says) in [
                 ("MACHINE_REVOKED", 401, "hub connect CODE"),
                 ("PROTOCOL_UNSUPPORTED", 400, "does not speak version 1"),
+                (
+                    "UNAUTHORIZED",
+                    401,
+                    "check the address in the connection code",
+                ),
             ] {
                 mac.wait_until("connected", || mac.live().state == LiveState::Connected);
                 mac.hub.fail(Some(Fault::Error {
