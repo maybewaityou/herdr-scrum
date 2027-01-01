@@ -150,6 +150,9 @@ pub enum EventKind {
     FinalizeAborted,
     FinalizeFailed,
     Finalized,
+    /// The human has had the merged work pushed to the remote; the note says who did it, to
+    /// which branch and up to which commit.
+    Pushed,
     DodChecked,
     /// Checks that Automatic Review had asked for ended without a result; the
     /// note says why.
@@ -238,6 +241,7 @@ impl EventKind {
         EventKind::FinalizeAborted,
         EventKind::FinalizeFailed,
         EventKind::Finalized,
+        EventKind::Pushed,
         EventKind::DodChecked,
         EventKind::DodCheckInterrupted,
         EventKind::AutoReviewStopped,
@@ -313,6 +317,7 @@ impl EventKind {
             EventKind::FinalizeAborted => "finalize_aborted",
             EventKind::FinalizeFailed => "finalize_failed",
             EventKind::Finalized => "finalized",
+            EventKind::Pushed => "pushed",
             EventKind::DodChecked => "dod_checked",
             EventKind::DodCheckInterrupted => "dod_check_interrupted",
             EventKind::AutoReviewStopped => "auto_review_stopped",

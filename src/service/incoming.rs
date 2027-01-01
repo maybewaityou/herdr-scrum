@@ -24,7 +24,7 @@ use super::refusal::Refusal;
 use super::start::{ensure_worktree, worktree_branch};
 use super::warnings as own_warnings;
 use super::worktree::{
-    BranchCheckout, CREATION_LIMIT, branch_checkout, branch_tip, guard_worktree_place,
+    BranchCheckout, CREATION_LIMIT, OwnWorktree, branch_checkout, branch_tip, guard_worktree_place,
     hold_worktrees, recreate_deleted_worktree,
 };
 use crate::config::{Config, SetupSettings};
@@ -67,7 +67,7 @@ pub fn take_in(
         board: board.slug.clone(),
     })?;
 
-    guard_worktree_place(repo, &worktree_branch(board, &item), &item.key)?;
+    guard_worktree_place(store, repo, &item, &worktree_branch(board, &item))?;
     let mut warnings: Vec<Message> = Vec::new();
     match store.incoming_report(item.id, report.message)? {
         Some(recorded) if is_over(store, board, &item, commit, recorded)? => {
@@ -77,7 +77,7 @@ pub fn take_in(
         None => {
             guard_dispatch(store, &item, report.dispatch)?;
             guard_report(store, &item)?;
-            warnings.extend(move_branch(board, &item, repo, commit)?);
+            warnings.extend(move_branch(store, board, &item, repo, commit)?);
         }
     }
     let (worktree, recreated) = ensure_worktree(store, board, &item, repo)?;
@@ -177,11 +177,13 @@ pub(super) fn guard_report(store: &Store, item: &Item) -> Result<(), StoreError>
 }
 
 /// Put the item's branch at `commit`, together with its worktree if it has one. Nothing
-/// happens if that holds anything that is not committed.
+/// happens if that holds anything that is not committed, or if somebody else has the branch
+/// checked out.
 ///
 /// The other Machine may have rewritten the history. The warning then says which commit is no
 /// longer on the branch, in case somebody has added it here.
 pub(super) fn move_branch(
+    store: &Store,
     board: &Board,
     item: &Item,
     repo: &Path,
@@ -196,8 +198,10 @@ pub(super) fn move_branch(
     if before.as_deref() == Some(commit) {
         return Ok(None);
     }
+    let own = OwnWorktree::of(store, repo, item, &branch)?;
+    own.guard(repo, &item.key)?;
     let mut warning = None;
-    match branch_checkout(repo, &branch) {
+    match branch_checkout(repo, &own) {
         BranchCheckout::Worktree(worktree) => {
             warning = move_worktree(item, &worktree, commit)?;
         }
@@ -207,7 +211,7 @@ pub(super) fn move_branch(
             warning =
                 own_warnings::combine([Some(recreated), moved].into_iter().flatten().collect());
         }
-        BranchCheckout::Elsewhere { switch, .. } => {
+        BranchCheckout::Elsewhere { switch } => {
             return Err(Refusal::WorktreeElsewhere {
                 key: item.key.clone(),
                 switch,
@@ -470,6 +474,13 @@ esac
 
         fn worktree(&self) -> PathBuf {
             self.dir.path().join("worktree")
+        }
+
+        /// The board has created its worktree, as for an earlier report.
+        fn record_worktree(&mut self) {
+            let place = self.worktree().canonicalize().expect("its real path");
+            let item = self.item().id;
+            self.store.record_worktree(item, &place).expect("record it");
         }
 
         /// What was run on the Main Machine since the last call.
@@ -879,6 +890,7 @@ esac
             }
             if steps >= 2 {
                 git(&main, &["worktree", "add", "-q", path(&worktree), BRANCH]);
+                machines.record_worktree();
             }
             if steps >= 3 {
                 // On record, but nobody was asked to review it.
@@ -1095,6 +1107,7 @@ esac
             &main,
             &["worktree", "add", "-q", "-b", BRANCH, path(&worktree)],
         );
+        machines.record_worktree();
         fs::write(worktree.join("draft"), "wip").expect("write");
         fs::remove_dir_all(&worktree).expect("delete");
         commit(&machines.other, "feature", "done");

@@ -45,6 +45,8 @@ pub enum Command {
     Retro(RetroArgs),
     /// List what agents left for later, and decide what becomes of it
     FollowUp(FollowUpArgs),
+    /// Push what is merged into the Base Branch, after one confirmation by the human
+    Push(PushArgs),
     /// Sync linked herdr agent states into item statuses
     Sync(SyncArgs),
     /// Let launchd or systemd sync all boards every minute and run the Facilitator
@@ -1646,6 +1648,25 @@ pub struct HubBackArgs {
     /// Name of the machine, on the main machine of its items; this computer if there is none
     #[arg(value_parser = machine_name)]
     pub name: Option<String>,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Push what is merged into the Base Branch, after one confirmation by the human
+///
+/// It shows the commits and the items first, and then pushes exactly those to the remote that the
+/// settings of Git name. It never forces a push. Agents run this only if the user has asked for
+/// it, also with --yes.
+#[derive(Debug, Args)]
+pub struct PushArgs {
+    /// Only show what would be pushed, and where to
+    #[arg(long, conflicts_with = "yes")]
+    pub dry_run: bool,
+
+    /// Do not ask; for an agent, only if the user has asked for this push
+    #[arg(long)]
+    pub yes: bool,
 
     #[arg(long)]
     pub json: bool,

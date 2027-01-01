@@ -6,11 +6,13 @@ use std::str::FromStr;
 use jiff::Timestamp;
 use rusqlite::{Connection, Row, params};
 
+use super::agents::is_any_agent;
 use super::error::StoreError;
+use super::turns::mark_own;
 use super::{Store, now_rfc3339, parse_rfc3339};
 use crate::domain::{
-    CurrentRework, EditDetail, EventKind, ItemEvent, Rework, ReworkDetail, Status,
-    reworks_since_acceptance,
+    CurrentRework, EditDetail, EventKind, ItemEvent, Message, Rework, ReworkDetail, Status,
+    event_note, reworks_since_acceptance,
 };
 
 fn map_event(row: &Row<'_>) -> rusqlite::Result<ItemEvent> {
@@ -98,6 +100,41 @@ impl Store {
             edit: None,
             rework: None,
         })
+    }
+
+    /// Record a push in the history of all items whose work it has brought to the remote: `who`
+    /// pushed them to which branch (`place`), and up to which commit. `caller_pane` is where the
+    /// command ran.
+    pub fn record_push(
+        &mut self,
+        items: &[i64],
+        who: &str,
+        place: &str,
+        commit: &str,
+        caller_pane: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let tx = self.write_tx()?;
+        let by_agent = is_any_agent(&tx, caller_pane)?;
+        let template = if by_agent {
+            event_note::PUSHED_BY_AGENT
+        } else {
+            event_note::PUSHED
+        };
+        let note = Message::new(template, [who, place, commit].map(str::to_string)).to_string();
+        let now = now_rfc3339();
+        for item in items {
+            // One that was deleted meanwhile has no history any more.
+            let recorded = tx.execute(
+                "INSERT INTO item_event (item_id, at, kind, note)
+                 SELECT id, ?2, 'pushed', ?3 FROM item WHERE id = ?1",
+                params![item, now, note],
+            )?;
+            if recorded > 0 && !by_agent {
+                mark_own(&tx, tx.last_insert_rowid())?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn events_for_item(&self, item_id: i64) -> Result<Vec<ItemEvent>, StoreError> {

@@ -7,7 +7,8 @@ How an item gets from its agent's report to Done. The agent hands it in with a
 and may ask [another agent for a review](#agent-review). Then you [accept](#accept-and-merge)
 the item, which can also merge it, or return it for [Rework](#rework).
 [Automatic Review](#automatic-review) and [Automatic Acceptance](#automatic-acceptance) take
-these steps without you.
+these steps without you. What is merged stays on this computer until you
+[push](#push-what-is-merged) it.
 
 ## Completion Report
 
@@ -151,7 +152,9 @@ enforce = "block"
   worktree.
   Opening a worktree again does not [prepare](working-with-agents.md#prepare-a-worktree) it,
   so run your `setup` there if the checks need it. The checks do run in the main checkout if
-  that is on the item's branch, or if the item has no branch.
+  that is on the item's branch, or if the item has no branch. If you have the branch in a
+  directory of your own, they run there only if the board has not started the item; otherwise
+  they are [refused](working-with-agents.md#checkout-of-your-own).
 - Checks find the programs that your shell finds, also from a board in Herdr; see
   [which `PATH` they use](working-with-agents.md#which-path-setup-and-checks-use).
 - A check that has passed on the commit in the checkout is not run on it again.
@@ -436,6 +439,16 @@ The Base Branch only moves in that command, after the tests:
   that directory. The command in the refusal gets the branch back into the item's worktree: your
   directory keeps all its files and stays at the same commit, on a detached HEAD, and the main
   checkout switches to the Base Branch.
+
+  The board knows its worktree by the path that it records when it creates it. An item that an older
+  version has started, or that comes from a backup, has no such record. Its worktree is then the one
+  in exactly the directory in which Herdr creates it: `<repository>/<branch>` below the `directory`
+  under `[worktrees]` in Herdr's settings. If you have changed that since, accepting is refused, and
+  the command in the refusal opens a new worktree for the branch there.
+
+  If there is no record that the board has started the item, for example because you have worked on
+  it in a worktree that you have created, the work is yours. Nothing is merged or removed, and the
+  refusal has the command with which you merge the branch yourself. Then accept the item again.
 - If the directory of the board's repository is not there, for example because its disk is not
   mounted, nobody can tell what is merged. An item that was started on a branch then stays in
   Review, and the refusal names the directory; accept the item again once it is back.
@@ -715,8 +728,8 @@ auto_done = false
 
 This means that work gets into the Base Branch before you have looked at it; [ADR
 0003](adr/0003-an-approval-can-accept-and-merge.md) has the reasons and the price.
-Pushing is still up to you, and so is starting the next item. `doctor` shows for which
-boards it is on.
+[Pushing](#push-what-is-merged) is still up to you, and so is starting the next item. `doctor`
+shows for which boards it is on.
 
 - Only what was reviewed is accepted. With a new commit since the review, or uncommitted
   changes in the checkout, the item waits for you, and the finalizer may add nothing but
@@ -754,6 +767,57 @@ boards it is on.
   Herdr, the next sync opens the tab.
 - The history (`auto_accepted`), `item show` and the details say that an item was
   accepted automatically, and which commit had been approved.
+
+## Push what is merged
+
+Merged work is only in the Base Branch of this computer. Nothing pushes it by itself, neither the
+board nor an agent; [ADR 0007](adr/0007-a-human-confirms-every-push.md) says why. When you want
+it on GitHub or another remote, run:
+
+```bash
+herdr-scrum push             # show what is missing there, ask once, push
+herdr-scrum push --dry-run   # only show it
+herdr-scrum push --yes       # do not ask
+```
+
+It asks the remote where the branch is, and lists how many commits are missing there, which items
+they belong to, and which branch of which remote they go to:
+
+```text
+board: my-repo
+from:  main, at 80fc2be
+to:    main on origin (github.com:me/my-repo.git), at 1a2b3c4 there
+
+5 commits, with the work of 2 items:
+  S-12 Retry failed uploads
+  S-14 Show the order number
+
+Push 5 commits to origin/main? [y/N]
+```
+
+- Exactly the commit that it shows is pushed. What is merged while you read stays here, and the
+  end of the output says how much that is. Tags do not go along.
+- Nothing is ever forced. If the remote has commits that the Base Branch lacks, nothing is pushed,
+  and the command to merge them is shown. It does not merge them itself.
+- Where to push is up to Git: the `pushRemote` of the Base Branch, or its upstream. If neither is
+  set, the command that sets it is shown.
+- Your `pre-push` hook runs as always. You see its output, and it can refuse the push.
+- Without a terminal, as in a script, it pushes only with `--yes`. An agent may run it only if you
+  have asked for the push.
+- It works on the [main machine](machines.md#share-a-board) of the board only.
+
+An item also counts if you have merged its branch by hand. One that you squashed is not
+recognised, but its commits are counted. The history of each item says who pushed it, when, to
+which branch and up to which commit. With `--json` you get the same for a script; `pushed` says
+whether anything was pushed, and `left` what was merged meanwhile.
+
+<a id="push-password"></a>Git does not ask for a password, so that the command never waits for an
+answer that nobody gives. If a key of `ssh` has a passphrase, run `ssh-add` first. For an `https`
+address, have a [credential helper](https://git-scm.com/docs/gitcredentials) keep the password, or
+run `GIT_TERMINAL_PROMPT=1 herdr-scrum push` in a terminal. If you have set `GIT_SSH_COMMAND`,
+`GIT_SSH` or `core.sshCommand`, that is used as it is. The remote gets a minute to answer, and the
+push with your hook 30 minutes. If it fails, you see what Git says, but without the user name and
+the password if the address has them.
 
 ## Follow-ups
 

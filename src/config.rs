@@ -389,6 +389,11 @@ pub struct Config {
     /// See [`misplaced_keys`]. Some are actions, because `start` and `review` are sections too.
     #[serde(skip)]
     pub misplaced_keys: HashSet<String>,
+    /// Whether [`Config::load`] could not read `config.toml` and fell back to the built-in
+    /// defaults. A Hub step then keeps the aliases, colours and queue that the copies have, see
+    /// [`crate::service::hub::check_in`].
+    #[serde(skip)]
+    pub settings_unreadable: bool,
     /// Definition of Done applied to every board unless overridden.
     pub dod: DodConfig,
     /// Definition of Ready applied to every board unless overridden.
@@ -1453,11 +1458,20 @@ impl Config {
     /// changes behaviour (for example `workspace_mode` becomes `shared` and the
     /// finalize gate disappears) without any signal to the user.
     pub fn load() -> Self {
-        match Self::try_load() {
+        Self::load_from_or_default(&plugin_config_dir().join("config.toml"))
+    }
+
+    /// [`Config::load`] for a file that is known: a file that cannot be read is reported, and
+    /// the built-in defaults stand in, marked in [`Config::settings_unreadable`].
+    fn load_from_or_default(path: &std::path::Path) -> Self {
+        match Self::load_from(path) {
             Ok(config) => config,
             Err(error) => {
                 warn_config_error(&error);
-                Config::default()
+                Config {
+                    settings_unreadable: true,
+                    ..Config::default()
+                }
             }
         }
     }
@@ -1805,6 +1819,31 @@ pub fn socket_path() -> PathBuf {
     }
 }
 
+/// Where Herdr creates the worktrees of all repositories, each as `REPOSITORY/BRANCH`.
+pub fn herdr_worktrees() -> PathBuf {
+    let settings = env_path("HERDR_CONFIG_PATH")
+        .unwrap_or_else(|| xdg_config_home().join("herdr").join("config.toml"));
+    herdr_worktrees_in(
+        &std::fs::read_to_string(settings).unwrap_or_default(),
+        &home_dir(),
+    )
+}
+
+/// The same for somebody with this `home` and these `settings` of Herdr. It uses the default if it
+/// cannot read them, and so does this if they name a directory that depends on where Herdr runs.
+fn herdr_worktrees_in(settings: &str, home: &Path) -> PathBuf {
+    let settings: toml::Table = toml::from_str(settings).unwrap_or_default();
+    let directory = settings
+        .get("worktrees")
+        .and_then(|worktrees| worktrees.get("directory")?.as_str());
+    let path = directory.map(|directory| match directory.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(directory),
+    });
+    path.filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".herdr").join("worktrees"))
+}
+
 /// What the user calls the Herdr session that listens on `socket`.
 pub fn session_name(socket: &str) -> String {
     let dir = Path::new(socket)
@@ -1918,6 +1957,22 @@ pub fn context_json() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn herdr_creates_its_worktrees_where_its_settings_say() {
+        let home = Path::new("/home/me");
+        let place = |settings: &str| herdr_worktrees_in(settings, home);
+        let default = home.join(".herdr/worktrees");
+        let set = |directory: &str| format!("[worktrees]\ndirectory = \"{directory}\"\n");
+
+        assert_eq!(place("onboarding = false\n"), default);
+        assert_eq!(place(&set("~/trees")), home.join("trees"));
+        assert_eq!(place(&set("/trees")), Path::new("/trees"));
+        // Herdr goes on with its defaults, or where it happens to run.
+        for odd in ["not = toml = at all", "worktrees = 1", &set("trees")] {
+            assert_eq!(place(odd), default, "{odd}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -2307,6 +2362,27 @@ mod tests {
         std::fs::write(&path, "not = [valid").expect("write");
         let error = Config::load_from(&path).expect_err("must fail");
         assert!(error.to_string().contains("parse"), "{error}");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_marked_as_unreadable_defaults() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[machines.mini\nbroken = ").expect("write");
+        let fallback = Config::load_from_or_default(&path);
+        assert!(fallback.settings_unreadable);
+
+        std::fs::write(&path, "[machines.mini]\nalias = \"M4\"\n").expect("write");
+        let config = Config::load_from_or_default(&path);
+        assert!(!config.settings_unreadable);
+        assert_eq!(
+            config.machine_aliases().get("mini").map(String::as_str),
+            Some("M4")
+        );
+
+        // A missing file is no mistake: there are simply no settings.
+        let missing = Config::load_from_or_default(&dir.path().join("missing.toml"));
+        assert!(!missing.settings_unreadable);
     }
 
     #[test]
@@ -3278,8 +3354,9 @@ mod tests {
                 panic!("{error}");
             };
             let expected = format!(
-                "[machines.vps] color must be one of cyan, sky, blue, violet, lavender, pink, or \
-                 like \"#a98bfb\", not \"{wrong}\""
+                "[machines.vps] color must be one of cyan, sky, blue, violet, lavender, pink, teal, \
+                 mint, indigo, purple, magenta, rose, coral, orange, brown, silver, or like \
+                 \"#a98bfb\", not \"{wrong}\""
             );
             assert_eq!(source.message(), expected, "{error}");
         }

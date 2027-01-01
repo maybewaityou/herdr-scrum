@@ -53,6 +53,7 @@ mod tests {
     use super::*;
 
     use crate::config::Config;
+    use crate::domain::machine_color::ColorName;
 
     #[test]
     fn a_new_file_starts_as_a_template_and_only_stays_if_it_changes() {
@@ -110,5 +111,46 @@ mod tests {
         assert_eq!(config.workspace_mode.as_deref(), Some("worktree"));
         assert_eq!(config.ui.locale(), "zh");
         assert_eq!(config.finalize.agent.as_deref(), Some("claude"));
+        assert_eq!(config.machine("mini").alias.as_deref(), Some("Mac mini"));
+        assert_eq!(config.machine_colors()["mini"], "violet");
+    }
+
+    /// The part of `text` after `start` and before `end`.
+    fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+        let (_, rest) = text.split_once(start).expect(start);
+        rest.split_once(end).expect(end).0
+    }
+
+    /// Each place that lists the names of the colours has all of them, and no others, in the order
+    /// of `ColorName`.
+    #[test]
+    fn the_template_and_the_documents_list_every_name_of_a_colour() {
+        let names = ColorName::ALL.map(ColorName::as_str);
+        let listed = TEMPLATE
+            .lines()
+            .filter_map(|line| line.strip_prefix("#   ")?.split_whitespace().next());
+        assert_eq!(listed.collect::<Vec<_>>(), names, "the template");
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |path: &str| fs::read_to_string(root.join(path)).expect(path);
+        for (path, heading) in [
+            ("docs/machines.md", "\n### Machine colours\n"),
+            ("docs/machines.zh-CN.md", "\n### 机器颜色\n"),
+        ] {
+            let text = read(path);
+            let rows = between(&text, heading, "\n### ").lines();
+            let listed = rows.filter_map(|row| row.strip_prefix("| `")?.split('`').next());
+            assert_eq!(listed.collect::<Vec<_>>(), names, "{path}");
+        }
+
+        let path = "skills/herdr-scrum/references/cli.md";
+        let text = read(path);
+        let start = "changes only the colour of the machine on the board:";
+        let listed = between(&text, start, " or `\"#rrggbb\"`").split('`');
+        assert_eq!(
+            listed.skip(1).step_by(2).collect::<Vec<_>>(),
+            names,
+            "{path}"
+        );
     }
 }

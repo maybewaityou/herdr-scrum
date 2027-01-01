@@ -225,6 +225,66 @@ fn a_broken_config_on_the_main_machine_keeps_the_names_in_the_copies() {
     let _ = live.wait();
 }
 
+/// A foreground command that does a Hub step without the live connection, here a dispatch,
+/// still warns about a broken `config.toml` and goes on as before. The copy that it sends keeps
+/// the aliases and colours that the copies have; once the file is readable again, a change
+/// arrives with the next copy.
+#[test]
+fn a_broken_config_keeps_the_names_in_the_copies_when_a_command_does_the_step() {
+    let machines = crate::dispatching::Machines::new();
+    let (hub, mac) = (&machines.hub, &machines.mac);
+    hub.watch("demo", true);
+    let configure = |alias: &str, color: &str| {
+        let config = format!("[machines.mini]\nalias = \"{alias}\"\ncolor = \"{color}\"");
+        mac.configure(&config);
+    };
+    let expected = |alias: &str, color: &str| {
+        (
+            vec![("mini".to_string(), alias.to_string())],
+            vec![("mini".to_string(), color.to_string())],
+        )
+    };
+    configure("M6 主机", "violet");
+    machines.tick();
+    assert_eq!(hub.copies("demo").len(), 1);
+    assert_eq!(
+        names_in_newest_copy(hub, "demo"),
+        expected("M6 主机", "violet")
+    );
+
+    // The command cannot read the file now: it warns and goes on, and the copy that the
+    // dispatch causes keeps the names.
+    fs::write(mac.path("config/config.toml"), "[machines.mini\nbroken = ").expect("break");
+    mac.wait_until_a_copy_may_follow();
+    let output = mac.run(&["item", "start", "S-1", "--on", "mini"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("utf-8");
+    let says = "dispatched S-1 to mini; it stays Ready until its agent has started there\n";
+    assert!(stdout.starts_with(says), "{stdout}");
+    let stderr = String::from_utf8(output.stderr).expect("utf-8");
+    assert!(stderr.contains("warning: parse "), "{stderr}");
+    assert!(
+        stderr.contains("continuing with built-in defaults"),
+        "{stderr}"
+    );
+    assert_eq!(hub.copies("demo").len(), 2);
+    assert_eq!(
+        names_in_newest_copy(hub, "demo"),
+        expected("M6 主机", "violet")
+    );
+
+    // Fixed, the next dispatch sends the new names as before.
+    configure("M4", "#a98bfb");
+    mac.wait_until_a_copy_may_follow();
+    let output = mac.run(&["item", "start", "S-2", "--on", "mini"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("utf-8");
+    let says = "dispatched S-2 to mini; it stays Ready until its agent has started there\n";
+    assert!(stdout.starts_with(says), "{stdout}");
+    assert_eq!(hub.copies("demo").len(), 3);
+    assert_eq!(names_in_newest_copy(hub, "demo"), expected("M4", "#a98bfb"));
+}
+
 /// Run the CLI next to the board that is open, with a stand-in for launchd and systemd.
 fn next_to(board: &Screen, args: &[&str]) -> Command {
     let path = |name: &str| board.root().join(name);

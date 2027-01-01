@@ -168,6 +168,14 @@ command exits with the end of the output, and the item stays in Ready with a
 start again; every start repeats the preparation. `--dry-run` runs nothing and
 reports the command as `.setup`.
 
+In `worktree` mode no agent works in a checkout that somebody else has made. `item start`,
+`item rework` with a new agent, `item review start` and `item check` fail with `<key>: its branch
+... is checked out in ..., which the board has not created and does not work in`, and nothing
+changes there. The message has the command that gets the branch back into the item's worktree. It
+leaves the files of that checkout alone, but takes its branch away, so run it only when the user
+agrees. Only `item check` and `item review start` do look at such a checkout, as long as the board
+has not started the item: somebody works on it there by hand.
+
 If the new agent has a question of its own before it takes any work, such as whether
 to trust the repository, it gets no brief. The command fails with `... is Waiting for
 Approval in <repository>; answer it ..., then start the item again`, the agent's tab
@@ -492,9 +500,10 @@ machine](#start-on-another-machine).
   its alias, use its real `name` in commands. Set it on the main machine of a shared board only:
   the other computers show what is set there, whatever their own `config.toml` says.
 - `[machines.NAME] color = "violet"` changes only the colour of the machine on the board: `cyan`,
-  `sky`, `blue`, `violet`, `lavender`, `pink` or `"#rrggbb"`, in any case; anything else makes the
-  whole `config.toml` invalid. Without it the board gives the machine a colour. Like `alias`, set
-  it on the main machine only. No command shows it.
+  `sky`, `blue`, `violet`, `lavender`, `pink`, `teal`, `mint`, `indigo`, `purple`, `magenta`, `rose`,
+  `coral`, `orange`, `brown`, `silver` or `"#rrggbb"`, in any case; anything else makes the whole
+  `config.toml` invalid. Without it the board gives the machine one of the first six. Like `alias`,
+  set it on the main machine only. No command shows it.
 - `machine` is the name or `null`, in `item show --json`, `item list --json` and
   `sprint current --json`. The table of `item list` has the column `MACHINE` only if one of
   the listed items has a machine.
@@ -1127,6 +1136,7 @@ in one SQLite transaction.
 | `import github --repo OWNER/REPO [--label L] [--state open\|all] [--limit N] [--sprint S] [--dry-run] [--json]` | Import issues via `gh` |
 | `backup [--out FILE] [--json]` | Versioned full-board backup, including sprint/event history, burndowns and follow-ups; `--out` replaces a regular file as a whole or not at all and writes a symbolic link, pipe or device through (read-only) |
 | `restore --from FILE\|- --as-slug SLUG [--repo-root PATH] [--dry-run] [--json]` | Restore a backup into a new board; the slug and item keys must be in the usual shape; Herdr links, queues, results of checks and reviews, and what other machines have are not restored |
+| `push [--dry-run\|--yes] [--json]` | [Push](#push) what is merged into the Base Branch; only when the user asks, also with `--yes`; `--dry-run` only shows it |
 | `sync [--watch] [--interval D] [--notify] [--capture] [--json]` | Map Herdr agent states onto linked items |
 | `watch install\|uninstall` | Set up or remove the background timer, with the live connection if there is a hub; a human decides that |
 | `watch status [--json]` | Whether the background timer and the live connection work, and when the timer last ran (read-only) |
@@ -1567,7 +1577,9 @@ both are set. A board can have its own values, see
 (`scrum/<board>/<key>`) is cut from there and the Base Branch is recorded on the
 item (`item show --json` → `.item.base_branch`). Later changes to the setting do
 not affect it, and a restart keeps it while the item's branch exists. The start
-fails if that branch does not exist locally.
+fails if that branch does not exist locally. The item's own branch never counts: starting and
+accepting fail with `the base branch of <key> is not known` if the main checkout is on it and no
+other branch is recorded or configured.
 
 In the item's worktree, the agent merges the recorded Base Branch into the item's
 branch, runs the tests and then calls one of these. It skips the tests if its brief names
@@ -1613,6 +1625,10 @@ branch in a directory of their own or in the main checkout: nothing is merged or
 The message has the command that brings the worktree back. Run it only when the user agrees,
 because it may end a merge that was left in there, or take the branch out of the user's checkout;
 then the item can be accepted again.
+
+If the message says that `the board has no record of starting the item`, somebody has worked on it
+by hand. The board neither merges that branch nor removes its worktree, and the command in the
+message merges the branch instead. That changes the Base Branch, so leave it to the user.
 
 They fail with `<key> stays in Review: its repository <path> is not there, ...` if the board's
 repository is missing and the item was started on a branch. Accept it again once the directory is
@@ -1694,6 +1710,52 @@ merges and tests the next item on top of the commit of the current one, in a che
   merged in the ordinary way. Its branch and worktree have not changed.
 - The history has `preparing_ahead`, then `prepared_ahead` or `prepare_ahead_failed`, and
   `prepared_ahead_void` with the reason if it did not count.
+
+### `push`
+
+Sends the commits of the Base Branch that the remote lacks. It is the user's decision each time, and
+`--yes` does not change that: pass it only if they have asked for this push. Nothing else of
+herdr-scrum pushes.
+
+- It asks the remote where its branch is, then prints the commits, the items and where they go.
+  `--dry-run` ends there. Without `--yes` it asks once in the terminal; without a terminal it
+  pushes nothing and exits with 1.
+- It pushes exactly the commit that it has shown, never with force, and without tags. What was
+  merged meanwhile is left for the next push.
+- The remote and its branch come from Git: `branch.<name>.pushRemote`, `remote.pushDefault` or the
+  upstream. herdr-scrum has no setting for it.
+- It exits with 1 and pushes nothing if no remote is set, if the remote has commits that the Base
+  Branch lacks, if it does not answer within a minute, if Git would need a password, or if the
+  `pre-push` hook or the remote refuses. The message says what the user can do. Do not do it for
+  them: no merge, no `--force`, no `git push`.
+- What Git and the hook write goes to stderr as it is, without a user name or a password from the
+  address. A push that takes longer than 30 minutes is ended, the hook included.
+- It is refused for a [joined board](#machines): only its main machine pushes.
+- The history of each item gets a `pushed` event, such as `Ann pushed it to origin/main at 80fc2be`.
+  It begins with `an agent of` if the command ran in the pane of an agent of the board.
+
+With `--json`, stdout has only this, also if there is nothing to push (`commits` is 0):
+
+```json
+{
+  "board": "my-repo",
+  "branch": "main",
+  "commit": "80fc2bed...",
+  "remote": "origin",
+  "addresses": ["github.com:me/my-repo.git"],
+  "remote_branch": "main",
+  "remote_commit": "1a2b3c4d...",
+  "commits": 5,
+  "items": [{ "key": "S-12", "title": "Retry failed uploads", "status": "done" }],
+  "pushed": true,
+  "left": { "commits": 0, "items": [] }
+}
+```
+
+`remote_commit` is `null` if the push creates the branch. `left` is what was merged after the plan
+was made, and is missing if nothing was pushed. An item is listed if the board has merged it, if a
+merge commit names its branch, or if it is Done and its branch is among the commits; `status` is
+where the board shows it.
 
 ### `sync`
 
@@ -1969,7 +2031,7 @@ max_difficulty = "medium" # the hardest items that it takes: easy | medium | har
 assign = false            # this machine gets no new items
 # alias = "VPS 主机"      # only what the board shows; commands still use vps. Set it on the
                           # main machine: joined boards show what is set there
-# color = "violet"        # on the board: cyan | sky | blue | violet | lavender | pink | "#rrggbb";
+# color = "violet"        # on the board: one of the 16 names under Machines, or "#rrggbb";
                           # set on the main machine, like alias
 
 [backup]

@@ -8,6 +8,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
+  is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
+  it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
+  does not ask, and `--json` is for scripts. It never forces a push and merges nothing: if the remote
+  has other commits, or Git has no remote for the branch, it says what to do. Git asks for no
+  password, each step has a limit, and a user name or password in the address is never shown. The
+  history of each item says who pushed it, when and up to which commit. Neither the board nor an
+  agent pushes by itself, and [ADR 0007](docs/adr/0007-a-human-confirms-every-push.md) says why.
 - Facilitator: `[facilitator] aging_after_hours` (default 48, `0` turns it off, and a board can
   override it) reminds the human once per visit when an item has stayed In Progress or in Review
   for too long, with the same time in status as `report aging`. It stays quiet while a review,
@@ -23,11 +31,13 @@ intends to follow [Semantic Versioning](https://semver.org/).
   show them, and the sprint planner prompt knows the fields. A plan without them behaves and
   prints as before.
 - You can choose the colour of a machine on the board with `color` in `[machines.NAME]`, such as
-  `color = "violet"`: one of the six names `cyan`, `sky`, `blue`, `violet`, `lavender` and `pink`,
+  `color = "violet"`: one of the 16 names `cyan`, `sky`, `blue`, `violet`, `lavender`, `pink`,
+  `teal`, `mint`, `indigo`, `purple`, `magenta`, `rose`, `coral`, `orange`, `brown` and `silver`,
   which suit every theme, or `#rrggbb`, which the dark and the light theme show as it is and `mono`
   ignores. A wrong one is refused with the name of the machine and what it can be. Machines without
   a `color` keep the one they had, also when others get one. It counts on cards, in the details, in
   the list of `M` and in the preview of a sprint plan, from the next refresh of an open board on.
+  A new `config.toml`, which `,` opens, lists all names in a section for machines.
 - The colours need to be set only on the main machine, like the aliases: its copies of a board have
   them, and a joined board goes by these and not by its own `config.toml`. The database moves to
   schema v74, so update the plugin on all machines: an older version cannot open the new copies.
@@ -47,6 +57,10 @@ intends to follow [Semantic Versioning](https://semver.org/).
 - When `config.toml` on the main machine cannot be read for a moment, the background timer and the
   live connection keep the aliases and colours that the copies already have and send no new copy
   because of it. Once the file is readable again, a change arrives with the next copy.
+- A command that does a Hub step while `config.toml` cannot be read, for example a dispatch
+  without the live connection, still warns and goes on, but no longer replaces the aliases and
+  colours in the copies with the built-in defaults. Once the file is readable again, a change
+  arrives with the next copy.
 - Accepting an item no longer deletes a checkout of your own. If the item's worktree was gone or on a
   detached HEAD and you had its branch checked out in another directory, that directory was merged
   from and then removed, with the files in it that Git ignores. Now the item stays in Review, and the
@@ -54,12 +68,30 @@ intends to follow [Semantic Versioning](https://semver.org/).
   alone. The same goes for the main checkout, in which the Finalizer used to work if it was on the
   item's branch, and for the clean-up of an item on another machine. The database records for this
   which worktree the board has created (schema v77).
+- Accepting an old item, whose worktree is not on record, no longer deletes a checkout of your own
+  that happens to have the same directory name. The board takes a worktree for its own only if it
+  has started the item and the worktree is exactly where Herdr creates it, so items that an older
+  version has started are merged and cleaned up as before. If there is no record that the board has
+  started an item, its branch is not merged and nothing is removed: the refusal has the command with
+  which you merge it yourself.
+- No agent works in a checkout of your own any more. If the item's worktree was gone and you had its
+  branch checked out in another directory, a restart, a Rework with a new agent, a Reviewer and the
+  checks went on in there. Now they are refused, with the command that gets the branch back into the
+  item's worktree and leaves your files alone. Work that arrives from another machine waits in the
+  same way.
+- An item whose branch is not merged is no longer Done because the main checkout is on that branch.
+  If no Base Branch was recorded or configured, the branch counted as its own Base Branch, so that
+  nothing seemed to be left to merge. Accepting it is refused now until the main checkout is on
+  another branch or `base_branch` is set.
 - An item that was started on a branch is no longer Done without a check while the directory of its
   repository is not there, for example because a disk is not mounted. It stays in Review, and the
   refusal names the directory. `item move ... done --force` still skips both.
 - A temporary file that a killed `backup --out` left beside its target is deleted by the next
   write to the same target once it is ten minutes old; other files and newer temporary files
   stay.
+- A temporary file that a killed save of a requirements document left under `docs/requirements`
+  is deleted by the next save of the same document once it is ten minutes old; other files and
+  newer temporary files stay.
 - Accepting a plan whose requirements document cannot be saved removes the empty
   `docs/requirements` and `docs` directories that it had just made; directories that were there
   before stay.
