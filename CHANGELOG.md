@@ -35,6 +35,16 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A Reviewer of an item whose worktree Herdr created without naming its path now gets the
+  worktree and its commit in the brief, instead of the main checkout. The same path is named by
+  `item start --dry-run` and `item review start --dry-run` when the item already has a worktree.
+- If an item is moved out of Ready or Review while its agent is still starting, the agent no
+  longer receives its brief; the launch is checked again before the brief is sent.
+- A handed-over item that waits for the last work of another machine keeps its first place in
+  the Start Queue while that work is on its way, and the queue counts it in the number of items
+  ahead.
+- A Reviewer stays with the worktree of an item whose branch is there, also after the board's
+  `workspace_mode` was changed from `worktree` to `shared`.
 - The event hook for agent status changes no longer waits while the checks or tests of an item
   run. It ends at once and holds none of Herdr's 32 plugin command slots, so other events are not
   dropped because the limit is reached. The process that ends the checks or test has the board

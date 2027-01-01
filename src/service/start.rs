@@ -564,7 +564,9 @@ fn launch(
             .as_ref()
             .and_then(|_| item_worktree_path(board, item))
             .map(|path| path.display().to_string());
-        let prompt_repo = known_worktree.clone().unwrap_or_else(|| repo_root.to_string());
+        let prompt_repo = known_worktree
+            .clone()
+            .unwrap_or_else(|| repo_root.to_string());
         return Ok(StartOutcome {
             key: item.key.clone(),
             workspace_id: None,
@@ -1171,7 +1173,9 @@ pub fn request_review(
         .and_then(|_| item_worktree_path(board, item))
         .map(|path| path.display().to_string());
     if options.dry_run {
-        let prompt_repo = known_worktree.clone().unwrap_or_else(|| repo_root.to_string());
+        let prompt_repo = known_worktree
+            .clone()
+            .unwrap_or_else(|| repo_root.to_string());
         let prompt = build_review_prompt(
             item,
             &record,
@@ -4048,7 +4052,10 @@ esac
                 r#"printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"},"worktree":{"path":"%s"}}}' "$new" ;;"#,
                 r#"printf '{"result":{"workspace":{"workspace_id":"w8"},"root_pane":{"pane_id":"w8:p1"}}}' ;;"#,
             );
-            assert_ne!(without_path, script, "the script says where the worktree is");
+            assert_ne!(
+                without_path, script,
+                "the script says where the worktree is"
+            );
             std::fs::write(&herdr, without_path).expect("write fake herdr");
         }
 
@@ -4284,7 +4291,10 @@ esac
         assert_eq!(started.worktree_path.as_deref(), Some(worktree));
         assert!(started.prompt.contains(worktree), "{}", started.prompt);
         let round = store.current_review(item.id).unwrap().unwrap();
-        assert_eq!(round.commit.as_deref(), Some(repository.commits[1].as_str()));
+        assert_eq!(
+            round.commit.as_deref(),
+            Some(repository.commits[1].as_str())
+        );
     }
 
     #[test]

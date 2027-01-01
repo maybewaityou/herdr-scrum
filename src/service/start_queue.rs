@@ -554,7 +554,6 @@ fn take_turn(
     Err(error)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,7 +615,9 @@ mod tests {
         store
             .in_one_transaction(|handling| handling.agent_has_started(&dispatch, "air-dev"))
             .expect("started");
-        let taken = store.send_away("m_air", false, &[], "claude").expect("away");
+        let taken = store
+            .send_away("m_air", false, &[], "claude")
+            .expect("away");
         assert_eq!(taken.len(), 1, "S-1 is handed over");
         let handed_over = store.get_item(board.id, &s1.key).unwrap().unwrap();
         let queued = store.queued_start(&handed_over).unwrap().unwrap();
@@ -643,7 +644,13 @@ mod tests {
             limit: Some(1),
         };
         store
-            .queue_starts_at(board.id, &[s2.key.clone()], StartAt::Assigned, &rules, request)
+            .queue_starts_at(
+                board.id,
+                &[s2.key.clone()],
+                StartAt::Assigned,
+                &rules,
+                request,
+            )
             .expect("queue");
         let queued_s2 = store.queued_start(&s2).unwrap().unwrap();
         assert!(!queued_s2.is_starting(), "S-2 waits for room");
@@ -656,7 +663,10 @@ mod tests {
         let herdr = Herdr::new();
         let _ = advance(&mut store, &herdr, &board, &config);
 
-        let queued_s2 = store.queued_start(&s2).unwrap().expect("still in the queue");
+        let queued_s2 = store
+            .queued_start(&s2)
+            .unwrap()
+            .expect("still in the queue");
         assert!(
             queued_s2.is_open() && !queued_s2.is_starting(),
             "S-1 goes first, so S-2 is still waiting"
