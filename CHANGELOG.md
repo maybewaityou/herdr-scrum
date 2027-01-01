@@ -1360,6 +1360,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
   yours, and the branch did not follow any more. Files that you have changed since then stay as they
   are, and the reason names them. Nothing old is written if you have moved the branch in the
   meantime, and locks that a killed Git has left are removed.
+- A file that you have deleted or emptied after `hub follow` was interrupted is not put back any
+  more. Git removes a file before it writes the new one, so that looked the same, and your deletion
+  was undone. Now a missing or empty file comes back only if that certainly happened before the
+  interruption. Otherwise it stays as it is, and the reason names it.
+- No lock has to be removed by hand any more if the computer goes off, or Git is killed, in the
+  moment in which it locks the Base Branch. What it is about to lock is written down before, in
+  `scrum-follow-locks` in the Git directory, and the next attempt removes what is left. A Git that
+  was given up before it confirmed its locks also gets the time to remove them before it is killed.
+- When Git fails to move the Base Branch, it locks the branch again while the old files are put
+  back. Another Git process could move the branch in that moment, and the old files ended up on the
+  new commit as changes. If that lock takes longer than 2 seconds, the files are put back without it.
+- If the disk has too little room for the new files of a Base Branch, no file in the checkout
+  changes, and the reason says which disk it is and how much is needed. Until now Git began to write
+  them, failed in the middle, and everything was put back, again every minute.
 - The `git stash` command that `hub follow` suggests for files that could not be put back now also
   works when one of them is already deleted in the index, as after a failed index restore, and with
   spaces in their names. It resets the index of those paths first.

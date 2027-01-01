@@ -16,7 +16,7 @@ miniz_oxide = "0.9.1"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 ring = "0.17.14"
 rusqlite = { version = "0.44.0", features = ["backup", "bundled", "serialize"] }
-rustix = { version = "1.1.6", features = ["event", "process", "stdio", "termios"] }
+rustix = { version = "1.1.6", features = ["event", "fs", "process", "stdio", "termios"] }
 # What ureq takes by default, aws-lc-rs, has a large library in C, and the plugin is built
 # on the computer of whoever installs it.
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
