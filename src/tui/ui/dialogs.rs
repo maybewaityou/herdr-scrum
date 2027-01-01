@@ -8,12 +8,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, ListItem, Paragraph};
 use std::cell::Cell;
 
-use super::i18n::{WORDING, fill, status_label, tr, translate};
+use super::i18n::{WORDING, fill, status_label, tr};
 use super::theme::{accent, cyan, gray, green, muted_text, red, yellow};
 use super::wrap::{blanks, clamped, hanging, wrapped};
 use super::{
     centered_rect, centered_rect_fixed, clear_popup, draw_list, draw_popup_list, keep_in_range,
-    max_scroll, padded, translate_in,
+    max_scroll, padded, translate_in, translate_in_full,
 };
 use crate::domain::{
     Acceptance, AcceptancePart, CheckFailure, Completion, DodEntryStatus, DodStatus, GoalOutcome,
@@ -160,6 +160,9 @@ pub(super) fn draw_done_modal(
         )));
         for entry in &dod.entries {
             lines.extend(dod_entry_lines(view, entry, inner_width));
+            if let Some(failure) = &entry.check_failure {
+                lines.extend(check_failure_lines(view, failure, 0, inner_width, false));
+            }
         }
         if dod.entries.iter().any(|entry| entry.check.is_some()) {
             let (hint, color) = match (open_checks, uncheckable) {
@@ -441,15 +444,22 @@ pub(super) fn dod_entry_lines(
     lines
 }
 
-/// Why a check failed: the command and the end of its output.
+/// Why a check failed: the command and the end of its output. With `with_name`, the real name of
+/// the Machine stands next to its alias, as the details show it.
 pub(super) fn check_failure_lines(
+    view: &BoardView,
     failure: &CheckFailure,
     count: usize,
     width: usize,
+    with_name: bool,
 ) -> Vec<Line<'static>> {
     let blank = Span::raw("      ");
     let red = Style::default().fg(red());
-    let summary = translate(&failure.summary());
+    let message = failure.summary();
+    let summary = match with_name {
+        true => translate_in_full(view, &message),
+        false => translate_in(view, &message),
+    };
     let mut lines = hanging(blank.clone(), blank, &summary, red, width);
     let gray = Style::default().fg(gray());
     let bar = Span::styled("      │ ", gray);
@@ -882,6 +892,35 @@ mod tests {
         let cells = screen_cells(120, 30, |frame| draw(frame, &view));
         let shown: String = cells.concat().concat();
         assert!(shown.contains("M6 主机"), "{shown}");
+        assert!(!shown.contains("mini"), "{shown}");
+    }
+
+    #[test]
+    fn the_done_dialog_shows_a_failed_check_with_the_alias_of_the_machine() {
+        let mut view = sample_view();
+        view.pending_done = Some("S-1".to_string());
+        view.machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        let results = [crate::domain::DodCheckResult {
+            text: "tests pass".to_string(),
+            command: "cargo test".to_string(),
+            passed: false,
+            exit_code: None,
+            output: "boom".to_string(),
+            commit: None,
+            machine: Some("mini".to_string()),
+        }];
+        let entries = [DodItem {
+            text: "tests pass".to_string(),
+            check: Some("cargo test".to_string()),
+        }];
+        let checks = Some(("2026-12-10T00:01:00Z", &results[..]));
+        view.dod
+            .insert(1, DodStatus::build(&entries, Enforce::Warn, &[], checks));
+        let cells = screen_cells(120, 40, |frame| draw(frame, &view));
+        let shown = cells.concat().concat();
+        assert!(shown.contains("`cargo test` failed on M6 主机"), "{shown}");
+        assert!(shown.contains("check on M6 主机 ✗"), "{shown}");
         assert!(!shown.contains("mini"), "{shown}");
     }
 

@@ -209,6 +209,12 @@ impl App {
         }
     }
 
+    /// A notice of Automatic Review and the queues, with the aliases of the Machines.
+    pub(super) fn notice(&self, notice: &crate::service::auto_review::Notice) -> StatusText {
+        let text = notice.text_with(|name| self.config.display_name(name).to_string());
+        StatusText::verbatim(text)
+    }
+
     /// A service message for the status line, with the aliases of the Machines.
     pub(super) fn message(&self, message: &Message) -> StatusText {
         if self.view.joined.is_some() {

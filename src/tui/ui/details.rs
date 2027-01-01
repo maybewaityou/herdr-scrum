@@ -572,7 +572,7 @@ fn push_dod_entries(
     for entry in &dod.entries {
         lines.extend(dod_entry_lines(view, entry, width));
         if let Some(failure) = &entry.check_failure {
-            lines.extend(check_failure_lines(failure, count, width));
+            lines.extend(check_failure_lines(view, failure, count, width, true));
         }
     }
 }
@@ -2559,6 +2559,51 @@ mod tests {
             "{line}"
         );
         assert_eq!(view.dod[&item.id].entries[1].met(), None);
+    }
+
+    #[test]
+    fn a_failed_check_on_another_machine_shows_the_alias_and_the_real_name() {
+        let mut view = sample_view();
+        view.selected_col = 1; // Ready column, where the sample item lives
+        view.machine_aliases
+            .insert("mini".to_string(), "M6 主机".to_string());
+        let results = [DodCheckResult {
+            text: "tests pass".to_string(),
+            command: "cargo test".to_string(),
+            passed: false,
+            exit_code: None,
+            output: "boom".to_string(),
+            commit: None,
+            machine: Some("mini".to_string()),
+        }];
+        let entries = [DodItem {
+            text: "tests pass".to_string(),
+            check: Some("cargo test".to_string()),
+        }];
+        let checks = Some(("2026-12-10T00:01:00Z", &results[..]));
+        view.dod
+            .insert(1, DodStatus::build(&entries, Enforce::Block, &[], checks));
+        for (locale, expected) in [
+            (Locale::En, "`cargo test` failed on M6 主机 (mini)"),
+            (Locale::Zh, "`cargo test` 失败，机器：M6 主机 (mini)"),
+        ] {
+            TEST_LOCALE.set(Some(locale));
+            let squeeze = |text: &str| text.replace(' ', "");
+            let pane = squeeze(&panel(&view).join("\n"));
+            assert!(pane.contains(&squeeze(expected)), "{locale:?}: {pane}");
+            view.item_detail = Some(ItemDetailView {
+                item: view.items[0].clone(),
+                events: Vec::new(),
+                scroll: Default::default(),
+            });
+            let overlay = squeeze(&render(&view, 60));
+            assert!(
+                overlay.contains(&squeeze(expected)),
+                "{locale:?}: {overlay}"
+            );
+            view.item_detail = None;
+        }
+        TEST_LOCALE.set(None);
     }
 
     #[test]

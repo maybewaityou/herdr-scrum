@@ -225,7 +225,7 @@ impl App {
                 }
                 message.push_left_open(&outcome.left_open);
                 for notice in &outcome.review_notices {
-                    message.push(StatusText::verbatim(notice.to_string()));
+                    message.push(self.notice(notice));
                 }
                 self.view.info(message);
                 self.reload_requested = true;
@@ -309,7 +309,8 @@ impl App {
                     failed = true;
                     let failure = match error {
                         StoreError::Dispatched { machine, .. } => {
-                            status_text!("{} dispatched to {}", key, machine)
+                            let shown = self.config.display_name(&machine);
+                            status_text!("{} dispatched to {}", key, shown)
                         }
                         error => {
                             let reason = self.explain(&anyhow::Error::new(error));
@@ -478,7 +479,7 @@ mod tests {
 
     use crate::domain::Status;
     use crate::process;
-    use crate::store::{ItemFilter, SprintFilter, Store};
+    use crate::store::{ItemFilter, NewQueuedStart, SprintFilter, Store, connect_to_sample_hub};
     use crate::tui::app::App;
     use crate::tui::app::item_moves::UndoMove;
     use crate::tui::app::test_support::*;
@@ -810,6 +811,122 @@ mod tests {
         assert!(is_archived(&app, "S-3"));
         assert!(!is_archived(&app, "S-2"));
         assert!(app.reload_requested);
+    }
+
+    /// A Shared Board in a Git repository where S-2 waits for S-1 in the Start Queue, to be
+    /// dispatched to `air`, which has the alias `主机`. Moving S-1 to Done dispatches it there.
+    fn with_a_queued_dispatch() -> (tempfile::TempDir, App) {
+        let dir = tempfile::tempdir().expect("dir");
+        let repo = dir.path().join("demo");
+        let git = |args: &[&str]| {
+            let mut git = Command::new("git");
+            git.arg("-C").arg(dir.path()).args(args);
+            for who in ["AUTHOR", "COMMITTER"] {
+                git.env(format!("GIT_{who}_NAME"), "Test");
+                git.env(format!("GIT_{who}_EMAIL"), "test@example.com");
+            }
+            let output = process::output(&mut git).expect("run git");
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        };
+        git(&["init", "-q", "-b", "main", "demo"]);
+        git(&["-C", "demo", "commit", "-q", "--allow-empty", "-m", "one"]);
+
+        let mut store = Store::open(&dir.path().join("scrum.db")).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(&repo))
+            .expect("board");
+        connect_to_sample_hub(&mut store);
+        store.share_board(board.id, "b_1").expect("share");
+        store
+            .create_item(board.id, &sample_new_item("first"), None)
+            .expect("item");
+        store
+            .create_item(board.id, &sample_new_item("second"), None)
+            .expect("item");
+        for status in [Status::Ready, Status::InProgress, Status::Review] {
+            store.move_item(board.id, "S-1", status).expect("move");
+        }
+        store
+            .move_item(board.id, "S-2", Status::Ready)
+            .expect("ready");
+        store
+            .assign_items(board.id, &["S-2".to_string()], Some("air"))
+            .expect("assign");
+        store
+            .add_dependency(board.id, "S-2", "S-1")
+            .expect("dependency");
+        let queued = store.queue_starts(
+            board.id,
+            &["S-2".to_string()],
+            NewQueuedStart {
+                agent: "claude",
+                agent_args: None,
+                limit: None,
+            },
+        );
+        queued.expect("queue");
+        let config = "[machines.air]\nalias = \"主机\"\n";
+        let config = toml::from_str(config).expect("config");
+        let mut app = App::for_board(store, board, config);
+        app.reload();
+        app.view.sprint_view = SprintView::All;
+        app.reload();
+        (dir, app)
+    }
+
+    #[test]
+    fn a_batch_move_shows_the_alias_of_the_machine_that_a_notice_dispatches_to() {
+        let (_dir, mut app) = with_a_queued_dispatch();
+        app.submit_batch_move(vec!["S-1".to_string()], Status::Done);
+        let status = app.view.status.to_string();
+        assert!(
+            status.contains("S-2: its turn to be started; dispatched to 主机"),
+            "{status}"
+        );
+        assert!(!status.contains("dispatched to air"), "{status}");
+    }
+
+    #[test]
+    fn a_single_move_shows_the_alias_of_the_machine_that_a_notice_dispatches_to() {
+        let (_dir, mut app) = with_a_queued_dispatch();
+        app.select_item("S-1");
+        app.view.move_picker = Some(super::super::forms::MovePicker {
+            item_key: "S-1".to_string(),
+            from: Status::InProgress,
+            options: vec![Status::Done],
+            selected: 0,
+        });
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        let status = app.view.status.to_string();
+        assert!(
+            status.contains("S-2: its turn to be started; dispatched to 主机"),
+            "{status}"
+        );
+        assert!(!status.contains("dispatched to air"), "{status}");
+    }
+
+    #[test]
+    fn a_refused_archive_shows_the_alias_of_the_machine() {
+        let mut app = batch_with_a_dispatched_middle();
+        app.config = toml::from_str("[machines.mini]\nalias = \"M6 主机\"\n").expect("config");
+        app.reload();
+        app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+        let status = app.view.status.to_string();
+        assert!(status.contains("S-2 dispatched to M6 主机"), "{status}");
+        assert!(!status.contains("mini"), "{status}");
+        ui::in_chinese(|| {
+            let mut app = batch_with_a_dispatched_middle();
+            app.config = toml::from_str("[machines.mini]\nalias = \"M6 主机\"\n").expect("config");
+            app.reload();
+            app.handle_key(KeyCode::Char('A'), KeyModifiers::NONE);
+            app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+            assert!(
+                app.view.status.contains("S-2 已派发给机器 M6 主机"),
+                "{}",
+                app.view.status
+            );
+        });
     }
 
     #[test]
