@@ -38,8 +38,8 @@ use crate::domain::{
     Status,
 };
 use crate::tui::app::{
-    BoardColumn, BoardView, ColumnScroll, KeyAction, PendingOperation, SpawnKind, SprintView,
-    Target, light_phase,
+    BoardColumn, BoardView, ColumnNeeds, ColumnScroll, KeyAction, PendingOperation, SpawnKind,
+    SprintView, Target, light_phase,
 };
 
 /// Fixed two-cell card gutter: one cell for the selection arrow, one for the
@@ -61,8 +61,11 @@ const INDENTED_STATES_WIDTH: usize = CARD_INDENT.len() + "finalizing".len();
 /// Where the parts of the board are, for drawing and for the mouse alike.
 pub(super) struct BoardLayout {
     pub header: Rect,
-    /// One area per [`BoardView::columns`], frame included.
+    /// One area per [`BoardView::visible_columns`], frame included.
     pub columns: Vec<Rect>,
+    /// The places on the left and on the right of them for the arrows that lead to the hidden
+    /// ones. Empty if the window is wide enough for all columns.
+    pub arrows: [Rect; 2],
     /// `None` while the Details panel is hidden; the columns have its rows then.
     pub details: Option<Rect>,
     pub footer: Rect,
@@ -96,37 +99,55 @@ pub(super) fn board_layout(view: &BoardView, area: Rect) -> BoardLayout {
         Constraint::Length(footer_height),
     ])
     .areas(area);
+    view.fit_columns(columns.width, column_needs(view));
+    let arrow = Constraint::Length(view.arrow_width());
+    let [left, columns, right] =
+        Layout::horizontal([arrow, Constraint::Fill(1), arrow]).areas(columns);
     let visible = view.visible_columns();
-    let columns = match view.expanded_column() {
-        // The neighbours keep the width that a column has when none is expanded; the
-        // expanded one takes the rest.
+    let constraints: Vec<Constraint> = match view.expanded_column() {
+        // The expanded one takes the rest.
         Some(expanded) => {
-            let total = view.columns().len().max(1) as u32;
-            let width = u32::from(columns.width);
-            let base = u16::try_from(width / total).unwrap_or(u16::MAX);
-            let constraints = visible.iter().map(|(_, column)| {
-                if *column == expanded {
-                    Constraint::Fill(1)
-                } else {
-                    Constraint::Length(base)
-                }
-            });
-            Layout::horizontal(constraints.collect::<Vec<_>>())
-                .split(columns)
-                .to_vec()
+            let constraint = |(_, column): &(usize, BoardColumn)| match *column == expanded {
+                true => Constraint::Fill(1),
+                false => Constraint::Length(view.width_beside_expanded()),
+            };
+            visible.iter().map(constraint).collect()
         }
-        None => {
-            let count = visible.len().max(1);
-            Layout::horizontal(vec![Constraint::Ratio(1, count as u32); count])
-                .split(columns)
-                .to_vec()
-        }
+        None => vec![Constraint::Ratio(1, visible.len() as u32); visible.len()],
     };
+    let columns = Layout::horizontal(constraints).split(columns).to_vec();
     BoardLayout {
         header,
         columns,
+        arrows: [left, right],
         details: (view.show_details && details_height > 0).then_some(details),
         footer,
+    }
+}
+
+/// What each column needs for the longest key on the board and the largest number of items in a
+/// title. What the filter hides counts as well, so that the columns stay while it is typed.
+fn column_needs(view: &BoardView) -> ColumnNeeds {
+    let mut counts: HashMap<BoardColumn, usize> = HashMap::new();
+    for item in &view.items {
+        *counts.entry(BoardColumn::of(item)).or_default() += 1;
+    }
+    let columns = view.columns();
+    let counts = columns.iter().filter_map(|column| counts.get(column));
+    let count = format!(" ({})", counts.max().unwrap_or(&0)).len();
+    let first = |column: &BoardColumn| {
+        let first = tr(column.label()).chars().next();
+        first.map_or(0, |first| Span::raw(first.to_string()).width())
+    };
+    let first = columns.iter().map(first).max().unwrap_or_default();
+    let keys = view.items.iter().map(|item| Span::raw(&item.key).width());
+    let key = CARD_GUTTER.len() + keys.max().unwrap_or_default();
+
+    // `…` is always there for what a title has no room for.
+    let cells = |title: usize| u16::try_from(key.max(title) + 2).unwrap_or(u16::MAX);
+    ColumnNeeds {
+        least: cells(1 + count),
+        named: cells(first + 1 + count),
     }
 }
 
@@ -467,8 +488,8 @@ const STATUS_SEPARATOR: &str = "  ·  ";
 /// What the last action came to, then what is true at the moment. The end is
 /// lost first if there is not enough room.
 ///
-/// While a column is expanded, the hidden columns and their numbers are on this line
-/// too, after what the last action came to.
+/// While columns are hidden, because one is expanded or the window is too narrow, they and
+/// their numbers are on this line too, after what the last action came to.
 fn status_line(view: &BoardView, width: usize, details_hidden: bool) -> Line<'static> {
     // Errors stand out in red so a failed action is not mistaken for the
     // normal item count.
@@ -543,7 +564,7 @@ fn parts_width(parts: &[(String, Style)]) -> usize {
     texts.sum::<usize>() + Span::raw(STATUS_SEPARATOR).width() * parts.len().saturating_sub(1)
 }
 
-/// The columns that an expanded column hides and how many items they have, such as
+/// The columns that are not on the screen and how many items they have, such as
 /// `hidden: Backlog 3 · Ready 5 · Blocked 1`, in at most `room` terminal columns.
 /// Where the whole does not fit, a shorter form keeps the Blocked column if it has items.
 fn hidden_columns_label(view: &BoardView, room: usize) -> Option<String> {
@@ -1147,7 +1168,7 @@ fn card_heading(
 
     // Where the priority does not fit next to the difficulty mark, the mark gives way
     // to it. If the priority has no room without the mark either, the mark stays.
-    let heading = match difficulty {
+    let mut heading = match difficulty {
         None => build(false).0,
         Some(_) => {
             let (with_difficulty, has_meta) = build(true);
@@ -1163,6 +1184,11 @@ fn card_heading(
             }
         }
     };
+    // For marks without room, `…` right behind the key would look like the end of a longer one.
+    let key = heading.spans[..2].iter().map(Span::width).sum::<usize>();
+    if heading.width() > width && (key..key + 2).contains(&width) {
+        heading.spans.truncate(2);
+    }
     fit_line(heading, width)
 }
 
@@ -1978,6 +2004,31 @@ fn draw_column(frame: &mut Frame, view: &BoardView, shown: ShownColumn) {
     }
 }
 
+/// The arrows that lead to the columns without room in the window, at the sides that have some. A
+/// click anywhere on that side counts.
+pub(super) fn draw_arrows(frame: &mut Frame, view: &BoardView, areas: [Rect; 2]) {
+    for (area, (step, arrow)) in areas.into_iter().zip([(-1, "‹"), (1, "›")]) {
+        if area.is_empty() || view.hidden_beside(step).is_none() {
+            continue;
+        }
+        view.targets.borrow_mut().add(area, Target::Arrow(step));
+        let style = Style::default().fg(accent()).add_modifier(Modifier::BOLD);
+        let arrow = Line::styled(arrow, style);
+        // At the edge of the screen, away from the frame of the column.
+        let arrow = if step < 0 {
+            arrow
+        } else {
+            arrow.right_aligned()
+        };
+        let middle = Rect {
+            y: area.y + area.height / 2,
+            height: 1,
+            ..area
+        };
+        frame.render_widget(arrow, middle);
+    }
+}
+
 pub(super) fn check_color(round: &CheckRound) -> Color {
     match round.state {
         // As in the other queues.
@@ -2760,15 +2811,22 @@ pub(super) mod tests {
         let mut view = sample_view();
         view.select_column(1);
         view.toggle_expand();
-        for width in 1..40 {
+        for width in 1..48 {
             let (shown, widths) = column_widths(&view, width);
-            assert_eq!(shown, vec![0, 1, 2], "{width}");
-            assert_eq!(widths.len(), 3, "{width}");
+            // Each neighbour needs 8, and twice as much stays for the expanded one. That one was
+            // alone before, so the first neighbour comes behind it.
+            let expected = match width {
+                1..28 => vec![1],
+                28..36 => vec![1, 2],
+                _ => vec![0, 1, 2],
+            };
+            assert_eq!(shown, expected, "{width}");
+            assert_eq!(widths.len(), expected.len(), "{width}");
             let total: u32 = widths.iter().map(|width| u32::from(*width)).sum();
             assert!(total <= u32::from(width), "{width}: {widths:?}");
         }
         // Drawing them all is safe as well.
-        for width in 1..40 {
+        for width in 1..48 {
             drawn(&view, Rect::new(0, 0, width, 20));
         }
     }
@@ -5118,6 +5176,11 @@ pub(super) mod tests {
             (16, "  S-5 ✓ ⛓ ◎ P1"),
             (11, "  S-5 ✓ ⛓ ◎"),
             (9, "  S-5 ✓ …"),
+            (7, "  S-5 …"),
+            // `S-5…` could be the beginning of S-51.
+            (6, "  S-5"),
+            (5, "  S-5"),
+            (4, "  S…"),
         ] {
             assert_eq!(heading(width), text, "{width}");
         }
