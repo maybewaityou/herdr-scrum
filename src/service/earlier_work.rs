@@ -88,12 +88,28 @@ impl EarlierWork {
         repo: &Path,
         base: &str,
     ) -> anyhow::Result<Option<Self>> {
+        Self::find_in_checkout(store, board, item, repo, base, None)
+    }
+
+    /// [`Self::find`], with `checkout` where the branch of the item is checked out if it is not
+    /// its own worktree: the main checkout, when that is on the branch.
+    pub(super) fn find_in_checkout(
+        store: &Store,
+        board: &Board,
+        item: &Item,
+        repo: &Path,
+        base: &str,
+        checkout: Option<&Path>,
+    ) -> anyhow::Result<Option<Self>> {
         let branch = worktree_branch(board, item);
         let Some(commit) = rev_parse(repo, &format!("refs/heads/{branch}")) else {
             return Ok(None);
         };
         let has_commits = !branch_is_merged(repo, &commit, base)?;
-        let worktree = item_worktree_path(board, item).filter(|path| path.is_dir());
+        let worktree = match checkout {
+            Some(checkout) => Some(checkout.to_path_buf()),
+            None => item_worktree_path(board, item).filter(|path| path.is_dir()),
+        };
         let saved = saved_changes(repo, &item.key, &commit)?.filter(|saved| {
             // They were in there before. Somebody may have thrown them away since.
             let restored = worktree.as_deref().and_then(restored);

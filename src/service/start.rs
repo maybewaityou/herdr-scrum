@@ -481,16 +481,23 @@ fn launch(
         Occasion::ByHand | Occasion::Turn(_) => options.workspace_mode,
     }
     .for_item(item);
-    let mut earlier_work = match (occasion, &options.earlier_work) {
+    let earlier = match (occasion, &options.earlier_work) {
         // It goes back to where it was, and its brief has more to say than this.
         (Occasion::Rework(_), _) => None,
-        (_, Some(taken_over)) => Some(taken_over.clone()),
+        (_, Some(taken_over)) => Some(FoundEarlier {
+            work: taken_over.clone(),
+            brief_base: None,
+            in_main_checkout: false,
+        }),
         _ => find_earlier_work(store, board, item, requested, options)?,
     };
+    let in_main_checkout = earlier.as_ref().is_some_and(|found| found.in_main_checkout);
+    let mut earlier_work = earlier.as_ref().map(|found| found.work.clone());
+    let earlier_brief_base = earlier.and_then(|found| found.brief_base);
     // Nowhere else would the agent find it.
     let requested = match &earlier_work {
-        Some(_) => WorkspaceMode::Worktree,
-        None => requested,
+        Some(_) if !in_main_checkout => WorkspaceMode::Worktree,
+        _ => requested,
     };
 
     let Launch {
@@ -520,11 +527,15 @@ fn launch(
     let template = options.prompt_template.clone();
     let template = template.unwrap_or_else(|| default_prompt_template(&options.language, &steps));
     let report_steps = steps_instructions(board, item, Round::New, options);
-    let what_was_done = earlier_work.as_ref().zip(base_branch.as_deref());
-    let what_was_done = what_was_done.map_or_else(String::new, |(earlier, base)| {
+    let at_hub = options.hub_base.as_ref().map(|base| format!("hub/{base}"));
+    let what_was_done = earlier_work.as_ref().map_or_else(String::new, |earlier| {
         // What the agent merges in the end, see `finish_steps`.
-        let at_hub = options.hub_base.as_ref().map(|base| format!("hub/{base}"));
-        earlier.brief_section(at_hub.as_deref().unwrap_or(base), &options.language)
+        let base = base_branch
+            .as_deref()
+            .map(|base| at_hub.as_deref().unwrap_or(base).to_string())
+            .or(earlier_brief_base)
+            .unwrap_or_default();
+        earlier.brief_section(&base, &options.language)
     });
     let goes_on = earlier_work
         .as_ref()
@@ -660,6 +671,20 @@ fn launch(
                 return Err(error);
             }
         };
+    } else if let Some(earlier) = earlier_work.as_mut().filter(|_| in_main_checkout) {
+        // The main checkout is the checkout of the item: put the saved changes there.
+        if let Err(error) = earlier.restore(repo) {
+            close_start_target(&herdr, &target);
+            record_failure(store, EventKind::PreparationFailed, format!("{error:#}"));
+            return Err(error);
+        }
+        item = match reload_startable(store, board, &item, occasion, options.force) {
+            Ok(item) => item,
+            Err(error) => {
+                close_start_target(&herdr, &target);
+                return Err(error);
+            }
+        };
     }
 
     let reworks = match rework_section(store, &item, rework, steps.has_item_check, options) {
@@ -785,6 +810,17 @@ fn launch(
     })
 }
 
+/// What Starting again found of the Earlier Work on an item of this computer.
+struct FoundEarlier {
+    work: EarlierWork,
+    /// Where the brief compares the work with, when the launch has no branch of its own to name
+    /// it from: the main checkout is the checkout of the item.
+    brief_base: Option<String>,
+    /// Whether the main checkout is on the branch of the item, so that the agent works there and
+    /// no worktree of its own is made.
+    in_main_checkout: bool,
+}
+
 /// The Earlier Work on an item of this computer that is about to be started in the mode
 /// `requested`. In the others, nobody looks at the branch of the item unless it has any.
 fn find_earlier_work(
@@ -793,7 +829,7 @@ fn find_earlier_work(
     item: &Item,
     requested: WorkspaceMode,
     options: &StartOptions,
-) -> anyhow::Result<Option<EarlierWork>> {
+) -> anyhow::Result<Option<FoundEarlier>> {
     // What is wrong with the repository is said later.
     let Some(repo) = board.repo_root.as_deref().map(Path::new) else {
         return Ok(None);
@@ -802,26 +838,52 @@ fn find_earlier_work(
     if !repo.is_dir() || !is_git_worktree(repo) || !local_branch_exists(repo, &branch) {
         return Ok(None);
     }
-    let find = || {
+    let find = |checkout: Option<&Path>| -> anyhow::Result<Option<FoundEarlier>> {
         let base = match &options.hub_base {
-            Some(base) => Destination::Branch(base).reference(),
+            Some(base) => base.clone(),
             None => {
                 let configured = options.base_branch.as_deref();
                 let base = base_branch_for_start(repo, item, &branch, configured)?;
-                format!("refs/heads/{base}")
+                if base != branch {
+                    base
+                } else {
+                    // The main checkout is on the branch itself: it cannot say where the branch
+                    // was cut from. `main` or `master` is what such a branch is usually cut from.
+                    ["main", "master"]
+                        .into_iter()
+                        .find(|name| local_branch_exists(repo, name))
+                        .unwrap_or(&base)
+                        .to_string()
+                }
             }
         };
-        EarlierWork::find(store, board, item, repo, &base)
+        let reference = match &options.hub_base {
+            Some(base) => Destination::Branch(base).reference(),
+            None => format!("refs/heads/{base}"),
+        };
+        let work = EarlierWork::find_in_checkout(store, board, item, repo, &reference, checkout)?;
+        Ok(work.map(|work| FoundEarlier {
+            work,
+            brief_base: checkout.map(|_| match &options.hub_base {
+                Some(hub) => format!("hub/{hub}"),
+                None => base.clone(),
+            }),
+            in_main_checkout: checkout.is_some(),
+        }))
     };
     if requested == WorkspaceMode::Worktree {
-        return find();
+        return find(None);
     }
-    // The agent works in the main checkout then, and has it there.
+    // The agent works in the main checkout then. If that is on the branch of the item, it is
+    // already the checkout of its work: the Earlier Work goes back there and the brief says so.
     let current = configured_or_current_branch(repo, None).ok();
     if current.as_ref() == Some(&branch) {
-        return Ok(None);
+        return find(Some(repo));
     }
-    Ok(find().unwrap_or_default())
+    Ok(find(None)?.map(|found| FoundEarlier {
+        in_main_checkout: false,
+        ..found
+    }))
 }
 
 pub(super) fn join_warnings<const N: usize>(warnings: [Option<Message>; N]) -> Option<Message> {
