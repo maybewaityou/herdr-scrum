@@ -515,11 +515,7 @@ fn a_sprint_cannot_start_with_an_existing_or_blank_name() {
     assert!(current["sprint"].is_null(), "{current}");
 
     // A plan that starts a new sprint follows the same rule and writes nothing.
-    fs::write(
-        project.join("plan.json"),
-        r#"{"items":[{"title":"work"}]}"#,
-    )
-    .expect("plan");
+    fs::write(project.join("plan.json"), r#"{"items":[{"title":"work"}]}"#).expect("plan");
     let planned = scrum(
         &state,
         &config,

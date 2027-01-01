@@ -1198,7 +1198,13 @@ fn a_refused_parent_leaves_the_other_edits_unwritten() {
     let shown = json(&["item", "show", "S-2", "--json"]);
     assert_eq!(shown["hierarchy"]["parent"], "S-1", "{shown}");
     let cleared = json(&[
-        "item", "edit", "S-2", "--title", "free", "--clear-parent", "--json",
+        "item",
+        "edit",
+        "S-2",
+        "--title",
+        "free",
+        "--clear-parent",
+        "--json",
     ]);
     assert_eq!(cleared["title"], "free", "{cleared}");
     let shown = json(&["item", "show", "S-2", "--json"]);

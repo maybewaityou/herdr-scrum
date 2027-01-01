@@ -115,7 +115,10 @@ pub(super) fn validated_sprint_name(name: &str) -> Result<&str, StoreError> {
 }
 
 /// The active sprint of a board, read through `conn`, which may be a transaction.
-pub(super) fn active_sprint(conn: &Connection, board_id: i64) -> Result<Option<Sprint>, StoreError> {
+pub(super) fn active_sprint(
+    conn: &Connection,
+    board_id: i64,
+) -> Result<Option<Sprint>, StoreError> {
     Ok(conn
         .query_row(
             "SELECT id, board_id, name, goal, starts_on, ends_on, state,
