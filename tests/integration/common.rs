@@ -530,6 +530,10 @@ case "$1" in
         fi
         flag_value --path "$@"
         path="${value:-$state/wt-checkout}"
+        if [ "$2" = create ] && [ -f "$state/worktree_create_path" ]; then
+          line_of "$state/worktree_create_path"
+          path="$line"
+        fi
         flag_value --label "$@"
         label="$value"
         # Herdr checks out a branch that exists, and cuts a new one from --base, or from

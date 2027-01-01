@@ -231,10 +231,6 @@ fn report_dod(config: &config::Config) {
     }
 
     for (name, dod) in sections {
-        if dod.is_empty() && name == "dod" {
-            println!("definition of done: not configured");
-            continue;
-        }
         let checks = dod
             .items
             .iter()
@@ -246,6 +242,10 @@ fn report_dod(config: &config::Config) {
                 "max_running has no effect here: it is about all boards, so set it under [dod]"
                     .to_string(),
             );
+        }
+        if dod.is_empty() && name == "dod" && problems.is_empty() {
+            println!("definition of done: not configured");
+            continue;
         }
         if problems.is_empty() {
             println!(
@@ -292,7 +292,7 @@ fn report_automatic_review(config: &config::Config) {
                         without_checks.join(", ")
                     ));
                 }
-            } else if !config.dod_for(slug).gate_active() {
+            } else if without_checks.iter().any(|it| it == slug) {
                 settings.push("no DoD checks to run before the Reviewer".to_string());
             }
         }
@@ -477,12 +477,13 @@ fn report_facilitator(config: &config::Config) {
     }
 
     let global = config.facilitator_for("");
-    let enabled_boards: Vec<&String> = config
+    let mut enabled_boards: Vec<&String> = config
         .boards
         .iter()
         .filter(|(slug, _)| config.facilitator_for(slug).enabled)
         .map(|(slug, _)| slug)
         .collect();
+    enabled_boards.sort_unstable();
     if !config.facilitator_in_use() {
         println!(
             "facilitator: off (set `[facilitator] enabled = true` and run \
@@ -491,31 +492,33 @@ fn report_facilitator(config: &config::Config) {
         );
         return;
     }
-    let standup = global
-        .standup_at
-        .map(|at| format!("standup at {}", at.strftime("%H:%M")))
-        .unwrap_or_else(|| "no standup digest".to_string());
-    let aging = match global.aging_after {
-        Some(after) => format!("aging after {}h", after.as_hours()),
-        None => "no aging reminder".to_string(),
+    let summary = |settings: &config::FacilitatorSettings| {
+        let standup = settings
+            .standup_at
+            .map(|at| format!("standup at {}", at.strftime("%H:%M")))
+            .unwrap_or_else(|| "no standup digest".to_string());
+        let aging = match settings.aging_after {
+            Some(after) => format!("aging after {}h", after.as_hours()),
+            None => "no aging reminder".to_string(),
+        };
+        let refine = match settings.refine_below {
+            0 => "no refinement reminder".to_string(),
+            below => format!("refine when fewer than {below} items can start"),
+        };
+        format!(
+            "{standup}; waiting for approval after {}m; impediments after {}h; {aging}; {refine}",
+            settings.approval_after.as_mins(),
+            settings.impediment_after.as_hours(),
+        )
     };
-    let refine = match global.refine_below {
-        0 => "no refinement reminder".to_string(),
-        below => format!("refine when fewer than {below} items can start"),
-    };
-    println!(
-        "facilitator: on{} ({standup}; waiting for approval after {}m; impediments after {}h; \
-         {aging}; {refine})",
-        if global.enabled {
-            String::new()
-        } else {
-            let mut slugs: Vec<&str> = enabled_boards.iter().map(|slug| slug.as_str()).collect();
-            slugs.sort_unstable();
-            format!(" for {}", slugs.join(", "))
-        },
-        global.approval_after.as_mins(),
-        global.impediment_after.as_hours(),
-    );
+    if global.enabled {
+        println!("facilitator: on ({})", summary(&global));
+    } else {
+        for slug in enabled_boards {
+            let settings = config.facilitator_for(slug);
+            println!("facilitator: on for {slug} ({})", summary(&settings));
+        }
+    }
 }
 
 /// Warn about boards that have the Facilitator on while no `sync --watch` runs
