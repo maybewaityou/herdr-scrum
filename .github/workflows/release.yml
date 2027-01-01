@@ -4,13 +4,12 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-
 jobs:
   audit:
     name: Audit dependencies
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
@@ -27,22 +26,21 @@ jobs:
     name: Publish release
     needs: audit
     runs-on: ubuntu-latest
+    # Only this job may write: the other one installs and runs a program from crates.io.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
 
       # Herdr builds the plugin from source, so a release has no packages. Its
-      # notes are the version's section of the changelog.
+      # notes come from the version's section of the changelog.
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          awk -v heading="## [${TAG#v}]" '
-            /^## \[/ { found = index($0, heading) == 1; next }
-            found
-          ' CHANGELOG.md > notes.md
-          grep -q '[^[:space:]]' notes.md
+          scripts/release-notes.sh "$TAG" > notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --notes-file notes.md
           else

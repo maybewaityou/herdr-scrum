@@ -184,7 +184,7 @@ The key of an action that you move to another one is free: with `edit = "x"`, `n
 `e`. Two actions can also change places, as with `start = "e"` and `edit = "s"`. The order of the
 entries does not matter.
 
-Some actions came after version 0.3.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
+Some actions came with version 0.4.0: `diff` (`D`), `rework` (`w`), `retro` (`T`),
 `toggle_details` (`i`), `toggle_expand` (`z`), `your_turn` (`y`), `boards` (`o`), `depend` (`a`),
 `follow_ups` (`O`), `assign` (`M`) and `edit_config` (`,`). If you bind another action to one of these keys, it is
 yours, also after an update that brings such an action. The later action then has no key until
