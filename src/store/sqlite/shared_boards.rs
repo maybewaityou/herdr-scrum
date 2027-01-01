@@ -185,7 +185,11 @@ mod tests {
         assert_eq!(copied.copied_at, Some(at(1)));
         assert_eq!(copied.copied_sha256.as_deref(), Some("abc"));
         assert_eq!(copied.next_copy_at, Some(at(9)));
-        let problem = copied.failed(at(5), "no answer".to_string(), true);
+        let problem = copied.failed(
+            at(5),
+            "no answer".to_string(),
+            crate::domain::FailureKind::Temporary,
+        );
         store
             .record_copy_problem(&copied, Some(&problem))
             .expect("record");

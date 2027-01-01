@@ -32,7 +32,7 @@ use super::messages::files::Files;
 use super::start::worktree_branch;
 use super::start_queue::repository;
 use crate::domain::dispatch::{Dispatch, SavedProgress};
-use crate::domain::{Board, Failure, Item, Message, event_note, short_commit};
+use crate::domain::{Board, Failure, FailureKind, Item, Message, event_note, short_commit};
 use crate::process;
 use crate::store::{ArrivedProgress, ProgressElsewhere, Store, StoreError};
 
@@ -224,7 +224,12 @@ fn save(store: &mut Store, arrived: &ArrivedProgress) -> anyhow::Result<()> {
             );
             let before = arrived.problem.as_ref();
             let text = format!("{error:#}");
-            let problem = Failure::after(before, Timestamp::now(), text, !is_unusable);
+            let kind = if is_unusable {
+                FailureKind::Permanent
+            } else {
+                FailureKind::Temporary
+            };
+            let problem = Failure::after(before, Timestamp::now(), text, kind);
             store.progress_is_not_saved(&arrived.progress, &problem, is_unusable)?;
         }
     }

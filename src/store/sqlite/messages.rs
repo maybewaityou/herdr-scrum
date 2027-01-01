@@ -14,7 +14,7 @@ use super::sent_progress::progress_is_sent;
 use super::{Store, now_rfc3339, parse_rfc3339, rfc3339};
 use crate::domain::dispatch::PROGRESS;
 use crate::domain::{
-    Failure, Incoming, LARGEST_PAYLOAD, MessageStatus, NewMessage, Outcome, Outgoing,
+    Failure, FailureKind, Incoming, LARGEST_PAYLOAD, MessageStatus, NewMessage, Outcome, Outgoing,
     is_about_focus,
 };
 
@@ -226,7 +226,7 @@ impl Store {
     pub fn message_is_refused(&mut self, id: &str, why: String) -> Result<(), StoreError> {
         self.end_attempt(
             id,
-            &Failure::after(None, Timestamp::now(), why, false),
+            &Failure::after(None, Timestamp::now(), why, FailureKind::Permanent),
             true,
         )
     }
@@ -541,7 +541,12 @@ mod tests {
     }
 
     fn failure(text: &str) -> Failure {
-        Failure::after(None, Timestamp::now(), text.to_string(), true)
+        Failure::after(
+            None,
+            Timestamp::now(),
+            text.to_string(),
+            FailureKind::Temporary,
+        )
     }
 
     fn age(store: &Store, table: &str, column: &str, by: SignedDuration) {

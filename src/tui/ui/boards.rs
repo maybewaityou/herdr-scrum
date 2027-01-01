@@ -189,7 +189,7 @@ mod tests {
     use super::super::status_text;
     use super::super::test_support::*;
     use super::*;
-    use crate::domain::{SharedBoard, SprintProgress};
+    use crate::domain::{FailureKind, SharedBoard, SprintProgress};
     use crate::tui::app::{BoardList, SpawnKind};
 
     /// The rows of the list in a window of this size, without its frame.
@@ -276,7 +276,7 @@ mod tests {
     fn the_list_says_which_boards_other_machines_can_see() {
         let mut boards: Vec<_> = (1..=3).map(|id| listed_board(id, "api")).collect();
         let fine = SharedBoard::default();
-        let problem = fine.failed(Timestamp::now(), "slow".to_string(), true);
+        let problem = fine.failed(Timestamp::now(), "slow".to_string(), FailureKind::Temporary);
         let failing = SharedBoard {
             problem: Some(problem),
             ..fine.clone()
