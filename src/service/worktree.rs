@@ -287,6 +287,12 @@ impl OwnWorktree {
         self.is_known && same_path(&self.place, path)
     }
 
+    /// Where the board has recorded the worktree, if it did. `None` in an item whose worktree
+    /// only has the place where Herdr creates it now.
+    pub fn recorded_place(&self) -> Option<&Path> {
+        self.recorded.then_some(self.place.as_path())
+    }
+
     /// Whether the board has started the item, as far as anybody knows.
     pub fn is_known(&self) -> bool {
         self.is_known
@@ -556,6 +562,30 @@ pub(super) fn unlock_command(repo: &Path, path: &Path) -> String {
         shell_quote(&repo),
         shell_quote(&path)
     )
+}
+
+/// Create the worktree of `branch` again at `path` when the branch exists but no worktree
+/// checks it out any more. The board recorded `path` for it, where the worktree belongs, even
+/// if Herdr creates worktrees somewhere else by now.
+pub(super) fn restore_missing_worktree(
+    repo: &Path,
+    branch: &str,
+    path: &Path,
+) -> anyhow::Result<()> {
+    let path_text = path.to_string_lossy().into_owned();
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--force",
+            "--",
+            path_text.as_str(),
+            branch,
+        ],
+    )
+    .with_context(|| format!("restore the worktree of {branch} at {path_text}"))?;
+    Ok(())
 }
 
 /// Create the worktree of `branch` again at `path`, where Git still has it on record and

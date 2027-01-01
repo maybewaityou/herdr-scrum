@@ -1167,3 +1167,75 @@ fn accepting_runs_on_the_branch_after_the_mode_changed() {
     assert_eq!(git(&board.project, &["rev-parse", "HEAD"]), main);
     assert_eq!(git(&board.project, &["status", "--porcelain"]), clean);
 }
+
+/// Herdr now creates worktrees elsewhere. A Reviewer or a Rework with a new agent opens the
+/// removed worktree again at the place that the board recorded for the item.
+#[test]
+fn a_review_and_a_rework_reopen_a_removed_worktree_at_its_recorded_place() {
+    for action in ["review", "rework"] {
+        let item = Item::started("block", "");
+        let board = &item.board;
+        board.ok(&["item", "move", "S-1", "review"]);
+        let state = item
+            .checkout
+            .parent()
+            .expect("the fake herdr state")
+            .to_path_buf();
+        item.lose_worktree(Lost::Removed);
+        item.close_workspace();
+        list_agents(&board.log, &[]);
+
+        let elsewhere = board.temp.path().join("new place").join("scrum-demo-s-1");
+        fs::create_dir_all(elsewhere.parent().expect("its parent")).expect("mkdir");
+        fs::write(
+            state.join("worktree_create_path"),
+            elsewhere.to_str().expect("UTF-8"),
+        )
+        .expect("write it");
+
+        let main = git(&board.project, &["rev-parse", "HEAD"]);
+        let clean = git(&board.project, &["status", "--porcelain"]);
+        let before = fs::read_to_string(&board.log).expect("log");
+        let started = started_for(board, action);
+
+        assert_eq!(started["workspace_mode"], "worktree", "{action}: {started}");
+        assert_eq!(started["branch"], BRANCH, "{action}: {started}");
+        assert!(
+            item.checkout.is_dir(),
+            "{action}: the recorded place has no worktree"
+        );
+        assert_eq!(
+            git(&item.checkout, &["branch", "--show-current"]),
+            BRANCH,
+            "{action}"
+        );
+        assert_eq!(
+            git(&item.checkout, &["rev-parse", "HEAD"]),
+            item.commit,
+            "{action}"
+        );
+        assert!(
+            !elsewhere.exists(),
+            "{action}: it was created where Herdr creates worktrees now: {elsewhere:?}"
+        );
+        let calls = fs::read_to_string(&board.log).expect("log");
+        let calls = calls.strip_prefix(&before).expect("only more calls");
+        assert!(!calls.contains("worktree create"), "{action}: {calls}");
+        assert!(calls.contains("worktree open"), "{action}: {calls}");
+        let database = Connection::open(board.temp.path().join("state/scrum.db")).expect("open");
+        let recorded: String = database
+            .query_row(
+                "SELECT worktree_path FROM item WHERE key = 'S-1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("recorded");
+        assert_eq!(
+            canonical(Path::new(&recorded)),
+            canonical(&item.checkout),
+            "{action}"
+        );
+        assert_eq!(git(&board.project, &["rev-parse", "HEAD"]), main);
+        assert_eq!(git(&board.project, &["status", "--porcelain"]), clean);
+    }
+}
