@@ -130,7 +130,9 @@ impl App {
     pub(super) fn open_planner(&mut self) {
         self.view.planner_open = true;
         self.view.planner.scroll_back.set(0);
-        if let Some(FormDraft::Planner { text }) = self.saved_draft(drafts::planner_key()) {
+        if self.view.planner.input.is_empty()
+            && let Some(FormDraft::Planner { text }) = self.saved_draft(drafts::planner_key())
+        {
             self.view.planner.input = text;
         }
         self.view
@@ -265,6 +267,30 @@ impl App {
         });
     }
 
+    /// Keep a message that was typed but not sent when accepting a plan closes the planner,
+    /// so that it is still there when the planner opens again or the board restarts.
+    fn keep_planner_draft(&self) {
+        if self.is_joined() {
+            return;
+        }
+        let key = drafts::planner_key();
+        if self.view.planner.input.is_empty() {
+            self.discard_draft(key);
+            return;
+        }
+        let draft = FormDraft::Planner {
+            text: self.view.planner.input.clone(),
+        };
+        if let Ok(value) = serde_json::to_value(draft) {
+            let _ = crate::service::save_form_draft(
+                &crate::config::unsaved_dir(),
+                &self.board,
+                key,
+                value,
+            );
+        }
+    }
+
     pub(super) fn accept_planner_plan(&mut self) {
         let Some(preview) = self.view.planner_preview.clone() else {
             return;
@@ -327,6 +353,7 @@ impl App {
             Ok(accepted) => {
                 self.view.planner_preview = None;
                 self.view.planner_open = false;
+                self.keep_planner_draft();
                 self.view.show_sprint_view(SprintView::CurrentWork);
                 self.pending_select = accepted
                     .created
@@ -974,6 +1001,51 @@ mod tests {
         assert_eq!(difficulty, Some(Difficulty::Hard));
         let chinese = chinese.replace(' ', "");
         assert!(chinese.contains("S-1的难度现在是困难"), "{chinese}");
+    }
+
+    #[test]
+    fn a_newer_message_is_not_replaced_by_a_stale_draft_after_accepting_a_plan() {
+        use crate::service::{load_form_draft, remove_form_draft, save_form_draft};
+        use crate::tui::app::drafts::{self, FormDraft};
+
+        let slug = format!("s351-planner-draft-{}", std::process::id());
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board(&slug, "Demo", None)
+            .expect("board");
+        let mut app = App::for_board(store, board, crate::config::Config::default());
+        let root = crate::config::unsaved_dir();
+        let key = drafts::planner_key();
+        let _ = remove_form_draft(&root, &app.board, key);
+        let old = FormDraft::Planner {
+            text: "old draft".to_string(),
+        };
+        save_form_draft(&root, &app.board, key, serde_json::to_value(old).unwrap()).unwrap();
+
+        app.open_planner();
+        assert_eq!(app.view.planner.input, "old draft");
+        app.view.planner.input = "old draft and more".to_string();
+        let plan = crate::service::parse_plan(r#"{"items":[{"title":"Do it"}]}"#, 14)
+            .expect("plan");
+        app.view.planner_preview = Some(PlannerPreview {
+            plan,
+            warnings: Vec::new(),
+            scroll: Default::default(),
+        });
+        app.accept_planner_plan();
+        assert!(!app.view.planner_open);
+
+        app.open_planner();
+        assert_eq!(app.view.planner.input, "old draft and more");
+        let saved = load_form_draft(&root, &app.board, key).expect("the newer draft");
+        let saved: FormDraft = serde_json::from_value(saved).unwrap();
+        assert_eq!(
+            saved,
+            FormDraft::Planner {
+                text: "old draft and more".to_string()
+            }
+        );
+        let _ = remove_form_draft(&root, &app.board, key);
     }
 
     #[test]
