@@ -2067,6 +2067,9 @@ translations! {
         "{}: Definition of Done checks skipped; all commits of its branch are in {} already" => {
             "{}：已跳过完成定义校验；它的分支的提交都已经在 {} 里"
         }
+        "the checkout got another commit while the DoD checks ran, so their results do not count; run `item check {}` again" => {
+            "校验运行期间检出目录多了一个提交，所以这些结果不算数；请再运行一次 `item check {}`"
+        }
         "{} does not meet the Definition of Done:\n  - {}" => {
             "{} 不满足完成定义：\n  - {}"
         }

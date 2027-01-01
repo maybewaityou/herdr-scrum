@@ -22,6 +22,7 @@ pub(crate) const TEMPLATES: &[&str] = &[
     "{}: Definition of Done gate bypassed with --force (recorded)",
     "{}: Definition of Done checks skipped; the board has no repository checkout",
     "{}: Definition of Done checks skipped; all commits of its branch are in {} already",
+    "the checkout got another commit while the DoD checks ran, so their results do not count; run `item check {}` again",
     "{} has no worktree on this machine, so there is nothing to check or to report here",
     CheckRound::WORKTREE_GONE,
     CheckRound::WORKTREE_ELSEWHERE,
@@ -216,6 +217,16 @@ pub(crate) fn dod_skipped_merged(key: &str, base: &str) -> Message {
         "{}: Definition of Done checks skipped; all commits of its branch are in {} already",
         key.to_string(),
         base.to_string()
+    )
+}
+
+/// The checkout got another commit while the Definition of Done checks ran, so their results
+/// do not count for the commit that would be accepted.
+pub(crate) fn dod_checkout_moved(key: &str) -> Message {
+    own_warning!(
+        "the checkout got another commit while the DoD checks ran, so their results do not \
+         count; run `item check {}` again",
+        key.to_string()
     )
 }
 
