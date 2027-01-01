@@ -275,11 +275,49 @@ fn start(
 
 /// Close the panes of all agents that were started here for `item`. None of them is wanted: an
 /// earlier Dispatch has brought it, or whoever started it was killed before it was on record.
-/// What it has written stays in the worktree. Returns whether the item is linked to a pane of
-/// this Herdr session, which is closed now.
+/// What it has written stays in the worktree. Returns whether the item is linked to one, which is
+/// gone now.
+///
+/// The steps belong to the Herdr session in which `watch install` was run last, and an earlier
+/// agent can be in another one. It would go on in the same worktree, so the sessions in which one
+/// was started are asked as well. If one that runs does not answer, that is an error.
 fn stop_agents(store: &Store, herdr: &Herdr, board: &Board, item: &Item) -> anyhow::Result<bool> {
+    let is_linked = item.linked_to().is_some();
+    let linked_to = store.other_session_of_item(item.id)?.filter(|_| is_linked);
+    let is_linked_here = is_linked && linked_to.is_none();
+    let agents = herdr.agents()?.agents;
+    close_agents(store, herdr, board, item, &agents, is_linked_here)?;
+
+    let mut others = store.other_sessions_of_starts(item.id)?;
+    others.extend(linked_to.clone().filter(|socket| !others.contains(socket)));
+    for socket in others {
+        let there = Herdr::in_session(&socket);
+        let is_linked_there = linked_to.as_ref() == Some(&socket);
+        let closed = match there.agents() {
+            Ok(list) => close_agents(store, &there, board, item, &list.agents, is_linked_there),
+            // Its agents have ended with it.
+            Err(error) if error.is_not_running() => Ok(()),
+            Err(error) => Err(error.into()),
+        };
+        closed.with_context(|| {
+            let session = session_name(&socket);
+            format!("it may still be at work in the Herdr session {session}")
+        })?;
+    }
+    Ok(is_linked)
+}
+
+/// Close the panes of those among the `agents` of a Herdr session that were started for `item`.
+/// `is_linked` says whether the item is linked to a pane of that session.
+fn close_agents(
+    store: &Store,
+    herdr: &Herdr,
+    board: &Board,
+    item: &Item,
+    agents: &[Agent],
+    is_linked: bool,
+) -> anyhow::Result<()> {
     let base = agent_name_base("scrum", board, item);
-    let is_linked = item.pane_id.is_some() && store.is_in_this_session(item.id)?;
     let is_of_item = |agent: &Agent| {
         let name = agent.name.as_deref().unwrap_or_default();
         let number = name.strip_prefix(&base).map(|rest| rest.strip_prefix('-'));
@@ -289,22 +327,25 @@ fn stop_agents(store: &Store, herdr: &Herdr, board: &Board, item: &Item) -> anyh
             Some(None) => name == base,
             None => false,
         };
-        is_named || (is_linked && agent.pane_id == item.pane_id)
+        is_named || (is_linked && item.pane_id.is_some() && agent.pane_id == item.pane_id)
     };
-    let agents = herdr.agents()?.agents;
     let panes = agents.iter().filter(|it| is_of_item(it));
     let panes: Vec<&str> = panes.filter_map(|it| it.pane_id.as_deref()).collect();
     if panes.is_empty() && !is_linked {
-        return Ok(false);
+        return Ok(());
     }
     let worktree = item_worktree_path(board, item);
     let worktree = worktree.as_deref();
     let leftovers = Leftovers::of_item(store, herdr, board, item, &panes, worktree);
     for pane in panes {
-        herdr.pane_close(pane)?;
+        match herdr.pane_close(pane) {
+            // It has exited meanwhile.
+            Err(error) if error.is_not_found() => {}
+            closed => closed.map(drop)?,
+        }
     }
     leftovers.end();
-    Ok(is_linked)
+    Ok(())
 }
 
 /// Have the commit that the work begins at in this repository, and at `refs/remotes/hub/` for
@@ -380,12 +421,18 @@ pub(super) fn is_done(store: &Store) {
 mod tests {
     use std::path::PathBuf;
 
+    use rusqlite::Connection;
+
     use super::*;
+    use crate::config::TEST_HERDR_BIN;
+    use crate::domain::Incoming;
+    use crate::domain::dispatch::START;
     use crate::service::bundle::pack;
     use crate::service::bundle::tests::{commit, git, identify, path};
     use crate::service::moves::tests::new_item;
-    use crate::store::{NewJoin, connect_to_sample_hub, received_from_mac};
+    use crate::store::{NewJoin, connect_to_sample_hub, link_in_session, received_from_mac};
     use crate::test_dispatch::TestDispatch;
+    use crate::test_fake::write_fake;
 
     const BRANCH: &str = "scrum/demo/s-1";
 
@@ -594,5 +641,179 @@ mod tests {
         );
         let here = commits_of(&clones.mini, "main").expect("the commits here");
         assert!(here.contains(&newer), "{here:?}");
+    }
+
+    /// Who is there depends on the Herdr session, whose name is that of the directory of its
+    /// socket. The file with the name of a session says how that is.
+    const HERDR: &str = r#"#!/bin/sh
+here="${0%/*}"
+session=$(basename "$(dirname "$HERDR_SOCKET_PATH")")
+echo "$session $*" >> "$here/calls"
+case "$(cat "$here/$session" 2>/dev/null)" in
+  busy) echo '{"error":{"code":"busy","message":"try again"}}' >&2; exit 1 ;;
+  ended) echo '{"error":{"code":"server_not_running","message":"no server"}}' >&2; exit 1 ;;
+esac
+case "$1 $2" in
+  "agent list")
+    case "$session" in
+      old) echo '{"result":{"agents":[{"name":"scrum-demo-2-s-1","pane_id":"w1:p1"}]}}' ;;
+      *) echo '{"result":{"agents":[{"name":"of the user","pane_id":"w1:p1"}]}}' ;;
+    esac ;;
+  *) echo '{"result":{}}' ;;
+esac
+"#;
+
+    const OLD: &str = "/sessions/old/herdr.sock";
+
+    /// S-1 is dispatched to `mini`, and it is its turn to start. In the Herdr session `old`,
+    /// where `watch install` was run first, the agent of an earlier Dispatch is at work.
+    struct Again {
+        clones: Clones,
+        item: Item,
+    }
+
+    impl Again {
+        /// If not `is_linked`, whoever started that agent was killed before it was on record.
+        fn new(is_linked: bool) -> Self {
+            let mut clones = Clones::new();
+            let dir = clones.dir.path();
+            write_fake(dir.join("herdr"), HERDR);
+            let herdr = dir.join("herdr").to_string_lossy().into_owned();
+            TEST_HERDR_BIN.set(herdr);
+
+            let board = clones.board.id;
+            arrive(&mut clones.store, board, 1);
+            let turn = clones.turn();
+            let claimed = clones.store.claim_start(board, turn.id, None, 0);
+            assert!(claimed.expect("claim"));
+            let database = Connection::open(dir.join("scrum.db")).expect("open");
+            let there = "UPDATE queued_start SET herdr_socket = ?1";
+            database.execute(there, [OLD]).expect("move the start");
+            if is_linked {
+                let is_over = "UPDATE queued_start SET state = 'started'";
+                database.execute(is_over, []).expect("end the turn");
+                let name = "scrum-demo-2-s-1";
+                let link =
+                    clones
+                        .store
+                        .start_item_link(board, "S-1", "w1", "w1:p1", Some("w1:t1"), name);
+                let linked = link.expect("link");
+                link_in_session(&clones.store, linked.id, Some(OLD));
+            }
+            arrive(&mut clones.store, board, 2);
+            let turn = clones.turn();
+            let claimed = clones.store.claim_start(board, turn.id, None, 0);
+            assert!(claimed.expect("claim"));
+            let item = clones.store.get_item(board, "S-1").expect("look up");
+            let item = item.expect("the item");
+            assert_eq!(item.linked_to().is_some(), is_linked);
+            Self { clones, item }
+        }
+
+        fn session_is(&self, session: &str, how: &str) {
+            std::fs::write(self.clones.dir.path().join(session), how).expect("write");
+        }
+
+        /// The panes that were closed, each with its session.
+        fn closed(&self) -> Vec<String> {
+            let calls = std::fs::read_to_string(self.clones.dir.path().join("calls"));
+            let calls = calls.expect("Herdr was asked");
+            let close = calls.lines().filter(|call| call.contains(" pane close "));
+            close.map(str::to_string).collect()
+        }
+
+        fn stop_agents(&self) -> anyhow::Result<bool> {
+            let Clones { store, board, .. } = &self.clones;
+            stop_agents(store, &Herdr::new(), board, &self.item)
+        }
+    }
+
+    impl Clones {
+        fn turn(&self) -> QueuedStart {
+            let mut queue = self.store.start_queue(self.board.id).expect("the queue");
+            assert_eq!(queue.len(), 1, "{queue:?}");
+            queue.remove(0).1
+        }
+    }
+
+    /// Dispatch number `number` of S-1 arrives.
+    fn arrive(store: &mut Store, board: i64, number: usize) {
+        let dispatch = TestDispatch {
+            id: format!("d-{number}"),
+            ..TestDispatch::default()
+        };
+        let message = Incoming {
+            payload: dispatch.start(),
+            id: dispatch.id,
+            board: dispatch.board,
+            from: dispatch.main_machine,
+            kind: START.to_string(),
+            sent_at: "2026-12-28T09:00:00Z".to_string(),
+            ..Incoming::default()
+        };
+        let arrived = store.in_one_transaction(|handling| {
+            let dispatch = handling.receive_start(&message)?.expect("understood");
+            handling.have_started(board, &dispatch)
+        });
+        arrived.expect("handle");
+    }
+
+    /// It would go on in the same worktree next to the new one. The pane with the same id in
+    /// this session is somebody else's.
+    #[test]
+    fn an_earlier_agent_in_another_herdr_session_is_closed_as_well() {
+        for is_linked in [true, false] {
+            let again = Again::new(is_linked);
+            assert_eq!(again.stop_agents().expect("stop"), is_linked);
+            assert_eq!(again.closed(), ["old pane close w1:p1"], "{is_linked}");
+
+            let again = Again::new(is_linked);
+            again.session_is("old", "ended");
+            assert_eq!(again.stop_agents().expect("it has ended"), is_linked);
+            assert_eq!(again.closed(), [""; 0], "{is_linked}");
+        }
+    }
+
+    /// The Main Machine hears why, and no other agent gets into the worktree.
+    #[test]
+    fn nothing_starts_while_an_earlier_agent_in_another_herdr_session_cannot_be_closed() {
+        for is_linked in [true, false] {
+            let Again { mut clones, item } = {
+                let again = Again::new(is_linked);
+                again.session_is("old", "busy");
+                again
+            };
+            let dispatch = clones.store.received_dispatch(item.id).expect("look up");
+            let dispatch = dispatch.expect("the second one");
+            let turn = clones.turn();
+            let board = clones.board.clone();
+            let config = Config::default();
+            let failed = take_turn(
+                &mut clones.store,
+                &board,
+                &config,
+                &item,
+                &turn,
+                &dispatch,
+                &mut |_| {},
+            );
+            let why = format!("{:#}", failed.expect_err("it has to wait"));
+            let answers = clones.store.outgoing_messages().expect("list");
+            let answer = answers.last().expect("an answer");
+            let payload: serde_json::Value = serde_json::from_str(&answer.payload).expect("json");
+            assert_eq!(
+                (&*answer.kind, &payload["dispatch"]),
+                ("not_started", &"d-2".into())
+            );
+            assert_eq!(payload["reason"], why.as_str());
+            for part in ["earlier agent", "in the Herdr session old", "try again"] {
+                assert!(why.contains(part), "no {part:?} in {why}");
+            }
+            let calls = std::fs::read_to_string(clones.dir.path().join("calls"));
+            assert!(!calls.expect("calls").contains("agent start"));
+            let now = clones.store.get_item(board.id, "S-1").expect("look up");
+            let now = now.expect("the item");
+            assert_eq!(now.linked_to().is_some(), is_linked, "it is still there");
+        }
     }
 }
