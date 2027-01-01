@@ -1124,7 +1124,7 @@ in one SQLite transaction.
 | `report cfd [--sprint NAME] [--format md\|json] [--out FILE]` | Cumulative flow: items per status per day |
 | `report velocity [--last N] [--format md\|json] [--out FILE]` | Recent closed sprints: committed, done, completion |
 | `report cycle [--format md\|json] [--out FILE]` | Lead/cycle time for Done items |
-| `report flow [--sprint NAME] [--json] [--out FILE]` | Stage times of Done items by machine, rework counts and merge capacity |
+| `report flow [--sprint NAME] [--format md\|json] [--out FILE]` | Stage times of Done items by machine, rework counts and merge capacity |
 | `report aging [--hours N] [--stale] [--format md\|json] [--out FILE]` | In-flight items by time in their status; `--hours` is a whole number of at least 1 |
 | `report impediments [--sprint NAME] [--format md\|json] [--out FILE]` | Blocked periods with reason, raiser, duration, resolution |
 | `retro write [--sprint NAME] [--draft\|--from FILE] [--out FILE] [--force] [--edit] [--json]` | Write a sprint's Retrospective; `--draft` lets the planner draft the notes |
@@ -1302,7 +1302,7 @@ closed before the column was introduced.
 Lead runs from `created_at` to completion; cycle from the first `in_progress`
 event to completion.
 
-`report flow --json` returns the stage times of a sprint's Done items:
+`report flow --format json` returns the stage times of a sprint's Done items:
 
 ```json
 {
@@ -1341,10 +1341,11 @@ from there to the last approval; merge and queue from that approval to Done, and
 an item that did not go through a merge step; total from the first In Progress to Done (the
 cycle time). A stage with nothing to measure is `null` and does not count in its statistics.
 `reworks` counts the Rework events in the item's history. The Markdown shows a Machine by its
-alias; JSON has both `machine` and `machine_alias` (`null` if there is no alias), and the same
-median, average and longest statistics per stage for each Machine. Time an agent waits for
-approval in Review counts as review and rework, as in the stage times (ADR 0006). The stages
-and summaries follow the rules of `report flow` in `docs/reports.md`.
+alias (on a joined board, the aliases from its copy, as on the board); JSON keeps the real name
+in `machine` and has `machine_alias` (`null` if there is no alias), and the same median,
+average and longest statistics per stage for each Machine. Time an agent waits for approval in
+Review counts as review and rework, as in the stage times (ADR 0006). The stages and summaries
+follow the rules of `report flow` in `docs/reports.md`.
 
 `merge_capacity` measures consecutive merges of the sprint's items for which the later item was
 already waiting in the Merge Queue when the earlier one completed: `gaps` such pairs,
@@ -1354,7 +1355,7 @@ their actual overlap in seconds. The values are `null` when there is no such pai
 `0`); `merges` is the number of completed items whose Finalizer actually merged a branch. An
 item whose merge was cancelled and was then moved to Done, or whose Finalizer only cleaned up
 without a branch, has no merge stage and does not count as a merge. `report flow` also accepts
-`--out FILE`; without `--json` it prints Markdown.
+`--out FILE`; `--format md` (the default) prints Markdown.
 
 ### `standup --json` shape
 
