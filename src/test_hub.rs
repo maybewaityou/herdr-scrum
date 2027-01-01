@@ -481,6 +481,11 @@ impl TestHub {
         })
     }
 
+    /// Have the Hub list a Shared Board under another slug from now on.
+    pub fn set_slug(&self, before: &str, after: &str) {
+        self.with_board(before, |board| board.slug = after.to_string());
+    }
+
     /// Act as if another Machine had just opened the board, or closed it for long.
     pub fn watch(&self, slug: &str, is_open: bool) {
         let mut state = self.state();

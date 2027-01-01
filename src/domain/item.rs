@@ -10,6 +10,14 @@ use super::machine::machine_name;
 use super::status::{ParseStatusError, Status};
 use super::steps::Steps;
 
+/// Whether `key` is an item key that this program makes: `S-` followed by digits, such as `S-12`.
+/// A key goes into commands that agents run, so a message or a backup must not bring any other
+/// text.
+pub fn is_valid_item_key(key: &str) -> bool {
+    let number = key.strip_prefix("S-").unwrap_or_default();
+    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
@@ -349,6 +357,18 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::domain::AgentRole;
+
+    #[test]
+    fn an_item_key_is_s_and_a_number() {
+        for key in ["S-1", "S-12", "S-007"] {
+            assert!(is_valid_item_key(key), "{key}");
+        }
+        for key in [
+            "", "S-", "s-1", "T-1", "S-1a", "S-1; rm", " S-1", "S--1", "S-１",
+        ] {
+            assert!(!is_valid_item_key(key), "{key}");
+        }
+    }
 
     fn waiting(status: Status) -> Item {
         let mut item: Item = serde_json::from_value(json!({
