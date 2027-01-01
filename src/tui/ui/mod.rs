@@ -34,6 +34,8 @@ mod machines;
 mod marks;
 mod modal_hints;
 mod planner;
+mod push;
+mod push_text;
 mod refusal;
 mod reports;
 mod status_text;
@@ -67,6 +69,7 @@ pub use self::i18n::in_chinese;
 pub use self::i18n::{fill, is_translated, set_locale, status_label, tr, translate};
 pub use self::joined::joined_label;
 pub use self::marks::difficulty_label;
+pub use self::push::commit_count;
 pub use self::refusal::{explain_elsewhere, explain_in};
 pub(crate) use self::status_text::status_text;
 pub use self::status_text::{StatusText, placeholders};
@@ -108,6 +111,7 @@ use self::help::{draw_footer, draw_help, draw_modal_footer};
 use self::machine_form::draw_machine_form;
 use self::machines::{draw_away, draw_machines, draw_take_back};
 use self::planner::{draw_planner, draw_planner_preview};
+use self::push::draw_push;
 use self::reports::{draw_retro, draw_sprint_review, draw_standup};
 use self::theme::{accent, on_accent, selection_bg, text, yellow};
 
@@ -351,6 +355,11 @@ fn draw_modal(frame: &mut Frame, view: &BoardView, modal: Modal, area: Rect) -> 
         Modal::Away => {
             if let Some(dialog) = &view.away {
                 return draw_away(frame, view, dialog, area);
+            }
+        }
+        Modal::Push => {
+            if let Some(dialog) = &view.push_dialog {
+                return draw_push(frame, view, dialog, area);
             }
         }
         Modal::Round => {

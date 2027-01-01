@@ -149,8 +149,13 @@ fn a_refresh_asks_git_once_for_all_items() {
         .split_inclusive(|call| call.contains("cat-file"))
         .collect();
     for refresh in &refreshes[1..3] {
-        assert_eq!(refresh.len(), 2, "{refresh:?}");
-        assert!(refresh[0].contains("worktree list"), "{refresh:?}");
+        // Beside it, each refresh also looks at what is not pushed: a list of the worktrees, then
+        // the settings for the Base Branch. That can be between the two when this part begins or
+        // ends, so there is one list more or less. One for each item would be three more.
+        let (lists, looks) = (with(refresh, "worktree list"), with(refresh, "%(push:"));
+        assert_eq!(refresh.len(), lists + looks + 1, "{refresh:?}");
+        assert!(lists >= 1, "{refresh:?}");
+        assert!((looks..=looks + 2).contains(&lists), "{refresh:?}");
     }
 
     let begun = calls().len();

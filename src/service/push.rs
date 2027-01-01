@@ -1,13 +1,12 @@
 //! Pushing what is merged into the Base Branch: what a push would bring to the remote, and the push of
 //! exactly that, once the human has confirmed it (ADR 0007).
 
-use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::anyhow;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::bundle::git;
 use super::diff::shell_word;
@@ -15,19 +14,19 @@ use super::finalize::{checkout_on, rev_parse};
 use super::follow::count;
 use super::refusal::Refusal;
 use super::remote::{Failure, Remote, own_name};
-use super::tips::Tips;
+use super::unpushed::{Commits, Unpushed};
 use super::worktree::configured_or_current_branch;
 use crate::config::Config;
-use crate::domain::{Board, Item, Status, short_commit};
-use crate::store::{ItemFilter, SprintFilter, Store};
+use crate::domain::{Board, short_commit};
+use crate::store::{Store, StoreError};
 
 /// What to do if Git or `ssh` would have asked for a password.
-const PASSWORD: &str = "If a password is missing: a key of `ssh` needs `ssh-add` first. For any other \
+pub const PASSWORD: &str = "If a password is missing: a key of `ssh` needs `ssh-add` first. For any other \
                         address, have a credential helper keep it, or run \
                         `GIT_TERMINAL_PROMPT=1 herdr-scrum push` in a terminal to have Git ask for it";
 
 /// Why there was no push. Nothing is forced and nothing is merged to make one possible.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 pub enum NotPushed {
     #[error(
         "nothing was pushed: the settings of Git do not say where {branch} is pushed to; this sets \
@@ -74,6 +73,24 @@ pub enum NotPushed {
     #[error("nothing was pushed: {branch} on {remote} is being changed at the moment; push again")]
     Moving { branch: String, remote: String },
 
+    /// The human has confirmed another place than the settings name by now.
+    #[error(
+        "nothing was pushed: the settings of Git do not push {branch} to {place} any more; look at \
+         it again, then push"
+    )]
+    AnotherPlace { branch: String, place: String },
+
+    /// Another window of the board was faster.
+    #[error("nothing was pushed: another push of this board to {place} is under way")]
+    UnderWay { place: String },
+
+    /// The process that pushed was killed, or never ran.
+    #[error(
+        "the push to {place} was ended before it was done; `herdr-scrum push --dry-run` shows \
+         whether anything has arrived"
+    )]
+    Interrupted { place: String },
+
     /// What Git or the hook has written about it went to whoever called [`push`].
     #[error(
         "nothing was pushed to {branch} on {remote}: what Git wrote says why ({how})\n\n{PASSWORD}"
@@ -112,25 +129,6 @@ fn lacking(commits: usize, branch: &str) -> String {
     }
 }
 
-/// An item whose work is in some commits.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MergedItem {
-    #[serde(skip)]
-    id: i64,
-    pub key: String,
-    pub title: String,
-    /// Where the board shows it.
-    pub status: Status,
-}
-
-/// Commits of the Base Branch that the remote does not have.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Unpushed {
-    pub commits: usize,
-    /// The items of the board that were merged with them.
-    pub items: Vec<MergedItem>,
-}
-
 /// What a push does, for the human to confirm. [`push`] does this and nothing else.
 #[derive(Debug, Clone, Serialize)]
 pub struct PushPlan {
@@ -162,40 +160,63 @@ pub struct Pushed {
     pub warnings: Vec<String>,
 }
 
-/// Ask the remote where its branch is, and find out what it lacks. This changes nothing there.
+/// Ask the remote where its branch is, and find out what it lacks. This changes nothing there. Git
+/// and `ssh` can ask the user in the terminal of this process, if they have set that.
 pub fn plan_push(store: &Store, config: &Config, board: &Board) -> anyhow::Result<PushPlan> {
-    let no_repository = || Refusal::NoRepository {
-        board: board.slug.clone(),
-    };
-    let path = board.repo_root.clone().ok_or_else(no_repository)?;
-    let repo = PathBuf::from(&path);
-    if !repo.is_dir() {
-        return Err(Refusal::RepositoryGone { repo: path }.into());
-    }
+    Ok(ask(config, board, |remote| remote)?.plan(store, board)?)
+}
+
+/// What the remote has answered, and the commits that it lacks. [`Self::plan`] finds the items in
+/// them: only that needs the database.
+#[derive(Debug)]
+pub struct Asked {
+    repo: PathBuf,
+    branch: String,
+    commit: String,
+    target: Remote,
+    there: Option<String>,
+    commits: Commits,
+}
+
+/// The first part of [`plan_push`], for a thread of the board on the screen: it can take a while,
+/// and nobody can be asked anything.
+pub fn ask_remote(config: &Config, board: &Board) -> anyhow::Result<Asked> {
+    ask(config, board, Remote::without_terminal)
+}
+
+fn ask(
+    config: &Config,
+    board: &Board,
+    run_as: impl FnOnce(Remote) -> Remote,
+) -> anyhow::Result<Asked> {
+    let repo = repository(board)?;
     let branch =
         configured_or_current_branch(&repo, config.base_branch_for(&board.slug).as_deref())?;
     let tip = || {
         rev_parse(&repo, &format!("refs/heads/{branch}")).ok_or_else(|| {
-            let (base, repo) = (branch.clone(), path.clone());
+            let (base, repo) = (branch.clone(), repo.display().to_string());
             Refusal::BaseBranchMissing { base, repo }
         })
     };
     tip()?;
-    let Some(target) = Remote::of(&repo, &branch)? else {
+    let Some(target) = Remote::of(&repo, &branch)?.map(run_as) else {
         let command = how_to_set(&repo, &branch)?;
         return Err(NotPushed::NoRemote { branch, command }.into());
     };
 
     let no_answer = |failure| no_answer(&repo, &target, failure);
     let there = target.commit().map_err(no_answer)?;
-    if let Some(there) = &there
-        && rev_parse(&repo, there).is_none()
-    {
-        target.fetch().map_err(no_answer)?;
+    if let Some(there) = &there {
         if rev_parse(&repo, there).is_none() {
-            let (branch, remote) = (target.branch().to_string(), target.name());
-            return Err(NotPushed::Moving { branch, remote }.into());
+            target.fetch().map_err(no_answer)?;
+            if rev_parse(&repo, there).is_none() {
+                let (branch, remote) = (target.branch().to_string(), target.name());
+                return Err(NotPushed::Moving { branch, remote }.into());
+            }
         }
+        // The board counts from there what is not pushed yet, see `service::unpushed`. At worst it
+        // goes on with what Git knew before.
+        let _ = target.note(there);
     }
     let commit = tip()?;
     if let Some(there) = &there {
@@ -211,17 +232,103 @@ pub fn plan_push(store: &Store, config: &Config, board: &Board) -> anyhow::Resul
             .into());
         }
     }
-    Ok(PushPlan {
-        unpushed: unpushed(store, board, &repo, &branch, &commit, there.as_deref())?,
+    Ok(Asked {
+        commits: Commits::between(&repo, &branch, &commit, there.as_deref())?,
+        repo,
         branch,
         commit,
-        remote: target.name(),
-        addresses: target.addresses().to_vec(),
-        remote_branch: target.branch().to_string(),
-        remote_commit: there,
-        repo,
         target,
+        there,
     })
+}
+
+fn repository(board: &Board) -> Result<PathBuf, Refusal> {
+    let no_repository = || Refusal::NoRepository {
+        board: board.slug.clone(),
+    };
+    let repo = board.repo_root.clone().ok_or_else(no_repository)?;
+    match Path::new(&repo).is_dir() {
+        true => Ok(repo.into()),
+        false => Err(Refusal::RepositoryGone { repo }),
+    }
+}
+
+impl Asked {
+    pub fn plan(self, store: &Store, board: &Board) -> Result<PushPlan, StoreError> {
+        Ok(PushPlan {
+            unpushed: self.commits.with_items(store, board)?,
+            branch: self.branch,
+            commit: self.commit,
+            remote: self.target.name(),
+            addresses: self.target.addresses().to_vec(),
+            remote_branch: self.target.branch().to_string(),
+            remote_commit: self.there,
+            repo: self.repo,
+            target: self.target,
+        })
+    }
+}
+
+/// What the human has confirmed, for another process that does it: that gets a [`PushPlan`] from
+/// this again, without asking the remote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Confirmed {
+    branch: String,
+    commit: String,
+    remote: String,
+    addresses: Vec<String>,
+    remote_branch: String,
+    remote_commit: Option<String>,
+    /// How many commits that are.
+    pub commits: usize,
+}
+
+impl Confirmed {
+    pub fn of(plan: &PushPlan) -> Self {
+        Self {
+            branch: plan.branch.clone(),
+            commit: plan.commit.clone(),
+            remote: plan.remote.clone(),
+            addresses: plan.addresses.clone(),
+            remote_branch: plan.remote_branch.clone(),
+            remote_commit: plan.remote_commit.clone(),
+            commits: plan.unpushed.commits,
+        }
+    }
+
+    /// The branch on the remote, as Git writes it: `origin/main`.
+    pub fn place(&self) -> String {
+        format!("{}/{}", self.remote, self.remote_branch)
+    }
+
+    /// The plan that was confirmed, for a process without a terminal. Refused if the settings of Git
+    /// lead to another place by now.
+    pub(super) fn plan(&self, store: &Store, board: &Board) -> anyhow::Result<PushPlan> {
+        let repo = repository(board)?;
+        let target = Remote::of(&repo, &self.branch)?.filter(|target| {
+            target.name() == self.remote
+                && target.branch() == self.remote_branch
+                && target.addresses() == self.addresses
+        });
+        let another_place = || NotPushed::AnotherPlace {
+            branch: self.branch.clone(),
+            place: self.place(),
+        };
+        let asked = Asked {
+            target: target.ok_or_else(another_place)?.without_terminal(),
+            commits: Commits::between(
+                &repo,
+                &self.branch,
+                &self.commit,
+                self.remote_commit.as_deref(),
+            )?,
+            repo,
+            branch: self.branch.clone(),
+            commit: self.commit.clone(),
+            there: self.remote_commit.clone(),
+        };
+        Ok(asked.plan(store, board)?)
+    }
 }
 
 /// Push the commit of the `plan`, which the human has confirmed, and nothing that was merged since.
@@ -260,8 +367,9 @@ pub fn push(
     let left = rev_parse(&plan.repo, &format!("refs/heads/{}", plan.branch))
         .ok_or_else(|| anyhow!("there is no branch {} any more", plan.branch))
         .and_then(|tip| {
-            let (repo, pushed) = (&plan.repo, Some(plan.commit.as_str()));
-            unpushed(store, board, repo, &plan.branch, &tip, pushed)
+            let pushed = Some(plan.commit.as_str());
+            let left = Commits::between(&plan.repo, &plan.branch, &tip, pushed)?;
+            Ok(left.with_items(store, board)?)
         });
     let left = left.unwrap_or_else(|error| {
         warnings.push(format!(
@@ -277,79 +385,6 @@ impl PushPlan {
     pub fn place(&self) -> String {
         format!("{}/{}", self.remote, self.remote_branch)
     }
-}
-
-/// The commits up to `new` that are not in `old`, and the items of the board that they have merged
-/// into `base`.
-fn unpushed(
-    store: &Store,
-    board: &Board,
-    repo: &Path,
-    base: &str,
-    new: &str,
-    old: Option<&str>,
-) -> anyhow::Result<Unpushed> {
-    let without = old.map(|old| format!("^{old}"));
-    let list = |options: &[&str]| -> anyhow::Result<String> {
-        let mut args = vec!["rev-list"];
-        args.extend(options);
-        args.push(new);
-        args.extend(without.as_deref());
-        Ok(String::from_utf8_lossy(&git(repo, &args)?).into_owned())
-    };
-    let commits = list(&[])?;
-    let commits: HashSet<&str> = commits.lines().collect();
-    if commits.is_empty() {
-        return Ok(Unpushed::default());
-    }
-    // Each comes after a line with its commit. Git quotes what was merged, but not where to.
-    let subjects = list(&["--merges", "--format=%s"])?;
-    let subjects: Vec<&str> = subjects
-        .lines()
-        .filter(|line| line.starts_with("Merge ") && line.contains('\''))
-        .collect();
-
-    let all = ItemFilter {
-        include_archived: true,
-        sprint: SprintFilter::All,
-        status: None,
-    };
-    let items = store.list_items(board.id, all)?;
-    let mut merged: HashMap<i64, Vec<String>> = HashMap::new();
-    for (item, commit) in store.merge_commits(board.id)? {
-        merged.entry(item).or_default().push(commit);
-    }
-    let tips = Tips::in_repository(repo, board, &items, Some(base));
-    let is_in = |item: &Item| {
-        // The board has merged it.
-        if let Some(own) = merged.get(&item.id)
-            && own.iter().any(|commit| commits.contains(commit.as_str()))
-        {
-            return true;
-        }
-        // Somebody has done so by hand. Without a merge commit, only the branch can tell; it also
-        // is among the commits as long as nobody has worked on the item, unless that is Done.
-        let branch = super::start::worktree_branch(board, item);
-        let quoted = format!("'{branch}'");
-        let is_done = item.status == Status::Done;
-        branch != base
-            && (subjects.iter().any(|subject| subject.contains(&quoted))
-                || (is_done
-                    && tips
-                        .branch(&branch)
-                        .is_some_and(|tip| commits.contains(tip))))
-    };
-    let items = items.iter().filter(|item| is_in(item));
-    let items = items.map(|item| MergedItem {
-        id: item.id,
-        key: item.key.clone(),
-        title: item.title.clone(),
-        status: item.column(),
-    });
-    Ok(Unpushed {
-        commits: commits.len(),
-        items: items.collect(),
-    })
 }
 
 fn no_answer(repo: &Path, target: &Remote, failure: Failure) -> NotPushed {
@@ -418,12 +453,32 @@ fn git_command(repo: &Path, args: &[&str]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+impl PushPlan {
+    /// A push that nobody carries out. The names are in Chinese for the tests of the board, which
+    /// look for fixed text in English.
+    pub fn sample(address: &str, unpushed: Unpushed) -> Self {
+        let target = Remote::sample(address);
+        Self {
+            branch: "main".to_string(),
+            commit: "1234567".repeat(6),
+            remote: "远程".to_string(),
+            addresses: target.addresses().to_vec(),
+            remote_branch: "主干".to_string(),
+            remote_commit: Some("7654321".repeat(6)),
+            unpushed,
+            repo: "/nonexistent".into(),
+            target,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
 
     use std::process::Command;
 
-    use crate::domain::EventKind;
+    use crate::domain::{EventKind, Status};
     use crate::process;
     use crate::service::bundle::tests::{commit, git, identify, path};
     use crate::service::moves::tests::new_item;
@@ -431,16 +486,16 @@ mod tests {
 
     /// A board on a repository whose `main` is at `origin` with its only commit, a bare
     /// repository next to it.
-    struct Desk {
-        dir: tempfile::TempDir,
-        store: Store,
-        board: Board,
-        config: Config,
+    pub(crate) struct Desk {
+        pub dir: tempfile::TempDir,
+        pub store: Store,
+        pub board: Board,
+        pub config: Config,
     }
 
     impl Desk {
         /// `items` are the titles of S-1 and so on.
-        fn new(items: &[&str]) -> Self {
+        pub fn new(items: &[&str]) -> Self {
             let desk = Self::without_remote(items);
             let (repo, origin) = (desk.repo(), desk.origin());
             git(
@@ -452,14 +507,14 @@ mod tests {
             desk
         }
 
-        fn without_remote(items: &[&str]) -> Self {
+        pub fn without_remote(items: &[&str]) -> Self {
             let dir = tempfile::tempdir().expect("tempdir");
             // As Git names it.
             let repo = dir.path().canonicalize().expect("real path").join("repo");
             git(dir.path(), &["init", "-q", "-b", "main", path(&repo)]);
             identify(&repo);
             commit(&repo, "first");
-            let mut store = Store::open_in_memory().expect("store");
+            let mut store = Store::open(&dir.path().join("scrum.db")).expect("store");
             let board = store.get_or_create_board("demo", "Demo", Some(&repo));
             let board = board.expect("board");
             for title in items {
@@ -474,16 +529,16 @@ mod tests {
             }
         }
 
-        fn repo(&self) -> PathBuf {
+        pub fn repo(&self) -> PathBuf {
             PathBuf::from(self.board.repo_root.as_deref().expect("a repository"))
         }
 
-        fn origin(&self) -> PathBuf {
+        pub fn origin(&self) -> PathBuf {
             self.dir.path().join("origin.git")
         }
 
         /// Merge a branch of the item with one commit, as a human does it by hand.
-        fn merge(&self, key: &str, option: &str) -> String {
+        pub fn merge(&self, key: &str, option: &str) -> String {
             let (repo, branch) = (self.repo(), format!("scrum/demo/{}", key.to_lowercase()));
             git(&repo, &["switch", "-q", "-c", &branch]);
             commit(&repo, &format!("work on {key}"));
@@ -492,16 +547,16 @@ mod tests {
             self.at("main")
         }
 
-        fn at(&self, name: &str) -> String {
+        pub fn at(&self, name: &str) -> String {
             git(&self.repo(), &["rev-parse", name])
         }
 
-        fn at_origin(&self) -> String {
+        pub fn at_origin(&self) -> String {
             git(&self.origin(), &["rev-parse", "main"])
         }
 
         /// Somebody else pushes a commit.
-        fn push_from_elsewhere(&self) -> String {
+        pub fn push_from_elsewhere(&self) -> String {
             let other = self.dir.path().join("other");
             let origin = self.origin();
             let clone = ["clone", "-q", path(&origin), path(&other)];
@@ -512,21 +567,21 @@ mod tests {
             theirs
         }
 
-        fn plan(&self) -> anyhow::Result<PushPlan> {
+        pub fn plan(&self) -> anyhow::Result<PushPlan> {
             plan_push(&self.store, &self.config, &self.board)
         }
 
-        fn why_not(&self) -> NotPushed {
+        pub fn why_not(&self) -> NotPushed {
             let refused = self.plan().expect_err("no plan");
             refused.downcast().expect("a reason")
         }
 
-        fn push(&mut self, plan: &PushPlan) -> anyhow::Result<Pushed> {
+        pub fn push(&mut self, plan: &PushPlan) -> anyhow::Result<Pushed> {
             push(&mut self.store, &self.board, plan, None, &mut |_| {})
         }
 
         /// The notes about pushes in the history of an item.
-        fn history(&self, key: &str) -> Vec<String> {
+        pub fn history(&self, key: &str) -> Vec<String> {
             let item = self.store.get_item(self.board.id, key).expect("read");
             let events = self.store.events_for_item(item.expect("item").id);
             let events = events.expect("events").into_iter();
@@ -535,7 +590,7 @@ mod tests {
         }
     }
 
-    fn keys(unpushed: &Unpushed) -> Vec<&str> {
+    pub(crate) fn keys(unpushed: &Unpushed) -> Vec<&str> {
         unpushed.items.iter().map(|it| it.key.as_str()).collect()
     }
 
@@ -610,6 +665,86 @@ mod tests {
             let last = desk.store.events_for_item(item.id).expect("events").pop();
             let is_own = by_human.contains(&last.expect("an event").id);
             assert_eq!(is_own, caller != pane, "{who}");
+        }
+    }
+
+    /// The settings can have a fetch put the branch anywhere, and Git protects what is there. Who
+    /// only looks at what a push would do has not asked for any of that to change.
+    #[test]
+    fn a_question_moves_nothing_but_what_git_knows_of_its_remotes() {
+        let desk = Desk::new(&[]);
+        let repo = desk.repo();
+        git(&repo, &["tag", "stable"]);
+        git(&repo, &["update-ref", "refs/mine/stable", "main"]);
+        let pushed = commit(&repo, "pushed by hand");
+        git(&repo, &["push", "-q", path(&desk.origin()), "main"]);
+        commit(&repo, "ours");
+        let set = |refspecs: &[&str]| {
+            git(&repo, &["config", "--unset-all", "remote.origin.fetch"]);
+            for refspec in refspecs {
+                git(&repo, &["config", "--add", "remote.origin.fetch", refspec]);
+            }
+        };
+        let others = || {
+            let all = git(&repo, &["for-each-ref"]);
+            let others = all.lines().filter(|line| !line.contains("refs/remotes/"));
+            others.map(str::to_string).collect::<Vec<_>>()
+        };
+        let before = others();
+        assert_eq!(before.len(), 3, "{before:?}");
+
+        // The commit that the remote has is here.
+        let refspecs = [
+            "refs/heads/main:refs/tags/stable",
+            "+refs/heads/main:refs/tags/stable",
+            "+refs/heads/main:refs/mine/stable",
+            "+refs/*:refs/*",
+        ];
+        for refspec in refspecs {
+            set(&[refspec]);
+            let plan = desk.plan().expect("a plan");
+            assert_eq!(plan.remote_commit.as_ref(), Some(&pushed));
+            assert_eq!(others(), before, "{refspec}");
+        }
+
+        // Now it has to be fetched. The board asks in the same way.
+        let theirs = desk.push_from_elsewhere();
+        assert!(rev_parse(&repo, &theirs).is_none());
+        set(&[&refspecs[..], &["+refs/heads/*:refs/remotes/origin/*"]].concat());
+        ask_remote(&desk.config, &desk.board).expect_err("it is behind");
+        assert!(rev_parse(&repo, &theirs).is_some());
+        assert_eq!(others(), before);
+        assert_eq!(desk.at("refs/remotes/origin/main"), theirs);
+    }
+
+    /// As with a fetch, only a `+` lets commits go that the remote does not have any more.
+    #[test]
+    fn a_question_takes_commits_from_a_remote_branch_only_if_the_settings_say_so() {
+        for (refspec, moves) in [
+            ("refs/heads/*:refs/remotes/origin/*", false),
+            ("+refs/heads/*:refs/remotes/origin/*", true),
+        ] {
+            let desk = Desk::new(&[]);
+            let (repo, there) = (desk.repo(), "refs/remotes/origin/main");
+            let at_origin = desk.at_origin();
+            commit(&repo, "ours");
+            git(&repo, &["config", "remote.origin.fetch", refspec]);
+            git(&repo, &["update-ref", there, "main"]);
+            let plan = desk.plan().expect("a plan");
+            assert_eq!(plan.remote_commit.as_ref(), Some(&at_origin));
+            let expected = if moves { at_origin } else { desk.at("main") };
+            assert_eq!(desk.at(there), expected, "{refspec}");
+
+            // It goes forward in any case, and is there again if it was not.
+            git(&repo, &["push", "-q", path(&desk.origin()), "main"]);
+            for reset in [
+                &["update-ref", there, "main~1"][..],
+                &["update-ref", "-d", there],
+            ] {
+                git(&repo, reset);
+                desk.plan().expect("a plan");
+                assert_eq!(desk.at(there), desk.at("main"), "{refspec} {reset:?}");
+            }
         }
     }
 
