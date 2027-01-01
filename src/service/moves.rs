@@ -767,13 +767,22 @@ fn dod_gate(
                 };
                 // Accepting still gives every failure in one go: the item goes back to its
                 // agent with all of them.
+                let planned = checks.commit.clone();
                 let ran = checks
                     .run(&mut std::io::sink(), &mut wanted, OnFailure::Continue)
                     .ok_or_else(|| StoreError::AutoReviewOver(item.key.clone()))?;
                 let results = ran.results;
+                // Somebody committed while the checks ran, so they are not about any commit.
+                let moved = planned.is_some()
+                    && results
+                        .iter()
+                        .any(|result| result.commit != planned);
                 store.record_dod_check(board.id, &item.key, &results)?;
                 for result in results.iter().filter(|result| !result.passed) {
                     failures.push(own_warnings::dod_check_failure(result));
+                }
+                if moved {
+                    failures.push(own_warnings::dod_checkout_moved(&item.key));
                 }
                 outcome.dod_checks.push((item.key.clone(), results));
             }
@@ -1382,5 +1391,38 @@ pub(super) mod tests {
         )
         .expect_err("blocked");
         assert!(format!("{error}").contains("blocked by"));
+    }
+
+    /// A check that passed, and then the checkout moved to another commit: the result says
+    /// nothing about the commit that would enter Done.
+    #[test]
+    fn a_commit_while_the_checks_run_is_not_a_pass() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).expect("mkdir");
+        git(&repo, &["init", "-q", "-b", "main"]);
+        identify(&repo);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        let (mut store, board, item) = setup(&repo);
+        let config = config(
+            Enforce::Block,
+            "git commit -q --allow-empty -m meanwhile",
+        );
+
+        let error = move_one(
+            &mut store,
+            &board,
+            &config,
+            &item.key,
+            Status::Done,
+            OFFLINE,
+        )
+        .expect_err("the commit was not checked");
+        let message = format!("{error}");
+        assert!(message.contains("another commit"), "{message}");
+        let item = store.get_item(board.id, &item.key).unwrap().unwrap();
+        assert_eq!(item.status, Status::Review);
+        let (_, results) = store.latest_dod_check(item.id).unwrap().expect("recorded");
+        assert!(results[0].commit.is_none(), "not of any commit");
     }
 }
