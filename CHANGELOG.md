@@ -8,17 +8,20 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `report flow [--sprint NAME] [--json]` breaks a sprint's Done items into development, review
-  and rework, merge and queue, and total, and lists the rework count, machine (shown by alias;
-  both name and alias in JSON) and points. It summarizes the median, average and longest of
-  each stage, compares machines with their completed item count and each stage's median,
-  average and longest, and measures merge capacity when another item waits in the Merge Queue:
-  average gap, merges per hour and average items In Progress meanwhile, weighted by their actual
-  overlap in seconds. Only completed Finalizer rounds that merged a branch count as merges;
-  cancelled merges or branchless cleanup have no merge stage. A stage an item did not go through
-  is `-` and stays out of the averages; cancelled items are not listed. The board's `Q` opens
-  the same summary in a scrollable chart window in the style and place of the burndown and
-  cumulative flow windows. Waits for approval in Review count as review, as in the stage times.
+- `report flow [--sprint NAME] [--format md|json] [--out FILE]` breaks a sprint's Done items
+  into development, review and rework, merge and queue, and total, and lists the rework count,
+  machine (shown by alias; JSON keeps the real name in `machine` and the alias in
+  `machine_alias`, taken from the copy on a joined board as the board does) and points. It
+  summarizes the median, average and longest of each stage, compares machines with their
+  completed item count and each stage's median, average and longest, and measures merge
+  capacity when another item waits in the Merge Queue: average gap, merges per hour and
+  average items In Progress meanwhile, weighted by their actual overlap in seconds. Only
+  completed Finalizer rounds that merged a branch count as merges; cancelled merges or
+  branchless cleanup have no merge stage. A stage an item did not go through is `-` and stays
+  out of the averages; cancelled items are not listed. The board's `Q` opens the same summary
+  in a scrollable chart window in the style and place of the burndown and cumulative flow
+  windows; `↑`/`↓`, the wheel or touch scroll it when it does not fit. Waits for approval in
+  Review count as review, as in the stage times.
 - `herdr-scrum push` pushes what is merged into the Base Branch. It asks the remote where its branch
   is, lists the commits, the items and where they go, asks once, and pushes exactly the commit that
   it has shown; what is merged meanwhile stays for the next time. `--dry-run` only shows it, `--yes`
@@ -89,6 +92,24 @@ intends to follow [Semantic Versioning](https://semver.org/).
   left and an existing one stays byte for byte. Writing them again after a failure does not
   create duplicate action items or feedback. The board's Retrospective and Sprint Review use
   the same path.
+- `plan --dry-run` now checks `--name` as applying does: a blank name or one already used
+  by another sprint is refused instead of printing a preview. A dry run shows the trimmed
+  name that applying would write.
+- `sprint edit` on a cancelled sprint now says that it is cancelled and cannot be edited,
+  instead of calling it closed.
+- `standup --since` now refuses negative durations such as `-5h` and timestamps in the
+  future, and names the accepted forms (`24h`, `7d`, `90m` or RFC3339) instead of setting
+  the window start in the future or leaving the report empty without a word.
+- `report aging --hours` now accepts only a whole number of at least 1 and refuses other
+  values with a message; `0` and negative numbers no longer show a threshold that differs
+  from the one the report uses.
+- `boards goal set` with a blank text now says the Product Goal must not be empty, instead
+  of speaking of an item title.
+- `export --format md` now includes cancelled items in a `## Cancelled` section at the end,
+  when there are any, as JSON, CSV and HTML already had them.
+- `retro write` no longer shows the done points of a cancelled sprint as its velocity: a
+  cancelled sprint records no velocity, so its Retrospective leaves the Velocity line out, as
+  `report velocity` leaves the sprint out.
 - The form for starting one item no longer disappears in a window of 40 columns or narrower:
   it keeps the room for its fields, the agent and the button. The form for linking an item is
   also wide enough for its values there, instead of shrinking to a column of labels.

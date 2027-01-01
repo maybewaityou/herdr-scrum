@@ -729,8 +729,11 @@ pub fn render_data(retro: &Retro, words: Wording) -> String {
         Some(points) => fact("Committed: {} points", &[&points]),
         None => fact("Committed: -", &[]),
     }
-    let velocity = sprint.velocity_points.unwrap_or(done_points);
-    fact("Velocity: {} points ({})", &[&velocity, &done.len()]);
+    // A cancelled sprint records no velocity, as in `report velocity`.
+    if sprint.state != SprintState::Cancelled {
+        let velocity = sprint.velocity_points.unwrap_or(done_points);
+        fact("Velocity: {} points ({})", &[&velocity, &done.len()]);
+    }
     if let Some(remaining) = retro.remaining_points {
         fact("Remaining at close: {} points", &[&remaining]);
     }
@@ -1025,6 +1028,43 @@ mod tests {
         }
         assert!(
             data.contains("\n## Time in each stage\n\n- Ready: "),
+            "{data}"
+        );
+    }
+
+    #[test]
+    fn a_cancelled_sprint_has_no_velocity_in_the_retro() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open_in_memory().expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        let sprint = store.start_sprint(board.id, "s1", 7, None).expect("sprint");
+        let mut new = action("shipped");
+        new.points = Some(3);
+        store
+            .create_item(board.id, &new, Some(sprint.id))
+            .expect("item");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            store.move_item(board.id, "S-1", status).expect("move");
+        }
+        store.cancel_sprint(board.id, "pivot").expect("cancel");
+        let sprint = store.sprint_by_id(sprint.id).unwrap().unwrap();
+        assert_eq!(sprint.state, SprintState::Cancelled);
+
+        let retro = build_retro(&store, &board, &sprint).expect("retro");
+        let data = render_data(&retro, Wording::ENGLISH);
+        assert!(
+            !data.lines().any(|line| line.starts_with("- Velocity:")),
+            "a cancelled sprint has no velocity:\n{data}"
+        );
+        assert!(
+            data.lines().any(|line| line == "  - S-1 shipped (3 pts)"),
             "{data}"
         );
     }

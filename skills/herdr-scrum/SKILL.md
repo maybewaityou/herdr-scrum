@@ -738,7 +738,7 @@ What the sections above do not mention:
 | Goal | Command |
 |---|---|
 | Standup: what reached Review or Done, what is in progress, what is blocked | `standup --since 24h --json` |
-| Flow report: development, review, merge times by machine, rework counts and merge capacity | `report flow --json` |
+| Flow report: development, review, merge times by machine, rework counts and merge capacity | `report flow --format json` |
 | What is merged, but not on the remote yet | `push --dry-run --json` |
 | Snapshot of the whole board | `export --format md --out board.md` (or `json`, `csv`, `html`) |
 | Which commit is this build from? | `--version` |

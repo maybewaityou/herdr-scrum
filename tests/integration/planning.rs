@@ -1058,3 +1058,54 @@ fn a_plan_with_dependencies_matches_item_depend() {
     assert_eq!(planned, manual);
     assert_eq!(planned.1["blocked_by"], serde_json::json!(["S-1"]));
 }
+
+#[test]
+fn a_plan_dry_run_checks_the_sprint_name_like_applying_it() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("plan-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["sprint", "start", "--name", "s1", "--days", "7", "--json"],
+    );
+    scrum_json(&state, &config, &project, &["sprint", "close", "--json"]);
+    fs::write(project.join("plan.json"), r#"{"items":[{"title":"work"}]}"#).expect("plan");
+
+    for extra in [&[][..], &["--json"][..]] {
+        let mut args = vec!["plan", "--from", "plan.json", "--name", "s1", "--dry-run"];
+        args.extend_from_slice(extra);
+        let output = scrum(&state, &config, &project, &args);
+        assert!(!output.status.success(), "{args:?} accepted: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("already exists"), "{args:?}: {stderr}");
+    }
+
+    for name in ["   ", " s1 "] {
+        let output = scrum(
+            &state,
+            &config,
+            &project,
+            &["plan", "--from", "plan.json", "--name", name, "--dry-run"],
+        );
+        assert!(
+            !output.status.success(),
+            "name {name:?} accepted: {output:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let expected = if name.trim().is_empty() {
+            "must not be empty"
+        } else {
+            "already exists"
+        };
+        assert!(stderr.contains(expected), "name {name:?}: {stderr}");
+    }
+
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null(), "{current}");
+    let items = scrum_json(&state, &config, &project, &["item", "list", "--json"]);
+    assert!(items.as_array().expect("items").is_empty(), "{items}");
+}

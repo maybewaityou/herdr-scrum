@@ -20,14 +20,20 @@ const AGENT: &str = "dev";
 const PANE: &str = "w9:p1";
 
 /// The first check that runs goes on while `hold-first` is in the home directory, and any other
-/// one while `hold-second` is there.
-const CHECK: &str = r#"
+/// one while `hold-second` is there. It ends when the tests are gone, which may have been killed.
+fn checks() -> String {
+    let tests = std::process::id();
+    format!(
+        r#"
 [dod]
 max_running = 1
-items = [{ text = "it runs", check = '''
+items = [{{ text = "it runs", check = '''
 name=first; if test -e "$HOME/first"; then name=second; fi
-touch "$HOME/$name"; while test -f "$HOME/hold-$name"; do sleep 0.02; done''' }]
-"#;
+touch "$HOME/$name"; while test -f "$HOME/hold-$name" && kill -0 {tests} 2>/dev/null; \
+do sleep 0.02; done''' }}]
+"#
+    )
+}
 
 /// How the agent of S-1 is, as this standup has it.
 fn state_in(report: &Value) -> Value {
@@ -107,7 +113,7 @@ fn colors_until(board: &Screen, what: &str, is_over: impl Fn(&[usize; 2]) -> boo
 fn a_joined_board_shows_the_agents_of_the_main_machine_as_they_are_there() {
     let (machines, _live) = Machines::joined();
     let Machines { mac, mini, .. } = &machines;
-    mac.configure(CHECK);
+    mac.configure(&checks());
     mini.configure("[ui]\nrefresh_secs = 300");
     let session = Session {
         mac,
@@ -168,8 +174,12 @@ fn a_joined_board_shows_the_agents_of_the_main_machine_as_they_are_there() {
     both_say(json!("blocked"));
     // The copy does not have what an agent at rest waits for, so it says that it is at work.
     hold("test");
-    let wait = r#"touch "$HOME/test"; while test -f "$HOME/hold-test"; do sleep 0.02; done"#;
-    let test = ["item", "test", "S-1", "--", "sh", "-c", wait];
+    let tests = std::process::id();
+    let wait = format!(
+        r#"touch "$HOME/test"; while test -f "$HOME/hold-test" && kill -0 {tests} 2>/dev/null; \
+           do sleep 0.02; done"#
+    );
+    let test = ["item", "test", "S-1", "--", "sh", "-c", wait.as_str()];
     let mut test = Process::start(session.command(&test));
     wait_until("the command of S-1", || mac.path("test").exists());
     session.agent_is(Some("idle"));
@@ -211,7 +221,7 @@ fn a_joined_board_shows_the_agents_of_the_main_machine_as_they_are_there() {
 fn a_copy_shows_where_an_acceptance_waits() {
     let (machines, _live) = Machines::joined();
     let Machines { mac, mini, .. } = &machines;
-    mac.configure(CHECK);
+    mac.configure(&checks());
     mini.configure("[ui]\nrefresh_secs = 300");
     let session = Session {
         mac,

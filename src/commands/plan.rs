@@ -80,9 +80,12 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
     }
 
     let name = match args.mode {
-        PlanMode::New => args
-            .name
-            .unwrap_or_else(|| format!("sprint-{}", ZonedDateTime::now().strftime("%Y-%m-%d"))),
+        PlanMode::New => {
+            let name = args
+                .name
+                .unwrap_or_else(|| format!("sprint-{}", ZonedDateTime::now().strftime("%Y-%m-%d")));
+            store.validate_new_sprint_name(board.id, &name)?
+        }
         PlanMode::Append => active
             .as_ref()
             .map(|sprint| sprint.name.clone())
