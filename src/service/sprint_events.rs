@@ -207,7 +207,7 @@ fn undo_failed(
         ));
     }
     anyhow!(
-        "{original:#}; could not undo the changes on the board: {undo_error:#}; left on the board: {}",
+        "{original:#}\ncould not undo the changes on the board: {undo_error:#}\nleft on the board: {}",
         left.join(", and ")
     )
 }

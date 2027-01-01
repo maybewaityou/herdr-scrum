@@ -342,6 +342,8 @@ impl App {
         };
         if view.work.unedited_draft {
             view.message = Some(status_text!("edit the draft first, then write it"));
+            view.scroll.set(0);
+            view.show_action.set(false);
             self.edit_retro();
             return;
         }
@@ -350,6 +352,8 @@ impl App {
             view.message = Some(status_text!(
                 "not written: the board has no repository root"
             ));
+            view.scroll.set(0);
+            view.show_action.set(false);
             return;
         };
         let result = write_retro(
@@ -385,6 +389,8 @@ impl App {
             }
             Err(error) => {
                 view.message = Some(status_text!("write: {}", format_args!("{error:#}")));
+                view.scroll.set(0);
+                view.show_action.set(false);
             }
         }
     }
@@ -856,10 +862,25 @@ mod tests {
         // Its place is a directory, so writing the document fails after the board changed.
         let path = repo.path().join("docs/retro/s1.md");
         std::fs::create_dir_all(&path).unwrap();
-        app.view.retro.as_mut().unwrap().work.notes.actions = vec![ProposedAction {
-            text: "Write more tests".to_string(),
-            selected: true,
-        }];
+        let actions = vec![
+            ProposedAction {
+                text: "Write more tests".to_string(),
+                selected: true,
+            },
+            ProposedAction {
+                text: "Review daily".to_string(),
+                selected: true,
+            },
+            ProposedAction {
+                text: "Keep notes".to_string(),
+                selected: true,
+            },
+        ];
+        {
+            let work = &mut app.view.retro.as_mut().unwrap().work;
+            work.notes.actions = actions.clone();
+            work.changed = true;
+        }
         rusqlite::Connection::open(&db)
             .expect("database")
             .execute_batch(
@@ -882,21 +903,50 @@ mod tests {
         assert!(message.contains("os error"), "{message}");
         assert!(message.contains("undo refused"), "{message}");
         assert!(message.contains("S-1"), "{message}");
-        assert!(message.contains("Write more tests"), "{message}");
+        assert!(message.contains("S-3"), "{message}");
+        assert!(message.contains("Keep notes"), "{message}");
         assert!(message.contains("recorded as held"), "{message}");
         assert!(message.contains("Retrospective of sprint s1"), "{message}");
         assert!(message.contains("Product Backlog"), "{message}");
-        assert_eq!(
-            view.work.notes.actions,
-            [ProposedAction {
-                text: "Write more tests".to_string(),
-                selected: true,
-            }]
-        );
+        assert_eq!(view.work.notes.actions, actions);
+
+        // The whole message is readable on the screen at common terminal widths.
+        for width in [120, 160, 200] {
+            let rows = shown_on(&app, ratatui::layout::Rect::new(0, 0, width, 40));
+            let visible = rows
+                .replace('│', " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            for expected in [
+                "write",
+                "os error",
+                "undo refused",
+                "S-1",
+                "S-3",
+                "Keep notes",
+                "recorded as held",
+                "Retrospective of sprint s1",
+                "Product Backlog",
+            ] {
+                assert!(
+                    visible.contains(expected),
+                    "{width} columns, {expected}:\n{rows}"
+                );
+            }
+        }
         let held = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
         assert!(held.retro_held_at.is_some());
-        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
-        assert_eq!(item.title, "Write more tests");
+        for (key, title) in [("S-1", "Write more tests"), ("S-3", "Keep notes")] {
+            let item = app.store.get_item(app.board.id, key).unwrap().unwrap();
+            assert_eq!(item.title, title);
+        }
         assert!(path.is_dir());
+
+        // Closing and opening the Retrospective again keeps the notes and their marks.
+        press(&mut app, KeyCode::Esc);
+        app.open_retro(&sprint);
+        let reopened = app.view.retro.as_ref().expect("retro reopens");
+        assert_eq!(reopened.work.notes.actions, actions);
     }
 }

@@ -12,7 +12,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
   the new items and the held record on the board, and only rename it into place at the end, so a
   document that cannot be written leaves the board as it was even when the disk is full. If the final
   rename or direct write fails and the board changes cannot be taken back, the command and the board
-  report both reasons and what stayed on the board; notes written on the board are kept.
+  report both reasons and what stayed on the board; notes written on the board are kept. Long messages
+  in the board's Sprint Review and Retrospective overlays wrap and scroll with the document, so both
+  reasons and everything left on the board can be read in full.
 
 ## [0.5.0] - 2027-01-01
 

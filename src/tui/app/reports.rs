@@ -405,6 +405,7 @@ impl App {
                 view.message = Some(status_text!(
                     "not written: the board has no repository root"
                 ));
+                view.scroll.set(0);
             }
             return;
         };
@@ -431,6 +432,7 @@ impl App {
             Err(error) => {
                 if let Some(view) = &mut self.view.sprint_review {
                     view.message = Some(status_text!("write: {}", format_args!("{error:#}")));
+                    view.scroll.set(0);
                 }
             }
         }
@@ -1097,6 +1099,26 @@ mod tests {
         assert!(message.contains("undo refused"), "{message}");
         assert!(message.contains("Sprint Review of sprint s1"), "{message}");
         assert!(message.contains("recorded as held"), "{message}");
+        for width in [120, 160, 200] {
+            let rows = shown_on(&app, ratatui::layout::Rect::new(0, 0, width, 40));
+            let visible = rows
+                .replace('│', " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            for expected in [
+                "write",
+                "os error",
+                "undo refused",
+                "Sprint Review of sprint s1",
+                "recorded as held",
+            ] {
+                assert!(
+                    visible.contains(expected),
+                    "{width} columns, {expected}:\n{rows}"
+                );
+            }
+        }
         let held = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
         assert!(held.review_held_at.is_some());
         assert!(document.is_dir());

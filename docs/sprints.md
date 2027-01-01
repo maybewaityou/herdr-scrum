@@ -378,7 +378,8 @@ change together or not at all: the whole document is written to a temporary file
 board changes are committed, and only renamed into place afterwards; if the document cannot
 be written, neither changes, an existing document stays as it was, and writing again does not
 add the same feedback twice. If the final rename fails and the board changes cannot be taken
-back, the command and the board say both reasons and what stayed on the board. With
+back, the command and the board say both reasons and what stayed on the board. The overlays
+wrap a long message and scroll it with the document, so it can be read in full. With
 
 ```toml
 [sprint_review]
@@ -405,7 +406,8 @@ and only renamed into place afterwards; if the document cannot be written, neith
 changes, an existing document stays as it was, and writing again does not add the same
 action twice. If the final rename fails and the board changes cannot be taken back, the
 command and the board say both reasons and what stayed on the board, and your notes are
-kept.
+kept. The overlays wrap a long message and scroll it with the document, so it can be read
+in full.
 
 With `--draft` the planner backend (`[sprint_planner]`) drafts these notes from
 the board's records. It opens them in your editor and writes the document only
