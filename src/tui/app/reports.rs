@@ -6,7 +6,7 @@ use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use super::App;
 use super::drafts::{self, FormDraft};
 use super::view::{
-    BoardColumn, BurndownView, CfdView, ItemDetailView, SprintReviewView, StandupView,
+    BoardColumn, BurndownView, CfdView, FlowView, ItemDetailView, SprintReviewView, StandupView,
     SwimlaneGroup, SwimlaneView,
 };
 use crate::domain::{Completion, Item, ScrumEvent, Sprint, Status};
@@ -15,7 +15,7 @@ use crate::service::increment::{
 };
 use crate::service::sprint_events::{DocumentOutcome, write_document};
 use crate::service::{
-    attach_sprint_goal, build_standup_report, machines_elsewhere, render_standup_markdown,
+    attach_sprint_goal, build_standup_report, flow, machines_elsewhere, render_standup_markdown,
 };
 use crate::store::{ItemFilter, SprintFilter, StoreError};
 use crate::tui::ui::{StatusText, status_text};
@@ -78,6 +78,43 @@ impl App {
                 self.view.cfd = Some(CfdView { sprint, points });
             }
             Err(error) => self.view.error(status_text!("cfd: {}", error)),
+        }
+    }
+
+    pub(super) fn open_flow(&mut self) {
+        let sprint = match self.store.current_sprint(self.board.id) {
+            Ok(Some(sprint)) => sprint,
+            Ok(None) => match self.store.last_closed_sprint(self.board.id) {
+                Ok(Some(sprint)) => sprint,
+                Ok(None) => {
+                    self.view.error(status_text!("no active or closed sprint"));
+                    return;
+                }
+                Err(error) => {
+                    self.view.error(status_text!("flow: {}", error));
+                    return;
+                }
+            },
+            Err(error) => {
+                self.view.error(status_text!("flow: {}", error));
+                return;
+            }
+        };
+
+        match flow::build_flow_report(
+            &self.store,
+            &self.board,
+            &sprint,
+            &self.view.machine_aliases,
+        ) {
+            Ok(report) => {
+                self.view.flow = Some(FlowView {
+                    sprint,
+                    report,
+                    scroll: Default::default(),
+                });
+            }
+            Err(error) => self.view.error(status_text!("flow: {}", error)),
         }
     }
 
@@ -321,12 +358,13 @@ impl App {
         }
     }
 
-    pub(super) fn add_review_feedback(&mut self, text: &str) {
+    pub(super) fn add_review_feedback(&mut self, text: &str) -> bool {
         let Some(view) = &self.view.sprint_review else {
-            return;
+            return false;
         };
         let sprint = &view.review.sprint;
         let result = add_feedback(&mut self.store, &self.board, sprint, text);
+        let added = result.is_ok();
         let message = match result {
             Ok(item) => {
                 self.reload_requested = true;
@@ -335,6 +373,7 @@ impl App {
             Err(error) => status_text!("feedback: {}", format_args!("{error:#}")),
         };
         self.refresh_sprint_review(Some(message));
+        added
     }
 
     pub(super) fn refresh_sprint_review(&mut self, message: Option<StatusText>) {
@@ -468,7 +507,10 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
     use jiff::ZonedDateTime;
 
+    use crate::config::Config;
     use crate::domain::{Status, Wording};
+    use crate::store::Store;
+    use crate::tui::app::App;
     use crate::tui::app::keymap::Keymap;
     use crate::tui::app::test_support::*;
     use crate::tui::app::view::{ItemDetailView, SwimlaneGroup};
@@ -614,6 +656,48 @@ mod tests {
     }
 
     #[test]
+    fn flow_opens_for_the_active_sprint_with_the_service_report() {
+        let mut app = test_app();
+        let sprint = app
+            .store
+            .start_sprint(app.board.id, "demo", 7, None)
+            .expect("sprint");
+        let item = app
+            .store
+            .create_item(app.board.id, &sample_new_item("finished"), Some(sprint.id))
+            .expect("item");
+        for status in [
+            Status::Ready,
+            Status::InProgress,
+            Status::Review,
+            Status::Done,
+        ] {
+            app.store
+                .move_item(app.board.id, &item.key, status)
+                .expect("move");
+        }
+
+        app.handle_key(KeyCode::Char('Q'), KeyModifiers::NONE);
+
+        let flow_view = app.view.flow.as_ref().expect("flow overlay");
+        assert_eq!(flow_view.sprint.id, sprint.id);
+        assert_eq!(flow_view.report.summary.completed, 1);
+        assert_eq!(flow_view.report.items[0].key, item.key);
+        let expected = crate::service::flow::build_flow_report(
+            &app.store,
+            &app.board,
+            &sprint,
+            &app.view.machine_aliases,
+        )
+        .expect("report");
+        assert_eq!(flow_view.report, expected);
+
+        app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(app.view.flow.is_none());
+        assert!(!app.should_quit);
+    }
+
+    #[test]
     fn swimlane_opens_cycles_and_closes() {
         let mut app = test_app();
         app.open_swimlane();
@@ -700,6 +784,44 @@ mod tests {
 
         app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
         assert!(app.view.sprint_review.is_none());
+    }
+
+    #[test]
+    fn feedback_that_fails_stays_in_the_input() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", None)
+            .expect("board");
+        store
+            .start_sprint(board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        let mut app = App::for_board(store, board, Config::default());
+        app.reload();
+        rusqlite::Connection::open(&path)
+            .expect("database")
+            .execute_batch(
+                "CREATE TRIGGER refuse_feedback BEFORE INSERT ON item
+                 WHEN NEW.external_ref LIKE 'review:%'
+                 BEGIN SELECT RAISE(ABORT, 'feedback refused'); END",
+            )
+            .expect("trigger");
+
+        app.handle_key(KeyCode::Char('I'), KeyModifiers::NONE);
+        app.handle_key(KeyCode::Char('a'), KeyModifiers::NONE);
+        for character in "dark mode".chars() {
+            app.handle_key(KeyCode::Char(character), KeyModifiers::NONE);
+        }
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+
+        let view = app.view.sprint_review.as_ref().expect("review");
+        assert_eq!(view.feedback_input.as_deref(), Some("dark mode"));
+        let message = view.message.as_ref().expect("the reason");
+        assert!(
+            message.to_string().contains("feedback refused"),
+            "{message}"
+        );
     }
 
     #[test]

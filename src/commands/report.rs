@@ -4,11 +4,13 @@ use anyhow::{Context, anyhow};
 use jiff::{Timestamp, ZonedDateTime};
 
 use crate::cli::{
-    ReportAgingArgs, ReportArgs, ReportBurndownArgs, ReportCommand, ReportCycleArgs, ReportFormat,
-    ReportImpedimentsArgs, ReportSnapshotArgs, ReportVelocityArgs,
+    ReportAgingArgs, ReportArgs, ReportBurndownArgs, ReportCommand, ReportCycleArgs,
+    ReportFlowArgs, ReportFormat, ReportImpedimentsArgs, ReportSnapshotArgs, ReportVelocityArgs,
 };
 use crate::commands::context::{Ctx, look_up_board, look_up_own_board};
-use crate::domain::{CfdPoint, GoalOutcome, Item, Sprint, SprintSnapshot, SprintState, Status};
+use crate::domain::{
+    CfdPoint, GoalOutcome, Item, Sprint, SprintSnapshot, SprintState, Status, Wording,
+};
 use crate::service::flow;
 use crate::store::{ItemFilter, ItemTiming, SprintFilter, Store};
 use crate::tui::ui::padded;
@@ -22,6 +24,7 @@ pub fn run(args: ReportArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
         ReportCommand::Cycle(args) => cycle(args, ctx),
         ReportCommand::Aging(args) => aging(args, ctx),
         ReportCommand::Impediments(args) => impediments(args, ctx),
+        ReportCommand::Flow(args) => flow(args, ctx),
     }
 }
 
@@ -270,6 +273,165 @@ fn impediments(args: ReportImpedimentsArgs, ctx: Ctx<'_>) -> anyhow::Result<()> 
         ReportFormat::Md => flow::render_impediments_markdown(&title, &found),
     };
     write_output(&output, args.out.as_deref())
+}
+
+fn flow(args: ReportFlowArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
+    let (store, board) = look_up_board(ctx)?;
+    let sprint = select_sprint(&store, board.id, args.sprint.as_deref())?;
+    let aliases = ctx.config.machine_aliases();
+    let report = flow::build_flow_report(&store, &board, &sprint, &aliases)?;
+
+    let output = if args.json {
+        serde_json::to_string_pretty(&serde_json::json!({
+            "sprint": sprint,
+            "items": &report.items,
+            "summary": &report.summary,
+            "machines": &report.machines,
+            "merge_capacity": &report.merge_capacity,
+        }))?
+    } else {
+        render_flow(&sprint, &report)
+    };
+    write_output(&output, args.out.as_deref())
+}
+
+fn render_flow(sprint: &Sprint, report: &flow::FlowReport) -> String {
+    let mut out = format!("# Flow · {}\n\n", sprint.name);
+    out.push_str(&format!(
+        "{} → {} · {}\n\n",
+        sprint.starts_on, sprint.ends_on, sprint.state
+    ));
+
+    out.push_str("## Items\n\n");
+    if report.items.is_empty() {
+        out.push_str("_No completed items in this sprint._\n\n");
+    } else {
+        out.push_str(
+            "| Item | Development | Review & rework | Merge & queue | Total | Reworks | Machine | Points |\n",
+        );
+        out.push_str("|---|---:|---:|---:|---:|---:|---|---:|\n");
+        for item in &report.items {
+            out.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                item.key,
+                format_flow_minutes(item.development_minutes),
+                format_flow_minutes(item.review_minutes),
+                format_flow_minutes(item.merge_minutes),
+                format_flow_minutes(item.total_minutes),
+                item.reworks,
+                show_machine(&item.machine, &item.machine_alias),
+                item.points
+                    .map(|points| points.to_string())
+                    .unwrap_or_else(|| "-".to_string()),
+            ));
+        }
+        out.push('\n');
+    }
+
+    out.push_str("## Summary\n\n");
+    out.push_str("| Stage | Median | Average | Longest |\n");
+    out.push_str("|---|---:|---:|---:|\n");
+    for (label, stats) in [
+        ("Development", &report.summary.development),
+        ("Review & rework", &report.summary.review),
+        ("Merge & queue", &report.summary.merge),
+        ("Total", &report.summary.total),
+    ] {
+        out.push_str(&format!(
+            "| {label} | {} | {} | {} |\n",
+            format_flow_minutes(stats.median_minutes),
+            format_flow_minutes(stats.average_minutes),
+            longest_cell(stats),
+        ));
+    }
+
+    out.push_str("\n## By machine\n\n");
+    if report.machines.is_empty() {
+        out.push_str("_No completed items._\n");
+    } else {
+        out.push_str(
+            "| Machine | Done | Development | Review & rework | Merge & queue | Total |\n",
+        );
+        out.push_str("|---|---:|---|---|---|---|\n");
+        for machine in &report.machines {
+            let summary = &machine.summary;
+            out.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} |\n",
+                show_machine(&machine.machine, &machine.machine_alias),
+                summary.completed,
+                flow_stats_cell(&summary.development),
+                flow_stats_cell(&summary.review),
+                flow_stats_cell(&summary.merge),
+                flow_stats_cell(&summary.total),
+            ));
+        }
+        out.push_str(
+            "\nEach stage cell is median / average / longest with the longest item; `-` when no item had the stage.\n",
+        );
+    }
+
+    let capacity = &report.merge_capacity;
+    out.push_str("\n## Merge capacity\n\n");
+    out.push_str(&format!("- Merges: {}\n", capacity.merges));
+    out.push_str(&format!(
+        "- Consecutive merges measured while another item waited: {}\n",
+        capacity.gaps
+    ));
+    out.push_str(&format!(
+        "- Average gap between merges: {}\n",
+        capacity
+            .average_gap_minutes
+            .map(|minutes| flow::duration(minutes.round() as i64, Wording::ENGLISH))
+            .unwrap_or_else(|| "-".to_string())
+    ));
+    out.push_str(&format!(
+        "- Merges per hour: {}\n",
+        capacity
+            .merges_per_hour
+            .map(|rate| format!("{rate:.1}"))
+            .unwrap_or_else(|| "-".to_string())
+    ));
+    out.push_str(&format!(
+        "- Average items in progress during that time: {}\n",
+        capacity
+            .average_in_progress
+            .map(|count| format!("{count:.1}"))
+            .unwrap_or_else(|| "-".to_string())
+    ));
+    out
+}
+
+fn format_flow_minutes(minutes: Option<i64>) -> String {
+    match minutes {
+        Some(minutes) => flow::duration(minutes, Wording::ENGLISH),
+        None => "-".to_string(),
+    }
+}
+
+fn flow_stats_cell(stats: &flow::FlowStageStats) -> String {
+    format!(
+        "{} / {} / {}",
+        format_flow_minutes(stats.median_minutes),
+        format_flow_minutes(stats.average_minutes),
+        longest_cell(stats),
+    )
+}
+
+fn longest_cell(stats: &flow::FlowStageStats) -> String {
+    match (stats.longest_minutes, stats.longest_key.as_deref()) {
+        (Some(minutes), Some(key)) => {
+            format!("{} ({key})", flow::duration(minutes, Wording::ENGLISH))
+        }
+        (Some(minutes), None) => flow::duration(minutes, Wording::ENGLISH),
+        (None, _) => "-".to_string(),
+    }
+}
+
+fn show_machine(machine: &Option<String>, alias: &Option<String>) -> String {
+    alias
+        .clone()
+        .or_else(|| machine.clone())
+        .unwrap_or_else(|| "-".to_string())
 }
 
 fn write_output(output: &str, out: Option<&str>) -> anyhow::Result<()> {

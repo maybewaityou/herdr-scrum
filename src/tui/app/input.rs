@@ -155,6 +155,7 @@ impl App {
                 | Modal::Help
                 | Modal::Burndown
                 | Modal::Cfd
+                | Modal::Flow
                 | Modal::Swimlane
                 | Modal::Retro
                 | Modal::FollowUps
@@ -175,6 +176,7 @@ impl App {
                 | Modal::PendingCloseSprint
                 | Modal::SprintHistory
                 | Modal::Boards
+                | Modal::Push
                 | Modal::EventPrompt
                 | Modal::Deleted,
             ) => None,

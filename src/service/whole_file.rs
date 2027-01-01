@@ -171,13 +171,25 @@ fn read_if_there(path: &Path) -> io::Result<Option<String>> {
 /// Whether `name` is that of a temporary file that [`write_whole_file`] writes for the target
 /// named `target`: its name, a dot, [`RANDOM_CHARS`] alphanumeric characters and [`PARTIAL`].
 fn is_partial_of(name: &str, target: &str) -> bool {
-    let Some(rest) = name.strip_prefix(&format!("{target}.")) else {
+    is_partial_for(name, |it| it == target)
+}
+
+/// Whether `name` is that of a temporary file that [`write_whole_file`] writes in a directory
+/// for a target whose name `is_target` accepts: that name, a dot, [`RANDOM_CHARS`] alphanumeric
+/// characters and [`PARTIAL`].
+pub(super) fn is_partial_for(name: &str, is_target: impl Fn(&str) -> bool) -> bool {
+    let Some(unique) = name.strip_suffix(PARTIAL) else {
         return false;
     };
-    let Some(random) = rest.strip_suffix(PARTIAL) else {
+    let Some((target, random)) = unique.rsplit_once('.') else {
         return false;
     };
-    random.len() == RANDOM_CHARS && random.chars().all(|c| c.is_ascii_alphanumeric())
+    !target.is_empty() && is_random(random) && is_target(target)
+}
+
+/// Whether `text` is what `tempfile` puts between the name of a file and [`PARTIAL`].
+fn is_random(text: &str) -> bool {
+    text.len() == RANDOM_CHARS && text.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 /// Delete the files in `dir` whose names match that nobody has written to for `age`.
