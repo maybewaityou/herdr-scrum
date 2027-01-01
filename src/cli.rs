@@ -937,7 +937,7 @@ pub struct ItemEditArgs {
     #[arg(long, value_enum)]
     pub kind: Option<KindArg>,
 
-    #[arg(long)]
+    #[arg(long, conflicts_with = "clear_points")]
     pub points: Option<u32>,
 
     #[arg(long)]
@@ -954,26 +954,36 @@ pub struct ItemEditArgs {
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=5))]
     pub priority: Option<u8>,
 
-    #[arg(long, alias = "description", allow_hyphen_values = true)]
+    #[arg(
+        long,
+        alias = "description",
+        allow_hyphen_values = true,
+        conflicts_with = "clear_desc"
+    )]
     pub desc: Option<String>,
 
     #[arg(long)]
     pub clear_desc: bool,
 
-    #[arg(long, alias = "acceptance", allow_hyphen_values = true)]
+    #[arg(
+        long,
+        alias = "acceptance",
+        allow_hyphen_values = true,
+        conflicts_with = "clear_accept"
+    )]
     pub accept: Option<String>,
 
     #[arg(long)]
     pub clear_accept: bool,
 
-    #[arg(long = "label")]
+    #[arg(long = "label", conflicts_with = "clear_labels")]
     pub labels: Vec<String>,
 
     #[arg(long)]
     pub clear_labels: bool,
 
     /// External reference, for example github:owner/repo#123
-    #[arg(long = "external-ref")]
+    #[arg(long = "external-ref", conflicts_with = "clear_external_ref")]
     pub external_ref: Option<String>,
 
     /// Clear the external reference
