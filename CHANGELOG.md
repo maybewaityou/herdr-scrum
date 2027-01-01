@@ -6,6 +6,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A temporary file that a killed `backup --out` left beside its target is deleted by the next
+  write to the same target once it is ten minutes old; other files and newer temporary files
+  stay.
+- Accepting a plan whose requirements document cannot be saved removes the empty
+  `docs/requirements` and `docs` directories that it had just made; directories that were there
+  before stay.
+- A backup keeps the commit that a Rework returned, so a restored board still knows that
+  Automatic Review does not judge that commit a second time. Older backups without it restore as
+  usual.
+
 ## [0.4.0] - 2027-01-01
 
 What is new since 0.3.0, in short:
