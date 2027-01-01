@@ -562,7 +562,8 @@ selected, even if that has moved away from under the pointer. In a column it may
 cells to the side and two lines up or down, also on the next card, so that two taps with a
 finger are enough; in an overlay it has to be right next to the first one, on the same entry or
 field. A third click is a new one, and so is one after you have turned the wheel or pressed a
-key. While you type a filter, clicks and double clicks do the same, and you can go on typing.
+key. While you type a filter, clicks and double clicks still do what the table above says, and
+neither interrupts the input.
 
 The wheel or a trackpad scrolls what is under the pointer:
 

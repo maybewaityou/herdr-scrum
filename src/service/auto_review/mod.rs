@@ -42,12 +42,11 @@ use crate::config::{Config, ReviewSettings};
 use crate::domain::{
     AutoReview, AutoReviewStep, Board, CheckState, Enforce, EventKind, FinalizeState, Item,
     ItemFinalize, ItemReview, Message, ReviewState, ReworkBy, ReworkKind, Shortage, Status,
-    StopCause, automatic_reworks, short_commit,
+    StopCause, automatic_reworks, review_settle_grace, short_commit,
 };
 use crate::herdr::Herdr;
 use crate::store::{
-    AgentStateUpdate, FirstStep, NewRework, NextStep, REVIEW_SETTLE_GRACE_SECS, Store, StoreError,
-    TakeOver, Unmerged,
+    AgentStateUpdate, FirstStep, NewRework, NextStep, Store, StoreError, TakeOver, Unmerged,
 };
 
 mod checks;
@@ -1493,7 +1492,7 @@ fn refused_because(error: &anyhow::Error) -> String {
 /// has read its brief, and what a sync knows about the agents may be a moment old.
 fn settles_in(review: &AutoReview) -> Option<SignedDuration> {
     let began: Timestamp = review.opened_at.as_deref()?.parse().ok()?;
-    let settled = began + SignedDuration::from_secs(REVIEW_SETTLE_GRACE_SECS);
+    let settled = began + review_settle_grace();
     Some(Timestamp::now().duration_until(settled)).filter(SignedDuration::is_positive)
 }
 

@@ -871,7 +871,8 @@ fn the_event_hook_starts_the_next_item() {
         "data": { "pane_id": pane, "agent_status": "done" },
     });
     let mut hook = queue.board.command(&["agent-event"]);
-    hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string());
+    hook.env("HERDR_PLUGIN_EVENT_JSON", event.to_string())
+        .env("HERDR_SCRUM_TEST_SETTLE_GRACE_MS", "10");
     let said = succeeded(hook.output().expect("the hook"));
     assert!(said.contains("S-2: its turn to be started"), "{said}");
     assert_eq!(

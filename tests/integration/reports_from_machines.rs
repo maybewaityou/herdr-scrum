@@ -270,6 +270,8 @@ pub fn tab(home: &Home, command: &str) -> Command {
                 path_with_git("/usr/bin:/bin")
             ),
         );
+    shorten_fixed_times(&mut shell);
+    keep_settle_grace(&mut shell);
     shell
 }
 

@@ -229,13 +229,12 @@ fn is_too_old(key: String, machine: String, agent: Option<String>) -> Message {
     }
 }
 
-/// How long a request is valid. Integration tests make that short; only a debug build reads the
-/// setting.
+/// How long a request is valid. Integration tests can make that short with
+/// `HERDR_SCRUM_TEST_FOCUS_MS`; only a debug build reads the setting.
 fn valid_for() -> SignedDuration {
-    let test = std::env::var("HERDR_SCRUM_TEST_FOCUS_MS").ok();
-    let test = test.filter(|_| cfg!(debug_assertions));
-    let test = test.and_then(|ms| ms.parse().ok());
-    test.map_or(FOCUS_VALID_FOR, SignedDuration::from_millis)
+    let setting =
+        crate::domain::test_setting("HERDR_SCRUM_TEST_FOCUS_MS", FOCUS_VALID_FOR.unsigned_abs());
+    SignedDuration::try_from(setting).unwrap_or(FOCUS_VALID_FOR)
 }
 
 /// Ask for the agent that is on another Machine, as `nowhere` says. `store` is the database of this

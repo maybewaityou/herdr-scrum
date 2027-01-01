@@ -10,7 +10,8 @@ use rustix::fs::OFlags;
 use serde_json::{Value, json};
 
 use crate::common::{
-    fake_herdr, herdr_scrum, list_agent, scrum_json, scrum_json_with_fake, wait_until, write_script,
+    command_with_fake, fake_herdr, herdr_scrum, keep_settle_grace, list_agent, scrum_json,
+    scrum_json_with_fake, wait_until, write_script,
 };
 
 #[test]
@@ -158,7 +159,8 @@ fn an_item_does_not_follow_the_agent_of_another_board() {
 
     // The agent of `web` is gone; the one of `api` has finished its turn.
     list_agent(&log, &api.1, "w5:p1", "done");
-    let changes = scrum_json_with_fake(
+    // A sync within the settle grace leaves the fresh link of `web` alone.
+    let mut sync = command_with_fake(
         &state,
         &config,
         &web.0,
@@ -167,6 +169,10 @@ fn an_item_does_not_follow_the_agent_of_another_board() {
         None,
         &["sync", "--json"],
     );
+    keep_settle_grace(&mut sync);
+    let output = sync.output().expect("run sync");
+    assert!(output.status.success(), "{output:?}");
+    let changes: Value = serde_json::from_slice(&output.stdout).expect("json");
     assert_eq!(changes, serde_json::json!([]));
 }
 

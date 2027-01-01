@@ -44,6 +44,13 @@ use crate::store::Store;
 /// have more time after that.
 pub(super) const LIMIT: Duration = Duration::from_secs(5);
 
+/// The limit of this build. Tests of a debug build can make it shorter with
+/// `HERDR_SCRUM_TEST_HUB_LIMIT_MS`, so that a step does not wait five seconds on a Hub that does
+/// not answer; a release build ignores the setting.
+pub(super) fn limit() -> Duration {
+    crate::domain::test_setting("HERDR_SCRUM_TEST_HUB_LIMIT_MS", LIMIT)
+}
+
 /// How soon to come back to a step that another process is in the middle of, or that has not
 /// had enough time.
 pub(super) const SOON: Duration = Duration::from_secs(1);
@@ -162,7 +169,7 @@ pub(super) fn connection(store: &mut Store) -> anyhow::Result<(Credentials, HubL
 }
 
 pub(super) fn hub(credentials: &Credentials) -> Hub {
-    Hub::new(&credentials.url, &credentials.token, LIMIT)
+    Hub::new(&credentials.url, &credentials.token, limit())
 }
 
 /// Say that this computer is online, and get the list of the Machines.
@@ -199,7 +206,7 @@ pub fn connect(store: &mut Store, text: &str) -> anyhow::Result<Connection> {
     }
 
     let known_key = code.key.or(before.map(|before| before.key));
-    let hub = Hub::new(&code.url, &code.token, LIMIT);
+    let hub = Hub::new(&code.url, &code.token, limit());
     let (me, machines) = contact(&hub).with_context(|| format!("connect to {}", code.url))?;
     let is_stranger = known_key.is_none() && machines.len() > 1;
     let key = match known_key {
@@ -464,7 +471,7 @@ pub(super) fn check_in_with(
     // One process after the other, so that the second finds what the first has done. Copies
     // may take longer than this waits. Whoever gives up then has nothing left to do: the
     // other one has said that this computer is online, and is sending them.
-    let Some(_step) = lock_step(store, LIMIT * 2)? else {
+    let Some(_step) = lock_step(store, limit() * 2)? else {
         return Ok(Some(SOON));
     };
     let Standing::Connected(credentials) = Standing::of(store)? else {
@@ -600,8 +607,8 @@ pub(crate) mod tests {
     use std::fs;
 
     use crate::config::NotificationsConfig;
+    use crate::test_fake::write_fake;
     use crate::test_hub::{Fault, TestHub, contents};
-    use crate::test_script::write_script;
 
     /// A computer of its own, with a directory for its database.
     pub struct Computer {
@@ -773,7 +780,7 @@ pub(crate) mod tests {
         let mut mac = Computer::first(&hub, "mac");
         let calls = mac.dir.path().join("calls");
         let notifier = mac.dir.path().join("notifier");
-        write_script(
+        write_fake(
             &notifier,
             format!("#!/bin/sh\necho \"$1|$2\" >> '{}'\n", calls.display()),
         );
@@ -822,7 +829,7 @@ pub(crate) mod tests {
         let mac = Computer::first(&hub, "mac");
         let calls = mac.dir.path().join("calls");
         let notifier = mac.dir.path().join("notifier");
-        write_script(
+        write_fake(
             &notifier,
             format!("#!/bin/sh\necho told >> '{}'\n", calls.display()),
         );

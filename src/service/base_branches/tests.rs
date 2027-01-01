@@ -881,12 +881,17 @@ fn the_hub_does_not_forget_what_waits_for_a_machine_that_is_off_for_long() {
 }
 
 /// The process can end at any request, before the Hub has done what it asks for or after that.
+/// Getting the computers ready takes longer than one case, so several use the same ones.
 #[test]
 fn it_arrives_wherever_the_process_of_the_main_machine_stops() {
-    let try_it = |count: usize, is_done: bool| {
+    let try_it = |machines: &mut Machines, mini: &mut Other, count: usize, is_done: bool| {
         let case = format!("after {count}, {is_done}");
-        let (mut machines, [mut mini]) = Machines::with(["mini"]);
-        let first = machines.commit("one");
+        // Nothing is left of the case before.
+        assert_eq!(machines.waiting_for("mini").len(), 0, "{case}");
+        let place = machines.place_of("mini");
+        assert_eq!(place, (PlaceState::UpToDate, true), "{case}");
+
+        let first = machines.commit(&case);
         machines.step();
         machines.commit("two");
         machines.hub.cut_off(Some((count, is_done)));
@@ -896,12 +901,13 @@ fn it_arrives_wherever_the_process_of_the_main_machine_stops() {
 
         // What the first message says is right again now.
         git(&machines.repo, &["reset", "-q", "--hard", &first]);
-        let_a_minute_pass(&machines);
+        let_a_minute_pass(machines);
         machines.step();
         assert_eq!(machines.waiting_for("mini").len(), 1, "{case}");
-        mini.get();
+        assert_eq!(mini.get(), FastForward::Advanced(1), "{case}");
         let there = [mini.at("main"), mini.at("hub/main")];
         assert_eq!(there, [&*first; 2], "{case}");
+        machines.step();
         was_cut
     };
     let next = AtomicUsize::new(0);
@@ -909,9 +915,11 @@ fn it_arrives_wherever_the_process_of_the_main_machine_stops() {
     thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
+                let (mut machines, [mut mini]) = Machines::with(["mini"]);
                 loop {
                     let count = next.fetch_add(1, Ordering::Relaxed);
-                    let was_cut = [false, true].map(|is_done| try_it(count, is_done));
+                    let was_cut = [false, true]
+                        .map(|is_done| try_it(&mut machines, &mut mini, count, is_done));
                     if was_cut == [false; 2] {
                         break;
                     }

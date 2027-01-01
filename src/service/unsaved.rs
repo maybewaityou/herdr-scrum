@@ -534,15 +534,25 @@ fn wait_for_editor(editor: &mut Running) -> std::io::Result<ExitStatus> {
     process::hang_up_own_group();
     // Some save the text first. One that goes on all the same, for example because it has a
     // window of its own, can still do so: its file stays.
-    let ended = editor.wait_for(Duration::from_secs(3))?;
+    let ended = editor.wait_for(editor_grace())?;
     ended.ok_or_else(|| std::io::Error::other("it goes on without its terminal"))
 }
+
+/// How long an editor that ignores the hangup still has to save what it wrote after the terminal
+/// is gone. Tests of a debug build can make it shorter with
+/// `HERDR_SCRUM_TEST_EDITOR_GRACE_MS`, so that they do not wait three seconds for one that never
+/// ends; a release build ignores the setting.
+fn editor_grace() -> Duration {
+    crate::domain::test_setting("HERDR_SCRUM_TEST_EDITOR_GRACE_MS", EDITOR_GRACE)
+}
+
+const EDITOR_GRACE: Duration = Duration::from_secs(3);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::{ItemKind, NewItem};
-    use crate::test_script::write_script;
+    use crate::test_fake::write_fake;
 
     fn board() -> Board {
         let mut store = Store::open_in_memory().expect("store");
@@ -607,7 +617,7 @@ mod tests {
         let path = std::env::join_paths(&dirs).expect("a PATH");
         let install = |file: PathBuf| {
             let script = "#!/bin/sh\nprintf '%s in %s' \"${0##*/}\" \"$PATH\" > \"$1\"\n";
-            write_script(&file, script);
+            write_fake(&file, script);
         };
         let opened = |path: &CommandPath, own: &OsStr| {
             let editor = installed_editor(path, own);
