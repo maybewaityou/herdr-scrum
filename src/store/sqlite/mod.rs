@@ -39,6 +39,7 @@ mod joined_boards;
 mod leftovers;
 mod machine_aliases;
 mod machine_choice;
+mod machine_colors;
 mod machine_commits;
 mod machines;
 mod merge_ahead;
