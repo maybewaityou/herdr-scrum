@@ -559,8 +559,11 @@ board is open: Herdr then runs the plugin's event hook. Agents that do not work
 on any board cause no write. If an agent goes idle within the grace period, the
 hook waits until it is over. It does the same for a Reviewer or a Finalizer that
 stops soon after it has started, and looks again as soon as the grace is over.
-When an agent waits for its checks, the hook waits until they have ended, and
-looks again at once. Herdr reports no change when the pane of a working
+While an agent waits for its checks or for a test of its own, the hook does not
+wait with it, so it holds none of Herdr's plugin command slots. The process that
+ends the checks or the test has the board sync when the agent counts as stopped,
+so the board follows also without an event, a background timer or a live
+connection. Herdr reports no change when the pane of a working
 agent is closed; the next sync or TUI refresh notices that.
 
 An agent that starts [`item check`](review-and-merge.md#item-check) in the background and ends

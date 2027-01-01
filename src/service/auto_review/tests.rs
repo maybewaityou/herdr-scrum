@@ -142,13 +142,19 @@ fn grace_ending_between_the_judgment_and_the_wait_is_looked_at_again_at_once() {
         before,
     )
     .expect("settle time");
-    assert_eq!(wait, Some(SignedDuration::from_secs(1)));
+    assert_eq!(
+        wait.and_then(|wait| wait.wait()),
+        Some(SignedDuration::from_secs(1))
+    );
 
     // The grace ends before the wait is worked out: it must look again at once, not stop
     // looking until the next sync.
     let wait = reviewer_settles_in(&case.store, &case.config, &case.board, PANE, &agents, after)
         .expect("settle time");
-    assert_eq!(wait, Some(SignedDuration::ZERO));
+    assert_eq!(
+        wait.and_then(|wait| wait.wait()),
+        Some(SignedDuration::ZERO)
+    );
 
     // That next look decides, and tells the human.
     let progress = advance_at(

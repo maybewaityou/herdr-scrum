@@ -220,15 +220,25 @@ impl Store {
 
     /// The tests of a board that go on, as far as the database knows, also those that do not count
     /// any more.
+    #[cfg(test)]
     pub fn open_agent_tests(&self, board_id: i64) -> Result<Vec<i64>, StoreError> {
+        let tests = self.open_agent_tests_with_items(board_id)?;
+        Ok(tests.into_iter().map(|(test, _)| test).collect())
+    }
+
+    /// The same, each with the id of the item it belongs to.
+    pub fn open_agent_tests_with_items(
+        &self,
+        board_id: i64,
+    ) -> Result<Vec<(i64, i64)>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT t.id FROM finalizer_test t
+            "SELECT t.id, COALESCE(t.item_id, r.item_id, f.item_id) FROM finalizer_test t
              LEFT JOIN item_review r ON r.id = t.review_id
              LEFT JOIN item_finalize f ON f.id = t.finalize_id
              JOIN item i ON i.id = COALESCE(t.item_id, r.item_id, f.item_id)
              WHERE i.board_id = ?1 AND t.started_at IS NOT NULL AND t.ended_at IS NULL",
         )?;
-        let tests = stmt.query_map([board_id], |row| row.get(0))?;
+        let tests = stmt.query_map([board_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(tests.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -251,7 +261,7 @@ mod tests {
     use jiff::SignedDuration;
 
     use crate::domain::agent_sync::CHECKS_GRACE_SECS;
-    use crate::domain::{AgentStatus, Item};
+    use crate::domain::{AgentStatus, Item, SettlesIn};
     use crate::store::sqlite::delete_board::tests::contents;
     use crate::store::sqlite::test_support::*;
     use crate::store::{AgentStateUpdate, migrations};
@@ -288,7 +298,21 @@ mod tests {
             status,
         }];
         let wait = store.finalizer_settles_in(board_id, PANE, &live, Timestamp::now());
-        wait.expect("wait").map(|wait| wait.as_secs())
+        wait.expect("wait")
+            .and_then(|wait| wait.wait())
+            .map(|wait| wait.as_secs())
+    }
+
+    fn wait_of(store: &Store, board_id: i64, status: AgentStatus) -> SettlesIn {
+        let live = [AgentStateUpdate {
+            pane_id: Some(PANE.to_string()),
+            agent_name: None,
+            status,
+        }];
+        store
+            .finalizer_settles_in(board_id, PANE, &live, Timestamp::now())
+            .expect("wait")
+            .expect("a wait")
     }
 
     /// No event says that a test is through.
@@ -302,7 +326,11 @@ mod tests {
         let test = begin(&mut store, board_id);
         let least = Some(CHECKS_GRACE_SECS);
         for rest in [AgentStatus::Idle, AgentStatus::Done] {
-            assert_eq!(waits(&store, board_id, rest), least);
+            assert_eq!(waits(&store, board_id, rest.clone()), least);
+            let wait = wait_of(&store, board_id, rest);
+            assert!(wait.checks_running.is_some(), "{wait:?}");
+            assert_eq!(wait.checks_ended, None);
+            assert_eq!(wait.settle, None);
         }
         for status in [AgentStatus::Working, AgentStatus::Blocked] {
             assert_eq!(waits(&store, board_id, status), None);
@@ -311,6 +339,9 @@ mod tests {
         store.end_agent_test(test).expect("end");
         let left = waits(&store, board_id, AgentStatus::Idle);
         assert!(left.is_some_and(|left| Some(left) <= least), "{left:?}");
+        let wait = wait_of(&store, board_id, AgentStatus::Idle);
+        assert!(wait.checks_ended.is_some(), "{wait:?}");
+        assert_eq!(wait.checks_running, None);
         let aged = store.conn.execute(
             "UPDATE finalizer_test SET ended_at = '2026-01-01T00:00:00Z'",
             [],
@@ -539,10 +570,17 @@ mod tests {
             let hook_waits = |store: &Store| {
                 let (live, now) = (developer(rest), Timestamp::now());
                 let wait = store.agent_settles_in(board_id, DEVELOPER, &live, now);
-                wait.expect("wait").map(|wait| wait.as_secs())
+                wait.expect("wait").expect("a wait")
             };
             assert_eq!(moves_to(&mut store, board_id, rest), None);
-            assert_eq!(hook_waits(&store), Some(CHECKS_GRACE_SECS));
+            let wait = hook_waits(&store);
+            assert_eq!(
+                wait.wait().map(|wait| wait.as_secs()),
+                Some(CHECKS_GRACE_SECS)
+            );
+            assert!(wait.checks_running.is_some(), "{wait:?}");
+            assert_eq!(wait.checks_ended, None);
+            assert_eq!(wait.settle, None);
             assert_eq!(waiting(&store, rest), [(item.id, test)]);
             for at_work in ["working", "blocked", "unknown"] {
                 assert_eq!(waiting(&store, at_work), []);
@@ -550,7 +588,12 @@ mod tests {
 
             store.end_agent_test(test).expect("end");
             assert_eq!(moves_to(&mut store, board_id, rest), None);
-            assert!(hook_waits(&store).is_some_and(|left| left <= CHECKS_GRACE_SECS));
+            let wait = hook_waits(&store);
+            assert!(wait.checks_ended.is_some(), "{wait:?}");
+            assert!(
+                wait.wait()
+                    .is_some_and(|left| left.as_secs() <= CHECKS_GRACE_SECS)
+            );
             assert_eq!(waiting(&store, rest), []);
 
             let ended = Timestamp::now() - SignedDuration::from_secs(CHECKS_GRACE_SECS);

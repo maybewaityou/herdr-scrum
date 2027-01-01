@@ -3,11 +3,14 @@
 
 use std::fs;
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::auto_review::{Board, slow, succeeded};
-use crate::common::{for_at_most, is_running, start, write_config};
+use crate::common::{
+    for_at_most, is_running, output_within_at_most, start, wait_until, write_config,
+};
 use crate::merge_queue::Queue;
 
 /// Two accepted items. The Finalizer of S-1 had its brief a while ago, and S-2 waits.
@@ -267,17 +270,33 @@ fn a_finalizer_that_starts_a_test_after_it_had_stopped_goes_on() {
     test.wait().expect("wait");
 }
 
-/// Herdr says that the Finalizer has stopped, and nothing when its test is through.
+/// Herdr says that the Finalizer has stopped, and nothing when its test is through. The hook
+/// ends at once; the process that ends the test has the board look again after the grace.
 #[test]
-fn the_event_hook_comes_back_after_the_test() {
+fn the_event_hook_leaves_the_wait_for_the_test_to_its_end() {
     let merging = Merging::new("");
-    succeeded(merging.test(&["true"]).output().expect("run a test"));
     merging.queue.agents(&[(1, "done")]);
-    // Two seconds before the board believes it.
-    merging.queue.board.age("finalizer_test", "ended_at", 58);
-    let said = succeeded(merging.hook().output().expect("run the hook"));
-    assert!(said.contains("S-1 needs you: finalize-demo-s-1"), "{said}");
-    assert!(said.contains("S-2: its turn to be merged"), "{said}");
+    merging.hold();
+    let mut command = merging.test(&["sh", "-c", &slow()]);
+    command.env("HERDR_SCRUM_TEST_CHECKS_GRACE_MS", "1500");
+    let mut test = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the test");
+    merging.queue.board.wait_until_ran("begin");
+    let mut hook = merging.hook();
+    hook.stdout(Stdio::piped());
+    let output =
+        output_within_at_most(hook, Duration::from_secs(5), "the hook while the test runs");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    merging.assert_keeps_its_place();
+    merging.let_it_end();
+    test.wait().expect("wait");
+    wait_until("the merge queue follows after the test", || {
+        merging.queue.round(1)["stopped_at"].is_string()
+            && !merging.queue.board.notifications().is_empty()
+    });
     merging.assert_waits_for_the_human();
 }
 
