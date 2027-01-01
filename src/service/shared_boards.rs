@@ -529,6 +529,22 @@ pub(super) mod tests {
         }
     }
 
+    /// Have the last copy wait for the next one a minute from now, however long the test has
+    /// taken so far.
+    fn let_the_next_copy_wait_a_minute(computer: &Computer) {
+        let path = computer.dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("open");
+        let now = Timestamp::now();
+        for board in store.shared_boards().expect("list") {
+            let Some(sha256) = board.copied_sha256.clone() else {
+                continue;
+            };
+            store
+                .record_copy(&board, now, &sha256, Duration::from_secs(60))
+                .expect("record");
+        }
+    }
+
     /// Have the last failure wait for its next try a minute from now, however long the test has
     /// taken so far. `Failure::wait` takes a wait that is longer than the pause for a clock that
     /// was set back, and tries again at once, so the pause is a minute too.
@@ -973,19 +989,11 @@ pub(super) mod tests {
         assert_eq!((confirmations(&hub), uploads(&hub)), (2, sent));
 
         // What has changed is neither handed over nor confirmed until its time has come.
-        let later = Timestamp::now() + SignedDuration::from_mins(1);
-        let shared = mac.store.shared_boards().expect("list").remove(0);
-        mac.store
-            .record_copy(
-                &shared,
-                later - SignedDuration::from_mins(1),
-                &file,
-                Duration::from_secs(60),
-            )
-            .expect("record");
+        let_the_next_copy_wait_a_minute(&mac);
         add_item(&mut mac.store, &demo, "one");
         let before = newest(&hub);
         for _ in 0..2 {
+            let_the_next_copy_wait_a_minute(&mac);
             assert!(mac.check_in().expect("check in") > SOON);
         }
         assert_eq!(newest(&hub), before);
@@ -1078,7 +1086,7 @@ pub(super) mod tests {
         let (mut mac, _) = main_machine(&hub);
         hub.watch("demo", true);
         mac.check_in().expect("check in");
-        let mut fail = |code: &str, status| {
+        let fail = |mac: &mut Computer, code: &str, status| {
             let fault = Fault::Error {
                 code: code.to_string(),
                 status,
@@ -1086,16 +1094,17 @@ pub(super) mod tests {
             };
             hub.fail_after(0, "boards.confirmCopy", Some(fault));
             let next = mac.check_in().expect("check in");
-            (next, problem(&mac))
+            (next, problem(mac))
         };
-        let (next, says) = fail("INTERNAL_SERVER_ERROR", 500);
+        let (next, says) = fail(&mut mac, "INTERNAL_SERVER_ERROR", 500);
         assert!(is_soon(next) && says.is_none(), "{says:?}");
-        let (next, says) = fail("BAD_REQUEST", 400);
+        let (next, says) = fail(&mut mac, "BAD_REQUEST", 400);
         assert!(says.expect("a problem").contains("BAD_REQUEST"));
         assert!(next > SOON);
         // It is not tried again at once, and the board is not loaded anew by that.
         let before = confirmations(&hub);
-        assert!(fail("BAD_REQUEST", 400).0 > SOON);
+        let_the_failure_wait_a_minute(&mac);
+        assert!(fail(&mut mac, "BAD_REQUEST", 400).0 > SOON);
         assert_eq!(confirmations(&hub), before);
 
         hub.fail_after(0, "boards.confirmCopy", None);

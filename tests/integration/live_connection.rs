@@ -11,7 +11,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
-use crate::common::{herdr_scrum, wait_until, without_own_steps, write_script};
+use crate::common::{herdr_scrum, start, wait_until, without_own_steps, write_script};
 use crate::screen::Screen;
 use crate::test_hub::{Fault, TestHub};
 use crate::watch::Home;
@@ -190,7 +190,7 @@ fn hub_connect_installs_it_next_to_a_timer() {
     let timer_only = units(&mac);
     // It has been there for months. The timer still runs, or it would not work.
     let link = mac.path("state/watch/herdr-scrum");
-    let aged = Command::new("touch")
+    let aged = start("touch")
         .args(["-h", "-t", "202601010000"])
         .arg(&link)
         .status();
