@@ -7,8 +7,10 @@
 //! wrong can be the first one of thousands.
 
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Context, anyhow, bail};
 use jiff::{SignedDuration, Timestamp};
@@ -23,11 +25,8 @@ use crate::store::Store;
 /// How long the process may take to begin. A computer on which many agents work needs seconds.
 const BEGINS_WITHIN: SignedDuration = SignedDuration::from_secs(60);
 
-/// How much of what Git and the hook have written the board shows from either end, if all of it is
-/// more than twice that. In a window of 34 columns this is as much as the board can count: even
-/// with half of each line blank, these are fewer than 65,536 lines.
-const SHOWN_BYTES: u64 = 256 * 1024;
-const SHOWN_LINES: usize = 10_000;
+/// About how many bytes of what Git and the hook have written are read at once.
+const PART: u64 = 16 * 1024;
 
 /// The last push that was confirmed on a board on the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,60 +72,67 @@ impl Why {
     }
 }
 
-/// What Git and the `pre-push` hook have written during a push.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// What Git and the `pre-push` hook have written during a push. It can be of any length, and the
+/// line that says what is wrong can be anywhere in it. So nothing is left out, and it is read in
+/// parts, as far as somebody looks at it.
+#[derive(Debug, Clone, Default)]
 pub struct Said {
-    /// All of it, unless there is a `rest`.
-    pub text: String,
-    pub rest: Option<Rest>,
-}
-
-/// What comes after the beginning of a text that is too long for the board.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rest {
-    /// The file with all of it.
-    pub path: PathBuf,
-    /// Its last lines.
-    pub end: String,
+    /// It can still be read if somebody else forgets the push meanwhile.
+    file: Option<Arc<File>>,
+    size: u64,
 }
 
 impl Said {
-    fn read(path: &Path) -> io::Result<Self> {
-        let mut file = File::open(path)?;
-        let size = file.metadata()?.len();
-        let mut part = |from: u64, bytes: u64| -> io::Result<String> {
-            file.seek(SeekFrom::Start(from))?;
-            let mut part = Vec::new();
-            Read::by_ref(&mut file).take(bytes).read_to_end(&mut part)?;
-            Ok(String::from_utf8_lossy(&part).into_owned())
-        };
-        let (text, end) = if size <= 2 * SHOWN_BYTES {
-            let text = part(0, size)?;
-            if text.lines().count() <= 2 * SHOWN_LINES {
-                return Ok(Self { text, rest: None });
-            }
-            (text.clone(), text)
-        } else {
-            (
-                part(0, SHOWN_BYTES)?,
-                part(size - SHOWN_BYTES, SHOWN_BYTES)?,
-            )
-        };
-        let mut first: Vec<&str> = text.split_inclusive('\n').take(SHOWN_LINES).collect();
-        // The lines at both cuts are only parts, unless there is no other.
-        if first.len() > 1 && first.last().is_some_and(|line| !line.ends_with('\n')) {
-            first.pop();
-        }
-        let last: Vec<&str> = end.split_inclusive('\n').collect();
-        let from = last.len().saturating_sub(SHOWN_LINES);
-        let from = from.max(usize::from(last.len() > 1));
+    fn of(file: File) -> io::Result<Self> {
         Ok(Self {
-            text: first.concat(),
-            rest: Some(Rest {
-                path: path.to_path_buf(),
-                end: last[from..].concat(),
-            }),
+            size: file.metadata()?.len(),
+            file: Some(Arc::new(file)),
         })
+    }
+
+    #[cfg(test)]
+    pub fn sample(text: &str) -> Self {
+        let mut file = tempfile::tempfile().expect("a file");
+        file.write_all(text.as_bytes()).expect("write");
+        Self::of(file).expect("its size")
+    }
+
+    /// How many parts there are.
+    pub fn parts(&self) -> u64 {
+        self.size.div_ceil(PART)
+    }
+
+    /// One of them: whole lines, unless one is longer than that. All of them in turn are the whole
+    /// text. None has more than twice as many bytes as [`PART`], and some can be empty.
+    pub fn part(&self, index: u64) -> io::Result<String> {
+        let (from, to) = (self.start_of(index)?, self.start_of(index + 1)?);
+        let bytes = self.read(from, to)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn start_of(&self, index: u64) -> io::Result<u64> {
+        let from = index.saturating_mul(PART);
+        if index == 0 || from >= self.size {
+            return Ok(from.min(self.size));
+        }
+        let next = self.read(from, from + PART)?;
+        let after = match next.iter().position(|byte| *byte == b'\n') {
+            Some(end) => end + 1,
+            // The last line is that long.
+            None if from + PART >= self.size => next.len(),
+            // Not in the middle of a character.
+            None => next.iter().take_while(|byte| **byte & 0xc0 == 0x80).count(),
+        };
+        Ok(from + after as u64)
+    }
+
+    fn read(&self, from: u64, to: u64) -> io::Result<Vec<u8>> {
+        let to = to.min(self.size);
+        let mut bytes = vec![0; to.saturating_sub(from) as usize];
+        if let Some(file) = &self.file {
+            file.read_exact_at(&mut bytes, from)?;
+        }
+        Ok(bytes)
     }
 }
 
@@ -296,7 +302,7 @@ pub fn last(store: &Store, board: &Board) -> Option<BoardPush> {
 pub fn said(store: &Store, board: &Board) -> Said {
     let log = beside(store, board, "log");
     // There is none if it did not even come to that.
-    log.and_then(|log| Said::read(&log).ok())
+    log.and_then(|log| Said::of(File::open(log).ok()?).ok())
         .unwrap_or_default()
 }
 
@@ -334,6 +340,11 @@ mod tests {
             assert!(began.elapsed() < Duration::from_secs(60), "it goes on");
             sleep(Duration::from_millis(5));
         }
+    }
+
+    fn all(said: &Said) -> String {
+        let parts = (0..said.parts()).map(|index| said.part(index).expect("read"));
+        parts.collect()
     }
 
     fn why(outcome: &Outcome) -> NotPushed {
@@ -395,8 +406,7 @@ mod tests {
         let outcome = pushed(&desk, &desk.plan().expect("a plan"));
         assert!(matches!(why(&outcome), NotPushed::Refused { .. }));
         let (store, board) = (&desk.store, &desk.board);
-        let Said { text, rest } = said(store, board);
-        assert_eq!(rest, None);
+        let text = all(&said(store, board));
         let mut shown = text.lines();
         assert_eq!(shown.next(), Some("error: 不通过"));
         for line in 0..9999 {
@@ -409,51 +419,53 @@ mod tests {
         write_fake(&hook, "#!/bin/sh\necho another\nexit 1\n");
         let again = pushed(&desk, &desk.plan().expect("a plan"));
         assert!(matches!(why(&again), NotPushed::Refused { .. }));
-        let text = said(store, board).text;
+        let another = said(store, board);
+        let text = all(&another);
         assert!(text.starts_with("another\n"), "{text}");
         fs::remove_file(hook).expect("remove the hook");
         let again = pushed(&desk, &desk.plan().expect("a plan"));
         assert!(matches!(again, Outcome::Pushed { .. }), "{again:?}");
         assert_eq!(desk.at_origin(), desk.at("main"));
-        assert_eq!(said(store, board), Said::default());
+        assert_eq!(said(store, board).parts(), 0);
+        assert_eq!(all(&another), text, "whoever reads it can go on");
         assert!(!beside(store, board, "log").expect("a path").exists());
     }
 
-    /// Nobody can read through that on the board, which also has to draw it.
     #[test]
-    fn of_what_is_far_too_long_both_ends_are_shown_and_the_file_is_named() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("log");
-        let numbered = |count: usize, rest: &str| -> String {
-            let lines = (0..count).map(|line| format!("{line}{rest}\n"));
-            lines.collect()
-        };
-        let long = "试".repeat(50);
-        for (case, text, is_cut) in [
-            ("all of it", numbered(2 * SHOWN_LINES, ""), false),
-            ("short lines", numbered(2 * SHOWN_LINES + 1, ""), true),
-            ("long lines", numbered(8_000, &long), true),
-            ("one line", "试".repeat(400_000), true),
+    fn nothing_is_lost_between_two_parts() {
+        let part = PART as usize;
+        let numbered: String = (0..9_000).map(|line| format!("测试 {line}\n")).collect();
+        let progress: String = (0..9_000).map(|done| format!("{done}%\r")).collect();
+        for (case, text, parts) in [
+            ("nothing", String::new(), 0),
+            ("one line", "no\n".to_string(), 1),
+            ("lines", numbered.clone(), numbered.len().div_ceil(part)),
+            ("blank lines", "\n".repeat(3 * part), 3),
+            (
+                "lines that end with a part",
+                format!("{}\n", "x".repeat(part - 1)).repeat(3),
+                3,
+            ),
+            ("a single line", "试".repeat(part), 3),
+            (
+                "a long line among others",
+                format!("a\n{}\nb", "试".repeat(part)),
+                4,
+            ),
+            (
+                "a progress",
+                progress.clone(),
+                progress.len().div_ceil(part),
+            ),
         ] {
-            fs::write(&path, &text).expect("write");
-            let said = Said::read(&path).expect("read");
-            let Some(rest) = said.rest else {
-                assert!(!is_cut && said.text == text, "{case}");
-                continue;
-            };
-            assert!(is_cut, "{case}");
-            assert_eq!(rest.path, path, "{case}");
-            for part in [&said.text, &rest.end] {
-                assert!(part.len() as u64 <= SHOWN_BYTES + 6, "{case}");
-                assert!(part.lines().count() <= SHOWN_LINES, "{case}");
-                // A single line can be cut in the middle of a character.
-                assert!(!part.is_empty(), "{case}");
-                assert!(case == "one line" || text.contains(part.as_str()), "{case}");
-            }
-            if case != "one line" {
-                assert!(text.starts_with(&said.text), "{case}");
-                assert!(said.text.ends_with('\n'), "{case}");
-                assert!(text.ends_with(&format!("\n{}", rest.end)), "{case}");
+            let said = Said::sample(&text);
+            assert_eq!(said.parts(), parts as u64, "{case}");
+            assert!(all(&said) == text, "{case}");
+            for index in 0..said.parts() {
+                let read = said.part(index).expect("read");
+                assert!(read.len() <= 2 * part, "{case}: {}", read.len());
+                let is_whole = read.is_empty() || read.ends_with('\n') || index + 1 == said.parts();
+                assert!(is_whole || !case.contains("lines"), "{case} {index}");
             }
         }
     }
@@ -497,7 +509,7 @@ mod tests {
             let log = beside(store, board, "log").expect("a path");
             fs::write(&log, "test 1\n").expect("write");
             let outcome = last(store, board).expect("the push").outcome;
-            assert_eq!(said(store, board).text, "test 1\n", "up to its end");
+            assert_eq!(all(&said(store, board)), "test 1\n", "up to its end");
             let case = format!("{is_at_work} {began_at}");
             assert_eq!(outcome.is_none(), goes_on, "{case}");
             forget(store, board);

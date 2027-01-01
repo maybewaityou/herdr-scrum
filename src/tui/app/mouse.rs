@@ -233,6 +233,7 @@ impl App {
             (Target::Field(field), _) if field.is_typed_into() => return false,
             // Who turns the pages of a text taps as often as there are pages to turn.
             (Target::Key(code, _), _) if turns_pages(code) => code,
+            (Target::Scroll(..), _) => return self.view.select_target(first.target),
             // Who is used to two clicks means it once. What has opened may have something else
             // in this place.
             (Target::Key(..), _) => return false,
@@ -430,6 +431,12 @@ impl BoardView {
                 self.focus(field);
                 // As with a key, the human goes on with the form.
                 changed = std::mem::take(&mut self.asks_to_discard);
+            }
+            Target::Scroll(row, last) => {
+                if let Some(dialog) = &self.push_dialog {
+                    dialog.goes_to.set(Some((row, last)));
+                    changed = true;
+                }
             }
             // They do something and select nothing.
             Target::Push | Target::Key(..) => {}

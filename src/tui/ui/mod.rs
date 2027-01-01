@@ -35,6 +35,7 @@ mod marks;
 mod modal_hints;
 mod planner;
 mod push;
+mod push_text;
 mod refusal;
 mod reports;
 mod status_text;

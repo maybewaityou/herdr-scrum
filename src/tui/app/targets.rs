@@ -59,6 +59,8 @@ pub enum Target {
     Field(FormField),
     /// What the header says about the work that is not pushed.
     Push,
+    /// A row of the scroll bar in the dialog about a push, and the last row there.
+    Scroll(u16, u16),
     /// A button that belongs to no form, or a hint in the footer: one click is this key. There
     /// is nothing to select first.
     Key(KeyCode, KeyModifiers),
@@ -69,7 +71,7 @@ impl Target {
     pub(super) fn column(self) -> Option<usize> {
         match self {
             Self::Card(column, _) | Self::Column(column) => Some(column),
-            Self::Entry(_) | Self::Field(_) | Self::Push | Self::Key(..) => None,
+            Self::Entry(_) | Self::Field(_) | Self::Push | Self::Scroll(..) | Self::Key(..) => None,
         }
     }
 }

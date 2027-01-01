@@ -831,7 +831,9 @@ the password if the address has them.
 The lower border of the header says how much is not pushed yet, such as `3 items not pushed (>)`; it
 counts the commits if no item was merged with them. The number comes from what Git on this computer
 knows of the remote, without asking it. So if you have pushed from another computer, it is only right
-after the next question or `git fetch`. It is not there if Git does not say where to push, and on
+after the next question or `git fetch`. A question changes nothing but the branches of the remote
+below `refs/remotes/`: if you have set Git to fetch a branch to a tag or to another place, that stays
+as it is. The number is not there if Git does not say where to push, and on
 [the board of another machine](machines.md#open-a-board-on-another-machine).
 
 Press `>` or click it once. The board asks the remote what it lacks, and then shows the same as the
@@ -843,12 +845,15 @@ If the text does not fit, its upper border has four buttons: `[ ▲ ]` and `[ �
 click or tap, `[▲▲]` goes to the beginning and `[▼▼]` to the end. PageUp/PageDown and Home/End do the
 same, and `↑`/`↓` and the wheel scroll by lines.
 
+The reason of a failure also has a scroll bar, on the right side of the frame. Tap it in the middle,
+and you are in the middle of the text, which the border says in percent if it is long. Each further
+tap in the same place goes on by a tenth of the way to the next place of the bar.
+
 The push goes on in the background while you use the board, and is done to its end if you close the
 board or its pane. The header says `pushing…` meanwhile, and the line above the columns what has come
 of it. After a failure, the header says `push failed`: `>` or a click there shows the whole reason,
-with all that Git and your `pre-push` hook have written, from the first line on. Only of more than
-512 KB or 20,000 lines is the middle left out; the file that has all of it is named there, and it is
-kept until you close the reason or try again. **Try again** asks the remote again, and you confirm
+with all that Git and your `pre-push` hook have written. Nothing of it is left out, however long it
+is. It is kept until you close the reason or try again. **Try again** asks the remote again, and you confirm
 what it lacks now. Once you close the reason, the header has the number again.
 
 Everything above counts here as well, and nobody can be asked for a password while the board is on

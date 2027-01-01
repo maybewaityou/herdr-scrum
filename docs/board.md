@@ -577,6 +577,7 @@ a double click on a card, while one on the title, frame or blank part restores a
 | `not pushed`, `pushing…` or `push failed` in the header, in any of its rows at the right end | opens the [question whether to push](review-and-merge.md#push-from-the-board) | nothing more |
 | A button of that question | goes to it; if it is the chosen one already, does what it says | does what it says |
 | `[▲▲]`, `[ ▲ ]`, `[ ▼ ]` or `[▼▼]` in its upper border | [turns the pages](review-and-merge.md#push-from-the-board) | turns two of them |
+| The right side of its frame, if it shows a long reason of a failure | [goes to that place](review-and-merge.md#push-from-the-board) in the text | goes on from there |
 
 Clicks anywhere else change nothing: outside an overlay, on any other question, a chart or a
 text. Nor do those on the actions of the Retrospective while it asks about a document that exists

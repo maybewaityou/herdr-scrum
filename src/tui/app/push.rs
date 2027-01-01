@@ -5,6 +5,7 @@
 //! thread and ends with the board. The push has a process of its own, see [`push_apart`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::mem;
 use std::rc::Rc;
 use std::thread::{self, JoinHandle};
@@ -40,13 +41,24 @@ pub struct PushDialog {
     pub shows: PushShows,
     /// The button that Enter is for.
     pub field: PushField,
+    /// The part of the text in which [`Self::scroll`] begins to count. A log can have any number.
+    pub first: Cell<u64>,
     /// How far the text is scrolled down.
     pub scroll: Cell<u16>,
+    /// A place in the scroll bar, and the last one there, to which the next frame goes.
+    pub goes_to: Cell<Option<(u16, u16)>>,
     /// How many lines of the text the last frame had room for.
     pub page: Cell<u16>,
-    /// The text, and the width that its lines are for. It can have thousands of them, and the board
-    /// draws often.
-    pub lines: RefCell<Option<(usize, Rc<[Line<'static>]>)>>,
+    /// What the last frames have read of the text.
+    pub read: RefCell<ReadParts>,
+}
+
+/// Parts of a text in lines of at most `width` columns. The board draws often, and to break them
+/// takes time.
+#[derive(Debug, Clone, Default)]
+pub struct ReadParts {
+    pub width: usize,
+    pub parts: BTreeMap<u64, Rc<[Line<'static>]>>,
 }
 
 #[derive(Debug, Clone)]
@@ -80,10 +92,31 @@ impl PushDialog {
         Self {
             shows,
             field: PushField::Close,
+            first: Cell::default(),
             scroll: Cell::default(),
+            goes_to: Cell::default(),
             page: Cell::default(),
-            lines: RefCell::default(),
+            read: RefCell::default(),
         }
+    }
+
+    /// How many parts its text has.
+    pub fn parts(&self) -> u64 {
+        match &self.shows {
+            PushShows::Failed { said, .. } => said.parts().max(1),
+            PushShows::Asking | PushShows::Plan(_) | PushShows::UnderWay(_) => 1,
+        }
+    }
+
+    fn go_to_start(&self) {
+        self.first.set(0);
+        self.scroll.set(0);
+    }
+
+    pub fn go_to_end(&self) {
+        self.first.set(self.parts() - 1);
+        // The next frame knows where that is.
+        self.scroll.set(u16::MAX);
     }
 
     /// Turn so many pages of the text. The last line of one is also the first of the next.
@@ -317,9 +350,8 @@ impl App {
             KeyCode::Down => scroll_by(&dialog.scroll, 1),
             KeyCode::PageUp => dialog.turn(-1),
             KeyCode::PageDown => dialog.turn(1),
-            KeyCode::Home => dialog.scroll.set(0),
-            // The next frame knows where that is.
-            KeyCode::End => dialog.scroll.set(u16::MAX),
+            KeyCode::Home => dialog.go_to_start(),
+            KeyCode::End => dialog.go_to_end(),
             _ => {}
         }
     }
@@ -655,6 +687,82 @@ mod tests {
         assert_eq!(tap(&mut app, first), pages[0]);
         assert_eq!(Some(&tap(&mut app, last)), pages.last());
         assert_eq!(app.view.active_modal(), Some(Modal::Push));
+    }
+
+    /// Half a megabyte, as a whole test suite writes it, with the only error in the middle.
+    #[test]
+    fn taps_find_what_is_in_the_middle_of_a_long_log() {
+        let desk = Desk::new(&["one"]);
+        desk.merge("S-1", "--no-ff");
+        let log = desk.dir.path().join("log");
+        let line = |line: usize| match line {
+            3001 => "CAUSE: no permission\n".to_string(),
+            6000 => "LAST\n".to_string(),
+            _ => format!("test {line} {}\n", "passed ".repeat(12)),
+        };
+        let text: String = (1..=6000).map(line).collect();
+        assert!(text.len() > 540_000);
+        std::fs::write(&log, text).expect("write");
+        let hook = desk.repo().join(".git/hooks/pre-push");
+        write_fake(
+            &hook,
+            format!("#!/bin/sh\ncat '{}'\nexit 1\n", log.display()),
+        );
+        let mut app = window(&desk);
+        ask(&mut app);
+        press(&mut app, KeyCode::Char('y'));
+        wait_for_end(&mut app);
+
+        // A tablet held upright, and a small pane.
+        for (screen, pages) in [(Rect::new(0, 0, 60, 40), 6), (Rect::new(0, 0, 34, 12), 50)] {
+            let mut now = Instant::now();
+            let mut tap = |app: &mut App, target| {
+                now += Duration::from_millis(150);
+                // It draws the board first.
+                click_on(app, screen, (0, screen.height - 1), now);
+                let at = place_of(app, screen, target);
+                assert!(click_on(app, screen, at, now), "{target:?}");
+                shown_on(app, screen)
+            };
+            let key = |key| Target::Key(key, KeyModifiers::NONE);
+            tap(&mut app, Target::Push);
+            let top = tap(&mut app, key(KeyCode::Home));
+            assert!(top.contains("The push to"), "{top}");
+            let last = {
+                let targets = app.view.targets.borrow();
+                let mut all = screen.positions();
+                let bar = all.find_map(|at| match targets.at(at.x, at.y) {
+                    Some(Target::Scroll(_, last)) => Some(last),
+                    _ => None,
+                });
+                bar.expect("the scroll bar")
+            };
+            // To the middle, and from a little above it on page by page.
+            (0..6).for_each(|_| drop(tap(&mut app, Target::Scroll(last / 2, last))));
+            (0..pages / 2).for_each(|_| drop(tap(&mut app, key(KeyCode::PageUp))));
+            let mut shown = shown_on(&app, screen);
+            let mut turned = 0;
+            while !shown.contains("CAUSE: no permission") {
+                turned += 1;
+                assert!(turned <= pages, "not found: {shown}");
+                shown = tap(&mut app, key(KeyCode::PageDown));
+            }
+            // The same page again, from below.
+            tap(&mut app, key(KeyCode::PageDown));
+            let back = tap(&mut app, key(KeyCode::PageUp));
+            assert_eq!(back, shown);
+            let end = tap(&mut app, Target::Scroll(last, last));
+            assert!(end.contains("LAST") && end.contains("refs"), "{end}");
+            assert_eq!(tap(&mut app, Target::Scroll(0, last)), top);
+            // Nothing was pushed or forgotten by all that.
+            assert!(is_failed(&app));
+            app.view.push_dialog = None;
+        }
+    }
+
+    fn is_failed(app: &App) -> bool {
+        let last = push_apart::last(&app.store, &app.board).expect("the push");
+        matches!(last.outcome, Some(Outcome::Failed(_)))
     }
 
     #[test]

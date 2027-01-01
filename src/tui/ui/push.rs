@@ -1,23 +1,16 @@
 //! What is not pushed yet, in the lower border of the header, and the question whether to push it.
 
-use std::rc::Rc;
-
 use crossterm::event::{KeyCode, KeyModifiers};
-use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::dialogs::scroll_position;
-use super::i18n::{fill, status_label, tr};
-use super::joined::clock;
-use super::theme::{accent, gray, muted_text, red, yellow};
-use super::wrap::{blanks, hanging, wrapped};
-use super::{active_style, centered_rect_fixed, clear_popup, keep_in_range, max_scroll};
-use crate::domain::short_commit;
-use crate::service::push::PushPlan;
+use super::i18n::{fill, tr};
+use super::push_text::{Position, PushText};
+use super::theme::{accent, gray, muted_text, red};
+use super::{active_style, centered_rect_fixed, clear_popup};
 use crate::tui::app::{BoardView, FormField, KeyAction, PushDialog, PushField, PushShows, Target};
 
 /// A finger covers several cells, so next to a label they count as well.
@@ -65,7 +58,7 @@ pub(super) fn push_labels(view: &BoardView) -> Vec<Line<'static>> {
     texts.into_iter().map(line).collect()
 }
 
-fn item_count(items: usize) -> String {
+pub(super) fn item_count(items: usize) -> String {
     match items {
         1 => tr("1 item").to_string(),
         _ => fill("{} items", &[items.to_string()]),
@@ -92,10 +85,10 @@ pub(super) fn draw_push(
     area: Rect,
 ) -> bool {
     let width = area.width.saturating_sub(4).min(76);
-    let lines = lines_for(dialog, usize::from(width.saturating_sub(2)).max(1));
+    let said = PushText::of(dialog, usize::from(width.saturating_sub(2)).max(1));
 
     // The frame, a blank line and the buttons.
-    let height = u16::try_from(lines.len() + 4).unwrap_or(u16::MAX);
+    let height = said.height().saturating_add(4);
     let popup = centered_rect_fixed(width, height.min(area.height), area);
     clear_popup(frame, popup);
     let block = Block::default()
@@ -108,86 +101,22 @@ pub(super) fn draw_push(
     ])
     .areas(block.inner(popup));
     dialog.page.set(text.height);
-    let max_scroll = max_scroll(&lines, text.height);
-    let offset = keep_in_range(&dialog.scroll, max_scroll);
+    let (lines, position) = said.show(text.height);
     frame.render_widget(block, popup);
-    let shown = lines.iter().skip(offset.into()).take(text.height.into());
-    frame.render_widget(Paragraph::new(shown.cloned().collect::<Vec<_>>()), text);
-    draw_title(frame, view, popup, offset, max_scroll);
+    frame.render_widget(Paragraph::new(lines), text);
+    draw_title(frame, view, popup, position);
+    if matches!(dialog.shows, PushShows::Failed { .. }) {
+        // The question has none: a finger that misses it there could push something.
+        draw_scroll_bar(frame, view, popup, text, position);
+    }
     draw_buttons(frame, view, dialog, buttons);
-    max_scroll > 0
-}
-
-/// Everything that the dialog has to say, in lines of at most `width` columns.
-fn lines_for(dialog: &PushDialog, width: usize) -> Rc<[Line<'static>]> {
-    let mut last = dialog.lines.borrow_mut();
-    if let Some((_, lines)) = last.as_ref().filter(|(last, _)| *last == width) {
-        return lines.clone();
-    }
-    let lines: Rc<[Line<'static>]> = text_lines(&dialog.shows, width).into();
-    *last = Some((width, lines.clone()));
-    lines
-}
-
-fn text_lines(shows: &PushShows, inner_width: usize) -> Vec<Line<'static>> {
-    match shows {
-        PushShows::Asking => wrapped(
-            [
-                heading(tr("Asking the remote what it lacks…"), accent()),
-                Line::from(""),
-                Line::from(tr("Nothing is pushed before you have confirmed it.")),
-            ],
-            inner_width,
-        ),
-        PushShows::Plan(plan) => plan_lines(plan, inner_width),
-        PushShows::UnderWay(push) => {
-            let commits = commit_count(push.confirmed.commits);
-            let since = clock(push.began_at, Timestamp::now());
-            let what = fill(
-                "Pushing {} to {} since {}",
-                &[commits, push.confirmed.place(), since],
-            );
-            let rest = "It goes on while you use the board, and also if you close it. The status \
-                        line says what has come of it.";
-            wrapped(
-                [
-                    heading(&what, accent()),
-                    Line::from(""),
-                    Line::from(tr(rest)),
-                ],
-                inner_width,
-            )
-        }
-        PushShows::Failed { place, why, said } => {
-            let title = match place {
-                Some(place) => fill("The push to {} has failed", &[place]),
-                None => tr("This cannot be pushed").to_string(),
-            };
-            let mut lines = vec![heading(&title, red()), Line::from("")];
-            lines.extend(plain(why));
-            let quoted = Style::default().fg(muted_text());
-            if !said.text.trim().is_empty() {
-                lines.extend([
-                    Line::from(""),
-                    Line::styled(tr("What Git and the `pre-push` hook wrote:"), quoted),
-                ]);
-                lines.extend(plain(said.text.trim_end()));
-            }
-            if let Some(rest) = &said.rest {
-                let path = rest.path.display().to_string();
-                let gap = fill("… The middle is not shown. All of it is in {} …", &[path]);
-                lines.extend([Line::from(""), Line::styled(gap, quoted), Line::from("")]);
-                lines.extend(plain(rest.end.trim_end()));
-            }
-            wrapped(lines, inner_width)
-        }
-    }
+    position.of > 0
 }
 
 /// The name of the dialog in its upper border, and if the text does not fit, where it is and the
 /// buttons that turn its pages. They are far from those below: a finger that misses one of them must
 /// not push anything.
-fn draw_title(frame: &mut Frame, view: &BoardView, popup: Rect, offset: u16, max_scroll: u16) {
+fn draw_title(frame: &mut Frame, view: &BoardView, popup: Rect, position: Position) {
     const PAGES: [(&str, KeyCode, bool); 4] = [
         ("[▲▲]", KeyCode::Home, false),
         ("[ ▲ ]", KeyCode::PageUp, false),
@@ -198,10 +127,9 @@ fn draw_title(frame: &mut Frame, view: &BoardView, popup: Rect, offset: u16, max
         height: 1,
         ..popup.inner(Margin::new(1, 0))
     };
-    let position = scroll_position(offset, max_scroll);
     let short = Line::from(format!(" {} ", tr("Push")));
-    let long = Line::from(format!(" {}{position} ", tr("Push")));
-    if max_scroll == 0 {
+    let long = Line::from(format!(" {} · {} ", tr("Push"), position.text()));
+    if position.of == 0 {
         frame.render_widget(short, border);
         return;
     }
@@ -223,16 +151,15 @@ fn draw_title(frame: &mut Frame, view: &BoardView, popup: Rect, offset: u16, max
             y: popup.bottom().saturating_sub(1),
             ..border
         };
-        let position = Line::from(format!(" {offset}/{max_scroll} "));
-        frame.render_widget(position.right_aligned(), below);
+        let text = Line::from(format!(" {} ", position.text()));
+        frame.render_widget(text.right_aligned(), below);
     }
 
     let mut left = border.right().saturating_sub(buttons(gap)).max(border.x);
     for (label, key, is_down) in PAGES {
-        let goes_on = if is_down {
-            offset < max_scroll
-        } else {
-            offset > 0
+        let goes_on = match is_down {
+            true => position.at < position.of,
+            false => position.at > 0,
         };
         let color = if goes_on { accent() } else { gray() };
         let width = width_of(label);
@@ -257,84 +184,37 @@ fn draw_title(frame: &mut Frame, view: &BoardView, popup: Rect, offset: u16, max
     }
 }
 
+/// On the right side of the frame next to the `text`, if that does not fit. A tap on it goes there
+/// at once: to turn all pages of a long log would take a finger hours.
+fn draw_scroll_bar(
+    frame: &mut Frame,
+    view: &BoardView,
+    popup: Rect,
+    text: Rect,
+    position: Position,
+) {
+    // The first line belongs to the buttons above it.
+    let (top, last) = (text.y + 1, text.height.saturating_sub(2));
+    if position.of == 0 || last == 0 {
+        return;
+    }
+    let side = popup.right().saturating_sub(1);
+    let at = u32::from(position.at) * u32::from(last) / u32::from(position.of);
+    for row in 0..=last {
+        let y = top + row;
+        if u32::from(row) == at {
+            let thumb = Span::styled("█", Style::default().fg(accent()));
+            frame.render_widget(thumb, Rect::new(side, y, 1, 1));
+        }
+        let reach = Rect::new(side.saturating_sub(1), y, 2 + REACH, 1);
+        let reach = reach.intersection(frame.area());
+        let target = Target::Scroll(row, last);
+        view.targets.borrow_mut().add(reach, target);
+    }
+}
+
 fn width_of(label: &str) -> u16 {
     Span::raw(label).width() as u16
-}
-
-fn heading(text: &str, color: ratatui::style::Color) -> Line<'static> {
-    let style = Style::default().fg(color).add_modifier(Modifier::BOLD);
-    Line::styled(text.to_string(), style)
-}
-
-/// The lines of a text from elsewhere, without what a terminal takes for commands.
-fn plain(text: &str) -> Vec<Line<'static>> {
-    let lines = text.lines().map(|line| {
-        // Of a line that was written over, such as a progress in percent, the last state counts.
-        let line = line.trim_end_matches('\r');
-        let line = line.rsplit('\r').next().unwrap_or_default();
-        Line::from(without_escapes(&line.replace('\t', "    ")))
-    });
-    lines.collect()
-}
-
-/// `line` without colours and other control characters, which a hook may write.
-fn without_escapes(line: &str) -> String {
-    let mut plain = String::new();
-    let mut characters = line.chars().peekable();
-    while let Some(character) = characters.next() {
-        if character == '\x1b' && characters.next_if_eq(&'[').is_some() {
-            // Up to the letter that says what it does.
-            characters.by_ref().find(|it| matches!(it, '@'..='~'));
-        } else if !character.is_control() {
-            plain.push(character);
-        }
-    }
-    plain
-}
-
-/// Where it goes, and everything that goes there.
-fn plan_lines(plan: &PushPlan, width: usize) -> Vec<Line<'static>> {
-    let place = plan.place();
-    let unpushed = &plan.unpushed;
-    let question = match unpushed.commits {
-        0 => heading(&fill("{} has all that is merged", &[&place]), accent()),
-        commits => {
-            let values = [commit_count(commits), place.clone()];
-            heading(&fill("Push {} to {}?", &values), yellow())
-        }
-    };
-    let mut lines = vec![question];
-    let addresses = plan.addresses.iter();
-    lines.extend(addresses.map(|address| Line::from(fill("Address: {}", &[address]))));
-    let commit = short_commit(&plan.commit);
-    if unpushed.commits == 0 {
-        lines.push(Line::from(fill("It is at {} there.", &[commit])));
-        return wrapped(lines, width);
-    }
-    lines.push(Line::from(match &plan.remote_commit {
-        Some(there) => fill(
-            "It is at {} there, and then at {}.",
-            &[short_commit(there), commit],
-        ),
-        None => fill(
-            "There is no such branch yet; the push creates it at {}.",
-            &[commit],
-        ),
-    }));
-    lines.push(Line::from(""));
-    let items = match unpushed.items.len() {
-        0 => tr("No item of this board was merged with them.").to_string(),
-        items => fill("With the work of {}:", &[item_count(items)]),
-    };
-    lines.push(Line::from(items));
-    let mut lines = wrapped(lines, width);
-    for item in &unpushed.items {
-        let key = Span::raw(format!("- {} ", item.key));
-        let text = format!("{} · {}", item.title, status_label(item.status));
-        let indent = blanks(&key);
-        lines.extend(hanging(key, indent, &text, Style::default(), width));
-    }
-    lines
 }
 
 /// Next to each other, far enough apart for a finger.
@@ -382,8 +262,10 @@ fn draw_buttons(frame: &mut Frame, view: &BoardView, dialog: &PushDialog, area: 
 mod tests {
     use super::*;
 
-    use crate::service::push::Confirmed;
-    use crate::service::push_apart::{BoardPush, Outcome, Rest, Said, Why};
+    use jiff::Timestamp;
+
+    use crate::service::push::{Confirmed, PushPlan};
+    use crate::service::push_apart::{BoardPush, Outcome, Said, Why};
     use crate::tui::app::Modal;
     use crate::tui::ui::modal_hints::tests::{open, unpushed};
     use crate::tui::ui::test_support::*;
@@ -555,37 +437,66 @@ mod tests {
         }
     }
 
-    /// Neither the last line before the gap nor the first one after it gets lost.
+    /// The side of the frame next to a long log, for a finger that goes to the middle of it.
     #[test]
-    fn what_was_left_out_of_a_long_log_is_named() {
+    fn a_reason_that_does_not_fit_has_a_scroll_bar() {
         let mut view = sample_view();
         open(&mut view, Modal::Push);
-        let rest = Rest {
-            path: "/state/log".into(),
-            end: "test 9 failed\n".to_string(),
+        let failed = |lines: usize| {
+            let text: String = (1..=lines).map(|line| format!("test {line}\n")).collect();
+            Some(PushDialog::new(PushShows::Failed {
+                place: Some("origin/main".to_string()),
+                why: "no".to_string(),
+                said: Said::sample(&text),
+            }))
         };
-        view.push_dialog = Some(PushDialog::new(PushShows::Failed {
-            place: Some("origin/main".to_string()),
-            why: "no".to_string(),
-            said: Said {
-                text: "test 1 failed\n".to_string(),
-                rest: Some(rest),
-            },
-        }));
-        let shown = rows(&view, 80, 24).join("\n");
-        let texts = [
-            "test 1 failed",
-            "All of it is in /state/log",
-            "test 9 failed",
-        ];
-        let places = texts.map(|text| shown.find(text).unwrap_or_else(|| panic!("no {text}")));
-        assert!(places.is_sorted(), "{shown}");
-    }
-
-    #[test]
-    fn what_a_hook_writes_is_shown_without_its_colours() {
-        let said = "\x1b[31mred\x1b[0m\ttext\r\nWriting 10%\rWriting 100%\n\x07bell";
-        let lines: Vec<String> = plain(said).iter().map(ToString::to_string).collect();
-        assert_eq!(lines, ["red    text", "Writing 100%", "bell"]);
+        for (lines, width, height, first, last) in [
+            (3, 80, 24, "", ""),
+            (400, 80, 24, "0/386", "386/386"),
+            (400, 34, 12, "0/400", "400/400"),
+            (9_000, 80, 24, "0%", "100%"),
+            (9_000, 34, 12, "0%", "100%"),
+        ] {
+            let place = format!("{lines} lines, {width}x{height}");
+            view.push_dialog = failed(lines);
+            let shown = rows(&view, width, height);
+            let all = || Rect::new(0, 0, width, height).positions();
+            let at = |target| {
+                let targets = view.targets.borrow();
+                let hits = all().filter(|it| targets.at(it.x, it.y) == target);
+                hits.collect::<Vec<_>>()
+            };
+            let bars = all().filter_map(|it| match view.targets.borrow().at(it.x, it.y) {
+                Some(Target::Scroll(_, last)) => Some(last),
+                _ => None,
+            });
+            let Some(end) = bars.last() else {
+                assert_eq!(lines, 3, "{place}");
+                assert!(!shown.concat().contains('█'), "{place}");
+                continue;
+            };
+            assert!(shown.concat().contains(first), "{place}: {shown:?}");
+            for row in 0..=end {
+                let cells = at(Some(Target::Scroll(row, end)));
+                assert!(cells.len() >= 3, "{place}: too narrow for a finger");
+                let dialog = view.push_dialog.as_ref().expect("the dialog");
+                dialog.goes_to.set(Some((row, end)));
+                let shown = screen_cells(width, height, |frame| draw(frame, &view));
+                // That is where the thumb is then.
+                let y = usize::from(cells[0].y);
+                let thumb = |y: usize| shown[y].iter().any(|cell| cell == "█");
+                let near = (y.saturating_sub(1)..=y + 1).any(thumb);
+                assert!(near, "{place}: {row} of {end}");
+                if row == end {
+                    let shown = shown.concat().concat();
+                    assert!(shown.contains(last), "{place}: {shown}");
+                    assert!(shown.contains(&format!("test {lines} ")), "{place}");
+                }
+            }
+        }
+        // A finger that misses it there could push something.
+        let plan = PushPlan::sample("/origin.git", unpushed(400));
+        view.push_dialog = Some(PushDialog::new(PushShows::Plan(Box::new(plan))));
+        assert!(!rows(&view, 80, 24).concat().contains('█'));
     }
 }
