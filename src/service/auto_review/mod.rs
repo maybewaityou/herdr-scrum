@@ -897,6 +897,13 @@ impl<'a> Conductor<'a> {
         Ok(round.is_some_and(|round| running_place(self.store, &round).is_some()))
     }
 
+    /// Whether the process that set out to do the step is gone.
+    fn start_is_gone(&self, review: &AutoReview) -> bool {
+        let lock = lock_name(review.id);
+        Alive::was_killed(self.store, &lock)
+            || (tab::is_overdue(review.opened_at.as_deref()) && !Alive::is_held(self.store, &lock))
+    }
+
     /// Go to the next step if what the current one waits for has happened.
     /// `false` when it has not, or when another process was faster.
     fn leave_step(
@@ -916,6 +923,19 @@ impl<'a> Conductor<'a> {
                 Ok(true)
             }
             AutoReviewStep::Checking => self.leave_checking(item, review, claimed),
+            // The process that started the Reviewer was gone before it recorded the step, but
+            // the round is in the database: go on with the Reviewer it started.
+            AutoReviewStep::Asking
+                if self.round_of(review)?.is_some() && self.start_is_gone(review) =>
+            {
+                let commit = self
+                    .round_of(review)?
+                    .and_then(|round| round.commit);
+                let next = NextStep::Reviewing {
+                    commit: commit.as_deref(),
+                };
+                Ok(self.store.step_auto_review(review, next, true)?)
+            }
             AutoReviewStep::Asking | AutoReviewStep::Returning
                 if claimed || review.is_waiting() =>
             {
@@ -950,10 +970,7 @@ impl<'a> Conductor<'a> {
             | AutoReviewStep::Returning
             | AutoReviewStep::Accepting => {
                 let lock = lock_name(review.id);
-                let gone = Alive::was_killed(self.store, &lock)
-                    || (tab::is_overdue(review.opened_at.as_deref())
-                        && !Alive::is_held(self.store, &lock));
-                if !gone {
+                if !self.start_is_gone(review) {
                     return Ok(false);
                 }
                 Alive::forget(self.store, &lock);

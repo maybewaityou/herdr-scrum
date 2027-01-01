@@ -208,3 +208,95 @@ fn a_review_that_has_stopped_does_not_look_again() {
         assert_eq!(wait, None, "a stopped review must not be looked at again");
     }
 }
+
+/// A Reviewer that was started before the process died was recorded as a round; the next sync
+/// goes on with it instead of taking the step for interrupted.
+#[test]
+fn a_reviewer_started_before_the_step_was_recorded_is_waited_for() {
+    use crate::domain::ReviewState;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&dir.path().join("scrum.db")).expect("store");
+    let board = store
+        .get_or_create_board("demo", "Demo", None)
+        .expect("board");
+    let mut config = Config::default();
+    config.review.auto = Some(true);
+    let new = NewItem {
+        kind: ItemKind::Task,
+        title: "review me".to_string(),
+        description: None,
+        acceptance: None,
+        priority: 3,
+        points: Some(1),
+        difficulty: None,
+        labels: Vec::new(),
+        external_ref: None,
+        workspace_id: None,
+        pane_id: None,
+        tab_id: None,
+        agent_name: None,
+        due_on: None,
+        estimate_minutes: None,
+        spent_minutes: None,
+        goal_item: false,
+        machine: None,
+    };
+    let item = store.create_item(board.id, &new, None).expect("item");
+    for status in [Status::Ready, Status::InProgress, Status::Review] {
+        store.move_item(board.id, &item.key, status).expect("move");
+    }
+    let auto = store
+        .start_auto_review(item.id, Some("abc"), FirstStep::Asking)
+        .expect("automatic review");
+    let claimed = store
+        .current_auto_review(item.id)
+        .expect("look up")
+        .expect("automatic review");
+    assert!(store.claim_auto_review(&claimed).expect("claim"));
+    // The process records the Reviewer and then dies before it says that it is reviewing.
+    let round = store
+        .start_review(NewReview {
+            auto_review: Some(auto.id),
+            board_id: board.id,
+            key: &item.key,
+            reviewer_agent: REVIEWER,
+            agent_kind: "claude",
+            instead_of: None,
+            reviewer_pane: Some(PANE),
+            reviewer_workspace: None,
+            reviewer_tab: None,
+            token: "token",
+            base_ref: None,
+            head_ref: None,
+            commit: Some("abc"),
+            settled: &[],
+        })
+        .expect("review round");
+    let lock = store
+        .path()
+        .expect("a file")
+        .with_extension(format!("auto-{}.lock", auto.id));
+    std::fs::write(&lock, "").expect("the lock that a killed process leaves");
+
+    let progress = advance_at(
+        &mut store,
+        &Herdr::new(),
+        &board,
+        &config,
+        &[],
+        Timestamp::now(),
+    )
+    .expect("advance");
+    let now = store
+        .current_auto_review(item.id)
+        .expect("look up")
+        .expect("automatic review");
+    assert_eq!(now.step, AutoReviewStep::Reviewing, "{now:?}");
+    assert_eq!(now.commit.as_deref(), Some("abc"));
+    assert_eq!(
+        store.review_by_id(round.id).unwrap().unwrap().state,
+        ReviewState::Pending
+    );
+    assert!(progress.notices.is_empty(), "{:?}", progress.notices);
+}
