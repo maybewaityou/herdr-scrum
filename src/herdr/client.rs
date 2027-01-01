@@ -728,6 +728,15 @@ impl HerdrError {
         self.code() == Some("server_not_running")
     }
 
+    /// Whether the same call may work a little later: Herdr is busy or did not answer in time.
+    pub fn is_temporary(&self) -> bool {
+        match self {
+            Self::Timeout { .. } => true,
+            Self::Command { .. } => matches!(self.code(), Some("busy" | "timeout")),
+            _ => false,
+        }
+    }
+
     pub fn is_not_git(&self) -> bool {
         self.code() == Some("not_git_worktree")
     }
@@ -781,6 +790,26 @@ mod tests {
         let path = dir.join("herdr");
         write_fake(&path, body);
         path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn only_busy_and_timeouts_are_temporary() {
+        let command = |code: &str| HerdrError::Command {
+            command: "herdr agent list".to_string(),
+            status: "exit status: 1".to_string(),
+            message: format!("{code}: try again"),
+        };
+        assert!(command("busy").is_temporary());
+        assert!(command("timeout").is_temporary());
+        let timed_out = HerdrError::Timeout {
+            command: "herdr agent list".to_string(),
+            secs: 3,
+        };
+        assert!(timed_out.is_temporary());
+        for code in ["server_not_running", "unexpected", "agent_pane_busy"] {
+            assert!(!command(code).is_temporary(), "{code}");
+        }
+        assert!(!HerdrError::MissingResult.is_temporary());
     }
 
     #[test]
