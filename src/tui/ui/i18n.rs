@@ -1656,6 +1656,8 @@ translations! {
             "⚠ {} 是活跃冲刺；创建这个冲刺前请先关闭它"
         }
         "reuse {}  " => "移入 {}  ",
+        "id {}  " => "编号 {}  ",
+        "  depends on {}" => "  依赖 {}",
         // Status messages: closed and cancelled overlays
         "standup closed" => "已关闭站会",
         "details closed" => "已关闭详情",
