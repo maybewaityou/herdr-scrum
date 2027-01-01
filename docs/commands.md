@@ -209,7 +209,7 @@ herdr-scrum report cfd --sprint sprint-1 --format json --out cfd.json
 # Velocity, lead time and cycle time
 herdr-scrum report velocity --last 5
 herdr-scrum report cycle --format json
-herdr-scrum report flow --sprint sprint-1 --json    # stage times, by machine, merge capacity
+herdr-scrum report flow --sprint sprint-1 --format json --out flow.json    # stage times, by machine, merge capacity
 herdr-scrum report aging --hours 48 --stale          # in-flight work sitting too long
 herdr-scrum report impediments --sprint sprint-1     # blocked periods, reasons, durations
 
@@ -474,7 +474,9 @@ items are marked on [TUI cards](board.md#cards) and in the details panel; `item 
 `export` renders the board as Markdown, JSON, CSV or HTML; `--out` writes a
 file. `--include-events` adds the event history to JSON exports. An item's status is
 that of its [column](working-with-agents.md#when-an-agent-waits-for-you-in-review), as
-on the board; JSON names the waiting agent in `waiting`.
+on the board; JSON names the waiting agent in `waiting`. Markdown lists the six board
+columns and, when there are cancelled items, ends with a `## Cancelled` section for
+them; JSON, CSV and HTML include them too.
 
 `import markdown` reads unchecked `- [ ]` / `* [ ]` bullets into backlog items. `import
 github` uses `gh issue list` (install `gh` and run `gh auth login`); open issues become

@@ -11,9 +11,9 @@ use super::view::{
 };
 use crate::domain::{Completion, Item, ScrumEvent, Sprint, Status};
 use crate::service::increment::{
-    SprintReview, add_feedback, build_sprint_review, render_sprint_review_markdown, review_doc_path,
+    SprintReview, add_feedback, build_sprint_review, review_doc_path, write_sprint_review,
 };
-use crate::service::sprint_events::{DocumentOutcome, write_document};
+use crate::service::sprint_events::DocumentOutcome;
 use crate::service::{
     attach_sprint_goal, build_standup_report, flow, machines_elsewhere, render_standup_markdown,
 };
@@ -396,31 +396,34 @@ impl App {
     }
 
     pub(super) fn write_sprint_review(&mut self, overwrite: bool) {
-        let Some(view) = &mut self.view.sprint_review else {
+        let Some(view) = &self.view.sprint_review else {
             return;
         };
-        let review = &view.review;
-        let Some(path) = review_doc_path(&self.board, &review.sprint) else {
-            view.message = Some(status_text!(
-                "not written: the board has no repository root"
-            ));
+        let sprint = view.review.sprint.clone();
+        let Some(path) = review_doc_path(&self.board, &sprint) else {
+            if let Some(view) = &mut self.view.sprint_review {
+                view.message = Some(status_text!(
+                    "not written: the board has no repository root"
+                ));
+            }
             return;
         };
-        let outcome = write_document(
+        let outcome = write_sprint_review(
             &mut self.store,
-            &review.sprint,
-            ScrumEvent::SprintReview,
+            &self.config,
+            &self.board,
+            &sprint,
+            &[],
             &path,
             overwrite,
-            |_| Ok(render_sprint_review_markdown(review)),
         );
         let shown = self.shown_path(&path);
         match outcome {
-            Ok(DocumentOutcome::Written) => {
+            Ok(written) if written.outcome == DocumentOutcome::Written => {
                 let message = status_text!("wrote {}", shown);
                 self.after_sprint_review(message, Some(shown));
             }
-            Ok(DocumentOutcome::Kept) => {
+            Ok(_) => {
                 if let Some(view) = &mut self.view.sprint_review {
                     view.existing = Some(shown);
                 }
@@ -754,6 +757,59 @@ mod tests {
             app.handle_key(KeyCode::Esc, KeyModifiers::NONE);
             assert_eq!(app.view.filter, filter, "closing it keeps the filter");
         }
+    }
+
+    #[test]
+    fn writing_the_review_leaves_the_old_document_when_the_board_refuses_the_write() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("scrum.db");
+        let mut store = Store::open(&path).expect("store");
+        let board = store
+            .get_or_create_board("demo", "Demo", Some(dir.path()))
+            .expect("board");
+        let sprint = store
+            .start_sprint(board.id, "s1", 7, Some("ship"))
+            .expect("sprint");
+        let old = dir.path().join("docs/review/s1.md");
+        std::fs::create_dir_all(old.parent().unwrap()).expect("docs");
+        std::fs::write(&old, b"old review\n").expect("old document");
+        let mut app = App::for_board(store, board, Config::default());
+        app.reload();
+
+        app.handle_key(KeyCode::Char('I'), KeyModifiers::NONE);
+        // The first `w` finds the old document and asks before replacing it.
+        app.handle_key(KeyCode::Char('w'), KeyModifiers::NONE);
+        assert!(
+            app.view
+                .sprint_review
+                .as_ref()
+                .and_then(|view| view.existing.as_deref())
+                .is_some()
+        );
+        rusqlite::Connection::open(&path)
+            .expect("database")
+            .execute_batch(
+                "CREATE TRIGGER refuse_held BEFORE UPDATE OF review_held_at ON sprint
+                 BEGIN SELECT RAISE(ABORT, 'held refused'); END",
+            )
+            .expect("trigger");
+        app.handle_key(KeyCode::Char('y'), KeyModifiers::NONE);
+
+        assert_eq!(
+            std::fs::read(&old).expect("old document"),
+            b"old review\n",
+            "the old document stays byte for byte"
+        );
+        let held = app.store.sprint_by_id(sprint.id).unwrap().unwrap();
+        assert!(held.review_held_at.is_none());
+        let view = app.view.sprint_review.as_ref().expect("review stays open");
+        assert!(
+            view.message
+                .as_deref()
+                .is_some_and(|message| message.contains("held refused")),
+            "{:?}",
+            view.message
+        );
     }
 
     #[test]

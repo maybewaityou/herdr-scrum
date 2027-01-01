@@ -385,8 +385,10 @@ impl Store {
             .optional()?
             .filter(|sprint| sprint.board_id == board_id)
             .ok_or_else(|| StoreError::SprintNotFound(sprint_id.to_string()))?;
-        if sprint.state.is_finished() {
-            return Err(StoreError::SprintClosed(sprint.name));
+        match sprint.state {
+            SprintState::Closed => return Err(StoreError::SprintClosed(sprint.name)),
+            SprintState::Cancelled => return Err(StoreError::SprintCancelled(sprint.name)),
+            SprintState::Planned | SprintState::Active => {}
         }
 
         let name = match &edit.name {
@@ -711,6 +713,28 @@ mod tests {
             )
             .expect_err("closed sprint");
         assert!(matches!(error, StoreError::SprintClosed(_)));
+    }
+
+    #[test]
+    fn editing_a_cancelled_sprint_says_it_is_cancelled() {
+        let mut store = store();
+        let board = board(&mut store);
+        let sprint = store.start_sprint(board.id, "s1", 5, None).expect("start");
+        store.cancel_sprint(board.id, "pivot").expect("cancel");
+
+        let error = store
+            .update_sprint(
+                board.id,
+                sprint.id,
+                &SprintEdit {
+                    goal: Some(Some("new".to_string())),
+                    ..SprintEdit::default()
+                },
+            )
+            .expect_err("cancelled sprint");
+        let message = error.to_string();
+        assert_eq!(message, "sprint s1 is cancelled and cannot be edited");
+        assert!(matches!(error, StoreError::SprintCancelled(_)));
     }
 
     #[test]

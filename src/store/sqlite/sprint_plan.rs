@@ -212,6 +212,21 @@ fn assign_reused_items(
 }
 
 impl Store {
+    /// Check the name of a new sprint as [`Store::write_sprint_plan`] does: trimmed, not
+    /// empty and not used by another sprint. Returns the trimmed name, so that a dry run
+    /// can show and validate the same name that applying the plan would write.
+    pub fn validate_new_sprint_name(
+        &self,
+        board_id: i64,
+        name: &str,
+    ) -> Result<String, StoreError> {
+        let name = validated_sprint_name(name)?;
+        if sprint_name_taken(&self.conn, board_id, name, None)? {
+            return Err(StoreError::SprintNameExists(name.to_string()));
+        }
+        Ok(name.to_string())
+    }
+
     /// Start a sprint and create its work items in one transaction.
     ///
     /// The sprint form's `days` and every item are validated before the

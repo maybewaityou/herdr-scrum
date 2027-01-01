@@ -5,8 +5,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::error::StoreError;
 use super::{Store, clean_text, now_rfc3339};
 use crate::domain::{
-    DodCheckResult, DomainError, EventKind, EventPayload, Message, ProductGoal, ProductGoalState,
-    Value, event_note, short_commit,
+    DodCheckResult, EventKind, EventPayload, Message, ProductGoal, ProductGoalState, Value,
+    event_note, short_commit,
 };
 
 fn map_product_goal(row: &Row<'_>) -> rusqlite::Result<ProductGoal> {
@@ -171,7 +171,7 @@ impl Store {
     ) -> Result<ProductGoal, StoreError> {
         let text = text.trim();
         if text.is_empty() {
-            return Err(StoreError::Domain(DomainError::EmptyTitle));
+            return Err(StoreError::EmptyProductGoal);
         }
         if let Some(active) = self.active_product_goal(board_id)? {
             return Err(StoreError::ActiveProductGoalExists(active.text));

@@ -33,7 +33,7 @@ const FAKE_HERDR: &str = r#"#!/bin/sh
 log="${FAKE_HERDR_LOG:-/dev/null}"
 state="${log}.state"
 # The process of the test, so that a wait ends when the test is killed.
-test_pid="${FAKE_HERDR_TEST_PID:-$PPID}"
+test_pid="${HERDR_SCRUM_TEST_PID:-$PPID}"
 [ -d "$state" ] || mkdir -p "$state"
 [ -n "${FAKE_BY_HAND:-}" ] || echo "$*" >> "$log"
 # Once, whoever runs the command that $state/killed_at names is killed while it waits for this.
@@ -743,11 +743,12 @@ pub fn add_pane(log: &Path, pane: &str, tab: &str, tokens: &str) {
 /// A program that a test starts, as a command that its arguments and environment are added to.
 ///
 /// Every program in the integration tests starts through this. It gives the program the default
-/// handlers of the signals that a test in the background has ignored, and it tells the fake
-/// Herdr the process of the test, so that the waits of the fake end when the test is killed.
+/// handlers of the signals that a test in the background has ignored, and it tells the program
+/// and the fake Herdr the process of the test, so that what they started ends when the test is
+/// killed.
 pub fn start(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
-    command.env("FAKE_HERDR_TEST_PID", process::id().to_string());
+    command.env("HERDR_SCRUM_TEST_PID", process::id().to_string());
     signals::restore_default_handlers(&mut command);
     command
 }
@@ -1757,7 +1758,7 @@ fn the_processes_of_tests_start_with_the_default_signal_handlers() {
 #[test]
 fn the_processes_of_tests_know_the_process_of_the_test() {
     let output = start("sh")
-        .args(["-c", r#"printf '%s' "$FAKE_HERDR_TEST_PID""#])
+        .args(["-c", r#"printf '%s' "$HERDR_SCRUM_TEST_PID""#])
         .output()
         .expect("run sh");
     assert!(output.status.success(), "{output:?}");
