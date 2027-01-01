@@ -460,6 +460,9 @@ fn news_of_version(view: &BoardView, template: &'static str) -> Line<'static> {
     Line::from(Span::styled(format!(" {text} "), style))
 }
 
+/// What lies between the parts of the status line.
+const STATUS_SEPARATOR: &str = "  ·  ";
+
 /// What the last action came to, then what is true at the moment. The end is
 /// lost first if there is not enough room.
 ///
@@ -510,7 +513,7 @@ fn status_line(view: &BoardView, width: usize, details_hidden: bool) -> Line<'st
     // Everything else keeps its room, so what is chosen here fits the line whole and
     // no ellipsis can cut the number of a hidden column.
     let others: Vec<_> = before.iter().chain(&after).cloned().collect();
-    let between = Span::raw("  ·  ").width();
+    let between = Span::raw(STATUS_SEPARATOR).width();
     let room = width.saturating_sub(parts_width(&others) + between);
     let hidden = hidden_columns_label(view, room);
     let hidden = hidden.map(|text| (text, Style::default().fg(gray())));
@@ -523,7 +526,7 @@ fn status_line(view: &BoardView, width: usize, details_hidden: bool) -> Line<'st
         .chain(after.iter().cloned());
     for (text, style) in parts {
         if !spans.is_empty() {
-            spans.push(Span::raw("  ·  "));
+            spans.push(Span::raw(STATUS_SEPARATOR));
         }
         spans.push(Span::styled(text, style));
     }
@@ -536,7 +539,7 @@ fn parts_width(parts: &[(String, Style)]) -> usize {
     let texts = parts
         .iter()
         .map(|(text, _)| Span::raw(text.as_str()).width());
-    texts.sum::<usize>() + "  ·  ".len() * parts.len().saturating_sub(1)
+    texts.sum::<usize>() + Span::raw(STATUS_SEPARATOR).width() * parts.len().saturating_sub(1)
 }
 
 /// The columns that an expanded column hides and how many items they have, such as
@@ -2813,6 +2816,28 @@ pub(super) mod tests {
         );
         let [_, status] = header(&view, 80);
         assert!(status.contains("hidden: Blocked 1"), "{status}");
+    }
+
+    #[test]
+    fn the_status_line_counts_a_separator_by_its_display_width() {
+        let mut view = board_with(&[
+            (Status::Backlog, 3),
+            (Status::Ready, 5),
+            (Status::InProgress, 2),
+            (Status::Blocked, 1),
+            (Status::Review, 4),
+            (Status::Done, 2),
+        ]);
+        view.info(StatusText::verbatim("x"));
+        view.select_column(1);
+        view.toggle_expand();
+        // 1 + 5 + 37 + 5 + 8 = 56: the hidden columns fit whole exactly here.
+        let line = status_line(&view, 56);
+        assert_eq!(
+            line.to_string(),
+            "x  ·  hidden: Blocked 1 · Review 4 · Done 2  ·  17 items"
+        );
+        assert_eq!(line.width(), 56);
     }
 
     #[test]
