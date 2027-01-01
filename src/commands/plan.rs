@@ -11,6 +11,7 @@ use crate::cli::{PlanArgs, PlanMode};
 use crate::commands::context::{Ctx, open_board};
 use crate::commands::refusal::with_advice;
 use crate::domain::{Board, Difficulty, Item, Message, ShownItem};
+use crate::service::planner::check_plan_reuse;
 use crate::service::{
     AcceptedPlan, PlanTarget, SprintPlan, accept_plan, guard_plan_machines, parse_plan,
     plan_warnings, requirements_doc_path, resolve_plan_dependencies,
@@ -52,6 +53,7 @@ pub fn run(args: PlanArgs, ctx: Ctx<'_>) -> anyhow::Result<()> {
 
     guard_plan_machines(&store, &board, config, &plan).map_err(with_advice)?;
     resolve_plan_dependencies(&store, &board, &plan).map_err(with_advice)?;
+    check_plan_reuse(&store, &board, &plan).map_err(with_advice)?;
 
     let active = store.current_sprint(board.id)?;
     match args.mode {

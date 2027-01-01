@@ -453,13 +453,79 @@ fn m7_plan_rejects_unknown_reuse_keys() {
     );
     assert!(!output.status.success(), "unknown key must fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not found"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("S-99") && stderr.contains("not an item on the board"),
+        "stderr: {stderr}"
+    );
 
     let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
     assert!(
         current["items"].as_array().expect("items").is_empty(),
         "failed plan must not add items"
     );
+}
+
+/// A dry run refuses a reused item that applying would refuse, in text and with `--json`, so a
+/// plan that looks possible is not rejected only later.
+#[test]
+fn plan_dry_run_refuses_missing_done_and_cancelled_reuse() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = temp.path().join("state");
+    let config = temp.path().join("config");
+    let project = temp.path().join("dry-reuse-project");
+    fs::create_dir_all(&project).expect("project dir");
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "done work", "--json"],
+    );
+    for status in ["ready", "in-progress", "review", "done"] {
+        scrum_json(
+            &state,
+            &config,
+            &project,
+            &["item", "move", "S-1", status, "--json"],
+        );
+    }
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "new", "cancelled work", "--json"],
+    );
+    scrum_json(
+        &state,
+        &config,
+        &project,
+        &["item", "move", "S-2", "cancelled", "--json"],
+    );
+
+    for key in ["S-99", "S-1", "S-2"] {
+        fs::write(
+            project.join("reuse.json"),
+            format!(r#"{{"items":[{{"title":"reuse","existing_key":"{key}"}}]}}"#),
+        )
+        .expect("plan");
+        for extra in [&[][..], &["--json"][..]] {
+            let mut args = vec!["plan", "--from", "reuse.json", "--dry-run"];
+            args.extend_from_slice(extra);
+            let output = scrum(&state, &config, &project, &args);
+            assert!(
+                !output.status.success(),
+                "{key} {extra:?} was accepted: {output:?}"
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(key), "{key} {extra:?}: {stderr}");
+            assert!(
+                stderr.contains("not an item on the board")
+                    || stderr.contains("cannot join a sprint"),
+                "{key} {extra:?}: {stderr}"
+            );
+        }
+    }
+    let current = scrum_json(&state, &config, &project, &["sprint", "current", "--json"]);
+    assert!(current["sprint"].is_null(), "{current}");
 }
 
 #[test]

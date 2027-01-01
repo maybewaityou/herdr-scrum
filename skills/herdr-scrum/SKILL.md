@@ -338,8 +338,9 @@ Rules for `plan`:
 - `--from -` reads the plan from stdin. `--name` defaults to
   `sprint-YYYY-MM-DD`; `--days` overrides the plan's `days`.
 - Set an item's `existing_key` to reuse a backlog item (for example `"S-3"`);
-  unknown keys abort the plan. `--mode append` adds the plan to the active
-  sprint instead of creating a new one.
+  unknown keys abort the plan, and Done or Cancelled items cannot be reused.
+  `--dry-run` refuses them too, as applying does. `--mode append` adds the plan
+  to the active sprint instead of creating a new one.
 - Give an item a short `id` when another item waits for it, and set `depends_on` to the
   ids in the plan or the keys of items already on the board, for example
   `["csv", "S-20"]`. An item reused with `existing_key` can also be named by its key. A

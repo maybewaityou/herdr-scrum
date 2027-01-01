@@ -102,6 +102,9 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `plan --dry-run` now refuses a plan that reuses an item that is missing, Done or Cancelled, as
+  applying and the board's planner preview do, instead of printing a preview that fails when it
+  is applied.
 - `report flow` and the Flow window now keep a row for each machine even when one machine's alias
   is the name of another machine, instead of joining the two into one row.
 - The Flow window wraps lines that are wider than its frame, so in a narrow window the longest
