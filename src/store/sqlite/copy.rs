@@ -18,10 +18,9 @@ use crate::store::migrations::{SCHEMA_VERSION, schema_version};
 /// agents run, what is Prepared Ahead, and how the agents here were seen last.
 /// With that in it, a copy would differ from the one before although the board does not, and be
 /// sent because of that. What a copy says about the agents is in `shown_agent`.
-const LEFT_OUT: [&str; 10] = [
+const LEFT_OUT: [&str; 9] = [
     "shared_board",
     "joined_board",
-    "hand_over",
     "report_attempt",
     "saved_progress",
     "sent_progress",
@@ -207,11 +206,11 @@ mod tests {
 
     use std::path::Path;
 
-    use crate::domain::shared_board::COPY_INTERVAL;
     use crate::domain::MachineRules;
+    use crate::domain::shared_board::COPY_INTERVAL;
     use crate::store::sqlite::delete_board::tests::{OF_NO_BOARD, board_with_everything, contents};
     use crate::store::sqlite::test_support::*;
-    use crate::store::{NewQueuedStart, StartAt};
+    use crate::store::{HandOver, NewQueuedStart, NotThere, StartAt};
 
     fn open_copy(copy: &BoardCopy, dir: &Path) -> Store {
         let path = dir.join("copy.db");
@@ -235,9 +234,7 @@ mod tests {
         store.show_machine_aliases(&aliases).expect("show");
         let colors = [("air".to_string(), "violet".to_string())].into();
         store.show_machine_colors(&colors).expect("show");
-        store
-            .send_away("m_air", true, &[], "claude")
-            .expect("away");
+        store.send_away("m_air", true, &[], "claude").expect("away");
         let other = board_with_everything(&mut store, "elsewhere");
         let board = board_with_everything(&mut store, "demo");
 
@@ -289,9 +286,7 @@ mod tests {
         let board = board(&mut store);
         store.share_board(board.id, "b_1").expect("share");
         let key = ready_item(&mut store, board.id);
-        store
-            .send_away("m_air", true, &[], "claude")
-            .expect("away");
+        store.send_away("m_air", true, &[], "claude").expect("away");
         let request = NewQueuedStart {
             agent: "claude",
             agent_args: None,
@@ -313,9 +308,45 @@ mod tests {
             queue[0].1.standing().to_string()
         };
         let on_main = standing(&store, board.id);
+        assert_eq!(on_main, "queued to start on air · waits until it is back");
+
+        let copy = store.copy_of_board(board.id).expect("copy");
+        let mut copied = Store::open_copy(&copy.database).expect("open the copy");
+        let link = store.hub().expect("hub").expect("a link");
+        copied.show_machines(&link).expect("machines");
+        let board = copied.list_boards().expect("boards").remove(0);
+        assert_eq!(standing(&copied, board.id), on_main);
+    }
+
+    /// A copy of the Start Queue says that an item waits for the last work of the Machine that
+    /// was handed over, as the Main Machine does.
+    #[test]
+    fn a_copy_says_that_an_item_waits_for_the_last_work() {
+        let mut store = store();
+        connect_to_sample_hub(&mut store);
+        let board = board(&mut store);
+        store.share_board(board.id, "b_1").expect("share");
+        let key = ready_item(&mut store, board.id);
+        crate::test_dispatch::dispatched(&store.conn, &key, "air");
+        let handed_over = store
+            .hand_over(HandOver {
+                machine_id: "m_air",
+                why: NotThere::Away,
+                only_chosen: false,
+                staying: &[],
+                agent: "claude",
+            })
+            .expect("hand over");
+        assert_eq!(handed_over.len(), 1);
+        let standing = |store: &Store, board_id: i64| {
+            let queue = store.start_queue(board_id).expect("queue");
+            assert_eq!(queue.len(), 1);
+            queue[0].1.standing().to_string()
+        };
+        let on_main = standing(&store, board.id);
         assert_eq!(
             on_main,
-            "queued to start on air · waits until it is back"
+            "queued to start · waits for the last work from air"
         );
 
         let copy = store.copy_of_board(board.id).expect("copy");
