@@ -90,6 +90,11 @@ fn describe(board: &Board, plan: &PushPlan) -> String {
         short_commit(&plan.commit),
         plan.remote,
     );
+    if let Some(compared) = &plan.compared_with {
+        text.push_str(&format!(
+            "       compared with {compared} (the first push address)\n"
+        ));
+    }
     if unpushed.commits == 0 {
         text.push_str("Nothing to push: all commits are there.\n");
         return text;

@@ -85,6 +85,14 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `herdr-scrum push`, and the question before a push on the board, ask a remote's `pushurl` where
+  the branch is instead of the address it fetches from, so the commits listed and pushed are those
+  that the push target lacks. With several push addresses the first is the one compared with, and
+  the output says so; user names and passwords in an address stay hidden.
+- The advice about a missing password after a push failure appears only when Git could not log in.
+  When a `pre-push` hook or the remote refuses the push, or when that cannot be told, only what Git
+  says is shown. Git is asked again in English (`LC_ALL=C`) with `--dry-run --no-verify` to tell,
+  so no hook runs then and the hook of the push keeps the environment that you gave it.
 - Confirming the return of marked items to the backlog now looks at the items again: items
   that became Done or Cancelled, were archived, or left the sprint while the question was open
   are skipped and named in the message, and the rest return to the backlog; the direction never

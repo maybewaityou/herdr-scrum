@@ -93,12 +93,16 @@ pub enum NotPushed {
 
     /// What Git or the hook has written about it went to whoever called [`push`].
     #[error(
-        "nothing was pushed to {branch} on {remote}: what Git wrote says why ({how})\n\n{PASSWORD}"
+        "nothing was pushed to {branch} on {remote}: what Git wrote says why ({how}){}",
+        password_advice(*.needs_password)
     )]
     Refused {
         branch: String,
         remote: String,
         how: String,
+        /// Git could not log in. `false` if that is not certain, so that no advice is added.
+        #[serde(default)]
+        needs_password: bool,
     },
 
     #[error(
@@ -129,6 +133,13 @@ fn lacking(commits: usize, branch: &str) -> String {
     }
 }
 
+fn password_advice(needed: bool) -> String {
+    match needed {
+        true => format!("\n\n{PASSWORD}"),
+        false => String::new(),
+    }
+}
+
 /// What a push does, for the human to confirm. [`push`] does this and nothing else.
 #[derive(Debug, Clone, Serialize)]
 pub struct PushPlan {
@@ -140,6 +151,10 @@ pub struct PushPlan {
     pub remote: String,
     /// Where that is, without a user and a password.
     pub addresses: Vec<String>,
+    /// When there are several push addresses, the first one, which was asked where the branch is,
+    /// without a user and a password. Git pushes to all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compared_with: Option<String>,
     pub remote_branch: String,
     /// Where the branch is there. `None` if the push creates it.
     pub remote_commit: Option<String>,
@@ -255,12 +270,15 @@ fn repository(board: &Board) -> Result<PathBuf, Refusal> {
 
 impl Asked {
     pub fn plan(self, store: &Store, board: &Board) -> Result<PushPlan, StoreError> {
+        let addresses = self.target.addresses().to_vec();
+        let compared_with = (addresses.len() > 1).then(|| addresses[0].clone());
         Ok(PushPlan {
             unpushed: self.commits.with_items(store, board)?,
             branch: self.branch,
             commit: self.commit,
             remote: self.target.name(),
-            addresses: self.target.addresses().to_vec(),
+            addresses,
+            compared_with,
             remote_branch: self.target.branch().to_string(),
             remote_commit: self.there,
             repo: self.repo,
@@ -348,6 +366,16 @@ pub fn push(
             branch,
             remote,
             how,
+            needs_password: false,
+        },
+        Failure::Refused {
+            how,
+            needs_password,
+        } => NotPushed::Refused {
+            branch,
+            remote,
+            how,
+            needs_password,
         },
         Failure::TimeIsUp(limit) => NotPushed::TookTooLong {
             branch,
@@ -390,13 +418,13 @@ impl PushPlan {
 fn no_answer(repo: &Path, target: &Remote, failure: Failure) -> NotPushed {
     let (branch, remote) = (target.branch().to_string(), target.name());
     match failure {
-        Failure::Git(said) => NotPushed::NoAnswer {
+        Failure::Git(said) | Failure::Refused { how: said, .. } => NotPushed::NoAnswer {
             branch,
             said,
             remote,
         },
         Failure::TimeIsUp(limit) => NotPushed::NoAnswerInTime {
-            command: git_command(repo, &["ls-remote", &remote, &branch]),
+            command: git_command(repo, &["ls-remote", &target.asked(), &branch]),
             remote,
             limit,
         },
@@ -434,7 +462,7 @@ fn how_to_set(repo: &Path, branch: &str) -> anyhow::Result<String> {
 
 /// The command that merges what only the remote has, where the Base Branch is checked out.
 fn how_to_merge(repo: &Path, branch: &str, target: &Remote) -> anyhow::Result<String> {
-    let (remote, there) = (target.name(), target.branch());
+    let (remote, there) = (target.asked(), target.branch());
     let pull = ["pull", "--no-rebase", &remote, there];
     Ok(match checkout_on(repo, branch)? {
         Some(checkout) => git_command(&checkout, &pull),
@@ -463,6 +491,7 @@ impl PushPlan {
             commit: "1234567".repeat(6),
             remote: "远程".to_string(),
             addresses: target.addresses().to_vec(),
+            compared_with: None,
             remote_branch: "主干".to_string(),
             remote_commit: Some("7654321".repeat(6)),
             unpushed,
@@ -875,10 +904,165 @@ pub(crate) mod tests {
             let result = push(&mut desk.store, &desk.board, &plan, None, &mut |text| {
                 heard.push_str(text);
             });
+            if !arrives {
+                let error = result.as_ref().expect_err("the hook refuses");
+                let why = error.downcast_ref::<NotPushed>().expect("a reason");
+                let NotPushed::Refused { needs_password, .. } = why else {
+                    panic!("{why:?}");
+                };
+                assert!(!needs_password, "{why:?}");
+                assert!(!why.to_string().contains(PASSWORD), "{why}");
+            }
             assert_eq!(result.is_ok(), arrives, "{result:?}");
             assert!(heard.starts_with("tests of origin\nfailed\n"), "{heard}");
             assert_eq!(desk.at_origin() != before, arrives);
             assert_eq!(desk.history("S-1").len(), usize::from(arrives));
         }
+    }
+
+    #[test]
+    fn a_refusal_names_the_advice_about_a_password_only_when_it_could_not_log_in() {
+        let refused = |needs_password| NotPushed::Refused {
+            branch: "main".to_string(),
+            remote: "origin".to_string(),
+            how: "git ended with exit status: 1".to_string(),
+            needs_password,
+        };
+        assert!(!refused(false).to_string().contains(PASSWORD));
+        assert!(refused(true).to_string().contains(PASSWORD));
+    }
+
+    #[test]
+    fn a_hook_of_the_remote_refuses_without_advice_about_passwords() {
+        let mut desk = Desk::new(&[]);
+        commit(&desk.repo(), "ours");
+        let hook = desk.origin().join("hooks/pre-receive");
+        std::fs::create_dir_all(hook.parent().expect("a directory")).expect("mkdir");
+        write_fake(&hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
+        let plan = desk.plan().expect("a plan");
+        let mut heard = String::new();
+        let refused = push(&mut desk.store, &desk.board, &plan, None, &mut |text| {
+            heard.push_str(text);
+        })
+        .expect_err("refused");
+        let why: NotPushed = refused.downcast().expect("a reason");
+        let NotPushed::Refused { needs_password, .. } = &why else {
+            panic!("{why:?}");
+        };
+        assert!(!*needs_password, "{why:?}");
+        assert!(!why.to_string().contains(PASSWORD), "{why}");
+        assert!(heard.contains("protected branch"), "{heard}");
+        assert!(heard.contains("[remote rejected]"), "{heard}");
+    }
+
+    #[test]
+    fn another_push_address_says_what_is_missing_there() {
+        let mut desk = Desk::new(&["one"]);
+        let repo = desk.repo();
+        let before = desk.at_origin();
+        let pushed = desk.dir.path().join("push.git");
+        git(
+            desk.dir.path(),
+            &["init", "-q", "--bare", "-b", "main", path(&pushed)],
+        );
+        git(
+            &repo,
+            &[
+                "push",
+                "-q",
+                path(&pushed),
+                &format!("{before}:refs/heads/main"),
+            ],
+        );
+        git(&repo, &["config", "remote.origin.pushurl", path(&pushed)]);
+        // The fetch address gets everything; the push address lacks the work of the item.
+        let merged = desk.merge("S-1", "--no-ff");
+        git(&repo, &["push", "-q", path(&desk.origin()), "main"]);
+        let plan = desk.plan().expect("a plan");
+        assert_eq!(plan.remote_commit.as_deref(), Some(before.as_str()));
+        assert_eq!(plan.addresses, [path(&pushed)]);
+        assert_eq!(plan.compared_with, None);
+        assert_eq!(plan.unpushed.commits, 2);
+        assert_eq!(keys(&plan.unpushed), ["S-1"]);
+        desk.push(&plan).expect("a push");
+        assert_eq!(git(&pushed, &["rev-parse", "main"]), merged);
+        assert_eq!(desk.at_origin(), merged);
+    }
+
+    #[test]
+    fn with_several_push_addresses_the_first_is_compared() {
+        let desk = Desk::new(&[]);
+        let repo = desk.repo();
+        let before = desk.at_origin();
+        let first = desk.dir.path().join("first.git");
+        let second = desk.dir.path().join("second.git");
+        for target in [&first, &second] {
+            git(
+                desk.dir.path(),
+                &["init", "-q", "--bare", "-b", "main", path(target)],
+            );
+            let tip = format!("{before}:refs/heads/main");
+            git(&repo, &["push", "-q", path(target), &tip]);
+        }
+        for target in [&first, &second] {
+            git(
+                &repo,
+                &["config", "--add", "remote.origin.pushurl", path(target)],
+            );
+        }
+        let ours = commit(&repo, "ours");
+        // The fetch address has the commit; the push addresses lack it.
+        git(&repo, &["push", "-q", path(&desk.origin()), "main"]);
+        let plan = desk.plan().expect("a plan");
+        assert_eq!(
+            plan.addresses,
+            [path(&first).to_string(), path(&second).to_string()]
+        );
+        assert_eq!(plan.compared_with.as_deref(), Some(path(&first)));
+        assert_eq!(plan.remote_commit.as_deref(), Some(before.as_str()));
+        assert_eq!(plan.unpushed.commits, 1);
+        assert_eq!(desk.at("main"), ours);
+    }
+
+    #[test]
+    fn what_only_the_push_address_has_is_merged_from_there() {
+        let desk = Desk::new(&[]);
+        let repo = desk.repo();
+        let before = desk.at_origin();
+        let pushed = desk.dir.path().join("push.git");
+        git(
+            desk.dir.path(),
+            &["init", "-q", "--bare", "-b", "main", path(&pushed)],
+        );
+        git(
+            &repo,
+            &[
+                "push",
+                "-q",
+                path(&pushed),
+                &format!("{before}:refs/heads/main"),
+            ],
+        );
+        let other = desk.dir.path().join("other");
+        git(
+            desk.dir.path(),
+            &["clone", "-q", path(&pushed), path(&other)],
+        );
+        identify(&other);
+        let theirs = commit(&other, "theirs");
+        git(&other, &["push", "-q", "origin", "main"]);
+        git(&repo, &["config", "remote.origin.pushurl", path(&pushed)]);
+        let NotPushed::Behind {
+            commits, command, ..
+        } = desk.why_not()
+        else {
+            panic!("{:?}", desk.why_not());
+        };
+        assert_eq!(commits, 1);
+        assert!(command.contains(path(&pushed)), "{command}");
+        assert!(
+            rev_parse(&repo, &theirs).is_some(),
+            "it was fetched from the push address"
+        );
     }
 }
