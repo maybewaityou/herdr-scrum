@@ -85,6 +85,85 @@ fn a_section_that_fits_is_printed_as_it_is() {
 }
 
 #[test]
+fn relative_links_to_repository_files_are_rewritten_under_the_tag() {
+    let changelog = r#"## [1.1.0] - 2027-02-01
+
+See [the guide](docs/guide.md#start), [the readme](README.md), and
+[two](docs/a.md) then [three](docs/b.md#part).
+
+A [full address](https://example.com/docs/a.md), an [anchor](#here) and
+`[inline](docs/inline.md)` and ``[double `tick`](docs/double.md)`` stay as they are.
+
+```md
+[fenced](docs/fenced.md)
+```
+
+~~~md
+[tilde](docs/tilde.md)
+~~~
+
+    [indented](docs/indented.md)
+
+[last](docs/last.md).
+"#;
+    let root = repository(changelog);
+
+    assert_eq!(
+        notes(root.path(), "v1.1.0"),
+        r#"
+See [the guide](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/guide.md#start), [the readme](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/README.md), and
+[two](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/a.md) then [three](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/b.md#part).
+
+A [full address](https://example.com/docs/a.md), an [anchor](#here) and
+`[inline](docs/inline.md)` and ``[double `tick`](docs/double.md)`` stay as they are.
+
+```md
+[fenced](docs/fenced.md)
+```
+
+~~~md
+[tilde](docs/tilde.md)
+~~~
+
+    [indented](docs/indented.md)
+
+[last](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/last.md).
+"#
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("CHANGELOG.md")).expect("changelog"),
+        changelog
+    );
+}
+
+#[test]
+fn the_notes_of_the_current_version_link_to_files_that_exist() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let notes = notes(root, &format!("v{}", env!("CARGO_PKG_VERSION")));
+    assert!(!notes.contains("](docs/"), "{notes}");
+
+    // The current version is the one in Cargo.toml, so its checkout is what its tag will point to.
+    let prefix = format!(
+        "https://github.com/maybewaityou/herdr-scrum/blob/v{}/",
+        env!("CARGO_PKG_VERSION")
+    );
+    let mut paths = Vec::new();
+    let mut rest = notes.as_str();
+    while let Some(at) = rest.find(&prefix) {
+        let after = &rest[at + prefix.len()..];
+        let end = after
+            .find(|c: char| c == ')' || c == '#' || c.is_whitespace())
+            .unwrap_or(after.len());
+        let path = &after[..end];
+        assert!(root.join(path).is_file(), "no file {path}");
+        paths.push(path.to_string());
+        rest = &after[end..];
+    }
+    assert!(paths.contains(&"docs/adr/0007-a-human-confirms-every-push.md".to_string()));
+    assert!(paths.contains(&"docs/working-with-agents.md".to_string()));
+}
+
+#[test]
 fn a_section_that_is_too_long_gives_its_summary_and_a_link() {
     let root = repository(&format!(
         "## [1.1.0] - 2027-02-01\n\nIn short:\n\n- **New.** A thing.\n\n### Added\n\n- {}\n\n\
@@ -95,6 +174,23 @@ fn a_section_that_is_too_long_gives_its_summary_and_a_link() {
     assert_eq!(
         notes(root.path(), "v1.1.0"),
         "\nIn short:\n\n- **New.** A thing.\n\nThese are the main points. The [changelog]\
+         (https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/CHANGELOG.md#110---2027-02-01) \
+         has every change of this version.\n"
+    );
+}
+
+#[test]
+fn the_limit_counts_the_rewritten_links() {
+    let links = "[a](docs/a.md) ".repeat(8000);
+    assert!(links.chars().count() <= LIMIT);
+    let root = repository(&format!(
+        "## [1.1.0] - 2027-02-01\n\nIn short: [notes](docs/notes.md).\n\n### Added\n\n- {links}\n\n\
+         ## [1.0.0] - 2027-01-01\n\n### Fixed\n\n- A mistake.\n"
+    ));
+
+    assert_eq!(
+        notes(root.path(), "v1.1.0"),
+        "\nIn short: [notes](https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/docs/notes.md).\n\nThese are the main points. The [changelog]\
          (https://github.com/maybewaityou/herdr-scrum/blob/v1.1.0/CHANGELOG.md#110---2027-02-01) \
          has every change of this version.\n"
     );

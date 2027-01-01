@@ -6,6 +6,12 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The notes of a GitHub release, printed by `scripts/release-notes.sh`, link to the files
+  of the repository under the tag of the version instead of relative paths, so that they
+  open on the release page.
+
 ## [0.5.0] - 2027-01-01
 
 What is new since 0.4.0, in short:
