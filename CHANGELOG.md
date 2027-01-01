@@ -35,6 +35,8 @@ intends to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `Ctrl-Z` no longer changes the status of an item that another process archived since its
+  move; it says to restore the item first.
 - Feedback in the Sprint Review that cannot be saved stays in the input with the reason, so
   it can be sent again instead of being lost.
 - The `m` move picker now follows the item as it is when the move is chosen: if another

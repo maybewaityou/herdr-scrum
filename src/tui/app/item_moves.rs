@@ -455,6 +455,10 @@ impl App {
             ..MoveOptions::default()
         };
         match self.store.get_item(self.board.id, &undo.key) {
+            Ok(Some(item)) if item.archived_at.is_some() => self.view.error(status_text!(
+                "{} is archived; restore it first (Space · A)",
+                item.key
+            )),
             Ok(Some(item)) if item.status == undo.to => {
                 match self
                     .move_with_side_effects(&undo.key, undo.from, options)
@@ -1586,6 +1590,36 @@ mod tests {
             .expect("item");
         assert!(item.archived_at.is_none());
         assert!(app.view.marked.is_empty());
+    }
+
+    #[test]
+    fn ctrl_z_leaves_an_archived_item_alone() {
+        let mut app = test_app();
+        app.store
+            .create_item(app.board.id, &sample_new_item("undo me"), None)
+            .expect("item");
+        load_all_items(&mut app);
+        app.view.sprint_view = SprintView::All;
+        app.select_item("S-1");
+        app.open_move_picker();
+        let picker = app.view.move_picker.as_mut().expect("picker");
+        picker.selected = picker
+            .options
+            .iter()
+            .position(|status| *status == Status::Ready)
+            .expect("Ready");
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(app.last_move.is_some());
+
+        app.store
+            .archive_item(app.board.id, "S-1")
+            .expect("archive");
+        app.handle_key(KeyCode::Char('z'), KeyModifiers::CONTROL);
+
+        let item = app.store.get_item(app.board.id, "S-1").unwrap().unwrap();
+        assert!(item.archived_at.is_some());
+        assert_eq!(item.status, Status::Ready);
+        assert!(app.view.status.contains("archived"), "{}", app.view.status);
     }
 
     #[test]
