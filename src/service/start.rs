@@ -478,7 +478,13 @@ fn launch(
     guard_launch(store, board, item, occasion, options.force)?;
     let rework = occasion.rework();
     let requested = match occasion {
-        Occasion::Rework(_) => mode_of_the_work(store, board, item, options.workspace_mode),
+        Occasion::Rework(_) => mode_of_the_work(
+            store,
+            board,
+            item,
+            options.workspace_mode,
+            options.base_branch.as_deref(),
+        ),
         Occasion::ByHand | Occasion::Turn(_) => options.workspace_mode,
     }
     .for_item(item);
@@ -1144,7 +1150,13 @@ pub fn request_review(
     } = resolve_launch(
         board,
         item,
-        mode_of_the_work(store, board, item, options.workspace_mode),
+        mode_of_the_work(
+            store,
+            board,
+            item,
+            options.workspace_mode,
+            options.base_branch.as_deref(),
+        ),
         format!("{} · review", item_label(item)),
     )?;
     let repo = Path::new(repo_root);

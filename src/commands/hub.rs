@@ -73,7 +73,7 @@ fn connect(args: HubConnectArgs) -> anyhow::Result<()> {
     let mut store = open()?;
     let hub::Connection { link, is_stranger } = hub::connect(&mut store, &code)?;
     println!("connected to the hub as {}", link.name);
-    print_machines(&link, &Config::try_load().unwrap_or_default(), false);
+    print_machines(&link, &Config::load(), false);
     if link.can_invite {
         println!("`herdr-scrum hub invite NAME` makes a connection code for another computer");
     }
@@ -155,7 +155,7 @@ fn connection_works(timer: &TimerStatus) -> bool {
 fn status(args: HubStatusArgs) -> anyhow::Result<()> {
     let mut store = Store::open_default_for_reading().context("open scrum database")?;
     let status = hub::status(&mut store)?;
-    let config = Config::try_load().unwrap_or_default();
+    let config = Config::load();
     if args.json {
         let mut json = status_json(status.as_ref(), &config);
         if let Some(status) = &status {

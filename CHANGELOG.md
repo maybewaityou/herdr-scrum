@@ -152,11 +152,22 @@ intends to follow [Semantic Versioning](https://semver.org/).
   work, as before, and the queue counts the item in the number of items ahead.
 - A Reviewer stays with the worktree of an item whose branch is there, also after the board's
   `workspace_mode` was changed from `worktree` to `shared`.
+- When `workspace_mode` was changed from `worktree` to `shared` or `per-item` after the item's
+  worktree had been removed, a Reviewer or the new agent of a Rework started in the main
+  checkout even though the item's branch still had commits that the Base Branch lacks. They now
+  work on the branch again and create the worktree again if it is gone; once the branch has no
+  commits or its commits are merged, they follow the new mode. Your own checkouts are left as
+  they are.
 - The Start Queue of a joined machine now shows an item whose machine was sent away as waiting
   until that machine is back, and an item handed over from it as waiting for the last work from it,
   as the main machine does. Copies of a board left out which machines were away and which
   had been handed over, so joined machines showed these items as ready to start once another
   machine had room.
+- The board's "not pushed" count now also appears after a question when the push address has no
+  branch yet: every commit merged into the Base Branch counts as unpushed, and a push records where
+  the branch is as usual. What is kept of a push address changes with the user name of an `ssh`
+  address, so changing only that user name hides the old count until the new address is asked, and
+  no password is saved.
 - Confirming the return of marked items to the backlog now looks at the items again: items
   that became Done or Cancelled, were archived, or left the sprint while the question was open
   are skipped and named in the message, and the rest return to the backlog; the direction never
@@ -365,6 +376,18 @@ intends to follow [Semantic Versioning](https://semver.org/).
   for Review, `等待你确认` for Waiting for Approval, `报告了完工` for reporting completion,
   `匹配过滤条件` for matching the filter, `跳过，直接整理回顾` for skipping to the Retrospective, and
   `解除阻塞`/`解除关联` in the key help.
+- `doctor` now reports `[dod] enforce = "block"` without any item that has a check also when
+  `[dod]` has no items, instead of saying that the Definition of Done is not configured.
+- `doctor` no longer names archived boards or boards joined from another machine as lacking
+  DoD checks when a `[boards.<slug>.review]` section turns Automatic Review on for them.
+- `doctor` shows the Facilitator settings of a board that enables it through
+  `[boards.<slug>.facilitator]`, instead of the global defaults around it.
+- `hub status` and `hub connect` now warn when `config.toml` cannot be read and use the
+  built-in defaults, as the other commands do.
+- `hub machine` no longer reports that the machine is unknown after clearing the last alias
+  or colour of a machine that was written with dotted keys or an inline table.
+- The sprint planner detects skills that a Claude plugin declares in `.claude-plugin/plugin.json`
+  as one path string, or as a directory that contains the skills.
 
 ## [0.4.0] - 2027-01-01
 

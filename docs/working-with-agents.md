@@ -225,6 +225,11 @@ command refuses and gives the `git -C ... switch ...` command that switches the
 directory back to the item's branch; run it yourself, because somebody may be
 working there.
 
+If `workspace_mode` is changed from `worktree` to `shared` or `per-item`, a Reviewer and the new
+agent of a Rework stay with the item's work as long as its branch has commits that the Base
+Branch lacks: if the worktree has been removed, they create it again first. Once the branch has no
+commits or its commits are merged, they follow the new mode.
+
 <a id="checkout-of-your-own"></a>No agent works in a checkout of your own. If you have the item's
 branch checked out in another directory than [the worktree that the board has
 created](review-and-merge.md#own-worktree), starting or restarting the item, a Rework with a new

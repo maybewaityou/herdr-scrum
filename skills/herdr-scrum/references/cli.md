@@ -1797,9 +1797,12 @@ it themselves with `>` on the board on the screen. Nothing else of herdr-scrum p
   `ssh://git@host/path`) stays in the command, because the remote needs it; a password and the user
   name and password of other addresses, such as `https`, are never shown. The board's "not pushed"
   count counts against the same address: when the push address differs from the fetch address, the
-  count appears only after a question or a push has learned where the branch is there. Until then
-  it is not shown, because a `git fetch` from the fetch address says nothing about the push
-  address.
+  count appears only after a question or a push has learned where the branch is there; a question
+  that finds no branch there makes every commit merged into the Base Branch count as unpushed.
+  Until then it is not shown, because a `git fetch` from the fetch address says nothing about the
+  push address. What is kept of a push address contains no password, and differs with the user name
+  of an `ssh` address, so changing only that user name hides the old count until the new address is
+  asked.
 - It exits with 1 and pushes nothing if no remote is set, if the remote has commits that the Base
   Branch lacks, if it does not answer within a minute, if Git would need a password, or if the
   `pre-push` hook or the remote refuses. The message says what the user can do. Do not do it for

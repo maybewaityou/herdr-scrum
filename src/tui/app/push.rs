@@ -1057,6 +1057,29 @@ mod tests {
     }
 
     #[test]
+    fn the_header_counts_everything_when_the_push_address_has_no_branch_yet() {
+        let desk = Desk::new(&["one"]);
+        let pushed = desk.dir.path().join("push.git");
+        let pushurl = pushed.to_str().expect("utf8").to_string();
+        desk.git_in(
+            desk.dir.path(),
+            &["init", "-q", "--bare", "-b", "main", &pushurl],
+        );
+        desk.merge("S-1", "--no-ff");
+        desk.set("remote.origin.pushurl", &pushurl);
+        let mut app = window(&desk);
+        assert_eq!(app.view.unpushed, Unpushed::default());
+        assert!(!shown(&app).contains("not pushed"), "{}", shown(&app));
+
+        ask(&mut app);
+        press(&mut app, KeyCode::Esc);
+        settle(&mut app);
+        let shown = shown(&app);
+        assert!(shown.contains("1 item not pushed (>)"), "{shown}");
+        assert_eq!(counted(&app), 1);
+    }
+
+    #[test]
     fn without_a_remote_there_is_nothing_to_see_but_a_reason() {
         let desk = Desk::without_remote(&[]);
         let mut app = window(&desk);
